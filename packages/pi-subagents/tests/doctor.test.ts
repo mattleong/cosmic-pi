@@ -116,6 +116,21 @@ describe("subagents doctor", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("warns when the session ignored its startup profile set", () =>
+    Effect.gen(function* () {
+      const resolved = resolveTestConfig(config);
+      const flagged = yield* checksByLabel({
+        profiles: subagentProfileServiceLayerFor({
+          ...resolved,
+          startupProfileSetIssue: "no saved set is named missing",
+        }),
+      });
+      expect(flagged.get("Startup profile set")?.status).toBe("warning");
+      const plain = yield* checksByLabel({ profiles: subagentProfileServiceLayerFor(resolved) });
+      expect(plain.has("Startup profile set")).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("names private state home-relative while checking the real directory", () =>
     Effect.gen(function* () {
       const missing = `.pi-subagents-doctor-missing-${process.pid}`;

@@ -170,6 +170,12 @@ Most people configure routes in `/subagents profiles`. Saved settings live in `~
 }
 ```
 
+To start a session from another saved set without changing a default, pass `--subagents-profile-set` with a set name, or `project:name` or `global:name` when both scopes have one. The session starts from that set the way the set's Use action would, and later edits stay in the session. A set that can't be used, such as a missing one, keeps the saved default with a warning, which `/subagents doctor` repeats. See [Profile sets](docs/routing.md#profile-sets).
+
+```bash
+pi --subagents-profile-set global:review
+```
+
 If a candidate is unavailable at launch, such as a model whose provider isn't signed in, the next one is tried. A run whose startup fails before its task is issued, because Pi can't run that model or effort, moves to the next candidate in the same run and says so in a warning ([startup fallback](docs/routing.md#startup-fallback)). Once its task is issued, nothing falls back: a failed run names its route's next candidate, and the parent may start a new run with that model.
 
 `hooks` mirror Claude Code's `WorktreeCreate` and `WorktreeRemove`, but run after the engine creates an isolated tree and before it removes one rather than replacing either. A `.worktreeinclude` file at the checkout's top level names ignored local files, such as `.env`, to copy into isolated trees. See [Worktree hooks](docs/local-backends.md#worktree-hooks) and [Included files](docs/local-backends.md#included-files).

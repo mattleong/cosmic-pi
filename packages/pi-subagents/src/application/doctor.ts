@@ -21,6 +21,7 @@ import {
 } from "../boundary/git-worktree-include.ts";
 import type { ResolvedSubagentConfig } from "../config/options.ts";
 import { WORKTREE_HOOK_EVENTS } from "../config/schema.ts";
+import { STARTUP_PROFILE_SET_FLAG } from "../config/startup-profile-set.ts";
 import {
   gitInstallationProbe,
   gitVersionSupported,
@@ -178,6 +179,15 @@ export const runSubagentDoctor = Effect.fn("SubagentDoctor.run")(function* (
           "warning",
           `profile set ${setName}; invalid fields (ignored, clamped, or set to their safest value): ${Arr.join(config.diagnostics, ", ")}`,
         ),
+    ...(config.startupProfileSetIssue === undefined
+      ? []
+      : [
+          check(
+            "Startup profile set",
+            "warning",
+            `--${STARTUP_PROFILE_SET_FLAG} ignored; ${config.startupProfileSetIssue}`,
+          ),
+        ]),
     input.projectTrusted
       ? check("Project settings", "ok", "trusted; project configuration applies")
       : check(

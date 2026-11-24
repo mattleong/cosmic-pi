@@ -68,6 +68,11 @@ export interface ResolvedSubagentConfig {
   readonly agents: ReadonlyArray<CustomAgent>;
   readonly invalidAgents: ReadonlyArray<InvalidCustomAgent>;
   readonly diagnostics: ReadonlyArray<string>;
+  /**
+   * Why the session's base configuration ignored `--subagents-profile-set` and kept the saved
+   * default, as a clause such as `no saved set is named review`.
+   */
+  readonly startupProfileSetIssue?: string | undefined;
 }
 
 interface ResolveSubagentConfigInput {

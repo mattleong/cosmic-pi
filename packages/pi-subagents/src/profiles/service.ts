@@ -7,6 +7,7 @@ import * as Semaphore from "effect/Semaphore";
 import { frozenProjection, type ProjectionError } from "pi-cosmic-core/projection";
 import type { ResolvedSubagentConfig } from "../config/options.ts";
 import type { WriterWorkspaceMode } from "../config/schema.ts";
+import { resolveStartupProfileSet } from "../config/startup-profile-set.ts";
 import { SubagentConfigStore } from "../config/store.ts";
 import {
   conflict,
@@ -68,6 +69,13 @@ export interface SubagentProfileLayerOptions {
   readonly projectTrusted: boolean;
   /** The base configuration a replaced runtime published, which /tree keeps. */
   readonly sessionBaseConfig?: ResolvedSubagentConfig | undefined;
+  /**
+   * `--subagents-profile-set`, which replaces the saved default in a base configuration loaded
+   * without `sessionBaseConfig`, so every fallback to configuration starts from the flagged set.
+   */
+  readonly startupProfileSet?: string | undefined;
+  /** Receives why the flagged set was ignored, when the session's baseline came from configuration. */
+  readonly reportStartupProfileSetIssue?: ((issue: string) => void) | undefined;
   readonly initialSessionOverrides?: SessionProfileOverrideSeed | undefined;
   /** A reload handoff, which replaces `initialSessionOverrides` once rebuilt over the configuration. */
   readonly restoredSession?: SessionProfileRestore | undefined;
@@ -156,14 +164,29 @@ export const subagentProfileServiceLayer = (options: SubagentProfileLayerOptions
     SubagentProfileService,
     Effect.gen(function* () {
       const store = yield* SubagentConfigStore;
+      const { cwd, agentDirectory, projectTrusted, startupProfileSet } = options;
       const config =
         options.sessionBaseConfig ??
-        (yield* store.load(options.cwd, options.agentDirectory, options.projectTrusted));
+        (startupProfileSet === undefined
+          ? yield* store.load(cwd, agentDirectory, projectTrusted)
+          : yield* Effect.map(store.inspect(cwd, agentDirectory, projectTrusted), (inspection) =>
+              resolveStartupProfileSet(
+                inspection.config,
+                { global: inspection.global, project: inspection.project, projectTrusted },
+                startupProfileSet,
+              ),
+            ));
       if (config.diagnostics.length > 0)
         yield* Effect.logWarning(
           `Invalid Subagents configuration fields were ignored, clamped, or failed closed: ${Arr.join(config.diagnostics, ", ")}.`,
         );
-      return yield* subagentProfileService(config, options);
+      const service = yield* subagentProfileService(config, options);
+      const issue = options.sessionBaseConfig ? undefined : config.startupProfileSetIssue;
+      // A reload handoff that kept its baseline never started from the saved default.
+      const baselineFromConfig = !options.restoredSession || options.restoredSession.lost.baseline;
+      if (issue !== undefined && baselineFromConfig)
+        yield* Effect.sync(() => options.reportStartupProfileSetIssue?.(issue));
+      return service;
     }),
   );
 

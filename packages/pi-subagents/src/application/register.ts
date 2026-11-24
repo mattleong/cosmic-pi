@@ -9,6 +9,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
+import * as Str from "effect/String";
 import {
   CodePreviewSchedulerService,
   type CodePreviewSchedulerServiceContract,
@@ -55,6 +56,7 @@ import { registerSubagentErrorReceipts } from "../boundary/host-tool-result.ts";
 import { registerUserInputSignal } from "../boundary/host-user-input.ts";
 import { subagentProjectionBridge } from "../boundary/host-ui.ts";
 import type { SessionProfileRestoreResets } from "../profiles/session-overrides.ts";
+import { STARTUP_PROFILE_SET_FLAG } from "../config/startup-profile-set.ts";
 import {
   subagentApplicationLayer,
   type SubagentApplication,
@@ -119,6 +121,8 @@ interface CapturedActivation {
   readonly agentDirectory: string;
   readonly trigger: ActivationTrigger;
   readonly sessionKey?: string | undefined;
+  /** `--subagents-profile-set`, read for start and reload activations; /tree keeps its setup. */
+  readonly startupProfileSet?: string | undefined;
 }
 
 interface PreparedActivation {
@@ -181,10 +185,25 @@ function notifyActivationWarning(ctx: ExtensionContext, message: string): void {
   if (invokeHostCallback(() => ctx.hasUI, false)) notifyAtHostBoundary(ctx, message, "warning");
 }
 
+/** The flag's value, trimmed, or undefined when it is absent or blank. */
+const startupProfileSetFlag = (pi: ExtensionAPI): string | undefined => {
+  const value = invokeHostCallback<unknown>(() => pi.getFlag(STARTUP_PROFILE_SET_FLAG), undefined);
+  const trimmed = Predicate.isString(value) ? Str.trim(value) : "";
+  return Str.isEmpty(trimmed) ? undefined : trimmed;
+};
+
+const startupProfileSetNotice = (issue: string): string =>
+  `Subagents ignored --${STARTUP_PROFILE_SET_FLAG}: ${issue}. The saved default applies.`;
+
 export function registerSubagentApplication(
   pi: ExtensionAPI,
   boundaries: SubagentApplicationBoundaries = LIVE_APPLICATION_BOUNDARIES,
 ): void {
+  // Only the root registers it: subagent children never load this application.
+  pi.registerFlag(STARTUP_PROFILE_SET_FLAG, {
+    description: "Start subagents with a saved profile set: name, project:name, or global:name",
+    type: "string",
+  });
   const bridge = subagentProjectionBridge(pi.events);
   const answers = questionAnswerReceipts(pi);
   registerSubagentMessageRenderers(pi, (questionId, runId) => {
@@ -259,6 +278,7 @@ export function registerSubagentApplication(
   // start keeps both, so the session never runs on configuration a dropped override restricted.
   let pendingRestore: ProfileReloadCapture | undefined;
   let unannouncedResets: SessionProfileRestoreResets | undefined;
+  let unannouncedStartupIssue: string | undefined;
   let retainingTools = false;
 
   const disableTools = (): void => {
@@ -326,6 +346,10 @@ export function registerSubagentApplication(
           restoredSession: restore?.restore,
           reportRestoreResets: (resets) => {
             if (ownsActivation()) unannouncedResets = resets;
+          },
+          startupProfileSet: activation.startupProfileSet,
+          reportStartupProfileSetIssue: (issue) => {
+            if (ownsActivation()) unannouncedStartupIssue = issue;
           },
           publishSession: (snapshot) => {
             // The service's first snapshot applies the restore, failing closed, as this session's.
@@ -477,6 +501,10 @@ export function registerSubagentApplication(
           notifyActivationWarning(activation.ctx, sessionRestoreNotice(unannouncedResets));
           unannouncedResets = undefined;
         }
+        if (unannouncedStartupIssue !== undefined) {
+          notifyActivationWarning(activation.ctx, startupProfileSetNotice(unannouncedStartupIssue));
+          unannouncedStartupIssue = undefined;
+        }
         bridge.setContext(activation.ctx);
         // A new session declares agent_worktree only once it has a worktree, which the orphan
         // check below or the first worktree writer supplies. Reload keeps it, and resume and tree
@@ -620,6 +648,9 @@ export function registerSubagentApplication(
       agentDirectory,
       trigger,
       sessionKey: profileReloadSessionKey(ctx),
+      // Read per activation: Pi applies flag values after registration and keeps them across
+      // session replacement and reload.
+      ...(!tree && { startupProfileSet: startupProfileSetFlag(pi) }),
     };
     const start = () => slot.start(activation, captured.signal);
     return (tree ? retainingToolsDuring(start) : start()).then(() => undefined);
@@ -632,6 +663,7 @@ export function registerSubagentApplication(
         profileReloadHandoff.clear();
         pendingRestore = undefined;
         unannouncedResets = undefined;
+        unannouncedStartupIssue = undefined;
       }
       return prepareActivation(ctx, trigger).finally(replay.finishStartup);
     } catch (error) {
@@ -683,6 +715,7 @@ export function registerSubagentApplication(
     } else profileReloadHandoff.clear();
     pendingRestore = undefined;
     unannouncedResets = undefined;
+    unannouncedStartupIssue = undefined;
     profileOverrideHandoff.clear();
     return reload ? retainingToolsDuring(() => slot.shutdown()) : slot.shutdown();
   };

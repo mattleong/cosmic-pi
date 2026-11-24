@@ -35,7 +35,7 @@ import { SubagentProfileService } from "../src/profiles/service.ts";
 import { mountingCustomUi, sessionContextFixture as sessionContext } from "./fixtures/pi-host.ts";
 import { describeActivationLifecycle } from "./support/activation-lifecycle.ts";
 import { effectTest, settle, step } from "./support/effect-test.ts";
-import { nodePath } from "./support/node-builtins.ts";
+import { nodeFs, nodePath } from "./support/node-builtins.ts";
 import { subagentServiceDouble } from "./tools/fixtures/subagent-service-double.ts";
 import { fallbackProfileService } from "./tools/fixtures/tool-harness.ts";
 import { inertDriver } from "./run/fixtures/run-context.ts";
@@ -901,6 +901,108 @@ describe("worktree tool activation", () => {
       const third = yield* replace(second, "worktree-third-session");
       yield* step(() => vi.waitFor(() => expect(tools.active()).toContain("agent_worktree")));
       yield* settle(() => emit("session_shutdown", third));
+    },
+  );
+});
+
+describe("startup profile set flag", () => {
+  effectTest(
+    "starts and reloads from the flagged set, and warns once when the set can't apply",
+    function* () {
+      const agentDirectory = nodeFs.mkdtempSync(
+        nodePath.join(nodeTemporaryRoot(), "pi-subagents-startup-set-"),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => nodeFs.rmSync(agentDirectory, { recursive: true, force: true })),
+      );
+      nodeFs.writeFileSync(
+        nodePath.join(agentDirectory, "pi-subagents.json"),
+        JSON.stringify({
+          version: 6,
+          defaultProfileSet: "default",
+          profileSets: {
+            default: { profiles: { reviewer: profileCandidate("openai/default") } },
+            review: { profiles: { reviewer: profileCandidate("openai/flagged") } },
+          },
+        }),
+      );
+      let flag: string | undefined = "review";
+      const registeredFlags = new Set<string>();
+      const tools = activeToolTracker();
+      const register = () =>
+        applicationFixture(
+          {
+            ...tools.overrides,
+            registerFlag: (name) => registeredFlags.add(name),
+            // Pi reports values only for flags an extension registered.
+            getFlag: (name) =>
+              registeredFlags.has(name) && name === "subagents-profile-set" ? flag : undefined,
+          },
+          { getAgentDirectory: () => agentDirectory, loadSettings: () => Promise.resolve() },
+        );
+      let application = register();
+      const notify = vi.fn();
+      const contextFor = (sessionId: string) =>
+        sessionContext(
+          {
+            hasUI: true,
+            mode: "tui",
+            isProjectTrusted: () => false,
+            ui: { notify },
+            model: undefined,
+            modelRegistry: { getAvailable: () => [] },
+          },
+          sessionId,
+        );
+      const warnings = () => Arr.filter(notify.mock.calls, ([, level]) => level === "warning");
+      const reviewerModel = (ctx: ExtensionToolContext) =>
+        Effect.map(
+          profileCards(application.tools, ctx, { profile: "reviewer" }),
+          ([reviewer]) => reviewer?.candidates[0]?.model,
+        );
+      const reload = (ctx: ReturnType<typeof contextFor>) =>
+        Effect.gen(function* () {
+          yield* settle(() =>
+            application.emit("session_shutdown", ctx, {
+              type: "session_shutdown",
+              reason: "reload",
+            }),
+          );
+          application = register();
+          yield* settle(() =>
+            application.emit("session_start", ctx, { type: "session_start", reason: "reload" }),
+          );
+        });
+
+      const first = contextFor("startup-set-first");
+      yield* settle(() =>
+        application.emit("session_start", first, { type: "session_start", reason: "startup" }),
+      );
+      expect(yield* reviewerModel(first)).toBe("openai/flagged");
+      yield* settle(() => application.emit("session_tree", first));
+      expect(yield* reviewerModel(first)).toBe("openai/flagged");
+      yield* reload(first);
+      expect(yield* reviewerModel(first)).toBe("openai/flagged");
+      expect(warnings()).toEqual([]);
+
+      flag = "missing";
+      yield* settle(() =>
+        application.emit("session_shutdown", first, { type: "session_shutdown", reason: "new" }),
+      );
+      const second = contextFor("startup-set-second");
+      yield* settle(() =>
+        application.emit("session_start", second, { type: "session_start", reason: "new" }),
+      );
+      expect(yield* reviewerModel(second)).toBe("openai/default");
+      expect(warnings()).toHaveLength(1);
+
+      // The reload keeps the session's baseline, so the flag isn't ignored again.
+      yield* reload(second);
+      expect(yield* reviewerModel(second)).toBe("openai/default");
+      expect(warnings()).toHaveLength(1);
+      yield* settle(() =>
+        application.emit("session_shutdown", second, { type: "session_shutdown", reason: "quit" }),
+      );
     },
   );
 });
