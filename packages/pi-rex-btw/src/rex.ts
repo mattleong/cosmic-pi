@@ -14,7 +14,7 @@ import {
   type BoundedProcessRunner,
 } from "pi-cosmic-core/platform/process";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
-import type { ChildCommand, RexLocation } from "./launch.ts";
+import type { ChildCommand } from "./launch.ts";
 
 const COMMAND_TIMEOUT_MILLIS = 15_000;
 const PROCESS_CLEANUP_MILLIS = 1_000;
@@ -40,13 +40,19 @@ const SplitSchema = Schema.fromJsonString(
   }),
 );
 
-export interface RexSplitInput {
-  readonly sessionId: string;
+interface RexAnchor {
+  readonly callerBlockId: string;
   readonly anchorBlockId: string;
+}
+
+export interface RexSplitInput extends RexAnchor {
   readonly direction: "right" | "below";
   readonly cwd: string;
   readonly command: ChildCommand;
 }
+
+// A full block ID scopes Rex to the session that currently contains that pane.
+const anchorFlags = (anchor: RexAnchor) => ["-s", anchor.callerBlockId, "-b", anchor.anchorBlockId];
 
 // The CLI needs only its server address and ordinary process variables. The new pane's
 // environment comes from the Rex server, not from this process.
@@ -147,10 +153,10 @@ export const makeRexClient = (
     );
 
   return {
-    paneColumns: Effect.fn("RexClient.paneColumns")(function* (location: RexLocation) {
+    paneColumns: Effect.fn("RexClient.paneColumns")(function* (anchor: RexAnchor) {
       const stdout = yield* run(
-        ["block", "call", "-s", location.sessionId, "-b", location.blockId, "size"],
-        location.blockId,
+        ["block", "call", ...anchorFlags(anchor), "size"],
+        anchor.anchorBlockId,
         false,
       );
       const size = yield* decode(
@@ -164,10 +170,7 @@ export const makeRexClient = (
       const stdout = yield* run(
         [
           "split",
-          "-s",
-          input.sessionId,
-          "-b",
-          input.anchorBlockId,
+          ...anchorFlags(input),
           "--split",
           input.direction,
           "-c",

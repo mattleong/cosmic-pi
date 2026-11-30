@@ -25,9 +25,10 @@ const ENVIRONMENT = {
   PI_SESSION_FILE: "/sessions/parent.jsonl",
 };
 
+const ANCHOR = { callerBlockId: "block:caller", anchorBlockId: "block:anchor" };
+
 const SPLIT: RexSplitInput = {
-  sessionId: "session:s",
-  anchorBlockId: "block:anchor",
+  ...ANCHOR,
   direction: "right",
   cwd: "/projects/demo",
   command: { startsShell: true, argv: ["/bin/zsh", "-i", "-c", 'exec "$0" "$@"', "pi", "x; y"] },
@@ -62,6 +63,7 @@ describe("Rex client", () => {
         REX_SERVER: "unix:///tmp/rex.sock",
       });
       const args = request?.args ?? [];
+      expect(args.slice(1, 5)).toEqual(["-s", ANCHOR.callerBlockId, "-b", ANCHOR.anchorBlockId]);
       expect(args).toContain("--shell=none");
       expect(args.slice(args.indexOf("--") + 1)).toEqual(SPLIT.command.argv);
     }),
@@ -101,17 +103,22 @@ describe("Rex client", () => {
       );
       expect((yield* Effect.flip(spawnFailure.rex.split(SPLIT))).reason).toBe("failed");
       const sizeFailure = client(() => Effect.succeed(result({ code: 1, stderr: "boom" })));
-      const location = { sessionId: "session:s", blockId: "block:b" };
-      expect((yield* Effect.flip(sizeFailure.rex.paneColumns(location))).reason).toBe("failed");
+      expect((yield* Effect.flip(sizeFailure.rex.paneColumns(ANCHOR))).reason).toBe("failed");
     }),
   );
 
-  it.effect("reads a pane's width", () =>
+  it.effect("reads the anchor width in the caller's Rex session", () =>
     Effect.gen(function* () {
-      const { rex } = client(() =>
+      const { rex, requests } = client(() =>
         Effect.succeed(result({ stdout: '{"columns":140,"rows":40,"owner":null}' })),
       );
-      expect(yield* rex.paneColumns({ sessionId: "session:s", blockId: "block:b" })).toBe(140);
+      expect(yield* rex.paneColumns(ANCHOR)).toBe(140);
+      expect(requests[0]?.args.slice(2, 6)).toEqual([
+        "-s",
+        ANCHOR.callerBlockId,
+        "-b",
+        ANCHOR.anchorBlockId,
+      ]);
     }),
   );
 });

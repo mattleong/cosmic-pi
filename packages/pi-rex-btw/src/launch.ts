@@ -18,7 +18,11 @@ const MAX_PROMPT_BYTES = 64 * 1024;
 // Shells that accept `-i -c script name args...` with POSIX positional parameters.
 const POSIX_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "dash", "zsh", "ksh", "mksh"]);
 
-const BoundedId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
+const RexBlockIdSchema = Schema.String.check(
+  Schema.isPattern(/^block:\S+$/u),
+  Schema.isMaxLength(256),
+);
+const decodeRexBlockId = decodeUnknownOrUndefined(RexBlockIdSchema);
 const SessionIdSchema = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(128),
@@ -30,10 +34,7 @@ const SessionFileSchema = Schema.String.check(
 );
 const ParentReferenceSchema = Schema.Struct({ id: SessionIdSchema, path: SessionFileSchema });
 const decodeParentReference = decodeUnknownOrUndefined(ParentReferenceSchema);
-const RexLocationSchema = Schema.Struct({ sessionId: BoundedId, blockId: BoundedId });
-const decodeRexLocation = decodeUnknownOrUndefined(RexLocationSchema);
 
-export type RexLocation = typeof RexLocationSchema.Type;
 export type ParentReference = typeof ParentReferenceSchema.Type;
 
 export interface ChildModel {
@@ -57,8 +58,8 @@ export interface ChildCommand {
   readonly argv: ReadonlyArray<string>;
 }
 
-export const rexLocation = (environment: Readonly<NodeJS.ProcessEnv>): RexLocation | undefined =>
-  decodeRexLocation({ sessionId: environment.REX_SESSION, blockId: environment.REX_BLOCK });
+export const rexBlockId = (environment: Readonly<NodeJS.ProcessEnv>): string | undefined =>
+  decodeRexBlockId(environment.REX_BLOCK);
 
 /** Flag values and host session fields; anything other than valid strings is rejected. */
 type MarkerValue = string | boolean | undefined;

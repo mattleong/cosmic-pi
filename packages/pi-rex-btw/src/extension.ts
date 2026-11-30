@@ -24,7 +24,7 @@ import {
   parseParentReference,
   promptProblem,
   REX_UNAVAILABLE_MESSAGE,
-  rexLocation,
+  rexBlockId,
 } from "./launch.ts";
 import { registerParentConversation } from "./parent/application.ts";
 import { isRegularFile, registerParentReference } from "./parent-reference.ts";
@@ -129,8 +129,8 @@ export default function rexBtw(pi: ExtensionAPI): void {
   pi.on("session_start", (_event, ctx) => {
     const host = captureSessionHost(ctx);
     const environment = process.env;
-    const location = rexLocation(environment);
-    if (!Predicate.isTagged(host, "Captured") || host.aborted || location === undefined)
+    const callerBlockId = rexBlockId(environment);
+    if (!Predicate.isTagged(host, "Captured") || host.aborted || callerBlockId === undefined)
       return slot.shutdown();
     return slot
       .start(
@@ -139,7 +139,7 @@ export default function rexBtw(pi: ExtensionAPI): void {
           cwd: host.cwd,
           shell: environment.SHELL,
           extensionPath: PACKAGE_DIRECTORY,
-          location,
+          callerBlockId,
         },
         host.signal,
       )

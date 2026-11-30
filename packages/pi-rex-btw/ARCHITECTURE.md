@@ -30,9 +30,11 @@ saves no child sessions, and never closes panes.
 
 ## Lifecycle
 
-Session start inside Rex (`REX_SESSION` and `REX_BLOCK` set) creates the runtime; elsewhere no
-runtime exists and `/btw` explains that it needs a Rex pane. Shutdown disposes the runtime and
-forgets the newest pane; panes and their Pi processes stay with the user.
+Session start inside Rex (`REX_BLOCK` set) creates the runtime; elsewhere no runtime exists and
+`/btw` explains that it needs a Rex pane. The client scopes each call to the session that currently
+holds the caller pane, using its block ID so the command follows the caller if its tab moves.
+Shutdown disposes the runtime and forgets the newest pane; panes and their Pi processes stay with
+the user.
 
 In a child, session start also loads trusted preview settings and starts the parent-conversation
 runtime when the parent flags decode, then registers the tool and publishes its replay renderer,

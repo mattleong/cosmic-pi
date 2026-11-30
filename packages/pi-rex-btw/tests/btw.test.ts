@@ -24,8 +24,8 @@ const fakeRex = (columns = 120) => {
   const state: FakeRex = { splits: [], closed: new Set() };
   let next = 0;
   const contract: RexClientContract = {
-    paneColumns: (location) =>
-      state.closed.has(location.blockId)
+    paneColumns: (anchor) =>
+      state.closed.has(anchor.anchorBlockId)
         ? Effect.fail(RexBtwError.make({ reason: "anchorMissing", message: "gone" }))
         : Effect.succeed(columns),
     split: (input) => {
@@ -43,7 +43,7 @@ const btwLayer = (rex: Layer.Layer<RexClient>) =>
     cwd: "/projects/demo",
     extensionPath: "/extensions/pi-rex-btw/",
     shell: "/bin/zsh",
-    location: { sessionId: "session:s", blockId: CALLER },
+    callerBlockId: CALLER,
   }).pipe(Layer.provide(rex));
 
 describe("BTW pane placement", () => {

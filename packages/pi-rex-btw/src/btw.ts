@@ -3,14 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
-import { childCommand, splitDirection, type ChildLaunch, type RexLocation } from "./launch.ts";
+import { childCommand, splitDirection, type ChildLaunch } from "./launch.ts";
 import { RexClient } from "./rex.ts";
 
 export interface RexBtwInput {
   readonly cwd: string;
   readonly extensionPath: string;
   readonly shell: string | undefined;
-  readonly location: RexLocation;
+  readonly callerBlockId: string;
 }
 
 export type BtwRequest = Omit<ChildLaunch, "shell" | "extensionPath">;
@@ -26,11 +26,10 @@ const makeRexBtw = Effect.fn("RexBtw.make")(function* (input: RexBtwInput) {
     anchorBlockId: string,
     request: BtwRequest,
   ) {
-    const anchor = { sessionId: input.location.sessionId, blockId: anchorBlockId };
+    const anchor = { callerBlockId: input.callerBlockId, anchorBlockId };
     const columns = yield* rex.paneColumns(anchor);
     const blockId = yield* rex.split({
-      sessionId: anchor.sessionId,
-      anchorBlockId,
+      ...anchor,
       direction: splitDirection(columns),
       cwd: input.cwd,
       command: childCommand({
@@ -45,13 +44,13 @@ const makeRexBtw = Effect.fn("RexBtw.make")(function* (input: RexBtwInput) {
 
   const open = Effect.fn("RexBtw.open")(function* (request: BtwRequest) {
     const previous = yield* Ref.get(lastBlock);
-    if (previous === undefined) return yield* splitBeside(input.location.blockId, request);
+    if (previous === undefined) return yield* splitBeside(input.callerBlockId, request);
     return yield* splitBeside(previous, request).pipe(
       Effect.catchIf(
         (error) => error.reason === "anchorMissing",
         () =>
           Ref.set(lastBlock, undefined).pipe(
-            Effect.andThen(splitBeside(input.location.blockId, request)),
+            Effect.andThen(splitBeside(input.callerBlockId, request)),
           ),
       ),
     );

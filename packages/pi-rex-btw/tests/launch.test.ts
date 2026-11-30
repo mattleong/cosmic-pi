@@ -6,7 +6,6 @@ import {
   childCommand,
   parseParentReference,
   promptProblem,
-  rexLocation,
   type ChildLaunch,
 } from "../src/launch.ts";
 
@@ -82,14 +81,5 @@ describe("input admission", () => {
     expect(parseParentReference(PARENT.id, "/a\nb.jsonl")).toBeUndefined();
     expect(parseParentReference(PARENT.id, undefined)).toBeUndefined();
     expect(parseParentReference(true, PARENT.path)).toBeUndefined();
-  });
-
-  it("requires both Rex session and pane identifiers", () => {
-    expect(rexLocation({ REX_SESSION: "session:a", REX_BLOCK: "block:b" })).toEqual({
-      sessionId: "session:a",
-      blockId: "block:b",
-    });
-    expect(rexLocation({ REX_SESSION: "session:a" })).toBeUndefined();
-    expect(rexLocation({ REX_SESSION: "", REX_BLOCK: "block:b" })).toBeUndefined();
   });
 });

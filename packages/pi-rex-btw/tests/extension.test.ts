@@ -41,7 +41,7 @@ const harness = (sessionFile?: string) => {
 
 /** Places the session in a Rex pane whose `rex` binary lives in `binDirectory`. */
 const stubRexPane = (binDirectory: string): void => {
-  vi.stubEnv("REX_SESSION", "session:s");
+  vi.stubEnv("REX_SESSION", undefined);
   vi.stubEnv("REX_BLOCK", "block:b");
   vi.stubEnv("REX_BIN_DIR", binDirectory);
 };
@@ -96,7 +96,7 @@ describe("/btw", () => {
     }).pipe(Effect.scoped, Effect.provide(nodeFilePlatformLayer)),
   );
 
-  it.effect("opens a pane that asks the question given after the command", () =>
+  it.effect("opens a pane with the question when Rex exports only the pane ID", () =>
     Effect.gen(function* () {
       const rex = yield* fakeRex;
       const h = harness(rex.sessionFile);
@@ -111,7 +111,7 @@ describe("/btw", () => {
 
   it.effect("explains that it needs a Rex pane when the session runs elsewhere", () =>
     Effect.gen(function* () {
-      vi.stubEnv("REX_SESSION", undefined);
+      vi.stubEnv("REX_SESSION", "session:s");
       vi.stubEnv("REX_BLOCK", undefined);
       const h = harness();
       yield* h.started;
