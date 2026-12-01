@@ -582,12 +582,13 @@ describe("Cosmic UI extension", () => {
         yield* emit(h, "session_start");
         expect(h.exec).toHaveBeenCalledTimes(3);
         const footer = capturedFooter(h, 0, { getGitBranch: () => "main" });
+        expect(Arr.join(footer.render(100), "\n")).toContain("?1");
         h.exec.mockResolvedValueOnce(execResult("## main...origin/main\n"));
 
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
         expect(h.exec).toHaveBeenCalledTimes(4);
         const cleanFooter = Arr.join(footer.render(100), "\n");
-        expect(cleanFooter).not.toMatch(/!1 \?1|1 modified/u);
+        expect(cleanFooter).not.toContain("?1");
 
         yield* emit(h, "session_shutdown");
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));

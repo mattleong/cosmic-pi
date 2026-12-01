@@ -3,6 +3,7 @@ import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
+import type { CosmicFooterColor } from "../protocol/protocol.ts";
 
 export interface FooterGitStatus {
   staged: number;
@@ -69,26 +70,22 @@ export function applyGitNumstat(status: FooterGitStatus, output: string): Footer
   return { ...status, linesAdded, linesRemoved };
 }
 
-// Git-prompt signs: `!` modified and `=` conflicted keep `~` meaning "about", and `⇡`/`⇣` keep
-// `↑`/`↓` for token direction.
 const GIT_STATUS_PARTS = [
-  ["conflicts", "=", "conflicted"],
-  ["staged", "+", "staged"],
-  ["modified", "!", "modified"],
-  ["untracked", "?", "untracked"],
-  ["ahead", "⇡", "ahead"],
-  ["behind", "⇣", "behind"],
-] as const satisfies ReadonlyArray<readonly [keyof FooterGitStatus, string, string]>;
+  ["conflicts", "≠", "error"],
+  ["staged", "☑", "success"],
+  ["modified", "✎", "warning"],
+  ["untracked", "?", "accent"],
+  ["ahead", "⇡", "muted"],
+  ["behind", "⇣", "muted"],
+] as const satisfies ReadonlyArray<readonly [keyof FooterGitStatus, string, CosmicFooterColor]>;
 
-/**
- * `!1 ?1 ⇡2` compactly, or `1 modified · 1 untracked · 2 ahead` when labeled: a label replaces its
- * sign rather than following it.
- */
-export function formatGitStatus(status: FooterGitStatus, labeled = false): string {
-  return Arr.join(
-    Arr.flatMap(GIT_STATUS_PARTS, ([key, sign, label]) =>
-      status[key] ? [labeled ? `${status[key]} ${label}` : `${sign}${status[key]}`] : [],
-    ),
-    labeled ? " · " : " ",
+export interface GitCounter {
+  readonly text: string;
+  readonly color: CosmicFooterColor;
+}
+
+export function gitCounters(status: FooterGitStatus): GitCounter[] {
+  return Arr.flatMap(GIT_STATUS_PARTS, ([key, glyph, color]) =>
+    status[key] ? [{ text: `${glyph}${status[key]}`, color }] : [],
   );
 }

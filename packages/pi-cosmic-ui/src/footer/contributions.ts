@@ -10,6 +10,7 @@ import type {
   CosmicFooterTheme,
 } from "../protocol/protocol.ts";
 import { clipToWidth, INLINE_SEPARATOR } from "../manager/chrome.ts";
+import type { GitCounter } from "./git.ts";
 import { webHyperlink } from "./hyperlink.ts";
 
 export function alignSides(left: string, right: string, width: number): string {
@@ -59,11 +60,34 @@ function contributionColor(contribution: CosmicFooterTextContribution): CosmicFo
   return "accent";
 }
 
+/** Built-in counter metadata stays local to rendering, outside the producer protocol. */
+export type FooterRenderEntry = CosmicFooterTextContribution & {
+  readonly gitCounters?: readonly GitCounter[];
+};
+
 export function tone(
   theme: CosmicFooterTheme,
-  contribution: CosmicFooterTextContribution,
+  contribution: FooterRenderEntry,
   text: string,
 ): string {
+  if (contribution.gitCounters) {
+    const counters = contribution.gitCounters;
+    const raw = Arr.join(
+      Arr.map(counters, (counter) => counter.text),
+      " ",
+    );
+    // Decorations can prefix the fitted text. Color only the built-in counters, not the prefix.
+    if (Fn.pipe(text, Str.endsWith(raw))) {
+      const prefix = Fn.pipe(text, Str.slice(0, text.length - raw.length));
+      return (
+        (prefix ? theme.fg(contributionColor(contribution), prefix) : "") +
+        Arr.join(
+          Arr.map(counters, (counter) => theme.fg(counter.color, counter.text)),
+          " ",
+        )
+      );
+    }
+  }
   const speedMark = contribution.id === "effort" ? /^⚡+/u.exec(text)?.[0] : undefined;
   if (speedMark) {
     const effort = Fn.pipe(text, Str.slice(speedMark.length));

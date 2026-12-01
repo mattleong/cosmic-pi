@@ -11,8 +11,8 @@ import type {
   CosmicFooterStatusContribution,
   CosmicFooterTextContribution,
 } from "../protocol/protocol.ts";
-import { DEFAULT_CONTRIBUTION_ORDER } from "./contributions.ts";
-import { formatGitStatus, type FooterGitStatus } from "./git.ts";
+import { DEFAULT_CONTRIBUTION_ORDER, type FooterRenderEntry } from "./contributions.ts";
+import { gitCounters, type FooterGitStatus } from "./git.ts";
 import type { FooterHostProjection } from "../boundary/host-footer-projection.ts";
 import type { FooterTotals } from "../boundary/host-usage.ts";
 
@@ -136,37 +136,31 @@ const branchContributions = (
   ];
 };
 
-const gitTone = (gitStatus: FooterGitStatus): CosmicFooterTextContribution["tone"] => {
-  if (gitStatus.conflicts) return "error";
-  const dirty =
-    gitStatus.staged + gitStatus.modified + gitStatus.untracked + gitStatus.conflicts > 0;
-  return dirty ? "warning" : "success";
-};
-
 const GIT_LINE_STATS = [
   ["linesAdded", "+"],
   // Count summaries use the Unicode minus; ASCII `-` stays a diff line prefix.
   ["linesRemoved", "−"],
 ] as const satisfies ReadonlyArray<readonly [keyof FooterGitStatus, string]>;
 
-const gitContributions = (
-  gitStatus: FooterGitStatus | undefined,
-): CosmicFooterTextContribution[] => {
+const gitContributions = (gitStatus: FooterGitStatus | undefined): FooterRenderEntry[] => {
   if (!gitStatus) return [];
-  const result: CosmicFooterTextContribution[] = [];
-  const gitText = formatGitStatus(gitStatus, true);
-  if (gitText)
+  const result: FooterRenderEntry[] = [];
+  const counters = gitCounters(gitStatus);
+  if (counters.length) {
     result.push({
       kind: "text",
       id: "git",
       region: "identity",
-      text: gitText,
-      compactText: formatGitStatus(gitStatus),
-      tone: gitTone(gitStatus),
+      text: Arr.join(
+        Arr.map(counters, (counter) => counter.text),
+        " ",
+      ),
+      gitCounters: counters,
       align: "right",
       priority: 80,
       order: 300,
     });
+  }
   const lineStats = Arr.flatMap(GIT_LINE_STATS, ([key, sign]) =>
     gitStatus[key] ? [`${sign}${gitStatus[key]}`] : [],
   );
