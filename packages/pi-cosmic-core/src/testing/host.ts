@@ -116,6 +116,7 @@ export const extensionApiFixture = (overrides: Partial<ExtensionAPI> = {}): Exte
       sendMessage: ignore,
       sendUserMessage: ignore,
       appendEntry: ignore,
+      appendUsage: ignore,
       setSessionName: ignore,
       getSessionName: () => undefined,
       setLabel: ignore,

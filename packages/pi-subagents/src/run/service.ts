@@ -68,6 +68,7 @@ import {
   emptySessionUsageLedger,
   sessionUsageLocked,
   takeUnrecordedUsageLocked,
+  type SessionUsageCharge,
 } from "./session-usage.ts";
 import { sessionStartOperations } from "./session-starts.ts";
 import { sessionClosed } from "./session-owned.ts";
@@ -92,7 +93,7 @@ export interface SubagentServiceOptions {
   /** Subagent usage that earlier runtimes recorded in this session. */
   readonly restoredSessionUsage?: SubagentUsage | undefined;
   /** Records usage in the session once a run's assignment settles, and at shutdown. */
-  readonly recordSessionUsage?: ((usage: SubagentUsage) => void) | undefined;
+  readonly recordSessionUsage?: ((charge: SessionUsageCharge) => void) | undefined;
   readonly notify?: (
     notification: SubagentNotification,
   ) => SubagentNotificationDelivery | undefined | void;

@@ -20,7 +20,6 @@ import { shellFailure } from "./builtin-failure-shell";
 import { compactIssueSeverity, mergeCompactIssues, type CompactIssue } from "./compact-issues";
 import {
   bashCommandIssues,
-  hasRetainedOutput,
   outputLimitProjection,
   readIssues,
   secretIssues,
@@ -250,7 +249,7 @@ function builtinFailure(tool: BuiltinCompactTool, output: string, issues: readon
     return { outcome: "cancelled" as const, issues: [] };
   const lines = Str.split(Str.trimEnd(details), /\r?\n/u);
   if (tool !== "bash") return fileFailure(tool, details, lines);
-  return shellFailure(details, lines, hasRetainedOutput(issues));
+  return shellFailure(details, lines, issues);
 }
 
 function secretInputSources(

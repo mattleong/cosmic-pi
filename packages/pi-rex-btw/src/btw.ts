@@ -9,11 +9,12 @@ import { RexClient } from "./rex.ts";
 export interface RexBtwInput {
   readonly cwd: string;
   readonly extensionPath: string;
+  readonly agentDirectory: string | undefined;
   readonly shell: string | undefined;
   readonly callerBlockId: string;
 }
 
-export type BtwRequest = Omit<ChildLaunch, "shell" | "extensionPath">;
+export type BtwRequest = Omit<ChildLaunch, "shell" | "extensionPath" | "agentDirectory">;
 
 const makeRexBtw = Effect.fn("RexBtw.make")(function* (input: RexBtwInput) {
   const rex = yield* RexClient;
@@ -36,6 +37,7 @@ const makeRexBtw = Effect.fn("RexBtw.make")(function* (input: RexBtwInput) {
         ...request,
         shell: input.shell,
         extensionPath: input.extensionPath,
+        agentDirectory: input.agentDirectory,
       }),
     });
     yield* Ref.set(lastBlock, blockId);

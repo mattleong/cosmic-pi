@@ -13,6 +13,7 @@ const PARENT = { id: "019fd4cd-4c88-7564-8b67-3b917b42df51", path: "/sessions/pa
 
 const launch = (overrides: Partial<ChildLaunch> = {}): ChildLaunch => ({
   extensionPath: "/extensions/pi-rex-btw/",
+  agentDirectory: undefined,
   shell: "/bin/zsh",
   prompt: undefined,
   model: undefined,
@@ -56,6 +57,15 @@ describe("child command", () => {
     expect(args).toContain(`--rex-btw-parent=${PARENT.id}`);
     expect(args).toContain(`--rex-btw-parent-file=${PARENT.path}`);
     expect(args).not.toContain("--");
+    expect(args).not.toContain("--agent-dir");
+  });
+
+  it("keeps the parent's moved config directory, before any message", () => {
+    const args = piArgs(
+      childCommand(launch({ agentDirectory: "/work/.pi-profile", prompt: "--help me" })),
+    );
+    expect(Arr.join(args, " ")).toContain("--agent-dir /work/.pi-profile");
+    expect(args.indexOf("--agent-dir")).toBeLessThan(args.indexOf("--"));
   });
 
   it("passes prompts that look like options or file attachments as messages", () => {

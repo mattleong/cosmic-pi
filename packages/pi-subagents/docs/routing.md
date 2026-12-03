@@ -55,7 +55,8 @@ Optional root `delegation` follows the same precedence ([Delegation settings](se
 
 ### Session usage
 
-- The footer shows the session's known subagent cost, which includes evicted runs and earlier runtimes: each run's usage is appended as a `pi-subagents-usage` custom session entry (never sent to the model) when its assignment settles and when the runtime ends. `/reload`, `/tree`, and resume restore the sum across every branch, because navigating back refunds nothing. A fork keeps the entries on its path.
+- Each run's usage is appended with `pi.appendUsage()` as a Pi usage entry of kind `subagent` (never sent to the model) when its assignment settles and when the runtime ends, so Pi's footer, session stats, and per-model breakdown count subagent spend beside the session's own. Each entry names the run's agent or profile and the `provider/model` it was using when the child reported the usage, so a run that switches models is charged to each. The child reports only a total cost, so the entry's cost components are estimates from the model's base catalog rates, and its total is the reported figure.
+- The subagent status shows the session's known subagent cost, which includes evicted runs and earlier runtimes. `/reload`, `/tree`, and resume restore it from the `subagent` usage entries across every branch, as Pi's own totals do, because navigating back refunds nothing. A fork keeps the entries on its path.
 - Usage since a run last settled is lost if Pi crashes, so the total is a lower bound.
 
 ## Custom agents

@@ -45,6 +45,8 @@ export interface ChildModel {
 export interface ChildLaunch {
   /** This package, loaded explicitly so the child understands the parent markers. */
   readonly extensionPath: string;
+  /** The parent's Pi config directory when it was moved; a new pane doesn't inherit the variable. */
+  readonly agentDirectory: string | undefined;
   readonly shell: string | undefined;
   readonly prompt: string | undefined;
   readonly model: ChildModel | undefined;
@@ -91,6 +93,7 @@ const promptArgument = (prompt: string): string =>
 
 const piArguments = (launch: ChildLaunch): ReadonlyArray<string> => [
   "pi",
+  ...(launch.agentDirectory === undefined ? [] : ["--agent-dir", launch.agentDirectory]),
   "--no-session",
   // Pi rejects unregistered flags, and the child may not load this package from settings (for
   // example when the parent used `pi -e`). Pi skips the duplicate when settings also load it.

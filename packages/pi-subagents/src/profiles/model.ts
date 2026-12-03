@@ -51,7 +51,7 @@ const SAFE_NATIVE_MODEL_SELECTOR = /^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/;
 export const isSafeNativeModelSelector = (selector: string): boolean =>
   selector.length <= MAX_PROFILE_MODEL_SELECTOR_CHARS && SAFE_NATIVE_MODEL_SELECTOR.test(selector);
 
-const splitPiModelSelector = (
+export const splitPiModelSelector = (
   selector: string,
 ): { readonly provider: string; readonly model: string } | undefined => {
   const slash = Option.getOrElse(Fn.pipe(selector, Str.indexOf("/")), () => -1);

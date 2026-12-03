@@ -152,7 +152,8 @@ const shellInvocation = (
 ): ShellInvocation => {
   if (request.shellPath !== undefined)
     return { file: request.shellPath, args: ["-c", request.command] };
-  // Pi feeds the command on stdin only for a legacy Windows WSL shell, which never applies here.
+  // Pi passes the command on stdin or in an environment variable only for Windows shells, which
+  // never apply here: on POSIX it always follows `args`.
   const config = getShellConfig(host.shellPath);
   const command = host.commandPrefix
     ? `${host.commandPrefix}\n${request.command}`

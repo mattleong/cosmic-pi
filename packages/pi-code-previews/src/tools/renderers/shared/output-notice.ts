@@ -12,7 +12,7 @@ import { numericArg } from "../../data/args";
 type SplitOutput = { readonly lines: string[]; readonly notice: string | undefined };
 
 const LISTING_NOTICE = /^\[[^\r\n]+\]$/u;
-const SHELL_NOTICE = /^\[Showing .+\. Full output: .+\]$/u;
+const SHELL_NOTICE = /^\[Showing .+\. (?:Full output|Could not save the full output): .+\]$/u;
 
 function splitTrailingNotice(lines: string[], notice: RegExp): SplitOutput {
   const last = lines.at(-1);

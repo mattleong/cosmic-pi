@@ -1,5 +1,5 @@
 import {
-  decodeKittyPrintable,
+  decodePrintableKey,
   isKeyRepeat,
   Key,
   matchesKey,
@@ -57,7 +57,7 @@ export const decodeFullScreenPrintable = (data: string): string | undefined => {
   const printable =
     data.length === 1 && Option.exists(Str.charCodeAt(data, 0), (code) => code >= 32)
       ? data
-      : decodeKittyPrintable(data);
+      : decodePrintableKey(data);
   return printable !== undefined && Option.contains(Str.charCodeAt(printable, 0), 127)
     ? undefined
     : printable;

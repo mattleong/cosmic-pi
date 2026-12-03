@@ -178,6 +178,7 @@ describe("Rex native Pi bootstrap", () => {
         expect(session.getActiveToolNames()).not.toContain("edit");
         yield* Effect.promise(() => runtime.newSession());
         expect(runtime.session.sessionId).not.toBe(session.sessionId);
+        expect(runtime.session.sessionManager.getSessionDir()).toBe(sessions);
         expect(Arr.sort(runtime.session.getActiveToolNames(), Order.String)).toEqual([
           "codemode",
           "read",

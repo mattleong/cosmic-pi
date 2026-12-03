@@ -3,7 +3,7 @@
 /** Native Node entrypoint for the child Pi inside a Rex terminal. Pi owns the TUI and session. */
 import { readFileSync, statSync } from "node:fs";
 import * as nodeHttp from "node:http";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as Schema from "effect/Schema";
 import { REX_PROMPT_EVENT } from "./rex-prompt.mjs";
@@ -169,7 +169,7 @@ function childOptions(sdk, args) {
 }
 
 /**
- * Mirrors the Pi 1.6 CLI's createRuntime factory using only public SDK operations. Services
+ * Mirrors the Pi 1.8 CLI's createRuntime factory using only public SDK operations. Services
  * (including provider and extension registrations) belong to the effective session cwd.
  * @param {Sdk} sdk
  * @param {string[]} args Exactly child-process.ts's sessionArgs, without a CLI executable or mode.
@@ -187,8 +187,10 @@ export async function createRexPiRuntime(
   // means only an existing fork or resume; losing its history must stop the launch.
   if (policy.session && !statSync(policy.session).size)
     throw new Error("Empty Rex child session file.");
+  // Like --session-dir for a fresh run, the opened file's private run folder is the custom session
+  // directory, so /new, /fork, /clone and /resume in the pane stay out of the project's sessions.
   const sessionManager = policy.session
-    ? sdk.SessionManager.open(policy.session)
+    ? sdk.SessionManager.open(policy.session, dirname(policy.session))
     : sdk.SessionManager.create(cwd, policy.sessionDir);
   sessionManager.appendSessionInfo(policy.name);
 
@@ -305,6 +307,10 @@ export async function createRexPiRuntime(
 
 /** @param {string[]} args */
 export async function runRexPiHost(args) {
+  // Pi's CLI takes the terminal's program-resume token (OSC 7577) before anything starts a process.
+  // A run's session belongs to the root, so this pane never reports a resume command, and neither
+  // may the shells and tools it starts.
+  delete process.env.OSC7577_TOKEN;
   const sdk = await loadRexPiSdk();
   const globalSettings = sdk.SettingsManager.create(process.cwd(), sdk.getAgentDir(), {
     projectTrusted: false,

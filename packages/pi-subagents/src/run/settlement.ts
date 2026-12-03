@@ -46,11 +46,12 @@ import {
   type SettlementState,
 } from "./settlement-outcome.ts";
 import { isScopeClosed } from "./session-owned.ts";
+import { accrueRunUsageLocked } from "./session-usage.ts";
 import { foldRunWarnings, foldUserRunWarnings } from "./warnings.ts";
 
 interface RunSettlementDependencies extends Pick<
   RunContext,
-  "ownerScope" | "withLock" | "publish" | "sendPeerNotices"
+  "ownerScope" | "withLock" | "publish" | "sendPeerNotices" | "sessionUsage"
 > {
   readonly delivery: RunNotificationDelivery;
   readonly closeRecordScope: RunRecordCleanup["closeRecordScope"];
@@ -118,12 +119,14 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     claimTurnInputDrain,
     settleCompletedWorkspace,
     archiveReport,
+    sessionUsage,
   } = dependencies;
 
   const mergeUsageLocked = (record: RunRecord, usage: SubagentUsage) => {
     const merged = addUsage(record.view.usage, usage);
     if (merged === record.view.usage) return Effect.void;
     record.view = { ...record.view, usage: merged };
+    accrueRunUsageLocked(sessionUsage, record, usage);
     return publish;
   };
 

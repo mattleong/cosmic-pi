@@ -139,6 +139,8 @@ export default function rexBtw(pi: ExtensionAPI): void {
           cwd: host.cwd,
           shell: environment.SHELL,
           extensionPath: PACKAGE_DIRECTORY,
+          // Pi sets the variable for `--agent-dir` too; the default directory needs no flag.
+          agentDirectory: environment.PI_CODING_AGENT_DIR ? getAgentDir() : undefined,
           callerBlockId,
         },
         host.signal,

@@ -99,7 +99,7 @@ function childIssues(call: NativeCodemodeCall): CompactIssue[] {
  */
 function shellExitMessage(text: string): string | undefined {
   const lines = Str.split(Str.trimEnd(text), /\r?\n/u);
-  const [first] = shellFailure(text, lines, true).issues;
+  const [first] = shellFailure(text, lines, []).issues;
   return first?.code === "shell-exit" || first?.code === "shell-timeout"
     ? first.message
     : undefined;

@@ -2,24 +2,48 @@ import type { RunRecord } from "./internal.ts";
 import { emptyUsage, isTerminalRunState, type SubagentUsage } from "./model.ts";
 import { addUsage } from "./state.ts";
 
+/** Usage one run spent with one model that the session record does not hold yet. */
+export interface SessionUsageCharge {
+  /** The run's `provider/model` selector when the child reported the usage. */
+  readonly model: string;
+  /** The run's custom agent, or else its profile. */
+  readonly note?: string | undefined;
+  readonly usage: SubagentUsage;
+}
+
 /**
  * The session's known subagent usage: what earlier runtimes of this session recorded, runs this
- * runtime already evicted, and current runs. It also remembers how much of each current run's
- * usage the session record already holds. The service owns the only instance, under the run lock.
+ * runtime already evicted, and current runs. It also holds each current run's usage the session
+ * record does not hold yet, by model. The service owns the only instance, under the run lock.
  */
 export interface SessionUsageLedger {
   readonly restored: SubagentUsage;
   retired: SubagentUsage;
-  readonly recorded: WeakMap<RunRecord, SubagentUsage>;
+  readonly unrecorded: WeakMap<RunRecord, Map<string, SubagentUsage>>;
 }
 
 export const emptySessionUsageLedger = (
   restored: SubagentUsage = emptyUsage(),
-): SessionUsageLedger => ({ restored, retired: emptyUsage(), recorded: new WeakMap() });
+): SessionUsageLedger => ({ restored, retired: emptyUsage(), unrecorded: new WeakMap() });
 
 const withoutContext = (usage: SubagentUsage): SubagentUsage => {
   const { contextPercent: _context, ...counted } = usage;
   return counted;
+};
+
+/**
+ * Holds usage the run just merged for the session record, charged to the model the run was using
+ * then: a child's reply updates the run's model before the usage it reports after that reply.
+ */
+export const accrueRunUsageLocked = (
+  ledger: SessionUsageLedger,
+  record: RunRecord,
+  usage: SubagentUsage,
+): void => {
+  const byModel = ledger.unrecorded.get(record) ?? new Map<string, SubagentUsage>();
+  const { model } = record.view;
+  byModel.set(model, addUsage(byModel.get(model) ?? emptyUsage(), withoutContext(usage)));
+  ledger.unrecorded.set(record, byModel);
 };
 
 export const retireRunUsageLocked = (ledger: SessionUsageLedger, record: RunRecord): void => {
@@ -35,18 +59,6 @@ export const sessionUsageLocked = (
   return total;
 };
 
-const usageSince = (current: SubagentUsage, recorded: SubagentUsage): SubagentUsage => {
-  const cost = current.cost === undefined ? undefined : current.cost - (recorded.cost ?? 0);
-  return {
-    input: current.input - recorded.input,
-    output: current.output - recorded.output,
-    cacheRead: current.cacheRead - recorded.cacheRead,
-    cacheWrite: current.cacheWrite - recorded.cacheWrite,
-    totalTokens: current.totalTokens - recorded.totalTokens,
-    ...(cost !== undefined && { cost }),
-  };
-};
-
 const isEmptyUsage = (usage: SubagentUsage): boolean =>
   usage.input === 0 &&
   usage.output === 0 &&
@@ -56,23 +68,25 @@ const isEmptyUsage = (usage: SubagentUsage): boolean =>
   (usage.cost ?? 0) === 0;
 
 /**
- * Takes the usage each run gained since the session record last saw it. Unless `includeActive`,
- * only runs whose assignment has settled are taken, so the record grows once per assignment
- * instead of once per child turn.
+ * Takes each run's usage the session record does not hold yet, one charge per model. Unless
+ * `includeActive`, only runs whose assignment has settled are taken, so the record grows once per
+ * assignment instead of once per child turn.
  */
 export const takeUnrecordedUsageLocked = (
   ledger: SessionUsageLedger,
   records: Iterable<RunRecord>,
   includeActive = false,
-): ReadonlyArray<SubagentUsage> => {
-  const taken: SubagentUsage[] = [];
+): ReadonlyArray<SessionUsageCharge> => {
+  const taken: SessionUsageCharge[] = [];
   for (const record of records) {
-    const { state, usage } = record.view;
+    const { state, agent, profile } = record.view;
     if (!includeActive && !isTerminalRunState(state) && state !== "paused") continue;
-    const delta = usageSince(usage, ledger.recorded.get(record) ?? emptyUsage());
-    if (isEmptyUsage(delta)) continue;
-    ledger.recorded.set(record, withoutContext(usage));
-    taken.push(delta);
+    const byModel = ledger.unrecorded.get(record);
+    if (!byModel) continue;
+    ledger.unrecorded.delete(record);
+    const note = agent ?? profile;
+    for (const [model, usage] of byModel)
+      if (!isEmptyUsage(usage)) taken.push({ model, usage, ...(note && { note }) });
   }
   return taken;
 };

@@ -5,9 +5,13 @@ import type { CompactIssue } from "./compact-issues";
 import { exitIssueMessage, exitStatusMeaning, outputFailureLine } from "./process-failure";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
 import { escapeControlChars } from "../shared/terminal-text";
+import { hasOutputSaveFailure, hasRetainedOutput, outputSaveFailedIssue } from "./builtin-issues";
 
 const EXITED = /^Command exited with code -?\d+$/u;
 const ABORTED = "Command aborted";
+// Pi's footer for truncated output: where the full output went, or why it couldn't be saved.
+const RETAINED_FOOTER = /^\[(Showing .+\. Full output: .+)\]$/u;
+const UNSAVED_FOOTER = /^\[Showing .+?\. Could not save the full output: (.+)\]$/u;
 // When the shell exited before the timeout and only its background processes kept the tool
 // waiting, Pi adds a sentence saying so, which the timeout issue keeps as its detail.
 const TIMED_OUT =
@@ -31,7 +35,11 @@ export function withoutShellStatus(lines: string[]): string[] {
   return EXITED.test(last) || last === ABORTED || TIMED_OUT.test(last) ? beforeLast(lines) : lines;
 }
 
-export function shellFailure(details: string, lines: string[], retained: boolean) {
+/**
+ * A failed shell command's issues. `known` are the issues its result details already gave, so a
+ * footer they state isn't reported twice; a thrown failure (timeout, abort) has none.
+ */
+export function shellFailure(details: string, lines: string[], known: readonly CompactIssue[]) {
   const last = lines.at(-1) ?? details;
   const timeout = TIMED_OUT.exec(last);
   const issues: CompactIssue[] = [];
@@ -59,9 +67,10 @@ export function shellFailure(details: string, lines: string[], retained: boolean
       code: "failure",
       message: firstLineMessage(details, "Command failed"),
     });
-  const footer = retained
-    ? undefined
-    : /^\[(Showing .+\. Full output: .+)\]$/u.exec(beforeLast(lines).at(-1) ?? "")?.[1];
-  if (footer) issues.push({ severity: "info", code: "shell-retained-output", message: footer });
+  const footer = beforeLast(lines).at(-1) ?? "";
+  const retained = hasRetainedOutput(known) ? undefined : RETAINED_FOOTER.exec(footer)?.[1];
+  if (retained) issues.push({ severity: "info", code: "shell-retained-output", message: retained });
+  const unsaved = hasOutputSaveFailure(known) ? undefined : UNSAVED_FOOTER.exec(footer)?.[1];
+  if (unsaved) issues.push(outputSaveFailedIssue(unsaved));
   return { outcome, issues };
 }

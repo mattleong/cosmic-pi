@@ -21,4 +21,10 @@ describe("FullScreenKeymap", () => {
     ).toBeUndefined();
     expect(decodeFullScreenPrintable("\x7f")).toBeUndefined();
   });
+
+  it("reads shifted shortcuts from Kitty and xterm modifyOtherKeys sequences alike", () => {
+    const keymap = new FullScreenKeymap();
+    for (const shiftedG of ["G", "\x1b[71;2u", "\x1b[27;2;71~"])
+      expect(keymap.resolve(shiftedG, { mode: "navigation" })).toMatchObject({ action: "last" });
+  });
 });

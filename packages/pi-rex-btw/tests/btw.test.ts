@@ -42,6 +42,7 @@ const btwLayer = (rex: Layer.Layer<RexClient>) =>
   RexBtw.layer({
     cwd: "/projects/demo",
     extensionPath: "/extensions/pi-rex-btw/",
+    agentDirectory: undefined,
     shell: "/bin/zsh",
     callerBlockId: CALLER,
   }).pipe(Layer.provide(rex));

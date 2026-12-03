@@ -24,7 +24,7 @@ export interface CodexTransportReset {
 // Pi closes pooled sockets even when a reply is streaming over them, so a busy session defers the
 // reset to the next provider headers, which Pi emits before a request acquires its socket. Pi's
 // cache warmer replays requests through the same hook and may do so mid-reply; this assumes it never
-// warms Codex, which holds while Codex models have no `promptCache` lifetimes (as in Pi 1.4's
+// warms Codex, which holds while Codex models have no `promptCache` lifetimes (as in Pi 1.8's
 // catalog; a models.json override could add them).
 export function createCodexTransportReset(
   reset: (ctx: ExtensionContext) => void,

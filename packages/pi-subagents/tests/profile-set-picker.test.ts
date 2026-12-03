@@ -87,4 +87,18 @@ describe("saved profile-set library", () => {
       target: { scope: "global", name: "broken" },
     });
   });
+
+  it.each([
+    ["plain", ["G", "O", "L", "D"]],
+    ["xterm modifyOtherKeys", ["\x1b[27;2;71~", "\x1b[27;2;79~", "\x1b[27;2;76~", "\x1b[27;2;68~"]],
+  ])("searches with shifted letters typed as %s input", (_encoding, keys) => {
+    const picker = makePicker();
+    picker.component.handleInput("/");
+    for (const key of keys) picker.component.handleInput(key);
+    picker.component.handleInput("\r");
+    expect(picker.close).toHaveBeenCalledWith({
+      action: "edit",
+      target: { scope: "global", name: "gold" },
+    });
+  });
 });

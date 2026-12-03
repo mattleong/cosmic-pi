@@ -147,3 +147,24 @@ describe("listing limits", () => {
     expect(expanded).toContain("Use limit=4");
   });
 });
+
+describe("bash output that couldn't be saved", () => {
+  const reason = "ENOSPC: no space left on device, write";
+  const value = textResult(
+    `line 3\nline 4\n\n[Showing lines 3-4 of 4. Could not save the full output: ${reason}]`,
+    { truncation: { truncated: true, truncatedBy: "lines" }, fullOutputError: reason },
+  );
+  const args = { command: "cat build.log" };
+
+  test.each(["preview", "compact"] as const)(
+    "%s style warns collapsed and keeps Pi's footer out of the output",
+    (style) => {
+      const collapsed = render("bash", style, args, value, false);
+      expect(collapsed).not.toContain("Could not save the full output");
+      expect(collapsed).toContain("⚠");
+      const expanded = render("bash", style, args, value, true);
+      expect(expanded).toContain("ENOSPC");
+      expect(expanded).not.toMatch(/^\s*\[Showing lines/mu);
+    },
+  );
+});

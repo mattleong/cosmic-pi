@@ -5,6 +5,7 @@ import {
 } from "../../src/tools/builtin-projection";
 import type { BuiltinCompactTool } from "../../src/tools/builtin-subject";
 import { issueMessageStyleProblems } from "../../src/testing/issue-messages";
+import type { CompactIssue } from "../../src/tools/compact-issues";
 import { builtinProjectionPolicy } from "../support/render";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
@@ -145,6 +146,65 @@ describe("builtin failure classification", () => {
       outcome: "cancelled",
       issues: [],
     });
+  });
+});
+
+const saveFailures = (issues: readonly CompactIssue[] | undefined) =>
+  Arr.filter(issues ?? [], ({ code }) => code === "output-save-failed");
+
+describe("bash output that couldn't be saved", () => {
+  const reason = "ENOSPC: no space left on device, write";
+  const footer = `[Showing lines 3-4 of 4. Could not save the full output: ${reason}]`;
+  const details = { truncation: { truncated: true }, fullOutputError: reason };
+  const bash = { args: { command: "cat build.log" } };
+
+  it("warns that the full output is lost and keeps Pi's reason for expansion", () => {
+    const summary = projectBuiltinCompactSummary("bash", {
+      ...base,
+      ...bash,
+      result: { content: [{ type: "text", text: `line 3\nline 4\n\n${footer}` }], details },
+    });
+    expect(summary?.outcome).toBe("warning");
+    expect(summary?.issues).toMatchObject([
+      { severity: "warning", code: "output-truncated" },
+      { severity: "warning", code: "output-save-failed" },
+    ]);
+    const [failure] = saveFailures(summary?.issues);
+    expect(failure?.detail).toContain("ENOSPC");
+    for (const { message, severity } of summary?.issues ?? [])
+      expect(issueMessageStyleProblems(message, { severity })).toEqual([]);
+  });
+
+  it("a saved file keeps clipping informational", () => {
+    const summary = projectBuiltinCompactSummary("bash", {
+      ...base,
+      ...bash,
+      result: {
+        content: [{ type: "text", text: "line 4" }],
+        details: { ...details, fullOutputError: "", fullOutputPath: "/tmp/pi-bash.log" },
+      },
+    });
+    expect(summary?.outcome).toBe("success");
+    expect(saveFailures(summary?.issues)).toEqual([]);
+  });
+
+  it("reports the save failure once for a failed command, from details or Pi's footer", () => {
+    const exited = failed("bash", `line 3\nline 4\n\n${footer}\n\nCommand exited with code 1`, {
+      ...bash,
+      result: { content: [], details },
+    });
+    expect(exited?.issues?.[0]).toMatchObject({ code: "shell-exit" });
+    expect(saveFailures(exited?.issues)).toHaveLength(1);
+    // A timeout is thrown, so its result has no details; the footer is the only evidence.
+    const timedOut = failed(
+      "bash",
+      `line 3\nline 4\n\n${footer}\n\nCommand timed out after 30 seconds`,
+      bash,
+    );
+    expect(timedOut?.issues?.[0]).toMatchObject({ code: "shell-timeout" });
+    const [failure, ...rest] = saveFailures(timedOut?.issues);
+    expect(rest).toEqual([]);
+    expect(failure).toMatchObject({ severity: "warning", detail: reason });
   });
 });
 

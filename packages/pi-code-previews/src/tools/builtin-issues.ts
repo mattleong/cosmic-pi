@@ -1,5 +1,6 @@
 import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as Str from "effect/String";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
 import { ownField, ownObject, type HostObject } from "../shared/untrusted-value";
@@ -154,6 +155,19 @@ export const OUTPUT_TRUNCATED = {
 export const hasRetainedOutput = (issues: readonly CompactIssue[]) =>
   Arr.some(issues, ({ code, severity }) => code === OUTPUT_TRUNCATED.code && severity === "info");
 
+/** Pi kept the truncated output but couldn't save the full output to a file, for `reason`. */
+export function outputSaveFailedIssue(reason: string): CompactIssue {
+  return {
+    severity: "warning",
+    code: "output-save-failed",
+    message: "Full output couldn't be saved",
+    detail: sanitizeDiagnosticContent(reason),
+  };
+}
+
+export const hasOutputSaveFailure = (issues: readonly CompactIssue[]) =>
+  Arr.some(issues, ({ code }) => code === "output-save-failed");
+
 export function outputLimitProjection(
   tool: "bash" | "grep" | "find" | "ls",
   details: HostObject | undefined,
@@ -170,7 +184,13 @@ export function outputLimitProjection(
     });
   else if (isTruncated(details))
     issues.push({ ...OUTPUT_TRUNCATED, detail: `Output truncated by ${tool}` });
-  if (tool === "bash") return { issues, counters };
+  if (tool === "bash") {
+    // Without a saved file, Pi states why the truncated output's full copy couldn't be written.
+    const saveError = ownField(details, "fullOutputError");
+    if (!(Predicate.isString(path) && path) && Predicate.isString(saveError) && Str.trim(saveError))
+      issues.push(outputSaveFailedIssue(saveError));
+    return { issues, counters };
+  }
   const limit = ownField(details, LIMIT_REACHED_FIELDS[tool]);
   if (Predicate.isNumber(limit) && Number.isSafeInteger(limit) && limit > 0)
     counters.push(`limit reached: ${limit}`);
