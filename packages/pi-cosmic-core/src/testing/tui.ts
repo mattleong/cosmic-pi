@@ -119,6 +119,7 @@ export const keybindingsFixture = (overrides: Partial<HostKeybindings> = {}): Ho
       getResolvedBindings: () => ({}),
       reload: ignore,
       getEffectiveConfig: () => ({}),
+      getLoadError: () => undefined,
     },
     overrides,
   );

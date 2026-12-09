@@ -291,8 +291,8 @@ describe("native scripted subagent workflows", () => {
     }),
   );
 
-  // Pi's codemode description lists an object result's field names but renders any other output
-  // schema, such as a union, in full on every request.
+  // Pi's codemode summarizes an object result's fields, one nested level deep, in each request's
+  // tool description; a union is summarized only as every variant's top-level field names.
   nativeTest("declares every script result as one object", () =>
     Effect.gen(function* () {
       const h = yield* nativeCodemodeSession(subagentServiceDouble({}));

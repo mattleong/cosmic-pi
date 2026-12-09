@@ -6,10 +6,13 @@ import {
   type MemberExpression,
   type NewExpression,
   type Pattern,
+  type SpreadElement,
 } from "acorn";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
+import * as Fn from "effect/Function";
+import * as Str from "effect/String";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { isNativeMcpName, isNativeMcpNamespaced } from "./native-mcp-identity";
 import type { HostContainer } from "../shared/untrusted-value";
@@ -20,7 +23,7 @@ const MAX_SOURCE_CHARS = 32768;
 const MAX_NODES = 4096;
 const MAX_DEPTH = 128;
 const ownSource = ownDataReader(Schema.String.check(Schema.isMaxLength(MAX_SOURCE_CHARS)));
-const helpers = new Set(["searchTools", "describeTool", "describeNamespace"]);
+const helpers = new Set(["api", "searchTools", "describeTool", "describeNamespace"]);
 
 export interface NativeDiscoveryIntent {
   readonly kind: "mcp" | "tools";
@@ -37,30 +40,66 @@ function literalText(node: AnyNode | undefined): string | undefined {
   return node?.type === "Literal" && Predicate.isString(node.value) ? node.value : undefined;
 }
 
-function mcpNamespace(value: string | undefined): boolean {
-  return value !== undefined && isNativeMcpNamespaced(value);
+// Pi matches discovery names loosely (any case, `.` or `/` for `__`, other non-identifier characters
+// as `_`). Only discovery arguments get that leniency; tool-name identity elsewhere stays exact.
+function looseMcpTarget(value: string | undefined, matches: (name: string) => boolean): boolean {
+  return (
+    value !== undefined &&
+    matches(
+      Fn.pipe(
+        value,
+        Str.trim,
+        Str.replaceAll(/[./]/g, "__"),
+        Str.replaceAll(/[^A-Za-z0-9_]/g, "_"),
+        Str.toLowerCase,
+      ),
+    )
+  );
 }
 
-function mcpSearch(call: CallExpression): boolean {
-  const options = call.arguments[1];
-  if (options?.type !== "ObjectExpression") return false;
+function mcpNamespace(value: string | undefined): boolean {
+  return looseMcpTarget(value, isNativeMcpNamespaced);
+}
+
+function mcpName(value: string | undefined): boolean {
+  return looseMcpTarget(value, isNativeMcpName);
+}
+
+/** The static `namespace` of a plain object literal; undefined when it is absent, repeated, or not plain. */
+function objectNamespace(node: AnyNode | null | undefined): string | undefined {
+  if (node?.type !== "ObjectExpression") return undefined;
   let namespace: string | undefined;
   let seen = false;
-  for (const property of options.properties) {
+  for (const property of node.properties) {
     if (
       property.type !== "Property" ||
       property.computed ||
       property.method ||
       property.kind !== "init"
     )
-      return false;
+      return undefined;
     const key = property.key.type === "Identifier" ? property.key.name : literalText(property.key);
     if (key !== "namespace") continue;
-    if (seen) return false;
+    if (seen) return undefined;
     seen = true;
     namespace = literalText(property.value);
   }
-  return mcpNamespace(namespace);
+  return namespace;
+}
+
+type ArgumentNode = Expression | SpreadElement | null;
+
+/** `api()` arguments as Pi reads them: array-literal arguments are flattened one level. */
+function apiEntries(call: CallExpression): readonly ArgumentNode[] {
+  return Arr.flatMap(call.arguments, (arg): readonly ArgumentNode[] =>
+    arg.type === "ArrayExpression" ? arg.elements : [arg],
+  );
+}
+
+function apiEntryTargetsMcp(entry: ArgumentNode): boolean {
+  return entry?.type === "ObjectExpression"
+    ? mcpNamespace(objectNamespace(entry))
+    : mcpName(literalText(entry ?? undefined));
 }
 
 const plumbingGlobals: ReadonlySet<string> = new Set(["console", "Promise"]);
@@ -292,18 +331,20 @@ function discoveryHelper(call: CallExpression, shadowed: ReadonlySet<string>): s
     call.callee.type !== "Identifier" ||
     !helpers.has(call.callee.name) ||
     shadowed.has(call.callee.name) ||
-    call.optional ||
-    Arr.some(call.arguments, (arg) => arg.type === "SpreadElement")
+    call.optional
   )
     return undefined;
-  return call.callee.name;
+  const entries = call.callee.name === "api" ? apiEntries(call) : call.arguments;
+  return Arr.some(entries, (entry) => entry?.type === "SpreadElement")
+    ? undefined
+    : call.callee.name;
 }
 
 function targetsMcp(call: CallExpression, helper: string): boolean {
-  if (helper === "searchTools") return mcpSearch(call);
+  if (helper === "api") return Arr.some(apiEntries(call), apiEntryTargetsMcp);
+  if (helper === "searchTools") return mcpNamespace(objectNamespace(call.arguments[1]));
   const name = literalText(call.arguments[0]);
-  if (helper === "describeNamespace") return mcpNamespace(name);
-  return name !== undefined && isNativeMcpName(name);
+  return helper === "describeNamespace" ? mcpNamespace(name) : mcpName(name);
 }
 
 function discoveryIntent(inspection: Inspection): NativeDiscoveryIntent | undefined {

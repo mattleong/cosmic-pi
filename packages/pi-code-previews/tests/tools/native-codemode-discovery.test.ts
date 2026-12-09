@@ -53,3 +53,50 @@ test("mixed or ambiguous executable operations veto discovery-only classificatio
   ])
     assert.equal(project(code)?.discoveryOnly, false, code);
 });
+
+test("api() calls with an explicit static MCP target are MCP discovery", () => {
+  for (const code of [
+    'return await api("mcp__docs");',
+    'return await api("MCP__Docs");',
+    'return await api("mcp__docs.lookup");',
+    'return await api("read_mcp_resource");',
+    'return await api(["github", "mcp__docs__lookup"]);',
+    'return await api({ query: "search pages", namespace: "mcp__docs" });',
+    'return await api({ namespace: "Mcp__Docs" });',
+    'return await api("github", { query: "latest release" }, "mcp__docs");',
+  ])
+    assert.deepEqual(project(code), { kind: "mcp", discoveryOnly: true }, code);
+});
+
+test("api() calls without an explicit static MCP target stay tool discovery", () => {
+  for (const code of [
+    'return await api("github");',
+    'return await api("github.get_me");',
+    'return await api({ query: "search pages" });',
+    'return await api("github", { query: "latest release" });',
+    'return await api(["github", "notes"]);',
+    'return await api({ query: "search pages", namespace: name });',
+    'return await api([["mcp__docs"]]);',
+  ])
+    assert.deepEqual(project(code), { kind: "tools", discoveryOnly: true }, code);
+});
+
+test("api() calls with spread arguments or a shadowed api decline", () => {
+  for (const code of [
+    'return await api(...["mcp__docs"]);',
+    'return await api(["github", ...names, "mcp__docs"]);',
+    'const api = custom; return await api("mcp__docs");',
+    'function api() {} return await api("mcp__docs");',
+    'globalThis[key] = custom; return await api("mcp__docs");',
+  ])
+    assert.equal(project(code), undefined, code);
+});
+
+test("existing helpers accept MCP targets in any letter case", () => {
+  for (const code of [
+    'return await describeNamespace("MCP__Docs");',
+    'text(await searchTools("navigation", { namespace: "Mcp__Docs" }));',
+    'text(await describeTool("MCP__docs__lookup"));',
+  ])
+    assert.deepEqual(project(code), { kind: "mcp", discoveryOnly: true }, code);
+});

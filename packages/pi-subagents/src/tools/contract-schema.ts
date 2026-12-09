@@ -197,8 +197,9 @@ const StartContractSchema = Schema.Struct({
   ).check(Schema.isMaxLength(MAX_START_BATCH)),
 });
 
-// One struct rather than a union per outcome: Pi's codemode description summarizes an object's
-// fields but renders any other output schema in full on every request.
+// One struct rather than a union per outcome: Pi's codemode summarizes an object result's fields,
+// one nested level deep, in the tool description sent with every request, but a union only as
+// every variant's top-level field names, repeating shared fields and hiding nested ones.
 const AwaitContractSchema = Schema.Struct({
   ...envelope(SUBAGENT_TOOL_NAME.await),
   outcome: Schema.Literals([

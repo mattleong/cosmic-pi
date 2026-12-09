@@ -20,7 +20,7 @@ These are orchestration safeguards, not capability confinement: read-only Pi age
 
 ## Results and failures
 
-All six script-callable tools expose `outputSchema` and `structuredContent` with the exact `tool` name, so scripts receive objects rather than presentation text. Use `describeTool()` when the inline listing is too small. Middleware that replaces content may remove structured data, so check `tool` before using a result, and stop rather than guess when it is missing.
+All six script-callable tools expose `outputSchema` and `structuredContent` with the exact `tool` name, so scripts receive objects rather than presentation text. Pi's tool descriptions name each result's fields; `await api("agent_start")` shows a tool's full input and output types. Middleware that replaces content may remove structured data, so check `tool` before using a result, and stop rather than guess when it is missing.
 
 - **Models:** `fallbackProfile`, `profiles`, and any custom `agents` and fail-closed `invalidAgents`, optionally filtered. Each profile has its `id`, description, source, defaults, and declared-order `candidates` with model, effort, context, write intent, OpenAI fast mode, `status` (`eligible` or `skipped`), and reason. This is static eligibility, not readiness, and doesn't authorize substituting a model.
 - **Start:** `outcome` is `started`, `partial`, or `failed`. Request-ordered `launches` have `index` and `status`; successes add `runId`, the actual `profile`, and `modelOverride` when the item set `model`, and failures add `failure` and, after admitted-failure cleanup settles, optional `admittedRun` with its `runId` and `cleanup` disposition.
