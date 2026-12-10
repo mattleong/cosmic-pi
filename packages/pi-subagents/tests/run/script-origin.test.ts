@@ -52,7 +52,9 @@ describe("immutable script-origin subtree policy", () => {
     const f = localServiceFixture();
     return withService(f.layer, function* (service) {
       const scripted = yield* service.startScriptSessionOwned(request({ cwd: "/scripted" }));
-      const model = yield* service.startSessionOwned(request({ cwd: "/model" }));
+      const model = yield* service.startSessionOwned(
+        request({ cwd: "/model", writeIntent: "writer" }),
+      );
       const delegated = yield* service.startSessionOwnedFrom(
         model.id,
         request({ writeIntent: "writer" }),

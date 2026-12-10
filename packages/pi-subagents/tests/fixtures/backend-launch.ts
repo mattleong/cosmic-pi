@@ -21,6 +21,7 @@ export const backendLaunch = (
   projectTrusted: false,
   parentSessionId: "parent-session",
   systemPrompt: "Complete the fixture task.",
+  nestingLevels: 2,
   ...overrides,
 });
 

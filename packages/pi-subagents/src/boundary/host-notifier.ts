@@ -11,10 +11,11 @@ import type {
   SubagentNextCandidate,
   SubagentReportArchive,
   SubagentReportTruncation,
+  SubagentUsage,
   SubagentUserGuidance,
   SubagentWorkspaceOutcome,
 } from "../run/model.ts";
-import { indentQuestionLines, proposalGuidance } from "../tools/format.ts";
+import { indentQuestionLines, proposalGuidance, runResourceFacts } from "../tools/format.ts";
 import { completionNoticeRuns, reportPartlySaved } from "../ui/notice-facts.ts";
 import { displayName, noticeName, noticeText, type NoticeDetails } from "../ui/notice-details.ts";
 import {
@@ -26,7 +27,6 @@ import {
   type InlineReport,
   type RunBlock,
 } from "../tools/run-block.ts";
-import { runStateLabel } from "../ui/run-state.ts";
 
 export interface SubagentCompletionNotification {
   readonly id: string;
@@ -55,6 +55,10 @@ export interface SubagentCompletionNotification {
   readonly handOns?: number | undefined;
   /** What the user told the run directly during the assignment that ended in this outcome. */
   readonly userGuidance?: SubagentUserGuidance | undefined;
+  /** The run's time from its start to this outcome, in milliseconds. */
+  readonly duration?: number | undefined;
+  /** The run's usage up to this outcome. */
+  readonly usage?: SubagentUsage | undefined;
 }
 
 export type SubagentNotification =
@@ -107,7 +111,7 @@ export const completionBlock = (run: SubagentCompletionNotification): RunBlock =
     id: run.id,
     name: run.name,
     facts: [
-      runStateLabel(run.outcome),
+      ...runResourceFacts(run.outcome, run.duration, run.usage),
       run.profile,
       run.generation > 1
         ? `${run.outcome === "failed" ? "outcome" : "report"} ${run.generation}`

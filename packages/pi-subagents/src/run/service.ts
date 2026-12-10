@@ -26,6 +26,7 @@ import {
   type SubagentNotFoundError,
   type SubagentRuntimeClosedError,
 } from "./errors.ts";
+import { capacityUse, type CapacityUse } from "./admission.ts";
 import { agentMessageOperations } from "./agent-messages.ts";
 import type {
   AgentCaller,
@@ -81,7 +82,11 @@ import { writerSpawnPreparation } from "./writer-preparation.ts";
 import { WriterPools } from "./writer-pool.ts";
 import { workspaceControl, type WorkspaceCoordinatorContract } from "./workspace-control.ts";
 import { WorkspaceService } from "../workspace/service.ts";
-import type { WorktreeCreateSetup, WriterWorkspaceMode } from "../config/schema.ts";
+import type {
+  SubagentNestingPolicy,
+  WorktreeCreateSetup,
+  WriterWorkspaceMode,
+} from "../config/schema.ts";
 
 export interface SubagentServiceOptions {
   readonly writerWorkspaceMode?: WriterWorkspaceMode;
@@ -161,6 +166,11 @@ export interface SubagentServiceContract extends WorkspaceCoordinatorContract {
     nativeContext?: SubagentParentContext,
   ) => Effect.Effect<SubagentLaunchParent, SubagentError>;
   readonly visibleList: (callerRunId: string) => Effect.Effect<ReadonlyArray<SubagentRunView>>;
+  /** The slots `parentRunId`'s direct children and the whole tree hold now, with `nesting`'s limits. */
+  readonly capacityUse: (
+    parentRunId: string,
+    nesting: SubagentNestingPolicy,
+  ) => Effect.Effect<CapacityUse>;
   readonly authorizeTargets: (
     callerRunId: string,
     ids: ReadonlyArray<string>,
@@ -531,6 +541,8 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     sweepOrphanedWorkspaces: workspaces.sweepOrphanedWorkspaces,
     setWriterWorkspaceMode: workspaces.setWriterWorkspaceMode,
     captureLaunchParent: starts.captureLaunchParent,
+    capacityUse: (parentRunId, nesting) =>
+      Effect.sync(() => capacityUse(records, parentRunId, nesting)),
     ...visibilityOperations(runContext),
     send: Effect.fn("SubagentService.send")(agentMessages.sendFromUser),
     interrupt: Effect.fn("SubagentService.interrupt")(controls.interrupt),

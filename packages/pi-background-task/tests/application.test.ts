@@ -11,6 +11,8 @@ import { deferredPromise, extensionContextFixture, pollUntil } from "pi-cosmic-c
 import { signalProcess } from "pi-cosmic-core";
 import { fakeActivityHost } from "pi-cosmic-ui/activity/testing";
 import { afterEach, vi } from "vitest";
+import { formatSettingValue } from "../src/config/options.ts";
+import { DEFAULT_BACKGROUND_TASK_CONFIG } from "../src/config/schema.ts";
 import type { BackgroundTaskToolInput } from "../src/tools/schema.ts";
 import { applicationHost, decodeDetails, sessionContext } from "./support/application-host.ts";
 
@@ -19,9 +21,12 @@ afterEach(() => {
 });
 
 /** The guidelines a session's background_task registration carries. */
-const registeredGuidelines = (subagentChild: boolean) =>
+const registeredGuidelines = (subagentChild: boolean, settings?: { maxWaitSeconds: number }) =>
   Effect.gen(function* () {
-    const app = yield* applicationHost(() => Promise.resolve(), { subagentChild });
+    const app = yield* applicationHost(() => Promise.resolve(), {
+      subagentChild,
+      ...(settings && { settings }),
+    });
     const ctx = sessionContext();
     return yield* Effect.promise(() => app.emit("session_start", ctx)).pipe(
       Effect.map(() =>
@@ -36,6 +41,12 @@ const registeredGuidelines = (subagentChild: boolean) =>
       Effect.ensuring(Effect.promise(() => app.emit("session_shutdown", ctx))),
     );
   });
+
+/** Whether a guideline states this wait cap. */
+const statesCap = (guidelines: ReadonlyArray<string>, seconds: number) =>
+  Arr.some(guidelines, (guideline) =>
+    Fn.pipe(guideline, Str.includes(formatSettingValue("seconds", seconds))),
+  );
 
 describe("background-task Pi lifecycle", () => {
   it.effect.each([false, true])(
@@ -260,6 +271,19 @@ describe("background-task Pi lifecycle", () => {
         expect(root.length).toBeGreaterThan(0);
         expect(child).toEqual(expect.arrayContaining([...root]));
         expect(child.length).toBeGreaterThan(root.length);
+      }).pipe(Effect.scoped),
+    30_000,
+  );
+
+  it.live(
+    "states the wait cap the session applies",
+    () =>
+      Effect.gen(function* () {
+        const defaulted = yield* registeredGuidelines(false);
+        const configured = yield* registeredGuidelines(false, { maxWaitSeconds: 120 });
+        expect(statesCap(defaulted, DEFAULT_BACKGROUND_TASK_CONFIG.maxWaitSeconds)).toBe(true);
+        expect(statesCap(configured, 120)).toBe(true);
+        expect(statesCap(configured, DEFAULT_BACKGROUND_TASK_CONFIG.maxWaitSeconds)).toBe(false);
       }).pipe(Effect.scoped),
     30_000,
   );

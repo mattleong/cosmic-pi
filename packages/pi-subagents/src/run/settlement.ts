@@ -275,6 +275,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     finalText: string | undefined,
     settledError: GuidedText | undefined,
     report: SettledReport,
+    now: number,
   ) => {
     if (generation === undefined || state === "stopped") return;
     const warning = foldRunWarnings(record.warningSlots);
@@ -289,6 +290,8 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
       ...(warning && { warning }),
       ...(userWarning && userWarning !== warning && { userWarning }),
       ...(record.view.userGuidance && { userGuidance: record.view.userGuidance }),
+      duration: now - record.view.startedAt,
+      usage: record.view.usage,
     });
   };
 
@@ -310,7 +313,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
       record.pauseRequested = false;
       clearRunActivity(record);
       record.latestAssistantFullText = undefined;
-      queueCompletionLocked(record, state, generation, finalText, settledError, report);
+      queueCompletionLocked(record, state, generation, finalText, settledError, report, now);
       return { completedScope: scope, pauseOutcome: outcome };
     }).pipe(
       // Until the completion outbox owns them, nothing else owns the files this settlement

@@ -62,8 +62,8 @@ const pendingOutcome = (run: SubagentRunView, now: number | undefined) =>
  * A finished wait's model text: its summary, then one block per awaited run, which hands over
  * every claimed report, one per other run whose question ended the wait, and one per agent
  * message delivered to the caller during it, while slots remain. Delivered reports whose retained
- * copy is whole follow the blocks while they fit. A running run's block names its stall sign at
- * `now`.
+ * copy is whole follow the blocks while they fit. A running run's block names its run time and
+ * stall sign at `now`.
  */
 export const awaitResultText = (
   summary: string,
@@ -96,9 +96,10 @@ export const awaitResultText = (
         runViewBlock(
           run,
           completionReceipt === undefined ? pendingOutcome(run, now) : runViewOutcome(run, true),
+          now,
         ),
       ),
-      ...Arr.map(shownQuestions, (run) => runViewBlock(run, runViewOutcome(run, false))),
+      ...Arr.map(shownQuestions, (run) => runViewBlock(run, runViewOutcome(run, false), now)),
     ],
     Arr.map(shownMessages, formatMessageBlock),
   );
@@ -329,6 +330,7 @@ export function awaitExecutionFor(
           run.state === "completed" && deliveryAttemptedIds.has(run.id)
             ? { kind: "note", text: "Report delivery may have committed; agent_read gives it." }
             : pendingOutcome(run, now),
+          now,
         ),
       ),
     );

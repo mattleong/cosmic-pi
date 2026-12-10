@@ -134,10 +134,17 @@ describe("installed Pi child through the local launch path", () => {
             yield* readObservations(agentDirectory),
             (observation) => Fn.pipe(observation.prompt, Str.includes(SCRIPT.progressTask)),
           );
-          expect(assignment?.systemPrompt).toContain(childSystemPrompt(first));
+          expect(assignment?.systemPrompt).toContain(childSystemPrompt(first, 2));
           assert(assignment !== undefined);
+          // agent_profiles is registered but, as in the root, declared only once tool search loads it.
           expect(Arr.sort(assignment.tools, Order.String)).toEqual(
-            Arr.sort(childToolPolicy(activeTools, first.writeIntent).enabled, Order.String),
+            Arr.sort(
+              Arr.filter(
+                childToolPolicy(activeTools, first.writeIntent, 2).enabled,
+                (name) => name !== "agent_profiles",
+              ),
+              Order.String,
+            ),
           );
           // The installed Pi never declares file-mutation tools to a read-only child.
           expect(first.writeIntent).toBe("read-only");

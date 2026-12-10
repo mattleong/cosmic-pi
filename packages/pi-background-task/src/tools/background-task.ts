@@ -26,6 +26,7 @@ import {
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { toPiToolOutputSchema } from "pi-cosmic-core/schema/tool-output";
 import { composeToolComponent, renderToolHeader, toolRunningLine } from "pi-cosmic-ui/tool";
+import { formatSettingValue } from "../config/options.ts";
 import { type BackgroundTaskService } from "../task/service.ts";
 import {
   backgroundTaskActionLabel,
@@ -64,6 +65,11 @@ export interface BackgroundTaskToolOptions {
   readonly shell?: typeof withCodePreviewShell;
   /** Registers in a subagent's own Pi session, whose tasks stop when its run ends. */
   readonly subagentChild?: boolean;
+  /**
+   * The wait cap the activation's task service applies. Settings change only with a new
+   * activation, which registers the tool again, so the guideline can state it.
+   */
+  readonly maxWaitSeconds?: number;
 }
 
 interface BackgroundTaskRenderState {
@@ -74,6 +80,14 @@ const TITLE = "Background task";
 
 const SUBAGENT_GUIDELINE =
   "You are running as a subagent, so ending your turn ends your run and stops every background task you started, and a notify message can't reach you after that. Before your final report, wait for each task whose result the report needs and stop the tasks you no longer need.";
+
+const waitGuideline = (maxWaitSeconds: number | undefined): string => {
+  const cap =
+    maxWaitSeconds === undefined
+      ? "the maxWaitSeconds setting"
+      : `the maxWaitSeconds setting, ${formatSettingValue("seconds", maxWaitSeconds)} in this session`;
+  return `At a dependency barrier, use wait instead of polling status or logs. One wait blocks for at most ${cap}, and its result reports the applied limit, how long the task has run, and its recent output. A timeout leaves the task running; call wait again until it matches or completes. Output waits match the plain text that logs shows within one stream, without the [stderr] label. Set afterCursor to an earlier nextCursor to wait only for new output, because earlier retained output can match immediately.`;
+};
 
 const headingSubtitle = (
   args: Partial<BackgroundTaskToolInput>,
@@ -154,7 +168,11 @@ const previewInput = (
 export function registerBackgroundTaskTool(
   pi: ExtensionAPI,
   runner: BackgroundTaskToolRunner,
-  { shell = withCodePreviewShell, subagentChild = false }: BackgroundTaskToolOptions = {},
+  {
+    shell = withCodePreviewShell,
+    subagentChild = false,
+    maxWaitSeconds,
+  }: BackgroundTaskToolOptions = {},
 ): void {
   const tool = defineTool<
     typeof BackgroundTaskParameters,
@@ -169,7 +187,7 @@ export function registerBackgroundTaskTool(
     promptGuidelines: [
       "Use background_task only when a server, watcher, long test suite, or other command can run independently; use bash when validation or the next step must finish before responding.",
       ...(subagentChild ? [SUBAGENT_GUIDELINE] : []),
-      "At a dependency barrier, use wait instead of polling status or logs. The maxWaitSeconds setting (30 seconds by default) caps every wait, and the result reports the applied limit and the task's recent output. A timeout leaves the task running; call wait again until it matches or completes. Output waits match the plain text that logs shows within one stream, without the [stderr] label. Set afterCursor to an earlier nextCursor to wait only for new output, because earlier retained output can match immediately.",
+      waitGuideline(maxWaitSeconds),
       "In codemode, print a started task's ID at once: a script that fails later loses it while the task keeps running. A task's finished flag means it ended, not that it succeeded.",
       "A rejected or cancelled call may still have started or stopped a task, so check list before repeating a start. Task IDs and log cursors survive /reload in the same Pi session.",
     ],

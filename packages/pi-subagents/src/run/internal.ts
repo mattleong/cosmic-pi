@@ -18,6 +18,7 @@ import {
   type SubagentReportArchive,
   type SubagentReportTruncation,
   type SubagentRunView,
+  type SubagentUsage,
   type SubagentUserGuidance,
 } from "./model.ts";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
@@ -77,6 +78,10 @@ export interface CompletionGenerationRecord {
   readonly handOns?: number | undefined;
   /** What the user told the run directly during the assignment that ended in this outcome. */
   readonly userGuidance?: SubagentUserGuidance | undefined;
+  /** The run's time from its start to this outcome, in milliseconds. */
+  readonly duration?: number | undefined;
+  /** The run's usage up to this outcome. */
+  readonly usage?: SubagentUsage | undefined;
 }
 
 interface AssignmentState {
@@ -158,6 +163,8 @@ export interface RunRecord {
   initialization?: RunInitialization | undefined;
   replyPendingRequestId?: string | undefined;
   notificationGeneration: number;
+  /** The workspace-coordination notice the run last received, in its task or as a peer notice. */
+  peerNotice?: string | undefined;
   /** Counts failures too; view.reportGeneration is the latest accepted report's generation. */
   completionGeneration: number;
   warningSlots: RunWarningSlots;

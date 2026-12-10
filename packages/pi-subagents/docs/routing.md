@@ -48,6 +48,8 @@ Only the seven declared profile IDs are accepted. An explicit launch profile alw
 - The built-in `nesting` is `{ maxDirectChildren: 12, maxDepth: 3, maxActiveRuns: 16 }`. Each field is optional and merges over the scope below it. Direct children are an integer from 1 to 32, depth from 0 to 8, and `maxActiveRuns` from 1 to 64. A configured fraction is floored and a number outside the bounds clamped; a value that isn't a number takes the field's minimum, and a `nesting` value that isn't an object takes every minimum. Unknown keys are ignored.
 - Policy precedence is Session, trusted Project, Global, then built-in. A start batch captures one route and policy revision.
 - Admission counts active direct children and reservations for one parent, then active processes across the tree against `maxActiveRuns` (`tree_capacity`).
+- Each child learns at launch how many levels it may still nest, `maxDepth` minus its own depth under the launch's policy, through `PI_SUBAGENT_NESTING_LEVELS`. Below the limit its system prompt states that number and it registers the start and management tools, with `agent_profiles` deferred as in the root. At the limit it registers only `agent_list`, `agent_read`, `agent_send`, and `agent_contact_parent`, and its prompt carries no delegation guidance. A missing or malformed value fails closed to the limit. Admission still refuses a start past `maxDepth` with `nesting_depth_limit`, so a policy changed after launch is enforced either way.
+- A read-only run can start only read-only subagents: admission refuses its writer starts with `read_only_parent_writer_not_supported`, before any writer cwd or workspace is acquired, and the result tells the run to report the needed change to its parent instead. Script-origin subtrees are refused the same way with `scripted_subtree_writer_not_supported` ([native codemode](native-codemode.md)).
 
 Optional root `agents` declares [custom agents](#custom-agents) in global and trusted-project documents.
 
@@ -164,7 +166,7 @@ A launch freezes its route, the declared candidates and the one it selected, so 
 
 ## Public launch contract
 
-`agent_start` takes one array of agents, up to the caller's direct-child limit. Root calls create children of the virtual depth-0 root; authenticated nested calls create children of the caller's run. Neither schema accepts an ancestry override. Each item has:
+`agent_start` takes one array of agents, up to the caller's direct-child limit. Its result ends with the slots the caller's direct children and the whole tree hold under the session's configured limits (`Slots: 4/12 direct · 6/16 tree`), and marks a run whose route forked the caller's conversation. Root calls create children of the virtual depth-0 root; authenticated nested calls create children of the caller's run. Neither schema accepts an ancestry override. Each item has:
 
 - `task`, required;
 - `profile`, optional, defaulting to `generalist`;

@@ -75,6 +75,8 @@ export function registerAskUserTool(
     promptGuidelines: [...QUESTIONNAIRE_GUIDELINES],
     parameters: AskUserToolParameters,
     prepareArguments,
+    // A codemode script would hold one of Pi's few shared workers for the whole user wait.
+    exposure: "model-only",
     outputSchema: outputSchema(AskUserContractSchema),
     executionMode: "sequential",
     execute(_toolCallId, input, signal, onUpdate) {

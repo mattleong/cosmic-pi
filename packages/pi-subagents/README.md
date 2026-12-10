@@ -10,7 +10,7 @@ Background subagents for Pi on macOS and Linux. The main agent delegates work to
 - **Background by default.** Reports and failures arrive automatically; the agent waits only when it needs a result.
 - **Two-way supervision:** children can ask the parent questions and report progress; the parent can answer or guide them, interrupt, resume, or stop them. The main agent decides whether a subagent's question is yours to answer; one that is comes to you as an Ask User questionnaire that names the subagent, when that extension is installed, and opens in the subagent's own pane when you have it open. Subagents never question you directly.
 - **Agent messaging:** any agent in the session can list, message, and read any other, including the main agent.
-- **Nesting:** children can launch their own subagents, up to depth 3 with 12 direct children each by default.
+- **Nesting:** children can launch their own subagents, up to depth 3 with 12 direct children each by default. Each child is told how many more levels it can nest, and one at the limit doesn't get the tools to start subagents. Read-only runs can start only read-only subagents.
 - **Safe parallel writes:** per writer, either share the checkout with other writers on disjoint task scopes, or work in an isolated worktree whose proposal the parent applies in one step, or reviews and tests before applying. Proposals can also be revised onto the parent's current files.
 - **Workflow templates:** `/parallel-review`, `/review-loop`, and `/gather-context` prompt templates for common delegation patterns.
 - **Live view:** a run tree above the editor and the shared Activity manager, where you can also rename runs.
@@ -201,7 +201,7 @@ When you ask for a specific model, the agent can set it on one launch with `"mod
 
 ## How it works
 
-The root Pi session owns the coordinator: configuration, the run tree, backends, writer pools, and completion delivery; nested Pi sessions use authenticated proxy tools. Pi children talk over an RPC bridge. Writer leases are shared across Pi processes on the same machine. Shared-checkout writers in one directory coordinate by task scope and aren't isolated from each other; worktree writers edit a private Git worktree whose changes the parent applies. No subagent runs in an OS sandbox: read-only children lack Pi's `edit` and `write` tools and are told not to change files, and they never hold a writer lease. Stopping a run stops its subtree, and shutting down the root stops everything.
+The root Pi session owns the coordinator: configuration, the run tree, backends, writer pools, and completion delivery; nested Pi sessions use authenticated proxy tools. Pi children talk over an RPC bridge. Writer leases are shared across Pi processes on the same machine. Shared-checkout writers in one directory coordinate by task scope and aren't isolated from each other; worktree writers edit a private Git worktree whose changes the parent applies. No subagent runs in an OS sandbox: read-only children lack Pi's `edit` and `write` tools and are told not to change files, they never hold a writer lease, and admission refuses the writers they try to start. Stopping a run stops its subtree, and shutting down the root stops everything.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for ownership and lifecycle, and the docs for detail:
 

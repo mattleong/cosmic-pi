@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 import type { BackendLaunchRequest } from "../backend/model.ts";
-import { invalidRequest, type SubagentError, withGuidance } from "./errors.ts";
+import { invalidRequest, type SubagentError, withGuidance, withGuidanceClause } from "./errors.ts";
 import { isCleanupOwed, type RunRecord, type StoredRunView } from "./internal.ts";
 import {
   emptyUsage,
@@ -10,6 +10,7 @@ import {
   type StartSubagentRequest,
 } from "./model.ts";
 import { MAX_TASK_CHARS } from "./state.ts";
+import { DEFAULT_SUBAGENT_NESTING_POLICY } from "../config/schema.ts";
 import { childSystemPrompt } from "./tool-policy.ts";
 import { descendantRunIds } from "./tree.ts";
 import { formatCount } from "pi-cosmic-core/display";
@@ -18,7 +19,12 @@ export interface LaunchPlan {
   readonly request: StartSubagentRequest;
   readonly parentRunId: string;
   readonly cwd: string;
+  /** The run's own depth: 1 for a child of the main session. */
+  readonly depth: number;
 }
+
+/** The depth of a run started by `parent`, or by the main session. */
+export const childDepth = (parent: RunRecord | undefined): number => (parent?.view.depth ?? 0) + 1;
 
 interface LaunchIdentity {
   readonly id: string;
@@ -32,6 +38,17 @@ export const scriptOriginForStart = (
 ): boolean =>
   scriptedRoot ||
   (request.parentRunId !== undefined && records.get(request.parentRunId)?.scriptOrigin === true);
+
+// The run carries a read-only prompt and tool set, so a writer it started would change files on
+// its behalf.
+export const readOnlyParentWriterAdmissionError = () =>
+  invalidRequest(
+    "read_only_parent_writer_not_supported",
+    withGuidanceClause(
+      "A read-only run can start only read-only subagents",
+      "report the change that is needed to your parent instead.",
+    ),
+  );
 
 export const scriptedWriterAdmissionError = () =>
   invalidRequest(
@@ -59,8 +76,7 @@ export const validateStartRequest = (
 };
 
 export const initialRunView = (
-  { request, parentRunId, cwd }: LaunchPlan,
-  parent: RunRecord | undefined,
+  { request, parentRunId, cwd, depth }: LaunchPlan,
   id: string,
   now: number,
 ): StoredRunView => ({
@@ -72,7 +88,7 @@ export const initialRunView = (
     nextCandidate: nextRouteCandidate(request.routeContinuation),
   }),
   parentRunId,
-  depth: (parent?.view.depth ?? 0) + 1,
+  depth,
   selection: request.selection ?? {
     source: "profile-candidate",
     reason: "Profile route selection.",
@@ -101,25 +117,30 @@ export const initialRunView = (
 });
 
 export const backendLaunchRequest = (
-  { request, cwd }: LaunchPlan,
+  { request, cwd, depth }: LaunchPlan,
   { id, name }: LaunchIdentity,
-): BackendLaunchRequest => ({
-  runId: id,
-  name,
-  cwd,
-  context: request.context,
-  writeIntent: request.writeIntent,
-  openaiFastMode: request.openaiFastMode,
-  model: request.model,
-  effort: request.effort,
-  ...(request.runtimeApiKey && { runtimeApiKey: request.runtimeApiKey }),
-  activeTools: request.activeTools,
-  projectTrusted: request.projectTrusted,
-  parentSessionId: request.parentSessionId,
-  ...(request.parentSessionFile && { parentSessionFile: request.parentSessionFile }),
-  ...(request.parentLeafId && { parentLeafId: request.parentLeafId }),
-  systemPrompt: childSystemPrompt(request),
-});
+): BackendLaunchRequest => {
+  const { maxDepth } = request.nestingPolicy ?? DEFAULT_SUBAGENT_NESTING_POLICY;
+  const nestingLevels = Math.max(0, maxDepth - depth);
+  return {
+    runId: id,
+    name,
+    cwd,
+    context: request.context,
+    writeIntent: request.writeIntent,
+    openaiFastMode: request.openaiFastMode,
+    model: request.model,
+    effort: request.effort,
+    ...(request.runtimeApiKey && { runtimeApiKey: request.runtimeApiKey }),
+    activeTools: request.activeTools,
+    projectTrusted: request.projectTrusted,
+    parentSessionId: request.parentSessionId,
+    ...(request.parentSessionFile && { parentSessionFile: request.parentSessionFile }),
+    ...(request.parentLeafId && { parentLeafId: request.parentLeafId }),
+    systemPrompt: childSystemPrompt(request, nestingLevels),
+    nestingLevels,
+  };
+};
 
 export const isEvictionEligible = (
   records: ReadonlyMap<string, RunRecord>,

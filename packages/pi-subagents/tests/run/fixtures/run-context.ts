@@ -117,6 +117,7 @@ const launchFixture: BackendLaunchRequest = {
   projectTrusted: true,
   parentSessionId: "parent",
   systemPrompt: "",
+  nestingLevels: 2,
 };
 
 export const backendHandleFixture = (overrides: Partial<BackendHandle> = {}) =>

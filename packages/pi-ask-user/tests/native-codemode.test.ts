@@ -3,20 +3,24 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Fn from "effect/Function";
-import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
-import type { AskUserOutcome } from "../src/questionnaire/model.ts";
-import { nativeCodemodeSession } from "./support/native-codemode-session.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
+import type { AskUserOutcome } from "../src/questionnaire/model.ts";
+import { SCRIPTED_AWAIT_REFUSAL } from "../src/tools/ask-user-async.ts";
+import { nativeCodemodeSession } from "./support/native-codemode-session.ts";
 import {
   acquireService,
   asyncRequest,
+  keyedRequest,
   submitted as submittedOutcome,
 } from "./support/questionnaire.ts";
 
 const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeScripted = Schema.decodeUnknownSync(
+  Schema.Struct({ requestId: Schema.String, refusal: Schema.String, status: Schema.String }),
+);
 const literal = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const output = (text: string) => {
   const line = findOrUndefined(Str.split(text, "\n"), Str.startsWith("WORKFLOW_RESULT "));
@@ -24,92 +28,89 @@ const output = (text: string) => {
   return decodeOutput(Fn.pipe(line!, Str.slice("WORKFLOW_RESULT ".length)));
 };
 const print = (expression: string) => `text('WORKFLOW_RESULT ' + JSON.stringify(${expression}));`;
-const request = literal(asyncRequest);
-const envelope = { contract: "pi-ask-user/questionnaire", version: 1 };
 const submitted = submittedOutcome({
   key: "choice",
   kind: "choices",
   values: ["a"],
   labels: ["A"],
-  note: "Keep A",
 });
-const check = `function checked(value, tool) {
-  if (value.contract !== 'pi-ask-user/questionnaire' || value.version !== 1 || value.tool !== tool)
-    throw new Error('Unsupported questionnaire contract');
-  return value;
-}`;
 
-describe("native scripted questionnaire workflows", () => {
+// Opens every questionnaire; "choice" settles with `answer`, any other key stays open.
+const answeringService = (answer: Deferred.Deferred<AskUserOutcome>, seen: string[]) =>
+  acquireService((input, presence) =>
+    Effect.gen(function* () {
+      const key = input.questions[0]!.key;
+      seen.push(key);
+      if (presence) yield* Deferred.succeed(presence.opened, undefined);
+      return yield* key === "choice" ? Deferred.await(answer) : Effect.never;
+    }),
+  );
+
+describe("native scripted questionnaire boundary", () => {
   it.live(
-    "branches on submitted choices and text, and does not confuse cancellation with approval",
+    "keeps ask_user out of scripts while the model's own call still asks",
     () =>
       Effect.gen(function* () {
         const seen: string[] = [];
-        const service = yield* acquireService((input) =>
-          Effect.sync(() => {
-            const key = input.questions[0]!.key;
-            seen.push(key);
-            return Match.value(key).pipe(
-              Match.withReturnType<AskUserOutcome>(),
-              Match.when("choice", () => submitted),
-              Match.when("wording", () => ({
-                outcome: "submitted",
-                answers: [{ key, kind: "text", text: "Use the user's words", note: "Verbatim" }],
-              })),
-              Match.orElse(() => ({ outcome: "cancelled", answers: [] })),
-            );
-          }),
-        );
-        const h = yield* nativeCodemodeSession(service);
-        const result = yield* h.run(`
-        ${check}
-        const decision = checked(await tools.ask_user(${request}), 'ask_user');
-        let wording;
-        if (decision.outcome === 'submitted' && decision.answers[0].values.includes('a')) {
-          const followup = checked(await tools.ask_user({questions:[{key:'wording',title:'Wording',prompt:'What wording?',mode:'text'}]}), 'ask_user');
-          if (followup.outcome === 'submitted') wording = followup.answers[0].text;
-        }
-        const cancelled = checked(await tools.ask_user({questions:[{key:'cancel',title:'Cancel',prompt:'Another requirement?',mode:'text'}]}), 'ask_user');
-        ${print("{decision,wording,approved:cancelled.outcome === 'submitted',cancelled}")}
-      `);
-        expect(result.isError, result.text).toBe(false);
-        expect(output(result.text)).toEqual({
-          decision: { ...envelope, tool: "ask_user", ...submitted },
-          wording: "Use the user's words",
-          approved: false,
-          cancelled: { ...envelope, tool: "ask_user", outcome: "cancelled", answers: [] },
-        });
-        expect(seen).toEqual(["choice", "wording", "cancel"]);
+        const answer = yield* Deferred.make<AskUserOutcome>();
+        yield* Deferred.succeed(answer, submitted);
+        const h = yield* nativeCodemodeSession(yield* answeringService(answer, seen));
+        const scripted = yield* h.run(`
+          let reached;
+          try { await tools.ask_user(${literal(keyedRequest("choice"))}); reached = true; }
+          catch { reached = false; }
+          ${print("reached")}
+        `);
+        expect(output(scripted.text)).toBe(false);
+        expect(seen).toEqual([]);
+
+        const direct = yield* h.call("ask_user", keyedRequest("choice"));
+        expect(direct.isError, direct.text).toBe(false);
+        expect(direct.message.details).toEqual(submitted);
+        expect(seen).toEqual(["choice"]);
       }).pipe(Effect.provide(nodeFilePlatformLayer)),
     15_000,
   );
 
   it.live(
-    "aborting a blocking script joins its presenter and releases the queue for the next call",
+    "lets a script admit, inspect, and cancel async questionnaires but refuses its await",
     () =>
       Effect.gen(function* () {
-        const entered = yield* Deferred.make<void>();
-        const released = yield* Deferred.make<void>();
-        let blocking = true;
-        const service = yield* acquireService(() =>
-          blocking
-            ? Deferred.succeed(entered, undefined).pipe(
-                Effect.andThen(Effect.never),
-                Effect.ensuring(Deferred.succeed(released, undefined)),
-              )
-            : Effect.succeed(submitted),
-        );
-        const h = yield* nativeCodemodeSession(service);
-        const pending = yield* h.run(`await tools.ask_user(${request});`).pipe(Effect.forkScoped);
-        yield* Deferred.await(entered);
-        yield* Effect.promise(() => h.session.abort());
-        yield* Fiber.join(pending);
-        yield* Deferred.await(released);
-        blocking = false;
-        const later = yield* h.run(
-          `const answer = await tools.ask_user(${request}); ${print("answer")}`,
-        );
-        expect(output(later.text)).toEqual({ ...envelope, tool: "ask_user", ...submitted });
+        const seen: string[] = [];
+        const answer = yield* Deferred.make<AskUserOutcome>();
+        const h = yield* nativeCodemodeSession(yield* answeringService(answer, seen));
+        const scripted = yield* h.run(`
+          const admitted = await tools.ask_user_async(${literal(asyncRequest)});
+          const requestId = admitted.request.requestId;
+          let refusal;
+          try { await tools.ask_user_async_control({ action: 'await', requestId }); }
+          catch (error) { refusal = String(error?.message ?? error); }
+          const status = await tools.ask_user_async_control({ action: 'status', requestId });
+          ${print("{ requestId, refusal, status: status.requests[0].status }")}
+        `);
+        expect(scripted.isError, scripted.text).toBe(false);
+        const { requestId, refusal, status } = decodeScripted(output(scripted.text));
+        expect(refusal).toContain(SCRIPTED_AWAIT_REFUSAL);
+        expect(status).toBe("pending");
+
+        // The refused await left the questionnaire open for the model to await directly.
+        const awaiting = yield* h
+          .call("ask_user_async_control", { action: "await", requestId })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.succeed(answer, submitted);
+        const awaited = yield* Fiber.join(awaiting);
+        expect(awaited.isError, awaited.text).toBe(false);
+        expect(awaited.message.details).toMatchObject({
+          requests: [{ requestId, status: "submitted", outcome: submitted }],
+        });
+
+        const cancelling = yield* h.run(`
+          const admitted = await tools.ask_user_async(${literal({ ...asyncRequest, ...keyedRequest("later") })});
+          const cancelled = await tools.ask_user_async_control({ action: 'cancel', requestId: admitted.request.requestId });
+          ${print("cancelled.requests[0].status")}
+        `);
+        expect(output(cancelling.text)).toBe("cancelled");
+        expect(seen).toEqual(["choice", "later"]);
       }).pipe(Effect.provide(nodeFilePlatformLayer)),
     15_000,
   );

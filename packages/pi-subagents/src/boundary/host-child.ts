@@ -38,11 +38,11 @@ import { MAX_PARENT_MESSAGE_CHARS, MAX_TOOL_OUTPUT_CHARS } from "../run/limits.t
 import { clipUtf8Text } from "../run/state.ts";
 import {
   AGENT_TOOL_NAME,
-  AGENT_TOOL_NAMES,
+  childCoordinationToolNames,
   CONTACT_PARENT_TOOL_NAME,
   isAgentToolName,
   isCoordinationTool,
-  NESTED_SUBAGENT_TOOL_NAMES,
+  SUBAGENT_TOOL_NAME,
 } from "../run/tool-policy.ts";
 import {
   decodeSubagentProxyResult,
@@ -72,6 +72,7 @@ import { registerSubagentTools } from "../tools/subagent.ts";
 import { registerSubagentErrorReceipts } from "./host-tool-result.ts";
 import {
   capturePiParentContext,
+  childNestingLevels,
   consumeRuntimeApiCredentials,
   registerChildPiFastModeHook,
 } from "./host-child-pi.ts";
@@ -161,11 +162,14 @@ export function registerSubagentChildBridge(
   if (runtimeApi.apiKey && runtimeApi.provider)
     pi.registerProvider(runtimeApi.provider, { apiKey: runtimeApi.apiKey });
 
-  const proxyToolNames = [
-    ...NESTED_SUBAGENT_TOOL_NAMES,
-    ...AGENT_TOOL_NAMES,
-    CONTACT_PARENT_TOOL_NAME,
-  ];
+  // The root's nesting policy for this run, fixed at launch. At the limit, the child registers no
+  // tool that starts or manages subagents.
+  const nestingLevels = childNestingLevels(process.env);
+  // agent_profiles stays deferred, as in the root: tool search loads it and scripts call it.
+  const activatedToolNames = Arr.filter(
+    childCoordinationToolNames(nestingLevels),
+    (name) => name !== SUBAGENT_TOOL_NAME.models,
+  );
   const ipc = boundaries.openIpc();
   const pending = parentCorrelations<string>();
   const pendingProxy = parentCorrelations<AgentToolResult<unknown>>();
@@ -448,17 +452,18 @@ export function registerSubagentChildBridge(
       };
       try {
         input.detachPaneAsks = boundaries.paneAsks?.listen(presentInPane);
-        registerSubagentTools(
-          pi,
-          {
-            scheduleAnimation,
-            environment: { cwd: input.cwd, projectTrusted: input.projectTrusted },
-            proxyCall: call,
-            run: () => Promise.reject(new Error("Nested Pi uses the root coordinator proxy.")),
-          },
-          { receipts, owner },
-          withCodePreviewShell,
-        );
+        if (nestingLevels > 0)
+          registerSubagentTools(
+            pi,
+            {
+              scheduleAnimation,
+              environment: { cwd: input.cwd, projectTrusted: input.projectTrusted },
+              proxyCall: call,
+              run: () => Promise.reject(new Error("Nested Pi uses the root coordinator proxy.")),
+            },
+            { receipts, owner },
+            withCodePreviewShell,
+          );
         registerAgentTools(pi, {
           execute: callAgent,
           isScripted: (id) => receipts.isNested(owner, id),
@@ -467,7 +472,7 @@ export function registerSubagentChildBridge(
         });
         registerContactParent(input, token, scheduleAnimation);
         if (!isActivationCurrent(input, token)) throw new Error("Stale child activation.");
-        pi.setActiveTools([...new Set([...pi.getActiveTools(), ...proxyToolNames])]);
+        pi.setActiveTools([...new Set([...pi.getActiveTools(), ...activatedToolNames])]);
       } catch {
         deactivate(input);
         if (slot.isCurrent(token)) slot.shutdown().catch(() => undefined);

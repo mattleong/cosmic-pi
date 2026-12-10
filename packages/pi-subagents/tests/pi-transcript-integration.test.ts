@@ -88,8 +88,8 @@ describe("installed Pi transcript reconstruction", () => {
           settingsManager: settings,
           sessionManager: SessionManager.open(forkFile),
           resourceLoader: loader,
-          tools: [...childToolPolicy(["child_alpha", "child_beta"], "read-only").enabled],
-          excludeTools: Str.split(childToolPolicy([], "read-only").excluded, ","),
+          tools: [...childToolPolicy(["child_alpha", "child_beta"], "read-only", 0).enabled],
+          excludeTools: Str.split(childToolPolicy([], "read-only", 0).excluded, ","),
         });
         fake.setResponses([
           (context) => {

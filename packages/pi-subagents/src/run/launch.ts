@@ -76,8 +76,10 @@ import { foldRunWarnings, foldUserRunWarnings } from "./warnings.ts";
 import type { RunWorkspaceControl } from "./workspace-control.ts";
 import {
   backendLaunchRequest,
+  childDepth,
   initialRunView,
   isEvictionEligible,
+  readOnlyParentWriterAdmissionError,
   scriptOriginForStart,
   scriptedWriterAdmissionError,
   validateStartRequest,
@@ -164,10 +166,16 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
     sessionUsage,
   } = dependencies;
 
-  const enforceScriptedAdmissionLocked = (request: StartSubagentRequest, scriptedRoot: boolean) =>
-    request.writeIntent === "writer" && scriptOriginForStart(records, request, scriptedRoot)
-      ? Effect.fail(scriptedWriterAdmissionError())
+  // Script-origin subtrees and read-only runs start only read-only subagents.
+  const enforceWriterAdmissionLocked = (request: StartSubagentRequest, scriptedRoot: boolean) => {
+    if (request.writeIntent !== "writer") return Effect.void;
+    if (scriptOriginForStart(records, request, scriptedRoot))
+      return Effect.fail(scriptedWriterAdmissionError());
+    const parent = request.parentRunId === undefined ? undefined : records.get(request.parentRunId);
+    return parent !== undefined && parent.view.writeIntent !== "writer"
+      ? Effect.fail(readOnlyParentWriterAdmissionError())
       : Effect.void;
+  };
 
   const parentLocked = Effect.fn("SubagentLaunch.parentLocked")(function* (
     request: StartSubagentRequest,
@@ -202,7 +210,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         request.writeIntent === "writer"
           ? withLock(
               Effect.gen(function* () {
-                yield* enforceScriptedAdmissionLocked(request, scriptedRoot);
+                yield* enforceWriterAdmissionLocked(request, scriptedRoot);
                 yield* parentLocked(request);
               }),
             )
@@ -250,7 +258,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         const checkAdmissionLocked = Effect.fn("SubagentLaunch.checkAdmissionLocked")(function* (
           ownReservation?: RunRecord,
         ) {
-          yield* enforceScriptedAdmissionLocked(request, scriptedRoot);
+          yield* enforceWriterAdmissionLocked(request, scriptedRoot);
           const parent = yield* parentLocked(request);
           const failure =
             capacityError(records, parentRunId, nestingPolicy, ownReservation, {
@@ -262,8 +270,6 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           if (failure) return yield* failure;
           return parent;
         });
-
-        const plan: LaunchPlan = { request, parentRunId, cwd };
 
         const admitLocked = Effect.fn("SubagentLaunch.admitLocked")(function* (
           evicted: RunRecord | undefined,
@@ -285,9 +291,10 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           const writerPool = canonicalWriterCwd
             ? yield* writerPools.joinLocked(canonicalWriterCwd, id)
             : undefined;
+          const plan: LaunchPlan = { request, parentRunId, cwd, depth: childDepth(parent) };
           const record: RunRecord = {
             scriptOrigin: scriptOriginForStart(records, request, scriptedRoot),
-            view: initialRunView(plan, parent, id, now),
+            view: initialRunView(plan, id, now),
             scope,
             driver,
             launch: backendLaunchRequest(plan, { id, name }),
@@ -610,9 +617,9 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
               yield* preparingLocked();
               // Another close of the failed candidate's scope ended its handover.
               if (reserved.writerPoolHandover !== reserved.scope) return yield* startCancelled();
-              yield* checkAdmissionLocked(reserved);
+              const parent = yield* checkAdmissionLocked(reserved);
               retargetRunLocked(reserved, {
-                plan: { request: next, parentRunId, cwd },
+                plan: { request: next, parentRunId, cwd, depth: childDepth(parent) },
                 driver,
                 scope: retarget.scope,
                 cleanupSettlement: retarget.cleanupSettlement,

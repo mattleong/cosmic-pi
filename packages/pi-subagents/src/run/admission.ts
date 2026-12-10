@@ -101,6 +101,35 @@ export const capacityError = (
   processCapacityError(records, parentRunId, nesting.maxDirectChildren, excluded, held.direct) ??
   treeCapacityError(records, nesting.maxActiveRuns ?? DEFAULT_MAX_ACTIVE_RUNS, excluded, held.tree);
 
+export interface SlotUse {
+  readonly used: number;
+  readonly limit: number;
+}
+
+export interface CapacityUse {
+  readonly direct: SlotUse;
+  readonly tree: SlotUse;
+}
+
+/** The slots `parentRunId`'s direct children and the whole tree hold now, as admission counts them. */
+export const capacityUse = (
+  records: ReadonlyMap<string, RunRecord>,
+  parentRunId: string,
+  nesting: SubagentNestingPolicy,
+): CapacityUse => {
+  const held = [...records.values()];
+  return {
+    direct: {
+      used: Arr.filter(held, (record) => holdsChildSlot(record, parentRunId)).length,
+      limit: nesting.maxDirectChildren,
+    },
+    tree: {
+      used: Arr.filter(held, ownsProcessSlot).length,
+      limit: nesting.maxActiveRuns ?? DEFAULT_MAX_ACTIVE_RUNS,
+    },
+  };
+};
+
 export const writerConflictError = (
   records: ReadonlyMap<string, RunRecord>,
   pools: WriterPoolLookup,

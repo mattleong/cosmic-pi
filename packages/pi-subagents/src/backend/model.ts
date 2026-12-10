@@ -37,6 +37,8 @@ export interface BackendLaunchRequest {
   readonly parentLeafId?: string | undefined;
   readonly resumeToken?: BackendResumeToken | undefined;
   readonly systemPrompt: string;
+  /** Levels of subagents this run may still start beneath it under its launch's nesting policy. */
+  readonly nestingLevels: number;
 }
 
 export interface BackendStartupState {

@@ -1,4 +1,6 @@
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   applyCodexRoutingHint,
@@ -7,6 +9,7 @@ import {
 } from "pi-better-openai/fast-models";
 import { hasObjectRuntimeType } from "pi-cosmic-core/runtime-values";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
+import { MAX_SUBAGENT_DEPTH } from "../config/schema.ts";
 import { decodeSubagentEffort } from "../domain/routing.ts";
 import type { SubagentParentContext } from "../run/model.ts";
 
@@ -34,6 +37,19 @@ export const capturePiParentContext = (
     ...(contextTokens !== undefined && { contextTokens }),
   };
 };
+
+/** How many levels of subagents the root lets a child start beneath it, as a decimal integer. */
+export const NESTING_LEVELS_ENV = "PI_SUBAGENT_NESTING_LEVELS";
+
+const decodeNestingLevels = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_SUBAGENT_DEPTH })),
+  ),
+);
+
+/** A missing or malformed value fails closed: the child can't start subagents. */
+export const childNestingLevels = (environment: NodeJS.ProcessEnv): number =>
+  Option.getOrElse(decodeNestingLevels(environment[NESTING_LEVELS_ENV]), () => 0);
 
 interface RuntimeApiCredentials {
   readonly apiKey?: string | undefined;

@@ -100,7 +100,9 @@ Answer delivery, waiter ownership, retention, retries, and the shared queue are 
 
 ## Native codemode results
 
-All three tools declare an output schema. Native `tools.ask_user(...)`, `tools.ask_user_async(...)`, and `tools.ask_user_async_control(...)` resolve to objects, not formatted text:
+`ask_user` is model-only, so scripts can't call it, and a script's `ask_user_async_control` `await` is refused: either would hold one of Pi's few shared codemode workers for the whole user wait. Scripts can admit async questionnaires and use `status` and `cancel`; the model awaits directly or receives the answers as a message.
+
+All three tools declare an output schema and return a structured result alongside their text; scripts receive the async tools' results as objects:
 
 | Tool                     | Version-1 fields                                                                                               |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
@@ -119,25 +121,11 @@ Every envelope has `contract: "pi-ask-user/questionnaire"`, `version: 1`, and `t
 - `delivery`: `pending | sending | sent | failed | waiter | none`.
 - Optional `outcome`: the submitted/cancelled decision. ID-free status never includes it.
 
-Branch on the actual outcome:
+Admission is not an answer: keep `result.request.requestId` and branch on `requests[0].status` and `outcome`, not the action you requested. A cancel may return a submitted outcome if completion won the race. `delivery: "sent"` means the host call returned, not model acknowledgement; deduplicate by delivery ID.
 
-```js
-const result = await tools.ask_user({
-  questions: [
-    { key: "wording", title: "Wording", prompt: "What wording should we use?", mode: "text" },
-  ],
-});
-if (result.outcome === "submitted") text(result.answers);
-else text("No decision submitted");
-```
+Service/validation errors and interrupted calls reject rather than becoming cancelled decisions. If result encoding fails after an action, the error retains the original receipt text and display details but has no structured result or codec diagnostics. Read that evidence; do not blindly retry. Script failure does not roll back answers, admitted async requests, or cancellation signals; recover an uncertain admission with one ID-free status call rather than another start. Pending script calls are cancelled when the script ends, so await every intended call. Discard saved IDs across runtime replacement, reload and tree navigation.
 
-For async workflows, keep `result.request.requestId` and do the declared independent work. At the dependency barrier, pass that ID to `tools.ask_user_async_control({ action: "await", requestId })` and read `requests[0].outcome`. Admission is not an answer. A cancel operation may return a submitted outcome if completion won the race. `delivery: "sent"` means the host call returned, not model acknowledgement; deduplicate by delivery ID.
-
-Service/validation errors and interrupted calls reject rather than becoming cancelled decisions. If result encoding fails after an action, the error retains the original receipt text and display details but has no structured result or codec diagnostics. Read that evidence; do not blindly retry. Script failure does not roll back answers, admitted async requests, or cancellation signals. Interrupting an async await leaves its presenter open; recover an uncertain admission with one ID-free status call rather than another start. Pending script calls are cancelled when the script ends, so await every intended call. Discard saved IDs across runtime replacement, reload and tree navigation.
-
-A script holds one of Pi's process-wide codemode workers (two by default; `PI_CODEMODE_MAX_WORKERS` raises the limit) for its whole run, including a blocking questionnaire or an async `await`. Other scripts wait up to 60 seconds for a worker and then fail, so call questionnaire tools directly for long user waits.
-
-This is an additive tool-result boundary: normal text, persisted details, rendering, mode gates and tool exposure are unchanged. Codemode does not enable questionnaire tools in modes where they are unavailable.
+Codemode does not enable questionnaire tools in modes where they are unavailable.
 
 ## Activity view and subagent questions
 

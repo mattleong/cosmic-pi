@@ -24,6 +24,6 @@ export const DEFAULT_BACKGROUND_TASK_CONFIG: BackgroundTaskConfig = {
   logBufferBytesPerTask: 256 * 1024,
   totalLogBufferBytes: 2 * 1024 * 1024,
   stopGraceMs: 2_000,
-  maxWaitSeconds: 30,
+  maxWaitSeconds: 300,
   showFooterStatus: true,
 };

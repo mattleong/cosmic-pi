@@ -2,7 +2,10 @@ import * as Effect from "effect/Effect";
 import { fauxCodemodeSession } from "pi-cosmic-core/testing/sdk";
 import type { AskUserService } from "../../src/questionnaire/service.ts";
 import { registerAskUserTool } from "../../src/tools/ask-user.ts";
-import { registerAsyncAskUserTools } from "../../src/tools/ask-user-async.ts";
+import {
+  registerAsyncAskUserTools,
+  registerScriptedAwaitBoundary,
+} from "../../src/tools/ask-user-async.ts";
 
 export const nativeCodemodeSession = (service: Effect.Success<typeof AskUserService>) =>
   Effect.gen(function* () {
@@ -13,6 +16,7 @@ export const nativeCodemodeSession = (service: Effect.Success<typeof AskUserServ
       extension: {
         name: "ask-user-workflow-test",
         factory: () => (pi) => {
+          registerScriptedAwaitBoundary(pi);
           registerAskUserTool(pi, (input, signal) =>
             runTool(service.ask(input), signal ? { signal } : undefined),
           );

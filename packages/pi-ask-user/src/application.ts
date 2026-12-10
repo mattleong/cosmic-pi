@@ -41,6 +41,7 @@ import { askInSession } from "./boundary/host-askers.ts";
 import {
   registerAsyncAskUserMessageRenderer,
   registerAsyncAskUserTools,
+  registerScriptedAwaitBoundary,
 } from "./tools/ask-user-async.ts";
 import { createAskUserPromptGate } from "./boundary/host-prompt.ts";
 import { createAskUserDialogBridge } from "./boundary/host-ui.ts";
@@ -73,6 +74,7 @@ export function askUserWithDependencies(
   const bridge = createAskUserDialogBridge();
   const promptGate = createAskUserPromptGate();
   registerAsyncAskUserMessageRenderer(pi);
+  registerScriptedAwaitBoundary(pi);
   const replay = registerCodePreviewReplay(pi, {
     command: "ask-user",
     tools: ["ask_user", "ask_user_async", "ask_user_async_control"],

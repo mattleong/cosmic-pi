@@ -33,7 +33,8 @@ import {
   firstDisallowedLaunchOverride,
 } from "../run/launch-validation.ts";
 import { startDetails } from "./details.ts";
-import { startedRunWarning } from "./format.ts";
+import type { SubagentNestingPolicy } from "../config/schema.ts";
+import { startedRunWarning, type StartSlotUse } from "./format.ts";
 import { projectModelOverride } from "./details-projection.ts";
 import type { SubagentStartEntry } from "./details-schema.ts";
 import type {
@@ -54,6 +55,8 @@ interface StartBatchInput {
   ) => Effect.Effect<SubagentRunView, SubagentError>;
   readonly onUpdate: AgentToolUpdateCallback<unknown> | undefined;
   readonly readOnly?: boolean;
+  /** The caller's and the tree's slot use under the session's configured limits. */
+  readonly slotUse?: ((nesting: SubagentNestingPolicy) => Effect.Effect<StartSlotUse>) | undefined;
 }
 
 interface StartBatchResult {
@@ -61,6 +64,8 @@ interface StartBatchResult {
   readonly startFailures: ReadonlyArray<SubagentStartFailure>;
   readonly startEntries: ReadonlyArray<SubagentStartEntry>;
   readonly startOutcomes: ReadonlyArray<SubagentStartOutcome>;
+  /** Slot use once the batch was admitted. */
+  readonly slots?: StartSlotUse | undefined;
 }
 
 const startSpecs = Effect.fn("SubagentTools.startSpecs")(function* (
@@ -251,7 +256,11 @@ export const executeStartBatch = Effect.fn("SubagentTools.start")(function* (
     );
   yield* Effect.forEach(specs, launchOne, { concurrency: MAX_START_BATCH, discard: true });
   const { ordered, launched, failures } = settleStartOutcomes(partialOutcomes.values());
+  const slots = input.slotUse
+    ? yield* input.slotUse(profileSnapshot.effectiveConfig.nesting)
+    : undefined;
   return {
+    ...(slots && { slots }),
     runs: launched,
     startFailures: failures,
     startEntries: startEntriesFor(specs, partialOutcomes),

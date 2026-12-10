@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
+import * as Predicate from "effect/Predicate";
 import {
   captureCodePreviewPresentationPolicy,
   withCodePreviewShell,
@@ -41,13 +42,34 @@ import {
   askUserAsyncControlContract,
   questionnaireToolResult,
 } from "./contract.ts";
-import { CODEMODE_GUIDELINE, QUESTIONNAIRE_GUIDELINES } from "./guidelines.ts";
+import { SCRIPT_GUIDELINE, QUESTIONNAIRE_GUIDELINES } from "./guidelines.ts";
 
 // Converted on first registration; only the TUI root registers the async tools.
 const outputSchema = Fn.memoize(toPiToolOutputSchema);
 
+const CONTROL_TOOL_NAME = "ask_user_async_control";
+
+export const SCRIPTED_AWAIT_REFUSAL =
+  "Call ask_user_async_control await directly, not from a script. Scripts can use status and cancel.";
+
 export function registerAsyncAskUserMessageRenderer(pi: ExtensionAPI): void {
   pi.registerMessageRenderer(ASYNC_MESSAGE_TYPE, renderAsyncMessage);
+}
+
+/**
+ * Refuses an await that another tool, such as a codemode script, issues: the caller would hold one
+ * of Pi's few shared codemode workers for the whole user wait. Pi sets `parentToolCallId` only on
+ * such nested calls, so the model's own awaits, and scripted status and cancel, run normally.
+ */
+export function registerScriptedAwaitBoundary(pi: ExtensionAPI): void {
+  pi.on("tool_call", (event) =>
+    event.parentToolCallId !== undefined &&
+    event.toolName === CONTROL_TOOL_NAME &&
+    Predicate.hasProperty(event.input, "action") &&
+    event.input.action === "await"
+      ? { block: true, reason: SCRIPTED_AWAIT_REFUSAL }
+      : undefined,
+  );
 }
 
 export function registerAsyncAskUserTools(
@@ -88,6 +110,7 @@ export function registerAsyncAskUserTools(
         promptGuidelines: [
           "Use ask_user_async only when you have useful work that doesn't depend on the answers; otherwise use ask_user. Until the answers arrive, don't guess them or start the blocked work; when the independent work runs out, call ask_user_async_control await.",
           ...QUESTIONNAIRE_GUIDELINES,
+          SCRIPT_GUIDELINE,
         ],
         renderCall(args, theme, context) {
           return renderAsyncCall(args, theme, context);
@@ -116,19 +139,18 @@ export function registerAsyncAskUserTools(
   pi.registerTool(
     shell(
       defineTool({
-        name: "ask_user_async_control",
+        name: CONTROL_TOOL_NAME,
         label: "Questionnaire",
         description:
           "Check status (without consuming the result), await, or cancel an async questionnaire. Cancel can return submitted if the user answered first. Interrupting await leaves the questionnaire open.",
         promptSnippet: "Check, await, or cancel an async questionnaire",
-        promptGuidelines: [CODEMODE_GUIDELINE],
         renderCall(args, theme, context) {
           return renderAsyncCall(args, theme, context, true);
         },
         renderResult: renderAsyncResult,
         parameters: AskUserAsyncControlParameters,
         prepareArguments: questionnaireArgumentPreparer(
-          "ask_user_async_control",
+          CONTROL_TOOL_NAME,
           AskUserAsyncControlParameters,
         ),
         outputSchema: outputSchema(AskUserAsyncControlContractSchema),

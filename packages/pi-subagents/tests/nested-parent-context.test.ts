@@ -6,6 +6,7 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -30,6 +31,8 @@ import {
   proxyServiceLayer,
 } from "./fixtures/proxy-parent.ts";
 import { profileLayerFor, request, runViews } from "./run/fixtures/service-harness.ts";
+import { issueStyle, settledSummary } from "./tools/fixtures/tool-harness.ts";
+import { createSubagentCompactSummary } from "../src/tools/compact-summary.ts";
 import * as Arr from "effect/Array";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
@@ -81,6 +84,7 @@ const profiles = profileLayerFor({
           context: "fork",
           writeIntent: "read-only",
         })),
+        worker: [{ model: "parent", effort: "default", context: "fresh", writeIntent: "writer" }],
       },
     },
   },
@@ -152,10 +156,13 @@ describe("authenticated immediate-parent context", () => {
             registerTool: (tool) => void childTools.set(tool.name, defineTool(tool)),
           },
         );
+        // The root launches this child below its nesting limit, so it can start subagents.
+        vi.stubEnv("PI_SUBAGENT_NESTING_LEVELS", "2");
         registerSubagentChildBridge(childHost.pi, {
           loadSettings: () => Promise.resolve(),
           openIpc: () => proxyIpcChannel(parentControl.offer),
         });
+        vi.unstubAllEnvs();
         yield* Effect.addFinalizer(() =>
           Effect.tryPromise(() =>
             Promise.resolve(childHost.emit("session_shutdown", liveCtx)),
@@ -222,6 +229,21 @@ describe("authenticated immediate-parent context", () => {
         });
         expect(missingModel.structuredContent).toMatchObject({ outcome: "failed" });
         expect(backend.launches).toHaveLength(3);
+        // This child is read-only, so admission refuses the writer it asks for.
+        selectedModel = childModel;
+        const writerArgs = { agents: [{ task: "Apply the fix", profile: "worker" as const }] };
+        const writer = yield* call({ tool: "agent_start", args: writerArgs });
+        expect(writer.structuredContent).toMatchObject({
+          outcome: "failed",
+          launches: [{ failure: { code: "read_only_parent_writer_not_supported" } }],
+        });
+        expect(backend.launches).toHaveLength(3);
+        const summary = settledSummary(createSubagentCompactSummary("agent_start"), writerArgs, {
+          details: writer.details,
+          isError: true,
+        });
+        expect(summary?.issues?.length).toBeGreaterThan(0);
+        expect(issueStyle(summary)).toEqual([]);
         yield* executeSubagentActionEffect(
           rootHost.pi,
           { cwd: directory, projectTrusted: true },

@@ -13,6 +13,11 @@ const unexpectedService: SubagentServiceContract = {
   startScriptSessionOwned: () => unexpected("startScriptSessionOwned"),
   startSessionOwnedFrom: () => unexpected("startSessionOwnedFrom"),
   captureLaunchParent: () => unexpected("captureLaunchParent"),
+  capacityUse: (_parentRunId, nesting) =>
+    Effect.succeed({
+      direct: { used: 0, limit: nesting.maxDirectChildren },
+      tree: { used: 0, limit: nesting.maxActiveRuns ?? 16 },
+    }),
   visibleList: () => unexpected("visibleList"),
   authorizeTargets: () => unexpected("authorizeTargets"),
   withAwaitTerminalObservations: () => unexpected("withAwaitTerminalObservations"),

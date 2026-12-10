@@ -1,6 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import { captureRegistrations } from "pi-code-previews/testing";
 import { utf8ByteLength } from "pi-cosmic-core";
 import type {
@@ -70,10 +71,15 @@ export const executeLogs = (
     },
   );
 
+// The test clock starts at the epoch, as direct runs under `it.effect` do, so the registered
+// tool's elapsed and remaining times match theirs.
 const taskServiceRunner =
   (service: BackgroundTaskServiceContract) =>
   <A, E>(effect: Effect.Effect<A, E, BackgroundTaskService | Path.Path>, signal?: AbortSignal) =>
-    Effect.runPromise(provideTaskService(service)(effect), signal ? { signal } : undefined);
+    Effect.runPromise(
+      provideTaskService(service)(effect).pipe(Effect.provide(TestClock.layer())),
+      signal ? { signal } : undefined,
+    );
 
 /** The registered `background_task` tool backed by a service double. */
 export const registeredTaskTool = (service: Partial<BackgroundTaskServiceContract>) =>

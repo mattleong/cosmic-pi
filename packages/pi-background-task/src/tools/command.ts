@@ -5,6 +5,7 @@ import {
   truncateLine,
 } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
@@ -15,7 +16,13 @@ import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
-import { clipText, countLabel, formatBytes } from "pi-cosmic-core/display";
+import {
+  clipText,
+  countLabel,
+  formatBytes,
+  formatDuration,
+  formatElapsed,
+} from "pi-cosmic-core/display";
 import { utf8ByteLength } from "pi-cosmic-core/text";
 import { InvalidBackgroundCommandError, type BackgroundTaskError } from "../task/errors.ts";
 import { skippedWithin } from "../task/log-buffer.ts";
@@ -160,10 +167,31 @@ const NOTICE_PROMISES = {
 const exitFields = (task: BackgroundTaskSnapshot): string =>
   `${task.exitCode === undefined ? "" : ` code=${task.exitCode ?? "null"}`}${task.signal ? ` signal=${task.signal}` : ""}`;
 
-const formatBackgroundTask = (task: BackgroundTaskSnapshot): string => {
+const SECOND_MS = 1_000;
+
+/**
+ * How long the task ran, or, while it runs, how long it has run and how long until its timeout
+ * ends it. Each fact leads with ` · `; a run under a second states no elapsed time.
+ */
+const taskTiming = (task: BackgroundTaskSnapshot, now: number): string => {
+  if (task.endedAt !== undefined) return ` · ran ${formatDuration(task.endedAt - task.startedAt)}`;
+  const elapsed = Math.max(0, now - task.startedAt);
+  const facts: string[] = elapsed < SECOND_MS ? [] : [`${formatElapsed(elapsed)} elapsed`];
+  // A stopping task may already be ending because its timeout fired.
+  if (task.timeoutSeconds !== undefined && task.state !== "stopping") {
+    const remaining = Math.max(0, task.timeoutSeconds * SECOND_MS - elapsed);
+    facts.push(`times out in ${formatElapsed(Math.ceil(remaining / SECOND_MS) * SECOND_MS)}`);
+  }
+  return Arr.join(
+    Arr.map(facts, (fact) => ` · ${fact}`),
+    "",
+  );
+};
+
+const formatBackgroundTask = (task: BackgroundTaskSnapshot, now: number): string => {
   const line = truncateLine(
     sanitizeTerminalLine(
-      `${task.id}${task.name ? ` ${task.name}` : ""} ${task.state}${exitFields(task)} — ${task.command}`,
+      `${task.id}${task.name ? ` ${task.name}` : ""} ${task.state}${exitFields(task)}${taskTiming(task, now)} — ${task.command}`,
     ),
     MAX_TASK_LINE_CHARS,
   ).text;
@@ -191,13 +219,14 @@ const formatTaskList = (
   tasks: ReadonlyArray<BackgroundTaskSnapshot>,
   filter: BackgroundTaskFilter,
   maxBytes: number,
+  now: number,
 ): string => {
   if (tasks.length === 0) return boundedText(EMPTY_LISTS[filter], maxBytes);
   const lines: string[] = [];
   let used = 0;
   for (const [index, task] of tasks.entries()) {
     const separatorBytes = lines.length === 0 ? 0 : 1;
-    const line = withCause(formatBackgroundTask(task), task);
+    const line = withCause(formatBackgroundTask(task, now), task);
     const lineBytes = utf8ByteLength(line);
     const omittedAfter = tasks.length - index - 1;
     const reservedMarkerBytes =
@@ -213,7 +242,11 @@ const formatTaskList = (
   return Arr.join(lines, "\n");
 };
 
-const waitHeader = (result: BackgroundTaskStatusWait, requestedSeconds?: number): string => {
+const waitHeader = (
+  result: BackgroundTaskStatusWait,
+  now: number,
+  requestedSeconds?: number,
+): string => {
   const cursor = result.matchCursor ?? result.nextCursor;
   const applied = result.appliedWaitSeconds;
   const capped =
@@ -221,7 +254,7 @@ const waitHeader = (result: BackgroundTaskStatusWait, requestedSeconds?: number)
       ? ` (capped from ${requestedSeconds}s by maxWaitSeconds)`
       : "";
   return sanitizeTerminalLine(
-    `${result.id} ${result.outcome} state=${result.snapshot.state}${exitFields(result.snapshot)} cursor=${cursor} limit=${applied}s${capped}`,
+    `${result.id} ${result.outcome} state=${result.snapshot.state}${exitFields(result.snapshot)} cursor=${cursor} limit=${applied}s${capped}${taskTiming(result.snapshot, now)}`,
   );
 };
 
@@ -253,12 +286,13 @@ const formatWait = (
   task: BackgroundTaskSnapshot,
   tail: string,
   request: WaitForBackgroundTask,
+  now: number,
   requestedSeconds?: number,
 ): string =>
   Arr.join(
     Arr.filter(
       [
-        withCause(waitHeader(result, requestedSeconds), task),
+        withCause(waitHeader(result, now, requestedSeconds), task),
         waitFinding(result, request.until),
         waitLoss(result, request.afterCursor),
         tail
@@ -417,6 +451,8 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
   yield* validateFields(input);
   const service = yield* BackgroundTaskService;
   const path = yield* Path.Path;
+  // Read after each action returns, so elapsed time covers what the call waited for.
+  const now = Clock.currentTimeMillis;
   switch (input.action) {
     case "start": {
       const name = input.name && Str.trim(input.name);
@@ -432,7 +468,7 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
       const task = yield* service.start(request);
       const snapshot = detailsSnapshot(task);
       return taskReply(
-        `Started ${formatBackgroundTask(snapshot)}${input.notify === undefined ? "" : `\n${NOTICE_PROMISES[input.notify]}`}`,
+        `Started ${formatBackgroundTask(snapshot, yield* now)}${input.notify === undefined ? "" : `\n${NOTICE_PROMISES[input.notify]}`}`,
         snapshot,
         maxTextBytes,
         { action: "start", snapshot },
@@ -444,7 +480,7 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
       const tasks = yield* service.list(filter);
       const snapshots = Arr.map(tasks, detailsSnapshot);
       return reply(
-        formatTaskList(snapshots, filter, maxTextBytes),
+        formatTaskList(snapshots, filter, maxTextBytes, yield* now),
         { action: input.action, tasks: snapshots },
         tasksActionContract(input.action, tasks),
       );
@@ -453,7 +489,7 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
       const task = yield* service.status(yield* required(input.id, "id", input.action));
       const snapshot = detailsSnapshot(task);
       return taskReply(
-        formatBackgroundTask(snapshot),
+        formatBackgroundTask(snapshot, yield* now),
         snapshot,
         maxTextBytes,
         { action: "status", snapshot },
@@ -492,7 +528,10 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
       const snapshot = detailsSnapshot(wait.snapshot);
       const tail = recentOutput(recent);
       return reply(
-        boundedText(formatWait(wait, snapshot, tail, request, input.waitSeconds), maxTextBytes),
+        boundedText(
+          formatWait(wait, snapshot, tail, request, yield* now, input.waitSeconds),
+          maxTextBytes,
+        ),
         {
           action: "wait",
           wait: { ...member, snapshot, ...(tail && { tail }) },
@@ -511,7 +550,7 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
       const { alreadyFinished } = stop;
       const snapshot = detailsSnapshot(stop.snapshot);
       return taskReply(
-        `${alreadyFinished ? "Already finished; nothing to stop:" : "Stopped"} ${formatBackgroundTask(snapshot)}`,
+        `${alreadyFinished ? "Already finished; nothing to stop:" : "Stopped"} ${formatBackgroundTask(snapshot, yield* now)}`,
         snapshot,
         maxTextBytes,
         { action: "stop", snapshot, alreadyFinished },

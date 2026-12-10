@@ -195,7 +195,7 @@ describe("custom agent launches", () => {
       // The child launch always enables parent contact and agent coordination, and never
       // cross-session messaging.
       for (const agent of ["denied", "allowed"]) {
-        const policy = childToolPolicy(toolsFor(agent) ?? [], "read-only");
+        const policy = childToolPolicy(toolsFor(agent) ?? [], "read-only", 0);
         expect(policy.enabled).toEqual(
           expect.arrayContaining(["agent_contact_parent", ...AGENT_TOOL_NAMES]),
         );
@@ -240,7 +240,7 @@ describe("custom agent launches", () => {
       expect(requestFor("plain")).toMatchObject({ activeTools: ["read", "bash", "grep"] });
       expect(requestFor("plain")?.selection?.warning).toBeUndefined();
       for (const agent of ["reader", "plain"]) {
-        const policy = childToolPolicy(requestFor(agent)?.activeTools ?? [], "read-only");
+        const policy = childToolPolicy(requestFor(agent)?.activeTools ?? [], "read-only", 0);
         expect(policy.enabled).not.toContain("edit");
         expect(policy.enabled).not.toContain("write");
       }

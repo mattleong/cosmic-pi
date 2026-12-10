@@ -24,13 +24,12 @@ import * as Str from "effect/String";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import {
-  AGENT_TOOL_NAMES,
-  CONTACT_PARENT_TOOL_NAME,
+  childCoordinationToolNames,
   isWithheldPiChildTool,
-  NESTED_SUBAGENT_TOOL_NAMES,
   PI_CHILD_EXCLUDED_TOOL_ARGUMENT,
   PI_FILE_MUTATION_TOOL_NAMES,
 } from "../run/tool-policy.ts";
+import { NESTING_LEVELS_ENV } from "./host-child-pi.ts";
 import type { SubagentWriteIntent } from "../domain/routing.ts";
 import { processCauseError as processError, type SubagentProcessError } from "../run/errors.ts";
 import type { BackendLaunchRequest } from "../backend/model.ts";
@@ -133,18 +132,18 @@ const reclaimChildRunState = (runDirectory: string) =>
 /**
  * A Pi child's `--tools` and `--exclude-tools` arguments. Every spawn, resumes included, applies
  * its write intent here, and a read-only child also excludes the file-mutation tools, so Pi never
- * registers them for it, whatever its snapshot names or an extension activates.
+ * registers them for it, whatever its snapshot names or an extension activates. A child at its
+ * nesting limit is allowed none of the tools that start or manage subagents.
  */
 export const childToolPolicy = (
   activeTools: ReadonlyArray<string>,
   writeIntent: SubagentWriteIntent,
+  nestingLevels: number,
 ) => ({
   enabled: [
     ...new Set([
       ...Arr.filter(activeTools, (name) => !isWithheldPiChildTool(name, writeIntent)),
-      CONTACT_PARENT_TOOL_NAME,
-      ...NESTED_SUBAGENT_TOOL_NAMES,
-      ...AGENT_TOOL_NAMES,
+      ...childCoordinationToolNames(nestingLevels),
     ]),
   ],
   excluded:
@@ -176,6 +175,7 @@ export function childProcessEnvironment(
       request.openaiFastMode === true ? "priority" : request.openaiFastMode || "off",
     PI_SUBAGENT_PARENT_SESSION: request.parentSessionId,
     PI_SUBAGENT_RUN_ID: request.runId,
+    [NESTING_LEVELS_ENV]: String(request.nestingLevels),
     ...(request.runtimeApiKey && {
       [RUNTIME_API_KEY_ENV]: Redacted.value(request.runtimeApiKey),
       [RUNTIME_API_PROVIDER_ENV]: Fn.pipe(
@@ -326,7 +326,11 @@ const acquireChild = Effect.fn("ChildProcess.acquire")(function* (
 
   const packageDir = getPackageDir();
   const cliEntry = nodePath.join(packageDir, "dist", "bundle", "cli.js");
-  const toolPolicy = childToolPolicy(request.activeTools, request.writeIntent);
+  const toolPolicy = childToolPolicy(
+    request.activeTools,
+    request.writeIntent,
+    request.nestingLevels,
+  );
   const sessionArgs = [
     "--model",
     request.model,

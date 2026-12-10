@@ -61,6 +61,17 @@ export const NESTED_SUBAGENT_TOOL_NAMES: ReadonlyArray<SubagentToolName> = Objec
   Arr.filter(SUBAGENT_TOOL_NAMES, (name) => name !== SUBAGENT_TOOL_NAME.workspace),
 );
 
+/**
+ * The coordination tools a Pi child registers. One at its nesting limit can't start subagents, so it
+ * gets only its parent contact and the session-wide agent tools; admission still refuses its starts.
+ */
+export const childCoordinationToolNames = (nestingLevels: number): ReadonlyArray<string> =>
+  Object.freeze([
+    CONTACT_PARENT_TOOL_NAME,
+    ...(nestingLevels > 0 ? NESTED_SUBAGENT_TOOL_NAMES : []),
+    ...AGENT_TOOL_NAMES,
+  ]);
+
 // pi-intercom's cross-session tools belong to main agents only; subagents never reach another root.
 const CROSS_SESSION_TOOL_NAMES: ReadonlySet<string> = new Set([
   "session_list",
@@ -174,7 +185,10 @@ export const SHARED_CHECKOUT_SCOPES =
 
 // Inherited extension and MCP tools may still change files, so the guidance never says otherwise.
 const READ_ONLY_GUIDANCE =
-  "You are read-only, so you don't have Pi's edit and write tools. Bash and your other tools may still be able to change files: use them only to inspect and validate, never to edit, write, generate, or otherwise change project files. Any subagent you start must be read-only too, so don't use profile=worker or an agent or route with writer intent. If the task needs changes, say what should change in your report or ask the parent.";
+  "You are read-only, so you don't have Pi's edit and write tools. Bash and your other tools may still be able to change files: use them only to inspect and validate, never to edit, write, generate, or otherwise change project files. If the task needs changes, say what should change in your report or ask the parent.";
+
+// Admission refuses a read-only run's writers; this only saves a refused start.
+const READ_ONLY_DELEGATION_GUIDANCE = "Start only read-only subagents, not profile=worker.";
 
 const SHARED_CHECKOUT_WRITER_GUIDANCE = Arr.join(
   [
@@ -189,7 +203,17 @@ const SHARED_CHECKOUT_WRITER_GUIDANCE = Arr.join(
 // Only the root starts worktree writers, so a writer child's own writers share its directory.
 const WRITER_DELEGATION_GUIDANCE = `Use profile=worker for implementation you hand off. Writers you start share your working directory; while they run, coordinate and review instead of editing. ${SHARED_CHECKOUT_SCOPES}`;
 
-export const childSystemPrompt = (request: StartSubagentRequest): string =>
+/** How deep a child's own subagents may nest; its system prompt states it only when it can start any. */
+const nestingGuidance = (nestingLevels: number): string =>
+  nestingLevels === 1
+    ? "You can start subagents, but they can't start their own."
+    : `You can start subagents, nested up to ${nestingLevels} levels below you.`;
+
+/**
+ * A child's system prompt. Delegation guidance appears only when `nestingLevels` lets it start
+ * subagents, which is also when it registers agent_start.
+ */
+export const childSystemPrompt = (request: StartSubagentRequest, nestingLevels: number): string =>
   Arr.join(
     [
       "You are a subagent of a supervising Pi session. Complete the assigned task yourself; the parent owns planning across tasks and final decisions.",
@@ -216,9 +240,15 @@ export const childSystemPrompt = (request: StartSubagentRequest): string =>
             request.workspace
               ? "You are the writer in an isolated working directory. Keep edits narrowly within the assigned task and report changed files and validation."
               : SHARED_CHECKOUT_WRITER_GUIDANCE,
-            WRITER_DELEGATION_GUIDANCE,
           ]
         : [READ_ONLY_GUIDANCE]),
+      ...(nestingLevels > 0
+        ? [
+            request.writeIntent === "writer"
+              ? `${nestingGuidance(nestingLevels)} ${WRITER_DELEGATION_GUIDANCE}`
+              : `${nestingGuidance(nestingLevels)} ${READ_ONLY_DELEGATION_GUIDANCE}`,
+          ]
+        : []),
     ],
     "\n\n",
   );
@@ -229,7 +259,9 @@ const FORK_PREAMBLE =
 
 // Per-run details live in the task message rather than the system prompt, so siblings with the
 // same profile share a cached system prompt.
-export const taskPrompt = (request: StartSubagentRequest, peerNotice: string): string =>
+// `peerNotice` is absent when the run needn't hear about its peers: a read-only run with no
+// shared-checkout writer beside it.
+export const taskPrompt = (request: StartSubagentRequest, peerNotice: string | undefined): string =>
   Arr.join(
     [
       ...(request.context === "fork" ? [FORK_PREAMBLE] : []),
@@ -239,7 +271,7 @@ export const taskPrompt = (request: StartSubagentRequest, peerNotice: string): s
             `Isolated workspace: ${request.workspace.cwd} (created from ${request.workspace.sourceCwd}).`,
           ]
         : []),
-      `Workspace coordination:\n${peerNotice}`,
+      ...(peerNotice === undefined ? [] : [`Workspace coordination:\n${peerNotice}`]),
     ],
     "\n\n",
   );

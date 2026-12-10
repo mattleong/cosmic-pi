@@ -48,6 +48,8 @@ interface HarnessOptions {
   readonly throwAtRegistration?: number;
   /** A Rex-hosted child's pane, where the root shows the user its questionnaires. */
   readonly paneAsks?: RexPaneAsks | undefined;
+  /** The launch's nesting levels as the root passes them; undefined leaves the variable unset. */
+  readonly nestingLevels?: string | undefined;
 }
 
 const childContext = (cwd = "/child", isIdle = () => true) =>
@@ -62,6 +64,10 @@ const childContext = (cwd = "/child", isIdle = () => true) =>
   });
 
 const makeHarness = (options: HarnessOptions = {}) => {
+  vi.stubEnv(
+    "PI_SUBAGENT_NESTING_LEVELS",
+    "nestingLevels" in options ? options.nestingLevels : "2",
+  );
   const events = createEventBus();
   const tools: CapturedTool[] = [];
   const contacts: LocalPiContact[] = [];
@@ -96,7 +102,10 @@ const makeHarness = (options: HarnessOptions = {}) => {
       registerTool: (tool) => {
         registration += 1;
         tools.push(defineTool(tool));
-        active = [...new Set([...active, tool.name])];
+        // As in Pi, registration activates only direct and model-only tools.
+        const exposure = tool.exposure ?? "direct";
+        if ((exposure === "direct" || exposure === "model-only") && tool.defaultActive !== false)
+          active = [...new Set([...active, tool.name])];
         if (registration === options.throwAtRegistration) throw new Error("registration failed");
       },
       getActiveTools: vi.fn(() => [...active]),
@@ -687,7 +696,7 @@ describe("nested tool surface", () => {
     expect(harness.activeTools()).not.toContain(SUBAGENT_TOOL_NAME.workspace);
     // Every child coordinates with the session's agents, whatever its tool policy.
     expect(harness.activeTools()).toEqual(expect.arrayContaining([...AGENT_TOOL_NAMES]));
-    expect(childToolPolicy(["read"], "read-only").enabled).not.toContain(
+    expect(childToolPolicy(["read"], "read-only", 2).enabled).not.toContain(
       SUBAGENT_TOOL_NAME.workspace,
     );
     expect(harness.latestTool(SUBAGENT_TOOL_NAME.start).promptGuidelines).toContain(
@@ -695,6 +704,35 @@ describe("nested tool surface", () => {
     );
     yield* settle(harness.shutdown);
     expect(harness.activeTools()).toEqual(["read"]);
+  });
+
+  effectTest("declares agent_profiles only once tool search loads it", function* () {
+    const harness = makeHarness();
+    yield* settle(harness.start);
+    expect(harness.latestTool(SUBAGENT_TOOL_NAME.models).exposure).toBe("deferred");
+    expect(harness.activeTools()).not.toContain(SUBAGENT_TOOL_NAME.models);
+    expect(harness.activeTools()).toContain(SUBAGENT_TOOL_NAME.start);
+    yield* settle(harness.shutdown);
+  });
+
+  const LIMIT_TOOLS = new Set(["agent_list", "agent_read", "agent_send", "agent_contact_parent"]);
+
+  effectTest("registers only agent and parent tools at the nesting limit", function* () {
+    const harness = makeHarness({ nestingLevels: "0" });
+    yield* settle(harness.start);
+    expect(new Set(Arr.map(harness.tools, (tool) => tool.name))).toEqual(LIMIT_TOOLS);
+    expect(harness.activeTools()).toEqual(expect.arrayContaining([...LIMIT_TOOLS]));
+    yield* settle(harness.shutdown);
+    expect(harness.activeTools()).toEqual(["read"]);
+  });
+
+  effectTest("fails closed to the nesting limit without a valid nesting value", function* () {
+    for (const nestingLevels of [undefined, "", "-1", "many"]) {
+      const harness = makeHarness({ nestingLevels });
+      yield* settle(harness.start);
+      expect(new Set(Arr.map(harness.tools, (tool) => tool.name))).toEqual(LIMIT_TOOLS);
+      yield* settle(harness.shutdown);
+    }
   });
 });
 

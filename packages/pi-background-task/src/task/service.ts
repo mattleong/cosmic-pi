@@ -548,6 +548,9 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
                 logCursor: 0,
                 droppedLogBytes: 0,
                 ...(name && { name }),
+                ...(prepared.timeoutSeconds !== undefined && {
+                  timeoutSeconds: prepared.timeoutSeconds,
+                }),
               },
               prepared.notify,
             );

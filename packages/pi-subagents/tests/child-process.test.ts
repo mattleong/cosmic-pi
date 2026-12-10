@@ -18,6 +18,7 @@ import {
   requestCooperativeAbort,
   safeSubagentDirectorySegment,
 } from "../src/boundary/child-process.ts";
+import { childNestingLevels } from "../src/boundary/host-child-pi.ts";
 import { InvalidSubagentRequestError } from "../src/run/errors.ts";
 import {
   AGENT_TOOL_NAMES,
@@ -158,7 +159,7 @@ describe("subagent child process boundary", () => {
         "ask_user_async",
         "bash",
       ]);
-      const policy = childToolPolicy(snapshot, "writer");
+      const policy = childToolPolicy(snapshot, "writer", 2);
 
       expect(policy.enabled).toEqual([
         "read",
@@ -184,16 +185,41 @@ describe("subagent child process boundary", () => {
     }),
   );
 
+  it("gives a child at its nesting limit no tool that starts or manages subagents", () => {
+    const atLimit = childToolPolicy(["read"], "writer", 0).enabled;
+    expect(atLimit).toEqual(
+      expect.arrayContaining(["read", "agent_contact_parent", ...AGENT_TOOL_NAMES]),
+    );
+    for (const name of NESTED_SUBAGENT_TOOL_NAMES) expect(atLimit).not.toContain(name);
+    expect(childToolPolicy(["read"], "writer", 1).enabled).toEqual(
+      expect.arrayContaining([...NESTED_SUBAGENT_TOOL_NAMES]),
+    );
+    // The launch's own value always replaces one inherited from the parent's environment.
+    const environment = childProcessEnvironment(
+      { PI_SUBAGENT_NESTING_LEVELS: "5" },
+      backendLaunch({ nestingLevels: 0 }),
+    );
+    expect(childNestingLevels(environment)).toBe(0);
+    expect(
+      childNestingLevels(childProcessEnvironment({}, backendLaunch({ nestingLevels: 2 }))),
+    ).toBe(2);
+  });
+
+  it("fails closed to no nesting when the launch's nesting levels are missing or malformed", () => {
+    for (const value of [undefined, "", "-1", "1.5", "two", "99", "{}"])
+      expect(childNestingLevels({ PI_SUBAGENT_NESTING_LEVELS: value })).toBe(0);
+  });
+
   it("keeps file-mutation tools from a read-only child at every spawn, whatever its snapshot", () => {
     const snapshot = ["read", "edit", "bash", "write", "codemode"];
-    const reader = childToolPolicy(snapshot, "read-only");
+    const reader = childToolPolicy(snapshot, "read-only", 2);
     expect(reader.enabled).toEqual(expect.arrayContaining(["read", "bash", "codemode"]));
     for (const name of PI_FILE_MUTATION_TOOL_NAMES) {
       expect(reader.enabled).not.toContain(name);
       // Excluded tools are never registered, so neither an extension nor codemode can reach them.
       expect(Str.split(reader.excluded, ",")).toContain(name);
     }
-    const writer = childToolPolicy(snapshot, "writer");
+    const writer = childToolPolicy(snapshot, "writer", 2);
     expect(writer.enabled).toEqual(expect.arrayContaining(snapshot));
     for (const name of PI_FILE_MUTATION_TOOL_NAMES)
       expect(Str.split(writer.excluded, ",")).not.toContain(name);

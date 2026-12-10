@@ -24,12 +24,12 @@ import {
   type SubagentUserGuidance,
 } from "../run/model.ts";
 import { failureFileText, reportFileText, reportTruncationText } from "../run/state.ts";
-import { runStateLabel } from "../ui/run-state.ts";
 import {
   nextCandidateText,
   proposalGuidance,
   runProfileLabel,
   runStallSign,
+  runViewResourceFacts,
   warningLine,
 } from "./format.ts";
 
@@ -107,7 +107,7 @@ export type RunBlockOutcome =
 export interface RunBlock {
   readonly id: string;
   readonly name: string;
-  /** Short identity facts after the name, such as the state and profile. */
+  /** Short facts after the name, such as the state with its run time, usage, and profile. */
   readonly facts: ReadonlyArray<string | undefined>;
   readonly outcome?: RunBlockOutcome | undefined;
   readonly actions: RunBlockActions;
@@ -423,14 +423,18 @@ export const runStallOutcome = (run: SubagentRunView, now: number): RunBlockOutc
       };
 };
 
-/** A run's block from its projected view. */
+/**
+ * A run's block from its projected view: its state with its run time and usage, then its profile.
+ * An active run's time is measured to `now`; without it only a finished run's time shows.
+ */
 export const runViewBlock = (
   run: SubagentRunView,
   outcome: RunBlockOutcome | undefined,
+  now?: number,
 ): RunBlock => ({
   id: run.id,
   name: run.name,
-  facts: [runStateLabel(run.state), runProfileLabel(run)],
+  facts: [...runViewResourceFacts(run, now), runProfileLabel(run)],
   outcome,
   actions: runViewActions(run),
 });

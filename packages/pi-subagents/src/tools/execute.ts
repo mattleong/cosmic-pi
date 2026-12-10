@@ -26,6 +26,7 @@ import {
 } from "../run/errors.ts";
 import {
   isParentActionRequiredRun,
+  SUBAGENT_ROOT_RUN_ID,
   type StartSubagentRequest,
   type SubagentRunView,
 } from "../run/model.ts";
@@ -271,8 +272,13 @@ export const executeSubagentActionEffect = Effect.fn("SubagentTools.execute")(fu
     const result = yield* forEachOutcome(ids, (id) =>
       args.action === "interrupt" ? service.interrupt(id) : service.stop(id),
     );
+    const now = yield* Clock.currentTimeMillis;
     return yield* Effect.sync(() =>
-      presentLifecycleResult(args.action, result, lifecycleContract(args.action, result.outcomes)),
+      presentLifecycleResult(
+        args.action,
+        { ...result, now },
+        lifecycleContract(args.action, result.outcomes),
+      ),
     );
   }, Effect.mapError(codedFailure));
   // The timeout applies here for root and nested callers alike, so the result is either the
@@ -311,6 +317,7 @@ export const executeSubagentActionEffect = Effect.fn("SubagentTools.execute")(fu
           startOwned: (request) => startOwned(starts, request),
           onUpdate,
           readOnly: scripted,
+          slotUse: (nesting) => service.capacityUse(callerRunId ?? SUBAGENT_ROOT_RUN_ID, nesting),
         }).pipe(
           Effect.map((result) =>
             presentStartResult(result, startContract(args.agents, result.startOutcomes)),

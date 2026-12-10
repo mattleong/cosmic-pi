@@ -5,7 +5,7 @@ Session-scoped background tasks for Pi. The agent can start long-running command
 ## Features
 
 - **One agent tool**, `background_task`, with `start`, `list`, `status`, `logs`, `wait`, `stop`, `stop_all`, and `clear` actions.
-- **Bounded waits** for a task to exit or for any of a few texts to appear in its output, without polling. Each wait is capped by the `maxWaitSeconds` setting and returns the matched line and the task's recent output.
+- **Bounded waits** for a task to exit or for any of a few texts to appear in its output, without polling. Each wait is capped by the `maxWaitSeconds` setting, 5 minutes by default, and returns the matched line, how long the task has run, and its recent output.
 - **Opt-in exit notices:** a task started with `notify` messages the agent when it finishes, or only when it fails, waking an idle agent instead of leaving it to poll.
 - **Activity view** from `pi-cosmic-ui`: browse tasks, read recent logs, follow output, stop or clear tasks.
 - **Footer status** while tasks are active and Activity isn't listing them, such as `2 background tasks running`; the count includes tasks still starting or stopping.
@@ -43,7 +43,7 @@ Optional JSON in `~/.pi/agent/extensions/pi-background-task.json`, or `.pi/exten
   "logBufferBytesPerTask": 262144,
   "totalLogBufferBytes": 2097152,
   "stopGraceMs": 2000,
-  "maxWaitSeconds": 30,
+  "maxWaitSeconds": 300,
   "showFooterStatus": true
 }
 ```

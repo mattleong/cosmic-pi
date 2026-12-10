@@ -11,14 +11,22 @@ import {
 } from "pi-cosmic-core/security";
 import { safeTextPrefix } from "pi-cosmic-core/text";
 import { synchronousNow } from "pi-cosmic-core/platform/native-clock";
-import { countLabel, clipText } from "pi-cosmic-core/display";
+import {
+  countLabel,
+  clipText,
+  formatCost,
+  formatCount,
+  formatTokens,
+} from "pi-cosmic-core/display";
 import {
   failedRunNextCandidate,
   isActiveRunState,
   isTerminalRunState,
   isParentActionRequiredRun,
   type SubagentNextCandidate,
+  type SubagentRunState,
   type SubagentRunView,
+  type SubagentUsage,
   type SubagentWorkspaceOutcome,
 } from "../run/model.ts";
 import {
@@ -250,6 +258,50 @@ export interface RunFormatOptions {
   readonly readerIsParent?: boolean | undefined;
 }
 
+/** Tokens a run used, then what they cost when that is known and not zero, as on a plan. */
+const usageFacts = ({ totalTokens, cost }: SubagentUsage): ReadonlyArray<string> => [
+  ...(totalTokens > 0 ? [`${formatTokens(totalTokens)} tokens`] : []),
+  ...(cost !== undefined && cost > 0 ? [formatCost(cost)] : []),
+];
+
+/**
+ * A run's state with its run time, then its usage, as a block's leading facts:
+ * `running 6m 12s · 41k tokens`, `finished in 6m 12s · 52k tokens`. `elapsed` is the time so far
+ * while the run is active and its whole run time once it ended; without it the state stands alone.
+ */
+export const runResourceFacts = (
+  state: SubagentRunState,
+  elapsed: number | undefined,
+  usage: SubagentUsage | undefined,
+): ReadonlyArray<string> => {
+  const label = runStateLabel(state);
+  const time = elapsed === undefined ? "" : formatSessionAge(elapsed, 0);
+  const spent = usage === undefined ? [] : usageFacts(usage);
+  const timed = !time
+    ? [label]
+    : state === "completed"
+      ? [`${label} in ${time}`]
+      : isTerminalRunState(state)
+        ? [`${label} after ${time}`]
+        : state === "running"
+          ? [`${label} ${time}`]
+          : [label, `${time} elapsed`];
+  return [...timed, ...spent];
+};
+
+/** {@link runResourceFacts} from a run's projected view; an active run's time needs `now`. */
+export const runViewResourceFacts = (
+  run: SubagentRunView,
+  now: number | undefined,
+): ReadonlyArray<string> => {
+  const end = isTerminalRunState(run.state) ? run.endedAt : now;
+  return runResourceFacts(
+    run.state,
+    end === undefined ? undefined : end - run.startedAt,
+    run.usage,
+  );
+};
+
 export const runProfileLabel = (run: Pick<SubagentRunView, "agent" | "profile">): string =>
   run.agent
     ? `${sanitizeTerminalLine(run.agent)} (${sanitizeTerminalLine(run.profile ?? "generalist")})`
@@ -262,7 +314,10 @@ const runWorkspaceLabel = (run: SubagentRunView): string | undefined =>
       ? "writer"
       : undefined;
 
-/** One line per run: `id name · profile · provider/model:effort [· worktree <wsId>]`. */
+/**
+ * One line per run: `id name · profile · provider/model:effort [· worktree <wsId>] [· forked
+ * conversation]`.
+ */
 const formatStartedRun = (run: SubagentRunView): string =>
   Fn.pipe(
     [
@@ -270,6 +325,7 @@ const formatStartedRun = (run: SubagentRunView): string =>
       runProfileLabel(run),
       projectRunRoutePresentation(run).model,
       runWorkspaceLabel(run),
+      run.context === "fork" ? "forked conversation" : undefined,
     ],
     Arr.filter(isTextFragment),
     Arr.join(" · "),
@@ -485,8 +541,8 @@ export const MAX_START_ENTRY_CHARS = Math.max(
   MAX_START_FAILURE_LINE_CHARS + 2 * MAX_START_NOTE_CHARS + MAX_START_LINE_CHARS + 3,
   2 * MAX_START_LINE_CHARS + 2 * MAX_START_NOTE_CHARS + MAX_START_FILE_LINE_CHARS + 4,
 );
-/** The `Failed starts (N)` heading. */
-export const MAX_START_HEADER_CHARS = 64;
+/** The `Failed starts (N)` heading and the slots line, each well under half of it. */
+export const MAX_START_HEADER_CHARS = 128;
 
 const startLine = (text: string, maximum = MAX_START_LINE_CHARS): string => clipText(text, maximum);
 
@@ -539,10 +595,24 @@ const formatStartedEntry = (run: SubagentRunView): string => {
   );
 };
 
-/** One bounded entry per launch, so every launch of a full batch is listed. */
+/** The slots a start's caller and the whole tree hold once the batch is admitted. */
+export interface StartSlotUse {
+  readonly direct: { readonly used: number; readonly limit: number };
+  readonly tree: { readonly used: number; readonly limit: number };
+}
+
+/** The `Slots: 4/12 direct · 6/16 tree` line. */
+const formatSlotUse = ({ direct, tree }: StartSlotUse): string =>
+  `Slots: ${formatCount(direct.used)}/${formatCount(direct.limit)} direct · ${formatCount(tree.used)}/${formatCount(tree.limit)} tree`;
+
+/**
+ * One bounded entry per launch, so every launch of a full batch is listed, then the caller's and
+ * the tree's slot use, so the caller can plan more starts before a capacity refusal.
+ */
 export const formatStartResult = (
   runs: ReadonlyArray<SubagentRunView>,
   failures: ReadonlyArray<SubagentStartFailure>,
+  slots?: StartSlotUse,
 ): string =>
   Arr.join(
     [
@@ -550,6 +620,7 @@ export const formatStartResult = (
       ...(failures.length === 0
         ? []
         : [`Failed starts (${failures.length})`, ...Arr.map(failures, formatStartFailure)]),
+      ...(slots ? [formatSlotUse(slots)] : []),
     ],
     "\n",
   );

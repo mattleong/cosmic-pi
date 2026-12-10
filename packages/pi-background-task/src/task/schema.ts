@@ -44,6 +44,8 @@ export const BackgroundTaskSnapshotSchema = Schema.Struct({
   pid: Schema.optionalKey(Schema.Natural.check(Schema.isGreaterThan(0))),
   startedAt: Schema.Natural,
   endedAt: Schema.optionalKey(Schema.Natural),
+  // The start's runtime limit; the task times out this long after it starts.
+  timeoutSeconds: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
   exitCode: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   signal: Schema.optionalKey(MaxChars(BOUNDS.maxSignalChars)),
   error: Schema.optionalKey(MaxChars(BOUNDS.maxErrorChars)),

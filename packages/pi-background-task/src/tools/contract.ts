@@ -51,6 +51,7 @@ const projectTaskContract = (task: BackgroundTaskStatus): BackgroundTaskContract
     finished: isFinished(task.state),
     startedAt: task.startedAt,
     ...(task.endedAt !== undefined && { endedAt: task.endedAt }),
+    ...(task.timeoutSeconds !== undefined && { timeoutSeconds: task.timeoutSeconds }),
     ...(task.exitCode !== undefined && { exitCode: task.exitCode }),
     ...(signal !== undefined && { signal }),
     ...(error !== undefined && { error }),

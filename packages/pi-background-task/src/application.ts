@@ -182,7 +182,7 @@ export function registerBackgroundTaskApplication(
           scheduleAnimation: (interval, tick) =>
             isCurrent() ? prepared.scheduler.schedule(interval, tick) : undefined,
         },
-        { shell: replay.shell, subagentChild },
+        { shell: replay.shell, subagentChild, maxWaitSeconds: prepared.config.maxWaitSeconds },
       );
       if (publishesReplay) replay.publish();
       const sessionId = input.key?.sessionId;

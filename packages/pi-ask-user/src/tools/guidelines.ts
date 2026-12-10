@@ -13,13 +13,14 @@ const RELAY_GUIDELINE =
 const CREDENTIAL_GUIDELINE =
   "Never ask the user for passwords, API keys, tokens, or other credentials in a questionnaire: answers are stored in session history and sent to the model.";
 
-export const CODEMODE_GUIDELINE =
-  "In codemode, branch on a questionnaire result's outcome, not the action you requested. A rejected or cancelled script doesn't undo an answer or an admitted questionnaire, so don't ask again blindly. Call ask_user and await directly, not from a script: a script holds one of Pi's few shared codemode workers for the whole user wait.";
+// Scripts can admit an async questionnaire but can't call ask_user or await one: Pi and the
+// await boundary enforce that, so only what a script can't infer from its result remains.
+export const SCRIPT_GUIDELINE =
+  "A rejected or cancelled codemode script doesn't undo a questionnaire it admitted, so don't ask again blindly.";
 
 export const QUESTIONNAIRE_GUIDELINES = [
   ASK_WHEN_GUIDELINE,
   RECOMMENDED_CHOICE_GUIDELINE,
   RELAY_GUIDELINE,
   CREDENTIAL_GUIDELINE,
-  CODEMODE_GUIDELINE,
 ] as const;

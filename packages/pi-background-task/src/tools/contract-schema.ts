@@ -52,6 +52,10 @@ const TaskContractSchema = Schema.Struct({
   finished: Finished,
   startedAt: snapshot.startedAt,
   endedAt: snapshot.endedAt,
+  timeoutSeconds: snapshot.timeoutSeconds.annotate({
+    description:
+      "The runtime limit the start set; the task times out this many seconds after startedAt.",
+  }),
   exitCode: snapshot.exitCode,
   signal: snapshot.signal,
   error: snapshot.error,

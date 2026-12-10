@@ -124,6 +124,8 @@ const completionNotification = (
     ...(record.view.workspaceOutcome && { workspaceOutcome: record.view.workspaceOutcome }),
     ...(completion.handOns && { handOns: completion.handOns }),
     ...(completion.userGuidance && { userGuidance: completion.userGuidance }),
+    ...(completion.duration !== undefined && { duration: completion.duration }),
+    ...(completion.usage && { usage: completion.usage }),
   };
 };
 

@@ -4,7 +4,9 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
+import * as TestClock from "effect/testing/TestClock";
 import { formatBytes } from "pi-cosmic-core";
+import { formatDuration, formatElapsed } from "pi-cosmic-core/display";
 import { BACKGROUND_LOG_BOUNDS } from "../src/task/bounds.ts";
 import { InvalidBackgroundCommandError } from "../src/task/errors.ts";
 import { LogBuffer, readLogBuffer } from "../src/task/log-buffer.ts";
@@ -638,6 +640,69 @@ describe("background task results", () => {
       expect(exact.text).toContain("10");
       expect(defaulted.text).not.toBe(capped.text);
       expect(defaulted.text).toContain("30");
+    }),
+  );
+
+  it.effect("tells how long a task has run and how long until its timeout ends it", () =>
+    Effect.gen(function* () {
+      const startedAt = 60_000;
+      const elapsed = 4 * 60_000 + 12_000;
+      yield* TestClock.setTime(startedAt + elapsed);
+      const running = taskStatus({
+        id: "task-0000000001",
+        state: "running",
+        startedAt,
+        timeoutSeconds: 300,
+      });
+      const untimed = taskStatus({ id: "task-0000000002", state: "running", startedAt });
+      const finished = taskStatus({
+        id: "task-0000000003",
+        state: "exited",
+        exitCode: 0,
+        startedAt,
+        endedAt: startedAt + 63_000,
+        timeoutSeconds: 300,
+      });
+      const ranFor = formatElapsed(elapsed);
+      const remaining = formatElapsed(300_000 - elapsed);
+      const ran = formatDuration(63_000);
+
+      const status = yield* executeWith(
+        { action: "status", id: running.id },
+        { status: () => Effect.succeed(running) },
+      );
+      expect(status.text).toContain(ranFor);
+      expect(status.text).toContain(remaining);
+      expect(status.contract).toMatchObject({ task: { startedAt, timeoutSeconds: 300 } });
+
+      const listed = yield* executeWith(
+        { action: "list" },
+        { list: () => Effect.succeed([running, untimed, finished]) },
+      );
+      const [runningLine, untimedLine, finishedLine] = Str.split(listed.text, "\n");
+      expect(runningLine).toContain(ranFor);
+      expect(runningLine).toContain(remaining);
+      expect(untimedLine).toContain(ranFor);
+      expect(untimedLine).not.toContain(remaining);
+      expect(finishedLine).toContain(ran);
+      expect(finishedLine).not.toContain(remaining);
+
+      const waited = yield* executeWith(
+        { action: "wait", id: running.id, until: "exit" },
+        { wait: () => Effect.succeed(taskWait(running, "timeout")) },
+      );
+      const [header] = Str.split(waited.text, "\n");
+      expect(header).toContain(ranFor);
+      expect(header).toContain(remaining);
+
+      // The remaining time counts down with the clock.
+      yield* TestClock.adjust("30 seconds");
+      const later = yield* executeWith(
+        { action: "status", id: running.id },
+        { status: () => Effect.succeed(running) },
+      );
+      expect(later.text).toContain(formatElapsed(elapsed + 30_000));
+      expect(later.text).toContain(formatElapsed(300_000 - elapsed - 30_000));
     }),
   );
 

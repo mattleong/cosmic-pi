@@ -17,7 +17,12 @@ import type {
   SubagentStartAwaitCardDetails,
   SubagentStartEntry,
 } from "./details-schema.ts";
-import { boundToolOutput, formatActionFailures, formatStartResult } from "./format.ts";
+import {
+  boundToolOutput,
+  formatActionFailures,
+  formatStartResult,
+  type StartSlotUse,
+} from "./format.ts";
 import type { SubagentActionFailure, SubagentStartFailure } from "./model.ts";
 import { formatRunBlocks, runViewBlock } from "./run-block.ts";
 import type { SubagentLifecycleInput } from "./schema.ts";
@@ -32,12 +37,13 @@ const ACKNOWLEDGEMENT_HEADINGS = {
 const managementAcknowledgement = (
   action: SubagentLifecycleInput["action"],
   runs: ReadonlyArray<SubagentRunView>,
+  now: number | undefined,
 ): string =>
   runs.length === 0
     ? ""
     : formatRunBlocks(
         [ACKNOWLEDGEMENT_HEADINGS[action]],
-        Arr.map(runs, (run) => runViewBlock(run, undefined)),
+        Arr.map(runs, (run) => runViewBlock(run, undefined, now)),
       );
 
 const toolResult = (
@@ -56,11 +62,12 @@ export const presentStartResult = (
     readonly runs: ReadonlyArray<SubagentRunView>;
     readonly startFailures: ReadonlyArray<SubagentStartFailure>;
     readonly startEntries: ReadonlyArray<SubagentStartEntry>;
+    readonly slots?: StartSlotUse | undefined;
   },
   contract: SubagentStartContract,
 ): AgentToolResult<unknown> =>
   toolResult(
-    formatStartResult(result.runs, result.startFailures),
+    formatStartResult(result.runs, result.startFailures, result.slots),
     startDetails({
       startEntries: result.startEntries,
       ...(result.startFailures.length > 0 && { startFailures: result.startFailures }),
@@ -102,12 +109,17 @@ export const presentLifecycleResult = (
   result: {
     readonly runs: ReadonlyArray<SubagentRunView>;
     readonly actionFailures: ReadonlyArray<SubagentActionFailure>;
+    /** When the targets were observed, for an active run's run time. */
+    readonly now?: number | undefined;
   },
   contract: SubagentLifecycleContract,
 ): AgentToolResult<unknown> =>
   toolResult(
     Fn.pipe(
-      [managementAcknowledgement(action, result.runs), formatActionFailures(result.actionFailures)],
+      [
+        managementAcknowledgement(action, result.runs, result.now),
+        formatActionFailures(result.actionFailures),
+      ],
       Arr.filter(Str.isNonEmpty),
       Arr.join("\n\n"),
     ),

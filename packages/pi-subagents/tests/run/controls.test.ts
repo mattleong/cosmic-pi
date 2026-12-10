@@ -55,10 +55,12 @@ describe("SubagentService", () => {
           "Which API should I use?",
         );
 
-        yield* service.start(request({ name: "reader-two", task: "Review tests" }));
+        yield* service.start(
+          request({ name: "writer-two", task: "Fix tests", writeIntent: "writer" }),
+        );
         expect(
           fake.controls[0]?.sentIpc("peer_notice", (notice) =>
-            Fn.pipe(notice.message, Str.includes("reader-two")),
+            Fn.pipe(notice.message, Str.includes("writer-two")),
           ),
         ).toBe(true);
       });

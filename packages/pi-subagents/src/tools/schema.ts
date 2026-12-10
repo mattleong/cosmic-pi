@@ -72,6 +72,7 @@ type AwaitUntil = (typeof AWAIT_UNTIL)[number];
 const PROFILE_PARAMETER_DESCRIPTION = Arr.join(
   [
     "Role and model route, chosen by the deliverable (read-only work is not automatically scouting); omit for generalist.",
+    "Its route also sets whether the run starts fresh or from a copy of your conversation (by default only oracle forks), and the start result marks a forked run.",
     ...Arr.map(PROFILE_IDS, (id) => `${id}: ${PROFILE_DEFINITIONS[id].description}`),
   ],
   " ",

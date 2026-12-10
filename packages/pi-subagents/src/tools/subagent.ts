@@ -126,8 +126,9 @@ type SubagentToolParameterSet = {
 };
 
 // The audience-specific delegation rule from delegation/prompt.ts is prepended at registration.
-// Start and run failures carry their own next steps in their results. A child's writer
-// delegation rule depends on its write intent, so its system prompt carries it (run/tool-policy.ts).
+// Start and run failures carry their own next steps in their results. A child's delegation rule
+// depends on its write intent and nesting levels, so its system prompt carries it
+// (run/tool-policy.ts).
 const START_GUIDELINES = [
   `Use profile=worker for implementation you hand off. While shared-checkout writers run, coordinate and review instead of editing; worktree writers leave your cwd free. ${SHARED_CHECKOUT_SCOPES}`,
 ];
@@ -318,15 +319,11 @@ export function registerSubagentTools(
         ],
       }),
       name,
-      // The root declares agent_profiles only once tool search loads it, and agent_worktree once a
-      // worktree exists or Pi restores a loadout that recorded it (application/register.ts);
-      // scripts still reach agent_profiles.
+      // Every session declares agent_profiles only once tool search loads it, and the root declares
+      // agent_worktree once a worktree exists or Pi restores a loadout that recorded it
+      // (application/register.ts); scripts still reach agent_profiles.
       exposure:
-        !nested && name === SUBAGENT_TOOL_NAME.models
-          ? "deferred"
-          : scriptable
-            ? "direct"
-            : "model-only",
+        name === SUBAGENT_TOOL_NAME.models ? "deferred" : scriptable ? "direct" : "model-only",
       ...(!nested && name === SUBAGENT_TOOL_NAME.workspace && { defaultActive: false }),
       ...(scriptable && {
         outputSchema: toPiToolOutputSchema(CONTRACT_SCHEMAS[name]),

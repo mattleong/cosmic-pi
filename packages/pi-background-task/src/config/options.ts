@@ -258,8 +258,8 @@ const SETTING_DESCRIPTORS = {
     "maxWaitSeconds",
     "seconds",
     "Longest wait",
-    "The longest the agent may wait on a task at once.",
-    [10, 30, 60, 300],
+    "The longest the agent may wait on a task in one call.",
+    [60, 300, 900, 3_600],
   ),
   showFooterStatus: onOff(
     "showFooterStatus",

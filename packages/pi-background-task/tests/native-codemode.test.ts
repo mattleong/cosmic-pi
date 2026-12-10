@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { findOrUndefined } from "pi-cosmic-core/array";
+import { DEFAULT_BACKGROUND_TASK_CONFIG } from "../src/config/schema.ts";
 import { BackgroundTaskService } from "../src/task/service.ts";
 import { nativeCodemodeSession } from "./support/native-codemode-session.ts";
 import { realServiceLayer } from "./support/real-service.ts";
@@ -147,7 +148,7 @@ describe("native scripted background task smoke", () => {
         const command = `node -e "for (let i = 1; i <= 2500; i++) console.log(i)"`;
         const result = yield* h.run(`
           const started = await tools.background_task({action:'start',command:${literal(command)}});
-          const exited = await tools.background_task({action:'wait',id:started.task.id,until:'exit',waitSeconds:300});
+          const exited = await tools.background_task({action:'wait',id:started.task.id,until:'exit',waitSeconds:3000});
           const logs = await tools.background_task({action:'logs',id:started.task.id,tailLines:5000});
           ${print("{exited,lines:logs.output.split('\\n').filter(Boolean),truncated:logs.truncated}")}
         `);
@@ -159,7 +160,10 @@ describe("native scripted background task smoke", () => {
             truncated: Schema.Boolean,
           }),
         )(output(result.text));
-        expect(exited).toEqual({ outcome: "completed", appliedWaitSeconds: 30 });
+        expect(exited).toEqual({
+          outcome: "completed",
+          appliedWaitSeconds: DEFAULT_BACKGROUND_TASK_CONFIG.maxWaitSeconds,
+        });
         expect(lines).toHaveLength(2_000);
         expect(lines.at(0)).toBe("501");
         expect(lines.at(-1)).toBe("2500");
