@@ -30,7 +30,7 @@ For scoped parallel implementation, give shared-checkout writers disjoint task s
 }
 ```
 
-- Use `agent_await` rather than polling `agent_list` or `agent_read`. "Finished" means completed, failed, or stopped.
+- Use `agent_await` rather than polling `agent_read`. "Finished" means completed, failed, or stopped.
 - A question returns the wait early so the parent can answer it with `agent_send` and await again. A message to a paused or finished Pi run resumes it.
 - When a failed run names its next candidate, start a new run with that model before choosing a `generalist` replacement.
 - Set an item's `model` only when the user asks for a specific model or a failed run names its next candidate. That launch tries only that model, so its failure names no further candidate.
@@ -38,7 +38,7 @@ For scoped parallel implementation, give shared-checkout writers disjoint task s
 
 ## Reviewing and applying worktree proposals
 
-Nothing applies a worktree writer's changes automatically. A completed writer that changed nothing has its worktree discarded. Otherwise its notification, `agent_list` line, and `agent_read` card show `proposal: N files, +A −D · agent_worktree apply workspaceId=…` with line counts for up to 20 files until it is applied or discarded, and its direct parent takes one of two paths without asking for routine user approval. Each operation waits for the finished writer's process cleanup. The engine contract is in [Isolated workspace lifecycle](local-backends.md#isolated-workspace-lifecycle).
+Nothing applies a worktree writer's changes automatically. A completed writer that changed nothing has its worktree discarded. Otherwise its notification, `agent_read` listing line, and `agent_read` card show `proposal: N files, +A −D · agent_worktree apply workspaceId=…` with line counts for up to 20 files until it is applied or discarded, and its direct parent takes one of two paths without asking for routine user approval. Each operation waits for the finished writer's process cleanup. The engine contract is in [Isolated workspace lifecycle](local-backends.md#isolated-workspace-lifecycle).
 
 ### Quick path
 

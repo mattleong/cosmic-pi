@@ -28,6 +28,7 @@ import {
 } from "./fixtures/tool-harness.ts";
 import * as Str from "effect/String";
 import * as Option from "effect/Option";
+import { decodeAgentReadContract } from "../fixtures/agent-read-contract.ts";
 
 const ARCHIVE_PATH = `/home/user/.pi/agent/subagents/reports/session-1/agent-1-1-${Fn.pipe("a", Str.repeat(36))}.md`;
 const REPORT_FILE = { path: ARCHIVE_PATH, chars: 500_000, lines: 40_000, complete: true };
@@ -170,7 +171,7 @@ describe("await report delivery", () => {
       const text = resultText(response);
       expect(text).toContain(run.reportArchive?.path);
       expect(text).toContain(run.finalText);
-      const contract = decodeSubagentContract("agent_read")(response.structuredContent);
+      const contract = decodeAgentReadContract(response.structuredContent);
       expect(contract?.agents[0]).toMatchObject({
         text: run.finalText,
         reportFile: run.reportArchive,

@@ -527,11 +527,15 @@ const AgentReadIssuesSchema = createBoundedCompactIssuesSchema({
   maxEntries: MAX_AGENT_READ_ISSUES,
 });
 
-/** Presentation receipts of `agent_list`, `agent_send`, and `agent_read`, with bounded display copies. */
+/**
+ * Presentation receipts of `agent_read` and `agent_send`, with bounded display copies. A read
+ * without agent IDs lists every agent; one with them reads each.
+ */
 export const AgentToolDetailsSchema = Schema.Union([
   Schema.Struct({
     version: Schema.Literal(AGENT_DETAILS_VERSION),
-    action: Schema.Literal("agent_list"),
+    action: Schema.Literal("agent_read"),
+    view: Schema.Literal("list"),
     agentCount: nonNegativeInteger,
     states: boundedArray(
       Schema.Struct({ state: AgentDetailsStateSchema, count: nonNegativeInteger }),
@@ -555,7 +559,6 @@ export const AgentToolDetailsSchema = Schema.Union([
       }),
       MAX_AGENT_LIST_ENTRIES,
     ),
-    missingIds: AgentDetailsIdsSchema,
   }),
   Schema.Struct({
     version: Schema.Literal(AGENT_DETAILS_VERSION),
@@ -571,6 +574,7 @@ export const AgentToolDetailsSchema = Schema.Union([
   Schema.Struct({
     version: Schema.Literal(AGENT_DETAILS_VERSION),
     action: Schema.Literal("agent_read"),
+    view: Schema.Literal("read"),
     agents: boundedArray(
       Schema.Struct({
         id: AgentIdSchema,
@@ -595,6 +599,9 @@ export const AgentToolDetailsSchema = Schema.Union([
   }),
 ]);
 export type AgentToolDetails = typeof AgentToolDetailsSchema.Type;
+export type AgentListDetails = Extract<AgentToolDetails, { readonly view: "list" }>;
+export type AgentReadDetails = Extract<AgentToolDetails, { readonly view: "read" }>;
+export type AgentSendDetails = Extract<AgentToolDetails, { readonly action: "agent_send" }>;
 
 export const MAX_TOOL_FAILURE_MESSAGE_CHARS = 2_048;
 

@@ -269,7 +269,7 @@ it("shows every call argument once a call is expanded", () => {
       agentIds,
       {
         content: [{ type: "text", text: "Read four agents." }],
-        details: { version: 1, action: "agent_read", agents: [], missingIds: [] },
+        details: { version: 1, action: "agent_read", view: "read", agents: [], missingIds: [] },
       },
     ],
     // A failed send keeps its recipient and its words.

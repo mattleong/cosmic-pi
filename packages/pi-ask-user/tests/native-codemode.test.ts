@@ -9,6 +9,9 @@ import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import type { AskUserOutcome } from "../src/questionnaire/model.ts";
 import { SCRIPTED_AWAIT_REFUSAL } from "../src/tools/ask-user-async.ts";
+import { withoutRelayMarker } from "./support/extension.ts";
+import { makeTuiHost, waitMounted } from "./support/host.ts";
+import { installedCodemodeSession } from "./support/installed-session.ts";
 import { nativeCodemodeSession } from "./support/native-codemode-session.ts";
 import {
   acquireService,
@@ -20,6 +23,9 @@ import {
 const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeScripted = Schema.decodeUnknownSync(
   Schema.Struct({ requestId: Schema.String, refusal: Schema.String, status: Schema.String }),
+);
+const decodeInstalled = Schema.decodeUnknownSync(
+  Schema.Struct({ reached: Schema.Boolean, refusal: Schema.String, status: Schema.String }),
 );
 const literal = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const output = (text: string) => {
@@ -46,7 +52,48 @@ const answeringService = (answer: Deferred.Deferred<AskUserOutcome>, seen: strin
     }),
   );
 
+withoutRelayMarker();
+
 describe("native scripted questionnaire boundary", () => {
+  it.live(
+    "holds in the session Pi loads from the package entry",
+    () =>
+      Effect.gen(function* () {
+        const host = makeTuiHost();
+        const h = yield* installedCodemodeSession(host.ctx.ui);
+        // The tools are there for the model, so the script's failures below come from the boundary.
+        expect(h.session.getActiveToolNames()).toEqual(
+          expect.arrayContaining(["ask_user", "ask_user_async", "ask_user_async_control"]),
+        );
+        const running = yield* h
+          .run(
+            `
+          let reached;
+          try { await tools.ask_user(${literal(keyedRequest("choice"))}); reached = true; }
+          catch { reached = false; }
+          const admitted = await tools.ask_user_async(${literal(asyncRequest)});
+          const requestId = admitted.request.requestId;
+          let refusal;
+          try { await tools.ask_user_async_control({ action: 'await', requestId }); }
+          catch (error) { refusal = String(error?.message ?? error); }
+          const cancelled = await tools.ask_user_async_control({ action: 'cancel', requestId });
+          ${print("{ reached, refusal, status: cancelled.requests[0].status }")}
+        `,
+          )
+          .pipe(Effect.forkScoped);
+        // Admission returns once the questionnaire is on screen.
+        yield* waitMounted(host);
+        host.mount!();
+        const scripted = yield* Fiber.join(running);
+        expect(scripted.isError, scripted.text).toBe(false);
+        const { reached, refusal, status } = decodeInstalled(output(scripted.text));
+        expect(reached).toBe(false);
+        expect(refusal).toContain(SCRIPTED_AWAIT_REFUSAL);
+        expect(status).toBe("cancelled");
+      }).pipe(Effect.provide(nodeFilePlatformLayer)),
+    15_000,
+  );
+
   it.live(
     "keeps ask_user out of scripts while the model's own call still asks",
     () =>

@@ -168,8 +168,8 @@ describe("agent messages to the main agent", () => {
           truncated: false,
         }),
       ]);
-      const listed = yield* service.agentList(asRun(scout.id), [MAIN_AGENT_ID]);
-      expect(listed.agents).toEqual([expect.objectContaining({ id: "main", state: "busy" })]);
+      const listed = yield* service.agentList(asRun(scout.id));
+      expect(listed.agents).toContainEqual(expect.objectContaining({ id: "main", state: "busy" }));
     });
   });
 

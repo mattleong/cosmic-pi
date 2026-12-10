@@ -70,6 +70,8 @@ export interface BackgroundTaskToolOptions {
    * activation, which registers the tool again, so the guideline can state it.
    */
   readonly maxWaitSeconds?: number;
+  /** How much of each task's output the activation's task service keeps, stated the same way. */
+  readonly logBufferBytesPerTask?: number;
 }
 
 interface BackgroundTaskRenderState {
@@ -88,6 +90,11 @@ const waitGuideline = (maxWaitSeconds: number | undefined): string => {
       : `the maxWaitSeconds setting, ${formatSettingValue("seconds", maxWaitSeconds)} in this session`;
   return `At a dependency barrier, use wait instead of polling status or logs. One wait blocks for at most ${cap}, and its result reports the applied limit, how long the task has run, and its recent output. A timeout leaves the task running; call wait again until it matches or completes. Output waits match the plain text that logs shows within one stream, without the [stderr] label. Set afterCursor to an earlier nextCursor to wait only for new output, because earlier retained output can match immediately.`;
 };
+
+const logRetention = (logBufferBytesPerTask: number | undefined): string =>
+  logBufferBytesPerTask === undefined
+    ? "Logs keep each task's newest output."
+    : `Logs keep each task's newest ${formatSettingValue("bytes", logBufferBytesPerTask)} of output.`;
 
 const headingSubtitle = (
   args: Partial<BackgroundTaskToolInput>,
@@ -172,6 +179,7 @@ export function registerBackgroundTaskTool(
     shell = withCodePreviewShell,
     subagentChild = false,
     maxWaitSeconds,
+    logBufferBytesPerTask,
   }: BackgroundTaskToolOptions = {},
 ): void {
   const tool = defineTool<
@@ -181,8 +189,7 @@ export function registerBackgroundTaskTool(
   >({
     name: "background_task",
     label: "Background task",
-    description:
-      "Start and manage session-scoped local background commands, run in Pi's shell (bash by default) with stdin open but never written, so a command that may prompt or read stdin waits until stopped or timed out: give it </dev/null or non-interactive flags. Actions: start, list, status, logs, wait, stop, stop_all, clear. Task IDs are opaque and come only from a start result, so a call that names a new task must wait for it. Start with notify to get a message when the task finishes; none follows a stop you made, or a finish you already saw in a tool result. Each action accepts only its own parameters. Logs keep each task's newest output, 256 KB by default. Each task's process group is terminated when the Pi session is replaced or closes, but processes that start their own session or process group, such as daemons, escape that cleanup, so run services in the foreground.",
+    description: `Start and manage session-scoped local background commands, run in Pi's shell (bash by default) with stdin open but never written, so a command that may prompt or read stdin waits until stopped or timed out: give it </dev/null or non-interactive flags. Actions: start, list, status, logs, wait, stop, stop_all, clear. Task IDs are opaque and come only from a start result, so a call that names a new task must wait for it. Start with notify to get a message when the task finishes; none follows a stop you made, or a finish you already saw in a tool result. Each action accepts only its own parameters. ${logRetention(logBufferBytesPerTask)} Each task's process group is terminated when the Pi session is replaced or closes, but processes that start their own session or process group, such as daemons, escape that cleanup, so run services in the foreground.`,
     promptSnippet: "Start and manage long-running local commands without blocking the current turn",
     promptGuidelines: [
       "Use background_task only when a server, watcher, long test suite, or other command can run independently; use bash when validation or the next step must finish before responding.",

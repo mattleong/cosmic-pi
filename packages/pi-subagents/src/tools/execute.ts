@@ -423,7 +423,7 @@ const executeProxiedAwait = (
 };
 
 const NESTED_START_CANCELLED =
-  "agent_start was cancelled. Runs it already started keep running, and a launch's failure may already have been delivered in the result that was lost. agent_list shows the runs, and agent_read returns each outcome.";
+  "agent_start was cancelled. Runs it already started keep running, and a launch's failure may already have been delivered in the result that was lost. agent_read lists the runs and returns each outcome.";
 
 export const executeSubagentAction = (
   pi: ExtensionAPI,

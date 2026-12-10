@@ -50,7 +50,7 @@ const outputSchema = Fn.memoize(toPiToolOutputSchema);
 const CONTROL_TOOL_NAME = "ask_user_async_control";
 
 export const SCRIPTED_AWAIT_REFUSAL =
-  "Call ask_user_async_control await directly, not from a script. Scripts can use status and cancel.";
+  "A script can't wait for answers. Call ask_user_async_control await directly; scripts can use status and cancel.";
 
 export function registerAsyncAskUserMessageRenderer(pi: ExtensionAPI): void {
   pi.registerMessageRenderer(ASYNC_MESSAGE_TYPE, renderAsyncMessage);

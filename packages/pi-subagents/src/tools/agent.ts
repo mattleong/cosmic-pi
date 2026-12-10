@@ -76,6 +76,10 @@ const PEER_MESSAGE_GUIDELINE =
 const quoted = (message: string | undefined): string =>
   message !== undefined && Str.trim(message) ? `“${Str.trim(message)}”` : "";
 
+// A read that names no agent lists them all.
+const readsEveryAgent = (args: AgentCallEvidence): boolean =>
+  !Arr.some(args.agentIds ?? [], (id) => Str.isNonEmpty(Str.trim(id)));
+
 // Requested IDs are opaque, so a heading counts them; the result names each agent.
 const idsLabel = (ids: ReadonlyArray<string> | undefined): string => {
   const [only] = ids ?? [];
@@ -98,38 +102,31 @@ type AgentToolInputs = {
 };
 
 const TOOL_SPECS: AgentToolSpecs = {
-  [AGENT_TOOL_NAME.list]: {
-    label: "List Agents",
+  [AGENT_TOOL_NAME.read]: {
+    label: "Read Agents",
     description:
-      'List every agent in this session: the main agent ("main") and every subagent at any depth, parents before children, with state, parent, role and model, worktree proposal, whether it waits on its parent, and task. Use agent_read for a run\'s status card and latest message.',
-    promptSnippet: "List every agent in this session, including main and other agents' children",
+      "Show the agents in this session. Without agentIds, list every agent: the main agent (\"main\") and every subagent at any depth, parents before children, with state, parent, role and model, worktree proposal, whether it waits on its parent, and task. With agentIds, read up to 12 of them: each run's status card (state, warnings, failure, worktree proposal, and its parent's next steps; verbose adds route, process, and timing details) and its latest assistant message, or a finished run's saved report file with the copy it retained, or its error; main shows its state and latest assistant message. Reading never claims or consumes a report, so each parent still receives its own.",
+    promptSnippet:
+      "List every agent in this session, or read named agents' status and latest message without consuming reports",
     title: (args) => [
-      args.agentIds === undefined ? "List agents" : `List ${idsLabel(args.agentIds)}`,
+      readsEveryAgent(args) ? "List agents" : `Read ${idsLabel(args.agentIds)}`,
       "",
     ],
   },
   [AGENT_TOOL_NAME.send]: {
     label: "Message Agent",
-    description: `Send one message now to any other agent in this session: "main" or a run ID from agent_list. A run you started, or one of its descendants, waiting on a question takes it as the answer; any other running agent gets it as guidance, and an idle main agent starts a turn. A paused or finished local Pi run you started, or one of its descendants, resumes with it as its next assignment and still reports to its own parent; message one only when the work needs that run's context, such as continuing after a transient error. Each send is delivered at once and its result says what happened, so send one self-contained message and don't resend: one whose outcome is uncertain may already have arrived. At most ${formatCount(MAX_AGENT_MESSAGE_CHARS)} characters, or ${formatCount(MAX_RESUME_MESSAGE_CHARS)} when resuming a run.`,
+    description: `Send one message now to any other agent in this session: "main" or a run ID from agent_read. A run you started, or one of its descendants, waiting on a question takes it as the answer; any other running agent gets it as guidance, and an idle main agent starts a turn. A paused or finished local Pi run you started, or one of its descendants, resumes with it as its next assignment and still reports to its own parent; message one only when the work needs that run's context, such as continuing after a transient error. Each send is delivered at once and its result says what happened, so send one self-contained message and don't resend: one whose outcome is uncertain may already have arrived. At most ${formatCount(MAX_AGENT_MESSAGE_CHARS)} characters, or ${formatCount(MAX_RESUME_MESSAGE_CHARS)} when resuming a run.`,
     promptSnippet: "Message any agent in this session, including main",
     title: (args) => [
       args.to !== undefined && Str.trim(args.to) ? `Message ${Str.trim(args.to)}` : "Message agent",
       quoted(args.message),
     ],
   },
-  [AGENT_TOOL_NAME.read]: {
-    label: "Read Agent Messages",
-    description:
-      "Read up to 12 agents in this session, including \"main\". Each run shows its status card (state, warnings, failure, worktree proposal, and its parent's next steps; verbose adds route, process, and timing details) and its latest assistant message, or a finished run's saved report file with the copy it retained, or its error; main shows its state and latest assistant message. Reading never claims or consumes a report, so each parent still receives its own.",
-    promptSnippet: "Read any agent's status and latest message without consuming its report",
-    title: (args) => [`Read ${idsLabel(args.agentIds)}`, ""],
-  },
 };
 
 const TOOL_INPUTS: AgentToolInputs = {
-  [AGENT_TOOL_NAME.list]: (args) => ({ tool: AGENT_TOOL_NAME.list, args }),
-  [AGENT_TOOL_NAME.send]: (args) => ({ tool: AGENT_TOOL_NAME.send, args }),
   [AGENT_TOOL_NAME.read]: (args) => ({ tool: AGENT_TOOL_NAME.read, args }),
+  [AGENT_TOOL_NAME.send]: (args) => ({ tool: AGENT_TOOL_NAME.send, args }),
 };
 
 /** The root's script namespace, shared by the agent tools and the read-only management tools. */
@@ -138,14 +135,14 @@ export const ROOT_SCRIPT_NAMESPACE = {
   description:
     "Root-session read-only subagent orchestration. A failed script may already have started runs: print run IDs as soon as you have them, and don't rerun it unless Pi reports it did not start.",
   instructions:
-    "Scripts can start read-only subagents with agent_start, wait with agent_await, stop with agent_lifecycle, inspect routes with agent_profiles, and read the session's agents with agent_list and agent_read; each returns a structured result. Await every call, keep steps bounded, and don't loop on parent attention. Leave questions, retries, writers, and integration to the main agent.",
+    "Scripts can start read-only subagents with agent_start, wait with agent_await, stop with agent_lifecycle, inspect routes with agent_profiles, and list or read the session's agents with agent_read; each returns a structured result. Await every call, keep steps bounded, and don't loop on parent attention. Leave questions, retries, writers, and integration to the main agent.",
 } as const;
 
-// A subagent's scripts only reach the session's agents through `agent_list` and `agent_read`.
+// A subagent's scripts only reach the session's agents through `agent_read`.
 const NESTED_NAMESPACE = {
   name: "subagents",
   description:
-    "Read-only view of every agent in this session: list them and read their latest messages",
+    "Read-only view of every agent in this session: list them and read their latest messages with agent_read",
 } as const;
 
 const COLLAPSED_RESULT_LINES = 8;
@@ -181,6 +178,22 @@ const showsAgentId = (id: string, name: string, facts: ReadonlyArray<string>): b
   sanitizeTerminalLine(name) === id ||
   Arr.some(facts, (line) => Arr.contains(Str.split(sanitizeTerminalLine(line), " · "), id));
 
+/** The IDs a read's result puts on its row. */
+const rowAgentIds = (details: AgentToolDetails | undefined): ReadonlyArray<string> => {
+  if (details?.action !== AGENT_TOOL_NAME.read) return [];
+  if (details.view === "list")
+    return Arr.flatMap(details.entries, (entry) =>
+      showsAgentId(entry.id, entry.name, entry.kind === "main" ? [] : [entry.facts])
+        ? [entry.id]
+        : [],
+    );
+  const named = Arr.flatMap(details.agents, (agent) =>
+    showsAgentId(agent.id, agent.name, agent.facts ?? []) ? [agent.id] : [],
+  );
+  // The row's not-found issue names every requested agent the result didn't find.
+  return [...named, ...details.missingIds];
+};
+
 const rememberRecipient = (
   context: SendRenderContext,
   details: AgentToolDetails | undefined,
@@ -190,20 +203,7 @@ const rememberRecipient = (
   if (details?.action === AGENT_TOOL_NAME.send)
     context.state.piSubagentsRecipient =
       details.to === MAIN_AGENT_ID ? "main" : sanitizeTerminalLine(details.name);
-  const named =
-    details?.action === AGENT_TOOL_NAME.read
-      ? Arr.filter(details.agents, (agent) => showsAgentId(agent.id, agent.name, agent.facts ?? []))
-      : details?.action === AGENT_TOOL_NAME.list
-        ? Arr.filter(details.entries, (entry) =>
-            showsAgentId(entry.id, entry.name, entry.kind === "main" ? [] : [entry.facts]),
-          )
-        : [];
-  // The row's not-found issue names every requested agent the result didn't find.
-  const missing =
-    details?.action === AGENT_TOOL_NAME.read || details?.action === AGENT_TOOL_NAME.list
-      ? details.missingIds
-      : [];
-  const ids = [...Arr.map(named, (agent) => agent.id), ...missing];
+  const ids = rowAgentIds(details);
   // Each result replaces what an earlier one named, so a failure names none.
   context.state.piSubagentsNamedAgents = ids.length > 0 && shown ? new Set(ids) : undefined;
 };
@@ -228,20 +228,15 @@ const detailsBody = (
 ): Component | undefined => {
   const details = decodeAgentToolDetails(result.details);
   if (details?.action !== name) return undefined;
-  switch (details.action) {
-    case AGENT_TOOL_NAME.list:
-      return renderListResult(details, expanded, theme);
-    case AGENT_TOOL_NAME.read:
-      return renderReadResult(details, expanded, theme, headingState);
-    case AGENT_TOOL_NAME.send:
-      return renderSendResult(details, expanded, theme);
-  }
-  return undefined;
+  if (details.action === AGENT_TOOL_NAME.send) return renderSendResult(details, expanded, theme);
+  return details.view === "list"
+    ? renderListResult(details, expanded, theme)
+    : renderReadResult(details, expanded, theme, headingState);
 };
 
 /**
- * Registers `agent_list`, `agent_send`, and `agent_read`. List and read are script-callable with
- * structured results; send is model-only, and the executor also refuses scripted sends.
+ * Registers `agent_read` and `agent_send`. Read is script-callable with structured results; send is
+ * model-only, and the executor also refuses scripted sends.
  */
 export function registerAgentTools(
   pi: ExtensionAPI,
@@ -250,7 +245,7 @@ export function registerAgentTools(
 ): void {
   const buildTool = <N extends AgentToolName>(name: N) => {
     const { title, ...spec }: AgentToolSpec<N> = TOOL_SPECS[name];
-    // The contract tools, list and read, are the script-callable ones.
+    // The contract tool, read, is the script-callable one.
     const scriptable = isSubagentContractTool(name);
     // Read when the shell is: a collapsed compact row hides the listing and the words read, and its
     // heading names the agent a single read is about.
@@ -269,7 +264,7 @@ export function registerAgentTools(
         0;
     const tool = defineTool<AgentToolParameters<N>, unknown, SendRowState>({
       ...spec,
-      ...(name === AGENT_TOOL_NAME.list &&
+      ...(name === AGENT_TOOL_NAME.send &&
         runtime.nested !== true && { promptGuidelines: [PEER_MESSAGE_GUIDELINE] }),
       name,
       exposure: scriptable ? "direct" : "model-only",
@@ -389,7 +384,6 @@ export function registerAgentTools(
       },
     });
   };
-  pi.registerTool(buildTool(AGENT_TOOL_NAME.list));
-  pi.registerTool(buildTool(AGENT_TOOL_NAME.send));
   pi.registerTool(buildTool(AGENT_TOOL_NAME.read));
+  pi.registerTool(buildTool(AGENT_TOOL_NAME.send));
 }

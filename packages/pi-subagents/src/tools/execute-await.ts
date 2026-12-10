@@ -83,7 +83,7 @@ export const awaitResultText = (
       summary,
       attentionHeadline([...Arr.map(observations, ({ run }) => run), ...questions]),
       unshown > 0
-        ? `${unshown} more subagent${unshown === 1 ? " waits" : "s wait"} for your reply; each question arrives in its own notice, and agent_list shows them.`
+        ? `${unshown} more subagent${unshown === 1 ? " waits" : "s wait"} for your reply; each question arrives in its own notice, and agent_read lists them.`
         : "",
       messageHeadline(
         messages.count,

@@ -10,7 +10,6 @@ import {
   QUESTIONNAIRE_CONTRACT_ID,
   QUESTIONNAIRE_CONTRACT_VERSION,
   encodeQuestionnaireContract,
-  type AskUserContract,
   type AskUserAsyncContract,
   type AskUserAsyncControlContract,
   type QuestionnaireContract,
@@ -50,11 +49,6 @@ const projectSnapshot = (
     snapshot.outcome !== undefined && { outcome: projectOutcome(snapshot.outcome) }),
 });
 
-export const askUserContract = (outcome: AskUserOutcome): AskUserContract => ({
-  ...envelope,
-  tool: "ask_user",
-  ...projectOutcome(outcome),
-});
 export const askUserAsyncContract = (
   snapshot: AsyncQuestionnaireSnapshot,
 ): AskUserAsyncContract => ({

@@ -1,7 +1,9 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
+import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import type { JsonObject, JsonValue } from "pi-cosmic-core";
 import { isJsonObject } from "pi-cosmic-core/platform/json-document";
@@ -408,16 +410,24 @@ export const subagentToolAction = (input: SubagentToolInput): SubagentToolAction
   input.tool === SUBAGENT_TOOL_NAME.lifecycle ? input.args.action : NAMED_ACTIONS[input.tool];
 
 const AgentIdParameter = Type.String({
-  description: `A run ID from agent_list, or "${MAIN_AGENT_ID}" for the session's main agent.`,
+  description: `A run ID listed by agent_read, or "${MAIN_AGENT_ID}" for the session's main agent.`,
   ...nonblank(MAX_PROTOCOL_ID_CHARS),
 });
-const agentIdsParameter = (description: string) =>
-  Type.Array(AgentIdParameter, { description, minItems: 1, maxItems: MAX_AGENT_TARGETS });
 
-const AgentListParameters = Type.Object(
+const AgentReadParameters = Type.Object(
   {
     agentIds: Type.Optional(
-      agentIdsParameter("Agents to show. Omit to list every agent in this session."),
+      Type.Array(AgentIdParameter, {
+        description: "Agents to read. Omit to list every agent in this session.",
+        minItems: 1,
+        maxItems: MAX_AGENT_TARGETS,
+      }),
+    ),
+    verbose: Type.Optional(
+      Type.Boolean({
+        description:
+          "Add route selection, context, process, cwd, and timing details to each named run's status card.",
+      }),
     ),
   },
   strictObjectOptions,
@@ -436,23 +446,9 @@ const AgentSendParameters = Type.Object(
   strictObjectOptions,
 );
 
-const AgentReadParameters = Type.Object(
-  {
-    agentIds: agentIdsParameter("Agents to read."),
-    verbose: Type.Optional(
-      Type.Boolean({
-        description:
-          "Add route selection, context, process, cwd, and timing details to each run's status card.",
-      }),
-    ),
-  },
-  strictObjectOptions,
-);
-
 export const AGENT_TOOL_SCHEMAS = {
-  [AGENT_TOOL_NAME.list]: AgentListParameters,
-  [AGENT_TOOL_NAME.send]: AgentSendParameters,
   [AGENT_TOOL_NAME.read]: AgentReadParameters,
+  [AGENT_TOOL_NAME.send]: AgentSendParameters,
 } as const;
 
 export type AgentToolParameters<N extends AgentToolName> = (typeof AGENT_TOOL_SCHEMAS)[N];
@@ -461,10 +457,43 @@ export type AgentToolInput<N extends AgentToolName = AgentToolName> = {
   readonly [P in N]: { readonly tool: P; readonly args: AgentToolArgs<P> };
 }[N];
 
+const decodeArgumentsObject = Schema.decodeUnknownOption(
+  Schema.Record(Schema.String, Schema.MutableJson),
+);
+
+const isBlankAgentId = (id: JsonValue): boolean =>
+  id === null || (Predicate.isString(id) && Str.isEmpty(Str.trim(id)));
+
+/**
+ * A list of no agents, or only blank ones, means every agent, as an omitted list does. Anything but
+ * an object becomes undefined, which argument preparation rejects as it would the original.
+ */
+const withoutBlankAgentIds = (received: unknown): JsonObject | undefined =>
+  Option.match(decodeArgumentsObject(received), {
+    onNone: () => undefined,
+    onSome: ({ agentIds, ...rest }) => {
+      if (!Arr.isArray(agentIds)) return agentIds === undefined ? rest : { ...rest, agentIds };
+      const ids = Arr.filter(agentIds, (id) => !isBlankAgentId(id));
+      return ids.length === 0 ? rest : { ...rest, agentIds: ids };
+    },
+  });
+
+// Only a named run's status card has the details verbose adds; a listing would drop them silently.
+const inspectReadArguments = (args: JsonObject): void => {
+  if (args.verbose === true && args.agentIds === undefined)
+    throw new Error(
+      "[verbose_without_agents] agent_read's verbose adds details to named agents' status cards; name them in agentIds, or omit verbose to list every agent.",
+    );
+};
+
 /** Pi `prepareArguments` hook for one agent tool: precise argument errors and nonblank text. */
 export const agentArgumentPreparer = <N extends AgentToolName>(name: N) => {
   const parameters: AgentToolParameters<N> = AGENT_TOOL_SCHEMAS[name];
-  return toolArgumentPreparer(name, parameters, { aliases: SUBAGENT_FIELD_ALIASES });
+  const prepare = toolArgumentPreparer(name, parameters, {
+    aliases: SUBAGENT_FIELD_ALIASES,
+    ...(name === AGENT_TOOL_NAME.read && { inspect: inspectReadArguments }),
+  });
+  return name === AGENT_TOOL_NAME.read ? Fn.flow(withoutBlankAgentIds, prepare) : prepare;
 };
 
 const START_SPEC_FIELDS: ReadonlyArray<string> = Rec.keys(StartSpecFields);

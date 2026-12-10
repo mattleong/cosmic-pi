@@ -190,25 +190,15 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
 
   const list = Effect.fn("SubagentMessages.list")(function* (
     caller: AgentCaller,
-    ids?: ReadonlyArray<string>,
   ): Effect.fn.Return<AgentListResult, SubagentError> {
-    const selected = ids === undefined ? undefined : yield* validateTargets(ids);
-    const mainState =
-      selected === undefined || selected.includes(MAIN_AGENT_ID)
-        ? (readMain()?.state ?? "unavailable")
-        : "unavailable";
+    const mainState = readMain()?.state ?? "unavailable";
     return yield* withLock(
       Effect.gen(function* () {
         const sender = yield* resolveSenderLocked(caller);
         const runs = Arr.map(sortRuns(projectRunTree(records)), (view) =>
           runListEntry(view, sender.id),
         );
-        const everyone = [mainListEntry(mainState, sender.id), ...runs];
-        if (selected === undefined) return { agents: everyone, missingIds: [] };
-        return {
-          agents: Arr.filter(everyone, (entry) => selected.includes(entry.id)),
-          missingIds: Arr.filter(selected, (id) => !Arr.some(everyone, (entry) => entry.id === id)),
-        };
+        return { agents: [mainListEntry(mainState, sender.id), ...runs] };
       }),
     );
   });
@@ -250,7 +240,7 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
             "agent_not_found",
             withGuidanceClause(
               `Agent ${to} is not in this session`,
-              "call agent_list for current agent IDs.",
+              "call agent_read without agentIds for current agent IDs.",
             ),
           ),
         );
@@ -281,7 +271,7 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
             "agent_self_target",
             withGuidanceClause(
               "An agent cannot message itself",
-              "name another agent from agent_list.",
+              "name another agent from agent_read.",
             ),
           );
         if (to === MAIN_AGENT_ID) {

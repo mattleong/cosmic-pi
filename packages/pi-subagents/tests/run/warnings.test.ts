@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import type { SubagentProjection } from "../../src/run/model.ts";
-import { decodeSubagentContract } from "../../src/tools/contract-schema.ts";
 import { executeAgentActionEffect } from "../../src/tools/execute-agents.ts";
 import { MAX_CONTACT_TEXT_CHARS } from "../../src/run/limits.ts";
 import {
@@ -19,6 +18,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
+import { decodeAgentReadContract } from "../fixtures/agent-read-contract.ts";
 
 const latest = (projections: ReadonlyArray<SubagentProjection>) => projections.at(-1)?.runs[0];
 
@@ -29,7 +29,7 @@ const readRun = (id: string) =>
 const readWarnings = (id: string) =>
   readRun(id).pipe(
     Effect.map((result) => {
-      const [read] = decodeSubagentContract("agent_read")(result.structuredContent)?.agents ?? [];
+      const [read] = decodeAgentReadContract(result.structuredContent)?.agents ?? [];
       return read?.kind === "run" ? read.status.warnings : undefined;
     }),
   );

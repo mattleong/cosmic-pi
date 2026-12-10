@@ -45,7 +45,7 @@ import { captureSubagentTools } from "./tools/fixtures/tool-harness.ts";
 
 /** Instructions written for agents, which the user's view never draws. */
 const AGENT_PROCEDURES =
-  /agent_\w+\(|agent_await again|reply with agent_send|with agent_(?:send|read|list|await)\b|call agent_list|not user authority|agent_worktree apply/iu;
+  /agent_\w+\(|agent_await again|reply with agent_send|with agent_(?:send|read|await)\b|call agent_read|not user authority|agent_worktree apply/iu;
 
 const STYLES = ["compact", "preview"] as const;
 let restore = () => {};
@@ -265,7 +265,6 @@ const executed = (input: AgentToolInput) =>
         agentList: () =>
           Effect.succeed({
             agents: Arr.map([writer, asking, paused], (run) => runListEntry(run, MAIN_AGENT_ID)),
-            missingIds: ["agent-gone"],
           }),
         agentRead: () =>
           Effect.succeed({
@@ -288,7 +287,7 @@ describe("tool results", () => {
     Effect.gen(function* () {
       restore = applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallTiming: false });
       const inputs: ReadonlyArray<AgentToolInput> = [
-        { tool: "agent_list", args: { agentIds: [writer.id, "agent-gone"] } },
+        { tool: "agent_read", args: {} },
         { tool: "agent_read", args: { agentIds: [asking.id, paused.id, "agent-gone"] } },
         { tool: "agent_send", args: { to: asking.id, message: "Yes, extend it." } },
       ];
@@ -304,9 +303,9 @@ describe("tool results", () => {
           const plain = stripAnsi(text);
           expect(plain, input.tool).not.toMatch(AGENT_PROCEDURES);
           // A waiting run reads as its question; another run as its latest words.
-          if (input.tool === "agent_read") expect(plain).toContain(asking.question?.message);
-          if (input.tool === "agent_read" && (style === "preview" || expanded))
-            expect(plain).toContain("Halfway there.");
+          const reads = input.tool === "agent_read" && input.args.agentIds !== undefined;
+          if (reads) expect(plain).toContain(asking.question?.message);
+          if (reads && (style === "preview" || expanded)) expect(plain).toContain("Halfway there.");
           if (input.tool === "agent_send" && style === "preview")
             expect(plain).toContain(asking.name);
         }
@@ -346,6 +345,7 @@ describe("tool results", () => {
         details: {
           version: 1,
           action: "agent_read",
+          view: "read",
           agents: [
             {
               id: asking.id,

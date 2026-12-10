@@ -103,7 +103,6 @@ export interface AgentListEntry {
 
 export interface AgentListResult {
   readonly agents: ReadonlyArray<AgentListEntry>;
-  readonly missingIds: ReadonlyArray<string>;
 }
 
 interface AgentReadText {
@@ -238,7 +237,7 @@ export const startingTargetRefusal = (id: string) =>
     "agent_unavailable",
     withGuidanceClause(
       `Agent ${id} is still starting after a few seconds`,
-      "check it with agent_list and send once it runs.",
+      "check it with agent_read and send once it runs.",
     ),
   );
 

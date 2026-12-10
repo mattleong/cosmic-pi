@@ -42,13 +42,13 @@ Read the package's `ARCHITECTURE.md` and the relevant shared contracts in `docs/
 
 ## Tool rendering
 
-Follow [tool presentation](docs/architecture/tool-presentation.md) for registration, replay, compact issues, full expansion, and fallback. Every visible surface, including settings, panels, managers, and the footer, follows the [suite UI conventions](docs/architecture/ui-conventions.md) for separators, key hints, exit keys, status glyphs, setting values, and time formats. Workspace-owned visible tools use `withCodePreviewShell` and declare `pi-code-previews` as a runtime dependency. Renderer-only integrations use `withCodePreviewRenderers`; headless tools and non-tool commands/settings do not need the shell.
+Before changing anything a user sees, read [tool presentation](docs/architecture/tool-presentation.md) for registration, replay, compact issues, full expansion, and fallback, and the [suite UI conventions](docs/architecture/ui-conventions.md), which every visible surface follows, including settings, panels, managers, and the footer. [Pi boundaries](docs/architecture/pi-boundaries.md) says what belongs to Pi. The rules that are easiest to break without noticing:
 
-Pi owns native codemode/MCP execution, activation, permissions, connections, and stored results. Presentation must not acquire execution authority. Code Previews uses a stable public renderer resolver with exact source admission; write's real before-write snapshot hook is the sole execution-hook exception. Owned tools retain their normal executable registrations.
+- Workspace-owned visible tools use `withCodePreviewShell` and declare `pi-code-previews` as a runtime dependency. Renderer-only integrations use `withCodePreviewRenderers`; headless tools and non-tool commands/settings need neither.
+- Presentation never acquires execution authority. Pi owns native codemode/MCP execution, activation, permissions, connections, and stored results, and historical rendering must never execute tools or borrow another session's settings or scheduler.
+- Every error or warning has a short human-facing `CompactIssue.message` visible collapsed and expanded; recovery procedures and diagnostics belong in expanded `detail`, and expansion preserves complete input, output, recovery evidence, and native images. Exercise actual registrations or public renderer callbacks with `pi-code-previews/testing`, including `issueMessageStyleProblems` for issue producers.
 
-Load trusted project preview settings before session tool registration. Factory-time replay bridges capture their originating owner, publish only after successful registration, settle startup, and retire on shutdown. Historical rendering must never execute tools or borrow another session's settings or scheduler.
-
-Every error or warning has a short human-facing `CompactIssue.message` visible collapsed and expanded; recovery procedures and diagnostics belong in expanded `detail`. Preserve complete input, output, recovery evidence, and native images through expansion. Exercise actual registrations or public renderer callbacks with `pi-code-previews/testing`, including `issueMessageStyleProblems` for issue producers. Whoever changes a visible state reviews it live through Rex before reporting the work done, as described in [Reviewing a surface](docs/architecture/ui-conventions.md#reviewing-a-surface); an agent that cannot open a Rex pane says so in its report, so the review is not silently skipped.
+Whoever changes a visible state reviews it live through Rex before reporting the work done, as described in [Reviewing a surface](docs/architecture/ui-conventions.md#reviewing-a-surface); an agent that cannot open a Rex pane says so in its report, so the review is not silently skipped.
 
 ## Testing policy
 
@@ -67,11 +67,11 @@ Mock owned domain boundaries, not external provider protocols. Test command hand
 ## Effect architecture
 
 - The workspace uses exact Effect v4 stable versions pinned in `pnpm-workspace.yaml`.
-- Use Effect v4 documentation and treat pinned declarations as authoritative when they differ. Review release notes and run the full validation gate on every Effect upgrade.
+- Use Effect v4 documentation and treat pinned declarations as authoritative when they differ. For an Effect upgrade, follow [Validation and upgrades](docs/architecture/effect-v4.md#validation-and-upgrades).
 - New or migrated packages must extend `tsconfig.effect.json`; all packages must inherit the Effect language-service plugin.
 - Keep Effect runners at named Pi host boundaries, scope every resource and background fiber, use Effect Schema at unknown boundaries, and model expected failures with typed tagged errors.
-- Effect diagnostics fail validation only at `error` severity, so enforced guards are errors in `tsconfig.effect.json`. Effect diagnostics require namespace imports from Effect subpaths (`Arr`, `Fn`, `Num`, `Rec`, and `Str` for `effect/Array`, `effect/Function`, `effect/Number`, `effect/Record`, and `effect/String`) and `Class.make(...)` over `new` for Schema classes. Lint enforces subpath Effect imports, the runner-boundary allowlist, `Effect.fn` for named `Effect.gen` wrappers, and `Match`/`Predicate.isTagged` over `_tag` comparisons. Grant exceptions only at genuine boundaries, and prefer exact-file overrides to inline directives.
-- The `preferEffectArray`, `preferEffectString`, and `preferEffectRecord` diagnostics require `Arr`/`Str`/`Rec` over native methods; follow the call style, filtering idiom, and `pi-cosmic-core` text-scan helpers (`indexOfFrom`, `lastIndexOfFrom`, `codeUnitAt`) described in [Effect v4 architecture](docs/architecture/effect-v4.md#services-and-boundaries).
+- Lint and the Effect language service enforce the code conventions, and their messages name the fix: namespace imports from Effect subpaths (`Arr`, `Fn`, `Num`, `Rec`, `Str`), those modules over native array, string, and record methods, `Class.make(...)` for Schema classes, `Effect.fn` for named `Effect.gen` wrappers, `Match`/`Predicate.isTagged` over `_tag` comparisons, Schema codecs over `JSON.parse`/`JSON.stringify`, and the runner-boundary allowlist. [Effect v4 architecture](docs/architecture/effect-v4.md#services-and-boundaries) has the call style, filtering idiom, and `pi-cosmic-core` text-scan helpers. These rules apply to tests too.
+- An Effect diagnostic gates validation only at `error` severity, so enforced guards are errors in `tsconfig.effect.json`. Grant exceptions only at genuine boundaries, and prefer exact-file overrides to inline directives.
 - Effect Schema is the workspace's one schema system for decoding unknown input, so do not import Zod, define schemas with it, or declare it as a direct workspace dependency. Third-party packages may use Zod internally through transitive dependencies. Pi tool validation uses `@earendil-works/pi-schema`. TypeBox builders/types or literal JSON Schema remain allowed for Pi 1.9’s extension parameter API.
 
 ## Verification
@@ -79,11 +79,12 @@ Mock owned domain boundaries, not external provider protocols. Test command hand
 Install dependencies from the repository root with `pnpm install`. Run the narrowest relevant package checks first, then the full validation gate:
 
 ```bash
+pnpm --filter <package-name> check   # typecheck, Effect diagnostics, lint, format
 pnpm --filter <package-name> test
 pnpm validate
 ```
 
-Run both before reporting a change done. `pnpm validate` takes about two minutes, so it can run in the background; when several writers share the checkout, each runs its package checks and whoever integrates runs the gate once. TypeScript, type-aware Oxlint (`oxlint --type-aware` through `oxlint-tsgolint`), the Effect language service, and tests check safety and behavior; review checks ownership and cohesion.
+Run them before reporting a change done. The Effect diagnostics are a separate command from typecheck and lint, and `check` runs all of them. `pnpm validate` takes about two minutes, so it can run in the background; when several writers share the checkout, each runs its package checks and whoever integrates runs the gate once. TypeScript, type-aware Oxlint (`oxlint --type-aware` through `oxlint-tsgolint`), the Effect language service, and tests check safety and behavior; review checks ownership and cohesion.
 
 Do not commit `node_modules/`, generated `dist/` output, local `.pi/` state, credentials, or generated images.
 

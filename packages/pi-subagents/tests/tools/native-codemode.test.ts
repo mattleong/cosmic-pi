@@ -99,13 +99,10 @@ describe("native scripted subagent workflows", () => {
                   mainListEntry("idle", MAIN_AGENT_ID),
                   runListEntry(view({ id: "agent-1" }), MAIN_AGENT_ID),
                 ],
-                missingIds: [],
               }),
           });
           const h = yield* nativeCodemodeSession(service);
-          expect(h.session.getCallableToolNames()).toEqual(
-            expect.arrayContaining(["agent_list", "agent_read"]),
-          );
+          expect(h.session.getCallableToolNames()).toEqual(expect.arrayContaining(["agent_read"]));
           for (const name of ["agent_send", "agent_worktree"])
             expect(h.session.getCallableToolNames()).not.toContain(name);
           expect(h.session.getActiveToolNames()).toContain("agent_send");
@@ -120,17 +117,17 @@ describe("native scripted subagent workflows", () => {
           catch { rejected.push(action); }
         }
         const stopped = await tools.agent_lifecycle({action:'stop',runIds:['run-1','missing']});
-        const listed = await tools.agent_list({});
+        const listed = await tools.agent_read({});
         let sendRefused = false;
         try { await tools.agent_send({to:'agent-1',message:'From a script'}); }
         catch { sendRefused = true; }
-        ${print("{rejected,stopped,listed:{tool:listed.tool,count:listed.agents.length},sendRefused}")}
+        ${print("{rejected,stopped,listed:{tool:listed.tool,view:listed.view,count:listed.agents.length},sendRefused}")}
       `,
             callId,
           );
           expect(output(result.text)).toMatchObject({
             rejected: ["resume", "interrupt"],
-            listed: { tool: "agent_list", count: 2 },
+            listed: { tool: "agent_read", view: "list", count: 2 },
             sendRefused: true,
             stopped: {
               outcome: "partial",

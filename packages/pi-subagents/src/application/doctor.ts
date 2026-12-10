@@ -1,5 +1,7 @@
 import { VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fn from "effect/Function";
@@ -8,9 +10,15 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 import type { SafeFile } from "pi-cosmic-core";
-import { countLabel } from "pi-cosmic-core/display";
+import { clipText, countLabel, formatRelativeAge } from "pi-cosmic-core/display";
+import type { JsonDocumentStore } from "pi-cosmic-core/platform/json-document";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { SubagentBackendRegistry } from "../backend/service.ts";
+import {
+  childWarningLogPath,
+  readChildWarnings,
+  type ChildWarningRecord,
+} from "../boundary/child-warning-log.ts";
 import { hostProfileEnvironment } from "../boundary/host-profile-resolution.ts";
 import { nodeExecutableProblem } from "../boundary/node-executable.ts";
 import { describeWorktreeHook } from "../boundary/worktree-hook.ts";
@@ -137,8 +145,8 @@ const routeOutcome = (
 
 /**
  * Checks what a subagent launch depends on, each check independently: Pi's version, saved
- * configuration, the readiness of every profile's first eligible route, private state, and
- * optional companions. It launches nothing. A retired session fails the
+ * configuration, the readiness of every profile's first eligible route, private state, the
+ * warnings subagents recently reported, and optional companions. It launches nothing. A retired session fails the
  * whole report.
  */
 export const runSubagentDoctor = Effect.fn("SubagentDoctor.run")(function* (
@@ -146,7 +154,11 @@ export const runSubagentDoctor = Effect.fn("SubagentDoctor.run")(function* (
 ): Effect.fn.Return<
   ReadonlyArray<DoctorCheck>,
   InvalidSubagentRequestError,
-  SubagentProfileService | SubagentBackendRegistry | SafeFile | FileSystem.FileSystem
+  | SubagentProfileService
+  | SubagentBackendRegistry
+  | SafeFile
+  | FileSystem.FileSystem
+  | JsonDocumentStore
 > {
   const profiles = yield* SubagentProfileService;
   const backends = yield* SubagentBackendRegistry;
@@ -239,6 +251,11 @@ export const runSubagentDoctor = Effect.fn("SubagentDoctor.run")(function* (
     writable
       ? check("Private state", "ok", agentDirectory)
       : check("Private state", "failed", `${agentDirectory} is not writable`),
+    childWarningsCheck(
+      yield* readChildWarnings(input.agentDirectory),
+      homeDisplayPath(childWarningLogPath(input.agentDirectory)),
+      yield* Clock.currentTimeMillis,
+    ),
   );
   for (const event of WORKTREE_HOOK_EVENTS) {
     const hooks = config.hooks[event];
@@ -277,6 +294,55 @@ export const runSubagentDoctor = Effect.fn("SubagentDoctor.run")(function* (
     );
   return checks;
 });
+
+const RECENT_WARNING_MILLIS = 7 * 24 * 60 * 60 * 1000;
+const WARNING_PREVIEW_CHARS = 160;
+const receivedAt = (at: string): number =>
+  Option.match(DateTime.make(at), { onNone: () => 0, onSome: DateTime.toEpochMillis });
+
+/**
+ * A summary of the warnings subagents reported: how many arrived in the last week, and the latest
+ * with its run's route, so a recurring harness or environment problem shows here. The file holds
+ * every kept warning.
+ */
+export const childWarningsCheck = (
+  record: ChildWarningRecord,
+  file: string,
+  now: number,
+): DoctorCheck => {
+  const label = "Subagent warnings";
+  if (record.kind === "unreadable")
+    return check(
+      label,
+      "warning",
+      `${file} can't be read, so new warnings aren't saved; remove it to start a new record`,
+    );
+  const recent = Arr.filter(
+    record.entries,
+    (entry) => now - receivedAt(entry.at) <= RECENT_WARNING_MILLIS,
+  );
+  const latest = Arr.last(recent);
+  if (Option.isNone(latest)) {
+    const older = record.entries.length;
+    return check(
+      label,
+      "ok",
+      older === 0
+        ? "none recorded"
+        : `none in the last 7 days; ${countLabel(older, "older warning")} in ${file}`,
+    );
+  }
+  const entry = latest.value;
+  const route = Arr.join(
+    Arr.filter([entry.agent ?? entry.profile, entry.model], (part) => part !== undefined),
+    " on ",
+  );
+  return check(
+    label,
+    "warning",
+    `${countLabel(recent.length, "warning")} in the last 7 days; latest ${formatRelativeAge(now - receivedAt(entry.at))} from ${route}: ${clipText(entry.warning, WARNING_PREVIEW_CHARS)}; all in ${file}`,
+  );
+};
 
 /** An agent entry, or a whole `agents` object, that can't decode, and the file to repair. */
 export const invalidAgentCheck = (

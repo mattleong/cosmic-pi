@@ -40,7 +40,6 @@ import {
   encodeSubagentContract,
   MAX_CONTRACT_MODEL_CHARS,
   MAX_CONTRACT_TASK_CHARS,
-  type AgentListContract,
   type AgentReadContract,
 } from "./contract-schema.ts";
 import {
@@ -73,7 +72,7 @@ const agentLabel = (entry: { readonly id: string; readonly name: string }): stri
 const missingText = (missingIds: ReadonlyArray<string>): string =>
   missingIds.length === 0
     ? ""
-    : `Not in this session: ${Fn.pipe(missingIds, Arr.map(sanitizeTerminalLine), Arr.join(", "))}. Call agent_list without agentIds for current agent IDs.`;
+    : `Not in this session: ${Fn.pipe(missingIds, Arr.map(sanitizeTerminalLine), Arr.join(", "))}. Call agent_read without agentIds for current agent IDs.`;
 
 // A worktree writer's proposal, once its assignment finished, names how to apply it.
 const agentWorktreeFact = (run: SubagentRunView | undefined): string | undefined =>
@@ -120,20 +119,11 @@ const listLine = (entry: AgentListEntry, now: number): string => {
 };
 
 const listText = (result: AgentListResult, now: number): string =>
-  Fn.pipe(
-    [
-      result.agents.length === 0
-        ? "No matching agents."
-        : `Agents in this session (${result.agents.length}):\n${Fn.pipe(
-            result.agents,
-            Arr.map((entry) => listLine(entry, now)),
-            Arr.join("\n"),
-          )}`,
-      missingText(result.missingIds),
-    ],
-    Arr.filter(Str.isNonEmpty),
-    Arr.join("\n\n"),
-  );
+  `Agents in this session (${result.agents.length}):\n${Fn.pipe(
+    result.agents,
+    Arr.map((entry) => listLine(entry, now)),
+    Arr.join("\n"),
+  )}`;
 
 const WORKTREE_STATUS = {
   proposal: "proposal",
@@ -142,8 +132,9 @@ const WORKTREE_STATUS = {
   "auto-discarded": "discarded",
 } as const satisfies Record<SubagentWorkspaceOutcome["status"], string>;
 
-const listContract = (result: AgentListResult, now: number): AgentListContract => ({
-  ...envelope(AGENT_TOOL_NAME.list),
+const listContract = (result: AgentListResult, now: number): AgentReadContract => ({
+  ...envelope(AGENT_TOOL_NAME.read),
+  view: "list",
   agents: Arr.map(result.agents, (entry) => {
     const profile = knownProfile(entry.profile);
     const task = metadata(entry.task, MAX_CONTRACT_TASK_CHARS);
@@ -176,7 +167,7 @@ const listContract = (result: AgentListResult, now: number): AgentListContract =
       self: entry.self,
     };
   }),
-  missingIds: [...result.missingIds],
+  missingIds: [],
 });
 
 const guidedText = (result: AgentSendResult, label: string): string => {
@@ -320,6 +311,7 @@ const readBody = (result: AgentReadResult, options: AgentReadOptions): string =>
 
 const readContract = (result: AgentReadResult, now: number): AgentReadContract => ({
   ...envelope(AGENT_TOOL_NAME.read),
+  view: "read",
   agents: Arr.map(result.agents, (readout) => {
     const text = readText(readout.text);
     const reportFile = readout.kind === "run" ? projectReportFile(readout.reportFile) : undefined;
@@ -359,9 +351,9 @@ export const scriptedAgentSendRefusal = (): InvalidSubagentRequestError =>
   );
 
 /**
- * Runs `agent_list`, `agent_read`, or `agent_send` for an authenticated caller, whose cwd decides
- * when a status card names a run's own cwd. List and read results carry structured contracts for
- * scripts; scripts can't send.
+ * Runs `agent_read` or `agent_send` for an authenticated caller, whose cwd decides when a status
+ * card names a run's own cwd. A read without agent IDs lists every agent. Reads carry structured
+ * contracts for scripts; scripts can't send.
  */
 export const executeAgentActionEffect = Effect.fn("SubagentTools.agents")(function* (
   input: AgentToolInput,
@@ -371,15 +363,6 @@ export const executeAgentActionEffect = Effect.fn("SubagentTools.agents")(functi
 ): Effect.fn.Return<AgentToolResult<unknown>, SubagentError, SubagentService> {
   const service = yield* SubagentService;
   switch (input.tool) {
-    case AGENT_TOOL_NAME.list: {
-      const result = yield* service.agentList(caller, input.args.agentIds);
-      const now = yield* Clock.currentTimeMillis;
-      return {
-        content: [{ type: "text", text: boundToolOutput(listText(result, now)) }],
-        details: listDetails(result, now),
-        structuredContent: encodeSubagentContract(listContract(result, now)),
-      } satisfies AgentToolResult<unknown>;
-    }
     case AGENT_TOOL_NAME.send: {
       if (scripted) return yield* scriptedAgentSendRefusal();
       const result = yield* service.agentSend(caller, input.args.to, input.args.message);
@@ -389,7 +372,17 @@ export const executeAgentActionEffect = Effect.fn("SubagentTools.agents")(functi
       } satisfies AgentToolResult<unknown>;
     }
     case AGENT_TOOL_NAME.read: {
-      const result = yield* service.agentRead(caller, input.args.agentIds);
+      const { agentIds } = input.args;
+      if (agentIds === undefined) {
+        const result = yield* service.agentList(caller);
+        const now = yield* Clock.currentTimeMillis;
+        return {
+          content: [{ type: "text", text: boundToolOutput(listText(result, now)) }],
+          details: listDetails(result, now),
+          structuredContent: encodeSubagentContract(listContract(result, now)),
+        } satisfies AgentToolResult<unknown>;
+      }
+      const result = yield* service.agentRead(caller, agentIds);
       const now = yield* Clock.currentTimeMillis;
       const options = { caller, parentCwd: callerCwd, verbose: input.args.verbose === true, now };
       return {

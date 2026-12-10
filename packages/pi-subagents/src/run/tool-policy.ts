@@ -25,9 +25,8 @@ export type SubagentToolName = (typeof SUBAGENT_TOOL_NAMES)[number];
 
 /** Tools that reach any agent in the root tree, including the main agent, for coordination. */
 export const AGENT_TOOL_NAME = Object.freeze({
-  list: "agent_list",
-  send: "agent_send",
   read: "agent_read",
+  send: "agent_send",
 } as const);
 
 export const AGENT_TOOL_NAMES = Object.freeze(Rec.values(AGENT_TOOL_NAME));

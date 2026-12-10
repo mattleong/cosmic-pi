@@ -44,7 +44,7 @@ it.live("names an unknown awaited run without its ID until the call is expanded"
     expect(issue).toMatchObject({ severity: "error", code: "agent:subagent_runs_not_found" });
     expect(issueMessageStyleProblems(issue?.message ?? "", { forbidden: [MISSING] })).toEqual([]);
     expect(issue?.detail).toContain(MISSING);
-    expect(issue?.detail).toContain("agent_list");
+    expect(issue?.detail).toContain("agent_read");
 
     const [collapsed, expanded] = Arr.map(
       createToolPresentationHarness(tool, { width: 160 }).cycle(
@@ -70,5 +70,5 @@ it("tells a caller that is no longer registered apart from a missing target", ()
     [],
   );
   expect(missingCaller?.detail).toContain(caller);
-  expect(missingCaller?.detail).not.toContain("agent_list");
+  expect(missingCaller?.detail).not.toContain("agent_read");
 });

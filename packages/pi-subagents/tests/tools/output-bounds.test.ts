@@ -66,6 +66,7 @@ import {
 import * as Str from "effect/String";
 import * as Option from "effect/Option";
 import { findOrUndefined } from "pi-cosmic-core/array";
+import { decodeAgentReadContract } from "../fixtures/agent-read-contract.ts";
 
 const blocksNeeded = (count: number): number =>
   MAX_RESULT_HEADER_CHARS + count * (MAX_RUN_BLOCK_CHARS + RUN_BLOCK_SEPARATOR.length);
@@ -521,7 +522,7 @@ describe("worst-case model-facing output", () => {
 
     expect(resultText(awaited)).not.toContain(question);
     expect(resultText(read)).toContain(question);
-    const [readout] = decodeSubagentContract("agent_read")(read.structuredContent)?.agents ?? [];
+    const [readout] = decodeAgentReadContract(read.structuredContent)?.agents ?? [];
     expect(readout?.kind === "run" && readout.status.attention).toEqual({
       kind: "question",
       message: question,
@@ -668,8 +669,7 @@ describe("worst-case single-run agent_read", () => {
           );
           for (const whole of recovery) expect(text).toContain(whole);
 
-          const [read] =
-            decodeSubagentContract("agent_read")(result.structuredContent)?.agents ?? [];
+          const [read] = decodeAgentReadContract(result.structuredContent)?.agents ?? [];
           const status = read?.kind === "run" ? read.status : undefined;
           assert(status !== undefined);
           expect(Arr.map(status.warnings, (warning) => warning.message)).toEqual([

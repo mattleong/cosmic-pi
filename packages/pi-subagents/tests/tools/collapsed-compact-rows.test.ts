@@ -172,12 +172,12 @@ describe("collapsed compact tool rows", () => {
   it("list agents as one row and expand them as one list", () => {
     const listed = [finished, failed, running(4, "docs-sweep")];
     const { collapsed, expanded } = settledRow(
-      "agent_list",
+      "agent_read",
       {},
       {
         content: text("list output"),
         details: listDetails(
-          { agents: Arr.map(listed, (run) => runListEntry(run, MAIN_AGENT_ID)), missingIds: [] },
+          { agents: Arr.map(listed, (run) => runListEntry(run, MAIN_AGENT_ID)) },
           0,
         ),
       },

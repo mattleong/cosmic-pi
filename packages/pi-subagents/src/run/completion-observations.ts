@@ -264,7 +264,7 @@ export function completionObservationOperations(
                 "subagent_runs_not_found",
                 withGuidance(
                   `Subagent runs not found: ${Arr.join(missingIds, ", ")}.`,
-                  "Call agent_list for current run IDs.",
+                  "Call agent_read without agentIds for current run IDs.",
                 ),
               );
             const claimToken = allocateClaimToken();

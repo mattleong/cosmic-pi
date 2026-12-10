@@ -18,7 +18,6 @@ import { agentFailureIssues } from "../../src/tools/compact-action-failures.ts";
 import { textFailure } from "../../src/tools/failure-details.ts";
 import { createAgentCompactSummary } from "../../src/tools/compact-agent-summary.ts";
 import { stringContaining } from "../support/matchers.ts";
-import { decodeSubagentContract } from "../../src/tools/contract-schema.ts";
 import { executeAgentActionEffect } from "../../src/tools/execute-agents.ts";
 import { SubagentService } from "../../src/run/service.ts";
 import { registerAgentTools } from "../../src/tools/agent.ts";
@@ -36,6 +35,10 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import { findOrUndefined } from "pi-cosmic-core/array";
+import {
+  decodeAgentListContract,
+  decodeAgentReadContract,
+} from "../fixtures/agent-read-contract.ts";
 
 beforeEach(() =>
   applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }),
@@ -87,13 +90,12 @@ const listing = (state: "waiting_for_parent" | "running") =>
           mainListEntry("busy", MAIN_AGENT_ID),
           runListEntry(view({ id: "agent-1", name: "db-migration", state }), MAIN_AGENT_ID),
         ],
-        missingIds: [],
       }),
   });
 
 const agentService = () =>
   subagentServiceDouble({
-    agentList: (caller, ids) =>
+    agentList: (caller) =>
       Effect.sync(() => {
         callers.push(caller);
         return {
@@ -120,10 +122,6 @@ const agentService = () =>
               }),
             },
           ],
-          missingIds:
-            ids === undefined
-              ? []
-              : Arr.filter(ids, (id) => id !== MAIN_AGENT_ID && id !== scout.id),
         };
       }),
     agentSend: (caller, to) => {
@@ -155,7 +153,7 @@ const namespaceOf = (nested: boolean) =>
         nested,
       }),
     ).tools,
-    (tool) => tool.name === "agent_list",
+    (tool) => tool.name === "agent_read",
   )?.namespace;
 
 describe("agent tools", () => {
@@ -164,13 +162,12 @@ describe("agent tools", () => {
       callers.length = 0;
       const tools = captureSubagentTools(agentService());
 
-      const listed = yield* Effect.promise(() =>
-        executeTool(tools.get("agent_list")!, { agentIds: ["main", "agent-1", "agent-gone"] }),
-      );
+      // A read that names no agent lists every one.
+      const listed = yield* Effect.promise(() => executeTool(tools.get("agent_read")!, {}));
       expect(listed.content[0]?.text).toContain('agent-1 "api-scout"');
-      expect(listed.content[0]?.text).toContain("agent-gone");
-      expect(decodeSubagentContract("agent_list")(listed.structuredContent)).toMatchObject({
-        tool: "agent_list",
+      expect(decodeAgentListContract(listed.structuredContent)).toMatchObject({
+        tool: "agent_read",
+        view: "list",
         agents: [
           { id: "main", kind: "main", state: "idle", self: true },
           {
@@ -184,7 +181,6 @@ describe("agent tools", () => {
             attention: { kind: "question", message: "Which API?" },
           },
         ],
-        missingIds: ["agent-gone"],
       });
       expect(listed.content[0]?.text).toContain("ws-1");
 
@@ -202,7 +198,7 @@ describe("agent tools", () => {
       // Each run's status card comes before its message.
       expect(readText).toContain("Schema drift is likely.");
       expect(readText).not.toContain("pid 4242");
-      expect(decodeSubagentContract("agent_read")(read.structuredContent)).toMatchObject({
+      expect(decodeAgentReadContract(read.structuredContent)).toMatchObject({
         agents: [
           { kind: "main", state: "busy", textStatus: "text" },
           {
@@ -260,6 +256,7 @@ describe("agent tools", () => {
       ...AGENT_MESSAGE_REFUSAL_CODES,
       "too_many_targets",
       "agent_ids_required",
+      "verbose_without_agents",
       "scripted_agent_send_not_supported",
     ];
     for (const code of codes) {
@@ -282,9 +279,9 @@ describe("agent tools", () => {
       const outcomeFor = (state: "waiting_for_parent" | "running") =>
         Effect.gen(function* () {
           const tools = captureSubagentTools(listing(state));
-          const listed = yield* Effect.promise(() => executeTool(tools.get("agent_list")!, {}));
+          const listed = yield* Effect.promise(() => executeTool(tools.get("agent_read")!, {}));
           return settledSummary(
-            createAgentCompactSummary("agent_list"),
+            createAgentCompactSummary("agent_read"),
             {},
             { details: listed.details },
           )?.outcome;
@@ -359,6 +356,7 @@ describe("agent tools", () => {
     const details = {
       version: 1,
       action: "agent_read",
+      view: "read",
       agents: [
         { id: "main", name: "main", state: "busy", textStatus: "text", truncated: false },
         {

@@ -10,6 +10,7 @@ import { captureSubagentTools, executeTool } from "./fixtures/tool-harness.ts";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
+import { decodeAgentListContract } from "../fixtures/agent-read-contract.ts";
 
 const privateRun = view({
   id: "parent",
@@ -41,7 +42,7 @@ const expectPrivate = (value: SubagentContract) => {
     expect(serialized).not.toContain(hidden);
 };
 
-const decodeList = decodeSubagentContract("agent_list");
+const decodeList = decodeAgentListContract;
 
 describe("discovery contracts", () => {
   effectTest(
@@ -67,12 +68,11 @@ describe("discovery contracts", () => {
                 mainListEntry("idle", MAIN_AGENT_ID),
                 ...Arr.map(input, (run) => runListEntry(run, MAIN_AGENT_ID)),
               ],
-              missingIds: [],
             }),
           consumeCompletions: () => Effect.die("Discovery must not consume reports"),
         }),
       );
-      const result = yield* step(() => executeTool(tools.get("agent_list")!, {}));
+      const result = yield* step(() => executeTool(tools.get("agent_read")!, {}));
       const contract = decodeList(result.structuredContent)!;
       expect(Arr.map(contract.agents, (agent) => agent.id)).toEqual([
         MAIN_AGENT_ID,

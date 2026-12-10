@@ -1,4 +1,5 @@
 import * as Predicate from "effect/Predicate";
+import type { ChildWarningReport } from "../boundary/child-warning-log.ts";
 import type { GuidedText } from "./errors.ts";
 import type { RunRecord } from "./internal.ts";
 import type { SubagentRunView } from "./model.ts";
@@ -42,6 +43,23 @@ export const recordRunWarning = (
     sessionEvents: appendNoticeSessionEvent(sessionEvents, "warning", notice ?? user, now),
   };
 };
+
+/** A delivered child warning with the run facts a maintainer needs to spot a pattern. */
+export const childWarningReport = (run: SubagentRunView, warning: string): ChildWarningReport => ({
+  at: run.lastActivityAt,
+  runId: run.id,
+  profile: run.profile,
+  agent: run.agent,
+  model: run.model,
+  effort: run.effort,
+  routeSource: run.selection.routeSource,
+  candidateIndex: run.selection.candidateIndex,
+  writeIntent: run.writeIntent,
+  writerWorkspaceMode: run.writeIntent === "writer" ? run.writerWorkspaceMode : undefined,
+  depth: run.depth ?? 1,
+  cwd: run.cwd,
+  warning,
+});
 
 /** The view's warning fields, which a run snapshot derives from its slots. */
 export const runWarningFields = ({

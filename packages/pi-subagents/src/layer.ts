@@ -6,6 +6,7 @@ import { SafeFile } from "pi-cosmic-core/platform/safe-file";
 import { localPiBackendDriver } from "./backend/local-pi.ts";
 import { SubagentBackendRegistry } from "./backend/service.ts";
 import { ChildProcess } from "./boundary/child-process.ts";
+import { ChildWarningLog } from "./boundary/child-warning-log.ts";
 import type { RexSessionHost } from "./boundary/rex-session-host.ts";
 import { sweepAbandonedPrivateState } from "./boundary/private-state.ts";
 import { pruneReportArchive, sessionReportArchive } from "./boundary/report-archive.ts";
@@ -59,11 +60,16 @@ export const subagentApplicationLayer = (options: SubagentLayerOptions) => {
     Layer.provide(ChildProcess.layer({ ...directory, rexHost: options.rexHost })),
   );
   const writerLeases = WriterLeaseService.layer(directory);
+  const warningLog = ChildWarningLog.layer({
+    ...directory,
+    sessionKey: options.sessionKey,
+  }).pipe(Layer.provide(nodeFilePlatformLayer));
   const service = Layer.unwrap(
     Effect.gen(function* () {
       // The session's base configuration, which the doctor reports and /tree keeps.
       const { baseConfig } = yield* SubagentProfileService.use((session) => session.capture);
       const { hooks } = baseConfig;
+      const warnings = yield* ChildWarningLog;
       const workspaces = WorkspaceService.layer({
         ...directory,
         worktreeRemove: hooks.WorktreeRemove,
@@ -79,6 +85,7 @@ export const subagentApplicationLayer = (options: SubagentLayerOptions) => {
         ...(options.sessionKey && {
           archiveReport: sessionReportArchive(options.agentDirectory, options.sessionKey),
         }),
+        recordChildWarning: warnings.record,
         agentMain: options.agentMain,
         writerWorkspaceMode: baseConfig.writerWorkspaceMode,
         worktreeCreate:
@@ -88,7 +95,7 @@ export const subagentApplicationLayer = (options: SubagentLayerOptions) => {
         proxyHandler: options.proxyHandler,
       }).pipe(Layer.provide(workspaces));
     }),
-  ).pipe(Layer.provide(Layer.mergeAll(backend, writerLeases, profiles, configStore)));
+  ).pipe(Layer.provide(Layer.mergeAll(backend, writerLeases, profiles, configStore, warningLog)));
   return Layer.mergeAll(
     service,
     profiles,

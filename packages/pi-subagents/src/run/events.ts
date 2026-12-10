@@ -11,7 +11,7 @@ import {
   type RunRecord,
   type StoredRunView,
 } from "./internal.ts";
-import { withUserGuidance } from "./model.ts";
+import { type SubagentRunView, withUserGuidance } from "./model.ts";
 import type { RunNotificationDelivery } from "./notification-delivery.ts";
 import type { RunProxyExecution } from "./proxy-execution.ts";
 import type { RunSettlement } from "./settlement.ts";
@@ -27,7 +27,8 @@ import {
   MAX_ERROR_CHARS,
   sanitizeDiagnosticText,
 } from "./state.ts";
-import { recordRunWarning } from "./warnings.ts";
+import { childWarningReport, recordRunWarning } from "./warnings.ts";
+import type { ChildWarningLogContract } from "../boundary/child-warning-log.ts";
 import { MAX_CONTACT_TEXT_CHARS, MAX_PARENT_MESSAGE_CHARS } from "./limits.ts";
 import { samePiModel } from "./model-catalog.ts";
 import { formatCount } from "pi-cosmic-core/display";
@@ -47,6 +48,8 @@ interface RunEventDependencies {
   readonly allocateQuestionId: () => string;
   readonly queueQuestionLocked: RunNotificationDelivery["queueActionNotificationLocked"];
   readonly onProxyEvent: RunProxyExecution;
+  /** Keeps each delivered child warning as evidence; it never blocks or fails delivery. */
+  readonly recordChildWarning?: ChildWarningLogContract["record"] | undefined;
 }
 
 type HandledBackendEvent = Exclude<
@@ -55,7 +58,16 @@ type HandledBackendEvent = Exclude<
 >;
 
 export function backendEventHandler(dependencies: RunEventDependencies) {
-  const { settlement, allocateQuestionId, queueQuestionLocked, onProxyEvent } = dependencies;
+  const { settlement, allocateQuestionId, queueQuestionLocked, onProxyEvent, recordChildWarning } =
+    dependencies;
+
+  // Runs after the warning reached the run's status, outside the run lock.
+  const keepChildWarning = (run: SubagentRunView | undefined, warning: string) =>
+    run === undefined || recordChildWarning === undefined
+      ? Effect.void
+      : Effect.suspend(() => recordChildWarning(childWarningReport(run, warning))).pipe(
+          Effect.catchDefect(() => Effect.logWarning("A subagent warning wasn't recorded.")),
+        );
 
   const mutateAt = (
     record: RunRecord,
@@ -82,7 +94,7 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
           )
         : sanitizeDiagnosticError(envelope.message, { maximumLength: MAX_PARENT_MESSAGE_CHARS }),
     );
-    return mutateAt(record, envelope.assignmentEpoch, (current, now) => {
+    const delivered = mutateAt(record, envelope.assignmentEpoch, (current, now) => {
       if (envelope.kind !== "question" && current.state === "paused") return undefined;
       if (envelope.kind === "progress")
         return {
@@ -117,6 +129,11 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
         sessionEvents: appendNoticeSessionEvent(current.sessionEvents, "question", message, now),
       };
     });
+    // Only warnings are kept: they are the child's reports of problems with its task or
+    // environment, while progress and questions are ordinary coordination.
+    return envelope.kind === "warning"
+      ? delivered.pipe(Effect.tap((run) => keepChildWarning(run, message)))
+      : delivered;
   };
 
   const handleAssistantMessage = (

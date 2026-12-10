@@ -15,7 +15,6 @@ import { vi } from "vitest";
 import { registerSubagentChildBridge } from "../src/boundary/host-child.ts";
 import { SubagentService } from "../src/run/service.ts";
 import { AGENT_TOOL_NAMES } from "../src/run/tool-policy.ts";
-import { decodeSubagentContract } from "../src/tools/contract-schema.ts";
 import { encodeSubagentProxyInput, withSubagentProxyParent } from "../src/tools/proxy-protocol.ts";
 import type { AgentToolInput } from "../src/tools/schema.ts";
 import { sessionContextFixture } from "./fixtures/pi-host.ts";
@@ -28,6 +27,7 @@ import {
 import { request } from "./run/fixtures/service-harness.ts";
 import { step } from "./support/effect-test.ts";
 import * as Arr from "effect/Array";
+import { decodeAgentListContract } from "./fixtures/agent-read-contract.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -139,8 +139,8 @@ describe("Pi child agent messaging through the root coordinator", () => {
         const child = yield* openChild(callerControl, SessionManager.inMemory(directory), ["read"]);
         expect(child.activeTools()).toEqual(expect.arrayContaining([...AGENT_TOOL_NAMES]));
 
-        const listed = yield* child.call({ tool: "agent_list", args: {} });
-        const agents = decodeSubagentContract("agent_list")(listed.structuredContent)?.agents;
+        const listed = yield* child.call({ tool: "agent_read", args: {} });
+        const agents = decodeAgentListContract(listed.structuredContent)?.agents;
         expect(agents).toHaveLength(3);
         assert(agents !== undefined);
         expect(Arr.map(agents, ({ id, self }) => ({ id, self }))).toEqual(
@@ -228,10 +228,10 @@ describe("Pi child agent messaging through the root coordinator", () => {
             }),
           },
           {
-            tool: "agent_list",
+            tool: "agent_read",
             argumentsJson: encodeJson({ parentRunId: victim.id }),
           },
-          withSubagentProxyParent(encodeSubagentProxyInput({ tool: "agent_list", args: {} }), {
+          withSubagentProxyParent(encodeSubagentProxyInput({ tool: "agent_read", args: {} }), {
             sessionId: root.getSessionId(),
             effort: "high",
           }),
@@ -245,11 +245,14 @@ describe("Pi child agent messaging through the root coordinator", () => {
         // A well-formed request still speaks only for the authenticated run.
         const listed = yield* activation.proxyHandler(service, caller.id, {
           requestId: "bound",
-          ...encodeSubagentProxyInput({ tool: "agent_list", args: { agentIds: [victim.id] } }),
+          ...encodeSubagentProxyInput({ tool: "agent_read", args: {} }),
         });
-        expect(listed.structuredContent).toMatchObject({
-          agents: [{ id: victim.id, self: false }],
-        });
+        expect(decodeAgentListContract(listed.structuredContent)?.agents).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: caller.id, self: true }),
+            expect.objectContaining({ id: victim.id, self: false }),
+          ]),
+        );
         return undefined;
       }).pipe(Effect.provide(layer));
     }),

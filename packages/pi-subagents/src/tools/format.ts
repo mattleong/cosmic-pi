@@ -166,7 +166,7 @@ export const cleanupRecoveryText = (run: AttentionRun): ReadonlyArray<string> =>
     return [
       `Writer admission for ${runTarget(run)} is blocked by cleanup quarantine.`,
       evidence,
-      "List runs with agent_list and inspect the quarantined run with agent_read. Recover that run's cleanup; do not stop healthy peers to clear the pool.",
+      "List runs with agent_read and read the quarantined run with it. Recover that run's cleanup; do not stop healthy peers to clear the pool.",
     ];
   return [
     `Cleanup is unconfirmed for ${runTarget(run)}; its task outcome and accepted report are unchanged.`,

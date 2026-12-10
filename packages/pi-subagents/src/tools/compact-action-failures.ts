@@ -154,6 +154,7 @@ type AgentFailureCode =
   | AgentMessageRefusalCode
   | "too_many_targets"
   | "agent_ids_required"
+  | "verbose_without_agents"
   | "scripted_agent_send_not_supported"
   | "message_required"
   | "message_too_large";
@@ -164,6 +165,7 @@ const AGENT_FAILURES: Record<AgentFailureCode, Phrase> = {
   agent_unavailable: (subject) => `${subject} can't receive messages right now`,
   too_many_targets: () => "Too many agents were named",
   agent_ids_required: () => "No agent was named",
+  verbose_without_agents: () => "Verbose details need named agents",
   scripted_agent_send_not_supported: () => "Scripts can't send agent messages",
   message_required: () => "The message is empty",
   message_too_large: () => "The message is too long",

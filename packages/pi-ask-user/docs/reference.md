@@ -102,15 +102,14 @@ Answer delivery, waiter ownership, retention, retries, and the shared queue are 
 
 `ask_user` is model-only, so scripts can't call it, and a script's `ask_user_async_control` `await` is refused: either would hold one of Pi's few shared codemode workers for the whole user wait. Scripts can admit async questionnaires and use `status` and `cancel`; the model awaits directly or receives the answers as a message.
 
-All three tools declare an output schema and return a structured result alongside their text; scripts receive the async tools' results as objects:
+The two async tools declare an output schema and return a structured result alongside their text, which scripts receive as objects. `ask_user` returns only its text and display details, since no script can call it.
 
 | Tool                     | Version-1 fields                                                                                               |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `ask_user`               | `contract`, `version`, `tool`, `outcome`, `answers`                                                            |
 | `ask_user_async`         | `contract`, `version`, `tool`, `request: AsyncSnapshot`                                                        |
 | `ask_user_async_control` | `contract`, `version`, `tool`, `action`, optional echoed `requestId`, `requests: AsyncSnapshot[]` (at most 16) |
 
-Every envelope has `contract: "pi-ask-user/questionnaire"`, `version: 1`, and `tool` equal to the exact called name. Blocking outcomes and nested async outcomes use the answer shapes above. Cancellation has no answers or drafts. Submitted decisions are copied losslessly: keys, values, labels, text and notes are never redacted, clipped or normalized by this result boundary.
+Every envelope has `contract: "pi-ask-user/questionnaire"`, `version: 1`, and `tool` equal to the exact called name. Nested async outcomes use the answer shapes above. Cancellation has no answers or drafts. Submitted decisions are copied losslessly: keys, values, labels, text and notes are never redacted, clipped or normalized by this result boundary.
 
 `AsyncSnapshot` contains only:
 

@@ -234,49 +234,41 @@ const compactActivity = (details: CompactSubagentToolDetails): SubagentToolActiv
 const SEND_VERBS = { answered: "answered", guided: "sent to", resumed: "resumed" } as const;
 
 const agentActivity = (details: AgentToolDetails): SubagentToolActivity => {
-  switch (details.action) {
-    case "agent_list": {
-      const states = Arr.map(
-        details.states,
-        ({ state, count }) => `${count} ${agentStateLabel(state)}`,
-      );
-      return activity(
-        Arr.join(
-          [
-            countLabel(details.agentCount, "agent"),
-            ...(states.length > 1 ? [Arr.join(states, ", ")] : []),
-          ],
-          " · ",
+  if (details.action === "agent_send")
+    return activity(
+      Arr.join(
+        Arr.filter(
+          [`${SEND_VERBS[details.disposition]} ${displayName(details.name)}`, sendStatus(details)],
+          isTextFragment,
         ),
-      );
-    }
-    case "agent_send":
-      return activity(
-        Arr.join(
-          Arr.filter(
-            [
-              `${SEND_VERBS[details.disposition]} ${displayName(details.name)}`,
-              sendStatus(details),
-            ],
-            isTextFragment,
-          ),
-          " · ",
-        ),
-        undefined,
-        [fact("To", details.to)],
-      );
-    case "agent_read": {
-      const [only] = details.agents;
-      return activity(
-        `read ${names(Arr.map(details.agents, (agent) => displayName(agent.name)))}`,
-        details.agents.length === 1 && only ? only.text : undefined,
-        Arr.flatMap(details.agents, (agent) =>
-          Arr.map(agent.facts ?? [], (value) => fact(displayName(agent.name), value)),
-        ),
-      );
-    }
+        " · ",
+      ),
+      undefined,
+      [fact("To", details.to)],
+    );
+  if (details.view === "list") {
+    const states = Arr.map(
+      details.states,
+      ({ state, count }) => `${count} ${agentStateLabel(state)}`,
+    );
+    return activity(
+      Arr.join(
+        [
+          countLabel(details.agentCount, "agent"),
+          ...(states.length > 1 ? [Arr.join(states, ", ")] : []),
+        ],
+        " · ",
+      ),
+    );
   }
-  return Fn.absurd(details);
+  const [only] = details.agents;
+  return activity(
+    `read ${names(Arr.map(details.agents, (agent) => displayName(agent.name)))}`,
+    details.agents.length === 1 && only ? only.text : undefined,
+    Arr.flatMap(details.agents, (agent) =>
+      Arr.map(agent.facts ?? [], (value) => fact(displayName(agent.name), value)),
+    ),
+  );
 };
 
 /**

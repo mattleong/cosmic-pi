@@ -34,18 +34,6 @@ const AsyncSnapshotSchema = Schema.Struct({
   outcome: Schema.optionalKey(QuestionnaireOutcomeSchema),
 });
 
-export const AskUserContractSchema = Schema.Union([
-  Schema.Struct({
-    ...envelope,
-    tool: Schema.Literal("ask_user"),
-    ...QuestionnaireOutcomeSchema.members[0].fields,
-  }),
-  Schema.Struct({
-    ...envelope,
-    tool: Schema.Literal("ask_user"),
-    ...QuestionnaireOutcomeSchema.members[1].fields,
-  }),
-]);
 export const AskUserAsyncContractSchema = Schema.Struct({
   ...envelope,
   tool: Schema.Literal("ask_user_async"),
@@ -63,12 +51,10 @@ export const AskUserAsyncControlContractSchema = Schema.Struct({
   requests: Schema.Array(AsyncSnapshotSchema).check(Schema.isMaxLength(MAX_RETAINED_REQUESTS)),
 });
 export const QuestionnaireContractSchema = Schema.Union([
-  AskUserContractSchema,
   AskUserAsyncContractSchema,
   AskUserAsyncControlContractSchema,
 ]);
 export type QuestionnaireContract = typeof QuestionnaireContractSchema.Type;
-export type AskUserContract = typeof AskUserContractSchema.Type;
 export type AskUserAsyncContract = typeof AskUserAsyncContractSchema.Type;
 export type AskUserAsyncControlContract = typeof AskUserAsyncControlContractSchema.Type;
 

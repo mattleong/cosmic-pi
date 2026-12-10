@@ -59,19 +59,14 @@ const ctx = extensionContextFixture({ cwd: "/project" });
 const decode = Schema.decodeUnknownSync(Schema.toCodecJson(QuestionnaireContractSchema), {
   onExcessProperty: "error",
 });
+const registeredTool = (tools: ReturnType<typeof registered>, name: string) =>
+  Option.getOrThrow(Arr.findFirst(tools, (entry) => entry.name === name));
 const execute = (
   tools: ReturnType<typeof registered>,
   name: string,
   input: AskUserRequest | AskUserAsyncControl = asyncRequest,
   signal?: AbortSignal,
-) =>
-  Option.getOrThrow(Arr.findFirst(tools, (tool) => tool.name === name)).execute(
-    "call",
-    input,
-    signal,
-    undefined,
-    ctx,
-  );
+) => registeredTool(tools, name).execute("call", input, signal, undefined, ctx);
 const call = (...args: Parameters<typeof execute>) => Effect.promise(() => execute(...args));
 const declaredAccepts = (
   tool: ReturnType<typeof registered>[number],
@@ -231,23 +226,19 @@ describe("registered questionnaire arguments", () => {
   });
 });
 
-describe("registered questionnaire structured results", () => {
+describe("registered questionnaire results", () => {
   it.effect(
-    "carries submitted answer variants, lossless decision strings and cancellation beside unchanged text and details",
+    "returns ask_user's answer variants, lossless decision strings and cancellation as text and details",
     () =>
       Effect.gen(function* () {
         for (const outcome of outcomes) {
-          const tools = registered({ ask: () => Promise.resolve(outcome) });
-          const result = yield* call(tools, "ask_user");
+          const result = yield* call(
+            registered({ ask: () => Promise.resolve(outcome) }),
+            "ask_user",
+          );
           expect(result.isError).toBeUndefined();
           expect(result.details).toBe(outcome);
           expect(result.content).toEqual([{ type: "text", text: formatAskUserOutcome(outcome) }]);
-          expect(decode(result.structuredContent)).toEqual({
-            ...envelope,
-            tool: "ask_user",
-            ...outcome,
-          });
-          expect(declaredAccepts(tools[0]!, result.structuredContent)).toBe(true);
         }
       }),
   );
@@ -302,28 +293,27 @@ describe("registered questionnaire structured results", () => {
           opened: () => undefined,
         };
         const tools = registered({
-          ask: () => Promise.resolve(outcome),
           start: () => Promise.resolve(request),
           control: () => Promise.resolve({ requests: [request] }),
         });
-        const blocking = decode((yield* call(tools, "ask_user")).structuredContent);
-        expect(blocking).toEqual({
+        const admission = (yield* call(tools, "ask_user_async")).structuredContent;
+        expect(declaredAccepts(registeredTool(tools, "ask_user_async"), admission)).toBe(true);
+        const started = decode(admission);
+        expect(started).toEqual({
           ...envelope,
-          tool: "ask_user",
-          outcome: "submitted",
-          answers: [{ key: "wording", kind: "text", text: "The answer", note: "Context" }],
+          tool: "ask_user_async",
+          request: {
+            ...snapshot({ status: "submitted", delivery: "sent" }),
+            outcome: {
+              outcome: "submitted",
+              answers: [{ key: "wording", kind: "text", text: "The answer", note: "Context" }],
+            },
+          },
         });
-        const started = decode((yield* call(tools, "ask_user_async")).structuredContent);
-        expect(started).toMatchObject({
-          request: { requestId: "ask-1", outcome: { answers: [{ text: "The answer" }] } },
-        });
-        for (const field of ["questions", "generation", "waiter", "opened"])
-          expect(started).not.toHaveProperty(["request", field]);
-        expect(started).not.toHaveProperty(["request", "outcome", "owner"]);
-        expect(started).not.toHaveProperty(["request", "outcome", "answers", 0, "draft"]);
-        const listed = decode(
-          (yield* call(tools, "ask_user_async_control", { action: "status" })).structuredContent,
-        );
+        const status = (yield* call(tools, "ask_user_async_control", { action: "status" }))
+          .structuredContent;
+        expect(declaredAccepts(registeredTool(tools, "ask_user_async_control"), status)).toBe(true);
+        const listed = decode(status);
         expect(listed).not.toHaveProperty("requestId");
         expect(listed).not.toHaveProperty(["requests", 0, "outcome"]);
         expect(listed).toMatchObject({ requests: [{ status: "submitted", delivery: "sent" }] });
@@ -334,24 +324,13 @@ describe("registered questionnaire structured results", () => {
     "preserves receipts and details after encoding failure with no codec diagnostics or partial contract",
     () =>
       Effect.gen(function* () {
-        const invalidOutcome: AskUserOutcome = {
-          outcome: "submitted",
-          answers: [
-            { key: "text", kind: "text", text: Fn.pipe("private codec input", Str.repeat(300)) },
-          ],
-        };
         const badId = snapshot({ requestId: Fn.pipe("r", Str.repeat(101)) });
         const badDelivery = snapshot({ deliveryId: Fn.pipe("d", Str.repeat(121)) });
-        const badWork = snapshot({ independentWork: Fn.pipe("w", Str.repeat(501)) });
+        const badWork = snapshot({
+          independentWork: Fn.pipe("private codec input", Str.repeat(30)),
+        });
         const tooMany = { requests: Array.from({ length: 17 }, () => snapshot()) };
         const cases = [
-          {
-            name: "ask_user",
-            input: asyncRequest,
-            details: invalidOutcome,
-            text: formatAskUserOutcome(invalidOutcome),
-            callbacks: { ask: () => Promise.resolve(invalidOutcome) },
-          },
           ...Arr.map([badId, badDelivery, badWork], (request) => ({
             name: "ask_user_async",
             input: asyncRequest,

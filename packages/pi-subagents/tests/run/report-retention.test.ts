@@ -21,7 +21,7 @@ import {
   unsavedReportNote,
 } from "../../src/run/state.ts";
 import { awaitContract, readStatusTarget } from "../../src/tools/contract.ts";
-import { decodeSubagentContract, encodeSubagentContract } from "../../src/tools/contract-schema.ts";
+import { encodeSubagentContract } from "../../src/tools/contract-schema.ts";
 import { executeAgentActionEffect } from "../../src/tools/execute-agents.ts";
 import { projectSubagentRunCard } from "../../src/tools/details-projection.ts";
 import { MAX_OUTCOME_PREVIEW_CHARS } from "../../src/run/limits.ts";
@@ -37,6 +37,7 @@ import {
   latestProjectedRun,
 } from "./fixtures/service-harness.ts";
 import * as Str from "effect/String";
+import { decodeAgentReadContract } from "../fixtures/agent-read-contract.ts";
 
 const readFile = (file: string) => Effect.promise(() => fs.readFile(file, "utf8"));
 
@@ -121,7 +122,7 @@ describe("report retention", () => {
           { tool: "agent_read", args: { agentIds: [run.id] } },
           { kind: "main" },
         ).pipe(Effect.provideService(SubagentService, service));
-        const readContract = decodeSubagentContract("agent_read")(read.structuredContent);
+        const readContract = decodeAgentReadContract(read.structuredContent);
         const [readout] = readContract?.agents ?? [];
         const reportFile = readout?.kind === "run" ? readout.reportFile : undefined;
         expect(reportFile).toMatchObject({ chars: report.length, lines: 12_000, complete: true });
@@ -170,8 +171,7 @@ describe("report retention", () => {
           { tool: "agent_read", args: { agentIds: [run.id] } },
           { kind: "main" },
         ).pipe(Effect.provideService(SubagentService, service));
-        const [readout] =
-          decodeSubagentContract("agent_read")(read.structuredContent)?.agents ?? [];
+        const [readout] = decodeAgentReadContract(read.structuredContent)?.agents ?? [];
         assert(readout?.text !== undefined);
         expect(
           Fn.pipe(readout.text, Str.startsWith(unsavedReportNote(completed.finalTextTruncation))),

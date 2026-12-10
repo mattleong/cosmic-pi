@@ -26,6 +26,8 @@ export const PRIVATE_STATE_RETENTION_MILLIS = 7 * 24 * 60 * 60 * 1000;
 export const SUBAGENT_STATE_ROOT = "subagents";
 export const REPORT_ARCHIVE_ROOT = "reports";
 export const WRITER_LEASE_ROOT = "writer-leases-v3";
+/** The durable record of child warnings; the sweep only visits directories, so it never touches it. */
+export const CHILD_WARNING_LOG_FILE = "child-warnings.json";
 
 const NAMED_ROOTS: ReadonlySet<string> = new Set([REPORT_ARCHIVE_ROOT, WRITER_LEASE_ROOT]);
 const RUN_DIRECTORY_PREFIX = "agent-";

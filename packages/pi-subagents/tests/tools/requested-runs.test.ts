@@ -107,6 +107,7 @@ describe.each(["compact", "preview"] as const)("requested line in %s rows", (sty
         details: {
           version: 1,
           action: "agent_read",
+          view: "read",
           agents: [
             {
               id: "agent-1",
@@ -129,27 +130,6 @@ describe.each(["compact", "preview"] as const)("requested line in %s rows", (sty
     expect(occurrences(settled, "agent-12")).toBe(1);
   });
 
-  it("leaves out agents a list's not-found issue names", () => {
-    const harness = createToolPresentationHarness(renderOnlyTool("agent_list"));
-    harness.call({ agentIds: ["agent-7"] }, { expanded: true });
-    expect(occurrences(expandedText(harness), "agent-7")).toBe(1);
-    harness.result(
-      {
-        content: [{ type: "text", text: "No agents found." }],
-        details: {
-          version: 1,
-          action: "agent_list",
-          agentCount: 0,
-          states: [],
-          entries: [],
-          missingIds: ["agent-7"],
-        },
-      },
-      { expanded: true },
-    );
-    expect(occurrences(expandedText(harness), "agent-7")).toBe(1);
-  });
-
   it("keeps a found agent's ID requested when the read shows no Details with it", () => {
     const harness = createToolPresentationHarness(renderOnlyTool("agent_read"));
     harness.call({ agentIds: ["agent-only-id"] }, { expanded: true });
@@ -159,6 +139,7 @@ describe.each(["compact", "preview"] as const)("requested line in %s rows", (sty
         details: {
           version: 1,
           action: "agent_read",
+          view: "read",
           agents: [
             {
               id: "agent-only-id",

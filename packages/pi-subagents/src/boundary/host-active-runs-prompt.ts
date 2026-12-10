@@ -69,7 +69,7 @@ const runsSection = (
   const listed = Arr.map(active.slice(0, MAX_LISTED_RUNS), line);
   const more = active.length - listed.length;
   return Arr.join(
-    [heading, ...listed, ...(more > 0 ? [`- and ${more} more; see agent_list`] : [])],
+    [heading, ...listed, ...(more > 0 ? [`- and ${more} more; agent_read lists them`] : [])],
     "\n",
   );
 };
@@ -82,7 +82,7 @@ const runsSection = (
 const activeRunsSection = (projection: SubagentProjection): string | undefined =>
   runsSection(
     projection,
-    "Subagents you started that are still active. Their reports arrive on their own; check agent_list before starting work that may duplicate theirs.",
+    "Subagents you started that are still active. Their reports arrive on their own; list them with agent_read before starting work that may duplicate theirs.",
     (run) => `${runIdentity(run)} · ${stateLabel(run)}`,
   );
 
@@ -93,7 +93,7 @@ const activeRunsSection = (projection: SubagentProjection): string | undefined =
 const compactionRunsSection = (projection: SubagentProjection): string | undefined =>
   runsSection(
     projection,
-    "Subagents you started that were still active after the last context compaction. This list is not updated as they finish; their reports and questions arrive on their own, and agent_list shows current state. Check it before starting work that may duplicate theirs.",
+    "Subagents you started that were still active after the last context compaction. This list is not updated as they finish; their reports and questions arrive on their own, and agent_read lists their current state. Check it before starting work that may duplicate theirs.",
     runIdentity,
   );
 

@@ -27,7 +27,8 @@ questionnaire state.
 - [Tools](src/tools/) adapt the service to Pi. Both questionnaire tools advertise a flat question
   schema for provider compatibility. [Argument preparation](src/tools/arguments.ts) normalizes
   and enforces the shape each question's `mode` selects. [Structured-result projection](src/tools/contract.ts)
-  derives results from domain facts separately from display text and persisted presentation details.
+  derives the async tools' results from domain facts separately from display text and persisted
+  presentation details; `ask_user` has no structured result, since no script can call it.
   No user wait runs inside another tool's call: `ask_user` is model-only, and a
   [tool-call boundary](src/tools/ask-user-async.ts) refuses an `await` a codemode script issues,
   since the script would hold one of Pi's few shared codemode workers. Scripts can still admit,

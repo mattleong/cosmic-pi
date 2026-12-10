@@ -19,7 +19,13 @@ import { shortNameList } from "./compact-heading.ts";
 import { quotesPartOfQuestion } from "./compact-run-issues.ts";
 import { rejectedFailure } from "./failure-details.ts";
 import { agentStateLabel, sendStatus } from "./render-agents.ts";
-import { AgentToolDetailsSchema, type AgentToolDetails } from "./details-schema.ts";
+import {
+  AgentToolDetailsSchema,
+  type AgentListDetails,
+  type AgentReadDetails,
+  type AgentSendDetails,
+  type AgentToolDetails,
+} from "./details-schema.ts";
 
 export const decodeAgentToolDetails = decodeUnknownOrUndefined(AgentToolDetailsSchema, {
   onExcessProperty: "error",
@@ -77,9 +83,7 @@ const settled = (
   };
 };
 
-const summarizeList = (
-  details: Extract<AgentToolDetails, { readonly action: "agent_list" }>,
-): CompactSummary => {
+const summarizeList = (details: AgentListDetails): CompactSummary => {
   const states = Arr.map(details.states, ({ state, count }) =>
     details.agentCount === 1 ? agentStateLabel(state) : `${count} ${agentStateLabel(state)}`,
   );
@@ -94,6 +98,7 @@ const summarizeList = (
         : states.length > 1
           ? [`${agents} · ${Arr.join(states, " · ")}`, agents]
           : [agents];
+  const noun = details.agentCount === 1 ? "agent" : "agents";
   const summary = settled(
     {
       subject: details.only ? displayName(details.only.name) : "",
@@ -101,21 +106,16 @@ const summarizeList = (
       ...(details.only && { subjectState: true as const }),
       counters,
       // An empty listing says so in its heading, so expanding it would show nothing more.
-      expandLabel:
-        details.agentCount === 0 && details.missingIds.length === 0
-          ? false
-          : details.agentCount === 1
-            ? "agent"
-            : "agents",
+      expandLabel: details.agentCount === 0 ? false : noun,
     },
-    missingIssue(details.missingIds),
+    [],
     "returned",
   );
   // An agent waiting on its parent's reply is a decision someone owes; the list rows show who.
   return waiting && summary.outcome === "returned" ? { ...summary, outcome: "attention" } : summary;
 };
 
-type SendDetails = Extract<AgentToolDetails, { readonly action: "agent_send" }>;
+type SendDetails = AgentSendDetails;
 
 const sendIssues = (details: SendDetails): CompactIssue[] =>
   details.mainState === "held"
@@ -144,7 +144,7 @@ const summarizeSend = (details: SendDetails): CompactSummary => {
   );
 };
 
-type ReadAgent = Extract<AgentToolDetails, { readonly action: "agent_read" }>["agents"][number];
+type ReadAgent = AgentReadDetails["agents"][number];
 
 /** What reading an agent shows of it, as a tag names it: `report`, `error`, `question`. */
 const readNoun = (agent: ReadAgent): string => {
@@ -182,9 +182,7 @@ const readExpandLabel = (agents: ReadonlyArray<ReadAgent>): string => {
   return noun === "details" ? noun : `${noun}s`;
 };
 
-const summarizeRead = (
-  details: Extract<AgentToolDetails, { readonly action: "agent_read" }>,
-): CompactSummary => {
+const summarizeRead = (details: AgentReadDetails): CompactSummary => {
   const [only] = details.agents;
   const single = details.agents.length === 1 && only !== undefined;
   // A saved report's readout carries its file, not text.
@@ -227,10 +225,10 @@ const summarizeRead = (
 };
 
 const summarizeDetails = (details: AgentToolDetails): CompactSummary =>
-  details.action === AGENT_TOOL_NAME.list
-    ? summarizeList(details)
-    : details.action === AGENT_TOOL_NAME.send
-      ? summarizeSend(details)
+  details.action === AGENT_TOOL_NAME.send
+    ? summarizeSend(details)
+    : details.view === "list"
+      ? summarizeList(details)
       : summarizeRead(details);
 
 const failureSubject = (tool: AgentToolName, args: AgentCallEvidence): string => {
@@ -257,7 +255,8 @@ const argumentLanes = (tool: AgentToolName, args: AgentCallEvidence): CompactSum
 };
 
 /**
- * Compact headings for `agent_*`: what was listed, where a message went, whose message was read.
+ * Compact headings for `agent_read` and `agent_send`: what was listed, whose message was read,
+ * where a message went.
  * A collapsed compact row hides the listing and the words read, so its tag names them; a preview
  * row's body shows them, so its tag names only their `Details`.
  */
@@ -272,7 +271,7 @@ export const createAgentCompactSummary =
       if (phase !== "settled") return undefined;
       const issues = agentFailureIssues(
         rejectedFailure(result),
-        tool === AGENT_TOOL_NAME.send ? "send" : tool === AGENT_TOOL_NAME.read ? "read" : "list",
+        tool === AGENT_TOOL_NAME.send ? "send" : requestedIds(input).length > 0 ? "read" : "list",
         failureSubject(tool, input),
       );
       // A delivery that may have applied is uncertain, not failed.

@@ -11,6 +11,10 @@ import { eventLoopTurn, step } from "../support/effect-test.ts";
 import { subagentServiceDouble } from "./fixtures/subagent-service-double.ts";
 import { captureSubagentTools, executeTool, observedCall, view } from "./fixtures/tool-harness.ts";
 import { readoutOf } from "../fixtures/run-view.ts";
+import {
+  decodeAgentListContract,
+  decodeAgentReadContract,
+} from "../fixtures/agent-read-contract.ts";
 
 const NOW = 60 * 60_000;
 const MINUTE = 60_000;
@@ -50,7 +54,6 @@ const service = subagentServiceDouble({
         mainListEntry("busy", MAIN_AGENT_ID),
         ...Arr.map(RUNS, (run) => runListEntry(run, MAIN_AGENT_ID)),
       ],
-      missingIds: [],
     }),
   agentRead: () =>
     Effect.succeed({
@@ -70,13 +73,13 @@ const stallsOf = (targets: ReadonlyArray<{ readonly stall?: unknown }>) =>
   Arr.map(targets, (target) => target.stall);
 
 describe("stall signs in parent run views", () => {
-  it.effect("agent_read and agent_list name each running run's stall sign", () =>
+  it.effect("agent_read names each running run's stall sign, reading or listing", () =>
     Effect.gen(function* () {
       const tools = yield* toolsOnTestClock;
       const ids = Arr.map(RUNS, (run) => run.id);
 
       const read = yield* step(() => executeTool(tools.get("agent_read")!, { agentIds: ids }));
-      const readContract = decodeSubagentContract("agent_read")(read.structuredContent);
+      const readContract = decodeAgentReadContract(read.structuredContent);
       expect(
         stallsOf(
           Arr.flatMap(readContract?.agents ?? [], (agent) =>
@@ -90,8 +93,8 @@ describe("stall signs in parent run views", () => {
         undefined,
       ]);
 
-      const list = yield* step(() => executeTool(tools.get("agent_list")!, {}));
-      const listContract = decodeSubagentContract("agent_list")(list.structuredContent);
+      const list = yield* step(() => executeTool(tools.get("agent_read")!, {}));
+      const listContract = decodeAgentListContract(list.structuredContent);
       expect(stallsOf(listContract?.agents ?? [])).toEqual([
         undefined,
         { kind: "tool-open", tool: "bash", seconds: 420 },

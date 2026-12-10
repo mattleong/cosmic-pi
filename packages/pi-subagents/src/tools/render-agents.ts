@@ -32,15 +32,15 @@ import {
   SNAPSHOT_RUNNING_GLYPH,
 } from "../ui/run-state.ts";
 import { quotesWhole } from "./compact-run-issues.ts";
-import type { AgentToolDetails } from "./details-schema.ts";
+import type { AgentListDetails, AgentReadDetails, AgentSendDetails } from "./details-schema.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
-type ListDetails = Extract<AgentToolDetails, { readonly action: "agent_list" }>;
+type ListDetails = AgentListDetails;
 
 /** Columns a listed agent's row nests beneath its parent's. */
 const NESTED_ROW_INDENT = 2;
-type SendDetails = Extract<AgentToolDetails, { readonly action: "agent_send" }>;
-type ReadDetails = Extract<AgentToolDetails, { readonly action: "agent_read" }>;
+type SendDetails = AgentSendDetails;
+type ReadDetails = AgentReadDetails;
 type AgentState = ReadDetails["agents"][number]["state"];
 
 const runState = (state: string) =>

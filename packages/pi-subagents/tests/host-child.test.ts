@@ -687,9 +687,8 @@ describe("nested tool surface", () => {
         "agent_start",
         "agent_await",
         "agent_lifecycle",
-        "agent_list",
-        "agent_send",
         "agent_read",
+        "agent_send",
         "agent_contact_parent",
       ]),
     );
@@ -715,7 +714,7 @@ describe("nested tool surface", () => {
     yield* settle(harness.shutdown);
   });
 
-  const LIMIT_TOOLS = new Set(["agent_list", "agent_read", "agent_send", "agent_contact_parent"]);
+  const LIMIT_TOOLS = new Set(["agent_read", "agent_send", "agent_contact_parent"]);
 
   effectTest("registers only agent and parent tools at the nesting limit", function* () {
     const harness = makeHarness({ nestingLevels: "0" });

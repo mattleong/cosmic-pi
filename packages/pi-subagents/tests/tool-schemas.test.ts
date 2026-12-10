@@ -14,6 +14,7 @@ import {
 } from "pi-cosmic-core/testing/sdk";
 import { WRITER_WORKSPACE_MODES } from "../src/config/schema.ts";
 import {
+  agentArgumentPreparer,
   startToolParameters,
   subagentArgumentPreparer,
   SUBAGENT_FIELD_ALIASES,
@@ -165,6 +166,28 @@ describe("subagent argument preparation", () => {
     expect(() =>
       prepareStart({ agents: [{ task: "Edit", profile: "worker", isolation: "worktree" }] }),
     ).toThrow(/\[invalid_arguments\][\s\S]*isolation/u);
+  });
+});
+
+describe("agent read arguments", () => {
+  const prepareRead = agentArgumentPreparer("agent_read");
+
+  it("lists every agent when agentIds is absent, null, blank, or empty", () => {
+    expect(prepareRead({})).toEqual({});
+    for (const agentIds of [null, "", "  ", [], ["", "  "]])
+      expect(prepareRead({ agentIds, verbose: false })).toEqual({ verbose: false });
+  });
+
+  it("keeps named agents, dropping blank entries beside them", () => {
+    expect(prepareRead({ agentIds: ["main", " ", "agent-1"], verbose: true })).toEqual({
+      agentIds: ["main", "agent-1"],
+      verbose: true,
+    });
+  });
+
+  it("rejects verbose on a listing, which has no status cards to add details to", () => {
+    expect(() => prepareRead({ verbose: true })).toThrow(/verbose_without_agents/u);
+    expect(() => prepareRead({ agentIds: [], verbose: true })).toThrow(/verbose_without_agents/u);
   });
 });
 

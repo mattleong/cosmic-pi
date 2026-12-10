@@ -52,7 +52,7 @@ const offerProxyRequest = (control: FakeChildControl, requestId: string) => {
     channel: "pi-subagents",
     type: "proxy_request",
     requestId,
-    tool: "agent_list",
+    tool: "agent_read",
     argumentsJson: "{}",
   });
 };

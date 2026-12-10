@@ -17,6 +17,7 @@ import type {
   SubagentNotification,
   SubagentNotificationDelivery,
 } from "../boundary/host-notifier.ts";
+import type { ChildWarningLogContract } from "../boundary/child-warning-log.ts";
 import type { ReportArchive } from "../boundary/report-archive.ts";
 import { WriterLeaseService } from "../boundary/writer-lease.ts";
 import {
@@ -106,6 +107,8 @@ export interface SubagentServiceOptions {
   readonly recordQuestionAnswer?: ((questionId: string) => void) | undefined;
   /** Saves each completed report in full at settlement; the session's private report archive. */
   readonly archiveReport?: ReportArchive | undefined;
+  /** Keeps each delivered child warning in the durable warning record. */
+  readonly recordChildWarning?: ChildWarningLogContract["record"] | undefined;
   /** Reaches the root session's main agent for `agent_*` messages; without it `main` is unavailable. */
   readonly agentMain?: AgentMainCapabilities | undefined;
   readonly proxyHandler?:
@@ -227,11 +230,8 @@ export interface SubagentServiceContract extends WorkspaceCoordinatorContract {
     id: string,
     expected?: SubagentControlExpectation,
   ) => Effect.Effect<SubagentRunView, SubagentError>;
-  /** Lists `main` and every run in the root tree; `ids` selects up to 12 of them. */
-  readonly agentList: (
-    caller: AgentCaller,
-    ids?: ReadonlyArray<string>,
-  ) => Effect.Effect<AgentListResult, SubagentError>;
+  /** Lists `main` and every run in the root tree, parents before children. */
+  readonly agentList: (caller: AgentCaller) => Effect.Effect<AgentListResult, SubagentError>;
   /**
    * Delivers one message to another agent in the root tree now: it wakes an idle main agent, and
    * resumes a paused or finished run when the sender is its ancestor or main.
@@ -449,6 +449,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     allocateQuestionId,
     queueQuestionLocked: delivery.queueActionNotificationLocked,
     onProxyEvent: handleProxyEvent,
+    recordChildWarning: options.recordChildWarning,
   });
 
   const initializeProcess = processInitializer({

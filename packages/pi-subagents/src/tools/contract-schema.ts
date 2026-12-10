@@ -258,67 +258,65 @@ const AgentTextFields = {
   truncated: Schema.Boolean,
 };
 
-// `main` and every run in the root tree, parents before children.
-const AgentListContractSchema = Schema.Struct({
-  ...envelope(AGENT_TOOL_NAME.list),
-  agents: Schema.Array(
+// A listing's entry: `main` or a run in the root tree, parents before children.
+const AgentListEntrySchema = Schema.Struct({
+  id: RunIdSchema,
+  name: NameSchema,
+  kind: Schema.Literals(["main", "run"]),
+  state: Schema.Union([StateSchema, MainStateSchema, Schema.Literal("unavailable")]),
+  parentId: Schema.optionalKey(RunIdSchema),
+  depth: Schema.optionalKey(count),
+  /** The run's model and effort, such as `provider/model:high`. */
+  model: Schema.optionalKey(NonEmptyText(MAX_CONTRACT_MODEL_CHARS)),
+  profile: Schema.optionalKey(ProfileIdSchema),
+  agent: Schema.optionalKey(AgentNameSchema),
+  writeIntent: Schema.optionalKey(WriteIntentSchema),
+  /** A worktree writer's private tree; its proposal is applied with `agent_worktree`. */
+  worktree: Schema.optionalKey(
     Schema.Struct({
-      id: RunIdSchema,
-      name: NameSchema,
-      kind: Schema.Literals(["main", "run"]),
-      state: Schema.Union([StateSchema, MainStateSchema, Schema.Literal("unavailable")]),
-      parentId: Schema.optionalKey(RunIdSchema),
-      depth: Schema.optionalKey(count),
-      /** The run's model and effort, such as `provider/model:high`. */
-      model: Schema.optionalKey(NonEmptyText(MAX_CONTRACT_MODEL_CHARS)),
-      profile: Schema.optionalKey(ProfileIdSchema),
-      agent: Schema.optionalKey(AgentNameSchema),
-      writeIntent: Schema.optionalKey(WriteIntentSchema),
-      /** A worktree writer's private tree; its proposal is applied with `agent_worktree`. */
-      worktree: Schema.optionalKey(
-        Schema.Struct({
-          workspaceId: RunIdSchema,
-          status: Schema.Literals(["open", "proposal", "applied", "discarded"]),
-          changedFileCount: Schema.optionalKey(count),
-        }),
-      ),
-      attention: Schema.optionalKey(AttentionSchema),
-      stall: Schema.optionalKey(StallSchema),
-      task: Schema.optionalKey(NonEmptyText(MAX_CONTRACT_TASK_CHARS)),
-      self: Schema.Boolean,
+      workspaceId: RunIdSchema,
+      status: Schema.Literals(["open", "proposal", "applied", "discarded"]),
+      changedFileCount: Schema.optionalKey(count),
     }),
   ),
-  missingIds: AgentIdsSchema,
+  attention: Schema.optionalKey(AttentionSchema),
+  stall: Schema.optionalKey(StallSchema),
+  task: Schema.optionalKey(NonEmptyText(MAX_CONTRACT_TASK_CHARS)),
+  self: Schema.Boolean,
 });
 
+const AgentMainReadSchema = Schema.Struct({
+  kind: Schema.Literal("main"),
+  id: RunIdSchema,
+  name: NameSchema,
+  state: Schema.Union([MainStateSchema, Schema.Literal("unavailable")]),
+  ...AgentTextFields,
+  text: Schema.optionalKey(NonEmptyText(MAX_MAIN_READ_CHARS)),
+});
+
+const AgentRunReadSchema = Schema.Struct({
+  kind: Schema.Literal("run"),
+  id: RunIdSchema,
+  name: NameSchema,
+  state: StateSchema,
+  ...AgentTextFields,
+  text: Schema.optionalKey(NonEmptyText(MAX_RUN_READ_CHARS)),
+  source: Schema.optionalKey(Schema.Literals(["assistant", "report", "error"])),
+  /** A finished run's saved report; `text` is the copy it retained, cut when `truncated`. */
+  reportFile: Schema.optionalKey(Schema.Struct(ReportFileFields)),
+  reportGeneration: count,
+  /** The run's status card; its report is the read's `reportFile` or `text`. */
+  status: ReadStatusSchema,
+});
+
+// One object, so codemode can describe its fields: a `list` view, without agent IDs, has every
+// agent's listing entry; a `read` view has each named agent's message and status card.
 const AgentReadContractSchema = Schema.Struct({
   ...envelope(AGENT_TOOL_NAME.read),
+  view: Schema.Literals(["list", "read"]),
   agents: Schema.Array(
-    Schema.Union([
-      Schema.Struct({
-        kind: Schema.Literal("main"),
-        id: RunIdSchema,
-        name: NameSchema,
-        state: Schema.Union([MainStateSchema, Schema.Literal("unavailable")]),
-        ...AgentTextFields,
-        text: Schema.optionalKey(NonEmptyText(MAX_MAIN_READ_CHARS)),
-      }),
-      Schema.Struct({
-        kind: Schema.Literal("run"),
-        id: RunIdSchema,
-        name: NameSchema,
-        state: StateSchema,
-        ...AgentTextFields,
-        text: Schema.optionalKey(NonEmptyText(MAX_RUN_READ_CHARS)),
-        source: Schema.optionalKey(Schema.Literals(["assistant", "report", "error"])),
-        /** A finished run's saved report; `text` is the copy it retained, cut when `truncated`. */
-        reportFile: Schema.optionalKey(Schema.Struct(ReportFileFields)),
-        reportGeneration: count,
-        /** The run's status card; its report is the read's `reportFile` or `text`. */
-        status: ReadStatusSchema,
-      }),
-    ]),
-  ).check(Schema.isMaxLength(MAX_AGENT_TARGETS)),
+    Schema.Union([AgentListEntrySchema, AgentMainReadSchema, AgentRunReadSchema]),
+  ),
   missingIds: AgentIdsSchema,
 });
 
@@ -327,7 +325,6 @@ export const CONTRACT_SCHEMAS = {
   [SUBAGENT_TOOL_NAME.await]: AwaitContractSchema,
   [SUBAGENT_TOOL_NAME.lifecycle]: LifecycleContractSchema,
   [SUBAGENT_TOOL_NAME.models]: ModelsContractSchema,
-  [AGENT_TOOL_NAME.list]: AgentListContractSchema,
   [AGENT_TOOL_NAME.read]: AgentReadContractSchema,
 } as const;
 
@@ -338,8 +335,11 @@ export type SubagentStartContract = SubagentContract<typeof SUBAGENT_TOOL_NAME.s
 export type SubagentAwaitContract = SubagentContract<typeof SUBAGENT_TOOL_NAME.await>;
 export type SubagentLifecycleContract = SubagentContract<typeof SUBAGENT_TOOL_NAME.lifecycle>;
 export type SubagentModelsContract = SubagentContract<typeof SUBAGENT_TOOL_NAME.models>;
-export type AgentListContract = SubagentContract<typeof AGENT_TOOL_NAME.list>;
 export type AgentReadContract = SubagentContract<typeof AGENT_TOOL_NAME.read>;
+export type AgentListContractEntry = typeof AgentListEntrySchema.Type;
+export type AgentReadContractEntry =
+  | typeof AgentMainReadSchema.Type
+  | typeof AgentRunReadSchema.Type;
 export type ContractRunTarget = typeof RunTargetSchema.Type;
 export type ContractReadStatus = typeof ReadStatusSchema.Type;
 export type ContractReport = typeof ReportSchema.Type;

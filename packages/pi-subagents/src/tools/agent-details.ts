@@ -117,14 +117,14 @@ export const listDetails = (result: AgentListResult, now: number): AgentToolDeta
   const names = new Map(Arr.map(result.agents, (entry) => [entry.id, agentName(entry)] as const));
   return {
     version: AGENT_DETAILS_VERSION,
-    action: AGENT_TOOL_NAME.list,
+    action: AGENT_TOOL_NAME.read,
+    view: "list",
     agentCount: result.agents.length,
     states: Arr.map([...counts], ([state, count]) => ({ state, count })),
     ...(result.agents.length === 1 && only && { only: { id: only.id, name: agentName(only) } }),
     entries: Arr.map(result.agents.slice(0, MAX_AGENT_LIST_ENTRIES), (entry) =>
       listEntry(entry, names, now),
     ),
-    missingIds: [...result.missingIds],
   };
 };
 
@@ -236,6 +236,7 @@ export const readDetails = (
   return {
     version: AGENT_DETAILS_VERSION,
     action: AGENT_TOOL_NAME.read,
+    view: "read",
     agents: Arr.map(result.agents, (readout) => {
       // A run waiting on its parent shows the question it asked, as every other surface does.
       const attention = readout.kind === "run" ? runAttention(readout.run) : undefined;

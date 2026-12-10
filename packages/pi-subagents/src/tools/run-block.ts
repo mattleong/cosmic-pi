@@ -325,7 +325,7 @@ const attentionAction = (run: SubagentRunView): string | undefined => {
   const id = callArgument(run.id);
   switch (runCleanupAttention(run)) {
     case "pool-quarantined":
-      return "Writer pool quarantined by unconfirmed cleanup: find that run with agent_list and agent_read it; don't stop healthy peers.";
+      return "Writer pool quarantined by unconfirmed cleanup: find that run by listing agents with agent_read, then read it; don't stop healthy peers.";
     case "quarantined":
       return run.cleanup?.recovery === "stop"
         ? `Cleanup unconfirmed: verify with agent_lifecycle({ action: "stop", runIds: [${id}] }), which also stops active descendants.`

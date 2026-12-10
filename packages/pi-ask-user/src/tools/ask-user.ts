@@ -5,14 +5,12 @@ import {
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
-import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import {
   captureCodePreviewPresentationPolicy,
   withCodePreviewShell,
   type CompactAnimationScheduler,
 } from "pi-code-previews";
-import { toPiToolOutputSchema } from "pi-cosmic-core/schema/tool-output";
 import { checkToolArguments } from "pi-cosmic-core/tool-arguments";
 import { toolRunningLine, toolStatusLine } from "pi-cosmic-ui/tool";
 import { formatAskUserOutcome } from "../questionnaire/format.ts";
@@ -47,14 +45,9 @@ import {
 } from "../ui/tool-render-projection.ts";
 
 import { questionnaireArgumentPreparer } from "./arguments.ts";
-import { AskUserContractSchema } from "./contract-schema.ts";
-import { askUserContract, questionnaireToolResult } from "./contract.ts";
 import { QUESTIONNAIRE_GUIDELINES } from "./guidelines.ts";
 
 type AskUserToolDetails = AskUserOutcome | PresentationProgress;
-
-// Converted on first registration, so processes that never register the tool skip the cost.
-const outputSchema = Fn.memoize(toPiToolOutputSchema);
 
 export function registerAskUserTool(
   pi: ExtensionAPI,
@@ -75,9 +68,10 @@ export function registerAskUserTool(
     promptGuidelines: [...QUESTIONNAIRE_GUIDELINES],
     parameters: AskUserToolParameters,
     prepareArguments,
-    // A codemode script would hold one of Pi's few shared workers for the whole user wait.
+    // A codemode script would hold one of Pi's few shared workers for the whole user wait. With no
+    // script caller, the result needs no structured output: the model reads the text, and
+    // renderers and replay read the details.
     exposure: "model-only",
-    outputSchema: outputSchema(AskUserContractSchema),
     executionMode: "sequential",
     execute(_toolCallId, input, signal, onUpdate) {
       // Progress tells the row the questions are on screen, so it waits on the user, not a spinner.
@@ -86,12 +80,11 @@ export function registerAskUserTool(
       const request = checkToolArguments(AskUserParameters, input)
         ? input
         : prepareArguments(input);
-      return ask(request, signal, shown).then((outcome) =>
-        questionnaireToolResult<AskUserToolDetails>(
-          formatAskUserOutcome(outcome),
-          outcome,
-          askUserContract(outcome),
-        ),
+      return ask(request, signal, shown).then(
+        (outcome): AgentToolResult<AskUserToolDetails> => ({
+          content: [{ type: "text", text: formatAskUserOutcome(outcome) }],
+          details: outcome,
+        }),
       );
     },
     renderCall(args, theme, context) {
