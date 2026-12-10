@@ -12,6 +12,7 @@ import {
 } from "pi-cosmic-core/tool-arguments";
 import { Type, type Static } from "typebox";
 import { WRITER_WORKSPACE_MODES } from "../config/schema.ts";
+import { SUBAGENT_CONTEXT_MODES } from "../domain/routing.ts";
 import { MAX_CUSTOM_AGENT_NAME_CHARS, type CustomAgent } from "../profiles/agents.ts";
 import { PROFILE_DEFINITIONS } from "../profiles/definitions.ts";
 import {
@@ -72,7 +73,7 @@ type AwaitUntil = (typeof AWAIT_UNTIL)[number];
 const PROFILE_PARAMETER_DESCRIPTION = Arr.join(
   [
     "Role and model route, chosen by the deliverable (read-only work is not automatically scouting); omit for generalist.",
-    "Its route also sets whether the run starts fresh or from a copy of your conversation (by default only oracle forks), and the start result marks a forked run.",
+    "Its route sets write intent, and the context a launch gets when it omits context (by default only oracle forks).",
     ...Arr.map(PROFILE_IDS, (id) => `${id}: ${PROFILE_DEFINITIONS[id].description}`),
   ],
   " ",
@@ -93,7 +94,7 @@ const ModelOverrideParameters = Type.Object(
   {
     ...strictObjectOptions,
     description:
-      "Run this launch on exactly this model instead of the profile's route, only when the user asks for a specific model or a failed run names its next candidate. No fallback: an unavailable model fails the launch. The profile still sets role, context, and write intent.",
+      "Run this launch on exactly this model instead of the profile's route, only when the user asks for a specific model or a failed run names its next candidate. No fallback: an unavailable model fails the launch. The profile still sets role and write intent.",
   },
 );
 
@@ -133,6 +134,12 @@ const StartSpecBaseFields = {
     ),
   ),
   profile: Type.Optional(Type.Enum(PROFILE_IDS, { description: PROFILE_PARAMETER_DESCRIPTION })),
+  context: Type.Optional(
+    Type.Enum(SUBAGENT_CONTEXT_MODES, {
+      description:
+        "fork starts the run from a copy of this conversation: use it when the child needs decisions and history a brief can't carry, at the cost of carrying this conversation's tokens. fresh starts it clean, so the task must be self-contained. Omit for the profile's or agent's default.",
+    }),
+  ),
 } as const;
 
 const StartSpecOptionFields = {

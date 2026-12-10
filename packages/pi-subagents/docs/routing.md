@@ -26,7 +26,7 @@ A route is exactly `"disabled"`, one candidate, or an ordered array of 1–32 ca
 
 - `model`: `parent` or a canonical `provider/model` selector, including registry `@` context variants such as `cursor/gpt-5.5@1m`. Claude models run through a Pi provider, such as `claude-bridge/claude-opus-5-5`.
 - `effort`: `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`.
-- `context`: `fresh` or `fork`.
+- `context`: `fresh` or `fork`, the default a launch can replace with its own ([per-launch context](#per-launch-context)).
 - `writeIntent`: `read-only` or `writer`.
 - `openaiFastMode`: optional, default `false` (off). `true` requests OpenAI's `priority` service tier; `"ultrafast"` requests the `ultrafast` tier, only for `openai-codex/gpt-6.2-sol`. The mode belongs to the candidate, not the parent session.
 
@@ -81,7 +81,7 @@ A custom agent is a named role the user declares in a configuration document's r
 
 - Names match `^[a-z][a-z0-9-]{0,47}$` and can't be a profile ID. A document holds at most 32 agents. A name is the agent's identity across the Global and Project documents and in launches, so a name such as `code_reviewer` fails closed instead of being rewritten to one that could match, or be shadowed by, another entry.
 - `description` and `instructions` are required and nonblank. A description longer than 200 characters is cut to 200, with diagnostic `agents[i].description`, and the agent still applies. Instructions hold up to 128 KiB of UTF-8, like a task; longer ones fail the entry closed, since cutting them would change what the agent does.
-- `profile` selects the route and defaults to `generalist`. Optional `effort` (a concrete level, not `default`), `context`, and `writeIntent` override every candidate of that route; `isolation` is the agent's writer workspace mode, so an agent with `writeIntent: "read-only"` can't set it (the entry fails closed with diagnostic `agents[i].isolation`).
+- `profile` selects the route and defaults to `generalist`. Optional `effort` (a concrete level, not `default`), `context`, and `writeIntent` override every candidate of that route, though a launch's own `context` wins over the agent's; `isolation` is the agent's writer workspace mode, so an agent with `writeIntent: "read-only"` can't set it (the entry fails closed with diagnostic `agents[i].isolation`).
 - `tools: { allow?, deny? }` lists root tool names. `allow` keeps only those tools and `deny` removes tools, applied to the Pi child's inherited active-tool snapshot. The child's own `agent_*` tools, `agent_contact_parent` included, are always kept. Read-only intent wins over `allow`: a read-only run never gets `edit` or `write`, and its start entry warns when `allow` names them.
 - Unknown keys are rejected. Diagnostics identify entries by position, like profile sets.
 
@@ -98,7 +98,7 @@ A custom agent is a named role the user declares in a configuration document's r
 - Planning applies the agent's overrides to each candidate before the usual checks. They never touch the model or fast mode, the fields candidate validation checks, so every candidate stays eligible for planning.
 - Tool lists filter the Pi child's inherited tools ([tool snapshot](local-backends.md#tool-snapshot-and-read-only-semantics)).
 - An item's `isolation` wins over the agent's; the agent's wins over the session default. When the selected candidate is read-only, a requested `worktree` from either one fails with `isolation_requires_writer` before admission: a read-only run keeps write-capable tools, so dropping the worktree would silently remove its protection. A requested `shared-checkout` asks for nothing stronger, so the launch ignores it and starts read-only, with a launch warning in its start entry and card.
-- A [model override](#per-launch-model-override) launched with an agent takes the agent's effort, context, and write intent defaults.
+- A [model override](#per-launch-model-override) launched with an agent takes the agent's effort, context, and write intent defaults; a [per-launch context](#per-launch-context) still wins.
 - The child's system prompt names the agent and carries its instructions in place of the profile guidance. Run cards, start entries, status, and the orchestration contract report `agent` alongside the routed `profile`.
 
 ## Candidate planning and host resolution
@@ -138,11 +138,20 @@ A profile-routed launch whose startup fails before its task is issued, on a list
 
 A root start item's optional `model: { model, effort? }` replaces the profile's route for that launch with one candidate. It is always available to the root; there is no configuration switch. Nested children's start schema omits it.
 
-- The profile still supplies the role guidance, context, and write intent, or a [custom agent](#custom-agents) its instructions and overrides. Fast mode is off. An omitted `effort` is `default`, resolved like a route candidate's ([Effort](#effort)).
+- The profile still supplies the role guidance, write intent, and the context the launch doesn't choose itself, or a [custom agent](#custom-agents) its instructions and overrides. Fast mode is off. An omitted `effort` is `default`, resolved like a route candidate's ([Effort](#effort)).
 - Before any readiness check or service ownership, the override is checked with the shared selector grammar and candidate cross-field policy. A malformed selector fails with `model_override_invalid`.
-- Planning and the full host preflight then run as for any candidate. Any skip fails the launch with `model_override_unavailable`; the profile's route is never tried.
+- Planning and the full host preflight then run as for any candidate. Any skip fails the launch with `model_override_unavailable`, or with its [fork failure](#per-launch-context) when the fork is what can't run; the profile's route is never tried.
 - Selection provenance records route source `override`. An override that names one of the profile's route candidates, by selector and effort (or selector alone when it omits effort), freezes that route at the candidate, so a failed run still names the [next candidate](#explicit-route-continuation) after it. Any other override freezes a route of itself alone and names no further candidate.
 - Start entries, run cards, and status show the requested override as `modelOverride` alongside the actual route.
+
+## Per-launch context
+
+An `agent_start` item's optional `context`, `fresh` or `fork`, chooses how that launch starts, so the model can hand a reviewer the conversation's decisions or start an oracle clean. It is available to the root, codemode scripts, and nested children alike; there is no configuration switch, because the route's model is already approved for this conversation, the oracle profile forks by default, and fork headroom bounds the cost. A null or blank value is absent.
+
+- Precedence is the item's `context`, then a [custom agent](#custom-agents)'s, then the route candidate's. Planning applies it to every candidate, including a [model override](#per-launch-model-override) and each candidate a [startup fallback](#startup-fallback) moves to, so a run's context never changes mid-route.
+- Write intent and OpenAI fast mode stay with the route or agent: write intent is a boundary admission enforces, so a launch can't change it (`launch_override_not_allowed`).
+- A fork that can't be honoured fails the launch instead of starting fresh, since a child expected to know the conversation that doesn't would be silently misapplied. `fork_context_unavailable` means the caller has no saved branch to copy: an unsaved root session, or a nested caller without an owned session snapshot ([host resolution](#candidate-planning-and-host-resolution)). `fork_context_too_large` means the conversation exceeds every candidate's [fork headroom](local-backends.md#forks). Each failure tells the model to start again with `context: "fresh"` and a self-contained task. A route with only some candidates skipped for the fork moves to the next candidate as usual, and mixed skip reasons fail with `profile_no_eligible_model`.
+- The run records the context it launched with. A forked run's start entry says so, and [resume](#resume-admission) reopens the run's own session in the same mode without copying the parent's conversation again. A successor of an adopted worktree, launched from its recorded profile or agent, uses that route's context.
 
 ## Explicit route continuation
 
@@ -166,16 +175,17 @@ A launch freezes its route, the declared candidates and the one it selected, so 
 
 ## Public launch contract
 
-`agent_start` takes one array of agents, up to the caller's direct-child limit. Its result ends with the slots the caller's direct children and the whole tree hold under the session's configured limits (`Slots: 4/12 direct · 6/16 tree`), and marks a run whose route forked the caller's conversation. Root calls create children of the virtual depth-0 root; authenticated nested calls create children of the caller's run. Neither schema accepts an ancestry override. Each item has:
+`agent_start` takes one array of agents, up to the caller's direct-child limit. Its result ends with the slots the caller's direct children and the whole tree hold under the session's configured limits (`Slots: 4/12 direct · 6/16 tree`), and marks a run that forked the caller's conversation. Root calls create children of the virtual depth-0 root; authenticated nested calls create children of the caller's run. Neither schema accepts an ancestry override. Each item has:
 
 - `task`, required;
 - `profile`, optional, defaulting to `generalist`;
 - `agent`, optional: a [custom agent](#custom-agents), never combined with `profile`;
+- `context`, optional: `fresh` or `fork`, a [per-launch context](#per-launch-context) over the route's or agent's;
 - `name`, optional display text; launch cuts one longer than 80 characters, and every copy, including a worktree's recorded launch, keeps the cut name;
 - `isolation`, optional and root only: `shared-checkout` or `worktree`, for writers only (profile `worker`, or an agent or route with writer intent). When the selected candidate is read-only, `worktree` fails closed with `isolation_requires_writer` and `shared-checkout` is ignored with a start-entry warning, for the item's value and a [custom agent](#launch-planning)'s alike;
 - `model`, optional and root only: a [per-launch model override](#per-launch-model-override). Nested children launch on profile routes, because only the root talks to the user who asks for a model.
 
-The schema is strict, and the service independently rejects other launch overrides, such as a top-level `effort`, `context`, or `writeIntent`, with `launch_override_not_allowed`. Model-facing schemas declare no `pattern` keyword, which some providers reject. Task-tool-shaped top-level fields fail with `[invalid_start_shape]` instead of being renamed.
+The schema is strict, and the service independently rejects other launch overrides, such as a top-level `effort`, `writeIntent`, or `openaiFastMode`, with `launch_override_not_allowed`. Model-facing schemas declare no `pattern` keyword, which some providers reject. Task-tool-shaped top-level fields fail with `[invalid_start_shape]` instead of being renamed.
 
 A root writer's workspace mode is, in order: the item's `isolation`, a custom agent's `isolation`, then the session's `writerWorkspaceMode` (default `shared-checkout`). Admission records the mode. Only the root starts worktree writers: nested start items take no `isolation`, a nested writer shares its caller's checkout or worker tree, and one whose custom agent sets `isolation: "worktree"` fails with `workspace_nested_writer_unsupported` ([Mode and admission](local-backends.md#mode-and-admission)). Launch and status projections include the mode, workspace identity, actual cwd, and source cwd.
 

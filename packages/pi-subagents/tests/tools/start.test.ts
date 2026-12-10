@@ -191,8 +191,8 @@ describe("subagent tool", () => {
 
     for (const fields of [
       { execution: "foreground" },
-      { context: "fresh" },
       { writeIntent: "writer" },
+      { openaiFastMode: true },
       { effort: "high" },
     ])
       yield* step(() =>

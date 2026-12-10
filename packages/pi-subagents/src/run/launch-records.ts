@@ -54,9 +54,8 @@ export const scriptedWriterAdmissionError = () =>
   invalidRequest(
     "scripted_subtree_writer_not_supported",
     withGuidance(
-      "Agents started by a codemode script can only launch read-only agents",
+      "Agents started by a codemode script can only launch read-only agents.",
       "The main agent can start separate writer work outside this script's agents.",
-      "\n\n",
     ),
   );
 

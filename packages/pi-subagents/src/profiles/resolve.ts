@@ -28,6 +28,7 @@ import {
 } from "./model.ts";
 import type { ResolvedSubagentConfig } from "../config/options.ts";
 import { homeDisplayPath } from "../ui/display-path.ts";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import { formatCount } from "pi-cosmic-core/display";
 
 interface ParentProfileModel {
@@ -68,9 +69,13 @@ export interface ProfileResolutionPlan {
   readonly trailingSkippedCandidates: ReadonlyArray<SkippedProfileCandidate>;
 }
 
+/** The two ways a fork can't be honoured; a fresh launch with a self-contained task avoids both. */
+export const FORK_FAILURE_CODES = ["fork_context_unavailable", "fork_context_too_large"] as const;
+type ForkFailureCode = (typeof FORK_FAILURE_CODES)[number];
+
 interface ProfileResolutionFailure {
   readonly kind: "failed";
-  readonly code: "profile_unknown" | "profile_no_eligible_model" | "fork_context_unavailable";
+  readonly code: "profile_unknown" | "profile_no_eligible_model" | ForkFailureCode;
   readonly message: string;
   /**
    * The failure without its subject or closing period, for a row already labeled with the profile
@@ -96,6 +101,47 @@ export const clause = (sentence: string): string =>
   Fn.pipe(Str.trimEnd(sentence), Str.replace(/\.$/u, ""));
 
 export type ProfileResolution = ProfileResolutionPlan | ProfileResolutionFailure;
+
+/**
+ * A route candidate as one launch plans it: a custom agent's overrides, then the context the
+ * launch chose, which wins over both the agent's and the route's.
+ */
+export const launchCandidate = (
+  candidate: ProfileCandidate,
+  agent: CustomAgent | undefined,
+  context: SubagentContextMode | undefined,
+): ProfileCandidate => {
+  const routed = agent ? customAgentCandidate(candidate, agent) : candidate;
+  return context === undefined ? routed : { ...routed, context };
+};
+
+// Each fork failure's launch sentence after the subject, and the same problem as a clause for a
+// row already labeled with the profile or agent.
+const FORK_FAILURES = {
+  fork_context_unavailable: {
+    message:
+      "can't fork this conversation\n\nForking needs a saved session with at least one message.",
+    problem: "copies this conversation, so it needs a saved session with at least one message",
+  },
+  fork_context_too_large: {
+    message:
+      "can't fork this conversation\n\nIt is too large for every candidate's context window.",
+    problem: "copies this conversation, which is too large for every candidate's context window",
+  },
+} as const satisfies Record<
+  ForkFailureCode,
+  { readonly message: string; readonly problem: string }
+>;
+
+/** The fork failure every skipped candidate shares, if they share one. */
+const sharedForkFailure = (
+  skipped: ReadonlyArray<SkippedProfileCandidate>,
+): ForkFailureCode | undefined =>
+  skipped.length === 0
+    ? undefined
+    : findOrUndefined(FORK_FAILURE_CODES, (code) =>
+        Arr.every(skipped, (candidate) => candidate.code === code),
+      );
 
 type UnscopedProfileCandidateAttempt = Omit<
   ProfileCandidateAttempt,
@@ -223,6 +269,7 @@ const resolveKnownProfileRoute = (
   routeSource: LaunchRouteSource,
   environment: ProfileResolutionEnvironment,
   agent?: CustomAgent,
+  context?: SubagentContextMode,
 ): ProfileResolution => {
   const { defaultEffort }: ProfileDefinition = PROFILE_DEFINITIONS[profile];
   const subject = agent ? `Agent ${agent.name} (profile ${profile})` : `Profile ${profile}`;
@@ -236,9 +283,9 @@ const resolveKnownProfileRoute = (
   const skippedCandidates: SkippedProfileCandidate[] = [];
   let pendingSkipped: SkippedProfileCandidate[] = [];
   Arr.forEach(route.candidates, (candidate, candidateIndex) => {
-    // An agent's overrides apply to each candidate before planning.
+    // An agent's and the launch's overrides apply to each candidate before planning.
     const result = resolveCandidate(
-      agent ? customAgentCandidate(candidate, agent) : candidate,
+      launchCandidate(candidate, agent, context),
       candidateIndex,
       environment,
       defaultEffort,
@@ -269,33 +316,37 @@ const resolveKnownProfileRoute = (
       skippedCandidates,
       trailingSkippedCandidates: pendingSkipped,
     };
-  const forkUnavailable =
-    skippedCandidates.length > 0 &&
-    Arr.every(skippedCandidates, (candidate) => candidate.code === "fork_context_unavailable");
+  const forkFailure = sharedForkFailure(skippedCandidates);
+  if (forkFailure)
+    return {
+      kind: "failed",
+      code: forkFailure,
+      message: `${subject} ${FORK_FAILURES[forkFailure].message}`,
+      problem: FORK_FAILURES[forkFailure].problem,
+      skippedCandidates,
+    };
   return {
     kind: "failed",
-    code: forkUnavailable ? "fork_context_unavailable" : "profile_no_eligible_model",
-    message: forkUnavailable
-      ? `${subject} copies this conversation, which needs a saved session with at least one message.`
-      : `${subject} has no eligible candidate.${skippedReasons}`,
-    problem: forkUnavailable
-      ? "copies this conversation, so it needs a saved session with at least one message"
-      : `${Arr.join(
-          [
-            "no eligible options",
-            ...Arr.map(skippedCandidates, (candidate) => clause(candidate.reason)),
-          ],
-          " · ",
-        )}; change the route with /subagents profiles ${profile}`,
+    code: "profile_no_eligible_model",
+    message: `${subject} has no eligible candidate.${skippedReasons}`,
+    problem: `${Arr.join(
+      [
+        "no eligible options",
+        ...Arr.map(skippedCandidates, (candidate) => clause(candidate.reason)),
+      ],
+      " · ",
+    )}; change the route with /subagents profiles ${profile}`,
     skippedCandidates,
   };
 };
 
+/** Plans a launch on its profile's route; `context` is the launch's own choice, when it made one. */
 export function resolveProfilePlan(
   profile: string,
   config: ResolvedSubagentConfig,
   environment: ProfileResolutionEnvironment,
   agent?: CustomAgent,
+  context?: SubagentContextMode,
 ): ProfileResolution {
   if (!isProfileId(profile))
     return {
@@ -346,12 +397,13 @@ export function resolveProfilePlan(
     config.profileSources[profile],
     environment,
     agent,
+    context,
   );
 }
 
 /**
  * Plans a launch whose only candidate is its per-launch model override, which already carries any
- * agent's defaults.
+ * agent's defaults and the launch's context.
  */
 export const resolveProfileOverridePlan = (
   profile: ProfileId,

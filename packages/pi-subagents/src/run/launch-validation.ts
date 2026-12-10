@@ -2,10 +2,12 @@ import * as Rec from "effect/Record";
 import type { JsonValue } from "pi-cosmic-core";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
+// Write intent is a boundary, so it, like fast mode, stays with the route; a launch chooses only
+// its model and context.
 const DISALLOWED_LAUNCH_OVERRIDE_FIELDS = [
   "execution",
-  "context",
   "writeIntent",
+  "openaiFastMode",
   "effort",
   "backend",
   "routeContinuation",
@@ -29,4 +31,4 @@ export const disallowedLaunchOverrideMessage = (
   field: DisallowedLaunchOverrideField,
   target = "agent_start",
 ): string =>
-  `[launch_override_not_allowed] ${target} does not accept ${field}. Configure context, writeIntent, and openaiFastMode in the selected profile-set route; a launch may override only its model, as model: { runtime, model, effort }.`;
+  `[launch_override_not_allowed] ${target} does not accept ${field}. Write intent and openaiFastMode come from the selected profile-set route or agent; pick a profile or agent with the access you need. A launch may set only its model, as model: { model, effort }, and context.`;

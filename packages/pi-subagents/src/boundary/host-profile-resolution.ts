@@ -25,7 +25,7 @@ import {
 import { resolvePiModelSelector } from "../run/model-catalog.ts";
 import { sanitizeName } from "../run/state.ts";
 import type { SubagentNestingPolicy, WriterWorkspaceMode } from "../config/schema.ts";
-import type { SubagentEffort } from "../domain/routing.ts";
+import type { SubagentContextMode, SubagentEffort } from "../domain/routing.ts";
 import type {
   RouteFallback,
   RouteFallbackRequest,
@@ -51,6 +51,8 @@ import {
   type SubagentSelectionProvenance,
 } from "../profiles/model.ts";
 import {
+  FORK_FAILURE_CODES,
+  launchCandidate,
   resolveProfileOverridePlan,
   resolveProfilePlan,
   unsupportedEffortReason,
@@ -70,6 +72,8 @@ export interface SubagentProfileStartSpec {
   readonly agent?: string | undefined;
   readonly isolation?: WriterWorkspaceMode | undefined;
   readonly model?: SubagentModelOverride | undefined;
+  /** The launch's own context choice; absent keeps the route's, or the agent's. */
+  readonly context?: SubagentContextMode | undefined;
 }
 
 export interface SubagentSessionEnvironment {
@@ -296,6 +300,18 @@ const readOnlyIsolation = (
           : `Ignored isolation: ${planSubject(input.definition, input.agent)} resolved read-only and shares the checkout.`,
       );
 
+const FORK_GUIDANCE = 'Start it again with context: "fresh" and a task that carries what it needs.';
+
+const isForkFailureCode = (code: string): boolean =>
+  Arr.some(FORK_FAILURE_CODES, (fork) => fork === code);
+
+/**
+ * A fork that can't be honoured fails rather than starting fresh: a child expected to know this
+ * conversation that doesn't would be silently misapplied.
+ */
+const forkFailure = (code: string, message: string): InvalidSubagentRequestError =>
+  invalidRequest(code, withGuidance(message, FORK_GUIDANCE));
+
 const modelOverrideUnavailable = (
   definition: ProfileDefinition,
   override: SubagentModelOverride,
@@ -325,8 +341,13 @@ const validatedModelOverride = (
   definition: ProfileDefinition,
   override: SubagentModelOverride,
   agent: CustomAgent | undefined,
+  context: SubagentContextMode | undefined,
 ): Effect.Effect<ProfileCandidate, InvalidSubagentRequestError> => {
-  const candidate = modelOverrideCandidate(override, definition, agent);
+  const candidate = launchCandidate(
+    modelOverrideCandidate(override, definition, agent),
+    undefined,
+    context,
+  );
   const issues = Arr.map(profileCandidateValidationIssues(candidate), (issue) => issue.code);
   if (issues.length === 0) return Effect.succeed(candidate);
   return Effect.fail(
@@ -435,9 +456,9 @@ const plannedCandidate = Effect.fn("HostProfileResolution.plannedCandidate")(fun
   isolationWarning: string | undefined,
 ): Effect.fn.Return<StartCandidate, InvalidSubagentRequestError> {
   if (attempt.effectiveContext === "fork" && (!parent.sessionFile || !parent.leafId))
-    return yield* invalidRequest(
+    return yield* forkFailure(
       "fork_context_unavailable",
-      "Copying this conversation needs a saved session with at least one message.",
+      `${planSubject(input.definition, input.agent)} can't fork this conversation\n\nForking needs a saved session with at least one message.`,
     );
   const routeContinuation = freezeSnapshot({
     candidates: input.routeCandidates,
@@ -607,19 +628,21 @@ export const resolveProfileStart = Effect.fn("HostProfileResolution.resolveProfi
     const registry = yield* readHost(() => ctx.modelRegistry);
     const route = profileSnapshot.effectiveConfig.profiles[definition.id];
     if (rawInput.model) {
-      const candidate = yield* validatedModelOverride(definition, rawInput.model, agent);
+      const candidate = yield* validatedModelOverride(
+        definition,
+        rawInput.model,
+        agent,
+        rawInput.context,
+      );
       const plan = resolveProfileOverridePlan(
         definition.id,
         candidate,
         profileEnvironment(registry, parent),
       );
       if (plan.kind === "failed")
-        return yield* modelOverrideUnavailable(
-          definition,
-          rawInput.model,
-          plan.skippedCandidates,
-          agent,
-        );
+        return yield* isForkFailureCode(plan.code)
+          ? forkFailure(plan.code, plan.message)
+          : modelOverrideUnavailable(definition, rawInput.model, plan.skippedCandidates, agent);
       // An override of one of the route's candidates keeps the rest of the route for its hint.
       const routeIndex = overrideRouteIndex(route.candidates, rawInput.model);
       return yield* resolvePlannedStart(
@@ -645,8 +668,12 @@ export const resolveProfileStart = Effect.fn("HostProfileResolution.resolveProfi
       profileSnapshot.effectiveConfig,
       profileEnvironment(registry, parent),
       agent,
+      rawInput.context,
     );
-    if (plan.kind === "failed") return yield* invalidRequest(plan.code, plan.message);
+    if (plan.kind === "failed")
+      return yield* isForkFailureCode(plan.code)
+        ? forkFailure(plan.code, plan.message)
+        : invalidRequest(plan.code, plan.message);
     return yield* resolvePlannedStart(
       pi,
       {

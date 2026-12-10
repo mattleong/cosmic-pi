@@ -43,6 +43,30 @@ describe("resuming finished runs", () => {
     });
   });
 
+  it.effect("keeps the context a launch chose instead of its route's", () => {
+    const { fake, layer } = localServiceFixture();
+    return withService(layer, function* (service) {
+      // The reviewer route is fresh; this launch chose to fork.
+      const run = yield* service.start(
+        request({
+          profile: "reviewer",
+          context: "fork",
+          routeContinuation: reviewerContinuation(0),
+        }),
+      );
+      const control = fake.controls.at(-1)!;
+      control.exit(1);
+      yield* yieldUntil(() => control.released() === 1);
+      const resumed = yield* service.resume(run.id, "Continue with what you inherited.");
+      expect(resumed.context).toBe("fork");
+      // It reopens its own session rather than copying the parent's conversation again.
+      expect(fake.controls[1]!.launch).toMatchObject({
+        context: "fork",
+        resumeSessionFile: "/tmp/child-session.jsonl",
+      });
+    });
+  });
+
   it.effect("continues a run the parent stopped once its cleanup is confirmed", () => {
     const { fake, layer } = localServiceFixture();
     return withService(layer, function* (service) {

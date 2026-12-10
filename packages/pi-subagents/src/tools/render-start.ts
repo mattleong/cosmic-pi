@@ -36,6 +36,7 @@ const RequestedStart = Schema.Struct({
   profile: lenient(Schema.String),
   task: lenient(Schema.String),
   isolation: lenient(Schema.String),
+  context: lenient(Schema.String),
   model: lenient(
     Schema.Struct({
       model: Schema.String,
@@ -68,6 +69,9 @@ const requestRoute = (agent: RequestedStart): string =>
       agent.isolation === undefined
         ? undefined
         : `isolation ${sanitizeTerminalLine(agent.isolation)}`,
+      Str.trim(agent.context ?? "")
+        ? `context ${sanitizeTerminalLine(Str.trim(agent.context ?? ""))}`
+        : undefined,
     ],
     Arr.filter(isTextFragment),
     Arr.join(" · "),
@@ -77,7 +81,7 @@ const COLLAPSED_LAUNCHES = 6;
 
 /**
  * The launches a call requests: each name with the first line of its task collapsed, and its whole
- * task with its requested profile, model, and isolation expanded.
+ * task with its requested profile, model, isolation, and context expanded.
  */
 export const renderSubagentStartCall = (
   requested: unknown,

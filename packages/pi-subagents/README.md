@@ -51,6 +51,8 @@ Ask for work that splits into independent pieces, and the agent launches subagen
 | `oracle`     | fork    | read-only | high          |
 | `generalist` | fresh   | read-only | parent effort |
 
+Context is each profile's default: a launch can set `"context": "fork"` to start from a copy of the conversation, or `"fresh"` to start clean. Writes come only from the profile. See [Per-launch context](docs/routing.md#per-launch-context).
+
 Read-only subagents don't get Pi's `edit` and `write` tools and are told not to change files, but `bash` and other inherited tools can still write. Read-only is cooperative, not a sandbox.
 
 | Command               | Action                                                      |
@@ -103,11 +105,11 @@ The package ships three Pi prompt templates that guide the main agent through co
 
 `/subagents settings delegation <mode>` sets how much the main agent delegates:
 
-| Mode            | Effect                                                                                         |
-| --------------- | ---------------------------------------------------------------------------------------------- |
-| `normal`        | Default. The main agent launches one to three read-only subagents early for independent work.  |
-| `encouraged`    | The main agent prefers subagents and launches independent slices in parallel.                  |
-| `orchestration` | The main agent acts as an orchestrator and delegates nearly all substantive work to subagents. |
+| Mode            | Effect                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `normal`        | Default. The main agent delegates when it pays off: independent work that can run in parallel, or material it only needs the conclusion of. |
+| `encouraged`    | The main agent delegates anything beyond lookups and small edits and launches independent slices in parallel.                               |
+| `orchestration` | The main agent acts as an orchestrator and delegates nearly all substantive work to subagents.                                              |
 
 The mode only changes prompt guidance; no tools are restricted, and subagents keep their own, more restrained guidance. Session is the default scope. `global` and `project` persist for new sessions and apply after `/reload`. The footer shows the current profile set, marked `*` when this session has its own route edits, followed by the mode when it isn't `normal`.
 
@@ -197,7 +199,7 @@ Custom agents add named roles to the same files. Each one routes through a profi
 }
 ```
 
-When you ask for a specific model, the agent can set it on one launch with `"model": { "model": "claude-bridge/claude-opus-5-5" }`. The profile still sets the role, context, and write intent, but that launch tries only the named model: if it's unavailable the launch fails, and a failed run can't be retried onto another candidate. See [Per-launch model override](docs/routing.md#per-launch-model-override).
+When you ask for a specific model, the agent can set it on one launch with `"model": { "model": "claude-bridge/claude-opus-5-5" }`. The profile still sets the role and write intent, but that launch tries only the named model: if it's unavailable the launch fails, and a failed run can't be retried onto another candidate. See [Per-launch model override](docs/routing.md#per-launch-model-override).
 
 ## How it works
 

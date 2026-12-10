@@ -218,7 +218,7 @@ describe("authenticated immediate-parent context", () => {
         });
         expect(oversized.structuredContent).toMatchObject({
           outcome: "failed",
-          launches: [{ failure: { code: "profile_no_eligible_model" } }],
+          launches: [{ failure: { code: "fork_context_too_large" } }],
         });
         expect(backend.launches).toHaveLength(3);
         tokens = 10;
@@ -318,6 +318,18 @@ describe("authenticated immediate-parent context", () => {
           }),
         });
         expect(bare.structuredContent).toMatchObject({
+          outcome: "failed",
+          launches: [{ failure: { code: "fork_context_unavailable" } }],
+        });
+        // A nested launch that asks to fork is refused the same way, never started fresh.
+        const requestedFork = yield* activation.proxyHandler(service, parent.id, {
+          requestId: "requested-fork",
+          ...encodeSubagentProxyInput({
+            tool: "agent_start",
+            args: { agents: [{ task: "Missing context", profile: "scout", context: "fork" }] },
+          }),
+        });
+        expect(requestedFork.structuredContent).toMatchObject({
           outcome: "failed",
           launches: [{ failure: { code: "fork_context_unavailable" } }],
         });
