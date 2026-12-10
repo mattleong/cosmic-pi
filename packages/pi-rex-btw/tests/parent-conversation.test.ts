@@ -12,7 +12,7 @@ import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { extensionContextFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { describe, expect, vi } from "vitest";
 import { registerParentConversation } from "../src/parent/application.ts";
-import { countedMessages, PARENT_TOOL } from "../src/parent/contract.ts";
+import { conversationText, countedMessages, PARENT_TOOL } from "../src/parent/contract.ts";
 import { ParentTranscript } from "../src/parent/reader.ts";
 import {
   MAX_PARENT_MESSAGES,
@@ -131,6 +131,23 @@ describe("parent conversation", () => {
     const conversation = parentConversation(PARENT_ID, jsonl(branchedSession().entries), false, 2);
     expect(Arr.map(conversation.items, (item) => item.role)).toEqual(["note", "assistant"]);
     expect(conversation.earlier).toBe(true);
+    expect(conversation.trimmedForSize).toBe(false);
+    expect(conversationText(conversation)).toMatch(/larger messages count/u);
+  });
+
+  it("says older messages didn't fit, not to ask for more, when the size budget cut the read", () => {
+    const entries: Array<{ readonly id: string; readonly line: string }> = [];
+    let parentId: string | null = null;
+    for (let index = 0; index < 20; index++) {
+      const next = user(parentId, `${index} ${Fn.pipe("x", Str.repeat(5_000))}`);
+      entries.push(next);
+      parentId = next.id;
+    }
+    const conversation = parentConversation(PARENT_ID, jsonl(entries), false, 15);
+    expect(countedMessages(conversation)).toBeLessThan(15);
+    expect(conversation.earlier).toBe(true);
+    expect(conversation.trimmedForSize).toBe(true);
+    expect(conversationText(conversation)).not.toMatch(/larger messages count/u);
   });
 
   it("stops at a compaction and starts with its summary", () => {
@@ -181,6 +198,8 @@ describe("parent conversation", () => {
     const conversation = parentConversation(PARENT_ID, `${window}not json\n`, true, 15);
     expect(Arr.map(conversation.items, (item) => item.role)).toEqual(["note", "assistant"]);
     expect(conversation.earlier).toBe(true);
+    // A larger count can't reach past the read window.
+    expect(conversationText(conversation)).not.toMatch(/larger messages count/u);
   });
 
   it("reads the default count when the request is absent or not positive, and caps large ones", () => {

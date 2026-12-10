@@ -19,6 +19,7 @@ describe("parent conversation row", () => {
       items: [{ role: "user", text: "Ship it", tools: [] }],
       earlier: false,
       compacted: false,
+      trimmedForSize: false,
     });
     // Reading the parent only looks, so the row is neutral.
     expect(summary?.outcome).toBe("returned");

@@ -326,7 +326,7 @@ export function registerSubagentChildBridge(
           name: CONTACT_PARENT_TOOL_NAME,
           label: CONTACT_PARENT_LABEL,
           description:
-            "Send progress, record a non-blocking warning in parent-visible run status, or ask a blocking parent question. Repeat warnings in the final report; use a question instead when a risk could invalidate work the parent is doing now.",
+            "Send progress, record a non-blocking warning in parent-visible run status, or ask a blocking parent question.",
           parameters: ContactParentParameters,
           prepareArguments: prepareContactParentArguments,
           executionMode: "sequential",

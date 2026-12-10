@@ -49,6 +49,7 @@ import {
 import { questionnaireArgumentPreparer } from "./arguments.ts";
 import { AskUserContractSchema } from "./contract-schema.ts";
 import { askUserContract, questionnaireToolResult } from "./contract.ts";
+import { QUESTIONNAIRE_GUIDELINES } from "./guidelines.ts";
 
 type AskUserToolDetails = AskUserOutcome | PresentationProgress;
 
@@ -69,21 +70,9 @@ export function registerAskUserTool(
   const tool = defineTool({
     name: "ask_user",
     label: "Ask user",
-    description:
-      "Present one structured questionnaire containing one to six questions. Use single/multiple mode with two to six concrete choices and an automatic custom-answer action, or text mode without choices for a required free-text answer. Text answers are trimmed and limited to 4000 code units. All questions support optional notes up to 2000 code units; choices may include markdown previews. Use this only when a decision is needed to proceed safely. Questionnaires open automatically in FIFO order, sharing a session queue of at most 16 pending requests; the tool waits for answers, not merely admission.",
-    promptSnippet:
-      "Ask one structured batch of questions when concrete user decisions are required",
-    promptGuidelines: [
-      "Use ask_user when the request is materially ambiguous and proceeding would commit to a user preference, requirement, or trade-off that cannot be inferred safely.",
-      "Do not use ask_user for rhetorical questions, routine confirmations, information already present in context, or decisions that can be reversed cheaply.",
-      "Batch related decisions into one ask_user invocation and do not call ask_user repeatedly after the user cancels.",
-      "Use ask_user text mode without choices when the user must supply wording or information rather than select alternatives. Text answers must be nonblank and at most 4000 code units after trimming.",
-      "Every ask_user choice needs a stable value, concise label, and useful trade-off description. Use previews only for concrete artifacts that benefit from visual comparison.",
-      "When ask_user offers alternatives and one choice is the main agent's recommendation, place it first, append (Recommended) to its label, and explain why in its description; do not force a recommendation for preference-only choices.",
-      "When another agent, such as a subagent, asks you something only the user can decide, put it to the user with ask_user, naming that agent's ID in askedBy, then pass the answer on to it. Don't decide for the user.",
-      "Never ask users to enter passwords, API keys, tokens, private keys, or other credentials through ask_user.",
-      "Native codemode receives structured pi-ask-user/questionnaire version-1 results. Check contract, version, tool, and outcome before branching on answers. Rejected or cancelled scripts do not undo answers; do not blindly retry a questionnaire. Codemode scripts share a small pool of Pi workers, so call ask_user or await an async questionnaire directly rather than from codemode, where a long user wait blocks other scripts.",
-    ],
+    description: "Show the user one questionnaire and wait for the answers.",
+    promptSnippet: "Ask the user for decisions you can't infer and wait for the answers",
+    promptGuidelines: [...QUESTIONNAIRE_GUIDELINES],
     parameters: AskUserToolParameters,
     prepareArguments,
     outputSchema: outputSchema(AskUserContractSchema),

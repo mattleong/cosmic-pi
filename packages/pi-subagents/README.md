@@ -105,11 +105,11 @@ The package ships three Pi prompt templates that guide the main agent through co
 
 | Mode            | Effect                                                                                         |
 | --------------- | ---------------------------------------------------------------------------------------------- |
-| `normal`        | Default. The system prompt is unchanged.                                                       |
+| `normal`        | Default. The main agent launches one to three read-only subagents early for independent work.  |
 | `encouraged`    | The main agent prefers subagents and launches independent slices in parallel.                  |
 | `orchestration` | The main agent acts as an orchestrator and delegates nearly all substantive work to subagents. |
 
-The mode only changes prompt guidance; no tools are restricted, and subagents keep the default guidance. Session is the default scope. `global` and `project` persist for new sessions and apply after `/reload`. The footer shows the current profile set, marked `*` when this session has its own route edits, followed by the mode when it isn't `normal`.
+The mode only changes prompt guidance; no tools are restricted, and subagents keep their own, more restrained guidance. Session is the default scope. `global` and `project` persist for new sessions and apply after `/reload`. The footer shows the current profile set, marked `*` when this session has its own route edits, followed by the mode when it isn't `normal`.
 
 ### Tools
 

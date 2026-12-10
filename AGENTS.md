@@ -17,11 +17,11 @@ The workspace supports macOS and Linux. Use POSIX paths and process-group lifecy
 - `packages/pi-rex-btw/`: `/btw` side conversations in new Rex panes.
 - `packages/pi-subagents/`: session-scoped background subagents.
 
-Pi/Jiti loads packages directly from TypeScript source. Do not add generated `dist/` runtime dependencies or package build prerequisites. Native `codemode` and MCP execution belong to Pi; the retired `pi-code-mode`, `pi-mcp`, and standalone `pi-mcp-previews` packages have no compatibility layer. All packages require Pi 1.9.0 or later and are tested with 1.9.0. Previously installed standalone MCP Previews must be removed manually; never edit user configuration automatically.
+Pi/Jiti loads packages directly from TypeScript source. Do not add generated `dist/` runtime dependencies or package build prerequisites. Native `codemode` and MCP execution belong to Pi, and the retired extensions that provided them have no compatibility layer (see the [migration guide](docs/migrations/native-mcp-codemode.md)). All packages require Pi 1.9.0 or later and are tested with 1.9.0. Never edit user configuration automatically, including to remove a retired extension.
 
 ## Architecture and organization
 
-Read the package's `ARCHITECTURE.md` and the relevant [shared contracts](docs/architecture/effect-v4.md) before changing ownership or lifecycle. Architecture files describe the current design; they are not a mandate to preserve existing package boundaries or file trees.
+Read the package's `ARCHITECTURE.md` and the relevant shared contracts in `docs/architecture/`, starting with [Effect v4 architecture](docs/architecture/effect-v4.md), before changing ownership, lifecycle, or application architecture. Architecture files describe the current design; they are not a mandate to preserve existing package boundaries or file trees.
 
 - Organize code around cohesive behavior and explicit state/resource owners. A module, service, or package boundary should isolate a responsibility, lifetime, external dependency, or reusable contract. Do not add layers or wrappers solely to match a template.
 - Keep Pi registration and Effect execution at identifiable host boundaries. `extension.ts`, `application.ts` or `application/`, and `layer.ts` are useful conventions where those roles exist; small extensions may combine them. Pure functions need no service or Layer.
@@ -35,7 +35,7 @@ Read the package's `ARCHITECTURE.md` and the relevant [shared contracts](docs/ar
   - Configuration and producer protocols: decode per field. An invalid field falls back to its inherited value or default with a diagnostic, and the rest of the document still applies.
   - Invalid safety controls, such as isolation modes, setup hooks, and nesting limits, fail closed to their most restrictive setting.
   - Keep bounds that protect memory, persistence, or security, and keep rejecting input that is ambiguous or would be silently misapplied.
-- Change tool contracts, saved tool results, configuration documents, and other persisted formats in place. Do not bump their versions, keep decode-only fields, add migrations, or handle legacy data; saved data that no longer decodes fails with a clear message or falls back to generic rendering. Existing `version` fields stay at their current values.
+- Change tool contracts, saved tool results, configuration documents, and other persisted formats in place. Saved data that no longer decodes fails with a clear message or falls back to generic rendering, which is acceptable here, so compatibility code would only add paths to maintain and test: do not bump versions, keep decode-only fields, add migrations, or handle legacy data. Existing `version` fields stay at their current values.
 - Package tests live under `tests/` and use `*.test.ts`, as required by the test runners. Organize them around behavior; mirroring source folders is optional.
 - Keep package `ARCHITECTURE.md` files focused on purpose, ownership, boundaries, lifecycle, and critical invariants. Link to focused integration notes and tests for detailed rationale. Avoid duplicating shared rules, source inventories, rendering constants, or change history.
 - Share platform/runtime capabilities through `pi-cosmic-core` when consumers need the same contract. Keep feature policy with its owner. Change package boundaries when that reduces coupling; preserve public exports consumed by the workspace or update their consumers together.
@@ -48,7 +48,7 @@ Pi owns native codemode/MCP execution, activation, permissions, connections, and
 
 Load trusted project preview settings before session tool registration. Factory-time replay bridges capture their originating owner, publish only after successful registration, settle startup, and retire on shutdown. Historical rendering must never execute tools or borrow another session's settings or scheduler.
 
-Every error or warning has a short human-facing `CompactIssue.message` visible collapsed and expanded; recovery procedures and diagnostics belong in expanded `detail`. Preserve complete input, output, recovery evidence, and native images through expansion. Exercise actual registrations or public renderer callbacks with `pi-code-previews/testing`, including `issueMessageStyleProblems` for issue producers. Review every new or changed visible state live through Rex, as described in [Reviewing a surface](docs/architecture/ui-conventions.md#reviewing-a-surface).
+Every error or warning has a short human-facing `CompactIssue.message` visible collapsed and expanded; recovery procedures and diagnostics belong in expanded `detail`. Preserve complete input, output, recovery evidence, and native images through expansion. Exercise actual registrations or public renderer callbacks with `pi-code-previews/testing`, including `issueMessageStyleProblems` for issue producers. Whoever changes a visible state reviews it live through Rex before reporting the work done, as described in [Reviewing a surface](docs/architecture/ui-conventions.md#reviewing-a-surface); an agent that cannot open a Rex pane says so in its report, so the review is not silently skipped.
 
 ## Testing policy
 
@@ -67,13 +67,12 @@ Mock owned domain boundaries, not external provider protocols. Test command hand
 ## Effect architecture
 
 - The workspace uses exact Effect v4 stable versions pinned in `pnpm-workspace.yaml`.
-- Read `docs/architecture/` before changing application architecture.
 - Use Effect v4 documentation and treat pinned declarations as authoritative when they differ. Review release notes and run the full validation gate on every Effect upgrade.
 - New or migrated packages must extend `tsconfig.effect.json`; all packages must inherit the Effect language-service plugin.
 - Keep Effect runners at named Pi host boundaries, scope every resource and background fiber, use Effect Schema at unknown boundaries, and model expected failures with typed tagged errors.
 - Effect diagnostics fail validation only at `error` severity, so enforced guards are errors in `tsconfig.effect.json`. Effect diagnostics require namespace imports from Effect subpaths (`Arr`, `Fn`, `Num`, `Rec`, and `Str` for `effect/Array`, `effect/Function`, `effect/Number`, `effect/Record`, and `effect/String`) and `Class.make(...)` over `new` for Schema classes. Lint enforces subpath Effect imports, the runner-boundary allowlist, `Effect.fn` for named `Effect.gen` wrappers, and `Match`/`Predicate.isTagged` over `_tag` comparisons. Grant exceptions only at genuine boundaries, and prefer exact-file overrides to inline directives.
 - The `preferEffectArray`, `preferEffectString`, and `preferEffectRecord` diagnostics require `Arr`/`Str`/`Rec` over native methods; follow the call style, filtering idiom, and `pi-cosmic-core` text-scan helpers (`indexOfFrom`, `lastIndexOfFrom`, `codeUnitAt`) described in [Effect v4 architecture](docs/architecture/effect-v4.md#services-and-boundaries).
-- Do not import Zod, define schemas with it, or declare it as a direct workspace dependency. Third-party packages may use Zod internally through transitive dependencies. Pi tool validation uses `@earendil-works/pi-schema`. TypeBox builders/types or literal JSON Schema remain allowed for Pi 1.9’s extension parameter API.
+- Effect Schema is the workspace's one schema system for decoding unknown input, so do not import Zod, define schemas with it, or declare it as a direct workspace dependency. Third-party packages may use Zod internally through transitive dependencies. Pi tool validation uses `@earendil-works/pi-schema`. TypeBox builders/types or literal JSON Schema remain allowed for Pi 1.9’s extension parameter API.
 
 ## Verification
 
@@ -84,7 +83,7 @@ pnpm --filter <package-name> test
 pnpm validate
 ```
 
-Run both after architecture changes. TypeScript, type-aware Oxlint (`oxlint --type-aware` through `oxlint-tsgolint`), the Effect language service, and tests check safety and behavior; review checks ownership and cohesion.
+Run both before reporting a change done. `pnpm validate` takes about two minutes, so it can run in the background; when several writers share the checkout, each runs its package checks and whoever integrates runs the gate once. TypeScript, type-aware Oxlint (`oxlint --type-aware` through `oxlint-tsgolint`), the Effect language service, and tests check safety and behavior; review checks ownership and cohesion.
 
 Do not commit `node_modules/`, generated `dist/` output, local `.pi/` state, credentials, or generated images.
 

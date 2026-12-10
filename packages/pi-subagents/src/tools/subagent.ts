@@ -24,6 +24,7 @@ import type { SubagentToolPresentation } from "../boundary/host-activity-widget.
 import type { SubagentErrorReceiptOwner } from "../boundary/host-tool-result.ts";
 import {
   NESTED_SUBAGENT_TOOL_NAMES,
+  SHARED_CHECKOUT_SCOPES,
   SUBAGENT_TOOL_NAME,
   SUBAGENT_TOOL_NAMES,
   type SubagentToolName,
@@ -124,31 +125,11 @@ type SubagentToolParameterSet = {
   readonly [N in SubagentToolName]: SubagentToolParameters<N>;
 };
 
-const SCRIPTED_SUBAGENT_GUIDELINE =
-  "Native codemode can script read-only delegation with agent_start, agent_await, agent_list, agent_read, agent_profiles, and agent_lifecycle stop, which return structured results. Print run IDs as soon as you have them, await every call, and keep steps bounded. Don't rerun a failed script unless Pi reports it did not start, and don't loop on parent attention. Leave questions, retries, writers, and integration to the main agent.";
-
-const DELIVERABLE_GUIDELINE =
-  "Give each subagent one bounded slice with a concrete deliverable, and choose its profile by that deliverable. Read-only work is not automatically scouting.";
-const FAILED_START_GUIDELINE =
-  "If a start fails, follow its Next step or tell the user; don't run claude or pi from the shell instead.";
-const FAILED_RUN_GUIDELINE =
-  "If a profiled run fails and names its next candidate, start a new run with that model before a generalist replacement; don't replace a profile the user disabled or relaunch work whose outcome is uncertain.";
-const SHARED_CHECKOUT_SCOPES =
-  "Shared-checkout writers in one cwd share it without file claims: give each a disjoint task scope and name the files or areas it owns.";
-
 // The audience-specific delegation rule from delegation/prompt.ts is prepended at registration.
+// Start and run failures carry their own next steps in their results. A child's writer
+// delegation rule depends on its write intent, so its system prompt carries it (run/tool-policy.ts).
 const START_GUIDELINES = [
-  DELIVERABLE_GUIDELINE,
-  `Use profile=worker for implementation you hand off. While shared-checkout writers run, coordinate and review instead of editing; worktree writers leave your cwd free. Omit isolation so each writer uses the session's workspace setting; set it only when the user asks for a shared checkout or a worktree. ${SHARED_CHECKOUT_SCOPES}`,
-  FAILED_START_GUIDELINE,
-  FAILED_RUN_GUIDELINE,
-];
-
-// Only the root starts worktree writers or applies their proposals.
-const NESTED_START_GUIDELINES = [
-  DELIVERABLE_GUIDELINE,
-  `Use profile=worker for implementation you hand off. Writers you start share your working directory; while they run, coordinate and review instead of editing. ${SHARED_CHECKOUT_SCOPES}`,
-  FAILED_START_GUIDELINE,
+  `Use profile=worker for implementation you hand off. While shared-checkout writers run, coordinate and review instead of editing; worktree writers leave your cwd free. ${SHARED_CHECKOUT_SCOPES}`,
 ];
 
 const TOOL_SPECS: SubagentToolSpecs = {
@@ -165,7 +146,7 @@ const TOOL_SPECS: SubagentToolSpecs = {
   [SUBAGENT_TOOL_NAME.start]: {
     label: "Start Subagents",
     description:
-      "Start background subagents, up to your direct-child limit. Returns run IDs immediately; each report is delivered to you as a saved file when its run finishes, and runs end after reporting. Run IDs are opaque and come only from this result, so a call that names a new run must wait for it. Give every agent a self-contained task with the relevant paths, constraints, and deliverable. The profile sets the role and model route (default generalist). Only the main session can start worktree writers. Subagents started from a codemode script, and their descendants, stay read-only.",
+      "Start background subagents, up to your direct-child limit. Returns run IDs immediately; each report is delivered to you as a saved file when its run finishes, and runs end after reporting. Run IDs are opaque and come only from this result, so a call that names a new run must wait for it. The profile sets the role and model route (default generalist). Only the main session can start worktree writers. Subagents started from a codemode script, and their descendants, stay read-only.",
     promptSnippet: "Run bounded, independent tasks in background subagents",
     renderCall: (args, theme, context) =>
       renderSubagentStartCall(args.agents, theme, context.expanded, false, context),
@@ -174,12 +155,11 @@ const TOOL_SPECS: SubagentToolSpecs = {
   [SUBAGENT_TOOL_NAME.await]: {
     label: "Wait for Subagents",
     description:
-      "Wait for subagents you started, or their descendants, and return their report files, and reports short enough to fit inline, with live progress. Returns early when a selected run pauses, when any subagent asks you a question, when another agent messages you, or when the user sends a message; children keep running. Follow the steps in the result, then await again.",
+      "Wait for subagents you started, or their descendants, and return their report files, and reports short enough to fit inline, with live progress. Returns early when a selected run pauses, when any subagent asks you a question, when another agent messages you, or when the user sends a message; children keep running.",
     promptSnippet: "Wait for subagent reports when your next step depends on them",
     promptGuidelines: [
       "After starting subagents, keep working on parts you didn't delegate; don't redo a subagent's slice while it runs. Call agent_await only when your next step depends on a report; reports arrive on their own, so don't poll agent_list or agent_read.",
-      "When a subagent tool result lists next steps, follow them in order before continuing. When a subagent asks you a question, answer it with agent_send.",
-      "A finished subagent's report arrives as the path of a saved file, followed by the whole report when it fits. When the report itself isn't there, read that file with your read tool before relying on it.",
+      "When a subagent tool result lists next steps, follow them in order before continuing.",
     ],
     renderCall: (args, theme, context) =>
       renderSubagentCall(
@@ -206,7 +186,7 @@ const TOOL_SPECS: SubagentToolSpecs = {
       "Apply worktree writers' proposals as their direct parent. apply integrates the current proposal as uncommitted edits, keeps your index, and refuses if anything is stale or conflicts. To check first, review pages a summary and the diff, prepare builds a cwd combining it with your current edits for testing, and apply then integrates that preparation. revise asks the writer for another pass, rebase first rebuilding its tree from your current files; discard deletes a proposal. list marks worktrees left by ended sessions; review, prepare, apply, or revise takes over an adoptable one, and discard works on any orphan.",
     promptSnippet: "Apply, or review, test, and apply, worktree writers' proposals",
     promptGuidelines: [
-      "Nothing applies a worktree writer's proposal automatically, and neither path needs user confirmation: apply small or trusted changes directly; for risky ones, review every page, prepare, run the relevant tests in the prepared cwd without editing it, then apply. Don't stage or commit parent changes.",
+      "Nothing applies a worktree writer's proposal automatically, and neither path needs user confirmation: apply small or trusted changes directly; for risky ones, review every page, prepare, run the relevant tests in the prepared cwd without editing it, then apply.",
       "If review or tests fail, revise with concrete feedback and await the successor. If your files moved on under the proposal, revise with rebase.",
     ],
     renderCall: (args, theme) => renderSubagentCall("Writer worktree", args.action ?? "", theme),
@@ -333,9 +313,8 @@ export function registerSubagentTools(
       ...(name === SUBAGENT_TOOL_NAME.start && {
         promptGuidelines: [
           nested ? NESTED_START_GUIDELINE : NORMAL_START_GUIDELINE,
-          ...(nested ? NESTED_START_GUIDELINES : START_GUIDELINES),
+          ...(nested ? [] : START_GUIDELINES),
           ...(agents && agents.length > 0 ? [CUSTOM_AGENT_START_GUIDELINE] : []),
-          ...(scriptable ? [SCRIPTED_SUBAGENT_GUIDELINE] : []),
         ],
       }),
       name,

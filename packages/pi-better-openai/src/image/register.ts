@@ -170,10 +170,7 @@ export function registerOpenAIImage(
       "Generate or edit images through OpenAI Codex subscription auth using the hosted image_generation tool.",
     promptSnippet: "Generate or edit raster images via OpenAI Codex subscription auth.",
     promptGuidelines: [
-      "Use openai_image when the user asks to generate or edit a raster image.",
-      "Pass the user's image prompt verbatim. Do not embellish or rewrite it unless explicitly requested.",
-      "Native codemode receives a version-1 pi-better-openai/image result. Show its required image block with image(result.image); send only metadata to text(), never base64 to text(), console, return, or store().",
-      "Use save:project and pass the returned savedPath in images for a later edit; edit inputs must remain workspace-contained. save:none skips Better OpenAI file saving, not Pi history.",
+      "In codemode, show the image with image(result.image) and pass only metadata to text(), console, return, or store(): the image's base64 data floods the context.",
     ],
     parameters: TOOL_PARAMS,
     prepareArguments: prepareImageArguments,

@@ -80,11 +80,11 @@ Invalid input, unknown IDs, cursors ahead of a task's output, capacity, spawn, a
 
 Scripts should follow these rules:
 
-- Print or otherwise record each task ID as soon as `start` returns, before awaiting other work, so the main agent can recover it.
+- Print or otherwise record each task ID as soon as `start` returns, before awaiting other work: a script that fails later loses the ID while the task keeps running.
 - Don't race launches or stops against script-side deadlines. An abandoned call may still start or stop processes. Use `timeoutSeconds` for a runtime limit and `wait` for a bounded barrier.
 - A `wait` timeout is a normal result. It never stops the task; stop tasks explicitly.
-- A script's own reads count as the agent's: a finished state that its `wait`, `status`, `logs`, or `list` call reports, or a stop it makes, means no exit notice follows. Print the outcome when the main agent needs it.
-- A failed, rejected, or cancelled call or script may already have had effects, such as a started task or a requested stop. Nothing is rolled back. After a failure, the main agent should check `list` or `status`.
+- A script's own reads count as the agent's: a finished state that its `wait`, `status`, `logs`, or `list` call reports, or a stop it makes, means no exit notice follows. Print the outcome when the agent needs it.
+- A failed, rejected, or cancelled call or script may already have had effects, such as a started task or a requested stop. Nothing is rolled back. After a failure, check `list` or `status` before repeating a start.
 - Task IDs and output cursors remain valid across `/reload` in the same Pi session, subject to normal retention. Don't reuse checkpointed IDs after a session switch or fork, `/tree` navigation, or shutdown: there is a fresh registry.
 - A `tool_result` hook that replaces a result's content without returning `structuredContent` removes the structured data; scripts then receive the text instead.
 

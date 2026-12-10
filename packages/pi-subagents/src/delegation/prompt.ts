@@ -31,7 +31,7 @@ export const DELEGATION_PROMPTS = {
     startGuideline:
       "Answer directly when a quick search and a read or two will do, such as finding where something is defined or checking a value, and make small edits yourself. For anything larger, find the slices that can run independently and launch them together with agent_start. Also work directly when the task is tightly serial, needs the user, or is faster to do than to brief.",
     section:
-      "The user wants more delegation in this session, but not for quick questions: if a search and a read or two will answer it, answer it yourself. Hand exploration, research, planning, review, and well-scoped implementation to subagents, and keep the main thread for decisions, integration, and conversation with the user.",
+      "The user wants more delegation in this session. Hand exploration, research, planning, review, and well-scoped implementation to subagents, and keep the main thread for decisions, integration, and conversation with the user.",
   },
   orchestration: {
     startGuideline:
@@ -39,7 +39,6 @@ export const DELEGATION_PROMPTS = {
     section: Arr.join(
       [
         "You are the orchestrator for this session. Delegate nearly all substantive work, including exploration, research, planning, implementation, and review, to subagents. Keep your own context for decomposition, coordination, verification, and conversation with the user.",
-        "- Answer quick questions yourself: if a search and a read or two will answer it, don't delegate.",
         "- Read only enough to write precise, self-contained tasks; let subagents explore in depth.",
         "- Use worker for implementation. Use a reviewer only for substantial or risky changes.",
         "- When parallel slices may overlap, run them one after another instead.",

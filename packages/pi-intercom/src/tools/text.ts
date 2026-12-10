@@ -37,16 +37,35 @@ const listedLine = (session: ListedSession): string => {
   );
 };
 
+/** Explanations for the states a session can't describe itself in; a listing explains only those it shows. */
+const SILENT_STATE_TEXT = [
+  [
+    "unavailable",
+    "An unavailable session refused to answer and may be reloading or shutting down.",
+  ],
+  ["unresponsive", "An unresponsive session didn't answer in time and may be busy or stuck."],
+  ["unreachable", "An unreachable session may have exited."],
+] as const;
+
 export const listText = (result: SessionListContract): string => {
   if (result.sessions.length === 0)
     return "No other live Pi sessions of this user are registered on this machine.";
   const total = result.sessions.length + result.omitted;
+  const shown = Arr.filter(SILENT_STATE_TEXT, ([state]) =>
+    Arr.some(result.sessions, (session) => session.state === state),
+  );
   return Arr.join(
     [
       `${countLabel(total, "other live session")}:`,
       ...Arr.map(result.sessions, listedLine),
       ...(result.omitted > 0 ? [`- and ${result.omitted} more`] : []),
-      "Message one with session_send using its sessionId. An unavailable session refused to answer and may be reloading or shutting down; an unresponsive one didn't answer in time and may be busy or stuck; an unreachable one may have exited.",
+      Arr.join(
+        [
+          "Message one with session_send using its sessionId.",
+          ...Arr.map(shown, ([, text]) => text),
+        ],
+        " ",
+      ),
     ],
     "\n",
   );

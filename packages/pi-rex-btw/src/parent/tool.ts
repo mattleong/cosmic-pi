@@ -69,11 +69,9 @@ export function registerParentConversationTool(
       defineTool({
         name: PARENT_TOOL,
         label: "Parent conversation",
-        description: `Read the latest messages of the parent Pi session this BTW side session was opened from: what its user asked, what its agent answered, and the tools it ran, oldest first. The parent may be working right now, so read again whenever a question depends on its current state. Reads ${DEFAULT_PARENT_MESSAGES} messages unless messages says otherwise, at most ${MAX_PARENT_MESSAGES}. Read-only.`,
+        description:
+          "Read the parent session's latest messages (user, assistant, tools), oldest first. Read-only; nothing here reaches the parent.",
         promptSnippet: "Read the parent session's latest messages",
-        promptGuidelines: [
-          "Use parent_conversation before answering anything that depends on what the parent session is doing or has done, even if you read it earlier in this conversation: it changes as the parent works. It is read-only, and nothing in this side session reaches the parent.",
-        ],
         parameters: ParentToolParameters,
         prepareArguments: prepareParentArguments,
         execute: (_id, args, signal) => {

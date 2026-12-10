@@ -5,7 +5,7 @@ Opens "by the way" side conversations: each `/btw` starts a fresh Pi in a new [R
 ## Features
 
 - **A clean context every time.** Each pane is its own blank conversation; open as many as you like.
-- **Sees the live parent.** The side session has a read-only `parent_conversation` tool that reads the parent's latest messages, and calls it again whenever a question depends on what the parent is doing. Nothing is copied in automatically, and nothing goes back.
+- **Sees the live parent.** The side session has a read-only `parent_conversation` tool that reads the parent's latest messages, and reads them again when an answer depends on the parent's current state. Nothing is copied in automatically, and nothing goes back.
 - **Same model.** The side session starts with the parent's current model and thinking level.
 - **Stays out of your way.** The first pane splits yours; later ones stack beside the newest BTW pane that's still open.
 

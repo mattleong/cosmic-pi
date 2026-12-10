@@ -336,7 +336,7 @@ const APPLY_TESTING_LINES = {
   "parent-tested":
     "Tested by you: apply integrated the preparation you tested in its combined cwd.",
   untested:
-    "Untested: apply prepared and integrated in one call without running anything. Run relevant tests in the parent checkout.",
+    "Untested: apply prepared and integrated in one call, so nothing ran against the combined tree.",
 } as const;
 
 const executeWorkspaceApply = Effect.fn("SubagentTools.workspaceApply")(function* (

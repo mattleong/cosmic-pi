@@ -182,7 +182,8 @@ Start is always background and nonblocking. `agent_await` supports `all_finished
 ### Model-facing guidance
 
 - Tool descriptions state what a tool does and its rules; parameter descriptions state formats and choices, with `profile` choices generated from the definitions; guideline bullets state when to act; tool results carry recovery steps with exact run IDs.
-- A start with no runnable candidate (`profile_no_eligible_model`) points the user to `/subagents doctor` and `/subagents profiles`. The start guideline forbids running `claude` or `pi` from the shell instead, which would bypass supervision and writer leases.
+- A start that fails on its model route, including one with no runnable candidate (`profile_no_eligible_model`), gets a `Next:` line that points the user to `/subagents doctor` and `/subagents profiles` and forbids running `claude` or `pi` from the shell instead, which would bypass supervision and writer leases. Recovery steps live in results, not in start guidelines.
+- Each rule has one owner: the main agent's peer-message rule is an `agent_list` guideline, a child's is in its system prompt; `agent_send`'s delivery rules are in its description; scripting rules are in the `subagents` codemode namespace; writer delegation for a child depends on its write intent, so its system prompt carries it, and a read-only child is told to start only read-only subagents.
 - The root's delegation rule comes from its [delegation mode](settings-workspace.md#delegation-settings). Nested Pi children get a restrained rule and never get `agent_worktree`.
 - In every audience the parent keeps working after launch, awaits only at a dependency or synthesis barrier, coordinates rather than edits while shared-checkout writers run, and treats worktree reports as proposals.
 

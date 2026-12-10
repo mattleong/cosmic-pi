@@ -39,13 +39,19 @@ export const TOOL_PARAMS = {
     prompt: {
       ...boundedJsonString(PROMPT_MAX_LENGTH),
       description:
-        "Image generation/editing prompt. Pass the user's wording verbatim unless they explicitly ask you to refine or expand it.",
+        "When the user gives the prompt, pass their wording unchanged unless they ask you to refine it: the image model expands prompts itself, and rewording changes the request. When you originate the image, write the prompt.",
     },
-    action: { type: "string", enum: IMAGE_ACTIONS },
+    action: {
+      type: "string",
+      enum: IMAGE_ACTIONS,
+      description: "auto (default) lets the image model choose between generate and edit.",
+    },
     images: {
       type: "array",
       maxItems: MAX_IMAGE_INPUTS,
       items: boundedJsonString(PATH_MAX_LENGTH),
+      description:
+        "Workspace image files to edit or reference; to edit an earlier result, pass the savedPath of a save=project result.",
     },
     model: {
       ...boundedJsonString(MODEL_MAX_LENGTH),
@@ -59,8 +65,17 @@ export const TOOL_PARAMS = {
         "Hosted image model. Defaults to gpt-image-2.5-sunburst for generation and precise editing; choose gpt-image-2.5-flare for faster generation.",
     },
     outputFormat: { type: "string", enum: IMAGE_OUTPUT_FORMATS },
-    save: { type: "string", enum: IMAGE_SAVE_MODES },
-    saveDir: boundedJsonString(PATH_MAX_LENGTH),
+    save: {
+      type: "string",
+      enum: IMAGE_SAVE_MODES,
+      description:
+        "Image file to keep; defaults to the configured mode. project saves under .pi/generated-images, usable later in images; custom saves to saveDir; none saves no file, but session history keeps the image.",
+    },
+    saveDir: {
+      ...boundedJsonString(PATH_MAX_LENGTH),
+      description:
+        "Directory for save=custom, relative to the workspace or ~/; defaults to PI_IMAGE_SAVE_DIR.",
+    },
   },
   required: ["prompt"],
   additionalProperties: false,

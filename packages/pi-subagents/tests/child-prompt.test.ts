@@ -27,7 +27,22 @@ const writer = (task: string, cwd: string) =>
 const offersWorktrees = (overrides: Partial<StartSubagentRequest>) =>
   Fn.pipe(childSystemPrompt(request(overrides)), Str.includes("agent_worktree"));
 
+const offersWriterDelegation = (overrides: Partial<StartSubagentRequest>) =>
+  Fn.pipe(childSystemPrompt(request(overrides)), Str.includes("Use profile=worker"));
+
 describe("child prompts", () => {
+  it("offers writer delegation only to a writer child", () => {
+    expect(offersWriterDelegation({ writeIntent: "read-only" })).toBe(false);
+    expect(offersWriterDelegation({ writeIntent: "writer" })).toBe(true);
+    expect(
+      offersWriterDelegation({
+        writeIntent: "writer",
+        writerWorkspaceMode: "worktree",
+        workspace: workspace("/private/ws-1"),
+      }),
+    ).toBe(true);
+  });
+
   it("keeps per-run paths out of the system prompt so sibling writers share it", () => {
     const first = writer("Edit src/a.ts", "/private/ws-1");
     const second = writer("Edit src/b.ts", "/private/ws-2");

@@ -20,7 +20,7 @@ import type {
   AsyncQuestionnaireResult,
   PendingPresentation,
 } from "../questionnaire/async-model.ts";
-import { formatAsyncSnapshot } from "../questionnaire/format.ts";
+import { formatAsyncAdmission, formatAsyncSnapshot } from "../questionnaire/format.ts";
 import { asyncAskUserCompactSummaryFor } from "../ui/compact-summary.ts";
 import { ASYNC_MESSAGE_TYPE } from "../boundary/host-delivery.ts";
 import { pendingRequest, type QuestionnaireArgs, type RenderContext } from "../ui/tool-body.ts";
@@ -41,6 +41,7 @@ import {
   askUserAsyncControlContract,
   questionnaireToolResult,
 } from "./contract.ts";
+import { CODEMODE_GUIDELINE, QUESTIONNAIRE_GUIDELINES } from "./guidelines.ts";
 
 // Converted on first registration; only the TUI root registers the async tools.
 const outputSchema = Fn.memoize(toPiToolOutputSchema);
@@ -82,14 +83,11 @@ export function registerAsyncAskUserTools(
         name: "ask_user_async",
         label: "Ask user",
         description:
-          "Admit a structured questionnaire and return a pending request ID without waiting for answers. TUI only. If another questionnaire is active, return queued immediately; it opens automatically in order after earlier questionnaires and unrelated UI prompts close. Otherwise wait only for its overlay to mount. Same single/multiple choice or required text questions and limits as ask_user. Text mode omits choices and returns a trimmed nonblank answer of at most 4000 code units. All modes support optional notes of at most 2000 code units, plus nonblank independentWork and blockedWork descriptions of at most 500 characters each. Shares a FIFO queue of at most 16 pending questionnaires with blocking requests. Cannot admit during an unrelated UI prompt; queued requests wait for safe mounting. Answers arrive automatically as a custom steering message unless an await owns delivery. Separately, up to 16 session-local async results are retained. Only delivered, unclaimed terminal results can be evicted; full capacity otherwise rejects admission.",
-        promptSnippet: "Ask for decisions while continuing specific independent work",
+          "Show the user one questionnaire without waiting: returns a request ID once admitted, and the answers arrive later as a message. Up to 16 questionnaires can be pending.",
+        promptSnippet: "Ask the user for decisions while you continue independent work",
         promptGuidelines: [
-          "Use ask_user_async only when a concrete decision is needed and you can name useful independent work. Otherwise use blocking ask_user.",
-          "After ask_user_async returns, do the declared independentWork. Never guess answers or start blockedWork before submission. Use ask_user_async_control await when independent work is exhausted; do not poll status.",
-          "Apply ask_user's question batching, text, choice, recommendation, and credential-safety rules to ask_user_async. Cancellation is not approval; do not repeat a cancelled questionnaire immediately.",
-          "Async answer messages and control results carry stable delivery IDs. Treat repeated IDs as the same decision. Runtime shutdown, reload, replacement, and tree navigation revoke pending questionnaires.",
-          "Native codemode receives structured pi-ask-user/questionnaire version-1 results. Check contract, version, and tool; print the admitted request.requestId immediately. Admission is not an answer. A rejected or cancelled script can leave an admitted questionnaire open: recover through status instead of blindly retrying start.",
+          "Use ask_user_async only when you have useful work that doesn't depend on the answers; otherwise use ask_user. Until the answers arrive, don't guess them or start the blocked work; when the independent work runs out, call ask_user_async_control await.",
+          ...QUESTIONNAIRE_GUIDELINES,
         ],
         renderCall(args, theme, context) {
           return renderAsyncCall(args, theme, context);
@@ -105,7 +103,7 @@ export function registerAsyncAskUserTools(
             : prepareArguments(input);
           return start(request, signal).then((snapshot) =>
             questionnaireToolResult(
-              formatAsyncSnapshot(snapshot),
+              formatAsyncAdmission(snapshot),
               snapshot,
               askUserAsyncContract(snapshot),
             ),
@@ -121,13 +119,9 @@ export function registerAsyncAskUserTools(
         name: "ask_user_async_control",
         label: "Questionnaire",
         description:
-          "Inspect, await, or cancel a session-local async questionnaire. status returns the full request result, or metadata for all retained requests when requestId is omitted. await and cancel require requestId. Await interruption leaves the questionnaire open and restores automatic delivery. Cancel still closes it while another caller owns await delivery. Status is non-consuming. Results carry stable delivery IDs; sent means host call returned, not model acknowledgement. Delivery failures retain the answer for status/await recovery.",
-        promptSnippet:
-          "Await async answers when independent work is exhausted, or inspect/cancel a questionnaire",
-        promptGuidelines: [
-          "Native codemode receives structured pi-ask-user/questionnaire version-1 results. Check contract, version, and tool before reading requests. Status without requestId is metadata-only; use await at a dependency barrier, not polling.",
-          "Branch on the returned outcome, not the requested action: cancel can return submitted when completion won. sent is not model acknowledgement. Script interruption cancels its wait, not the async questionnaire; do not blindly retry admission or assume cancellation rolled back an answer.",
-        ],
+          "Check status (without consuming the result), await, or cancel an async questionnaire. Cancel can return submitted if the user answered first. Interrupting await leaves the questionnaire open.",
+        promptSnippet: "Check, await, or cancel an async questionnaire",
+        promptGuidelines: [CODEMODE_GUIDELINE],
         renderCall(args, theme, context) {
           return renderAsyncCall(args, theme, context, true);
         },

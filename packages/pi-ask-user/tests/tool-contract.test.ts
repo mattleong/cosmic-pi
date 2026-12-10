@@ -12,7 +12,11 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 import { extensionContextFixture, toolSchemaPortabilityProblems } from "pi-cosmic-core/testing";
 import { checkToolArguments } from "pi-cosmic-core/tool-arguments";
 import type { AsyncQuestionnaireSnapshot } from "../src/questionnaire/async-model.ts";
-import { formatAskUserOutcome, formatAsyncSnapshot } from "../src/questionnaire/format.ts";
+import {
+  formatAskUserOutcome,
+  formatAsyncAdmission,
+  formatAsyncSnapshot,
+} from "../src/questionnaire/format.ts";
 import type { AskUserOutcome } from "../src/questionnaire/model.ts";
 import type { AskUserRequest, AskUserAsyncControl } from "../src/questionnaire/schema.ts";
 import { registerAskUserTool } from "../src/tools/ask-user.ts";
@@ -249,6 +253,31 @@ describe("registered questionnaire structured results", () => {
   );
 
   it.effect(
+    "restates the declared independent work in status but not in the admission the model just made",
+    () =>
+      Effect.gen(function* () {
+        const pending = snapshot();
+        const tools = registered({
+          start: () => Promise.resolve(pending),
+          control: () => Promise.resolve({ requests: [pending] }),
+        });
+        const admittedPart = (yield* call(tools, "ask_user_async")).content[0];
+        const statusPart = (yield* call(tools, "ask_user_async_control", {
+          action: "status",
+          requestId: "ask-1",
+        })).content[0];
+        const admitted = admittedPart?.type === "text" ? admittedPart.text : "";
+        const status = statusPart?.type === "text" ? statusPart.text : "";
+        expect(admitted).not.toContain(pending.independentWork);
+        expect(status).toContain(pending.independentWork);
+        for (const receipt of [admitted, status]) {
+          expect(receipt).toContain(pending.requestId);
+          expect(receipt).toContain(pending.blockedWork);
+        }
+      }),
+  );
+
+  it.effect(
     "omits private fields and makes ID-free status metadata-only even if a callback includes answers",
     () =>
       Effect.gen(function* () {
@@ -327,7 +356,7 @@ describe("registered questionnaire structured results", () => {
             name: "ask_user_async",
             input: asyncRequest,
             details: request,
-            text: formatAsyncSnapshot(request),
+            text: formatAsyncAdmission(request),
             callbacks: { start: () => Promise.resolve(request) },
           })),
           {

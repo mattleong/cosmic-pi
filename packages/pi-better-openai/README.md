@@ -53,7 +53,7 @@ Agents call `openai_image` with a `prompt` and optional parameters. Null or blan
 - Metadata: `id`, `status`, verbatim `prompt`, `model`, `action`, the returned `outputFormat`, and optional `revisedPrompt`, `savedPath`, `imageModel`, `note`.
 - Required `image: { type: "image", data, mimeType }`, with the existing base64 bytes. There is no root-level `data`.
 
-Show the image with `image(result.image)`; print only selected metadata. Never send the full result or base64 to `text()`, `console`, `return`, or `store()`. Keep the user's prompt verbatim.
+Show the image with `image(result.image)`; print only selected metadata. Never send the full result or base64 to `text()`, `console`, `return`, or `store()`: base64 floods the context. When the user gives the prompt, pass their wording unchanged; the image model expands prompts itself.
 
 ```js
 const result = await tools.openai_image({

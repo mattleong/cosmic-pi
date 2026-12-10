@@ -31,14 +31,28 @@ const PENDING_PRESENTATION = new Map<AsyncQuestionnaireSnapshot["presentation"],
   ["hidden", "The questionnaire is open but hidden; the user can resume it with /ask-user."],
 ]);
 
+/** The admission receipt: the model just declared its independent work, so it is not echoed back. */
+export function formatAsyncAdmission(snapshot: AsyncQuestionnaireSnapshot): string {
+  return formatSnapshot(snapshot, false);
+}
+
+/** Status, await, cancel and delivery text; repeats the declared work, which compaction may have dropped. */
 export function formatAsyncSnapshot(snapshot: AsyncQuestionnaireSnapshot): string {
+  return formatSnapshot(snapshot, true);
+}
+
+function formatSnapshot(snapshot: AsyncQuestionnaireSnapshot, restateWork: boolean): string {
   const lines = [
     `Request ${snapshot.requestId} · delivery ${snapshot.deliveryId} · ${snapshot.status} · delivery status ${snapshot.delivery}`,
   ];
   if (snapshot.outcome) lines.push(formatAskUserOutcome(snapshot.outcome));
   else if (snapshot.status === "pending")
     lines.push(
-      `Continue only this independent work: ${stripTerminalControls(snapshot.independentWork)}`,
+      ...(restateWork
+        ? [
+            `Continue only this independent work: ${stripTerminalControls(snapshot.independentWork)}`,
+          ]
+        : []),
       `Wait for answers before: ${stripTerminalControls(snapshot.blockedWork)}`,
       `${PENDING_PRESENTATION.get(snapshot.presentation) ?? "The questionnaire is open."} Answers arrive automatically unless ask_user_async_control await owns delivery. Do not poll; await only when independent work is exhausted.`,
     );

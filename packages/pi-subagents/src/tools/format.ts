@@ -40,8 +40,7 @@ import { runStateLabel } from "../ui/run-state.ts";
 import type { SubagentActionFailure, SubagentStartFailure } from "./model.ts";
 import {
   actionFailureDisposition,
-  NO_ELIGIBLE_ROUTE_CODES,
-  noEligibleRouteRecovery,
+  routeFailureRecovery,
   unconfirmedActionRecovery,
   type ActionFailureDisposition,
 } from "./outcome.ts";
@@ -116,7 +115,7 @@ const ordinaryPauseRecovery = (run: AttentionRun): ReadonlyArray<string> => {
   return [
     `Paused run ${runTarget(run)} needs a parent decision.`,
     `1. Review it: agent_read({ agentIds: [${id}] }).`,
-    `2. Resume it with guidance: agent_send({ to: ${id}, message: "Continue with the reviewed guidance." }).`,
+    `2. Resume it with guidance: agent_send({ to: ${id}, message: "..." }).`,
     `3. Await it again: agent_await({ runIds: [${id}], until: "all_finished" }).`,
   ];
 };
@@ -496,7 +495,7 @@ const formatStartFailure = (failure: SubagentStartFailure): string => {
   const code = failure.code ? ` [${sanitizeTerminalLine(failure.code)}]` : "";
   const recovery = failure.admittedRun;
   const file = recovery?.failureFile;
-  const noEligibleRoute = NO_ELIGIBLE_ROUTE_CODES.includes(failure.code ?? "");
+  const routeRecovery = recovery ? undefined : routeFailureRecovery(failure.code);
   return Fn.pipe(
     [
       startLine(
@@ -511,7 +510,7 @@ const formatStartFailure = (failure: SubagentStartFailure): string => {
         ? `    ${startLine(warningLine(sanitizeTerminalLine(recovery.runId), recovery.warning, MAX_START_NOTE_CHARS - 4), MAX_START_NOTE_CHARS - 4)}`
         : undefined,
       recovery ? startLine(`    Next: ${failedStartRecoveryAction(recovery)}`) : undefined,
-      !recovery && noEligibleRoute ? startLine(`    Next: ${noEligibleRouteRecovery}`) : undefined,
+      routeRecovery ? startLine(`    Next: ${routeRecovery}`) : undefined,
     ],
     Arr.filter(Predicate.isNotUndefined),
     Arr.join("\n"),

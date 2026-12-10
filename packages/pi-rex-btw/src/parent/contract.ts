@@ -9,6 +9,7 @@ import { countLabel, formatClockTime } from "pi-cosmic-core/display";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import {
   MAX_PARENT_MESSAGES,
+  MAX_RESULT_CHARS,
   ParentConversationSchema,
   type ConversationItem,
   type ParentConversation,
@@ -78,21 +79,29 @@ const modelItem = (item: ConversationItem): string => {
   return Arr.join(Arr.filter([`[${heading}]`, item.text, ...tools], Str.isNonEmpty), "\n");
 };
 
-/** What the child's agent reads: the messages, oldest first, and how to see more. */
+/**
+ * Why earlier messages are missing, when they are. A larger count only helps when the count, not
+ * the character budget or the end of the read window, is what stopped the read.
+ */
+const earlierNote = (conversation: ParentConversation, count: number): string => {
+  if (!conversation.earlier) return "";
+  if (conversation.compacted)
+    return " The parent compacted its earlier messages; the summary comes first.";
+  if (conversation.trimmedForSize)
+    return ` Older messages didn't fit this result's ${MAX_RESULT_CHARS.toLocaleString("en-US")}-character budget.`;
+  return count >= conversation.requested && conversation.requested < MAX_PARENT_MESSAGES
+    ? ` Earlier messages exist; read again with a larger messages count, at most ${MAX_PARENT_MESSAGES}, to see more.`
+    : " Earlier messages exist.";
+};
+
+/** What the child's agent reads: the messages, oldest first, and why earlier ones are missing. */
 export const conversationText = (conversation: ParentConversation): string => {
   const count = countedMessages(conversation);
   if (conversation.items.length === 0)
     return "The parent session has no messages yet. Read it again once its user has sent one.";
-  const more = conversation.earlier
-    ? conversation.compacted
-      ? " The parent compacted its earlier messages; the summary comes first."
-      : count < MAX_PARENT_MESSAGES && conversation.requested < MAX_PARENT_MESSAGES
-        ? ` Earlier messages exist; read again with a larger messages count, at most ${MAX_PARENT_MESSAGES}, to see more.`
-        : " Earlier messages exist."
-    : "";
   return Arr.join(
     [
-      `The parent session's ${conversation.earlier ? "latest" : "only"} ${countLabel(count, "message")}, oldest first.${more} Read again whenever a question depends on what the parent is doing now.`,
+      `The parent session's ${conversation.earlier ? "latest" : "only"} ${countLabel(count, "message")}, oldest first.${earlierNote(conversation, count)}`,
       ...Arr.map(conversation.items, modelItem),
     ],
     "\n\n",

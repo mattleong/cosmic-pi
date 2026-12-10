@@ -19,7 +19,7 @@ const MAX_TEXT_CHARS = 4_000;
 const MAX_TOOL_INPUT_CHARS = 200;
 const MAX_TOOL_SUBJECT_CHARS = 120;
 const MAX_TOOL_OUTPUT_CHARS = 300;
-const MAX_RESULT_CHARS = 48_000;
+export const MAX_RESULT_CHARS = 48_000;
 
 /** Clamps a requested message count: absent, zero, or negative reads the default. */
 export const parentMessageCount = (requested: number | undefined): number =>
@@ -57,6 +57,8 @@ export const ParentConversationSchema = Schema.Struct({
   earlier: Schema.Boolean,
   /** The parent compacted earlier messages into a summary, the first item. */
   compacted: Schema.Boolean,
+  /** Older items within the requested count were left out to fit the result's character budget. */
+  trimmedForSize: Schema.Boolean,
 });
 export type ParentConversation = typeof ParentConversationSchema.Type;
 
@@ -338,5 +340,6 @@ export const parentConversation = (
     items: kept,
     earlier: earlier || kept.length < items.length,
     compacted: compacted && kept.length === items.length,
+    trimmedForSize: kept.length < items.length,
   };
 };

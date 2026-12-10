@@ -119,7 +119,7 @@ Every envelope has `contract: "pi-ask-user/questionnaire"`, `version: 1`, and `t
 - `delivery`: `pending | sending | sent | failed | waiter | none`.
 - Optional `outcome`: the submitted/cancelled decision. ID-free status never includes it.
 
-Check the envelope before using a value, then branch on the actual outcome:
+Branch on the actual outcome:
 
 ```js
 const result = await tools.ask_user({
@@ -127,17 +127,11 @@ const result = await tools.ask_user({
     { key: "wording", title: "Wording", prompt: "What wording should we use?", mode: "text" },
   ],
 });
-if (
-  result.contract !== "pi-ask-user/questionnaire" ||
-  result.version !== 1 ||
-  result.tool !== "ask_user"
-)
-  throw new Error("Unsupported questionnaire contract");
 if (result.outcome === "submitted") text(result.answers);
 else text("No decision submitted");
 ```
 
-For async workflows, check the same envelope with `tool === "ask_user_async"`, print `result.request.requestId` immediately, and do the declared independent work. At the dependency barrier, pass that ID to `tools.ask_user_async_control({ action: "await", requestId })`; check its envelope before reading `requests[0].outcome`. Admission is not an answer. A cancel operation may return a submitted outcome if completion won the race. `delivery: "sent"` means the host call returned, not model acknowledgement; deduplicate by delivery ID.
+For async workflows, keep `result.request.requestId` and do the declared independent work. At the dependency barrier, pass that ID to `tools.ask_user_async_control({ action: "await", requestId })` and read `requests[0].outcome`. Admission is not an answer. A cancel operation may return a submitted outcome if completion won the race. `delivery: "sent"` means the host call returned, not model acknowledgement; deduplicate by delivery ID.
 
 Service/validation errors and interrupted calls reject rather than becoming cancelled decisions. If result encoding fails after an action, the error retains the original receipt text and display details but has no structured result or codec diagnostics. Read that evidence; do not blindly retry. Script failure does not roll back answers, admitted async requests, or cancellation signals. Interrupting an async await leaves its presenter open; recover an uncertain admission with one ID-free status call rather than another start. Pending script calls are cancelled when the script ends, so await every intended call. Discard saved IDs across runtime replacement, reload and tree navigation.
 

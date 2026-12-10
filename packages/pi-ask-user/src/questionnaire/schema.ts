@@ -12,22 +12,23 @@ const AskUserChoiceSchema = Type.Object({
   value: Type.String({
     minLength: 1,
     maxLength: 64,
-    description: "Stable value returned when this choice is selected; unique within the question.",
+    description: "Returned when this choice is selected; unique within the question.",
   }),
   label: Type.String({
     minLength: 1,
     maxLength: 60,
-    description: "Concise user-facing label, ideally 1-5 words.",
+    description: "Short label, ideally 1-5 words.",
   }),
   description: Type.String({
     minLength: 1,
     maxLength: 400,
-    description: "User-facing explanation of the choice and its trade-offs.",
+    description: "Explains the choice and its trade-offs.",
   }),
   preview: Type.Optional(
     Type.String({
       maxLength: 4_000,
-      description: "Optional markdown artifact preview, such as code, a diagram, or configuration.",
+      description:
+        "Optional markdown artifact to compare, such as code, a diagram, or configuration.",
     }),
   ),
 });
@@ -36,26 +37,24 @@ const questionFields = {
   key: Type.String({
     minLength: 1,
     maxLength: MAX_KEY_LENGTH,
-    description:
-      "Unique stable identifier used to associate the returned answer with this question.",
+    description: "Stable ID that labels this question's answer.",
   }),
   title: Type.String({
     minLength: 1,
     maxLength: MAX_TITLE_LENGTH,
-    description: "Very short tab title, ideally 1-2 words; long titles are shortened in tabs.",
+    description: "Tab title, ideally 1-2 words.",
   }),
   prompt: Type.String({
     minLength: 1,
     maxLength: 500,
-    description: "Complete, specific question shown to the user.",
+    description: "The complete question shown to the user.",
   }),
 };
 
 const choices = Type.Array(AskUserChoiceSchema, {
   minItems: 2,
   maxItems: MAX_CHOICES,
-  description:
-    "Required in single or multiple mode. Omit in text mode. A custom-answer action is appended automatically to the two to six choices.",
+  description: "For single and multiple mode only; a custom-answer option is added automatically.",
 });
 
 export const AskUserChoiceQuestionSchema = Type.Object({
@@ -70,8 +69,7 @@ const AskUserTextQuestionSchema = Type.Object(
   {
     ...questionFields,
     mode: Type.Enum(["text"] as const, {
-      description:
-        "A required free-text answer, trimmed and limited to 4000 code units. Omit choices.",
+      description: "A required free-text answer. Omit choices.",
     }),
   },
   { additionalProperties: false },
@@ -82,7 +80,7 @@ const AskUserQuestionSchema = Type.Union([AskUserChoiceQuestionSchema, AskUserTe
 const questionListOptions = {
   minItems: 1,
   maxItems: MAX_QUESTIONS,
-  description: "One to six questions presented as one questionnaire.",
+  description: "Shown together as one questionnaire.",
 };
 
 export const AskUserParameters = Type.Object({
@@ -91,7 +89,7 @@ export const AskUserParameters = Type.Object({
     Type.String({
       maxLength: MAX_TITLE_LENGTH,
       description:
-        "The agent whose question this is, by its ID or name, when you ask on another agent's behalf, such as a subagent's. Its name is shown above the questions, which open in that agent's own pane when it is on screen; omit it for your own questions.",
+        "ID or name of the agent whose question you are relaying, such as a subagent; omit for your own questions. Shown to the user with the questions.",
     }),
   ),
 });
@@ -101,7 +99,8 @@ export const AskUserParameters = Type.Object({
 const AskUserToolQuestionSchema = Type.Object({
   ...questionFields,
   mode: Type.Enum(["single", "multiple", "text"] as const, {
-    description: "Choose one option, choose any number of options, or give a free-text answer.",
+    description:
+      "single: choose one; multiple: choose any; text: free-text answer without choices.",
   }),
   choices: Type.Optional(choices),
 });
@@ -142,7 +141,7 @@ export const AskUserAsyncControlParameters = Type.Object({
       minLength: 1,
       maxLength: 100,
       description:
-        "Request ID. Required for await/cancel; omit for status to list retained requests.",
+        "Required for await and cancel; omit with status to list every retained request without answers.",
     }),
   ),
 });

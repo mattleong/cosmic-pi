@@ -49,8 +49,11 @@ export const MODEL_ROUTE_FAILURE_CODES: ReadonlyArray<string> = [
 export const ROUTE_RECOVERY =
   "Run /subagents doctor to check sign-in, or /subagents profiles to change the route.";
 
-export const noEligibleRouteRecovery =
-  "No configured candidate for this profile can start. Tell the user: /subagents doctor diagnoses models and authentication, and /subagents profiles edits the route. Don't run claude or pi from the shell instead.";
+/** The model's next step after a route failure; only the user can repair a route. */
+export const routeFailureRecovery = (code: string | undefined): string | undefined =>
+  MODEL_ROUTE_FAILURE_CODES.includes(code ?? "")
+    ? `${NO_ELIGIBLE_ROUTE_CODES.includes(code ?? "") ? "No configured candidate for this profile can start; if the user disabled it, don't substitute another profile. " : ""}Tell the user, or your parent if you are a subagent: /subagents doctor checks models and sign-in, and /subagents profiles edits the route. Don't run claude or pi from the shell instead.`
+    : undefined;
 
 export const unconfirmedActionRecovery =
   "The action may already have taken effect. Do not resend, retry, or launch a replacement while the outcome or cleanup is unconfirmed; inspect the run with agent_read before choosing recovery.";

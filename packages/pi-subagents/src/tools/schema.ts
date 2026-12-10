@@ -71,7 +71,7 @@ type AwaitUntil = (typeof AWAIT_UNTIL)[number];
 
 const PROFILE_PARAMETER_DESCRIPTION = Arr.join(
   [
-    "Role and model route, chosen by the deliverable; omit for generalist.",
+    "Role and model route, chosen by the deliverable (read-only work is not automatically scouting); omit for generalist.",
     ...Arr.map(PROFILE_IDS, (id) => `${id}: ${PROFILE_DEFINITIONS[id].description}`),
   ],
   " ",
@@ -122,7 +122,7 @@ const agentParameterDescription = (agents: ReadonlyArray<CustomAgent>): string =
 const StartSpecBaseFields = {
   task: nonblankString(
     MAX_TASK_CHARS,
-    "Self-contained task: include relevant paths, constraints, evidence to inspect, and the required deliverable.",
+    "One bounded, self-contained task: include relevant paths, constraints, evidence to inspect, and the required deliverable.",
   ),
   // Display-only, so a long name is cut to its bound rather than rejected.
   name: Type.Optional(

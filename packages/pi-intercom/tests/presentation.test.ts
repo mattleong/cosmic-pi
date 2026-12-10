@@ -248,3 +248,24 @@ describe("expanded compact session rows", () => {
     expect(sent).toContain("The endpoint moved to /v2/items.");
   });
 });
+
+describe("session list text", () => {
+  const silent = ["unavailable", "unresponsive", "unreachable"] as const;
+
+  it("explains only the silent states its sessions are in", () => {
+    const answering = listText(listing);
+    for (const state of silent) expect(answering).not.toContain(state);
+
+    const mixed = listText({
+      ...listing,
+      sessions: [
+        ...listing.sessions,
+        { ...web, sessionId: "gone", state: "unreachable", duplicate: false },
+      ],
+    });
+    // The session's own line and its explanation both name the state; the absent states stay unexplained.
+    expect(Str.split(mixed, "unreachable").length - 1).toBe(2);
+    expect(mixed).not.toContain("unavailable");
+    expect(mixed).not.toContain("unresponsive");
+  });
+});
