@@ -15,7 +15,7 @@ import {
 } from "../../index";
 import { withPresentationSettings } from "../../testing";
 import { publishSharedPresentation } from "../../src/config/state";
-import { customMessage, drawMessage } from "../support/render";
+import { customMessage, drawMessage, mountMessage } from "../support/render";
 
 const WORDS = Arr.map(Arr.range(1, 30), (line) => `line ${line} of what the agent wrote`);
 
@@ -69,6 +69,22 @@ const reported =
     ...(bodyLabel !== undefined && { bodyLabel }),
     expanded: () => expandedAuthoredText(theme, undefined, "Found 3 stale references"),
   });
+
+const CLICK = {
+  x: 2,
+  y: 0,
+  screenX: 2,
+  screenY: 0,
+  width: 80,
+  height: 1,
+  shift: false,
+  alt: false,
+  ctrl: false,
+};
+
+/** Whether the row shows the words only the expanded body holds. */
+const shown = (row: Component): boolean =>
+  Arr.some(row.render(80), (line) => Fn.pipe(stripAnsi(line), Str.includes("line 30 of")));
 
 const STYLES = ["compact", "preview"] as const;
 const MODES = ["border", "on", "off"] as const;
@@ -276,6 +292,37 @@ describe("message shell", () => {
               expect(rows).toContain("\u001b_Gnative-image-sequence\u001b\\");
               expect(widths.at(-1)).toBe(80);
             }
+          },
+        );
+  });
+
+  it("expands and collapses one message on a left click until Pi's own expansion changes", () => {
+    const click = { ...CLICK, type: "click", button: "left" } as const;
+    for (const style of STYLES)
+      for (const mode of MODES)
+        withPresentationSettings(
+          { toolCallCollapsedStyle: style, toolCallBackground: mode },
+          () => {
+            const render = withCodePreviewMessageShell(present);
+            const clicked = customMessage({ details: { words: WORDS } });
+            const row = mountMessage(render, false, clicked);
+            expect(shown(row)).toBe(false);
+            // Selecting text and other buttons leave the row as it is.
+            expect(row.handleMouse?.({ ...click, type: "drag" })).toBeUndefined();
+            expect(row.handleMouse?.({ ...click, button: "right" })).toBeUndefined();
+            expect(shown(row)).toBe(false);
+            expect(row.handleMouse?.(click)?.handled).toBe(true);
+            expect(shown(row)).toBe(true);
+            // Pi rebuilds a message's component whenever it invalidates the row.
+            expect(shown(mountMessage(render, false, clicked))).toBe(true);
+            // Another message keeps Pi's expansion.
+            expect(shown(mountMessage(render, false, message))).toBe(false);
+            // Pi's own toggle moves every row, then the click no longer holds.
+            const expanded = mountMessage(render, true, clicked);
+            expect(shown(expanded)).toBe(true);
+            expect(shown(mountMessage(render, false, clicked))).toBe(false);
+            expect(expanded.handleMouse?.(click)?.handled).toBe(true);
+            expect(shown(expanded)).toBe(false);
           },
         );
   });

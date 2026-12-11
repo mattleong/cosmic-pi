@@ -25,7 +25,7 @@ Requires Pi 1.9.0 or later. If you previously installed the standalone `pi-mcp-p
 
 ## Usage
 
-Previews apply automatically. Press `Ctrl+O` (Pi's expand binding) to see a call's full input and output.
+Previews apply automatically. Press `Ctrl+O` (Pi's expand binding) to see a call's full input and output, or in fullscreen mode click one call or message to expand just that row.
 
 | Command                                | Action                                           |
 | -------------------------------------- | ------------------------------------------------ |

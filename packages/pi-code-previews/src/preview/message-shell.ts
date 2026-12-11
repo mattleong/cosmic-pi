@@ -1,5 +1,13 @@
 import type { MessageRenderer, MessageRenderOptions, Theme } from "@earendil-works/pi-coding-agent";
-import { Box, Container, Spacer, Text, type Component } from "@earendil-works/pi-tui";
+import {
+  Box,
+  Container,
+  Spacer,
+  Text,
+  type Component,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -98,6 +106,7 @@ const plainMessage = (text: string, outputPad: number): Component => new Text(te
  * the background mode and collapsed style come from the process-wide appearance the latest settings
  * load published when Pi asks for the component, which tool registration also captured. Messages have no duration, so the frame
  * never shows timing. A presenter or body that throws falls back to the message's plain text.
+ * In fullscreen mode a left click expands or collapses the one message, as it does a tool row.
  * Presentation only: it never executes anything or acquires resources.
  */
 export function withCodePreviewMessageShell<T = unknown>(
@@ -106,17 +115,71 @@ export function withCodePreviewMessageShell<T = unknown>(
   return (message, options, theme) => {
     const policy = sharedPresentation();
     const fallback = () => fallbackText(message);
-    try {
-      const presented = present(
-        message,
-        { ...options, collapsedStyle: policy.toolCallCollapsedStyle },
-        theme,
-      );
-      return new MessageShell(presented, policy, options, theme, fallback);
-    } catch {
-      return plainMessage(fallback(), options.outputPad);
-    }
+    const draw = (expanded: boolean): Component => {
+      const shown = { ...options, expanded };
+      try {
+        const presented = present(
+          message,
+          { ...shown, collapsedStyle: policy.toolCallCollapsedStyle },
+          theme,
+        );
+        return new MessageShell(presented, policy, shown, theme, fallback);
+      } catch {
+        return plainMessage(fallback(), options.outputPad);
+      }
+    };
+    return new ClickExpandedMessage(message, options.expanded, draw);
   };
+}
+
+/**
+ * Where a click left each message, and the expansion Pi asked for when it did. Pi keeps a tool
+ * row's clicked state itself but rebuilds a message's component on every invalidation, so the
+ * state lives here, keyed by the message Pi holds for as long as it shows the row.
+ */
+const clickedExpansion = new WeakMap<
+  WeakKey,
+  { readonly host: boolean; readonly expanded: boolean }
+>();
+
+/**
+ * A message a left click expands or collapses on its own, as Pi's click does a tool row. The click
+ * holds until Pi changes its own expansion (`ctrl+o`), which every row then follows again.
+ */
+class ClickExpandedMessage implements Component {
+  private drawn: Component;
+  private readonly message: WeakKey;
+  private readonly hostExpanded: boolean;
+  private readonly draw: (expanded: boolean) => Component;
+
+  constructor(message: WeakKey, hostExpanded: boolean, draw: (expanded: boolean) => Component) {
+    this.message = message;
+    this.hostExpanded = hostExpanded;
+    this.draw = draw;
+    // Pi moved every row since the click, so the click is spent even when Pi moves them back.
+    if (clickedExpansion.get(message)?.host !== hostExpanded) clickedExpansion.delete(message);
+    this.drawn = draw(this.expanded());
+  }
+
+  render(width: number): readonly string[] {
+    return this.drawn.render(width);
+  }
+
+  invalidate(): void {
+    this.drawn.invalidate();
+  }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== "click" || event.button !== "left") return undefined;
+    const expanded = !this.expanded();
+    clickedExpansion.set(this.message, { host: this.hostExpanded, expanded });
+    this.drawn = this.draw(expanded);
+    return { handled: true };
+  }
+
+  private expanded(): boolean {
+    return clickedExpansion.get(this.message)?.expanded ?? this.hostExpanded;
+  }
 }
 
 class MessageShell implements Component {

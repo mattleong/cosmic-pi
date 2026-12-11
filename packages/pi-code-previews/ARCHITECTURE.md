@@ -59,7 +59,10 @@ only after successful registration, finish pending startup on settlement, and re
 `withCodePreviewShell` preserves an owned execution definition; `withCodePreviewRenderers` handles
 renderer-only composition. Shell mode and collapsed style are captured when wrapping. Their custom
 messages render through the [message shell](src/preview/message-shell.ts), which reuses the tool-row
-frames under the owner's loaded settings and never executes anything or acquires resources.
+frames under the owner's loaded settings and never executes anything or acquires resources. Pi
+toggles a tool row on a left click in fullscreen mode but not a custom message, so the shell does:
+the click holds for that message, across Pi's rebuilds of its component, until Pi's own expansion
+changes.
 
 The same owners answer [renderer lookups](src/application/renderer-lookup.ts) on `pi.events`, for a
 surface that draws another conversation's tool calls: the extension for the tools it previews, once

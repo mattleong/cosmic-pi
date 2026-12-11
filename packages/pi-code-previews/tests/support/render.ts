@@ -143,13 +143,19 @@ export const customMessage = (overrides: Partial<CustomMessage> = {}): CustomMes
   ...overrides,
 });
 
+/** The component a message renderer builds for a message, as Pi does each time it redraws one. */
+export const mountMessage = (
+  render: MessageRenderer,
+  expanded: boolean,
+  message: CustomMessage = customMessage(),
+): Component =>
+  render(message, { ...keybindingHintsFixture, expanded, outputPad: 1 }, plainTheme) ??
+  new Container();
+
 /** The rows a message renderer draws for a message, collapsed or expanded. */
 export const drawMessage = (
   render: MessageRenderer,
   expanded: boolean,
   message: CustomMessage = customMessage(),
   width = 80,
-): readonly string[] =>
-  render(message, { ...keybindingHintsFixture, expanded, outputPad: 1 }, plainTheme)?.render(
-    width,
-  ) ?? [];
+): readonly string[] => mountMessage(render, expanded, message).render(width);
