@@ -46,7 +46,7 @@ describe("persistent subagent activity panel", () => {
     const hostile = view({
       id: "hostile",
       name: "bad\nname\u001b]8;;https://example.com\u0007link",
-      profile: "scout",
+      profile: "explorer",
       currentTool: "read\rtool\u001b[31msecret",
     });
     const lines = render([hostile], EMPTY_ACTIVITY_PRESENTATION, width);

@@ -4,7 +4,7 @@ Part of the [pi-subagents](../README.md) documentation. Service-side gates are i
 
 Native Pi `codemode` runs JavaScript that coordinates ordinary subagents inside the main agent's turn. Pi owns the VM, dispatch, cancellation, and model access. Scripts suit short read-only coordination whose receipts the main agent needs in the same turn. Agents launched by a script still run in the background, and the main agent keeps responsibility for recovery, writer handoffs, and synthesis.
 
-These examples are for the root session. Nested Pi children delegate only through their model-only proxies of the root's management tools, though their scripts may call `agent_read`. An explicit `profile` always wins; an omitted profile uses `generalist`.
+These examples are for the root session. Nested Pi children delegate only through their model-only proxies of the root's management tools, though their scripts may call `agent_read`. Each launch must specify exactly one of `profile` or `agent`. A named custom agent supplies its own profile.
 
 ## Script boundary
 
@@ -22,7 +22,7 @@ These are orchestration safeguards, not capability confinement: read-only Pi age
 
 All five script-callable tools expose `outputSchema` and `structuredContent` with the exact `tool` name, so scripts receive objects rather than presentation text. Pi's tool descriptions name each result's fields; `await api("agent_start")` shows a tool's full input and output types. Middleware that replaces content may remove structured data, so check `tool` before using a result, and stop rather than guess when it is missing.
 
-- **Models:** `fallbackProfile`, `profiles`, and any custom `agents` and fail-closed `invalidAgents`, optionally filtered. Each profile has its `id`, description, source, defaults, and declared-order `candidates` with model, effort, context, write intent, OpenAI fast mode, `status` (`eligible` or `skipped`), and reason. This is static eligibility, not readiness, and doesn't authorize substituting a model.
+- **Models:** `profiles` and any custom `agents` and fail-closed `invalidAgents`, optionally filtered. Each profile has its `id`, description, source, defaults, and declared-order `candidates` with model, effort, context, write intent, OpenAI fast mode, `status` (`eligible` or `skipped`), and reason. This is static eligibility, not readiness, and doesn't authorize substituting a model.
 - **Start:** `outcome` is `started`, `partial`, or `failed`. Request-ordered `launches` have `index` and `status`; successes add `runId`, the actual `profile`, and `modelOverride` when the item set `model`, and failures add `failure` and, after admitted-failure cleanup settles, optional `admittedRun` with its `runId` and `cleanup` disposition.
 - **Await:** `outcome` is `finished`, `attention`, `message`, `cancelled`, `timed_out` (after `timeoutSeconds`), or `user_input`, with `requestedRunIds` and `targets`; branch on it. Finished means the assignment settled, not that it succeeded. `message` means another agent's message to the caller, the main agent or a nested Pi caller, ended the wait before its targets finished or a question arrived. On a `finished`, `attention`, or `message` outcome, `messagesFrom` names the distinct senders of the first 12 messages that arrived during the wait. A script's caller reads the messages once the script ends, and the wait still delivers the reports it observed. Scripted attention rejects instead. Only the three ended outcomes carry `unobservedRunIds` and `cleanup`; they keep observed targets with withheld reports and stop only the wait. A late abort during delivery yields `report.status: "unknown"`; recover the report with `agent_read`.
 - **Lifecycle:** `outcome` is `succeeded`, `partial`, or `failed`. Ordered `results` pair each `requestedRunId` with its `target` or `failure`.
@@ -34,19 +34,19 @@ Batch `outcome` and entry `status: "failed"` describe receipts, not rollback or 
 
 ## Example: launch, checkpoint, then branch
 
-Run this as the first codemode call. It launches two read-only scouts and prints the receipts at once. Store writes commit only when the script succeeds, and tool effects aren't rolled back if it fails.
+Run this as the first codemode call. It launches two read-only explorers and prints the receipts at once. Store writes commit only when the script succeeds, and tool effects aren't rolled back if it fails.
 
 ```js
 const started = await tools.agent_start({
   agents: [
     {
       name: "tool-map",
-      profile: "scout",
+      profile: "explorer",
       task: "In packages/pi-subagents, locate the tool registration and execution entry points. Read only. Return exact paths and a concise ownership map, not implementation recommendations.",
     },
     {
       name: "test-map",
-      profile: "scout",
+      profile: "explorer",
       task: "In packages/pi-subagents/tests, locate the fixtures and tests covering start, await, and report delivery. Read only. Return paths and the behavior each test protects.",
     },
   ],
@@ -139,14 +139,14 @@ A script holds one of Pi's codemode workers until it ends, including while it aw
 
 ## Pattern: read-only lanes with rolling hand-off
 
-Each area gets a scout, and as soon as one finishes its area moves to a reviewer, without waiting for the slowest. `until: "any_finished"` returns when any requested run finishes, and `timeoutSeconds` bounds each wait.
+Each area gets an explorer, and as soon as one finishes its area moves to a reviewer, without waiting for the slowest. `until: "any_finished"` returns when any requested run finishes, and `timeoutSeconds` bounds each wait.
 
 ```js
 const areas = ["packages/pi-subagents/src/run", "packages/pi-subagents/src/tools"];
 const started = await tools.agent_start({
   agents: areas.map((area) => ({
     name: `map-${area.split("/").at(-1)}`,
-    profile: "scout",
+    profile: "explorer",
     task: `Read only. Map ${area}: entry points, state owners, and their tests, with paths and line ranges.`,
   })),
 });
@@ -199,14 +199,14 @@ When pi-background-task is loaded, `background_task` also returns structured res
 
 ### Example: agents plus a background test run
 
-The first call launches a read-only scout and the package tests, prints both receipts, and replaces any older checkpoint.
+The first call launches a read-only explorer and the package tests, prints both receipts, and replaces any older checkpoint.
 
 ```js
 const started = await tools.agent_start({
   agents: [
     {
       name: "contract-map",
-      profile: "scout",
+      profile: "explorer",
       task: "In packages/pi-background-task, locate where background_task results are projected for scripts. Read only. Return exact paths and a concise ownership map.",
     },
   ],
@@ -230,7 +230,7 @@ store("agents-and-tests", {
 });
 ```
 
-At the dependency barrier, use the second call only without an intervening reload, replacement, or tree navigation. It awaits the scout, then waits once for the tests.
+At the dependency barrier, use the second call only without an intervening reload, replacement, or tree navigation. It awaits the explorer, then waits once for the tests.
 
 ```js
 const saved = load("agents-and-tests");
@@ -289,7 +289,7 @@ if (
 )
   return "Agent results need main-agent attention";
 store("agents-and-tests", undefined); // Done; these IDs must not outlive this runtime.
-return "Scout finished and package tests passed";
+return "Explorer finished and package tests passed";
 ```
 
 Don't restart failed tasks, relaunch agents, or loop on waits automatically. A script that meets a failure, timeout, or parent attention hands its evidence back; the main agent decides on retries, stops, and fixes.

@@ -205,7 +205,7 @@ describe("await outcomes", () => {
     expect(summary?.outcome).toBe("returned");
   });
 
-  const agentMessages = { count: 1, senders: [{ id: "agent-7", name: "api-scout" }] };
+  const agentMessages = { count: 1, senders: [{ id: "agent-7", name: "api-explorer" }] };
   const messageEnded = { ...agentMessages, endedWait: true as const };
 
   it("notes an agent message beside the recorded reason the wait ended", () => {

@@ -57,7 +57,7 @@ describe("per-launch context", () => {
     const tool = startToolFor(requests)!;
     const prepared = tool.prepareArguments?.({
       agents: [
-        { task: "Map auth", profile: "scout" },
+        { task: "Map auth", profile: "explorer" },
         { task: "Weigh the design", profile: "oracle", context: null },
         { task: "Review auth", profile: "reviewer", context: " " },
       ],
@@ -165,7 +165,7 @@ describe("per-launch context", () => {
       { effort: "high" },
     ];
     for (const fields of locked) {
-      const agents = [{ task: "Review auth", context: "fork", ...fields }];
+      const agents = [{ profile: "reviewer", task: "Review auth", context: "fork", ...fields }];
       yield* step(() =>
         expect(executeTool(tool, { agents })).rejects.toMatchObject({
           code: "launch_override_not_allowed",

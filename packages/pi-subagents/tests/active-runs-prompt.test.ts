@@ -35,7 +35,7 @@ const reviewer = view({
   profile: "reviewer",
   state: "running",
 });
-const scout = view({ id: "agent-2", name: "map-api", profile: "scout", state: "running" });
+const explorer = view({ id: "agent-2", name: "map-api", profile: "explorer", state: "running" });
 
 const keepingModel = modelFixture({
   api: "anthropic-messages",
@@ -84,7 +84,7 @@ describe("active subagents prompt section", () => {
       );
       const nested = yield* service.startSessionOwnedFrom(
         direct.id,
-        request({ name: "nested-scout", profile: "scout" }),
+        request({ name: "nested-explorer", profile: "explorer" }),
       );
       const harness = promptHarness(yield* service.projection);
       const live = yield* harness.section(keepingModel);
@@ -156,11 +156,11 @@ describe("active subagents section in a real Pi transcript", () => {
         const prompt = (text: string) => Effect.promise(() => session.prompt(text));
 
         yield* prompt("Start the review.");
-        projection = projectionOf([{ ...reviewer, state: "waiting_for_parent" }, scout]);
+        projection = projectionOf([{ ...reviewer, state: "waiting_for_parent" }, explorer]);
         yield* prompt("A subagent asked a question.");
         yield* Effect.promise(() => session.compact());
         yield* prompt("Continue after compaction.");
-        projection = projectionOf([{ ...reviewer, state: "completed" }, scout]);
+        projection = projectionOf([{ ...reviewer, state: "completed" }, explorer]);
         yield* prompt("A subagent finished.");
 
         const [first, second, third, fourth] = requests;

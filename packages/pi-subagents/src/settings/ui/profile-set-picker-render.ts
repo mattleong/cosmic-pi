@@ -41,7 +41,6 @@ import {
   type ProfileSetPickerEntry,
   type SelectableProfileSetEntry,
 } from "./profile-set-picker-model.ts";
-import type { SubagentEffort } from "../../domain/routing.ts";
 import {
   candidateEffortLabel,
   candidateFastMark,
@@ -63,7 +62,6 @@ interface ProfileSetPickerRenderState extends ProfileEditorModels {
   readonly searching: boolean;
   /** `?` expanded the hint bar to every key the picker takes. */
   readonly hintsExpanded?: boolean | undefined;
-  readonly parentEffort?: SubagentEffort | undefined;
   /** The selected set's Actions menu, drawn in the preview pane. */
   readonly menu?: Pick<SearchableSelectPage<unknown>, "renderBody" | "keyHints"> | undefined;
   /** A host's pending decision in a band above the border; the panes above stay in view. */
@@ -350,7 +348,6 @@ const previewLines = (
       ])
     : `All ${common === "set here" ? "profiles set here" : common}`;
   const fallbacks = Arr.some(entry.preview, (profile) => profile.candidates.length > 1);
-  const parentEffort = state.parentEffort;
   // A narrow pane gives up `inherit (…)` around a reasoning level, then the candidate labels,
   // before it clips a model.
   const rowsAt = (fit: PreviewFit) =>
@@ -374,13 +371,9 @@ const previewLines = (
         )}${theme.fg("warning", candidateFastMark(candidate, state))}`,
         theme.fg(
           candidate.effort === "default" ? "dim" : "text",
-          parentEffort === undefined
-            ? candidate.effort === "default"
-              ? "inherit"
-              : candidate.effort
-            : fit === "full"
-              ? candidateEffortLabel(profile.id, candidate, parentEffort)
-              : candidateEffortLevel(profile.id, candidate, parentEffort),
+          fit === "full"
+            ? candidateEffortLabel(profile.id, candidate)
+            : candidateEffortLevel(profile.id, candidate),
         ),
       ]);
     });

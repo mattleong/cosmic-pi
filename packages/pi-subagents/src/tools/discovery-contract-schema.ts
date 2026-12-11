@@ -45,16 +45,14 @@ const AgentToolNamesSchema = Schema.Array(NonEmptyText(MAX_CUSTOM_AGENT_TOOL_NAM
 );
 
 export const ModelsContractFields = {
-  fallbackProfile: ProfileIdSchema,
   profiles: Schema.Array(
     Schema.Struct({
       id: ProfileIdSchema,
       description: NonEmptyText(MAX_DISCOVERY_TEXT_CHARS),
       source: Schema.Literals(PROFILE_ROUTE_SOURCES),
-      isDefault: Schema.Boolean,
       defaultContext: ContextSchema,
       defaultWriteIntent: WriteIntentSchema,
-      defaultEffort: Schema.optionalKey(EffortSchema),
+      defaultEffort: EffortSchema,
       candidates: CandidatesSchema,
     }),
   ).check(Schema.isMaxLength(PROFILE_IDS.length)),

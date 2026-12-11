@@ -135,13 +135,12 @@ describe("profile route candidates", () => {
   const details = {
     version: SUBAGENT_CARD_DETAILS_VERSION,
     action: "models",
-    fallbackProfile: "generalist",
     profiles: [
       {
         id: "reviewer",
         description: "Reviews changes.",
         source: "builtin",
-        isDefault: true,
+        defaultEffort: "high",
         defaultContext: "fresh",
         defaultWriteIntent: "read-only",
         candidates: [

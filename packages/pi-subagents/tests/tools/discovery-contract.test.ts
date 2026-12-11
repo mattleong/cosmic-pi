@@ -93,30 +93,27 @@ describe("discovery contracts", () => {
   );
 
   it("redacts discovery diagnostics while excluding extra route metadata", () => {
-    const contract = modelsContract(
-      [
-        {
-          id: "scout",
-          description: "api_key=sk-description-abcdefghijklmnopqrstuvwxyz",
-          source: "session",
-          isDefault: false,
-          defaultContext: "fresh",
-          defaultWriteIntent: "read-only",
-          candidates: [
-            {
-              model: "parent",
-              openaiFastMode: "ultrafast",
-              effort: "high",
-              context: "fresh",
-              writeIntent: "read-only",
-              status: "skipped",
-              reason: "Authorization: Bearer sk-reason-abcdefghijklmnopqrstuvwxyz",
-            },
-          ],
-        },
-      ],
-      "generalist",
-    );
+    const contract = modelsContract([
+      {
+        id: "explorer",
+        description: "api_key=sk-description-abcdefghijklmnopqrstuvwxyz",
+        source: "session",
+        defaultEffort: "low",
+        defaultContext: "fresh",
+        defaultWriteIntent: "read-only",
+        candidates: [
+          {
+            model: "parent",
+            openaiFastMode: "ultrafast",
+            effort: "high",
+            context: "fresh",
+            writeIntent: "read-only",
+            status: "skipped",
+            reason: "Authorization: Bearer sk-reason-abcdefghijklmnopqrstuvwxyz",
+          },
+        ],
+      },
+    ]);
     expect(
       decodeSubagentContract("agent_profiles")(contract)?.profiles[0]?.candidates[0],
     ).toMatchObject({ openaiFastMode: "ultrafast", status: "skipped" });

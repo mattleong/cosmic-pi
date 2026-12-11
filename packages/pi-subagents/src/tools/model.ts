@@ -62,10 +62,9 @@ export interface SubagentProfileView {
   readonly id: ProfileId;
   readonly description: string;
   readonly source: ProfileRouteSource;
-  readonly isDefault: boolean;
   readonly defaultContext: SubagentContextMode;
   readonly defaultWriteIntent: SubagentWriteIntent;
-  readonly defaultEffort?: SubagentEffort | undefined;
+  readonly defaultEffort: SubagentEffort;
   readonly candidates: ReadonlyArray<ProfileCandidateDiscovery>;
 }
 

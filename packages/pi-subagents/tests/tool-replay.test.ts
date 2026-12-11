@@ -63,7 +63,7 @@ const archiveMentions = (text: string) =>
 const SAMPLES = [
   {
     name: "agent_start",
-    args: { agents: [{ task: "COMPLETE_TASK_INPUT", profile: "scout" }] },
+    args: { agents: [{ task: "COMPLETE_TASK_INPUT", profile: "explorer" }] },
     result: output,
     evidence: ["COMPLETE_TASK_INPUT", "COMPLETE_OUTPUT recovery /tmp/evidence.txt"],
   },

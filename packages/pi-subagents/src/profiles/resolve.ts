@@ -31,15 +31,9 @@ import { homeDisplayPath } from "../ui/display-path.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { formatCount } from "pi-cosmic-core/display";
 
-interface ParentProfileModel {
-  readonly model: string;
-  readonly effort: SubagentEffort;
-}
-
 export interface ProfileResolutionEnvironment {
   readonly availablePiModels: ReadonlyArray<PiCatalogModel>;
-  readonly parentModel?: ParentProfileModel | undefined;
-  readonly parentEffort?: SubagentEffort | undefined;
+  readonly parentModel?: string | undefined;
   readonly forkAvailable: boolean;
   /** Tokens in the parent's context, which a forked child inherits, when Pi knows them. */
   readonly parentContextTokens?: number | undefined;
@@ -173,7 +167,7 @@ const resolveCandidate = (
   candidate: ProfileCandidate,
   candidateIndex: number,
   environment: ProfileResolutionEnvironment,
-  profileDefaultEffort: SubagentEffort | undefined,
+  profileDefaultEffort: SubagentEffort,
 ): CandidateResult => {
   const hardEffort = candidate.effort === "default" ? undefined : candidate.effort;
   const skipCandidate = (code: string, reason: string): CandidateResult => ({
@@ -184,13 +178,9 @@ const resolveCandidate = (
       reason,
     },
   });
-  // Explicit efforts stay strict; soft defaults and the inherited parent level can name a level
-  // the model lacks, so they move to the nearest one.
+  // Only profile defaults move to the nearest supported level. Explicit efforts stay strict.
   const softEffort = (modelEfforts: ReadonlyArray<SubagentEffort> | undefined) =>
-    clampSubagentEffort(
-      profileDefaultEffort ?? environment.parentEffort ?? environment.parentModel?.effort ?? "high",
-      modelEfforts ?? SUBAGENT_EFFORTS,
-    );
+    clampSubagentEffort(profileDefaultEffort, modelEfforts ?? SUBAGENT_EFFORTS);
   const accept = (
     model = candidate.model,
     modelEfforts?: ReadonlyArray<SubagentEffort>,
@@ -258,7 +248,7 @@ const resolveCandidate = (
     const parent = environment.parentModel;
     if (!parent)
       return skipCandidate("parent_model_missing", "No active parent model is available.");
-    return resolvePiModel(parent.model, PARENT_MODEL_SKIPS);
+    return resolvePiModel(parent, PARENT_MODEL_SKIPS);
   }
   return resolvePiModel(candidate.model, LOCAL_PI_MODEL_SKIPS);
 };

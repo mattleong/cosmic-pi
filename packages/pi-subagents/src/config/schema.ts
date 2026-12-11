@@ -394,7 +394,7 @@ const CustomAgentSchema = Schema.Struct({
         : "Agent instructions exceed 128 KB.",
     ),
   ),
-  profile: Schema.optionalKey(Schema.Literals(PROFILE_IDS)),
+  profile: Schema.Literals(PROFILE_IDS),
   effort: Schema.optionalKey(Schema.Literals(SUBAGENT_EFFORTS)),
   context: Schema.optionalKey(Schema.Literals(PROFILE_CANDIDATE_CONTEXTS)),
   writeIntent: Schema.optionalKey(Schema.Literals(PROFILE_CANDIDATE_WRITE_INTENTS)),

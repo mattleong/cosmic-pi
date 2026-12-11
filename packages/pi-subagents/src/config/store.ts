@@ -290,7 +290,7 @@ const snapshotProfilesJson = (
   const keys = Rec.keys(routes);
   if (keys.length !== PROFILE_IDS.length || !Arr.every(keys, isProfileId))
     return Effect.fail(
-      mutationError(path, "A session snapshot must contain exactly all seven profiles."),
+      mutationError(path, "A session snapshot must contain each profile exactly once."),
     );
   const profiles: JsonObject = {};
   for (const profile of PROFILE_IDS) {

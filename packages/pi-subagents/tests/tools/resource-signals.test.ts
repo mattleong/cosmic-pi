@@ -116,7 +116,10 @@ describe("slot use in start results", () => {
       const result = yield* executeSubagentActionEffect(
         extensionApiFixture({ getActiveTools: () => ["read"] }),
         { cwd: "/project", projectTrusted: true },
-        { tool: "agent_start", args: { agents: [{ task: "Map the entry points" }] } },
+        {
+          tool: "agent_start",
+          args: { agents: [{ profile: "explorer", task: "Map the entry points" }] },
+        },
         undefined,
         context,
       ).pipe(

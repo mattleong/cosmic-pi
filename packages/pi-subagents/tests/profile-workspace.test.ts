@@ -28,7 +28,7 @@ describe("editing visit integration", () => {
       const raw = declaredCandidate("test/opening");
       const openingDocument: JsonObject = {
         version: 6,
-        profileSets: { work: { profiles: { generalist: [raw] } } },
+        profileSets: { work: { profiles: { reviewer: [raw] } } },
       };
       const initial = profileSettingsInspection({
         globalDocument: openingDocument,
@@ -36,7 +36,7 @@ describe("editing visit integration", () => {
       });
       const disabledDocument: JsonObject = {
         version: 6,
-        profileSets: { work: { profiles: { generalist: "disabled" } } },
+        profileSets: { work: { profiles: { reviewer: "disabled" } } },
       };
       const disabled = profileSettingsInspection({
         globalDocument: disabledDocument,
@@ -63,7 +63,7 @@ describe("editing visit integration", () => {
       component.handleInput("\r");
       yield* step(settleTurn);
       expect(saveDraft.mock.calls[1]?.[3]).toEqual({ declaration: [raw] });
-      expect(editVisit.isEdited(target, "generalist", initial)).toBe(false);
+      expect(editVisit.isEdited(target, "reviewer", initial)).toBe(false);
     },
   );
 });

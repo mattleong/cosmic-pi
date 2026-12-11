@@ -52,9 +52,7 @@ const requestedName = (agent: RequestedStart, index: number): string =>
 
 // A custom agent names its own role; its profile is resolved at launch.
 const requestedProfile = (agent: RequestedStart): string =>
-  sanitizeTerminalLine(
-    Str.trim(agent.agent ?? "") || Str.trim(agent.profile ?? "") || "generalist",
-  );
+  sanitizeTerminalLine(Str.trim(agent.agent ?? "") || Str.trim(agent.profile ?? "") || "missing");
 
 const firstLine = (text: string | undefined): string =>
   sanitizeTerminalLine(Str.split(Str.trim(text ?? ""), "\n")[0] ?? "");

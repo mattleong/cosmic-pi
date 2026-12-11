@@ -3,7 +3,6 @@ import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { PROFILE_DEFINITIONS } from "../../profiles/definitions.ts";
 import { PROFILE_IDS, type ProfileCandidate, type ProfileId } from "../../profiles/model.ts";
-import type { SubagentEffort } from "../../domain/routing.ts";
 import {
   fastModeName,
   profileRouteOptionLabel,
@@ -76,7 +75,6 @@ interface CandidateFieldSelectorOptions extends SharedSelectorOptions, ProfileEd
   readonly candidate: ProfileCandidate;
   readonly field: SelectableCandidateField;
   readonly target: ProfileWorkspaceTarget;
-  readonly parentEffort: SubagentEffort;
   readonly select: (update: CandidateUpdate) => void;
   readonly cancel: () => void;
 }
@@ -88,7 +86,7 @@ export const candidateFieldSelector = (
   options: CandidateFieldSelectorOptions,
 ): SearchableSelectPage<string> => {
   const row = findOrUndefined(
-    candidateFieldRows(options.candidate, options.profile, options.parentEffort, options, true),
+    candidateFieldRows(options.candidate, options.profile, options, true),
     (entry) => entry.field === options.field,
   );
   const label = row === undefined ? options.field : Str.trim(row.label);
@@ -98,7 +96,6 @@ export const candidateFieldSelector = (
     supportedEfforts: model?.supportedEfforts,
     fastModes: model?.fastModes ?? [],
     profile: options.profile,
-    parentEffort: options.parentEffort,
   };
   return new SearchableSelectPage<string>({
     ...selectHost(options),
@@ -186,7 +183,7 @@ export const profileSearchSelector = (
       );
       return selectChoice(
         profile,
-        `${profile}${profile === "generalist" ? " · used when no profile is chosen" : ""}`,
+        profile,
         summary,
         profile,
         `${profile} ${PROFILE_DEFINITIONS[profile].description} ${summary}`,

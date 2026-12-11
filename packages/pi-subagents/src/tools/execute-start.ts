@@ -105,7 +105,7 @@ const routeFields = (
 });
 
 const routeForRequest = (request: StartSubagentRequest): SubagentStartResolvedRoute => ({
-  profile: request.profile ?? "generalist",
+  profile: request.profile ?? "unknown",
   ...(request.agent && { agent: request.agent }),
   ...routeFields(request, request.selection),
 });
@@ -126,7 +126,7 @@ const startEntriesFor = (
       index,
       name: entryName(spec, index),
       profile: sanitizeTerminalLine(
-        (spec.profile === undefined ? "" : Str.trim(spec.profile)) || "generalist",
+        Str.trim(spec.profile ?? "") || (agent ? "unresolved" : "missing"),
       ),
       ...(agent && { agent: sanitizeTerminalLine(agent) }),
     } as const;

@@ -21,7 +21,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 
-const MODEL_IDS = ["haiku", "opus", "sonnet", "fable", "mythos", "spark"];
+const MODEL_IDS = ["haiku", "opus", "sonnet", "fable", "mythos"];
 const testModels = Arr.map(MODEL_IDS, (id) =>
   modelFixture({ provider: "test", id, reasoning: true }),
 );
@@ -41,9 +41,9 @@ const config = {
   profileSets: {
     doctor: {
       profiles: {
-        scout: pi("haiku"),
+        explorer: pi("haiku"),
         reviewer: [pi("opus"), pi("sonnet")],
-        researcher: pi("haiku"),
+        planner: pi("haiku"),
       },
     },
   },
@@ -100,7 +100,7 @@ describe("subagents doctor", () => {
     Effect.gen(function* () {
       const probed: string[] = [];
       const byLabel = yield* checksByLabel({ registry: registry(probed) });
-      expect(byLabel.get("Profile scout")?.status).toBe("ok");
+      expect(byLabel.get("Profile explorer")?.status).toBe("ok");
       expect(byLabel.get("Profile reviewer")).toMatchObject({ status: "warning" });
       // The panel reads as a person would: the cause in words, without its internal code.
       expect(byLabel.get("Profile reviewer")?.detail).toBe(
@@ -199,12 +199,11 @@ describe("subagents doctor", () => {
           profileSets: {
             doctor: {
               profiles: {
-                scout: pi(routes[0]!),
+                explorer: pi(routes[0]!),
                 reviewer: pi(routes[1]!),
-                researcher: pi(routes[2]!),
-                planner: pi(routes[3]!),
-                worker: pi(routes[4]!),
-                oracle: pi(routes[5]!),
+                planner: pi(routes[2]!),
+                worker: pi(routes[3]!),
+                oracle: pi(routes[4]!),
               },
             },
           },
@@ -279,7 +278,7 @@ describe("subagents doctor", () => {
             "fast-review": {
               description: "Reviews quickly.",
               instructions: "Review the diff.",
-              profile: "scout",
+              profile: "explorer",
             },
             "strict-review": {
               description: "Reviews strictly.",

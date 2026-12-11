@@ -21,7 +21,10 @@ import * as Str from "effect/String";
 const request = (count: number) => ({
   tool: "agent_start",
   argumentsJson: JSON.stringify({
-    agents: Array.from({ length: count }, (_, index) => ({ task: `Task ${index + 1}` })),
+    agents: Array.from({ length: count }, (_, index) => ({
+      task: `Task ${index + 1}`,
+      profile: "explorer",
+    })),
   }),
 });
 
@@ -43,7 +46,7 @@ describe("nested Pi proxy protocol", () => {
   it("keeps bridge parent facts separate from public launch arguments", () => {
     const input: SubagentToolInput = {
       tool: "agent_start",
-      args: { agents: [{ task: "Inspect the package", profile: "scout" }] },
+      args: { agents: [{ task: "Inspect the package", profile: "explorer" }] },
     };
     const encoded = encodeSubagentProxyInput(input);
     const envelope = withSubagentProxyParent(encoded, parentContext);
@@ -68,7 +71,7 @@ describe("nested Pi proxy protocol", () => {
           tool: "agent_start",
           argumentsJson: JSON.stringify({
             parentContext: { ...parentContext, ...override },
-            argumentsJson: JSON.stringify({ agents: [{ task: "Inspect" }] }),
+            argumentsJson: JSON.stringify({ agents: [{ profile: "explorer", task: "Inspect" }] }),
           }),
         }),
       ),
@@ -80,7 +83,9 @@ describe("nested Pi proxy protocol", () => {
       rejection(
         decodeSubagentProxyRequest({
           tool: "agent_start",
-          argumentsJson: JSON.stringify({ agents: [{ task: "Inspect", parentContext }] }),
+          argumentsJson: JSON.stringify({
+            agents: [{ profile: "explorer", task: "Inspect", parentContext }],
+          }),
         }),
       ),
     ).toBeInstanceOf(InvalidSubagentRequestError);
@@ -101,26 +106,23 @@ describe("nested Pi proxy protocol", () => {
           run: { ...run, id: `run-${index}` },
         })),
       ),
-      modelsContract(
-        [
-          {
-            id: "scout",
-            description: "Inspect code",
-            source: "builtin",
-            isDefault: false,
-            defaultContext: "fresh",
-            defaultWriteIntent: "read-only",
-            candidates: [
-              {
-                ...profileCandidate(),
-                status: "eligible",
-                reason: "Static adapter eligibility only",
-              },
-            ],
-          },
-        ],
-        "generalist",
-      ),
+      modelsContract([
+        {
+          id: "explorer",
+          description: "Inspect code",
+          source: "builtin",
+          defaultEffort: "low",
+          defaultContext: "fresh",
+          defaultWriteIntent: "read-only",
+          candidates: [
+            {
+              ...profileCandidate(),
+              status: "eligible",
+              reason: "Static adapter eligibility only",
+            },
+          ],
+        },
+      ]),
     ];
     for (const structuredContent of contracts) {
       const result = {
@@ -188,7 +190,9 @@ describe("nested Pi proxy protocol", () => {
       rejection(
         decodeSubagentProxyRequest({
           tool: "agent_start",
-          argumentsJson: JSON.stringify({ agents: [{ task: "spoof", parentRunId: "sibling" }] }),
+          argumentsJson: JSON.stringify({
+            agents: [{ profile: "explorer", task: "spoof", parentRunId: "sibling" }],
+          }),
         }),
       ),
     ).toMatchObject({ code: "proxy_request_invalid" });

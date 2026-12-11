@@ -451,7 +451,7 @@ describe("local Pi child bridge", () => {
     const start = rejection(
       execute(
         harness.latestTool(SUBAGENT_TOOL_NAME.start),
-        { agents: [{ task: "Inspect" }] },
+        { agents: [{ profile: "explorer", task: "Inspect" }] },
         startAbort.signal,
       ),
     );

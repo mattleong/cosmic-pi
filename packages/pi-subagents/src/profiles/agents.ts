@@ -37,7 +37,7 @@ export interface CustomAgentTools {
 export interface CustomAgentDefinition {
   readonly description: string;
   readonly instructions: string;
-  readonly profile?: ProfileId | undefined;
+  readonly profile: ProfileId;
   readonly effort?: SubagentEffort | undefined;
   readonly context?: SubagentContextMode | undefined;
   readonly writeIntent?: SubagentWriteIntent | undefined;
@@ -56,9 +56,8 @@ export const MAX_RESOLVED_CUSTOM_AGENTS = CUSTOM_AGENT_SCOPES.length * MAX_CUSTO
  * the routed profile's guidance, and its effort, context, and write intent override every
  * candidate of that profile's route.
  */
-export interface CustomAgent extends Omit<CustomAgentDefinition, "profile"> {
+export interface CustomAgent extends CustomAgentDefinition {
   readonly name: string;
-  readonly profile: ProfileId;
   readonly source: CustomAgentScope;
 }
 
@@ -103,7 +102,6 @@ export const resolveCustomAgents = (
       agents.set(name, {
         ...definition,
         name,
-        profile: definition.profile ?? "generalist",
         source: layer.scope,
       });
     }

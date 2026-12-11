@@ -304,8 +304,8 @@ export const runViewResourceFacts = (
 
 export const runProfileLabel = (run: Pick<SubagentRunView, "agent" | "profile">): string =>
   run.agent
-    ? `${sanitizeTerminalLine(run.agent)} (${sanitizeTerminalLine(run.profile ?? "generalist")})`
-    : sanitizeTerminalLine(run.profile ?? "generalist");
+    ? `${sanitizeTerminalLine(run.agent)} (${sanitizeTerminalLine(run.profile ?? "unknown")})`
+    : sanitizeTerminalLine(run.profile ?? "unknown");
 
 const runWorkspaceLabel = (run: SubagentRunView): string | undefined =>
   run.writerWorkspaceMode === "worktree" && run.workspaceId

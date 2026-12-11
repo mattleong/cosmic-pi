@@ -15,26 +15,16 @@ import {
 } from "../domain/routing.ts";
 import type { CustomAgent } from "./agents.ts";
 
-export const PROFILE_IDS = [
-  "scout",
-  "researcher",
-  "planner",
-  "worker",
-  "reviewer",
-  "oracle",
-  "generalist",
-] as const;
+export const PROFILE_IDS = ["explorer", "planner", "worker", "reviewer", "oracle"] as const;
 
 export type ProfileId = (typeof PROFILE_IDS)[number];
 
 export const mapProfileIds = <A>(f: (id: ProfileId) => A) => ({
-  scout: f("scout"),
-  researcher: f("researcher"),
+  explorer: f("explorer"),
   planner: f("planner"),
   worker: f("worker"),
   reviewer: f("reviewer"),
   oracle: f("oracle"),
-  generalist: f("generalist"),
 });
 
 export const isProfileId = Schema.is(Schema.Literals(PROFILE_IDS));
@@ -201,7 +191,7 @@ export interface ProfileDefinition {
   readonly guidance: string;
   readonly defaultContext: SubagentContextMode;
   readonly defaultWriteIntent: SubagentWriteIntent;
-  readonly defaultEffort?: SubagentEffort | undefined;
+  readonly defaultEffort: SubagentEffort;
 }
 
 /** The route fields that identify a skipped candidate; effort may already be resolved. */

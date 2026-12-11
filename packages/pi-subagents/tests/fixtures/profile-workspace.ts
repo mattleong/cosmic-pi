@@ -47,7 +47,7 @@ export const workspaceHarness = (
 ) => {
   let candidates = initial;
   const inspection = () =>
-    workspaceInspection({ revision: 1, overrides: { generalist: { candidates } } });
+    workspaceInspection({ revision: 1, overrides: { reviewer: { candidates } } });
   const close = vi.fn();
   const saveSession = vi.fn();
   const saveDraft = vi.fn<ProfileWorkspaceOptions["saveDraft"]>((_target, _profile, draft) => {
@@ -66,8 +66,7 @@ export const workspaceHarness = (
     theme: plainTheme,
     inspection: inspection(),
     target: { kind: "session" },
-    initialProfile: "generalist",
-    parentEffort: "high",
+    initialProfile: "reviewer",
     getHeight: () => 24,
     requestRender: vi.fn(),
     close,
@@ -116,7 +115,6 @@ export const dashboardHarness = (options: {
       theme: plainTheme,
       inspection: options.inspection,
       target: { kind: "session" },
-      parentEffort: "high",
       getHeight: () => 40,
       requestRender: vi.fn(),
       close,

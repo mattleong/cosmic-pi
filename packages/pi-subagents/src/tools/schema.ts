@@ -74,7 +74,7 @@ type AwaitUntil = (typeof AWAIT_UNTIL)[number];
 
 const PROFILE_PARAMETER_DESCRIPTION = Arr.join(
   [
-    "Role and model route, chosen by the deliverable (read-only work is not automatically scouting); omit for generalist.",
+    "Choose a profile by deliverable. Omit it only when naming a custom agent.",
     "Its route sets write intent, and the context a launch gets when it omits context (by default only oracle forks).",
     ...Arr.map(PROFILE_IDS, (id) => `${id}: ${PROFILE_DEFINITIONS[id].description}`),
   ],
@@ -123,6 +123,8 @@ const agentParameterDescription = (agents: ReadonlyArray<CustomAgent>): string =
     " ",
   );
 
+const ProfileParameter = Type.Enum(PROFILE_IDS, { description: PROFILE_PARAMETER_DESCRIPTION });
+
 const StartSpecBaseFields = {
   task: nonblankString(
     MAX_TASK_CHARS,
@@ -135,7 +137,7 @@ const StartSpecBaseFields = {
       `Optional display name; one longer than ${formatCount(MAX_NAME_CHARS)} characters is cut.`,
     ),
   ),
-  profile: Type.Optional(Type.Enum(PROFILE_IDS, { description: PROFILE_PARAMETER_DESCRIPTION })),
+  profile: ProfileParameter,
   context: Type.Optional(
     Type.Enum(SUBAGENT_CONTEXT_MODES, {
       description:
@@ -156,6 +158,7 @@ const StartSpecOptionFields = {
 
 const startSpecFields = (agent: ReturnType<typeof nestedAgentParameter>) => ({
   ...StartSpecBaseFields,
+  profile: Type.Optional(ProfileParameter),
   agent: Type.Optional(agent),
   ...StartSpecOptionFields,
 });
@@ -169,7 +172,11 @@ const StartSpecWithoutAgentParameters = Type.Object(
 // A model override is for a model the user asks for, and only the root talks to the user. Only
 // the root starts worktree writers, so a nested writer always shares its parent's directory.
 const NestedStartSpecParameters = Type.Object(
-  { ...StartSpecBaseFields, agent: Type.Optional(nestedAgentParameter()) },
+  {
+    ...StartSpecBaseFields,
+    profile: Type.Optional(ProfileParameter),
+    agent: Type.Optional(nestedAgentParameter()),
+  },
   strictObjectOptions,
 );
 
@@ -507,7 +514,11 @@ const checkStartAgents = (agents: ReadonlyArray<JsonValue>): void =>
       throw new Error(
         disallowedLaunchOverrideMessage(disallowedField, `agent_start agents[${index}]`),
       );
-    // Null and blank optional selectors are dropped before inspection, so only set ones conflict.
+    // When custom agents are available, either selector can be omitted, but not both.
+    if (Predicate.isNullish(agent.agent) && Predicate.isNullish(agent.profile))
+      throw new Error(
+        `[profile_required] agent_start agents[${index}] needs a profile. Set profile, or name a configured custom agent with agent.`,
+      );
     if (Predicate.isNotNullish(agent.agent) && Predicate.isNotNullish(agent.profile))
       throw new Error(
         `[agent_profile_conflict] agent_start agents[${index}] sets both agent and profile; an agent routes through its own profile, so set only one.`,
@@ -529,7 +540,7 @@ const inspectStartArguments = (args: JsonObject): void => {
     return replacement ? [`"${replacement}" for "${key}"`] : [];
   });
   throw new Error(
-    `[invalid_start_shape] agent_start requires { agents: [{ task: "..." }] }; move ${Fn.pipe(
+    `[invalid_start_shape] agent_start requires { agents: [{ task: "...", profile: "explorer" }] }; move ${Fn.pipe(
       misplaced,
       Arr.map((key) => `"${key}"`),
       Arr.join(", "),

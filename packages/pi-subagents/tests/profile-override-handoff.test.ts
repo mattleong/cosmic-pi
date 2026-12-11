@@ -45,7 +45,7 @@ describe("session profile override handoff", () => {
     const owner = handoff.open();
     handoff.publishSnapshot(
       owner,
-      snapshot({ revision: 4, overrides: { scout: { candidates: [] } } }),
+      snapshot({ revision: 4, overrides: { explorer: { candidates: [] } } }),
     );
     handoff.clear();
     expect(handoff.capture()).toEqual({ revision: 0, overrides: {} });

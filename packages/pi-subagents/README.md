@@ -4,7 +4,7 @@ Background subagents for Pi on macOS and Linux. The main agent delegates work to
 
 ## Features
 
-- **Seven profiles**, from fast read-only `scout`s to `worker`s that edit code, each routed to a model you choose.
+- **Five profiles**, from read-only `explorer`s for code and external research to `worker`s that edit code, each routed to a model you choose.
 - **Custom agents** you define in `pi-subagents.json`: named roles with their own instructions, effort, and tool lists, routed through a profile.
 - **Any model Pi can run**, Claude models included through a Pi provider, with ordered fallback candidates per profile.
 - **Background by default.** Reports and failures arrive automatically; the agent waits only when it needs a result.
@@ -30,26 +30,24 @@ Requires Pi 1.9.0 or later. Subagents run on the installed Pi and its providers 
 
 ## Usage
 
-Ask for work that splits into independent pieces, and the agent launches subagents with `agent_start`:
+Ask for work that splits into independent pieces, and the agent launches subagents with `agent_start`. Each launch must specify a `profile` or a named `agent`, never both:
 
 ```json
 {
   "agents": [
-    { "task": "Map the auth entry points, tests, and regression risks.", "profile": "scout" },
+    { "task": "Map the auth entry points, tests, and regression risks.", "profile": "explorer" },
     { "task": "Review the auth changes for correctness and missing tests.", "profile": "reviewer" }
   ]
 }
 ```
 
-| Profile      | Context | Writes    | Effort        |
-| ------------ | ------- | --------- | ------------- |
-| `scout`      | fresh   | read-only | low           |
-| `researcher` | fresh   | read-only | medium        |
-| `planner`    | fresh   | read-only | xhigh         |
-| `worker`     | fresh   | writer    | high          |
-| `reviewer`   | fresh   | read-only | high          |
-| `oracle`     | fork    | read-only | high          |
-| `generalist` | fresh   | read-only | parent effort |
+| Profile    | Context | Writes    | Effort |
+| ---------- | ------- | --------- | ------ |
+| `explorer` | fresh   | read-only | low    |
+| `planner`  | fresh   | read-only | xhigh  |
+| `worker`   | fresh   | writer    | high   |
+| `reviewer` | fresh   | read-only | high   |
+| `oracle`   | fork    | read-only | high   |
 
 Context is each profile's default: a launch can set `"context": "fork"` to start from a copy of the conversation, or `"fresh"` to start clean. Writes come only from the profile. See [Per-launch context](docs/routing.md#per-launch-context).
 
@@ -99,7 +97,7 @@ The package ships three Pi prompt templates that guide the main agent through co
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `/parallel-review [target]` | 2-3 `reviewer`s on distinct angles, then triage into fix now, optional, and rejected. Defaults to uncommitted changes |
 | `/review-loop [change]`     | Implement or take a change, review it with a fresh `reviewer`, apply approved fixes, up to 3 rounds                   |
-| `/gather-context [task]`    | `scout`s, plus a `researcher` when external facts matter, then only the questions that remain, before implementing    |
+| `/gather-context [task]`    | Explorers gather code and external evidence, then ask only the questions that remain before implementing              |
 
 ### Delegation
 
@@ -181,7 +179,7 @@ If a candidate is unavailable at launch, such as a model whose provider isn't si
 
 `hooks` mirror Claude Code's `WorktreeCreate` and `WorktreeRemove`, but run after the engine creates an isolated tree and before it removes one rather than replacing either. A `.worktreeinclude` file at the checkout's top level names ignored local files, such as `.env`, to copy into isolated trees. See [Worktree hooks](docs/local-backends.md#worktree-hooks) and [Included files](docs/local-backends.md#included-files).
 
-Custom agents add named roles to the same files. Each one routes through a profile, replaces that profile's guidance with its instructions, and can pin effort, context, write intent, and the Pi tools its child inherits. Launch one with `"agent": "auth-reviewer"` instead of a profile. See [Custom agents](docs/routing.md#custom-agents).
+Custom agents add named roles to the same files. Each must declare a `profile`. Its instructions replace the profile guidance, and it can pin effort, context, write intent, and the Pi tools its child inherits. Launch one with `"agent": "auth-reviewer"` instead of a profile. See [Custom agents](docs/routing.md#custom-agents).
 
 ```json
 {

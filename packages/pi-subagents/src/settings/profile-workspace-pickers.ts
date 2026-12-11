@@ -34,7 +34,6 @@ export abstract class ProfileWorkspacePickers extends ProfileWorkspaceSave {
         field,
         target: this.options.target,
         parentModel: this.options.parentModel,
-        parentEffort: this.options.parentEffort,
         availableModel: this.options.availableModel,
         select: (update) => {
           this.selectPage = undefined;

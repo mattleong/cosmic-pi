@@ -13,6 +13,7 @@ import * as Rec from "effect/Record";
 const agent = (fields: Readonly<Record<string, ConfigDocumentValue>> = {}) => ({
   description: "Reviews auth changes.",
   instructions: "Review only authentication code.",
+  profile: "explorer",
   ...fields,
 });
 
@@ -49,7 +50,7 @@ describe("custom agent configuration", () => {
         isolation: "worktree",
         tools: { allow: ["read", "grep"], deny: ["bash"] },
       },
-      expect.objectContaining({ name: "helper", profile: "generalist" }),
+      expect.objectContaining({ name: "helper", profile: "explorer" }),
     ]);
   });
 
@@ -87,6 +88,7 @@ describe("custom agent configuration", () => {
 
   it("fails entries with unknown keys or out-of-bounds fields closed by name", () => {
     const invalid = [
+      { description: "No routing profile.", instructions: "Read the code." },
       agent({ model: "opus" }),
       agent({ tools: { allow: ["read"], only: ["grep"] } }),
       agent({ description: "" }),
@@ -150,7 +152,7 @@ describe("custom agent configuration", () => {
       source: "project",
       description: "Project reviewer.",
       instructions: "Project rules.",
-      profile: "generalist",
+      profile: "explorer",
     });
   });
 

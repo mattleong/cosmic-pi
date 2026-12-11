@@ -193,7 +193,7 @@ describe("collapsed compact tool rows", () => {
     const started = {
       index: 0,
       name: "auth-review",
-      profile: "scout",
+      profile: "explorer",
       status: "started" as const,
       routeStatus: "selected" as const,
       model: "openai-codex/gpt-6-luna",
@@ -207,8 +207,8 @@ describe("collapsed compact tool rows", () => {
       "agent_start",
       {
         agents: [
-          { name: "auth-review", profile: "scout", task: "TASK_ONE" },
-          { name: "db-migration", profile: "scout", task: "TASK_TWO" },
+          { name: "auth-review", profile: "explorer", task: "TASK_ONE" },
+          { name: "db-migration", profile: "explorer", task: "TASK_TWO" },
         ],
       },
       {

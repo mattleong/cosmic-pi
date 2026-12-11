@@ -41,7 +41,7 @@ Cross-field decoding rejects:
 
 ### Profiles
 
-Only the seven declared profile IDs are accepted. An explicit launch profile always wins, and an omitted profile resolves to `generalist`. The main agent chooses the profile by deliverable; the profile determines the route.
+The five profiles are `explorer`, `planner`, `worker`, `reviewer`, and `oracle`. Each launch requires a profile unless it names a custom agent, which supplies its own. The main agent chooses the profile by deliverable; the profile determines the route.
 
 ### Nesting and capacity
 
@@ -81,7 +81,7 @@ A custom agent is a named role the user declares in a configuration document's r
 
 - Names match `^[a-z][a-z0-9-]{0,47}$` and can't be a profile ID. A document holds at most 32 agents. A name is the agent's identity across the Global and Project documents and in launches, so a name such as `code_reviewer` fails closed instead of being rewritten to one that could match, or be shadowed by, another entry.
 - `description` and `instructions` are required and nonblank. A description longer than 200 characters is cut to 200, with diagnostic `agents[i].description`, and the agent still applies. Instructions hold up to 128 KiB of UTF-8, like a task; longer ones fail the entry closed, since cutting them would change what the agent does.
-- `profile` selects the route and defaults to `generalist`. Optional `effort` (a concrete level, not `default`), `context`, and `writeIntent` override every candidate of that route, though a launch's own `context` wins over the agent's; `isolation` is the agent's writer workspace mode, so an agent with `writeIntent: "read-only"` can't set it (the entry fails closed with diagnostic `agents[i].isolation`).
+- `profile` is required and selects the route. Optional `effort` (a concrete level, not `default`), `context`, and `writeIntent` override every candidate of that route, though a launch's own `context` wins over the agent's; `isolation` is the agent's writer workspace mode, so an agent with `writeIntent: "read-only"` can't set it (the entry fails closed with diagnostic `agents[i].isolation`).
 - `tools: { allow?, deny? }` lists root tool names. `allow` keeps only those tools and `deny` removes tools, applied to the Pi child's inherited active-tool snapshot. The child's own `agent_*` tools, `agent_contact_parent` included, are always kept. Read-only intent wins over `allow`: a read-only run never gets `edit` or `write`, and its start entry warns when `allow` names them.
 - Unknown keys are rejected. Diagnostics identify entries by position, like profile sets.
 
@@ -93,7 +93,7 @@ A custom agent is a named role the user declares in a configuration document's r
 
 ### Launch planning
 
-- `agent_start` items take `agent` instead of `profile`; setting both fails with `agent_profile_conflict`. Unknown names fail with `agent_unknown`.
+- `agent_start` items take `agent` instead of `profile`; setting both fails with `agent_profile_conflict`, and omitting both fails with `profile_required`. Unknown names fail with `agent_unknown`.
 - The start item's `agent` choices and their descriptions are generated when the root registers its tools, and the field is absent when no agents are configured. Nested Pi children accept any agent name and the root resolves it.
 - Planning applies the agent's overrides to each candidate before the usual checks. They never touch the model or fast mode, the fields candidate validation checks, so every candidate stays eligible for planning.
 - Tool lists filter the Pi child's inherited tools ([tool snapshot](local-backends.md#tool-snapshot-and-read-only-semantics)).
@@ -105,7 +105,7 @@ A custom agent is a named role the user declares in a configuration document's r
 
 - Pure planning preserves declared order and resolves Pi model catalog and auth compatibility. The host boundary records typed skips in launch provenance and continues to the next candidate.
 - The host performs bounded executable, auth, and model-effort readiness before owning a run scope, lease, or process. Once `SubagentService.start` begins, only a [startup fallback](#startup-fallback) moves on; lease, spawn, transport, control, and admission errors never fall through. There is no derived local fallback.
-- Parent-model selection, inherited `generalist` effort, fork headroom, and fork session identity come from the immediate parent, not the root. The Pi child bridge captures live native facts at each proxy call outside the public arguments; the coordinator binds them to the authenticated run record and checks the registered session before planning.
+- Parent-model selection, fork headroom, and fork session identity come from the immediate parent, not the root. The Pi child bridge captures live native facts at each proxy call outside the public arguments; the coordinator binds them to the authenticated run record and checks the registered session before planning.
 - A parent without a stable native Pi branch cannot fork; it never borrows the root transcript. Registry, authentication, project trust, and the active-tool allowlist stay root-owned.
 
 ### Startup fallback
@@ -123,7 +123,7 @@ A profile-routed launch whose startup fails before its task is issued, on a list
 ### Effort
 
 - An explicit `effort` is strict: an unsupported level skips the candidate or fails its launch.
-- `default` takes the profile's default, else the parent's thinking level (`generalist` inherits the parent's and falls back to `high`). Profile defaults win: oracle stays `high`.
+- `default` takes the profile's reasoning level, independent of the parent's thinking level.
 - Planning moves a default to the nearest level the model supports, the way Pi clamps thinking: the next higher, else the next lower. A planner's `xhigh` becomes `high` on a model without `xhigh` or `max`.
 
 ### Provenance and start details
@@ -178,8 +178,7 @@ A launch freezes its route, the declared candidates and the one it selected, so 
 `agent_start` takes one array of agents, up to the caller's direct-child limit. Its result ends with the slots the caller's direct children and the whole tree hold under the session's configured limits (`Slots: 4/12 direct · 6/16 tree`), and marks a run that forked the caller's conversation. Root calls create children of the virtual depth-0 root; authenticated nested calls create children of the caller's run. Neither schema accepts an ancestry override. Each item has:
 
 - `task`, required;
-- `profile`, optional, defaulting to `generalist`;
-- `agent`, optional: a [custom agent](#custom-agents), never combined with `profile`;
+- Exactly one of `profile` or `agent` (a [custom agent](#custom-agents));
 - `context`, optional: `fresh` or `fork`, a [per-launch context](#per-launch-context) over the route's or agent's;
 - `name`, optional display text; launch cuts one longer than 80 characters, and every copy, including a worktree's recorded launch, keeps the cut name;
 - `isolation`, optional and root only: `shared-checkout` or `worktree`, for writers only (profile `worker`, or an agent or route with writer intent). When the selected candidate is read-only, `worktree` fails closed with `isolation_requires_writer` and `shared-checkout` is ignored with a start-entry warning, for the item's value and a [custom agent](#launch-planning)'s alike;

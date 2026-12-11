@@ -28,7 +28,7 @@ const GLOBAL = {
     default: {
       profiles: {
         reviewer: declaredCandidate("openai/global-default"),
-        scout: declaredCandidate("openai/global-scout"),
+        explorer: declaredCandidate("openai/global-explorer"),
       },
     },
     shared: reviewer("openai/global-shared"),
@@ -106,17 +106,17 @@ describe("startup profile set flag", () => {
 
   it("layers a global set over built-ins and a project set over the global default", () => {
     const global = startWith("global:shared").config;
-    expect(global.profileSources).toMatchObject({ scout: "builtin", worker: "builtin" });
-    expect(global.profiles.scout.candidates[0]?.model).toBe("parent");
+    expect(global.profileSources).toMatchObject({ explorer: "builtin", worker: "builtin" });
+    expect(global.profiles.explorer.candidates[0]?.model).toBe("parent");
 
     const project = startWith("project:shared").config;
     // The project default's worker is not part of another project set.
     expect(project.profileSources).toMatchObject({
       reviewer: "project",
-      scout: "global",
+      explorer: "global",
       worker: "builtin",
     });
-    expect(project.profiles.scout.candidates[0]?.model).toBe("openai/global-scout");
+    expect(project.profiles.explorer.candidates[0]?.model).toBe("openai/global-explorer");
   });
 
   it("keeps the saved default for a name saved in both scopes", () => {

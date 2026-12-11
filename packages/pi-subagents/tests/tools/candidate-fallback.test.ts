@@ -93,7 +93,7 @@ const routed = (models: ReadonlyArray<string>, writeIntent = "read-only") =>
   Arr.map(models, (model) => declaredCandidate(model, { effort: "default", writeIntent }));
 
 const routeProfiles = (models: ReadonlyArray<string>) =>
-  profileServiceFor({ profiles: { generalist: routed(models), worker: routed(models, "writer") } });
+  profileServiceFor({ profiles: { reviewer: routed(models), worker: routed(models, "writer") } });
 
 const start = (
   service: SubagentServiceContract,
@@ -202,7 +202,7 @@ const fakeDriver = (
 };
 
 const mixedProfiles = (candidates: ReadonlyArray<ReturnType<typeof declaredCandidate>>) =>
-  profileServiceFor({ profiles: { generalist: [...candidates] } });
+  profileServiceFor({ profiles: { reviewer: [...candidates] } });
 
 const startIssueStyleProblems = (
   agents: ReadonlyArray<SubagentStartSpec>,
@@ -231,7 +231,7 @@ describe("automatic candidate fallback before the task is issued", () => {
     controls = fake.controls;
     const { layer, notifications } = localServiceFixture({ notify: acknowledgeCompletions }, fake);
     return withService(layer, function* (service) {
-      const agents = [{ task: "Map the auth flow" }];
+      const agents = [{ profile: "reviewer" as const, task: "Map the auth flow" }];
       const result = yield* start(service, routeProfiles([LUNA, REPORTED, NOVA]), agents);
       expect(result.structuredContent).toMatchObject({ outcome: "started" });
       expect(startIssueStyleProblems(agents, result, false)).toEqual([]);
@@ -308,7 +308,7 @@ describe("automatic candidate fallback before the task is issued", () => {
     const { layer } = localServiceFixture({ notify: acknowledgeCompletions }, fake);
     return withService(layer, function* (service) {
       const result = yield* start(service, routeProfiles([REPORTED, NOVA]), [
-        { task: "Map the auth flow" },
+        { profile: "reviewer" as const, task: "Map the auth flow" },
       ]);
       expect(result.structuredContent).toMatchObject({ outcome: "failed" });
       expect(fake.controls).toHaveLength(1);
@@ -325,7 +325,7 @@ describe("automatic candidate fallback before the task is issued", () => {
     const { layer } = localServiceFixture({ notify: acknowledgeCompletions }, fake);
     return withService(layer, function* (service) {
       const result = yield* start(service, routeProfiles([REPORTED, NOVA]), [
-        { task: "Map the auth flow" },
+        { profile: "reviewer" as const, task: "Map the auth flow" },
       ]);
       expect(result.structuredContent).toMatchObject({ outcome: "failed" });
       expect(fake.controls).toHaveLength(1);
@@ -338,7 +338,7 @@ describe("automatic candidate fallback before the task is issued", () => {
       notify: acknowledgeCompletions,
     });
     return withService(layer, function* (service) {
-      const agents = [{ task: "Map the auth flow" }];
+      const agents = [{ profile: "reviewer" as const, task: "Map the auth flow" }];
       const result = yield* start(service, routeProfiles([LUNA, NOVA]), agents);
       expect(startIssueStyleProblems(agents, result, true)).toEqual([]);
       expect(fake.controls).toHaveLength(2);
@@ -374,7 +374,7 @@ describe("automatic candidate fallback before the task is issued", () => {
     const { layer } = localServiceFixture({ notify: acknowledgeCompletions }, fake);
     return withService(layer, function* (service) {
       const call = yield* start(service, routeProfiles([LUNA, NOVA, REPORTED]), [
-        { task: "Map the auth flow" },
+        { profile: "reviewer" as const, task: "Map the auth flow" },
       ]).pipe(Effect.forkChild);
       // The second candidate is starting when the parent stops the run.
       yield* yieldUntil(() => fake.controls[1]?.sent("get_state") === true);
@@ -396,7 +396,7 @@ describe("model override continuation", () => {
     const nextAfter = (model: string) =>
       withService(layer, function* (service) {
         const result = yield* start(service, profiles, [
-          { task: "Map the auth flow", model: override(model) },
+          { profile: "reviewer" as const, task: "Map the auth flow", model: override(model) },
         ]);
         return decodeStartDetails(result.details).startFailures?.[0]?.admittedRun?.nextCandidate;
       });
@@ -417,7 +417,7 @@ describe("startup failure scope", () => {
     const { layer } = driverServiceFixture(fixture.driver, { notify: acknowledgeCompletions });
     return withService(layer, function* (service) {
       const result = yield* start(service, routeProfiles([LUNA, NOVA]), [
-        { task: "Map the auth flow" },
+        { profile: "reviewer" as const, task: "Map the auth flow" },
       ]);
       expect(result.structuredContent).toMatchObject({ outcome: "failed" });
       expect(fixture.spawns).toEqual([LUNA]);
@@ -437,7 +437,7 @@ describe("startup failure scope", () => {
     const { layer } = localServiceFixture({ notify: acknowledgeCompletions }, fake);
     return withService(layer, function* (service) {
       const result = yield* start(service, routeProfiles([LUNA, REPORTED]), [
-        { task: "Map the auth flow" },
+        { profile: "reviewer" as const, task: "Map the auth flow" },
       ]);
       expect(result.structuredContent).toMatchObject({ outcome: "started" });
       const [run] = yield* runViews(service);
@@ -457,7 +457,7 @@ describe("readiness probes between candidates", () => {
       const result = yield* start(
         service,
         routeProfiles([LUNA, NOVA, REPORTED]),
-        [{ task: "Map the auth flow" }],
+        [{ profile: "reviewer" as const, task: "Map the auth flow" }],
         host.registry,
       );
       expect(result.structuredContent).toMatchObject({ outcome: "started" });
@@ -485,7 +485,7 @@ describe("readiness probes between candidates", () => {
           declaredCandidate(NOVA),
           declaredCandidate(SOL, { openaiFastMode: "ultrafast" }),
         ]),
-        [{ task: "Map the auth flow" }],
+        [{ profile: "reviewer" as const, task: "Map the auth flow" }],
       );
       expect(result.structuredContent).toMatchObject({ outcome: "started" });
       expect(fixture.spawns).toEqual([LUNA, SOL]);
@@ -507,7 +507,7 @@ describe("startup fallback stops", () => {
   it.effect("names its reason when the next candidate has another write intent", () => {
     const { layer, fake } = localServiceFixture({ notify: acknowledgeCompletions });
     return withService(layer, function* (service) {
-      const agents = [{ task: "Map the auth flow" }];
+      const agents = [{ profile: "reviewer" as const, task: "Map the auth flow" }];
       const result = yield* start(
         service,
         mixedProfiles([
@@ -545,7 +545,7 @@ describe("startup fallback stops", () => {
       const result = yield* start(
         service,
         routeProfiles([LUNA, REPORTED]),
-        [{ task: "Map the auth flow" }],
+        [{ profile: "reviewer" as const, task: "Map the auth flow" }],
         inertDriver,
         replaced,
       );

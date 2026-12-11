@@ -6,7 +6,6 @@ import { listDetailMotionFromAction } from "pi-cosmic-ui/manager/list-detail";
 import { isMovementMotion, movementOffset } from "pi-cosmic-ui/manager/list-navigation";
 import type { SearchableSelectHostOptions } from "pi-cosmic-ui/manager/searchable-select";
 import { PROFILE_IDS, type ProfileCandidate, type ProfileId } from "../profiles/model.ts";
-import type { SubagentEffort } from "../domain/routing.ts";
 import {
   type ProfileRouteDraft,
   type ProfileSettingsInspection,
@@ -58,7 +57,6 @@ export interface ProfileWorkspaceOptions extends SearchableSelectHostOptions, Pr
   readonly initialFocus?: ProfileWorkspacePane | undefined;
   readonly initialAdvancedExpanded?: boolean | undefined;
   readonly initialSelections?: ReadonlyMap<ProfileId, ProfileWorkspaceSelectionMemory> | undefined;
-  readonly parentEffort: SubagentEffort;
   readonly close: () => void;
   readonly saveSession?: (() => void) | undefined;
   readonly saveDraft: (
@@ -76,7 +74,7 @@ export class ProfileWorkspaceComponent
   extends ProfileWorkspacePickers
   implements Component, Focusable
 {
-  /** A transient message for the host's status row, such as `Updating scout…`. */
+  /** A transient message for the host's status row, such as `Updating explorer…`. */
   get status() {
     return this.message;
   }
@@ -309,7 +307,6 @@ export class ProfileWorkspaceComponent
       {
         inspection: this.inspection,
         target: this.options.target,
-        parentEffort: this.options.parentEffort,
         parentModel: this.options.parentModel,
         availableModel: this.options.availableModel,
         shell: this.shell,

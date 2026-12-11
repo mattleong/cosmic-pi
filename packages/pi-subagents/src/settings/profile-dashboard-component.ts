@@ -67,7 +67,6 @@ export class ProfileDashboardComponent implements Component, Focusable {
       inspection: this.inspection,
       projectTrusted: isProjectTrusted(options.ctx),
       parentModel: options.workspace.parentModel,
-      parentEffort: options.workspace.parentEffort,
       close: (action) => {
         if (!this.current()) return;
         if (!action) this.options.workspace.close();
@@ -280,7 +279,7 @@ export class ProfileDashboardComponent implements Component, Focusable {
               new ProfileDashboardDialog({
                 ...this.host(),
                 title: "Save the session's profiles as a set",
-                body: "Copies all seven profiles. It doesn't change which set the session is based on or the default.",
+                body: "Copies all profiles. It doesn't change which set the session is based on or the default.",
                 verb: "Save",
                 kind: "name",
                 destination: { projectTrusted: isProjectTrusted(this.options.ctx) },

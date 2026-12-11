@@ -46,7 +46,7 @@ interface RunRoutePresentationInput {
 }
 
 export const projectRunRoutePresentation = (run: RunRoutePresentationInput) => {
-  const profile = sanitizeTerminalLine(run.profile ?? "generalist");
+  const profile = sanitizeTerminalLine(run.profile ?? "unknown");
   const providerModel = sanitizeTerminalLine(run.model);
   const effort = sanitizeTerminalLine(run.effort);
   const fast = run.openaiFastMode ? ` ${fastModeMark(run.openaiFastMode)}` : "";

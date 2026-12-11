@@ -184,8 +184,7 @@ const profileEnvironment = (
     contextWindow: model.contextWindow,
   })),
   ...(parent.contextTokens !== undefined && { parentContextTokens: parent.contextTokens }),
-  ...(parent.model && { parentModel: { model: parent.model, effort: parent.effort } }),
-  parentEffort: parent.effort,
+  ...(parent.model && { parentModel: parent.model }),
   forkAvailable: Boolean(parent.sessionFile && parent.leafId),
 });
 
@@ -565,7 +564,7 @@ const launchedAgent = (
 ): Effect.Effect<CustomAgent | undefined, InvalidSubagentRequestError> => {
   const name = Str.trim(rawInput.agent ?? "");
   if (!name) return Effect.undefined;
-  if (rawInput.profile !== undefined)
+  if (Str.trim(rawInput.profile ?? ""))
     return Effect.fail(
       invalidRequest(
         "agent_profile_conflict",
@@ -614,7 +613,12 @@ export const resolveProfileStart = Effect.fn("HostProfileResolution.resolveProfi
     const profiles = yield* SubagentProfileService;
     const profileSnapshot = capturedProfiles ?? (yield* profiles.capture);
     const agent = yield* launchedAgent(rawInput, profileSnapshot);
-    const selectedProfile = agent?.profile ?? (Str.trim(rawInput.profile ?? "") || "generalist");
+    const selectedProfile = agent?.profile ?? Str.trim(rawInput.profile ?? "");
+    if (!selectedProfile)
+      return yield* invalidRequest(
+        "profile_required",
+        `Choose a subagent profile (${Arr.join(PROFILE_IDS, ", ")}) or name a configured custom agent.`,
+      );
     const definition = isProfileId(selectedProfile)
       ? PROFILE_DEFINITIONS[selectedProfile]
       : undefined;

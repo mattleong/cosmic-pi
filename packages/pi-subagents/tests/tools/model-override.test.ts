@@ -91,7 +91,7 @@ describe("per-launch model override", () => {
   effectTest("an omitted override effort takes the profile default", function* () {
     const requests: StartSubagentRequest[] = [];
     yield* invokeOptionalTool(startToolFor(requests), {
-      agents: [{ task: "Map auth", profile: "scout", model: { model: "parent" } }],
+      agents: [{ task: "Map auth", profile: "explorer", model: { model: "parent" } }],
     });
     expect(requests[0]).toMatchObject({ effort: "low", effortWasExplicit: false });
   });

@@ -12,7 +12,6 @@ import {
 import { listDetailMotionFromAction } from "pi-cosmic-ui/manager/list-detail";
 import { ListDetailShell } from "pi-cosmic-ui/manager/list-detail-shell";
 import type { SubagentConfigScope } from "../config/store.ts";
-import type { SubagentEffort } from "../domain/routing.ts";
 import { isListMotion, nextListMotionIndex } from "pi-cosmic-ui/manager/list-navigation";
 import {
   SCOPE_LABELS,
@@ -62,7 +61,6 @@ interface ProfileSetPickerOptions
   readonly inspection: ProfileSettingsInspection;
   readonly projectTrusted: boolean;
   /** The parent's model and reasoning, which inherited candidates run with. */
-  readonly parentEffort?: SubagentEffort | undefined;
   readonly close: (action: ProfileSetPickerAction | undefined) => void;
 }
 
@@ -420,7 +418,6 @@ export class ProfileSetPickerComponent implements Component, Focusable {
         hintsExpanded: this.hintsExpanded,
         parentModel: this.options.parentModel,
         availableModel: this.options.availableModel,
-        parentEffort: this.options.parentEffort,
         menu: this.menu,
         prompt,
       },

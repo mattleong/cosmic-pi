@@ -27,7 +27,10 @@ const savedInspection = (seed?: SessionProfileOverrideSeed) =>
         profileSets: {
           base: {
             profiles: {
-              scout: [declaredCandidate("test/scout"), declaredCandidate("test/scout-backup")],
+              explorer: [
+                declaredCandidate("test/explorer"),
+                declaredCandidate("test/explorer-backup"),
+              ],
             },
           },
           other: { profiles: {} },
@@ -47,7 +50,7 @@ const dashboard = (options: { readonly seed?: SessionProfileOverrideSeed } = {})
   const harness = dashboardHarness({
     inspection,
     actions,
-    workspace: { initialProfile: "scout" },
+    workspace: { initialProfile: "explorer" },
   });
   return {
     ...harness,
@@ -59,14 +62,14 @@ const dashboard = (options: { readonly seed?: SessionProfileOverrideSeed } = {})
 
 const markers = (screen: string) => Arr.filter(Array.from(screen), (char) => char === "●").length;
 
-const changedScout = { candidates: [profileCandidate("test/changed")] };
+const changedExplorer = { candidates: [profileCandidate("test/changed")] };
 
 describe("session changes against the set the session is based on", () => {
   it("marks only profiles that differ from the base set and counts them in the status row", () => {
     const unchanged = dashboard();
     expect(markers(unchanged.screen())).toBe(0);
     const changed = dashboard({
-      seed: { revision: 1, overrides: { scout: changedScout, worker: changedScout } },
+      seed: { revision: 1, overrides: { explorer: changedExplorer, worker: changedExplorer } },
     });
     expect(markers(changed.screen())).toBe(2);
     const status = changed.lines()[1] ?? "";
@@ -77,9 +80,9 @@ describe("session changes against the set the session is based on", () => {
 
   it("treats an override equal to the base set as unchanged", () => {
     const same = {
-      candidates: [profileCandidate("test/scout"), profileCandidate("test/scout-backup")],
+      candidates: [profileCandidate("test/explorer"), profileCandidate("test/explorer-backup")],
     };
-    const d = dashboard({ seed: { revision: 1, overrides: { scout: same } } });
+    const d = dashboard({ seed: { revision: 1, overrides: { explorer: same } } });
     expect(markers(d.screen())).toBe(0);
   });
 
@@ -87,14 +90,14 @@ describe("session changes against the set the session is based on", () => {
     const footer = (seed?: SessionProfileOverrideSeed) =>
       sessionFooterContribution(savedInspection(seed).session).text;
     const same = {
-      candidates: [profileCandidate("test/scout"), profileCandidate("test/scout-backup")],
+      candidates: [profileCandidate("test/explorer"), profileCandidate("test/explorer-backup")],
     };
-    expect(footer({ revision: 1, overrides: { scout: same } })).toBe(footer());
-    expect(footer({ revision: 1, overrides: { scout: changedScout } })).not.toBe(footer());
+    expect(footer({ revision: 1, overrides: { explorer: same } })).toBe(footer());
+    expect(footer({ revision: 1, overrides: { explorer: changedExplorer } })).not.toBe(footer());
   });
 
   it("shows no marker and offers no save in a saved set's editor", () => {
-    const d = dashboard({ seed: { revision: 1, overrides: { scout: changedScout } } });
+    const d = dashboard({ seed: { revision: 1, overrides: { explorer: changedExplorer } } });
     d.press("\t", "j", "\r", "?");
     expect(markers(d.screen())).toBe(0);
     d.press("?");
@@ -118,16 +121,14 @@ describe("fields pane", () => {
     const models = { availableModel: () => undefined };
     const rows = profileWorkspaceRows(
       { kind: "explicit", candidates: [profileCandidate("test/a"), profileCandidate("test/b")] },
-      "scout",
-      "high",
+      "explorer",
       models,
       new Set(),
     );
     expect(Arr.every(rows, (row) => row.scope === "candidate")).toBe(true);
     const empty = profileWorkspaceRows(
       { kind: "disabled", candidates: [] },
-      "scout",
-      "high",
+      "explorer",
       models,
       new Set(),
     );
@@ -144,7 +145,7 @@ describe("fields pane", () => {
   effectTest("offers Undo only once there is a change from this visit to undo", function* () {
     let candidates = [profileCandidate("test/first"), profileCandidate("test/second")];
     const inspection = () =>
-      workspaceInspection({ revision: 1, overrides: { generalist: { candidates } } });
+      workspaceInspection({ revision: 1, overrides: { reviewer: { candidates } } });
     const saveDraft = vi.fn<ProfileWorkspaceOptions["saveDraft"]>((_target, _profile, draft) => {
       candidates = [...draft.candidates];
       const next = inspection();

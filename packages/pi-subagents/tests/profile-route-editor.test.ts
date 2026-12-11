@@ -60,13 +60,13 @@ describe("ordered profile-route editor state", () => {
     const value = inspection(
       {
         reviewer: threeRoute,
-        scout: "disabled",
+        explorer: "disabled",
         worker: candidate("bare"),
       },
       {},
     );
-    expect(load(value, "scout")).toEqual({ kind: "disabled", candidates: [] });
-    expect(load(value, "scout", "project")).toEqual({ kind: "inherit", candidates: [] });
+    expect(load(value, "explorer")).toEqual({ kind: "disabled", candidates: [] });
+    expect(load(value, "explorer", "project")).toEqual({ kind: "inherit", candidates: [] });
     expect(load(value, "reviewer", "project")).toEqual({ kind: "inherit", candidates: threeRoute });
     expect(load(value, "planner")).toEqual({
       kind: "reset",

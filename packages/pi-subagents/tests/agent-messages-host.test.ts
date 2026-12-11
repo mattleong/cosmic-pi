@@ -70,20 +70,20 @@ describe("agent messages to the main agent", () => {
     const root = rootSession();
     const { layer } = localServiceFixture({ agentMain: root.main });
     return withService(layer, function* (service) {
-      const scout = yield* service.start(request({ name: "api-scout" }));
+      const explorer = yield* service.start(request({ name: "api-explorer" }));
 
-      const woken = yield* service.agentSend(asRun(scout.id), MAIN_AGENT_ID, "Schema found.");
+      const woken = yield* service.agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Schema found.");
       expect(woken).toMatchObject({ disposition: "guided", mainState: "idle" });
       const [message, options] = root.messages()[0] ?? [];
       expect(options).toMatchObject({ triggerTurn: true });
       expect(message).toMatchObject({
         display: true,
-        details: { from: scout.id, fromName: "api-scout", to: MAIN_AGENT_ID },
+        details: { from: explorer.id, fromName: "api-explorer", to: MAIN_AGENT_ID },
       });
       expect(message?.content).toContain("Schema found.");
 
       root.setIdle(false);
-      const queued = yield* service.agentSend(asRun(scout.id), MAIN_AGENT_ID, "Also the CLI.");
+      const queued = yield* service.agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Also the CLI.");
       expect(queued.mainState).toBe("busy");
       expect(root.messages()[1]?.[1]).toMatchObject({ triggerTurn: false });
       // The busy run continues at its settle boundary so the model sees the message.
@@ -108,14 +108,14 @@ describe("agent messages to the main agent", () => {
       );
       root.setIdle(true);
       yield* TestClock.adjust("5 seconds");
-      const held = yield* service.agentSend(asRun(scout.id), MAIN_AGENT_ID, "Done.");
+      const held = yield* service.agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Done.");
       expect(held.mainState).toBe("held");
       expect(root.messages()[2]?.[1]).toMatchObject({ triggerTurn: false });
 
       root.retire();
       yield* TestClock.adjust("5 seconds");
       const refused = yield* service
-        .agentSend(asRun(scout.id), MAIN_AGENT_ID, "Anyone?")
+        .agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Anyone?")
         .pipe(Effect.flip);
       expect(refused).toMatchObject({ code: "agent_unavailable" });
     });
@@ -125,7 +125,7 @@ describe("agent messages to the main agent", () => {
     const root = rootSession();
     const { layer } = localServiceFixture({ agentMain: root.main });
     return withService(layer, function* (service) {
-      const scout = yield* service.start(request({ name: "api-scout" }));
+      const explorer = yield* service.start(request({ name: "api-explorer" }));
       yield* Effect.promise(() =>
         root.host.emit("session_before_switch", root.ctx, {
           type: "session_before_switch",
@@ -134,7 +134,7 @@ describe("agent messages to the main agent", () => {
       );
 
       const refused = yield* service
-        .agentSend(asRun(scout.id), MAIN_AGENT_ID, "Schema found.")
+        .agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Schema found.")
         .pipe(Effect.flip);
       expect(refused).toMatchObject({ code: "agent_unavailable" });
       expect(root.messages()).toHaveLength(0);
@@ -144,7 +144,7 @@ describe("agent messages to the main agent", () => {
         root.host.emit("input", root.ctx, { type: "input", text: "Go on.", source: "interactive" }),
       );
       yield* TestClock.adjust("5 seconds");
-      const woken = yield* service.agentSend(asRun(scout.id), MAIN_AGENT_ID, "Schema found.");
+      const woken = yield* service.agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Schema found.");
       expect(woken.mainState).toBe("idle");
     });
   });
@@ -153,13 +153,13 @@ describe("agent messages to the main agent", () => {
     const root = rootSession();
     const { layer } = localServiceFixture({ agentMain: root.main });
     return withService(layer, function* (service) {
-      const scout = yield* service.start(request({ name: "api-scout" }));
+      const explorer = yield* service.start(request({ name: "api-explorer" }));
       root.setBranch([
         sessionMessageEntryFixture(fauxAssistantMessage("Earlier plan."), "a-1"),
         sessionMessageEntryFixture(fauxAssistantMessage("Current plan: map the API."), "a-2"),
       ]);
       root.setIdle(false);
-      const read = yield* service.agentRead(asRun(scout.id), [MAIN_AGENT_ID]);
+      const read = yield* service.agentRead(asRun(explorer.id), [MAIN_AGENT_ID]);
       expect(read.agents).toEqual([
         expect.objectContaining({
           kind: "main",
@@ -168,7 +168,7 @@ describe("agent messages to the main agent", () => {
           truncated: false,
         }),
       ]);
-      const listed = yield* service.agentList(asRun(scout.id));
+      const listed = yield* service.agentList(asRun(explorer.id));
       expect(listed.agents).toContainEqual(expect.objectContaining({ id: "main", state: "busy" }));
     });
   });
@@ -177,7 +177,7 @@ describe("agent messages to the main agent", () => {
     const root = rootSession();
     const { layer } = localServiceFixture({ agentMain: root.main });
     return withService(layer, function* (service) {
-      const scout = yield* service.start(request({ name: "api-scout" }));
+      const explorer = yield* service.start(request({ name: "api-explorer" }));
       const reviewer = yield* service.start(request({ name: "reviewer" }));
       root.setIdle(false);
       const messageInContext = {
@@ -193,7 +193,7 @@ describe("agent messages to the main agent", () => {
       }> = [];
       for (let round = 0; round < 5; round += 1) {
         // Two senders' messages during one turn share its single continuation.
-        const first = yield* service.agentSend(asRun(scout.id), MAIN_AGENT_ID, "Finding.");
+        const first = yield* service.agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Finding.");
         const second = yield* service.agentSend(asRun(reviewer.id), MAIN_AGENT_ID, "Review.");
         const settled = yield* Effect.promise(() =>
           root.settle(
@@ -222,9 +222,9 @@ describe("agent messages to the main agent", () => {
     const root = rootSession();
     const { layer } = localServiceFixture({ agentMain: root.main });
     return withService(layer, function* (service) {
-      const scout = yield* service.start(request({ name: "api-scout" }));
+      const explorer = yield* service.start(request({ name: "api-explorer" }));
       root.retire();
-      const read = yield* service.agentRead(asRun(scout.id), [MAIN_AGENT_ID]);
+      const read = yield* service.agentRead(asRun(explorer.id), [MAIN_AGENT_ID]);
       expect(read).toEqual({
         agents: [
           expect.objectContaining({ kind: "main", state: "unavailable", textStatus: "none" }),

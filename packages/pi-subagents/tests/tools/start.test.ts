@@ -78,8 +78,8 @@ describe("subagent tool", () => {
         tool: "agent_start",
         args: {
           agents: [
-            { task: "Map the entry points", profile: "scout" },
-            { task: "Assess the finished change for regressions" },
+            { task: "Map the entry points", profile: "explorer" },
+            { profile: "reviewer", task: "Assess the finished change for regressions" },
           ],
         },
       },
@@ -88,12 +88,12 @@ describe("subagent tool", () => {
       "authenticated-caller",
     ).pipe(provideToolServices(service), Effect.orDie);
     expect(callers).toEqual([
-      ["authenticated-caller", "scout"],
-      ["authenticated-caller", "generalist"],
+      ["authenticated-caller", "explorer"],
+      ["authenticated-caller", "reviewer"],
     ]);
     expect(requests[1]).toMatchObject({
       cwd: "/child-project",
-      effort: "medium",
+      effort: "high",
       parentSessionId: "child-session",
     });
     expect(proxied.usage).toBeUndefined();
@@ -106,8 +106,8 @@ describe("subagent tool", () => {
       agents: [
         { task: "Implement token parsing", profile: "worker", isolation: "worktree" },
         { task: "Implement the docs", profile: "worker" },
-        { task: "Map the auth flow", profile: "scout", isolation: "worktree" },
-        { task: "Map billing", profile: "scout", isolation: "shared-checkout" },
+        { task: "Map the auth flow", profile: "explorer", isolation: "worktree" },
+        { task: "Map billing", profile: "explorer", isolation: "shared-checkout" },
       ],
     });
     // A read-only run still holds write-capable tools, so a requested worktree fails closed.
@@ -197,7 +197,7 @@ describe("subagent tool", () => {
     ])
       yield* step(() =>
         expect(
-          executeTool(tool, { agents: [{ task: "Review auth", ...fields }] }),
+          executeTool(tool, { agents: [{ profile: "reviewer", task: "Review auth", ...fields }] }),
         ).rejects.toMatchObject({ code: "launch_override_not_allowed" }),
       );
     expect(requests).toEqual([]);
@@ -215,7 +215,9 @@ describe("subagent tool", () => {
     });
     const tool = captureSubagentTools(service).get("agent_start");
 
-    const result = yield* invokeOptionalTool(tool, { agents: [{ task: "Review auth" }] });
+    const result = yield* invokeOptionalTool(tool, {
+      agents: [{ profile: "reviewer", task: "Review auth" }],
+    });
 
     expect(sessionOwnedStarts).toBe(1);
     expect(result?.content[0]?.text).toContain("agent-1");
@@ -226,8 +228,8 @@ describe("subagent tool", () => {
     const tool = startToolFor(requests)!;
     const prepared = tool.prepareArguments?.({
       agents: [
-        { task: "Map auth", name: "" },
-        { task: "Map billing", name: " \n " },
+        { profile: "explorer", task: "Map auth", name: "" },
+        { profile: "explorer", task: "Map billing", name: " \n " },
       ],
     });
 
@@ -247,7 +249,9 @@ describe("subagent tool", () => {
     const requests: StartSubagentRequest[] = [];
     const tool = startToolFor(requests)!;
     const name = `${Fn.pipe("long-name-", Str.repeat(30))}end`;
-    const prepared = tool.prepareArguments?.({ agents: [{ task: "Map auth", name }] });
+    const prepared = tool.prepareArguments?.({
+      agents: [{ profile: "explorer", task: "Map auth", name }],
+    });
 
     const result = yield* invokeOptionalTool(tool, prepared);
 
@@ -265,32 +269,40 @@ describe("subagent tool", () => {
     expect(Fn.pipe(contract.launches[0].name, Str.startsWith("long-name-"))).toBe(true);
   });
 
-  effectTest("rejects forged routing fields again at the host profile boundary", function* () {
-    const pi = extensionApiFixture({
-      getThinkingLevel: () => "high",
-      getActiveTools: () => ["read"],
-    });
-    const reject = (input: SubagentProfileStartSpec) =>
-      resolveProfileStart(pi, input, context, {
-        cwd: "/project",
-        projectTrusted: true,
-      }).pipe(
-        Effect.provideService(SubagentProfileService, fallbackProfileService),
-        Effect.provideService(SubagentBackendRegistry, inertDriver),
-        Effect.flip,
-        Effect.orDie,
-      );
+  effectTest(
+    "requires a profile or agent and rejects forged routing fields at the host boundary",
+    function* () {
+      const pi = extensionApiFixture({
+        getThinkingLevel: () => "high",
+        getActiveTools: () => ["read"],
+      });
+      const reject = (input: SubagentProfileStartSpec) =>
+        resolveProfileStart(pi, input, context, {
+          cwd: "/project",
+          projectTrusted: true,
+        }).pipe(
+          Effect.provideService(SubagentProfileService, fallbackProfileService),
+          Effect.provideService(SubagentBackendRegistry, inertDriver),
+          Effect.flip,
+          Effect.orDie,
+        );
 
-    for (const forged of [
-      { effort: "high" },
-      { backend: "local-cli" },
-      { routeContinuation: {} },
-      { supersedes: {} },
-    ]) {
-      const spec = { task: "Probe", ...forged };
-      expect(yield* reject(spec)).toMatchObject({ code: "launch_override_not_allowed" });
-    }
-  });
+      expect(yield* reject({ task: "Probe" })).toMatchObject({ code: "profile_required" });
+      expect(
+        yield* reject({ task: "Probe", profile: " ", model: { model: "parent" } }),
+      ).toMatchObject({ code: "profile_required" });
+
+      for (const forged of [
+        { effort: "high" },
+        { backend: "local-cli" },
+        { routeContinuation: {} },
+        { supersedes: {} },
+      ]) {
+        const spec = { profile: "reviewer", task: "Probe", ...forged };
+        expect(yield* reject(spec)).toMatchObject({ code: "launch_override_not_allowed" });
+      }
+    },
+  );
 
   effectTest("publishes request-ordered partial receipts for out-of-order launches", function* () {
     const slowLaunch = Deferred.makeUnsafe<void>();
@@ -317,6 +329,7 @@ describe("subagent tool", () => {
     });
     const tool = captureSubagentTools(service).get("agent_start")!;
     const agents = Arr.map(["launch-1", "launch-2", "launch-3"], (name) => ({
+      profile: "reviewer",
       task: "Review",
       name,
     }));

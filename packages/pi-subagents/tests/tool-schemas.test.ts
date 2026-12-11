@@ -56,9 +56,28 @@ describe("model-facing tool schemas", () => {
 });
 
 describe("subagent argument preparation", () => {
+  it("requires a profile unless the launch names a custom agent", () => {
+    for (const prepare of [prepareRootStart, prepareStart]) {
+      expect(() =>
+        prepare({ agents: [{ task: "Inspect", profile: "explorer" }, { task: "Map" }] }),
+      ).toThrow(/agents\[1\].*profile/u);
+      for (const selector of [{}, { profile: null }, { profile: "  " }]) {
+        expect(() => prepare({ agents: [{ task: "Map", ...selector }] })).toThrow(/profile/u);
+      }
+    }
+    expect(() => prepareStart({ agents: [{ task: "Map", agent: " ", profile: "" }] })).toThrow(
+      /profile/u,
+    );
+    expect(
+      prepareStart({ agents: [{ task: "Check", profile: " ", agent: "auth-reviewer" }] }),
+    ).toEqual({
+      agents: [{ task: "Check", agent: "auth-reviewer" }],
+    });
+  });
+
   it("returns Pi's coerced arguments, which Pi's own validation accepts unchanged", () => {
-    const prepared = prepareStart({ agents: [{ task: 42, name: null }] });
-    expect(prepared).toEqual({ agents: [{ task: "42" }] });
+    const prepared = prepareStart({ agents: [{ profile: "explorer", task: 42, name: null }] });
+    expect(prepared).toEqual({ agents: [{ profile: "explorer", task: "42" }] });
     expect(
       validateToolArguments(
         {
@@ -73,18 +92,18 @@ describe("subagent argument preparation", () => {
 
   it("accepts a display name longer than the bound runs keep, which launch cuts", () => {
     const name = Fn.pipe("n", Str.repeat(500));
-    expect(prepareStart({ agents: [{ task: "Map", name }] })).toEqual({
-      agents: [{ task: "Map", name }],
+    expect(prepareStart({ agents: [{ profile: "explorer", task: "Map", name }] })).toEqual({
+      agents: [{ profile: "explorer", task: "Map", name }],
     });
   });
 
   it("drops blank optional text and still rejects blank required text", () => {
-    expect(prepareStart({ agents: [{ task: "Map", name: "  ", profile: "", agent: "" }] })).toEqual(
-      { agents: [{ task: "Map" }] },
-    );
-    expect(() => prepareStart({ agents: [{ task: " ", name: "Map" }] })).toThrow(
-      /\[invalid_arguments\][\s\S]*agents\[0\]\.task/u,
-    );
+    expect(
+      prepareStart({ agents: [{ profile: "explorer", task: "Map", name: "  ", agent: "" }] }),
+    ).toEqual({ agents: [{ profile: "explorer", task: "Map" }] });
+    expect(() =>
+      prepareStart({ agents: [{ profile: "explorer", task: " ", name: "Map" }] }),
+    ).toThrow(/\[invalid_arguments\][\s\S]*agents\[0\]\.task/u);
   });
 
   // Pi substitutes `{}` for malformed tool-call JSON before `prepareArguments` runs.
@@ -129,7 +148,7 @@ describe("subagent argument preparation", () => {
         ),
         fauxAssistantMessage("resent"),
       ]);
-      yield* Effect.promise(() => session.prompt("start a scout"));
+      yield* Effect.promise(() => session.prompt("start an explorer"));
       expect(fake.getPendingResponseCount()).toBe(0);
       const result = findOrUndefined(session.messages, (message) => message.role === "toolResult");
       expect(result).toMatchObject({ toolName: "agent_start", isError: true });
@@ -141,7 +160,8 @@ describe("subagent argument preparation", () => {
   );
 
   it("rejects an unknown isolation value and names the allowed modes", () => {
-    const rejected = () => prepareRootStart({ agents: [{ task: "Edit", isolation: "sandbox" }] });
+    const rejected = () =>
+      prepareRootStart({ agents: [{ profile: "explorer", task: "Edit", isolation: "sandbox" }] });
     expect(rejected).toThrow(/\[invalid_arguments\]/u);
     expect(rejected).toThrow(/isolation/u);
     for (const mode of WRITER_WORKSPACE_MODES) expect(rejected).toThrow(mode);

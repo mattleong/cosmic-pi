@@ -41,7 +41,7 @@ interface RunRoleInput {
 
 /** A run's role: its profile, or its custom agent with the profile it resolved to. */
 export const runRoleLabel = (run: RunRoleInput): string => {
-  const profile = run.profile === undefined || run.profile === "" ? "generalist" : run.profile;
+  const profile = run.profile === undefined || run.profile === "" ? "unknown" : run.profile;
   return run.agent ? `${run.agent} (${profile})` : profile;
 };
 

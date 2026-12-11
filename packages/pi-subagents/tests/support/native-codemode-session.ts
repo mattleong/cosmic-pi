@@ -17,10 +17,9 @@ const driver: BackendDriver = {
 const profilesFor = () =>
   profileServiceFor({
     profiles: {
-      scout: [declaredCandidate("parent", { effort: "default" })],
+      explorer: [declaredCandidate("parent", { effort: "default" })],
       reviewer: [declaredCandidate("parent", { effort: "default" })],
       worker: [declaredCandidate("parent", { effort: "default", writeIntent: "writer" })],
-      generalist: [declaredCandidate("parent", { effort: "default" })],
     },
   });
 

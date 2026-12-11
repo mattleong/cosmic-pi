@@ -354,10 +354,10 @@ describe("custom agent status", () => {
 describe("custom agent discovery", () => {
   effectTest("shows each agent with its overridden candidates and invalid entries", function* () {
     const profiles = profileServiceFor({
-      profiles: { reviewer: [piMissing, piParent], scout: piMissing },
+      profiles: { reviewer: [piMissing, piParent], explorer: piMissing },
       agents: {
         restricted: agentDefinition({ effort: "low", tools: { deny: ["bash"] } }),
-        unrouted: agentDefinition({ profile: "scout", tools: { allow: ["read"] } }),
+        unrouted: agentDefinition({ profile: "explorer", tools: { allow: ["read"] } }),
         broken: agentDefinition({ unknown: true }),
       },
     });
@@ -386,7 +386,7 @@ describe("custom agent discovery", () => {
     const summary = summaryOf("agent_profiles", {}, details);
     const issues = summary?.issues ?? [];
     expect(Arr.map(issues, (issue) => issue.code)).toEqual([
-      "profile:scout:unavailable",
+      "profile:explorer:unavailable",
       "agent:unrouted:unavailable",
       "agents:invalid",
     ]);

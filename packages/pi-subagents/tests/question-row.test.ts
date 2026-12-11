@@ -25,7 +25,7 @@ const message = {
   display: true,
   content: "Internal agent procedure",
   timestamp: 0,
-  details: { version: 1, kind: "question", id: "agent-1", questionId, name: "Scout", question },
+  details: { version: 1, kind: "question", id: "agent-1", questionId, name: "Explorer", question },
 } as const;
 
 it.effect("a mounted question row resolves at the same width and retains its question", () =>

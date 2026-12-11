@@ -148,11 +148,11 @@ Each glyph has one meaning, suite-wide. Don't introduce a glyph that isn't liste
 
 ### Messages and relationships
 
-| Glyph | Meaning                                                                                     |
-| ----- | ------------------------------------------------------------------------------------------- |
-| `→`   | Toward: a message sent to its recipient, or a profile routed to its model (`scout → gpt-6`) |
-| `←`   | From: a message or reply received                                                           |
-| `◎`   | Awaited: the parent agent is waiting on this run                                            |
+| Glyph | Meaning                                                                                        |
+| ----- | ---------------------------------------------------------------------------------------------- |
+| `→`   | Toward: a message sent to its recipient, or a profile routed to its model (`explorer → gpt-6`) |
+| `←`   | From: a message or reply received                                                              |
+| `◎`   | Awaited: the parent agent is waiting on this run                                               |
 
 ### Disclosure, selection, and structure
 
@@ -297,7 +297,7 @@ Some Code Previews tool headings carry a per-tool icon, such as `📖 read`. The
 ## Identity
 
 - Show human names first. Add an ID only when two names collide, as a short suffix.
-- An agent names its profile and the model it actually runs on: `scout → openai-codex/gpt-6-luna:high ⚡`. The qualifiers after the colon are effort, `⚡` for fast mode or `⚡⚡` for ultrafast, and `(fallback)` or `(override)` when the profile's first choice wasn't used. As a row narrows, live activity gives way first, then the qualifiers, then the profile, then the human title shortens with `…` to about 12 columns; `provider/model`, the elapsed time, the tree branch, and the status glyph stay. Below that floor, the Activity manager moves the identity to a continuation line under the title rather than cut the model. The live widget keeps one line per row, so it shortens the title further and gives up a long status before the model.
+- An agent names its profile and the model it actually runs on: `explorer → openai-codex/gpt-6-luna:high ⚡`. The qualifiers after the colon are effort, `⚡` for fast mode or `⚡⚡` for ultrafast, and `(fallback)` or `(override)` when the profile's first choice wasn't used. As a row narrows, live activity gives way first, then the qualifiers, then the profile, then the human title shortens with `…` to about 12 columns; `provider/model`, the elapsed time, the tree branch, and the status glyph stay. Below that floor, the Activity manager moves the identity to a continuation line under the title rather than cut the model. The live widget keeps one line per row, so it shortens the title further and gives up a long status before the model.
 - Full IDs, PIDs, cursors, session paths, and raw routing internals belong behind a Technical disclosure.
 
 ## Errors and agent text
@@ -318,7 +318,7 @@ Some Code Previews tool headings carry a per-tool icon, such as `📖 read`. The
 - Count summaries use the Unicode minus `−` (U+2212): `+4 −2`, `+48 −7`. Diff line prefixes inside diff bodies stay ASCII `+` and `-`. Wherever a count summary is drawn as a fact (a heading, counter, note, issue detail, or `Details` line), its nonzero added count takes the diff's added colour and its nonzero removed count the removed colour, through `paintFacts`; a zero count and the rest of the fact keep the fact's tone, and the signs stay, so nothing depends on colour. A lone `+N`, such as `auth-review +1` or `(+2 uncaptured)`, is not a line count. The footer's line counts, which it shows only when nonzero, take the same colours.
 - Two more facts take a colour wherever they are drawn, through the same `paintFacts`: a problem count that is a whole fact (`1 failed` in the failed colour, `1 needs your input` in the attention colour, as Activity's stand-in line paints them), and the fast-mode marks `⚡` and `⚡⚡` in the warning colour. Other state counts (`2 running`, `1 finished`) and every other fact stay in the fact's tone, and a look-only call's glyph stays neutral. Don't paint authored prose or output.
 - A line standing in for rows that don't fit says how many and what they hold, with no separator stranded after the ellipsis: `… 9 more · 1 needs your input · 3 running`.
-- A line of facts wraps between whole facts, so no line ends with `·`, `→`, or `←`; in a heading as in a body, an arrow travels with what follows it (`Message` above `  → billing-…`). A fact too wide for its line breaks before its `→`, which then leads the continuation: `researcher` above `→ claude-bridge/claude-sonnet-5-5:medium`. Facts after a broken fact keep packing onto its last line.
+- A line of facts wraps between whole facts, so no line ends with `·`, `→`, or `←`; in a heading as in a body, an arrow travels with what follows it (`Message` above `  → billing-…`). A fact too wide for its line breaks before its `→`, which then leads the continuation: `explorer` above `→ claude-bridge/claude-sonnet-5-5:medium`. Facts after a broken fact keep packing onto its last line.
 - Wrapped lines use a hanging indent. Truncation uses `…`. Nothing is cut mid-word without an ellipsis, and a cut at a word boundary closes up before it (`Approve…`, not `Approve …`). A message cut to a length budget ends at its last whole word when that keeps most of the budget (`clipProse`, as `endElide` does for widths); only one long token is cut mid-word.
 
 ## Waiting and delivery words

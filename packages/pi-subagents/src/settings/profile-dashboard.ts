@@ -2,17 +2,12 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import {
-  invokeHostCallback,
-  isProjectTrusted,
-  notifyAtHostBoundary,
-} from "pi-cosmic-core/host-session";
+import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { isProjectTrusted, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { hasCustomSurface, openOwnedSurfacePromise } from "pi-cosmic-ui/boundary/host-surface";
 import { fullScreenKeybindingOptions } from "pi-cosmic-ui/manager/key-labels";
 import { modelSelector } from "pi-cosmic-ui/manager/model-picker";
 import { normalizeDeclaredProfileRoute, type ProfileId } from "../profiles/model.ts";
-import { decodeSubagentEffort, type SubagentEffort } from "../domain/routing.ts";
 import {
   declaredRouteForDraft,
   type ProfileRouteDraft,
@@ -32,7 +27,6 @@ import type { SubagentCommandActions } from "./controller.ts";
 type ProfileEditorPosition = Pick<ProfileWorkspaceOptions, "initialProfile" | "initialFocus">;
 
 export function openProfileDashboard(
-  pi: ExtensionAPI,
   ctx: ExtensionCommandContext,
   actions: SubagentCommandActions,
   position: ProfileEditorPosition,
@@ -74,9 +68,6 @@ export function openProfileDashboard(
         },
         () => undefined,
       );
-      const parentEffort: SubagentEffort = ctx.model
-        ? invokeHostCallback(() => decodeSubagentEffort(pi.getThinkingLevel()) ?? "high", "high")
-        : "high";
       const parentModel = ctx.model ? modelSelector(ctx.model) : undefined;
       const refreshInspection = (
         conflictMessage?: string,
@@ -182,7 +173,6 @@ export function openProfileDashboard(
             inspection,
             target: { kind: "session" },
             ...position,
-            parentEffort,
             getHeight,
             requestRender: () => tui.requestRender(),
             ...fullScreenKeybindingOptions(keybindings),

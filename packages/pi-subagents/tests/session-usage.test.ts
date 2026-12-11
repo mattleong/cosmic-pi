@@ -50,7 +50,7 @@ describe("session subagent usage", () => {
         },
       });
       yield* withService(first.layer, function* (service) {
-        yield* service.start(eventBackendRequest({ profile: "scout" }));
+        yield* service.start(eventBackendRequest({ profile: "explorer" }));
         const control = first.backend.controls[0]!;
         control.offer({ type: "usage", usage: charge(0.25) });
         yield* yieldUntil(() => first.projections.at(-1)?.runs[0]?.usage.cost === 0.25, 200);
@@ -69,7 +69,7 @@ describe("session subagent usage", () => {
           kind: SUBAGENT_USAGE_KIND,
           provider: "fake",
           model: "event-backend",
-          note: "scout",
+          note: "explorer",
           usage: { input: 10, cost: { total: 0.25 } },
         },
         { provider: "fake", model: "event-backend", usage: { cost: { total: 0.5 } } },

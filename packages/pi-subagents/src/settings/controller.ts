@@ -175,7 +175,7 @@ export function registerSubagentManagerCommand(
             }
             return modules.profiles().then(({ openProfileDashboard }) =>
               isCurrent()
-                ? openProfileDashboard(pi, invocation, actions, {
+                ? openProfileDashboard(invocation, actions, {
                     initialProfile: profile ?? PROFILE_IDS[0],
                     initialFocus: profile ? "fields" : "profiles",
                   })

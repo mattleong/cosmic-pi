@@ -126,7 +126,7 @@ const useSet = (
     return host
       .confirm(
         `Use ${label(scope, action.target.name)} in the current session?`,
-        "Replaces all seven profiles. Active runs stay unchanged. Later edits stay in the session.",
+        "Replaces all profiles. Active runs stay unchanged. Later edits stay in the session.",
         "Use",
       )
       .then((confirmed) => {

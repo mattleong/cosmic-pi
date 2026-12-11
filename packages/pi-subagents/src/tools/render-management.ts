@@ -27,19 +27,19 @@ type ModelsToolDetails = Extract<CompactSubagentToolDetails, { readonly action: 
 type RunToolDetails = Exclude<CompactSubagentToolDetails, ModelsToolDetails>;
 type AgentRouteCard = NonNullable<ModelsToolDetails["agents"]>[number];
 
-/** What a route inherits from the caller: its model, and the effort an unpinned candidate takes. */
+/** A parent model and the profile's default effort. */
 interface InheritedRoute {
   readonly model?: string | undefined;
   readonly effort?: string | undefined;
 }
 
-/** The caller's route, and the effort a profile's unpinned candidates take from it. */
+/** Resolve the model from the caller and the effort from the profile or custom agent. */
 const inheritedRoute = (
-  details: Pick<ModelsToolDetails, "parentModel" | "parentEffort">,
+  details: Pick<ModelsToolDetails, "parentModel">,
   defaultEffort?: string,
 ): InheritedRoute => ({
   model: details.parentModel,
-  effort: defaultEffort ?? details.parentEffort,
+  effort: defaultEffort,
 });
 
 /**
@@ -65,14 +65,6 @@ const candidateRoute = (
       : model
     : formatRunRoute({ model, effort, openaiFastMode });
 };
-
-/** An effort a route doesn't pin reads as the one it inherits, `effort inherit (high)`. */
-const effortFact = (effort: string | undefined, inherited: string | undefined): string =>
-  effort !== undefined
-    ? `effort ${effort}`
-    : inherited === undefined
-      ? "effort inherit"
-      : `effort inherit (${inherited})`;
 
 const PROFILE_SOURCE_LABELS = {
   session: "session override",
@@ -113,7 +105,7 @@ const effectiveRoute = (
 
 export const profileRow = (
   profile: SubagentProfileRouteCard,
-  details: Pick<ModelsToolDetails, "parentModel" | "parentEffort">,
+  details: Pick<ModelsToolDetails, "parentModel">,
 ): RouteRow => {
   const invalid = Fn.pipe(profile.source, Str.endsWith("-invalid"));
   const { writeIntent, ...effective } = effectiveRoute(
@@ -202,7 +194,7 @@ const agentDefaultEffort = (
 const profileFacts =
   (details: ModelsToolDetails) =>
   (profile: SubagentProfileRouteCard): ReadonlyArray<string> => [
-    `${profile.id}: ${eligibleCount(profile.candidates)} · defaults ${profile.defaultContext} · ${profile.defaultWriteIntent} · ${effortFact(profile.defaultEffort, details.parentEffort)}`,
+    `${profile.id}: ${eligibleCount(profile.candidates)} · defaults ${profile.defaultContext} · ${profile.defaultWriteIntent} · effort ${profile.defaultEffort}`,
     ...candidateFacts(profile.candidates, inheritedRoute(details, profile.defaultEffort), {
       context: profile.defaultContext,
       writeIntent: profile.defaultWriteIntent,
@@ -295,7 +287,6 @@ export const renderProfileRoutesComponent = (
   };
   if (!expanded) return renderComponent(lines);
   return expandedRowsBody(theme, lines, [
-    `Fallback profile: ${details.fallbackProfile}`,
     ...Arr.flatMap(details.profiles, profileFacts(details)),
     ...Arr.flatMap(agents, agentFacts(details)),
     ...Arr.map(

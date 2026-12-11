@@ -132,8 +132,8 @@ describe("Pi child agent messaging through the root coordinator", () => {
       );
       yield* Effect.gen(function* () {
         const service = yield* SubagentService;
-        const caller = yield* service.start(request({ cwd: directory, name: "api-scout" }));
-        const sibling = yield* service.start(request({ cwd: directory, name: "db-scout" }));
+        const caller = yield* service.start(request({ cwd: directory, name: "api-explorer" }));
+        const sibling = yield* service.start(request({ cwd: directory, name: "db-explorer" }));
         const [callerControl, siblingControl] = backend.controls;
         if (!callerControl || !siblingControl) return yield* Effect.die("Runs did not launch");
         const child = yield* openChild(callerControl, SessionManager.inMemory(directory), ["read"]);

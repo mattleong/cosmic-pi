@@ -526,7 +526,7 @@ export function workspaceLaunchOperations(context: WorkspaceControlContext) {
         if (resolved.writeIntent !== "writer")
           return yield* invalid(
             "workspace_launch_unavailable",
-            `The recorded launch profile ${resolved.profile ?? "generalist"} no longer starts writers. Apply or discard this workspace, or start a new writer.`,
+            `The recorded launch profile ${resolved.profile ?? "unknown"} no longer starts writers. Apply or discard this workspace, or start a new writer.`,
           );
         return resolved;
       });

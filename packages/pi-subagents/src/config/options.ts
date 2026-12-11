@@ -54,7 +54,6 @@ interface ResolvedWorktreeHooks extends Readonly<
 export interface ResolvedSubagentConfig {
   readonly globalConfigPath: string;
   readonly projectConfigPath: string;
-  readonly fallbackProfile: ProfileId;
   readonly currentProfileSet: ResolvedProfileSetSelection;
   readonly nesting: SubagentNestingPolicy;
   readonly writerWorkspaceMode: WriterWorkspaceMode;
@@ -268,7 +267,6 @@ export function resolveSubagentConfig(input: ResolveSubagentConfigInput): Resolv
   return freezeSnapshot({
     globalConfigPath: input.globalConfigPath,
     projectConfigPath: input.projectConfigPath,
-    fallbackProfile: "generalist",
     ...layeredPolicy(project, input.global),
     hooks: worktreeHooks(input.global, project),
     profiles: effective.profiles,

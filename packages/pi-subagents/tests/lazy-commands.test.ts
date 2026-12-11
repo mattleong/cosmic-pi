@@ -128,12 +128,10 @@ describe("lazy /subagents command implementations", () => {
       for (const load of [h.modules.profiles, h.modules.settings, h.modules.doctor])
         expect(load).not.toHaveBeenCalled();
       for (const args of COMMANDS) yield* Effect.promise(() => h.run(args));
-      expect(h.openProfileDashboard).toHaveBeenCalledWith(
-        expect.anything(),
-        h.ctx,
-        expect.anything(),
-        { initialProfile: "worker", initialFocus: "fields" },
-      );
+      expect(h.openProfileDashboard).toHaveBeenCalledWith(h.ctx, expect.anything(), {
+        initialProfile: "worker",
+        initialFocus: "fields",
+      });
       expect(h.settingsHandler).toHaveBeenCalledWith("delegation encouraged", h.ctx);
       expect(h.runDoctor).toHaveBeenCalledWith(h.ctx);
     }),
@@ -182,7 +180,7 @@ describe("lazy /subagents command implementations", () => {
           pending.resolve();
           yield* Effect.promise(() => running);
           const invocation =
-            h.openProfileDashboard.mock.calls[0]?.[1] ??
+            h.openProfileDashboard.mock.calls[0]?.[0] ??
             h.settingsHandler.mock.calls[0]?.[1] ??
             h.runDoctor.mock.calls[0]?.[0];
           expect(invocation?.signal).toBe(h.originalSignal);

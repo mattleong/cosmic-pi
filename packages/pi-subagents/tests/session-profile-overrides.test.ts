@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { ProjectionError } from "pi-cosmic-core";
-import { type ProfileRoute } from "../src/profiles/model.ts";
+import { PROFILE_IDS, type ProfileRoute } from "../src/profiles/model.ts";
 import { resolveProfilePlan } from "../src/profiles/resolve.ts";
 import {
   SessionProfileConflictError,
@@ -82,9 +82,9 @@ describe("session profile overrides", () => {
         );
         expect(cleared.effectiveConfig.profileSources.reviewer).toBe("project");
         expect(published).toEqual([
-          { revision: 0, baselineProfiles: 7 },
-          { revision: 1, baselineProfiles: 7 },
-          { revision: 2, baselineProfiles: 7 },
+          { revision: 0, baselineProfiles: PROFILE_IDS.length },
+          { revision: 1, baselineProfiles: PROFILE_IDS.length },
+          { revision: 2, baselineProfiles: PROFILE_IDS.length },
         ]);
       }),
   );
@@ -211,7 +211,7 @@ describe("session profile overrides", () => {
 
         const conflict = yield* service
           .patchSessionProfile({
-            profile: "scout",
+            profile: "explorer",
             route: route("openai/stale"),
             expectedRevision: initial.revision,
           })
@@ -356,7 +356,7 @@ describe("session profile overrides", () => {
       });
       const limited = yield* exhausted
         .patchSessionProfile({
-          profile: "scout",
+          profile: "explorer",
           route: route("openai/limit"),
           expectedRevision: Number.MAX_SAFE_INTEGER,
         })
@@ -374,7 +374,7 @@ describe("session profile overrides", () => {
         [
           Effect.exit(
             service.patchSessionProfile({
-              profile: "scout",
+              profile: "explorer",
               route: route("openai/one"),
               expectedRevision: initial.revision,
             }),

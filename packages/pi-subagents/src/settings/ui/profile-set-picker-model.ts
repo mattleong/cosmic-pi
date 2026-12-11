@@ -72,7 +72,7 @@ export const profileSourceLabel = (source: ProfileRouteSource): string => {
 export const ownSource = (scope: SubagentConfigScope, source: ProfileRouteSource): boolean =>
   source === scope || source === `${scope}-invalid`;
 
-/** What a set holds: `all built-in`, `2 profiles set here, rest built-in`, or `all 7 set here`. */
+/** What a set holds: `all built-in`, `2 profiles set here, rest built-in`, or `all profiles set`. */
 const setContents = (
   scope: SubagentConfigScope,
   sources: ReadonlyArray<ProfileRouteSource>,

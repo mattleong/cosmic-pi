@@ -203,7 +203,6 @@ export abstract class ProfileWorkspaceState {
     return profileWorkspaceRows(
       this.draft(),
       this.profile(),
-      this.options.parentEffort,
       this.options,
       this.selection().expanded,
     );

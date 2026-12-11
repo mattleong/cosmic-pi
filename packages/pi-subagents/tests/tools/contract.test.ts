@@ -193,8 +193,8 @@ describe("await contract", () => {
     const messages = {
       count: 2,
       arrivals: [
-        { from: "agent-7", fromName: "api-scout", text: "One.", truncated: false },
-        { from: "agent-7", fromName: "api-scout", text: "Two.", truncated: false },
+        { from: "agent-7", fromName: "api-explorer", text: "One.", truncated: false },
+        { from: "agent-7", fromName: "api-explorer", text: "Two.", truncated: false },
       ],
     };
     const contractFor = (observations: ReadonlyArray<SubagentRunObservation>) =>
@@ -214,12 +214,12 @@ describe("await contract", () => {
     };
     expect(contractFor([done, { run: view({ id: "busy" }) }])).toMatchObject({
       outcome: "message",
-      messagesFrom: [{ id: "agent-7", name: "api-scout" }],
+      messagesFrom: [{ id: "agent-7", name: "api-explorer" }],
       targets: [{ runId: "done", report: { status: "delivered" } }, { runId: "busy" }],
     });
     expect(contractFor([done])).toMatchObject({
       outcome: "finished",
-      messagesFrom: [{ id: "agent-7", name: "api-scout" }],
+      messagesFrom: [{ id: "agent-7", name: "api-explorer" }],
     });
   });
 });

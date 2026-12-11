@@ -81,20 +81,19 @@ const formatAgentDiscovery = (
 
 const formatProfileDiscovery = (
   profiles: ReadonlyArray<SubagentProfileView>,
-  fallbackProfile: ProfileId,
   agents: ReadonlyArray<SubagentAgentView>,
   invalidAgents: ReadonlyArray<SubagentInvalidAgentView>,
 ): string =>
   Arr.join(
     [
       "Profile routes · static preflight",
-      `Profile omitted → ${fallbackProfile}`,
+      "Choose a profile or a named custom agent for each launch.",
       "Each candidate lists model, effort, context, write intent, and fast mode.",
       "Static eligibility only · executable and authentication checks run at launch.",
       "",
       ...Arr.flatMap(profiles, (profile) => [
-        `${profile.id}${profile.isDefault ? " · when omitted" : ""} — ${profile.description}`,
-        `  source=${profile.source} · defaults: context=${profile.defaultContext} · intent=${profile.defaultWriteIntent} · effort=${profile.defaultEffort ?? "inherit"}`,
+        `${profile.id} — ${profile.description}`,
+        `  source=${profile.source} · defaults: context=${profile.defaultContext} · intent=${profile.defaultWriteIntent} · effort=${profile.defaultEffort}`,
         ...candidateLines(profile.candidates),
         "",
       ]),
@@ -137,7 +136,6 @@ export const executeModelsAction = Effect.fn("SubagentTools.models")(function* (
   parentContext?: SubagentParentContext,
 ): Effect.fn.Return<AgentToolResult<unknown>, InvalidSubagentRequestError, SubagentProfileService> {
   const snapshot = yield* (yield* SubagentProfileService).capture;
-  const { fallbackProfile } = snapshot.effectiveConfig;
   const ids: ReadonlyArray<ProfileId> = input.profile ? [input.profile] : PROFILE_IDS;
   const environment = yield* hostProfileEnvironment(pi, ctx, parentContext);
   const profiles = Arr.map(ids, (id): SubagentProfileView => {
@@ -148,12 +146,9 @@ export const executeModelsAction = Effect.fn("SubagentTools.models")(function* (
       id,
       description: definition.description,
       source: snapshot.effectiveConfig.profileSources[id],
-      isDefault: id === fallbackProfile,
       defaultContext: definition.defaultContext,
       defaultWriteIntent: definition.defaultWriteIntent,
-      ...(definition.defaultEffort !== undefined && {
-        defaultEffort: definition.defaultEffort,
-      }),
+      defaultEffort: definition.defaultEffort,
       candidates: candidateDiscovery(route.candidates, resolution),
     };
   });
@@ -178,21 +173,15 @@ export const executeModelsAction = Effect.fn("SubagentTools.models")(function* (
     content: [
       {
         type: "text" as const,
-        text: boundToolOutput(
-          formatProfileDiscovery(profiles, fallbackProfile, agents, invalidAgents),
-        ),
+        text: boundToolOutput(formatProfileDiscovery(profiles, agents, invalidAgents)),
       },
     ],
     details: modelDetails({
       profiles,
       agents,
       invalidAgents,
-      fallbackProfile,
-      parentModel: environment.parentModel?.model,
-      parentEffort: environment.parentEffort,
+      parentModel: environment.parentModel,
     }),
-    structuredContent: encodeSubagentContract(
-      modelsContract(profiles, fallbackProfile, agents, invalidAgents),
-    ),
+    structuredContent: encodeSubagentContract(modelsContract(profiles, agents, invalidAgents)),
   };
 });

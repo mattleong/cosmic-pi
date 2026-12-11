@@ -96,7 +96,7 @@ describe("SubagentConfigStore activation", () => {
           for (const invalidFirst of [true, false]) {
             const raw = v6({
               worker: invalidFirst ? [invalid, local] : [local, invalid],
-              scout: local,
+              explorer: local,
             });
             const { memory, store } = yield* setup(
               scope === "global"
@@ -106,8 +106,8 @@ describe("SubagentConfigStore activation", () => {
             const config = yield* store.load(CWD, AGENT, scope === "project");
             expect(config.profiles.worker.candidates).toEqual([]);
             expect(config.profileSources.worker).toBe(`${scope}-invalid`);
-            expect(config.profiles.scout.candidates[0]?.model).toBe("openai/local");
-            expect(config.profileSources.scout).toBe(scope);
+            expect(config.profiles.explorer.candidates[0]?.model).toBe("openai/local");
+            expect(config.profileSources.explorer).toBe(scope);
             expect(writes(memory)).toEqual([]);
           }
       }),
@@ -132,7 +132,6 @@ describe("SubagentConfigStore activation", () => {
         ],
       });
       expect(config.profileSources.worker).toBe("global");
-      expect(config.fallbackProfile).toBe("generalist");
       expect(config.nesting).toEqual({ maxDirectChildren: 12, maxDepth: 3, maxActiveRuns: 16 });
     }),
   );
@@ -267,24 +266,27 @@ describe("SubagentConfigStore profile writes", () => {
         declaredCandidate("openai/first", { effort: "medium" }),
         declaredCandidate("openai/second"),
       ];
-      const initial = v6({ scout: declaredCandidate("parent", { effort: "default" }), reviewer });
+      const initial = v6({
+        explorer: declaredCandidate("parent", { effort: "default" }),
+        reviewer,
+      });
       const { memory, store } = yield* setup({ [GLOBAL]: initial });
-      const scout = profileCandidate("openai-codex/gpt-6.2-sol", {
+      const explorer = profileCandidate("openai-codex/gpt-6.2-sol", {
         effort: "low",
         openaiFastMode: "ultrafast",
       });
       yield* store.patchProfile(CWD, AGENT, {
         ...at("global", initial),
         profileSet: "default",
-        profile: "scout",
-        route: scout,
+        profile: "explorer",
+        route: explorer,
       });
       expect(memory.documents.get(GLOBAL)).toEqual({
         ...initial,
-        profileSets: { default: { profiles: { scout, reviewer } } },
+        profileSets: { default: { profiles: { explorer, reviewer } } },
       });
       const refreshed = yield* store.inspect(CWD, AGENT, true);
-      expect(refreshed.config.profiles.scout.candidates[0]?.openaiFastMode).toBe("ultrafast");
+      expect(refreshed.config.profiles.explorer.candidates[0]?.openaiFastMode).toBe("ultrafast");
     }),
   );
 
@@ -314,10 +316,10 @@ describe("SubagentConfigStore profile writes", () => {
 
   it.effect("detects external edits instead of clobbering them", () =>
     Effect.gen(function* () {
-      const scoutDocument = (effort: string) =>
-        v6({ scout: declaredCandidate("parent", { effort }) });
-      const { memory, store } = yield* setup({ [GLOBAL]: scoutDocument("high") });
-      const stale = at("global", scoutDocument("low"));
+      const explorerDocument = (effort: string) =>
+        v6({ explorer: declaredCandidate("parent", { effort }) });
+      const { memory, store } = yield* setup({ [GLOBAL]: explorerDocument("high") });
+      const stale = at("global", explorerDocument("low"));
       for (const write of [
         store.patchProfile(CWD, AGENT, {
           ...stale,
@@ -333,7 +335,7 @@ describe("SubagentConfigStore profile writes", () => {
         store.patchWriterWorkspace(CWD, AGENT, { ...stale, writerWorkspaceMode: "worktree" }),
       ])
         yield* conflicts(write, GLOBAL);
-      expect(memory.documents.get(GLOBAL)).toEqual(scoutDocument("high"));
+      expect(memory.documents.get(GLOBAL)).toEqual(explorerDocument("high"));
     }),
   );
 });
@@ -350,7 +352,10 @@ describe("SubagentConfigStore custom agents", () => {
           tools: { allow: ["read", "grep"], deny: [] },
         },
       };
-      const initial = v6({ scout: declaredCandidate("parent", { effort: "default" }) }, { agents });
+      const initial = v6(
+        { explorer: declaredCandidate("parent", { effort: "default" }) },
+        { agents },
+      );
       const { memory, store } = yield* setup({ [GLOBAL]: initial });
       const loaded = yield* store.inspect(CWD, AGENT, true);
       expect(Arr.map(loaded.config.agents, (agent) => agent.name)).toEqual(["auth-reviewer"]);
@@ -396,7 +401,7 @@ describe("SubagentConfigStore profile sets", () => {
       expect(memory.documents.get(GLOBAL)?.profileSets).toEqual({
         alpha: {
           profiles: objectContaining({
-            scout: [
+            explorer: [
               {
                 model: "parent",
                 effort: "default",
@@ -407,12 +412,12 @@ describe("SubagentConfigStore profile sets", () => {
           }),
         },
       });
-      const generalist = profileCandidate("openai-codex/gpt-5.6-sol", { openaiFastMode: true });
+      const planner = profileCandidate("openai-codex/gpt-5.6-sol", { openaiFastMode: true });
       yield* store.patchProfile(CWD, AGENT, {
         ...current(),
         profileSet: "alpha",
-        profile: "generalist",
-        route: generalist,
+        profile: "planner",
+        route: planner,
       });
       yield* store.copyProfileSet(CWD, AGENT, {
         ...current(),
@@ -435,7 +440,7 @@ describe("SubagentConfigStore profile sets", () => {
       expect(memory.documents.get(GLOBAL)).toEqual({
         version: 6,
         defaultProfileSet: "main",
-        profileSets: { main: { profiles: objectContaining({ generalist }) } },
+        profileSets: { main: { profiles: objectContaining({ planner }) } },
       });
     }),
   );
@@ -467,7 +472,7 @@ describe("profile declaration visit restore", () => {
   const original: JsonObject = {
     version: 6,
     profileSets: {
-      saved: { profiles: { worker: "disabled", scout: "disabled" } },
+      saved: { profiles: { worker: "disabled", explorer: "disabled" } },
       other: { profiles: {} },
     },
     nesting: { maxDirectChildren: 3, maxDepth: 2 },
@@ -497,7 +502,7 @@ describe("profile declaration visit restore", () => {
       Effect.gen(function* () {
         const { memory, result } = yield* restore(original, { declaration });
         expect(keyOrder(savedWorker(memory.documents.get(GLOBAL)))).toEqual(keyOrder(declaration));
-        const profiles: JsonObject = { scout: "disabled", worker: declaration };
+        const profiles: JsonObject = { explorer: "disabled", worker: declaration };
         const expected = {
           ...original,
           profileSets: { saved: { profiles }, other: { profiles: {} } },

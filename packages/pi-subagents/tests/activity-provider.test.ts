@@ -355,7 +355,7 @@ describe("subagent activity provider", () => {
     const child = view({
       id: "agent-child",
       name: "Read tests",
-      profile: "scout",
+      profile: "explorer",
       parentRunId: "agent-parent",
       state: "completed",
       reportGeneration: 1,
@@ -366,19 +366,19 @@ describe("subagent activity provider", () => {
       startToolSessionEvent([], {
         toolCallId: "s",
         toolName: "agent_start",
-        args: { agents: [{ name: "Read tests", task: "List tests" }] },
+        args: { agents: [{ name: "Read tests", profile: "explorer", task: "List tests" }] },
         startedAt: 1,
       }),
       "s",
       "agent_start",
       {
-        content: envelope(`${child.id} Read tests · scout · openai-codex/gpt-6-luna:high`),
+        content: envelope(`${child.id} Read tests · explorer · openai-codex/gpt-6-luna:high`),
         details: startDetails({
           startEntries: [
             {
               index: 0,
               name: "Read tests",
-              profile: "scout",
+              profile: "explorer",
               status: "started",
               routeStatus: "selected",
               model: "openai-codex/gpt-6-luna",

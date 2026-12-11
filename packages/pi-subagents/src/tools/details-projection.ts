@@ -476,7 +476,7 @@ export const projectStartEntry = (entry: SubagentStartEntry): SubagentStartEntry
   const identity = {
     index: nonNegativeInteger(entry.index),
     name: requiredText(entry.name, MAX_NAME_CHARS, "launch"),
-    profile: requiredText(entry.profile, MAX_PROFILE_CHARS, "generalist"),
+    profile: requiredText(entry.profile, MAX_PROFILE_CHARS, "unknown"),
     ...(agent !== undefined && { agent }),
   };
   if (entry.status === "pending")
@@ -530,11 +530,10 @@ const projectProfileRouteCard = (profile: SubagentProfileView): SubagentProfileR
   id: profile.id,
   description: requiredText(profile.description, MAX_PROFILE_DESCRIPTION_CHARS, "Profile route."),
   source: profile.source,
-  isDefault: profile.isDefault,
   defaultContext: profile.defaultContext,
   defaultWriteIntent: profile.defaultWriteIntent,
   candidates: projectCandidateCards(profile.candidates),
-  ...(profile.defaultEffort !== undefined && { defaultEffort: profile.defaultEffort }),
+  defaultEffort: profile.defaultEffort,
 });
 
 const projectAgentRouteCard = (agent: SubagentAgentView): SubagentAgentRouteCard => ({

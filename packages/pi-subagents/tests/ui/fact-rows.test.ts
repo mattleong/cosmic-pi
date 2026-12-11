@@ -11,7 +11,7 @@ const theme = {
 };
 
 const spans: ReadonlyArray<FactSpan> = [
-  ["researcher", "accent"],
+  ["explorer", "accent"],
   [" · ", "dim"],
   ["openai-codex/gpt-6.1-sol high", "muted"],
   [" · ", "dim"],

@@ -111,12 +111,12 @@ describe.each(["compact", "preview"] as const)("requested line in %s rows", (sty
           agents: [
             {
               id: "agent-1",
-              name: "api-scout",
+              name: "api-explorer",
               state: "completed",
               textStatus: "text",
               truncated: false,
               source: "report",
-              facts: ["agent-1 · scout → openai-codex/gpt-5.6-sol:low"],
+              facts: ["agent-1 · explorer → openai-codex/gpt-5.6-sol:low"],
             },
           ],
           missingIds: ["agent-12"],

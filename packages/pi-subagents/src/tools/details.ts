@@ -1,8 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Order from "effect/Order";
-import type { SubagentEffort } from "../domain/routing.ts";
-import type { ProfileId } from "../profiles/model.ts";
 import type { AgentMessageArrivals } from "../run/message-watches.ts";
 import type { SubagentRunView } from "../run/model.ts";
 import { MAX_START_BATCH, MAX_TARGET_RUNS } from "../run/limits.ts";
@@ -66,9 +64,7 @@ interface ModelDetailsInput {
   readonly profiles: ReadonlyArray<SubagentProfileView>;
   readonly agents?: ReadonlyArray<SubagentAgentView> | undefined;
   readonly invalidAgents?: ReadonlyArray<SubagentInvalidAgentView> | undefined;
-  readonly fallbackProfile: ProfileId;
   readonly parentModel?: string | undefined;
-  readonly parentEffort?: SubagentEffort | undefined;
 }
 
 interface RunDetailsInput {
@@ -251,9 +247,7 @@ const modelDetailsCandidate = (input: ModelDetailsInput, stage: FitStage): Model
       agents: stage === "condensed" ? Arr.map(agents, condenseRoute) : agents,
     }),
     ...(invalidAgents.length > 0 && { invalidAgents }),
-    fallbackProfile: input.fallbackProfile,
     ...(parentModel !== undefined && { parentModel }),
-    ...(input.parentEffort !== undefined && { parentEffort: input.parentEffort }),
   };
   return stage === "condensed" ? { ...base, contentOmitted: true as const } : base;
 };

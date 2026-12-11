@@ -44,9 +44,14 @@ beforeEach(() =>
   applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }),
 );
 
-const scout = view({ id: "agent-1", name: "api-scout", profile: "scout", state: "running" });
-const finishedScout = view({
-  ...scout,
+const explorer = view({
+  id: "agent-1",
+  name: "api-explorer",
+  profile: "explorer",
+  state: "running",
+});
+const finishedExplorer = view({
+  ...explorer,
   state: "completed",
   parentRunId: "root",
   depth: 1,
@@ -67,15 +72,15 @@ const READ: AgentReadResult = {
     },
     {
       kind: "run",
-      id: scout.id,
-      name: scout.name,
+      id: explorer.id,
+      name: explorer.name,
       state: "completed",
       textStatus: "text",
       text: "Found the schema in src/api.ts.",
       truncated: true,
       source: "report",
       reportGeneration: 1,
-      run: finishedScout,
+      run: finishedExplorer,
     },
   ],
   missingIds: ["agent-gone"],
@@ -102,17 +107,17 @@ const agentService = () =>
           agents: [
             { id: MAIN_AGENT_ID, name: MAIN_AGENT_ID, kind: "main", state: "idle", self: true },
             {
-              id: scout.id,
-              name: scout.name,
+              id: explorer.id,
+              name: explorer.name,
               kind: "run",
               state: "running",
               parentId: MAIN_AGENT_ID,
               depth: 1,
-              profile: "scout",
+              profile: "explorer",
               task: "Map the API",
               self: false,
               run: view({
-                ...scout,
+                ...explorer,
                 parentRunId: "root",
                 writeIntent: "writer",
                 writerWorkspaceMode: "worktree",
@@ -137,7 +142,7 @@ const agentService = () =>
         return {
           messageId: "message-1",
           to,
-          name: scout.name,
+          name: explorer.name,
           disposition: "guided" as const,
         };
       });
@@ -164,7 +169,7 @@ describe("agent tools", () => {
 
       // A read that names no agent lists every one.
       const listed = yield* Effect.promise(() => executeTool(tools.get("agent_read")!, {}));
-      expect(listed.content[0]?.text).toContain('agent-1 "api-scout"');
+      expect(listed.content[0]?.text).toContain('agent-1 "api-explorer"');
       expect(decodeAgentListContract(listed.structuredContent)).toMatchObject({
         tool: "agent_read",
         view: "list",
@@ -173,7 +178,7 @@ describe("agent tools", () => {
           {
             id: "agent-1",
             parentId: "main",
-            profile: "scout",
+            profile: "explorer",
             task: "Map the API",
             model: "openai-codex/gpt-5.6-sol:high",
             writeIntent: "writer",
@@ -349,7 +354,7 @@ describe("agent tools", () => {
     const text = Arr.join(
       [
         `the main agent (busy), latest assistant message:\n${READ.agents[0]?.text ?? ""}`,
-        `agent-1 "api-scout" (completed, report 1), report (truncated):\nFound the schema in src/api.ts.`,
+        `agent-1 "api-explorer" (completed, report 1), report (truncated):\nFound the schema in src/api.ts.`,
       ],
       "\n\n",
     );
@@ -361,7 +366,7 @@ describe("agent tools", () => {
         { id: "main", name: "main", state: "busy", textStatus: "text", truncated: false },
         {
           id: "agent-1",
-          name: "api-scout",
+          name: "api-explorer",
           state: "completed",
           textStatus: "text",
           truncated: true,

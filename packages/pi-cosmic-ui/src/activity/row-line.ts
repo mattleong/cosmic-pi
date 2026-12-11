@@ -79,7 +79,7 @@ export const activityModelLabel = (
 ): string | undefined =>
   row.model ? (row.modelDetail ? `${row.model}:${row.modelDetail}` : row.model) : undefined;
 
-/** An agent's profile and the model it runs on, joined as `scout → provider/model:effort`. */
+/** An agent's profile and the model it runs on, joined as `explorer → provider/model:effort`. */
 export const activityAgentIdentity = (
   row: Pick<ActivityRow, "profile" | "model" | "modelDetail">,
 ): string | undefined => {

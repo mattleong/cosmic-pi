@@ -53,7 +53,6 @@ interface CandidateFieldChangeOptions {
   readonly supportedEfforts?: ReadonlyArray<SubagentEffort> | undefined;
   readonly fastModes?: ProfileFastModes | undefined;
   readonly profile?: ProfileId | undefined;
-  readonly parentEffort?: SubagentEffort | undefined;
 }
 
 interface CandidateFieldChoice {
@@ -78,31 +77,16 @@ const draftKindLabel = (draft: ProfileRouteDraft, scope: ProfileSettingsScope): 
   return Fn.absurd(draft.kind);
 };
 
-const profileDefaultEffort = (profile: ProfileId): SubagentEffort | undefined => {
-  const definition = PROFILE_DEFINITIONS[profile];
-  return "defaultEffort" in definition ? definition.defaultEffort : undefined;
-};
-
 /** The reasoning level a candidate runs with, resolving the profile default. */
-export const candidateEffortLevel = (
-  profile: ProfileId,
-  candidate: ProfileCandidate,
-  parentEffort: SubagentEffort,
-): string =>
-  candidate.effort === "default"
-    ? (profileDefaultEffort(profile) ?? parentEffort)
-    : candidate.effort;
+export const candidateEffortLevel = (profile: ProfileId, candidate: ProfileCandidate): string =>
+  candidate.effort === "default" ? PROFILE_DEFINITIONS[profile].defaultEffort : candidate.effort;
 
 /** An unpinned reasoning level reads as the level it inherits, such as `inherit (low)`. */
 export const inheritedEffortLabel = (level: string): string => `inherit (${level})`;
 
-export const candidateEffortLabel = (
-  profile: ProfileId,
-  candidate: ProfileCandidate,
-  parentEffort: SubagentEffort,
-): string =>
+export const candidateEffortLabel = (profile: ProfileId, candidate: ProfileCandidate): string =>
   candidate.effort === "default"
-    ? inheritedEffortLabel(candidateEffortLevel(profile, candidate, parentEffort))
+    ? inheritedEffortLabel(candidateEffortLevel(profile, candidate))
     : candidate.effort;
 
 /**
@@ -189,7 +173,6 @@ const advancedCandidateRows = (
 export const candidateFieldRows = (
   candidate: ProfileCandidate,
   profile: ProfileId,
-  parentEffort: SubagentEffort,
   models: ProfileEditorModels,
   advancedExpanded = false,
 ): ReadonlyArray<ProfileWorkspaceFieldRow> => {
@@ -205,7 +188,7 @@ export const candidateFieldRows = (
     {
       field: "effort",
       label: "Reasoning",
-      value: candidateEffortLabel(profile, candidate, parentEffort),
+      value: candidateEffortLabel(profile, candidate),
       fixed: false,
     },
     { field: "writeIntent", label: "File access", value: candidate.writeIntent, fixed: false },
@@ -237,7 +220,6 @@ export type ProfileWorkspaceRow = ProfileWorkspaceFieldRow &
 export const profileWorkspaceRows = (
   draft: ProfileRouteDraft,
   profile: ProfileId,
-  parentEffort: SubagentEffort,
   models: ProfileEditorModels,
   expanded: ReadonlySet<number>,
 ): ReadonlyArray<ProfileWorkspaceRow> =>
@@ -257,13 +239,7 @@ export const profileWorkspaceRows = (
       ]
     : Arr.flatMap(draft.candidates, (candidate, candidateIndex) =>
         Arr.map(
-          candidateFieldRows(
-            candidate,
-            profile,
-            parentEffort,
-            models,
-            expanded.has(candidateIndex),
-          ),
+          candidateFieldRows(candidate, profile, models, expanded.has(candidateIndex)),
           (row): ProfileWorkspaceRow => ({ ...row, scope: "candidate", candidateIndex }),
         ),
       );
@@ -275,8 +251,9 @@ export const candidateFieldChoices = (
   options: CandidateFieldChangeOptions,
 ): ReadonlyArray<CandidateFieldChoice> => {
   if (field === "effort") {
-    const effectiveDefault =
-      (options.profile ? profileDefaultEffort(options.profile) : undefined) ?? options.parentEffort;
+    const effectiveDefault = options.profile
+      ? PROFILE_DEFINITIONS[options.profile].defaultEffort
+      : undefined;
     return [
       {
         value: "default",

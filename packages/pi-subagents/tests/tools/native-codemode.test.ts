@@ -56,7 +56,7 @@ describe("native scripted subagent workflows", () => {
             `
         const r = await tools.agent_start({agents:[
           {task:'Implementation belongs to the main agent',profile:'worker'},
-          {task:'Map the entry points',profile:'scout',name:'entry-scout'}
+          {task:'Map the entry points',profile:'explorer',name:'entry-explorer'}
         ]});
         ${print("r")}
       `,
@@ -68,7 +68,7 @@ describe("native scripted subagent workflows", () => {
             outcome: "partial",
             launches: [
               { index: 0, status: "failed", failure: { code: "scripted_writer_not_supported" } },
-              { index: 1, status: "started", runId: "agent-1", name: "entry-scout" },
+              { index: 1, status: "started", runId: "agent-1", name: "entry-explorer" },
             ],
           });
           expect(Arr.map(requests, (started) => started.writeIntent)).toEqual(["read-only"]);
@@ -159,7 +159,7 @@ describe("native scripted subagent workflows", () => {
           const h = yield* nativeCodemodeSession(service);
           const started = yield* h.run(
             `
-            const r = await tools.agent_start({agents:[{task:"Map the entry points",profile:"scout"}]});
+            const r = await tools.agent_start({agents:[{task:"Map the entry points",profile:"explorer"}]});
             ${print("r")}
           `,
             callId,

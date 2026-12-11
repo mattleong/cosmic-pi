@@ -32,7 +32,7 @@ For scoped parallel implementation, give shared-checkout writers disjoint task s
 
 - Use `agent_await` rather than polling `agent_read`. "Finished" means completed, failed, or stopped.
 - A question returns the wait early so the parent can answer it with `agent_send` and await again. A message to a paused or finished Pi run resumes it.
-- When a failed run names its next candidate, start a new run with that model before choosing a `generalist` replacement.
+- When a failed run names its next candidate, start a new run with that model and the same profile or named agent.
 - Set an item's `model` only when the user asks for a specific model or a failed run names its next candidate. That launch tries only that model, so its failure names no further candidate.
 - Shared-checkout writers in one cwd have no file claims and are not isolated from each other; scope their tasks so they don't overlap.
 

@@ -111,11 +111,16 @@ describe("profile start on a retired session", () => {
         Effect.gen(function* () {
           const session = retirableSession();
           session.retire();
-          const error = yield* resolveProfileStart(session.pi, { task: "Review" }, session.ctx, {
-            cwd: "/project",
-            projectTrusted: true,
-            ...(parent && { parentContext: parent }),
-          }).pipe(
+          const error = yield* resolveProfileStart(
+            session.pi,
+            { profile: "reviewer", task: "Review" },
+            session.ctx,
+            {
+              cwd: "/project",
+              projectTrusted: true,
+              ...(parent && { parentContext: parent }),
+            },
+          ).pipe(
             Effect.provideService(SubagentProfileService, profileServiceFor(undefined)),
             Effect.provideService(SubagentBackendRegistry, inertDriver),
             Effect.flip,
@@ -152,7 +157,7 @@ describe("tool and doctor host reads on a retired session", () => {
       // The service double dies on any launch, so a typed failure proves none was attempted.
       const error = yield* execute(session, {
         tool: "agent_start",
-        args: { agents: [{ task: "Review" }] },
+        args: { agents: [{ profile: "reviewer", task: "Review" }] },
       });
       expect(error).toMatchObject({ code: "host_session_unavailable" });
     }),

@@ -35,7 +35,6 @@ import {
   type ProfileId,
   type ProfileCandidate,
 } from "../../profiles/model.ts";
-import type { SubagentEffort } from "../../domain/routing.ts";
 import {
   loadProfileRouteDraft,
   profileRouteOptionLabel,
@@ -71,7 +70,6 @@ export interface ProfileWorkspaceConfirmation {
 interface ProfileWorkspaceRenderState extends ProfileEditorModels {
   readonly inspection: ProfileSettingsInspection;
   readonly target: ProfileWorkspaceTarget;
-  readonly parentEffort: SubagentEffort;
   /** Pane focus, the profile selection, and the arrangement. */
   readonly shell: ListDetailShell;
   readonly candidateIndex: number;
@@ -102,19 +100,18 @@ interface ProfileWorkspaceRenderOptions {
 const selectedProfile = (state: ProfileWorkspaceRenderState): ProfileId =>
   PROFILE_IDS[state.shell.state.selected] ?? PROFILE_IDS[0];
 const editorRows = (state: ProfileWorkspaceRenderState, profile: ProfileId) =>
-  profileWorkspaceRows(state.draft, profile, state.parentEffort, state, state.expandedCandidates);
+  profileWorkspaceRows(state.draft, profile, state, state.expandedCandidates);
 const focusedPane = (state: ProfileWorkspaceRenderState): ListDetailPane =>
   state.choices ? "detail" : state.shell.state.pane;
 
 const workspaceCandidateSummary = (
   candidate: ProfileCandidate,
   profile: ProfileId,
-  parentEffort: SubagentEffort,
   width: number,
   models: ProfileEditorModels,
   theme: Theme,
 ): string => {
-  const effort = candidateEffortLabel(profile, candidate, parentEffort);
+  const effort = candidateEffortLabel(profile, candidate);
   const fast = candidateFastMark(candidate, models);
   const metadata = `${theme.fg("muted", effort)}${theme.fg("warning", fast)}`;
   const modelWidth = Math.max(0, width - visibleWidth(metadata) - 3);
@@ -179,11 +176,9 @@ const profileTableRows = (
             : "disabled",
       ),
       // An inherited level reads `inherit (low)` like the editor pane, unless the list is narrow.
-      effort: first
-        ? `${theme.fg(effortTone, candidateEffortLabel(profile, first, state.parentEffort))}${fast}`
-        : "",
+      effort: first ? `${theme.fg(effortTone, candidateEffortLabel(profile, first))}${fast}` : "",
       shortEffort: first
-        ? `${theme.fg(effortTone, candidateEffortLevel(profile, first, state.parentEffort))}${fast}`
+        ? `${theme.fg(effortTone, candidateEffortLevel(profile, first))}${fast}`
         : "",
       fallbacks: Math.max(0, draft.candidates.length - 1),
       changed: state.changedProfiles.has(profile),
@@ -515,7 +510,6 @@ const compactLines = (
     ? workspaceCandidateSummary(
         candidate,
         profile,
-        state.parentEffort,
         Math.max(0, width - visibleWidth(prefix)),
         state,
         theme,

@@ -39,7 +39,10 @@ const startTasks = (service: SubagentServiceContract, tasks: ReadonlyArray<strin
   executeSubagentActionEffect(
     extensionApiFixture({ getThinkingLevel: () => "high", getActiveTools: () => ["read"] }),
     { cwd: "/project", projectTrusted: true },
-    { tool: "agent_start", args: { agents: Arr.map(tasks, (task) => ({ task })) } },
+    {
+      tool: "agent_start",
+      args: { agents: Arr.map(tasks, (task) => ({ task, profile: "reviewer" as const })) },
+    },
     undefined,
     context,
   ).pipe(provideToolServices(service));

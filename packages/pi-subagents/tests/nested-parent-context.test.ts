@@ -205,11 +205,11 @@ describe("authenticated immediate-parent context", () => {
         effort = "minimal";
         yield* call({
           tool: "agent_start",
-          args: { agents: [{ task: "Continue bounded analysis" }] },
+          args: { agents: [{ profile: "explorer", task: "Continue bounded analysis" }] },
         });
         expect(backend.launches[2]).toMatchObject({
           model: "openai/changed-child-model",
-          effort: "minimal",
+          effort: "low",
         });
         tokens = 900;
         const oversized = yield* call({
@@ -225,7 +225,7 @@ describe("authenticated immediate-parent context", () => {
         selectedModel = undefined;
         const missingModel = yield* call({
           tool: "agent_start",
-          args: { agents: [{ task: "No selected parent model" }] },
+          args: { agents: [{ profile: "explorer", task: "No selected parent model" }] },
         });
         expect(missingModel.structuredContent).toMatchObject({ outcome: "failed" });
         expect(backend.launches).toHaveLength(3);
@@ -249,7 +249,9 @@ describe("authenticated immediate-parent context", () => {
           { cwd: directory, projectTrusted: true },
           {
             tool: "agent_start",
-            args: { agents: [{ task: "Root still inherits its own context" }] },
+            args: {
+              agents: [{ profile: "explorer", task: "Root still inherits its own context" }],
+            },
           },
           undefined,
           rootCtx,
@@ -326,7 +328,7 @@ describe("authenticated immediate-parent context", () => {
           requestId: "requested-fork",
           ...encodeSubagentProxyInput({
             tool: "agent_start",
-            args: { agents: [{ task: "Missing context", profile: "scout", context: "fork" }] },
+            args: { agents: [{ task: "Missing context", profile: "explorer", context: "fork" }] },
           }),
         });
         expect(requestedFork.structuredContent).toMatchObject({
