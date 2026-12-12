@@ -22,6 +22,7 @@ import {
   registerBackgroundTaskActivity,
 } from "../src/boundary/host-activity.ts";
 import { taskProjectionBridge } from "../src/boundary/host-ui.ts";
+import { LogBuffer } from "../src/task/log-buffer.ts";
 import type { BackgroundTaskView } from "../src/task/model.ts";
 import { TerminalTextNormalizer } from "../src/task/terminal-text.ts";
 import { taskStatus } from "./support/task-service-double.ts";
@@ -93,6 +94,30 @@ describe("background task activity provider", () => {
       tasks: [{ ...task, logs, state: "exited", exitCode: 0, endedAt: 2 }],
     });
     expect(JSON.stringify(finished)).not.toContain("tick 18");
+  });
+
+  it("separates streams mid-line but joins fragments within each stream", () => {
+    const logs = new LogBuffer()
+      .append("stdout", "building", 1, 16_000)
+      .append("stderr", "error: ", 2, 16_000)
+      .append("stderr", "missing file", 3, 16_000)
+      .append("stdout", "retrying\n", 4, 16_000)
+      .append("stderr", "attempt ", 5, 16_000)
+      .append("stderr", "two\n", 6, 16_000);
+    const projection = { tasks: [{ ...task, logs: logs.events }] };
+    const detail = detailText(backgroundTaskActivityDetail(projection, "task"));
+    expect(detail).toContain("building\nerror: missing file\nretrying\nattempt two\n");
+    expect(backgroundTaskActivityItems(projection)[0]?.summary).toBe("attempt two");
+  });
+
+  it("charges stream separators to the detail tail without cutting the newest output", () => {
+    const logs = new LogBuffer()
+      .append("stdout", `old🙂${Fn.pipe("x", Str.repeat(11_995))}`, 1, 16_000)
+      .append("stderr", "end", 2, 16_000);
+    const projection = { tasks: [{ ...task, logs: logs.events }] };
+    const output = backgroundTaskActivityDetail(projection, "task")?.sections[0]?.body ?? "";
+    expect(output.length).toBeLessThanOrEqual(12_000);
+    expect(output).toMatch(/^x+\nend$/u);
   });
 
   it("offers clearing finished tasks as an action on the whole Tasks section", () => {

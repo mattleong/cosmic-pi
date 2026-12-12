@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
+import { logOutput } from "../task/log-text.ts";
 import {
   isActiveTaskState,
   sortTasksByActivity,
@@ -59,13 +60,9 @@ const LATEST_LINE_EVENTS = 8;
 /** The last line a live task printed, so its widget row shows progress rather than a timer. */
 const latestOutputLine = (task: BackgroundTaskView): string | undefined => {
   if (!isActiveTaskState(task.state)) return undefined;
-  for (const event of Arr.reverse(task.logs.slice(-LATEST_LINE_EVENTS))) {
-    const line = Arr.findLast(Str.split(event.text, "\n"), (part) =>
-      Str.isNonEmpty(Str.trim(part)),
-    );
-    if (Option.isSome(line)) return bounded(sanitizeTerminalLine(Str.trim(line.value)), 200);
-  }
-  return undefined;
+  const text = logOutput(task.logs.slice(-LATEST_LINE_EVENTS));
+  const line = Arr.findLast(Str.split(text, "\n"), (part) => Str.isNonEmpty(Str.trim(part)));
+  return Option.isSome(line) ? bounded(sanitizeTerminalLine(line.value), 200) : undefined;
 };
 
 export function backgroundTaskActivityItems(
@@ -139,15 +136,17 @@ const clockTime = (epochMilliseconds: number, now: number): string =>
     onSome: (at) => formatClockTime(at, now),
   });
 
+const OUTPUT_CHARS = 12_000;
+
 const logTail = (task: BackgroundTaskView): string => {
-  let remaining = 12_000;
-  const chunks: string[] = [];
-  for (let index = task.logs.length - 1; index >= 0 && remaining > 0; index -= 1) {
-    const text = safeTextSuffix(task.logs[index]?.text ?? "", remaining);
-    chunks.push(text);
-    remaining -= text.length;
+  // Select only the events the tail can need, then count inserted stream breaks in the cut.
+  let start = task.logs.length;
+  let remaining = OUTPUT_CHARS;
+  while (start > 0 && remaining > 0) {
+    start -= 1;
+    remaining -= task.logs[start]?.text.length ?? 0;
   }
-  return Arr.join(Arr.reverse(chunks), "");
+  return safeTextSuffix(logOutput(task.logs.slice(start)), OUTPUT_CHARS);
 };
 
 /** What went wrong, in the same words the task's transcript row uses. */
@@ -173,7 +172,7 @@ export function backgroundTaskActivityDetail(
       ...(failure ? [{ body: failure }] : []),
       {
         title: dropped ? `Output · earlier ${dropped}` : "Output",
-        body: output ? bounded(output, 12_000) : "No output yet",
+        body: output ? bounded(output, OUTPUT_CHARS) : "No output yet",
       },
       { title: "Command", body: bounded(task.command, 2_000) },
     ],

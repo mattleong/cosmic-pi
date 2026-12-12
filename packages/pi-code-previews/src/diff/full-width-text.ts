@@ -6,6 +6,9 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { codePreviewPerformanceConfig, codePreviewSettings } from "../config/state";
 import type { CodePreviewSettings } from "../config/schema";
+import { clipToWidth } from "pi-cosmic-ui/manager";
+import { renderExpansionAffordance } from "pi-cosmic-ui/tool";
+import { isAffordanceRow, showsAffordance } from "../preview/affordance-row";
 import { wrapAnsiToWidth } from "../shared/terminal-text";
 import { DIFF_ADD_MARKER, DIFF_REMOVE_MARKER } from "./parse";
 
@@ -19,30 +22,51 @@ export class FullWidthDiffText implements Component {
   private readonly text: string;
   private readonly theme: Theme | undefined;
   private readonly intensity: CodePreviewSettings["diffIntensity"];
-  private readonly maxRows = codePreviewPerformanceConfig.diffWrapRows;
+  private readonly rowsPerLine: number;
+  private readonly rowLimit: number;
 
-  constructor(text: string, theme?: Theme, intensity = codePreviewSettings.diffIntensity) {
+  constructor(
+    text: string,
+    theme?: Theme,
+    options: {
+      readonly expanded?: boolean;
+      readonly intensity?: CodePreviewSettings["diffIntensity"];
+      readonly collapsedRows?: number;
+    } = {},
+  ) {
     this.text = text;
     this.theme = theme;
-    this.intensity = intensity;
+    this.intensity = options.intensity ?? codePreviewSettings.diffIntensity;
+    // An expanded diff may be the only copy of the requested text.
+    this.rowsPerLine = options.expanded ? Infinity : codePreviewPerformanceConfig.diffWrapRows;
+    this.rowLimit = options.expanded ? Infinity : (options.collapsedRows ?? Infinity);
   }
 
   render(width: number): string[] {
     if (this.cachedWidth === width && this.cachedRows) return this.cachedRows;
     const diffBackground = createDiffBackgroundResolver(this.intensity, this.theme);
     const rows: string[] = [];
+    let clipped = false;
+    const onTruncate = () => {
+      clipped = true;
+    };
     for (const rawLine of Str.split(this.text, "\n")) {
+      if (rows.length >= this.rowLimit) {
+        if (isAffordanceRow(rawLine)) rows.push(clipToWidth(rawLine, width));
+        else clipped = true;
+        break;
+      }
       const { kind, line } = parseMarkedDiffLine(rawLine);
       const continuation = continuationPrefix(line);
       const wrappedRows = wrapAnsiToWidth(
         line,
         width,
-        this.maxRows,
+        Math.min(this.rowsPerLine, this.rowLimit - rows.length),
         visibleWidth(continuation) < width ? continuation : "",
-        { breakAtWords: true },
+        { breakAtWords: true, onTruncate },
       );
       if (!kind) {
-        rows.push(...wrappedRows);
+        for (const row of wrappedRows) rows.push(row);
         continue;
       }
       for (const row of wrappedRows) {
@@ -50,6 +74,8 @@ export class FullWidthDiffText implements Component {
         rows.push(diffLineBg(kind, row + padding, diffBackground));
       }
     }
+    if (clipped && this.theme && !showsAffordance(rows))
+      rows.push(clipToWidth(renderExpansionAffordance("more diff", false, this.theme), width));
     this.cachedWidth = width;
     this.cachedRows = rows;
     return rows;

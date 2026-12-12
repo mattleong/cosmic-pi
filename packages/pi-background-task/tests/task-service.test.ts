@@ -758,11 +758,29 @@ describe("BackgroundTaskService", () => {
     });
   });
 
+  it.effect("counts mid-line stream changes toward the recent failure window", () => {
+    const harness = serviceHarness();
+    return harness.run(function* (service) {
+      const started = yield* service.start(taskInput());
+      const control = harness.control();
+      control.offer("stderr", "Error: stale diagnostic");
+      for (let step = 0; step < 100; step += 1) {
+        control.offer("stdout", "building");
+        control.offer("stderr", "progress");
+      }
+      control.offer("stdout", "FAIL missing module");
+      control.complete({ exitCode: 1 });
+      const { snapshot } = yield* service.wait(exitWait(started.id));
+      expect(snapshot.failureCause).toContain("missing module");
+    });
+  });
+
   it.effect("keeps one redacted, bounded line of a failed task's output in memory", () => {
     const harness = serviceHarness();
     return harness.run(function* (service) {
       const started = yield* service.start(taskInput({ command: "check" }));
-      yield* emitAndRead(service, harness.controls[0], started.id, 0, "building\n> vitest run\n");
+      // Progress without a newline must not hide a failure on the other stream.
+      yield* emitAndRead(service, harness.controls[0], started.id, 0, "building\n> vitest run");
       yield* emitAndRead(
         service,
         harness.controls[0],

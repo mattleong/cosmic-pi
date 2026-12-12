@@ -156,7 +156,7 @@ export function editPreviewRenderers(cwd: string): PreviewRenderers {
             highlight: active,
           }),
           theme,
-          settings.diffIntensity,
+          { intensity: settings.diffIntensity, expanded },
         );
       const previewKey = previewCacheKey(
         [diff],
@@ -250,7 +250,7 @@ function renderEditCallPreview(
   let text = `${theme.fg("muted", "proposed edit")}${counts}${blocks}\n${Arr.join(sections, "\n")}`;
   if (shown < operations.length)
     text += showingFooter(theme, operations.length - shown, "edit block");
-  return new FullWidthDiffText(text, theme, settings.diffIntensity);
+  return new FullWidthDiffText(text, theme, { intensity: settings.diffIntensity, expanded });
 }
 
 function formatEditSummary(summary: DiffSummary, limit: number, theme: Theme): string {

@@ -116,8 +116,8 @@ export interface SessionViewOptions {
   readonly transcript: SessionTranscript;
   /** The run as the projection shows it now; `undefined` once it is gone. */
   readonly getRun: () => SubagentRunView | undefined;
-  readonly onSubmit: (text: string) => void;
-  readonly onInterrupt: () => void;
+  readonly onSubmit: (text: string, run: SubagentRunView) => void;
+  readonly onInterrupt: (run: SubagentRunView) => void;
   readonly onLeave: () => void;
 }
 
@@ -149,10 +149,11 @@ export class SubagentSessionView implements Component, Focusable {
       this.notice = undefined;
       this.top = undefined;
       const run = options.getRun();
+      if (!run) return this.editor.setText(text);
       // Only a message steering a working turn waits in the run's queue: a reply answers its
       // question at once, and a resume starts the next turn with it.
-      if (run && sessionSubmitKind(run) === "send") this.queued.push(text);
-      options.onSubmit(text);
+      if (sessionSubmitKind(run) === "send") this.queued.push(text);
+      options.onSubmit(text, run);
     };
   }
 
@@ -204,7 +205,7 @@ export class SubagentSessionView implements Component, Focusable {
       invokeHostCallback(() => keybindings.matches(data, id), false);
     const run = this.options.getRun();
     if (matches("app.interrupt")) {
-      if (run && canInterruptRun(run)) this.options.onInterrupt();
+      if (run && canInterruptRun(run)) this.options.onInterrupt(run);
       else this.options.onLeave();
       return;
     }

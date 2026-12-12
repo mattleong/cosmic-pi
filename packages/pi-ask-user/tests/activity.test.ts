@@ -4,6 +4,7 @@ import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as TestClock from "effect/testing/TestClock";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { RESUME_HINT } from "../src/boundary/host-ui.ts";
 import { makeActivityFixture as fixture } from "./support/activity.ts";
@@ -49,6 +50,20 @@ it.effect(
       expect(cancelled).toBe(1);
       f.activity.dispose();
     }),
+);
+
+it.effect("dates a failed questionnaire at settlement, not admission or later publication", () =>
+  Effect.gen(function* () {
+    const f = fixture();
+    yield* f.activity.observer.admitted("first", request, Effect.void);
+    yield* TestClock.adjust("5 seconds");
+    yield* f.activity.observer.settled("first", "failed");
+    expect(f.items()[0]).toMatchObject({ status: "failed", endedAt: 5_000, actions: [] });
+    yield* TestClock.adjust("10 minutes");
+    yield* f.activity.observer.admitted("second", request, Effect.void);
+    expect(f.items()[0]?.endedAt).toBe(5_000);
+    f.activity.dispose();
+  }),
 );
 
 it.effect("tells Activity how to resume a hidden questionnaire, and only while it is hidden", () =>

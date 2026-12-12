@@ -126,20 +126,23 @@ describe("activity presentation", () => {
     scrolled.advance(withStatus(scrolled.row(), "done", { revision: "2", endedAt: 2 }));
     expect(scrolled.loads.length).toBe(loaded);
   });
-  it("records a failure as inspected only once its detail has been on screen", () => {
-    const presentation = freshActivityPresentation();
-    const failed = activityRow("flaky", "failed", undefined, { kind: "command", endedAt: 1 });
-    const narrow = mountActivity(() => [failed], { presentation });
-    narrow.component.render(57);
-    expect(hiddenWidgetFailures([failed], 2, presentation.inspected)).toHaveLength(1);
-    narrow.component.handleInput("\r");
-    narrow.component.render(57);
-    expect(hiddenWidgetFailures([failed], 2, presentation.inspected)).toEqual([]);
-    const again = { ...failed, revision: "2" };
-    expect(hiddenWidgetFailures([again], 2, presentation.inspected)).toHaveLength(1);
-    mountActivity(() => [again], { presentation }).component.render(140);
-    expect(hiddenWidgetFailures([again], 2, presentation.inspected)).toEqual([]);
-  });
+  it.each(["command", "question"] as const)(
+    "records a failed %s as inspected only once its detail has been on screen",
+    (kind) => {
+      const presentation = freshActivityPresentation();
+      const failed = activityRow("flaky", "failed", undefined, { kind, endedAt: 1 });
+      const narrow = mountActivity(() => [failed], { presentation });
+      narrow.component.render(57);
+      expect(hiddenWidgetFailures([failed], 2, presentation.inspected)).toHaveLength(1);
+      narrow.component.handleInput("\r");
+      narrow.component.render(57);
+      expect(hiddenWidgetFailures([failed], 2, presentation.inspected)).toEqual([]);
+      const again = { ...failed, revision: "2" };
+      expect(hiddenWidgetFailures([again], 2, presentation.inspected)).toHaveLength(1);
+      mountActivity(() => [again], { presentation }).component.render(140);
+      expect(hiddenWidgetFailures([again], 2, presentation.inspected)).toEqual([]);
+    },
+  );
   it("requires a separate confirmation and retains the displayed destructive scope", () => {
     const stop = {
       id: "stop",

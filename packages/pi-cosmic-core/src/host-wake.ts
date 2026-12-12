@@ -157,6 +157,23 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
     }, undefined);
     announceTurn();
   };
+  // All notices share one pending poll. A session change can cancel the timer or leave its callback
+  // queued, so forget it immediately and let only the current callback release the slot.
+  let pendingCheck: (() => void) | undefined;
+  const scheduleIdleCheck = (): void => {
+    if (pendingCheck) return;
+    const check = (): void => {
+      if (pendingCheck !== check) return;
+      pendingCheck = undefined;
+      wakeWhenIdle();
+    };
+    pendingCheck = check;
+    options.later(check);
+  };
+  const forgetNotices = (): void => {
+    owed = false;
+    pendingCheck = undefined;
+  };
   // Polls while the session is busy without a run, as during a compaction or a run's start, or while
   // another owner's turn has not begun; a run that begins meanwhile continues for the notice or wakes
   // for it as it settles. An idle session means that turn failed before it began, as Pi then emits
@@ -164,7 +181,7 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
   const wakeWhenIdle = (): void => {
     if (!owed || blocked() || running) return;
     if (!invokeHostCallback(options.isIdle, false)) {
-      options.later(wakeWhenIdle);
+      scheduleIdleCheck();
       return;
     }
     turnComing = false;
@@ -172,7 +189,7 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
   };
   const close = (): void => {
     closing = true;
-    owed = false;
+    forgetNotices();
   };
 
   pi.on("agent_start", () => {
@@ -193,7 +210,7 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
     // A notice that arrived after the last settle boundary still needs a turn. Another owner's turn
     // at this settle shows it to the model; wake once idle in case that turn never starts.
     if (!owed || blocked()) return;
-    if (coming) options.later(wakeWhenIdle);
+    if (coming) scheduleIdleCheck();
     else wake();
   });
 
@@ -207,7 +224,7 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
     held = false;
     closing = false;
     dialogs = 0;
-    owed = false;
+    forgetNotices();
     running = false;
     turnComing = false;
   });
@@ -218,9 +235,7 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
   pi.on("session_before_fork", close);
   pi.on("session_shutdown", close);
   // Notices owed a turn belong to the branch the user left.
-  pi.on("session_tree", () => {
-    owed = false;
-  });
+  pi.on("session_tree", forgetNotices);
 
   // A manual compaction makes the session busy without a run; wake it once compaction ends.
   pi.on("session_compact", () => wakeWhenIdle());
@@ -276,7 +291,7 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
       if (!send(idle)) return "refused";
       // A started turn shows the model every notice appended before it.
       owed = !idle;
-      if (coming) options.later(wakeWhenIdle);
+      if (coming) scheduleIdleCheck();
       if (!idle) return "queued";
       announceTurn();
       return "woken";

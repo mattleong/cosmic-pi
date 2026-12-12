@@ -98,6 +98,9 @@ export class AskUserDialog implements Focusable {
     this.options = options;
     this.editor = new Editor(options.tui, editorTheme(options.theme), { paddingX: 1 });
     this.preview = new PreviewPane(options.theme);
+    this.editor.onChange = () => {
+      this.inputError = undefined;
+    };
     this.editor.onSubmit = (value) => this.commitInput(value);
     this.enterTextQuestion();
   }
@@ -118,6 +121,7 @@ export class AskUserDialog implements Focusable {
   }
 
   private dispatch(action: QuestionnaireAction): void {
+    this.inputError = undefined;
     this.viewport.follow();
     this.state = reduceQuestionnaire(this.state, action);
     if (action.type === "set-tab" || action.type === "move-tab") this.enterTextQuestion();
@@ -149,7 +153,6 @@ export class AskUserDialog implements Focusable {
       question: this.state.currentTab,
       cursor: Math.max(0, Math.min(limit, cursor)),
     });
-    this.inputError = undefined;
     this.refresh();
   }
 
@@ -163,7 +166,6 @@ export class AskUserDialog implements Focusable {
       type: "set-tab",
       tab: Math.min(this.state.request.questions.length, this.state.currentTab + 1),
     });
-    this.inputError = undefined;
     this.refresh();
   }
 
@@ -216,7 +218,6 @@ export class AskUserDialog implements Focusable {
           },
     );
     this.input = undefined;
-    this.inputError = undefined;
     this.editor.focused = false;
     if (input.kind === "text") this.textBuffers.delete(input.question);
     if (input.kind !== "note") this.advance();
@@ -250,6 +251,12 @@ export class AskUserDialog implements Focusable {
   }
 
   handleInput(data: string): void {
+    // A held key can outlive the question or editor where it was first pressed.
+    if (
+      isKeyRepeat(data) &&
+      this.options.keybindings.matches(data, this.input ? "tui.input.submit" : "tui.select.confirm")
+    )
+      return;
     this.revision++;
     if (this.input) {
       this.handleEditorInput(data);

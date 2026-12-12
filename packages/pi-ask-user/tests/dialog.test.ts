@@ -145,6 +145,51 @@ describe("AskUserDialog", () => {
     );
   });
 
+  it("requires a fresh confirm for a choice, a text answer and the final review", () => {
+    const repeat = "\x1b[13;1:2u";
+    const { dialog, done } = makeDialog(severalQuestions);
+    dialog.handleInput(repeat);
+    dialog.handleInput("2");
+    typeText(dialog, "Keep");
+    dialog.handleInput(repeat);
+    typeText(dialog, " it small");
+    dialog.handleInput(ENTER);
+    dialog.handleInput(repeat);
+    expect(done).not.toHaveBeenCalled();
+    dialog.handleInput(ENTER);
+    expect(done).toHaveBeenCalledWith(
+      submitted(
+        { key: "approach", kind: "choices", values: ["second"], labels: ["Second"] },
+        { key: "details", kind: "text", text: "Keep it small" },
+      ),
+    );
+  });
+
+  it("clears a rejected answer's warning as soon as the draft is edited", () => {
+    const { dialog } = makeDialog(textRequest);
+    const clean = makeDialog(textRequest).dialog;
+    dialog.handleInput(ENTER);
+    expect(dialog.render(80)).not.toEqual(clean.render(80));
+    for (const view of [dialog, clean]) typeText(view, "Revised");
+    expect(dialog.render(80)).toEqual(clean.render(80));
+  });
+
+  it("clears an unanswered warning on a choice shortcut or leaving the question", () => {
+    const questions = [
+      ...request("multiple").questions,
+      { ...request().questions[0]!, key: "other", title: "Other" },
+    ];
+    for (const correction of ["1", RIGHT]) {
+      const { dialog } = makeDialog({ questions });
+      const clean = makeDialog({ questions }).dialog;
+      dialog.handleInput("\x1b[Z"); // Back from the first question to review.
+      dialog.handleInput(ENTER);
+      expect(dialog.render(80)).not.toEqual(clean.render(80));
+      for (const view of [dialog, clean]) view.handleInput(correction);
+      expect(dialog.render(80)).toEqual(clean.render(80));
+    }
+  });
+
   it("keeps the review step for several questions", () => {
     const { dialog, done } = makeDialog(severalQuestions);
     dialog.focused = true;

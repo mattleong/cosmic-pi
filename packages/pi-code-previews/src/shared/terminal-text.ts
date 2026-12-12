@@ -284,14 +284,14 @@ class AnsiWrapper {
 /**
  * Wraps ANSI text to `width`, starting each continuation row with `continuationPrefix`. With
  * `breakAtWords`, a row ends at the last space within a few columns of the edge rather than
- * splitting the word that crosses it.
+ * splitting the word that crosses it. `onTruncate` signals hidden content, not an exact fit.
  */
 export function wrapAnsiToWidth(
   text: string,
   width: number,
   maxRows = 3,
   continuationPrefix = "",
-  options: { readonly breakAtWords?: boolean } = {},
+  options: { readonly breakAtWords?: boolean; readonly onTruncate?: () => void } = {},
 ): string[] {
   if (width <= 0) return [""];
   const wrapper = new AnsiWrapper(
@@ -310,8 +310,10 @@ export function wrapAnsiToWidth(
     }
     const nextAnsi = indexFrom(text, "\x1b", index + 1);
     const plainEnd = nextAnsi >= 0 ? nextAnsi : text.length;
-    if (!wrapper.appendPlain(escapeControlChars(Fn.pipe(text, Str.slice(index, plainEnd)))))
+    if (!wrapper.appendPlain(escapeControlChars(Fn.pipe(text, Str.slice(index, plainEnd))))) {
+      options.onTruncate?.();
       return wrapper.rows;
+    }
     index = plainEnd;
   }
   return wrapper.finish();
@@ -323,9 +325,8 @@ function truncateWrappedRow(row: string, rowWidth: number, width: number): strin
 }
 
 function truncateLastRow(rows: string[], width: number): string[] {
-  const last = rows.at(-1) ?? "";
-  if (visibleWidth(last) >= width && width > 1)
-    rows[rows.length - 1] = clipToWidth(last, width - 1, "") + "›";
+  const last = rows.at(-1);
+  if (last !== undefined) rows[rows.length - 1] = clipToWidth(last + "…", width);
   return rows;
 }
 

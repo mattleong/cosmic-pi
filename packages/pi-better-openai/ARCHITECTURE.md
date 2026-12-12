@@ -78,8 +78,9 @@ fields. A durable fast transition commits its document, private state, and
 synchronous projection together through the store's `afterCommit` region, without
 reacquiring the fast permit.
 Waiting and preparation remain interruptible. Startup writes only when `--fast` or `--ultrafast`
-changes resolved intent; model switches stay in memory. Fast-only commits preserve
-in-flight usage results and do not wake polling. See
+changes resolved intent; model switches stay in memory. Settings and fast commits that leave
+resolved usage settings unchanged preserve in-flight results and neither wake polling nor force
+a refresh. See [usage service tests](tests/usage-service.test.ts),
 [configuration decoding tests](tests/domain.test.ts),
 [config service tests](tests/config-service.test.ts), and
 [fast commit tests](tests/fast-service.test.ts).

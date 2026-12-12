@@ -3,10 +3,9 @@ import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Text, type Component } from "@earendil-works/pi-tui";
+import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import {
   hiddenRowsStandIn,
-  previewFooter,
   selectPreviewLines,
   selectPreviewTextLines,
   type PreviewLineEntry,
@@ -104,19 +103,17 @@ export function renderContentPreview(options: {
         return { text: `${theme.fg("dim", `${lineNumber} │ `)}${line}`, continuation: blankGutter };
       });
     },
-    (hidden): WrappedCodeRow => ({
-      text: hiddenRowsStandIn(theme, hidden, "line"),
-      continuation: "",
-    }),
+    (hidden): WrappedCodeRow => ({ hidden }),
   );
-  const footer = skipHighlight ? previewFooter(theme, options.skipHighlightLabel) : "";
-  if (rendered.lines.length === 0)
-    return new Text(theme.fg("muted", options.emptyLabel) + footer, 0, 0);
-  const footerRows = Arr.map(
-    Arr.filter(Str.split(footer, "\n"), Str.isNonEmpty),
-    (text): WrappedCodeRow => ({ text, continuation: "" }),
-  );
-  return wrappedCodeText([...rendered.lines, ...footerRows]);
+  const code =
+    rendered.lines.length === 0
+      ? new Text(theme.fg("muted", options.emptyLabel), 0, 0)
+      : wrappedCodeText(rendered.lines, preview.total, options.limit, theme);
+  if (!skipHighlight) return code;
+  const body = new Container();
+  body.addChild(code);
+  body.addChild(new Text(theme.fg("muted", options.skipHighlightLabel), 0, 0));
+  return body;
 }
 
 export function renderSelectedOutputLines(

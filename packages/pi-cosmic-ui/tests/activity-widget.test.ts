@@ -6,7 +6,11 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 import { stripAnsi } from "pi-cosmic-core/security";
 import { activityElapsed } from "../src/activity/row-line.ts";
 import { renderActivityWidget } from "../src/activity/widget.ts";
-import { activityWidgetSections, widgetFailuresExpire } from "../src/activity/widget-projection.ts";
+import {
+  activityWidgetSections,
+  hiddenWidgetFailures,
+  widgetFailuresExpire,
+} from "../src/activity/widget-projection.ts";
 import { activityRow, memberRow } from "./support/activity.ts";
 
 const standalone = [
@@ -61,6 +65,13 @@ describe("grouped activity widget", () => {
     expect(recent).toContain("flaky build");
     const stale = Arr.join(renderActivityWidget([live, failed], 80, 8, { now: 3_600_000 }), "\n");
     expect(stale).not.toContain("flaky build");
+  });
+
+  it("retires an uninspected questionnaire failure ten minutes after settlement", () => {
+    const rows = [activityRow("deploy", "failed", undefined, { kind: "question", endedAt: 5_000 })];
+    expect(hiddenWidgetFailures(rows, 604_999)).toEqual(rows);
+    expect(widgetFailuresExpire(rows, 604_999, 605_000)).toBe(true);
+    expect(hiddenWidgetFailures(rows, 605_000)).toEqual([]);
   });
 
   it("repaints when a failure line expires even though nothing else changed", () => {

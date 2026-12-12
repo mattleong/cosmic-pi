@@ -83,6 +83,7 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
       const store = yield* DirectoryModelStore;
       const gate = yield* Semaphore.make(1);
       let cachedIdentity: DirectoryIdentity | undefined;
+      let clampedRestore: DirectoryModelPreference | undefined;
       const warned = new Set<string>();
 
       // Each warning is shown once per session, however many restores and saves raise it.
@@ -135,6 +136,10 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
           if (!identified) return;
           const preference = yield* currentPreference(identified.canonicalCwd);
           if (!preference) return;
+          // Pi can deliver a restore's thinking event after activation. Only a new live
+          // selection may replace the saved level, including switching back to this one later.
+          if (clampedRestore && equivalentPreference(clampedRestore, preference)) return;
+          clampedRestore = undefined;
           yield* write(identified, preference);
         }),
       );
@@ -161,6 +166,14 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
             (error) => error.message,
           );
           if (!restored) return;
+          const requested = loadedPreference.thinkingLevel;
+          if (requested !== undefined && requested !== restored.preference.thinkingLevel) {
+            clampedRestore = restored.preference;
+            yield* warnOnce(
+              `Using ${savedModelLabel(clampedRestore)} · thinking ${clampedRestore.thinkingLevel}\nCouldn't restore ${requested}. It's still saved here\nUse /thinking to save a different level`,
+            );
+            return;
+          }
           if (restored.changed)
             yield* Effect.sync(() => notify(restoredNotice(restored.preference), "info"));
           yield* write(identified, restored.preference);

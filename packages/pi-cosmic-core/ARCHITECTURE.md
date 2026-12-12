@@ -118,7 +118,9 @@ also keeps a headless prompt open until the wake's turn ends. The first owner to
 announces it on Pi's shared event bus, and the other owners leave their notices to that turn instead
 of starting another, both at their own settle and for notices delivered before it begins. Each still
 polls for idleness: a turn that fails before it begins emits neither `agent_start` nor
-`agent_settled`, so an idle session means it never started.
+`agent_settled`, so an idle session means it never started. All notices for one owner share a single
+pending idle check. Closing or changing sessions or branches retires that check along with the
+notices, even when the host still has its callback queued.
 
 `deliver` reports `woken`, `queued` for a busy session, `held` after an interrupt or behind a
 dialog, `closing` while the session is being replaced or shut down, or `refused`. Pi reveals an

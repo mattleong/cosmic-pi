@@ -125,6 +125,7 @@ const harness = (
     readonly sessionReadFailure?: "entries" | "leaf" | "both";
     readonly cwd?: string;
     readonly delayThinkingEvents?: boolean;
+    readonly clampThinkingTo?: "low" | "medium";
     readonly modelReadFailure?: boolean;
     readonly thinkingReadFailure?: boolean;
     readonly setModelDenied?: boolean;
@@ -184,10 +185,10 @@ const harness = (
         throw new Error("thinking level failed after retirement");
       }
       const previousLevel = thinkingLevel;
-      thinkingLevel = level;
+      thinkingLevel = options.clampThinkingTo ?? level;
       const event: ThinkingLevelSelectEvent = {
         type: "thinking_level_select",
-        level,
+        level: thinkingLevel,
         previousLevel,
       };
       if (options.delayThinkingEvents) delayedThinkingEvents.push(event);
@@ -336,6 +337,41 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
       yield* h.start("new");
       expect(h.setModel).toHaveBeenLastCalledWith(h.remembered);
       expect(h.thinking()).toBe("high");
+    }),
+  );
+
+  it.effect("keeps a valid level Pi clamped until the user changes the selection", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ clampThinkingTo: "medium", delayThinkingEvents: true });
+      yield* h.seedRememberedPreference();
+      yield* h.stampPreference();
+      yield* h.start();
+      expect(h.model()).toEqual(h.remembered);
+      expect(h.thinking()).toBe("medium");
+      expect(h.notices("info")).toEqual([]);
+      expect(h.notices("warning")).toEqual([[expect.stringContaining("high"), "warning"]]);
+      expect(h.notices("warning")[0]?.[0]).toContain("medium");
+      yield* h.flushThinkingEvents();
+      expect(yield* h.preferenceModifiedAt()).toBe(UNCHANGED_STAMP_SECONDS);
+      expect(yield* h.readPreference()).toMatchObject(h.rememberedPreference);
+
+      h.select(h.remembered, "low");
+      yield* h.emitThinking("low", "medium");
+      expect((yield* h.readPreference()).thinkingLevel).toBe("low");
+      h.select(h.remembered, "medium");
+      yield* h.emitThinking("medium", "low");
+      expect((yield* h.readPreference()).thinkingLevel).toBe("medium");
+    }),
+  );
+
+  it.effect("warns even if the clamped level and model are already in use", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ clampThinkingTo: "low" });
+      yield* h.seedRememberedPreference();
+      h.select(h.remembered, "low");
+      yield* h.start();
+      expect(h.notices("warning")).toEqual([[expect.stringContaining("low"), "warning"]]);
+      expect(yield* h.readPreference()).toMatchObject(h.rememberedPreference);
     }),
   );
 

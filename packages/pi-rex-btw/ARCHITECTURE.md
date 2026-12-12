@@ -21,12 +21,12 @@ saves no child sessions, and never closes panes.
 - [Parent conversation](src/parent/application.ts) runs in the child too. A child launched with a
   parent reference gets a session runtime and the `parent_conversation` tool; every BTW child
   keeps a one-line orientation widget above the editor, which a later notice can't replace. The
-  [reader](src/parent/reader.ts) opens the
-  parent file without following a final link and reads at most its last 16 MiB; the pure
-  [transcript](src/parent/transcript.ts) decodes each JSONL entry with Schema, skips what doesn't
-  decode, and follows the newest entry's branch back to the session's start, a compaction, the
-  requested message count (default 15, at most 50), or the read window. Results are bounded and
-  render through the code-preview shell.
+  [reader](src/parent/reader.ts) opens the parent file without following a final link and reads
+  blocks backwards through at most its last 16 MiB. The [transcript](src/parent/transcript.ts)
+  scanner rejoins split JSONL lines before decoding with Schema, skips malformed lines, and
+  follows the newest entry's parent chain. It stops the read at the session's start, a compaction,
+  the first message beyond the requested count (default 15, at most 50), or the result's character
+  budget. Results render through the code-preview shell.
 
 ## Lifecycle
 

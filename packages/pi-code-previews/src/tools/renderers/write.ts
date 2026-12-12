@@ -193,5 +193,9 @@ function renderWriteDiffPreview(
     invalidate,
     highlight: active,
   });
-  return new FullWidthDiffText(header + preview, theme, settings.diffIntensity);
+  return new FullWidthDiffText(header + preview, theme, {
+    intensity: settings.diffIntensity,
+    expanded,
+    collapsedRows: settings.writeCollapsedLines + 1, // The summary precedes the diff.
+  });
 }

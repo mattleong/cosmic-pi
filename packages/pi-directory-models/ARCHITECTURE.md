@@ -42,8 +42,10 @@ Unreadable, invalid, and foreign documents are not overwritten, and each reason 
 warning. Read, restore, and write failures become bounded warnings rather than breaking the
 session. Shutdown disposes the runtime, and inactive events do not write.
 Service notices check the slot's captured authority when published, so neither restoration
-nor persistence can report a late warning after its owning session retires. A restore that
-changed the model or thinking level publishes one info notice; an unchanged restore stays silent.
+nor persistence can report a late warning after its owning session retires. If Pi clamps
+a valid saved level, the service warns instead of announcing a successful restore. It ignores
+the clamped selection, including delayed restore events, until the live selection changes.
+Otherwise a successful restore publishes one info notice only if the model or thinking changed.
 
 [Application tests](tests/application.test.ts) exercise restoration, concurrent replacement,
 failure recovery, alias identity, and persistence. [CLI tests](tests/host-cli.test.ts) cover

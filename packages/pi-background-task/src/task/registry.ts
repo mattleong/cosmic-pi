@@ -11,6 +11,7 @@ import type {
 } from "../boundary/local-process.ts";
 import type { BackgroundRuntimeClosedError } from "./errors.ts";
 import { LogBuffer, ownedText, readLogBuffer } from "./log-buffer.ts";
+import { lastLines, logOutput } from "./log-text.ts";
 import {
   isActiveTaskState,
   sortTasksByActivity,
@@ -93,14 +94,12 @@ export const readRecordLogs = (
 ): BackgroundLogSlice =>
   readLogBuffer(record.snapshot.id, record.logs, record.snapshot.state, options);
 
-const recentOutputLines = (record: TaskRecord): string[] =>
-  Str.split(
-    Arr.join(
-      Arr.map(record.logs.tail(200).events, (event) => event.text),
-      "",
-    ),
-    /\r?\n/u,
-  );
+const FAILURE_LINES = 200;
+
+const recentOutputLines = (record: TaskRecord): string[] => {
+  const output = logOutput(record.logs.tail(FAILURE_LINES).events);
+  return Str.split(lastLines(output, FAILURE_LINES), "\n");
+};
 
 export const completedSnapshot = (
   record: TaskRecord,

@@ -1,14 +1,14 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { codeUnitAt, indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
+import { codeUnitAt, indexOfFrom } from "pi-cosmic-core/text-scan";
 import { utf8ByteLength, utf8Prefix, utf8Suffix } from "pi-cosmic-core/text";
 import { BACKGROUND_LOG_BOUNDS as LOG_BOUNDS } from "../task/bounds.ts";
 import { skippedWithin } from "../task/log-buffer.ts";
+import { lastLines, logOutput } from "../task/log-text.ts";
 import type {
   BackgroundLogEvent,
   BackgroundLogSlice,
-  BackgroundLogStream,
   BackgroundOutputSkip,
 } from "../task/model.ts";
 
@@ -19,12 +19,6 @@ const NEWLINE = 0x0a;
 // Bound once: Pi's loader routes each call through an imported binding via an interop proxy,
 // which dominates the per-line scans below.
 const indexAt = indexOfFrom;
-const lastIndexAt = lastIndexOfFrom;
-
-interface LineState {
-  stream: BackgroundLogStream | undefined;
-  lineStart: boolean;
-}
 
 const newlineCount = (text: string): number => {
   let count = 0;
@@ -33,41 +27,9 @@ const newlineCount = (text: string): number => {
   return count;
 };
 
-const renderEvent = (event: BackgroundLogEvent, state: LineState): string => {
-  const { text } = event;
-  if (!text) return "";
-  // A stream switch mid-line starts a new line, so the streams never share one.
-  const separator = state.stream !== undefined && state.stream !== event.stream && !state.lineStart;
-  state.stream = event.stream;
-  if (separator) state.lineStart = true;
-  const prefix = separator ? "\n" : "";
-  if (event.stream === "stdout") {
-    state.lineStart = Fn.pipe(text, Str.endsWith("\n"));
-    return `${prefix}${text}`;
-  }
-  let rendered = prefix;
-  for (let start = 0; start < text.length; ) {
-    const newline = indexAt(text, "\n", start);
-    const end = newline < 0 ? text.length : newline + 1;
-    if (state.lineStart) rendered += STDERR_LABEL;
-    rendered += Fn.pipe(text, Str.slice(start, end));
-    state.lineStart = newline >= 0;
-    start = end;
-  }
-  return rendered;
-};
-
-/**
- * The text readers see for a run of events: plain output in order, every stderr line labeled
- * `[stderr] `, and a line break where the stream switches mid-line.
- */
-export const combinedLogOutput = (events: ReadonlyArray<BackgroundLogEvent>): string => {
-  const state: LineState = { stream: undefined, lineStart: true };
-  return Arr.join(
-    Arr.map(events, (event) => renderEvent(event, state)),
-    "",
-  );
-};
+/** Combined output for tool results, with every stderr line labeled. */
+export const combinedLogOutput = (events: ReadonlyArray<BackgroundLogEvent>): string =>
+  logOutput(events, STDERR_LABEL);
 
 // What one event can add to combined output, whatever precedes it.
 const renderedCost = (event: BackgroundLogEvent) => {
@@ -85,17 +47,6 @@ const firstLines = (text: string, lines: number): string => {
     if (end < 0) return text;
   }
   return Fn.pipe(text, Str.slice(0, end + 1));
-};
-
-const lastLines = (text: string, lines: number): string => {
-  let start = Fn.pipe(text, Str.endsWith("\n")) ? text.length - 1 : text.length;
-  for (let count = 0; count < lines; count += 1) {
-    // A search from before the start would find a leading line break again.
-    if (start <= 0) return text;
-    start = lastIndexAt(text, "\n", start - 1);
-    if (start < 0) return text;
-  }
-  return Fn.pipe(text, Str.slice(start + 1));
 };
 
 /**

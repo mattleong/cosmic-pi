@@ -126,6 +126,7 @@ const harness = (options: Partial<SessionWakeOptions> = {}) => {
     setIdle: (next: boolean) => {
       idle = next;
     },
+    checks,
     runChecks: () => {
       for (const check of checks.splice(0)) check();
     },
@@ -337,6 +338,50 @@ describe("session wake", () => {
     expect(deliverOther()).toBe("woken");
     expect(turns).toEqual([false, true]);
   });
+
+  it.effect("shares one idle check across a burst of notices and settle retries", () =>
+    Effect.gen(function* () {
+      const test = harness();
+      const { other } = secondOwner(test, true);
+      expect(other.deliver(() => true)).toBe("woken");
+      for (let i = 0; i < 50; i++) expect(test.deliver()).toBe("queued");
+      expect(test.checks).toHaveLength(1);
+
+      test.setIdle(false);
+      yield* test.emit("agent_settled");
+      expect(test.checks).toHaveLength(1);
+      test.runChecks();
+      expect(test.checks).toHaveLength(1);
+      expect(test.wakes()).toHaveLength(0);
+
+      test.setIdle(true);
+      test.runChecks();
+      expect(test.wakes()).toHaveLength(1);
+      expect(test.checks).toHaveLength(0);
+    }),
+  );
+
+  it.effect("a retired idle check cannot wake or displace a replacement session's check", () =>
+    Effect.gen(function* () {
+      const test = harness();
+      const { other } = secondOwner(test, true);
+      other.deliver(() => true);
+      test.deliver();
+      const retired = test.checks.shift();
+      expect(retired).toBeDefined();
+
+      yield* test.emit("session_start");
+      other.deliver(() => true);
+      test.deliver();
+      expect(test.checks).toHaveLength(1);
+      retired?.();
+      expect(test.wakes()).toHaveLength(0);
+      test.deliver();
+      expect(test.checks).toHaveLength(1);
+      test.runChecks();
+      expect(test.wakes()).toHaveLength(1);
+    }),
+  );
 
   it.effect("lets the turn another owner started at settle answer its notice", () =>
     Effect.gen(function* () {

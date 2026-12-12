@@ -63,15 +63,22 @@ describe("grouped activity projection", () => {
     expect(entryOf(history, done)).toMatchObject({ history: true, expanded: false });
   });
 
-  it("drops settled standalone questions and empty sections, keeping owned questions", () => {
+  it("retains failed and owned questions, hiding standalone answers and cancellations", () => {
     const answered = activityRow("answered", "done", undefined, { kind: "question" });
+    const cancelled = activityRow("cancelled", "cancelled", undefined, { kind: "question" });
+    const failed = activityRow("failed", "failed", undefined, { kind: "question" });
     const waiting = activityRow("waiting", "needs-input", undefined, { kind: "question" });
     const owner = activityRow("owner", "running");
     const owned = activityRow("owned", "done", owner.id, { kind: "question" });
-    const tree = groupedActivityTree([answered, waiting, owner, owned], {
+    const tree = groupedActivityTree([answered, cancelled, failed, waiting, owner, owned], {
       expandedHistory: new Set([owner.key]),
     });
     expect(entryOf(tree, answered)).toBeUndefined();
+    expect(entryOf(tree, cancelled)).toBeUndefined();
+    expect(entryOf(tree, failed)).toMatchObject({ section: "attention", history: true });
+    expect(
+      findOrUndefined(tree, (entry) => entry.id === activitySectionId("attention"))?.summary,
+    ).toMatchObject({ items: 2, attention: { failed: 1 } });
     expect(entryOf(tree, waiting)).toBeDefined();
     expect(entryOf(tree, owned)).toBeDefined();
     expect(Arr.some(tree, (entry) => entry.id === activitySectionId("tasks"))).toBe(false);

@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import {
   registerActivityProvider,
@@ -88,24 +89,27 @@ export function createQuestionnaireActivity(options: {
         if (row) set(id, { ...row, item: { ...row.item, summary: "opening" } });
       }),
     settled: (id, outcome) =>
-      transition(() => {
-        const row = rows.get(id);
-        if (!row) return;
-        set(id, {
-          item: {
-            ...row.item,
-            status: outcome === "submitted" ? "done" : outcome,
-            inputTarget: undefined,
-            blockedReason: undefined,
-            summary: SETTLED_SUMMARIES[outcome],
-            actions: [],
-          },
-        });
-        const settled = Arr.filter([...rows.values()], (entry) => !entry.cancel);
-        for (const old of settled.slice(0, Math.max(0, settled.length - 16)))
-          rows.delete(old.item.id);
-        publish();
-      }),
+      Effect.flatMap(Clock.currentTimeMillis, (endedAt) =>
+        transition(() => {
+          const row = rows.get(id);
+          if (!row?.cancel) return;
+          set(id, {
+            item: {
+              ...row.item,
+              endedAt,
+              status: outcome === "submitted" ? "done" : outcome,
+              inputTarget: undefined,
+              blockedReason: undefined,
+              summary: SETTLED_SUMMARIES[outcome],
+              actions: [],
+            },
+          });
+          const settled = Arr.filter([...rows.values()], (entry) => !entry.cancel);
+          for (const old of settled.slice(0, Math.max(0, settled.length - 16)))
+            rows.delete(old.item.id);
+          publish();
+        }),
+      ),
     removed: (id) =>
       transition(() => {
         rows.delete(id);

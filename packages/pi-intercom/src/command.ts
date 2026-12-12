@@ -1,5 +1,4 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { endElide } from "pi-code-previews";
 import { countLabel } from "pi-cosmic-core/display";
 import { notifyAtHostBoundary as notify } from "pi-cosmic-core/host-session";
 import { registerExtensionCommand } from "pi-cosmic-core/host-command";
@@ -51,45 +50,33 @@ const listedLines = (session: ListedSession, label: string): ReadonlyArray<strin
 // A notice can't know its width, so a long session name ends at a word boundary in its list.
 const NOTICE_LABEL_CHARS = 40;
 
-// Without a name the user could type, the example points at the list instead of inventing a session.
-const exampleTarget = (example: string | undefined, listed: number): string =>
-  example !== undefined
-    ? `the ${example} session`
-    : listed === 1
-      ? "the session listed above"
-      : "one of the sessions above";
-
-const howToMessage = (example: string | undefined, listed: number): ReadonlyArray<string> => [
+const howToMessage = (target: string): ReadonlyArray<string> => [
   "To message one, ask your agent, for example:",
-  // Wrapped within the notice width, so a long name stays whole rather than cut.
-  wrapNoticeText(`  "Ask ${exampleTarget(example, listed)} to run its tests"`),
+  wrapNoticeText(`  "Ask ${target} to run its tests"`),
 ];
 
-/**
- * The example names the shortest reachable session as a user would type it. A name the list cuts
- * isn't one the user could type, so the example then points at the list instead.
- */
-const exampleLabel = (sessions: ReadonlyArray<ListedSession>): string | undefined => {
-  const labels = distinctSessionLabels(sessions);
-  const reachableAt = Arr.filterMap(sessions, (session, index) =>
-    reachable(session) ? Result.succeed(index) : Result.failVoid,
+// Pick from the labels shown, including any suffix needed to tell names apart. Never suggest
+// a session that didn't answer or one whose id would make a send ambiguous.
+const messageHint = (
+  sessions: ReadonlyArray<ListedSession>,
+  labels: ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  const candidates = Arr.filterMap(sessions, (session, index) =>
+    !session.duplicate && (session.state === "idle" || session.state === "busy")
+      ? Result.succeed(labels[index] ?? "")
+      : Result.failVoid,
   );
-  const candidates = Arr.map(
-    reachableAt.length > 0 ? reachableAt : Arr.map(sessions, (_session, index) => index),
-    (index) => labels[index] ?? "",
+  if (candidates.length === 0) return [];
+  const shortest = Arr.reduce(candidates, undefined, (best: string | undefined, label) => {
+    if (label === "" || Fn.pipe(label, Str.includes("…"))) return best;
+    return best === undefined || label.length < best.length ? label : best;
+  });
+  if (shortest !== undefined) return howToMessage(`the ${shortest} session`);
+  // A name the list cuts isn't one the user can type.
+  return howToMessage(
+    sessions.length === 1 ? "the session listed above" : "an idle or busy session with a unique id",
   );
-  const shortest = Arr.reduce(candidates, undefined, (best: string | undefined, label) =>
-    best === undefined || label.length < best.length ? label : best,
-  );
-  return shortest === undefined ||
-    Fn.pipe(shortest, Str.includes("…")) ||
-    endElide(shortest, NOTICE_LABEL_CHARS) !== shortest
-    ? undefined
-    : shortest;
 };
-
-const reachable = (session: ListedSession): boolean =>
-  session.state === "idle" || session.state === "busy";
 
 export const listReport = (result: SessionListContract): string => {
   const total = result.sessions.length + result.omitted;
@@ -102,7 +89,7 @@ export const listReport = (result: SessionListContract): string => {
         listedLines(session, labels[index] ?? ""),
       ),
       ...(result.omitted > 0 ? [`  and ${result.omitted} more`] : []),
-      ...howToMessage(exampleLabel(result.sessions), result.sessions.length),
+      ...messageHint(result.sessions, labels),
     ],
     "\n",
   );
@@ -116,7 +103,7 @@ const receivingReport = (receiving: boolean): string =>
 const RECEIVE_CHOICES = ["on", "off"] as const;
 
 // Help has no list to point at, so its example names a sample session.
-const HOW_TO_MESSAGE = howToMessage("web", 0);
+const HOW_TO_MESSAGE = howToMessage("the web session");
 
 /** `/intercom list` and `/intercom receive [on|off]`; receiving resets to on with each session. */
 export function registerIntercomCommand(pi: ExtensionAPI, host: IntercomCommandHost): void {

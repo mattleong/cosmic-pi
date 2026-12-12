@@ -98,13 +98,23 @@ interface GroupedActivityTreeOptions {
 function buildNodes(rows: readonly ActivityRow[], parents: ReadonlyMap<string, string>) {
   const { byName, ordered } = makeSections();
   const nodes = new Map<string, Node>(Arr.map(ordered, (node) => [node.id, node]));
-  for (const row of rows)
+  for (const row of rows) {
+    // Only failures still need inspection after a standalone question settles. Exclude the
+    // others from the section's counts as well as its list.
+    if (
+      row.kind === "question" &&
+      !parents.has(row.key) &&
+      (row.status === "done" || row.status === "cancelled")
+    )
+      continue;
     nodes.set(row.key, { ...blankNode(row.key, row.title), type: "member", row });
+  }
   for (const row of rows) {
     const node = nodes.get(row.key);
     if (!node) continue;
     const parent = parents.get(row.key);
-    const branch = (parent ? nodes.get(parent) : undefined) ?? byName[ROOT_SECTIONS[row.kind]];
+    const branch = parent ? nodes.get(parent) : byName[ROOT_SECTIONS[row.kind]];
+    if (!branch) continue;
     node.parentId = branch.id;
     branch.children.push(node);
   }
@@ -164,17 +174,9 @@ export function groupedActivityTree(
   const { sections, nodes } = buildNodes(rows, parents);
   for (const section of sections)
     completeNode(section, section.section, options.hideHistory === true);
-  // A settled standalone question has nothing left to attend to; its answer is in the transcript.
-  const settledQuestion = (node: Node) =>
-    node.type === "member" &&
-    node.row.kind === "question" &&
-    node.parentId === activitySectionId("attention") &&
-    isFinished(node.row);
   const matched = matchedNodes(sections, options.matches);
   const visible = (node: Node) =>
-    !settledQuestion(node) &&
-    (!options.hideHistory || !node.history) &&
-    (matched === undefined || matched.has(node));
+    (!options.hideHistory || !node.history) && (matched === undefined || matched.has(node));
   const result: GroupedActivityRow[] = [];
   const focused = options.focus ? nodes.get(options.focus) : undefined;
   // `Subagents` and `Tasks` name their rows' kind; `Attention` doesn't, and a focused subtree is

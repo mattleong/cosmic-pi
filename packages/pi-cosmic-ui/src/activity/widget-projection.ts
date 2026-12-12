@@ -55,7 +55,7 @@ export const activityInspectionKey = (row: ActivityRow): string =>
   `${row.key}\u0000${row.generation}\u0000${row.revision}`;
 
 const recentFailure = (row: ActivityRow, now: number | undefined): boolean =>
-  now === undefined || now - (row.endedAt ?? row.updatedAt ?? now) <= RECENT_FAILURE_MS;
+  now === undefined || now - (row.endedAt ?? row.updatedAt ?? now) < RECENT_FAILURE_MS;
 
 /**
  * Failures the live checklist no longer lists because their work has finished. They stay

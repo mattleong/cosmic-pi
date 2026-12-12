@@ -355,10 +355,12 @@ export class OpenAIUsageService extends Context.Service<OpenAIUsageService>()(
       yield* config.observe({
         commit: ({ previous, config: next, reason }) =>
           controller.configure(next, {
-            invalidate: reason !== "fast" || usageConfigChanged(previous, next),
+            invalidate: reason === "load" || usageConfigChanged(previous, next),
           }),
-        settled: ({ reason }) =>
-          reason === "setting" ? controller.refresh({ force: true }) : Effect.void,
+        settled: ({ previous, config: next, reason }) =>
+          reason === "setting" && usageConfigChanged(previous, next)
+            ? controller.refresh({ force: true })
+            : Effect.void,
       });
       if (options.startPolling !== false) yield* controller.startPolling();
       const lastVisible = yield* Ref.make(true);

@@ -567,6 +567,7 @@ function renderDiff(
       invalidate,
     }),
     theme,
+    { expanded: true },
   );
 }
 

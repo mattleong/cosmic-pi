@@ -18,12 +18,19 @@ import { lookupToolRenderers } from "pi-code-previews";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { hasCustomSurface, openOwnedSurface } from "pi-cosmic-ui/boundary/host-surface";
-import { userFailureText, type SubagentError } from "../run/errors.ts";
-import { isActiveRunState, type SubagentProjection, type SubagentRunView } from "../run/model.ts";
+import { subagentErrorCode, userFailureText, type SubagentError } from "../run/errors.ts";
+import {
+  captureSubagentControlExpectation,
+  isActiveRunState,
+  isResumableRunState,
+  isTerminalRunState,
+  type SubagentControlExpectation,
+  type SubagentProjection,
+} from "../run/model.ts";
 import { SubagentService } from "../run/service.ts";
 import type { SubagentTranscriptEvent } from "../run/transcript.ts";
 import { SessionTranscript } from "../ui/session-transcript.ts";
-import { sessionSubmitKind, SubagentSessionView } from "../ui/session-view.ts";
+import { SubagentSessionView } from "../ui/session-view.ts";
 
 const SPINNER_REFRESH = "160 millis";
 const WATCH_RETRY = { schedule: Schedule.spaced("2 seconds"), times: 5 } as const;
@@ -31,8 +38,12 @@ const WATCH_RETRY = { schedule: Schedule.spaced("2 seconds"), times: 5 } as cons
 type ViewAction =
   | { readonly type: "watch" }
   | { readonly type: "projection" }
-  | { readonly type: "submit"; readonly text: string }
-  | { readonly type: "interrupt" };
+  | {
+      readonly type: "submit";
+      readonly text: string;
+      readonly expected: SubagentControlExpectation;
+    }
+  | { readonly type: "interrupt"; readonly expected: SubagentControlExpectation };
 
 export interface SubagentSessionViewOptions {
   readonly ctx: ExtensionContext;
@@ -119,33 +130,38 @@ export const openSubagentSessionView = Effect.fn("SubagentSessionView.open")(fun
 
       const report = (text: string) => (error: SubagentError) =>
         Effect.sync(() => {
-          view?.setNotice(userFailureText(error));
           if (text) view?.restoreDraft(text);
-        });
-      const deliver = (run: SubagentRunView, text: string) =>
-        sessionSubmitKind(run) === "resume"
-          ? Effect.asVoid(service.resume(runId, text))
-          : Effect.asVoid(service.send(runId, text));
-      const submit = (text: string) =>
-        Effect.suspend(() => {
-          const run = currentRun();
-          if (!run) return Effect.void;
-          return deliver(run, text).pipe(
-            // A run that finished as the message left takes it as its next assignment instead.
-            Effect.catch((error) => {
-              const latest = currentRun();
-              // Only a definite refusal before delivery can become a new assignment.
-              return "code" in error &&
-                error.code === "agent_unavailable" &&
-                latest &&
-                sessionSubmitKind(run) !== "resume" &&
-                sessionSubmitKind(latest) === "resume"
-                ? deliver(latest, text)
-                : Effect.fail(error);
-            }),
-            Effect.catch(report(text)),
+          view?.setNotice(
+            subagentErrorCode(error) === "run_control_changed"
+              ? text
+                ? "Not sent: subagent changed. Review before retrying."
+                : "Subagent changed. Check its state and try again."
+              : userFailureText(error),
           );
         });
+      const submit = (text: string, expected: SubagentControlExpectation) => {
+        if (isResumableRunState(expected.state))
+          return Effect.asVoid(service.resume(runId, text, expected));
+        return service.send(runId, text, expected).pipe(
+          Effect.asVoid,
+          Effect.catch((error) => {
+            // Only definitely refused guidance can follow the same assignment into completion.
+            // Recheck the finished state under the resume lock, too.
+            const code = subagentErrorCode(error);
+            const latest = currentRun();
+            return (code === "run_control_changed" || code === "agent_unavailable") &&
+              expected.state === "running" &&
+              latest &&
+              latest.assignmentEpoch === expected.assignmentEpoch &&
+              latest.sessionId === expected.sessionId &&
+              isTerminalRunState(latest.state)
+              ? Effect.asVoid(
+                  service.resume(runId, text, captureSubagentControlExpectation(latest)),
+                )
+              : Effect.fail(error);
+          }),
+        );
+      };
       const handle = (action: ViewAction): Effect.Effect<void> => {
         switch (action.type) {
           case "watch":
@@ -157,9 +173,11 @@ export const openSubagentSessionView = Effect.fn("SubagentSessionView.open")(fun
             return Effect.sync(requestRender);
           }
           case "submit":
-            return submit(action.text);
+            return submit(action.text, action.expected).pipe(Effect.catch(report(action.text)));
           case "interrupt":
-            return service.interrupt(runId).pipe(Effect.asVoid, Effect.catch(report("")));
+            return service
+              .interrupt(runId, action.expected)
+              .pipe(Effect.asVoid, Effect.catch(report("")));
         }
         return Fn.absurd(action);
       };
@@ -210,8 +228,10 @@ export const openSubagentSessionView = Effect.fn("SubagentSessionView.open")(fun
           getNow: () => now,
           transcript,
           getRun: currentRun,
-          onSubmit: (text) => offer({ type: "submit", text }),
-          onInterrupt: () => offer({ type: "interrupt" }),
+          onSubmit: (text, run) =>
+            offer({ type: "submit", text, expected: captureSubagentControlExpectation(run) }),
+          onInterrupt: (run) =>
+            offer({ type: "interrupt", expected: captureSubagentControlExpectation(run) }),
           onLeave: () => finish(undefined),
         });
         offer({ type: "watch" });

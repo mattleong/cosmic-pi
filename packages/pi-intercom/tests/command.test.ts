@@ -28,6 +28,29 @@ describe("/intercom list example", () => {
     expect(mentions([LONG_NAME, "web work"], "web work")).toBe(2);
   });
 
+  it.each([
+    { state: "idle", duplicate: true },
+    { state: "busy", duplicate: true },
+    { state: "unavailable", duplicate: false },
+    { state: "unresponsive", duplicate: false },
+    { state: "unreachable", duplicate: false },
+  ] as const)("never recommends $state sessions with duplicate=$duplicate", (status) => {
+    const result = listing(["api"]);
+    const sessions = Arr.map(result.sessions, (session) => ({ ...session, ...status }));
+    const report = listReport({ ...result, sessions });
+    expect(report).toContain("api");
+    expect(report).not.toMatch(/ask|message/iu);
+
+    const busy = Arr.map(listing(["frontend"]).sessions, (session) => ({
+      ...session,
+      sessionId: "other",
+      state: "busy" as const,
+    }));
+    const mixed = listReport({ ...result, sessions: [...sessions, ...busy] });
+    expect(Str.split(mixed, "frontend").length - 1).toBe(2);
+    expect(Str.split(mixed, "api").length - 1).toBe(1);
+  });
+
   it("names no session rather than inventing one when no name fits", () => {
     // A name the list cuts appears only there, and the example makes up no session instead.
     expect(mentions([LONG_NAME], "checkout")).toBe(1);

@@ -16,8 +16,8 @@ import { conversationText, countedMessages, PARENT_TOOL } from "../src/parent/co
 import { ParentTranscript } from "../src/parent/reader.ts";
 import {
   MAX_PARENT_MESSAGES,
-  parentConversation,
   parentMessageCount,
+  scanParentConversation,
 } from "../src/parent/transcript.ts";
 import { registerParentReference } from "../src/parent-reference.ts";
 
@@ -79,9 +79,16 @@ const branchedSession = () => {
   return { entries: [model, first, call, result, abandoned, retry, note, hidden, answer] };
 };
 
+const utf8 = new TextEncoder();
+const parentConversation = (text: string, requested = 15, truncated = false) => {
+  const scan = scanParentConversation(PARENT_ID, requested);
+  scan.readBlock(utf8.encode(text), !truncated);
+  return scan.finish();
+};
+
 describe("parent conversation", () => {
   it("follows the parent's current branch, oldest first, with each tool's outcome", () => {
-    const conversation = parentConversation(PARENT_ID, jsonl(branchedSession().entries), false, 15);
+    const conversation = parentConversation(jsonl(branchedSession().entries));
     expect(Arr.map(conversation.items, (item) => item.role)).toEqual([
       "user",
       "assistant",
@@ -106,6 +113,46 @@ describe("parent conversation", () => {
     expect(conversation.earlier).toBe(false);
   });
 
+  it("looks past the requested count only until another message on the same branch", () => {
+    const previous = user("outside", "Previous question");
+    const hidden = entry(previous.id, { type: "model_change" });
+    const abandoned = user(hidden.id, "Abandoned question");
+    const latest = user(hidden.id, "Latest question");
+    const scan = scanParentConversation(PARENT_ID, 1);
+    const readBlock = (line: string) => scan.readBlock(utf8.encode(`\n${line}`), false);
+    expect(readBlock(latest.line)).toBe(false);
+    expect(readBlock(`${hidden.line}\n${abandoned.line}`)).toBe(false);
+    expect(readBlock(previous.line)).toBe(true);
+    expect(scan.finish()).toMatchObject({ earlier: true, items: [{ text: "Latest question" }] });
+  });
+
+  it("rejoins split Unicode, ignores off-branch results and recognizes a metadata-only root", () => {
+    const root = entry(null, { type: "model_change" });
+    const call = assistant(root.id, [
+      { type: "thinking", text: "not shown", id: "not a tool" },
+      { type: "text", text: "Checking 🧪" },
+      { type: "toolCall", id: "test", name: "bash" },
+    ]);
+    const result = message(call.id, { role: "toolResult", toolCallId: "test", content: "✓" });
+    const abandoned = message(call.id, {
+      role: "toolResult",
+      toolCallId: "test",
+      content: "wrong",
+    });
+    const tip = entry(result.id, { type: "custom" });
+    const bytes = utf8.encode(
+      Arr.join([root.line, call.line, result.line, abandoned.line, tip.line], "\r\n"),
+    );
+    const scan = scanParentConversation(PARENT_ID, 1);
+    for (let i = bytes.length - 1; i >= 0; i--) {
+      if (scan.readBlock(bytes.subarray(i, i + 1), i === 0)) break;
+    }
+    expect(scan.finish()).toMatchObject({
+      earlier: false,
+      items: [{ text: "Checking 🧪", tools: [{ outcome: "done", output: "✓" }] }],
+    });
+  });
+
   it("names each call by the argument a person recognizes, even when its input is clipped", () => {
     const long = `pnpm test ${Fn.pipe("x", Str.repeat(300))}`;
     const call = assistant(null, [
@@ -119,7 +166,7 @@ describe("parent conversation", () => {
       { type: "toolCall", id: "c3", name: "custom", arguments: { limit: 3, topic: "deploys" } },
       { type: "toolCall", id: "c4", name: "noargs", arguments: {} },
     ]);
-    const tools = parentConversation(PARENT_ID, jsonl([call]), false, 15).items[0]?.tools ?? [];
+    const tools = parentConversation(jsonl([call])).items[0]?.tools ?? [];
     const subjects = Arr.map(tools, (tool) => tool.subject);
     expect(subjects[0]).toBe("src/cart.ts");
     expect(subjects[1]).toMatch(/^pnpm test x+…$/u);
@@ -128,7 +175,7 @@ describe("parent conversation", () => {
   });
 
   it("reads only the latest messages and says earlier ones exist", () => {
-    const conversation = parentConversation(PARENT_ID, jsonl(branchedSession().entries), false, 2);
+    const conversation = parentConversation(jsonl(branchedSession().entries), 2);
     expect(Arr.map(conversation.items, (item) => item.role)).toEqual(["note", "assistant"]);
     expect(conversation.earlier).toBe(true);
     expect(conversation.trimmedForSize).toBe(false);
@@ -143,7 +190,7 @@ describe("parent conversation", () => {
       entries.push(next);
       parentId = next.id;
     }
-    const conversation = parentConversation(PARENT_ID, jsonl(entries), false, 15);
+    const conversation = parentConversation(jsonl(entries));
     expect(countedMessages(conversation)).toBeLessThan(15);
     expect(conversation.earlier).toBe(true);
     expect(conversation.trimmedForSize).toBe(true);
@@ -159,12 +206,7 @@ describe("parent conversation", () => {
       tokensBefore: 1000,
     });
     const latest = user(compaction.id, "New question");
-    const conversation = parentConversation(
-      PARENT_ID,
-      jsonl([first, compaction, latest]),
-      false,
-      15,
-    );
+    const conversation = parentConversation(jsonl([first, compaction, latest]), 1);
     expect(Arr.map(conversation.items, (item) => item.role)).toEqual(["summary", "user"]);
     expect(conversation.compacted).toBe(true);
     expect(conversation.earlier).toBe(true);
@@ -179,12 +221,7 @@ describe("parent conversation", () => {
       summary: "An abandoned attempt at the deploy.",
     });
     const third = user(summary.id, "Third question");
-    const conversation = parentConversation(
-      PARENT_ID,
-      jsonl([first, second, summary, third]),
-      false,
-      2,
-    );
+    const conversation = parentConversation(jsonl([first, second, summary, third]), 2);
     expect(Arr.map(conversation.items, (item) => item.role)).toEqual(["user", "summary", "user"]);
     expect(countedMessages(conversation)).toBe(2);
     expect(conversation.earlier).toBe(true);
@@ -195,7 +232,7 @@ describe("parent conversation", () => {
     const text = jsonl(entries);
     const cut = Option.getOrElse(Fn.pipe(text, Str.indexOf(entries[5]?.line ?? "")), () => 0) + 10;
     const window = Fn.pipe(text, Str.slice(cut));
-    const conversation = parentConversation(PARENT_ID, `${window}not json\n`, true, 15);
+    const conversation = parentConversation(`${window}not json\n`, 15, true);
     expect(Arr.map(conversation.items, (item) => item.role)).toEqual(["note", "assistant"]);
     expect(conversation.earlier).toBe(true);
     // A larger count can't reach past the read window.
@@ -226,6 +263,28 @@ describe("parent transcript file", () => {
     ParentTranscript.use((transcript) => transcript.read({ id: PARENT_ID, path }, 15)).pipe(
       Effect.provide(ParentTranscript.layer),
     );
+
+  it.effect("follows long records across blocks but never beyond the last 16 MiB", () =>
+    Effect.gen(function* () {
+      const { file, fs } = yield* parentFile;
+      const old = user(null, "Outside the window");
+      const question = user(old.id, "Question");
+      const large = entry(question.id, {
+        type: "custom",
+        data: Fn.pipe("x", Str.repeat(256 * 1024)),
+      });
+      const latest = assistant(large.id, [{ type: "text", text: "Reply" }]);
+      yield* fs.writeFileString(file, jsonl([old]));
+      yield* fs.truncate(file, 16 * 1024 * 1024);
+      yield* fs.writeFileString(file, `\n${question.line}\n${large.line}\n${latest.line}`, {
+        flag: "a",
+      });
+      expect(yield* read(file)).toMatchObject({
+        items: [{ text: "Question" }, { text: "Reply" }],
+        earlier: true,
+      });
+    }).pipe(Effect.scoped, Effect.provide(nodeFilePlatformLayer)),
+  );
 
   it.effect("reads a regular file and refuses a moved file or a link", () =>
     Effect.gen(function* () {

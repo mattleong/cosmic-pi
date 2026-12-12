@@ -5,7 +5,6 @@ import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { contentText } from "pi-cosmic-core/message-text";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { safeTextPrefix } from "pi-cosmic-core/text";
 
@@ -121,7 +120,15 @@ type Entry = typeof Entry.Type;
 const decodeOptions = { onExcessProperty: "ignore" } as const;
 const decodeEntryLine = decodeUnknownOrUndefined(Schema.fromJsonString(Entry), decodeOptions);
 const decodeMessage = decodeUnknownOrUndefined(Message, decodeOptions);
-const isToolCallPart = Schema.is(ToolCallPart);
+
+// The schema already stripped unknown fields from each part, including unrecognized variants.
+const contentText = (content: typeof Content.Type): string =>
+  Predicate.isString(content)
+    ? content
+    : Arr.join(
+        Arr.flatMap(content, (part) => ("text" in part ? [part.text] : [])),
+        "\n",
+      );
 
 const clip = (text: string, limit: number): string =>
   text.length <= limit
@@ -187,10 +194,10 @@ const item = (
   tools,
 });
 
-/** One entry as a conversation item, or undefined when it isn't one a reader follows. */
+/** Walking backwards, a tool's result arrives before the call that needs it. */
 const entryItem = (
   entry: Entry,
-  results: ReadonlyMap<string, ToolResult>,
+  results: Map<string, ToolResult>,
 ): ConversationItem | undefined => {
   if (entry.type === "custom_message")
     return entry.display === true && entry.content !== undefined
@@ -208,16 +215,19 @@ const entryItem = (
     case "user":
       return item("user", entry, contentText(message.content));
     case "assistant": {
-      const tools = Arr.map(Arr.filter(message.content, isToolCallPart), (call): ToolUse => {
-        const result = results.get(call.id);
-        return {
-          name: oneLine(call.name, MAX_TOOL_INPUT_CHARS),
-          input: toolInput(call.arguments),
-          subject: toolSubject(call.arguments),
-          outcome: result === undefined ? "pending" : result.failed ? "failed" : "done",
-          output: result?.output ?? "",
-        };
-      });
+      const tools = Arr.map(
+        Arr.filter(message.content, (part) => "id" in part),
+        (call): ToolUse => {
+          const result = results.get(call.id);
+          return {
+            name: oneLine(call.name, MAX_TOOL_INPUT_CHARS),
+            input: toolInput(call.arguments),
+            subject: toolSubject(call.arguments),
+            outcome: result === undefined ? "pending" : result.failed ? "failed" : "done",
+            output: result?.output ?? "",
+          };
+        },
+      );
       const text = contentText(message.content);
       return Str.isNonEmpty(Str.trim(text)) || tools.length > 0
         ? item("assistant", entry, text, tools)
@@ -233,25 +243,17 @@ const entryItem = (
       return message.display
         ? item("note", entry, contentText(message.content), [], message.customType)
         : undefined;
-    // A tool's result belongs to the call that asked for it.
     case "toolResult":
+      if (!results.has(message.toolCallId)) {
+        results.set(message.toolCallId, {
+          failed: message.isError === true,
+          output: oneLine(contentText(message.content), MAX_TOOL_OUTPUT_CHARS),
+        });
+      }
+      return undefined;
     default:
       return undefined;
   }
-};
-
-const toolResultOf = (entry: Entry): readonly [string, ToolResult] | undefined => {
-  if (entry.type !== "message") return undefined;
-  const message = decodeMessage(entry.message);
-  return message?.role === "toolResult"
-    ? [
-        message.toolCallId,
-        {
-          failed: message.isError === true,
-          output: oneLine(contentText(message.content), MAX_TOOL_OUTPUT_CHARS),
-        },
-      ]
-    : undefined;
 };
 
 const itemChars = (entry: ConversationItem): number =>
@@ -262,84 +264,78 @@ const itemChars = (entry: ConversationItem): number =>
     (total, tool) => total + tool.input.length + tool.subject.length + tool.output.length,
   );
 
-const NO_RESULTS: ReadonlyMap<string, ToolResult> = new Map();
-
 /**
- * Whether an entry is a message a read counts, as opposed to state, a tool's result, or a summary,
- * which stands in for many messages and comes along uncounted.
+ * Consume contiguous blocks from EOF backwards. A line can span many blocks, even splitting
+ * a UTF-8 code point. Keep its fragments as bytes and join them once, only when we reach the
+ * preceding LF or the actual file start. The first fragment at a window cutoff is discarded.
  */
-const isCounted = (entry: Entry): boolean => {
-  const counted = entryItem(entry, NO_RESULTS);
-  return counted !== undefined && counted.role !== "summary";
-};
-
-/** The newest items whose text fits one result; at least the newest one is kept. */
-const fitting = (items: ReadonlyArray<ConversationItem>): ReadonlyArray<ConversationItem> => {
-  let total = 0;
-  let kept = 0;
-  for (const entry of Arr.reverse(items)) {
-    total += itemChars(entry);
-    if (kept > 0 && total > MAX_RESULT_CHARS) break;
-    kept++;
-  }
-  return Arr.takeRight(items, kept);
-};
-
-/**
- * The latest `requested` messages on the parent's current branch, from the end of its session file.
- * `text` holds whole JSONL lines unless `truncated`, when its first line may be cut and is skipped.
- * The branch is followed back from the newest entry through each entry's parent; it ends at the
- * session's start, at a compaction (whose summary becomes the first item), or where the read
- * window ends.
- */
-export const parentConversation = (
-  parentId: string,
-  text: string,
-  truncated: boolean,
-  requested: number,
-): ParentConversation => {
-  const lines = Str.split(text, "\n");
-  const entries = Arr.flatMap(truncated ? Arr.drop(lines, 1) : lines, (line) =>
-    Arr.fromNullishOr(decodeEntryLine(line)),
-  );
-  const byId = new Map(Arr.map(entries, (entry) => [entry.id, entry] as const));
-  const branch: Entry[] = [];
-  let compacted = false;
-  let earlier = false;
-  let counted = 0;
-  let next = Option.getOrUndefined(Arr.last(entries));
-  while (next !== undefined) {
-    if (next.type === "compaction") {
-      compacted = true;
-      earlier = true;
-      branch.push(next);
-      break;
-    }
-    if (isCounted(next)) {
-      if (counted >= requested) {
-        earlier = true;
-        break;
+const reverseJsonl = (accept: (line: string) => boolean) => {
+  const decoder = new TextDecoder();
+  const fragments: Uint8Array[] = [];
+  return (bytes: Uint8Array, atStart: boolean): boolean => {
+    let end = bytes.length;
+    while (end > 0) {
+      const newline = bytes.lastIndexOf(0x0a, end - 1);
+      const prefix = bytes.subarray(newline + 1, end);
+      if (newline < 0 && !atStart) {
+        fragments.push(prefix);
+        return false;
       }
-      counted++;
+      const line =
+        fragments.length === 0 ? prefix : Buffer.concat([prefix, ...Arr.reverse(fragments)]);
+      fragments.length = 0;
+      if (line.length > 0 && accept(decoder.decode(line))) return true;
+      end = newline;
     }
-    branch.push(next);
-    if (next.parentId === null) break;
-    next = byId.get(next.parentId);
-    // The branch continues before the read window.
-    if (next === undefined) earlier = true;
-  }
-  const chronological = Arr.reverse(branch);
-  const results = new Map(
-    Arr.flatMap(chronological, (entry) => Arr.fromNullishOr(toolResultOf(entry))),
-  );
-  const items = Arr.flatMap(chronological, (entry) => Arr.fromNullishOr(entryItem(entry, results)));
-  const kept = fitting(items);
+    return false;
+  };
+};
+
+/**
+ * Follow only the newest entry's parent chain. readBlock returns true to stop reading.
+ * Look past the last requested message for another counted message: state, summaries and
+ * tool results don't count.
+ */
+export const scanParentConversation = (parentId: string, requested: number) => {
+  const results = new Map<string, ToolResult>();
+  const items: ConversationItem[] = [];
+  let wanted: string | null | undefined;
+  let counted = 0;
+  let chars = 0;
+  let compacted = false;
+  let trimmedForSize = false;
+
+  const readBlock = reverseJsonl((line) => {
+    const entry = decodeEntryLine(line);
+    if (entry === undefined || (wanted !== undefined && entry.id !== wanted)) return false;
+    const next = entryItem(entry, results);
+    if (next !== undefined) {
+      if (next.role !== "summary") {
+        if (counted >= requested) return true;
+        counted++;
+      }
+      chars += itemChars(next);
+      if (items.length > 0 && chars > MAX_RESULT_CHARS) {
+        trimmedForSize = true;
+        return true;
+      }
+      items.push(next);
+    }
+    compacted = entry.type === "compaction";
+    wanted = entry.parentId;
+    return compacted || wanted === null;
+  });
+
   return {
-    parentId,
-    requested,
-    items: kept,
-    earlier: earlier || kept.length < items.length,
-    compacted: compacted && kept.length === items.length,
-    trimmedForSize: kept.length < items.length,
+    readBlock,
+    finish: (): ParentConversation => ({
+      parentId,
+      requested,
+      items: Arr.reverse(items),
+      // An outstanding parent is either beyond the window or the first omitted entry.
+      earlier: compacted || Predicate.isString(wanted),
+      compacted,
+      trimmedForSize,
+    }),
   };
 };
