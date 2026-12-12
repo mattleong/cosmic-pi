@@ -2,10 +2,10 @@ packages:
   - packages/*
 
 catalog:
-  "@earendil-works/pi-ai": 1.9.0
-  "@earendil-works/pi-coding-agent": 1.9.0
-  "@earendil-works/pi-schema": 1.9.0
-  "@earendil-works/pi-tui": 1.9.0
+  "@earendil-works/pi-ai": 1.10.0
+  "@earendil-works/pi-coding-agent": 1.10.0
+  "@earendil-works/pi-schema": 1.10.0
+  "@earendil-works/pi-tui": 1.10.0
   "@effect/platform-node": 4.0.6
   "@effect/vitest": 4.0.6
   "@oxlint/plugins": 1.78.0

@@ -130,6 +130,8 @@ export const extensionApiFixture = (overrides: Partial<ExtensionAPI> = {}): Exte
         }),
       getActiveTools: () => [],
       getAllTools: () => [],
+      registerPendingNamespace: ignore,
+      getPendingNamespaces: () => [],
       getSettings: () => ({}),
       setActiveTools: ignore,
       getCommands: () => [],

@@ -169,7 +169,7 @@ function childOptions(sdk, args) {
 }
 
 /**
- * Mirrors the Pi 1.9 CLI's createRuntime factory using only public SDK operations. Services
+ * Mirrors the Pi 1.10 CLI's createRuntime factory using only public SDK operations. Services
  * (including provider and extension registrations) belong to the effective session cwd.
  * @param {Sdk} sdk
  * @param {string[]} args Exactly child-process.ts's sessionArgs, without a CLI executable or mode.

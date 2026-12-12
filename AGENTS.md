@@ -17,7 +17,7 @@ The workspace supports macOS and Linux. Use POSIX paths and process-group lifecy
 - `packages/pi-rex-btw/`: `/btw` side conversations in new Rex panes.
 - `packages/pi-subagents/`: session-scoped background subagents.
 
-Pi/Jiti loads packages directly from TypeScript source. Do not add generated `dist/` runtime dependencies or package build prerequisites. Native `codemode` and MCP execution belong to Pi, and the retired extensions that provided them have no compatibility layer (see the [migration guide](docs/migrations/native-mcp-codemode.md)). All packages require Pi 1.9.0 or later and are tested with 1.9.0. Never edit user configuration automatically, including to remove a retired extension.
+Pi/Jiti loads packages directly from TypeScript source. Do not add generated `dist/` runtime dependencies or package build prerequisites. Native `codemode` and MCP execution belong to Pi, and the retired extensions that provided them have no compatibility layer (see the [migration guide](docs/migrations/native-mcp-codemode.md)). All packages require Pi 1.10.0 or later and are tested with 1.10.0. Never edit user configuration automatically, including to remove a retired extension.
 
 ## Architecture and organization
 
@@ -72,7 +72,7 @@ Mock owned domain boundaries, not external provider protocols. Test command hand
 - Keep Effect runners at named Pi host boundaries, scope every resource and background fiber, use Effect Schema at unknown boundaries, and model expected failures with typed tagged errors.
 - Lint and the Effect language service enforce the code conventions, and their messages name the fix: namespace imports from Effect subpaths (`Arr`, `Fn`, `Num`, `Rec`, `Str`), those modules over native array, string, and record methods, `Class.make(...)` for Schema classes, `Effect.fn` for named `Effect.gen` wrappers, `Match`/`Predicate.isTagged` over `_tag` comparisons, Schema codecs over `JSON.parse`/`JSON.stringify`, and the runner-boundary allowlist. [Effect v4 architecture](docs/architecture/effect-v4.md#services-and-boundaries) has the call style, filtering idiom, and `pi-cosmic-core` text-scan helpers. These rules apply to tests too.
 - An Effect diagnostic gates validation only at `error` severity, so enforced guards are errors in `tsconfig.effect.json`. Grant exceptions only at genuine boundaries, and prefer exact-file overrides to inline directives.
-- Effect Schema is the workspace's one schema system for decoding unknown input, so do not import Zod, define schemas with it, or declare it as a direct workspace dependency. Third-party packages may use Zod internally through transitive dependencies. Pi tool validation uses `@earendil-works/pi-schema`. TypeBox builders/types or literal JSON Schema remain allowed for Pi 1.9’s extension parameter API.
+- Effect Schema is the workspace's one schema system for decoding unknown input, so do not import Zod, define schemas with it, or declare it as a direct workspace dependency. Third-party packages may use Zod internally through transitive dependencies. Pi tool validation uses `@earendil-works/pi-schema`. TypeBox builders/types or literal JSON Schema remain allowed for Pi 1.10’s extension parameter API.
 
 ## Verification
 
