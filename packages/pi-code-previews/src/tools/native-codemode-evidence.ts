@@ -1,3 +1,4 @@
+import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import * as Schema from "effect/Schema";
@@ -52,15 +53,10 @@ function callRecord(value: HostContainer | undefined): NativeCodemodeCall | unde
 }
 
 // Pi replaces result details on each update, so each details object is decoded once.
-const evidenceByDetails = new WeakMap<object, NativeCallEvidence>();
+const evidenceByDetails = Fn.memoize((details: HostContainer) => readEvidence(details));
 
 export function nativeCodemodeEvidence(value: HostContainer | undefined): NativeCallEvidence {
-  if (value === undefined) return readEvidence(value);
-  const cached = evidenceByDetails.get(value);
-  if (cached) return cached;
-  const evidence = readEvidence(value);
-  evidenceByDetails.set(value, evidence);
-  return evidence;
+  return value === undefined ? readEvidence(value) : evidenceByDetails(value);
 }
 
 function readEvidence(value: HostContainer | undefined): NativeCallEvidence {

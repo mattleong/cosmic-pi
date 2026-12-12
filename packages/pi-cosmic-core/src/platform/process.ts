@@ -2,7 +2,6 @@ import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcess
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as Cause from "effect/Cause";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -20,15 +19,6 @@ import { confirmProcessGroupExit, signalProcessGroup } from "./process-tree.ts";
 export const nodeProcessLayer = NodeChildProcessSpawner.layer.pipe(
   Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
 );
-
-type ObservedProcessOutcome = Data.TaggedEnum<{
-  Completed: {
-    readonly exit: Exit.Exit<ChildProcessSpawner.ExitCode, PlatformError.PlatformError>;
-  };
-  Overflow: Record<never, never>;
-  Timeout: Record<never, never>;
-}>;
-const ObservedProcessOutcome = Data.taggedEnum<ObservedProcessOutcome>();
 
 export class BoundedProcessError extends Schema.TaggedError<
   BoundedProcessError,
@@ -99,18 +89,13 @@ const boundedOutput = (
   return { drain, text: () => new TextDecoder().decode(Buffer.concat(chunks)) };
 };
 
-interface EffectProcessExit {
-  readonly code: number | null;
-  readonly signal: string | null;
-}
-
 /**
  * Effect's Node spawner reports a signal death only as a failure whose message names the signal,
  * so the signal is read from that text; the process runner tests pin it.
  */
 const effectProcessExit = (
   exit: Exit.Exit<ChildProcessSpawner.ExitCode, PlatformError.PlatformError>,
-): EffectProcessExit => {
+): Pick<BoundedProcessResult, "code" | "signal"> => {
   if (Exit.isSuccess(exit)) return { code: Number(exit.value), signal: null };
   const failure = Cause.squash(exit.cause);
   const source =
@@ -212,10 +197,8 @@ const runBoundedProcess = Effect.fn("BoundedProcess.run")(function* (
   const observed = Effect.all([stdout.drain, stderr.drain, Effect.exit(handle.exitCode)] as const, {
     concurrency: 3,
   }).pipe(
-    Effect.map(([, , exit]) => ObservedProcessOutcome.Completed({ exit })),
-    Effect.catchTag("BoundedProcessOverflow", () =>
-      Effect.succeed(ObservedProcessOutcome.Overflow()),
-    ),
+    Effect.map(([, , exit]) => exit),
+    Effect.catchTag("BoundedProcessOverflow", () => Effect.succeed("overflow" as const)),
     Effect.mapError(() =>
       BoundedProcessError.make({ operation: "stream", message: "Unable to read process output." }),
     ),
@@ -223,11 +206,11 @@ const runBoundedProcess = Effect.fn("BoundedProcess.run")(function* (
   const outcome = yield* observed.pipe(
     Effect.timeoutOrElse({
       duration: Math.max(1, request.timeoutMillis),
-      orElse: () => Effect.succeed(ObservedProcessOutcome.Timeout()),
+      orElse: () => Effect.succeed("timeout" as const),
     }),
   );
   const leaderClosed =
-    ObservedProcessOutcome.$is("Completed")(outcome) ||
+    !Predicate.isString(outcome) ||
     (yield* confirmEffectProcessClose(handle, cleanupTimeoutMillis));
   const cleanupConfirmed = sweepOwed(leaderClosed)
     ? yield* sweepExitedProcessTree(handle, cleanupTimeoutMillis)
@@ -235,15 +218,11 @@ const runBoundedProcess = Effect.fn("BoundedProcess.run")(function* (
   // Only a swept group is confirmed gone; any other group stays guarded until the scope closes.
   if (exitGuard && cleanupConfirmed && request.sweepProcessTreeOnExit) yield* exitGuard.release;
   return {
-    ...ObservedProcessOutcome.$match(outcome, {
-      Completed: ({ exit }) => effectProcessExit(exit),
-      Overflow: () => ({ code: null, signal: null }),
-      Timeout: () => ({ code: null, signal: null }),
-    }),
+    ...(Predicate.isString(outcome) ? { code: null, signal: null } : effectProcessExit(outcome)),
     stdout: stdout.text(),
     stderr: stderr.text(),
-    overflowed: ObservedProcessOutcome.$is("Overflow")(outcome),
-    timedOut: ObservedProcessOutcome.$is("Timeout")(outcome),
+    overflowed: outcome === "overflow",
+    timedOut: outcome === "timeout",
     cleanupUnconfirmed: !cleanupConfirmed,
   } satisfies BoundedProcessResult;
 });

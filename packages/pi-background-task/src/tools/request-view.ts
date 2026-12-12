@@ -139,79 +139,59 @@ function waitTarget(args: RequestArguments): string | undefined {
   return quoted.length === 1 ? last : `${Arr.join(quoted.slice(0, -1), ", ")} or ${last}`;
 }
 
-function requestRows(args: RequestArguments, subjectShown: boolean): ReadonlyArray<LabeledRow> {
-  const rows: LabeledRow[] = args.action === "start" ? startRows(args, subjectShown) : [];
-  const cwd = textValue(args.cwd);
-  // An absolute working directory reads home-relative; a relative one reads as the agent wrote it.
-  if (cwd !== undefined) rows.push(row("Directory", visibleText(formatDisplayPath(cwd, ""))));
-  const timeout = numberValue(args.timeoutSeconds);
-  if (timeout !== undefined)
-    rows.push(row("Time limit", timeout > 0 ? secondsText(timeout) : "none"));
-  if (args.notify === "exit" || args.notify === "failure")
-    rows.push(row("Notify", NOTIFY_LABELS[args.notify]));
-  if (args.action === "list" && args.state === "all") rows.push(row("Showing", "all tasks"));
-  const target = args.action === "wait" ? waitTarget(args) : undefined;
-  if (target !== undefined) rows.push(row("Wait for", target));
-  const tail = numberValue(args.tailLines);
-  if (tail !== undefined) rows.push(row("Newest lines", tail > 0 ? String(tail) : "default"));
-  const after = numberValue(args.afterCursor);
-  if (after !== undefined) rows.push(row("After cursor", String(after)));
-  const wait = numberValue(args.waitSeconds);
-  if (wait !== undefined) rows.push(row("Wait up to", wait > 0 ? secondsText(wait) : "no wait"));
-  if (args.force === true) rows.push(row("Force", "immediate termination"));
-  return rows;
-}
-
-/** Whether a present field reads in words, is stated by the row's heading, or leads its Details. */
-function fieldShown(args: RequestArguments, field: RequestField): boolean {
-  switch (field) {
-    // A false force is the default, which needs no words.
-    case "action":
-    case "cwd":
-    case "id":
-    case "force":
-      return true;
-    case "notify":
-      return args.notify === "exit" || args.notify === "failure";
-    case "command":
-    case "name":
-      return args.action === "start";
-    case "state":
-      return (
-        args.action === "list" &&
-        (args.state === "active" || args.state === "completed" || args.state === "all")
-      );
-    case "until":
-    case "contains":
-      return args.action === "wait" && waitTarget(args) !== undefined;
-    case "timeoutSeconds":
-    case "afterCursor":
-    case "tailLines":
-    case "waitSeconds":
-      return numberValue(args[field]) !== undefined;
-  }
-  return false;
-}
-
 /**
- * The request's arguments as labeled human-readable rows. Fields the heading already states are
- * left out, and a start's command only when `subjectShown` reports the heading drew it whole; the
- * view is incomplete when an argument couldn't be shown this way.
+ * Build labeled rows and track which present arguments they account for. Include the raw
+ * arguments too if a value didn't fit one of these forms or the object had unknown keys.
  */
-export function backgroundTaskRequestRows(args: unknown, subjectShown: boolean) {
-  const exact = decodeExactRequest(args);
-  const known = Option.isSome(exact) ? exact : decodeKnownRequest(args);
+export function backgroundTaskRequestRows(input: unknown, subjectShown: boolean) {
+  const exact = decodeExactRequest(input);
+  const known = Option.isSome(exact) ? exact : decodeKnownRequest(input);
   if (Option.isNone(known)) return { rows: [], complete: false };
-  const decoded = known.value;
-  return {
-    rows: requestRows(decoded, subjectShown),
-    complete:
-      Option.isSome(exact) &&
-      Arr.every(
-        REQUEST_FIELDS,
-        (field) => !isPresent(decoded[field]) || fieldShown(decoded, field),
-      ),
+  const args = known.value;
+  // The action is in the heading, id in Details, and a false force is the default.
+  const shown = new Set<RequestField>(["action", "id", "force", "cwd"]);
+  const rows: LabeledRow[] = [];
+  const numeric = (
+    key: "timeoutSeconds" | "tailLines" | "afterCursor" | "waitSeconds",
+    label: string,
+    format: (n: number) => string,
+  ) => {
+    const value = numberValue(args[key]);
+    if (value === undefined) return;
+    shown.add(key);
+    rows.push(row(label, format(value)));
   };
+  if (args.action === "start") {
+    shown.add("command").add("name");
+    rows.push(...startRows(args, subjectShown));
+  }
+  const cwd = textValue(args.cwd);
+  if (cwd !== undefined) rows.push(row("Directory", visibleText(formatDisplayPath(cwd, ""))));
+  numeric("timeoutSeconds", "Time limit", (seconds) =>
+    seconds > 0 ? secondsText(seconds) : "none",
+  );
+  if (args.notify === "exit" || args.notify === "failure") {
+    shown.add("notify");
+    rows.push(row("Notify", NOTIFY_LABELS[args.notify]));
+  }
+  if (args.action === "list") {
+    if (args.state === "active" || args.state === "completed" || args.state === "all")
+      shown.add("state");
+    if (args.state === "all") rows.push(row("Showing", "all tasks"));
+  }
+  const target = args.action === "wait" ? waitTarget(args) : undefined;
+  if (target !== undefined) {
+    shown.add("until").add("contains");
+    rows.push(row("Wait for", target));
+  }
+  numeric("tailLines", "Newest lines", (tail) => (tail > 0 ? String(tail) : "default"));
+  numeric("afterCursor", "After cursor", String);
+  numeric("waitSeconds", "Wait up to", (wait) => (wait > 0 ? secondsText(wait) : "no wait"));
+  if (args.force === true) rows.push(row("Force", "immediate termination"));
+  const complete =
+    Option.isSome(exact) &&
+    Arr.every(REQUEST_FIELDS, (key) => shown.has(key) || !isPresent(args[key]));
+  return { rows, complete };
 }
 
 /**

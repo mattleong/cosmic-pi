@@ -136,99 +136,94 @@ export const QuestionnaireOutcomeSchema = Schema.Union([
   }),
 ]);
 export type AskUserOutcome = typeof QuestionnaireOutcomeSchema.Type;
-const RawRequest = Schema.Struct({
-  questions: Schema.Unknown,
-  askedBy: Schema.optionalKey(Schema.Unknown),
-});
-const RawQuestion = Schema.Struct({
-  key: Schema.Unknown,
-  title: Schema.Unknown,
-  prompt: Schema.Unknown,
-  mode: Schema.Unknown,
-  choices: Schema.optionalKey(Schema.Unknown),
-});
-const RawChoice = Schema.Struct({
-  value: Schema.Unknown,
-  label: Schema.Unknown,
-  description: Schema.Unknown,
-  preview: Schema.optionalKey(Schema.Unknown),
-});
-const RawOutcome = Schema.Struct({ outcome: Schema.Unknown, answers: Schema.Unknown });
-const RawAnswer = Schema.Struct({
-  key: Schema.Unknown,
-  kind: Schema.Unknown,
-  note: Schema.optionalKey(Schema.Unknown),
-  text: Schema.optionalKey(Schema.Unknown),
-  values: Schema.optionalKey(Schema.Unknown),
-  labels: Schema.optionalKey(Schema.Unknown),
-});
+// Capture foreign fields once, before union dispatch and normalization. Even fields that
+// don't match the selected variant can have hostile getters.
+const optional = Schema.optionalKey(Schema.Unknown);
+const raw = <Fields extends Record<string, typeof Schema.Unknown | typeof optional>>(
+  fields: Fields,
+) => decodeUnknownOrUndefined(Schema.Struct(fields));
 const boundedArray = (maximum: number) =>
   decodeUnknownOrUndefined(Schema.Array(Schema.Unknown).check(Schema.isMaxLength(maximum)));
 const captureQuestions = boundedArray(MAX_QUESTIONS);
 const captureChoices = boundedArray(MAX_CHOICES);
-
-const decodeRawQuestion = decodeUnknownOrUndefined(RawQuestion);
-const decodeRawChoice = decodeUnknownOrUndefined(RawChoice);
-const decodeRawAnswer = decodeUnknownOrUndefined(RawAnswer);
+const decodeQuestion = raw({
+  key: Schema.Unknown,
+  title: Schema.Unknown,
+  prompt: Schema.Unknown,
+  mode: Schema.Unknown,
+  choices: optional,
+});
+const decodeAnswer = raw({
+  key: Schema.Unknown,
+  kind: Schema.Unknown,
+  note: optional,
+  text: optional,
+  values: optional,
+  labels: optional,
+});
+const decodeChoice = raw({
+  value: Schema.Unknown,
+  label: Schema.Unknown,
+  description: Schema.Unknown,
+  preview: optional,
+});
 const decodeRequest = decodeUnknownOrUndefined(QuestionnaireRequestSchema);
 const decodeOutcome = decodeUnknownOrUndefined(QuestionnaireOutcomeSchema);
 
-const captureRequest = (root: typeof RawRequest.Type): AskUserRequest | undefined => {
-  const questions = captureQuestions(root.questions);
-  if (!questions) return undefined;
-  const captured = [];
-  for (const item of questions) {
-    const question = decodeRawQuestion(item);
-    if (!question) return undefined;
-    if (question.mode === "text") {
-      captured.push(question);
-      continue;
+export const decodeQuestionnaireRequest = Fn.flow(
+  raw({ questions: Schema.Unknown, askedBy: optional }),
+  (root): AskUserRequest | undefined => {
+    const items = root && captureQuestions(root.questions);
+    if (!root || !items) return undefined;
+    const questions = [];
+    for (const item of items) {
+      const question = decodeQuestion(item);
+      if (!question) return undefined;
+      if (question.mode === "text") {
+        questions.push(question);
+        continue;
+      }
+      const choices = [];
+      for (const candidate of captureChoices(question.choices) ?? []) {
+        const choice = decodeChoice(candidate);
+        if (!choice) return undefined;
+        choices.push(choice);
+      }
+      questions.push({ ...question, choices });
     }
-    const choices = [];
-    for (const choice of captureChoices(question.choices) ?? []) {
-      const decoded = decodeRawChoice(choice);
-      if (!decoded) return undefined;
-      choices.push(decoded);
-    }
-    captured.push(Object.assign({}, question, { choices }));
-  }
-  const decoded = decodeRequest({
-    questions: captured,
-    ...(root.askedBy !== undefined && { askedBy: root.askedBy }),
-  });
-  if (!decoded) return undefined;
-  const request = normalizeAskUserRequest(decoded);
-  return validateAskUserRequest(request) ? undefined : request;
-};
+    const decoded = decodeRequest({
+      questions,
+      ...(root.askedBy !== undefined && { askedBy: root.askedBy }),
+    });
+    if (!decoded) return undefined;
+    const request = normalizeAskUserRequest(decoded);
+    return validateAskUserRequest(request) ? undefined : request;
+  },
+);
 
-const captureOutcome = (root: typeof RawOutcome.Type): AskUserOutcome | undefined => {
-  const answers = captureQuestions(root.answers);
-  if (!answers) return undefined;
-  const captured = [];
-  for (const item of answers) {
-    const answer = decodeRawAnswer(item);
-    if (!answer) return undefined;
-    if (answer.kind === "text" && Predicate.isString(answer.text)) {
-      const checked = validateQuestionnaireInput(answer.text, "text");
-      if (checked.error !== undefined) return undefined;
-      captured.push(Object.assign({}, answer, { text: checked.value }));
-    } else if (answer.kind === "choices") {
-      captured.push(
-        Object.assign({}, answer, {
+export const decodeQuestionnaireOutcome = Fn.flow(
+  raw({ outcome: Schema.Unknown, answers: Schema.Unknown }),
+  (root) => {
+    const items = root && captureQuestions(root.answers);
+    if (!root || !items) return undefined;
+    const answers = [];
+    for (const item of items) {
+      const answer = decodeAnswer(item);
+      if (!answer) return undefined;
+      if (answer.kind === "text" && Predicate.isString(answer.text)) {
+        const checked = validateQuestionnaireInput(answer.text, "text");
+        if (checked.error !== undefined) return undefined;
+        answers.push({ ...answer, text: checked.value });
+      } else if (answer.kind === "choices") {
+        answers.push({
+          ...answer,
           values: captureChoices(answer.values),
           labels: captureChoices(answer.labels),
-        }),
-      );
-    } else captured.push(answer);
-  }
-  return decodeOutcome({ outcome: root.outcome, answers: captured });
-};
-
-export const decodeQuestionnaireRequest = Fn.flow(decodeUnknownOrUndefined(RawRequest), (root) =>
-  root === undefined ? undefined : captureRequest(root),
-);
-export const decodeQuestionnaireOutcome = Fn.flow(decodeUnknownOrUndefined(RawOutcome), (root) =>
-  root === undefined ? undefined : captureOutcome(root),
+        });
+      } else answers.push(answer);
+    }
+    return decodeOutcome({ outcome: root.outcome, answers });
+  },
 );
 
 // Candidates come from other extensions: their callbacks are admitted only as callable, so
@@ -237,19 +232,17 @@ const DiscoveredCapabilitySchema = Schema.Struct({
   version: Schema.Literal(1),
   sessionId: Schema.String,
   generation: Schema.String,
-  cancel: ForeignCallable<[owner: QuestionnaireOwner]>(),
-  ask: ForeignCallable<
-    [request: AskUserRequest, owner: QuestionnaireOwner, signal: AbortSignal, shown?: () => void]
-  >(),
+  cancel: ForeignCallable<Parameters<QuestionnaireCapability["cancel"]>>(),
+  ask: ForeignCallable<Parameters<QuestionnaireCapability["ask"]>>(),
 });
 const DiscoveredAskersSchema = Schema.Struct({
   version: Schema.Literal(1),
   sessionId: Schema.String,
-  find: ForeignCallable<[askedBy: string]>(),
+  find: ForeignCallable<Parameters<QuestionnaireAskers["find"]>>(),
 });
 const DiscoveredAskerSchema = Schema.Struct({
   name: text(MAX_TITLE_LENGTH),
-  present: ForeignCallable<[request: AskUserRequest, signal: AbortSignal, shown: () => void]>(),
+  present: ForeignCallable<Parameters<QuestionnaireAsker["present"]>>(),
 });
 const isDiscoveredAskers = Schema.is(DiscoveredAskersSchema);
 /** What an askers capability found: admitted only as a name and a callable. */

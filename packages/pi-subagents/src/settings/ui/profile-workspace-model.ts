@@ -25,13 +25,7 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 
 export type ProfileWorkspacePane = "profiles" | "fields";
 
-export type ProfileWorkspaceField =
-  | "model"
-  | "effort"
-  | "writeIntent"
-  | "advanced"
-  | "context"
-  | "openaiFastMode";
+export type ProfileWorkspaceField = keyof ProfileCandidate | "advanced";
 
 interface ProfileWorkspaceFieldRow {
   readonly field: ProfileWorkspaceField;
@@ -128,18 +122,6 @@ export const targetProfilePrimarySummary = (
   return draft.kind === "disabled" || draft.kind === "invalid" ? kind : `${kind} · disabled`;
 };
 
-const advancedSummaryValues = (
-  candidate: ProfileCandidate,
-  fastModes: ProfileFastModes,
-): ReadonlyArray<string> =>
-  Arr.filter(
-    [
-      candidate.context === "fork" ? "forked context" : undefined,
-      candidate.openaiFastMode ? fastModeValue(candidate, fastModes) : undefined,
-    ],
-    Predicate.isNotUndefined,
-  );
-
 const fastModeValue = (candidate: ProfileCandidate, fastModes: ProfileFastModes): string => {
   const mode = candidate.openaiFastMode;
   const value = mode === "ultrafast" ? "ultrafast" : mode ? "on, fast" : "off";
@@ -148,27 +130,18 @@ const fastModeValue = (candidate: ProfileCandidate, fastModes: ProfileFastModes)
     : value;
 };
 
-const advancedCandidateRows = (
-  candidate: ProfileCandidate,
-  fastModes: ProfileFastModes,
-): ReadonlyArray<ProfileWorkspaceFieldRow> => {
-  const fastFixed = fastModes.length === 0 && !candidate.openaiFastMode;
-  return [
-    {
-      field: "context",
-      label: "  Context",
-      value: candidate.context,
-      fixed: false,
-    },
-    {
-      field: "openaiFastMode",
-      label: "  OpenAI fast mode",
-      value: fastModeValue(candidate, fastModes),
-      fixed: fastFixed,
-      ...(fastFixed && { fixedReason: "OpenAI fast mode is unavailable on the selected model." }),
-    },
-  ];
-};
+const fieldRow = (
+  field: ProfileWorkspaceField,
+  label: string,
+  value: string,
+  fixedReason?: string,
+): ProfileWorkspaceFieldRow => ({
+  field,
+  label,
+  value,
+  fixed: fixedReason !== undefined,
+  ...(fixedReason && { fixedReason }),
+});
 
 export const candidateFieldRows = (
   candidate: ProfileCandidate,
@@ -177,33 +150,37 @@ export const candidateFieldRows = (
   advancedExpanded = false,
 ): ReadonlyArray<ProfileWorkspaceFieldRow> => {
   const fastModes = models.availableModel(candidate.model)?.fastModes ?? [];
-  const advancedValues = advancedSummaryValues(candidate, fastModes);
-  return [
-    {
-      field: "model",
-      label: "Model",
-      value: candidateModelLabel(candidate, models.parentModel),
-      fixed: false,
-    },
-    {
-      field: "effort",
-      label: "Reasoning",
-      value: candidateEffortLabel(profile, candidate),
-      fixed: false,
-    },
-    { field: "writeIntent", label: "File access", value: candidate.writeIntent, fixed: false },
-    {
-      field: "advanced",
-      label: advancedExpanded ? "Advanced ▾" : "Advanced ▸",
-      value: advancedExpanded
-        ? ""
-        : advancedValues.length > 0
-          ? Arr.join(advancedValues, ", ")
-          : "all standard",
-      fixed: false,
-    },
-    ...(advancedExpanded ? advancedCandidateRows(candidate, fastModes) : []),
+  const fast = fastModeValue(candidate, fastModes);
+  const summary = Arr.join(
+    Arr.filter(
+      [candidate.context === "fork" && "forked context", candidate.openaiFastMode && fast],
+      Predicate.isString,
+    ),
+    ", ",
+  );
+  const rows = [
+    fieldRow("model", "Model", candidateModelLabel(candidate, models.parentModel)),
+    fieldRow("effort", "Reasoning", candidateEffortLabel(profile, candidate)),
+    fieldRow("writeIntent", "File access", candidate.writeIntent),
+    fieldRow(
+      "advanced",
+      advancedExpanded ? "Advanced ▾" : "Advanced ▸",
+      advancedExpanded ? "" : summary || "all standard",
+    ),
   ];
+  if (advancedExpanded)
+    rows.push(
+      fieldRow("context", "  Context", candidate.context),
+      fieldRow(
+        "openaiFastMode",
+        "  OpenAI fast mode",
+        fast,
+        fastModes.length === 0 && !candidate.openaiFastMode
+          ? "OpenAI fast mode is unavailable on the selected model."
+          : undefined,
+      ),
+    );
+  return rows;
 };
 
 export type ProfileWorkspaceRow = ProfileWorkspaceFieldRow &
@@ -246,80 +223,74 @@ export const profileWorkspaceRows = (
 
 export type SelectableCandidateField = Exclude<ProfileWorkspaceField, "model" | "advanced">;
 
+/** The same typed choices drive the picker and validate the submitted selection. */
+type FieldPatch = Partial<Pick<ProfileCandidate, SelectableCandidateField>>;
+const fieldChoices = (
+  field: SelectableCandidateField,
+  options: CandidateFieldChangeOptions,
+): ReadonlyArray<{ readonly choice: CandidateFieldChoice; readonly patch: FieldPatch }> => {
+  const choice = (patch: FieldPatch, label: string, description: string) => ({
+    choice: { value: String(patch[field]), label, description },
+    patch,
+  });
+  switch (field) {
+    case "effort": {
+      const level = options.profile && PROFILE_DEFINITIONS[options.profile].defaultEffort;
+      return [
+        choice(
+          { effort: "default" },
+          level ? inheritedEffortLabel(level) : "inherit",
+          "Follow the profile's default reasoning level instead of pinning an override.",
+        ),
+        ...Arr.map(candidateEfforts(options.supportedEfforts), (effort) =>
+          choice({ effort }, effort, `Use the ${effort} reasoning level`),
+        ),
+      ];
+    }
+    case "context":
+      return [
+        choice({ context: "fresh" }, "Fresh", "Start without earlier context"),
+        choice({ context: "fork" }, "Fork", "Copy the current Pi context"),
+      ];
+    case "writeIntent":
+      return [
+        choice(
+          { writeIntent: "read-only" },
+          "Read-only",
+          "Inspect and validate, but do not change project files",
+        ),
+        choice(
+          { writeIntent: "writer" },
+          "Writer",
+          "May change files within its assigned safety restrictions",
+        ),
+      ];
+    case "openaiFastMode":
+      return [
+        choice({ openaiFastMode: false }, "Off", "Use standard service for this choice"),
+        ...Arr.map(options.fastModes ?? [], (openaiFastMode) =>
+          openaiFastMode === "ultrafast"
+            ? choice(
+                { openaiFastMode },
+                "Ultrafast",
+                "Request OpenAI ultrafast service for this choice",
+              )
+            : choice(
+                { openaiFastMode },
+                "On, fast",
+                "Request OpenAI priority service for this choice",
+              ),
+        ),
+      ];
+  }
+  return Fn.absurd(field);
+};
+
 export const candidateFieldChoices = (
   field: SelectableCandidateField,
   options: CandidateFieldChangeOptions,
-): ReadonlyArray<CandidateFieldChoice> => {
-  if (field === "effort") {
-    const effectiveDefault = options.profile
-      ? PROFILE_DEFINITIONS[options.profile].defaultEffort
-      : undefined;
-    return [
-      {
-        value: "default",
-        label: effectiveDefault ? inheritedEffortLabel(effectiveDefault) : "inherit",
-        description: "Follow the profile's default reasoning level instead of pinning an override.",
-      },
-      ...Arr.map(candidateEfforts(options.supportedEfforts), (effort) => ({
-        value: effort,
-        label: effort,
-        description: `Use the ${effort} reasoning level`,
-      })),
-    ];
-  }
-  if (field === "context")
-    return [
-      { value: "fresh", label: "Fresh", description: "Start without earlier context" },
-      { value: "fork", label: "Fork", description: "Copy the current Pi context" },
-    ];
-  if (field === "writeIntent")
-    return [
-      {
-        value: "read-only",
-        label: "Read-only",
-        description: "Inspect and validate, but do not change project files",
-      },
-      {
-        value: "writer",
-        label: "Writer",
-        description: "May change files within its assigned safety restrictions",
-      },
-    ];
-  return [
-    { value: "false", label: "Off", description: "Use standard service for this choice" },
-    ...Arr.map(options.fastModes ?? [], (mode) =>
-      mode === "ultrafast"
-        ? {
-            value: mode,
-            label: "Ultrafast",
-            description: "Request OpenAI ultrafast service for this choice",
-          }
-        : {
-            value: "true",
-            label: "On, fast",
-            description: "Request OpenAI priority service for this choice",
-          },
-    ),
-  ];
-};
-
-const invalidSelection = (field: SelectableCandidateField): CandidateUpdate => ({
-  error: `Invalid ${field} selection.`,
-  notices: [],
-});
-
-const selectEffort = (
-  candidate: ProfileCandidate,
-  value: string,
-  options: CandidateFieldChangeOptions,
-): CandidateUpdate => {
-  if (value === "default") return { candidate: { ...candidate, effort: "default" }, notices: [] };
-  const effort = findOrUndefined(
-    candidateEfforts(options.supportedEfforts),
-    (entry) => entry === value,
-  );
-  return effort ? { candidate: { ...candidate, effort }, notices: [] } : invalidSelection("effort");
-};
+): ReadonlyArray<CandidateFieldChoice> =>
+  Arr.map(fieldChoices(field, options), (entry) => entry.choice);
 
 export function selectCandidateField(
   candidate: ProfileCandidate,
@@ -327,29 +298,12 @@ export function selectCandidateField(
   value: string,
   options: CandidateFieldChangeOptions,
 ): CandidateUpdate {
-  if (!Arr.some(candidateFieldChoices(field, options), (choice) => choice.value === value))
-    return invalidSelection(field);
-  switch (field) {
-    case "effort":
-      return selectEffort(candidate, value, options);
-    case "context":
-      return value === "fresh" || value === "fork"
-        ? { candidate: { ...candidate, context: value }, notices: [] }
-        : invalidSelection(field);
-    case "writeIntent":
-      return value === "read-only" || value === "writer"
-        ? updateCandidateControls(candidate, { writeIntent: value })
-        : invalidSelection(field);
-    case "openaiFastMode":
-      return value === "true" || value === "false" || value === "ultrafast"
-        ? {
-            candidate: {
-              ...candidate,
-              openaiFastMode: value === "ultrafast" ? value : value === "true",
-            },
-            notices: [],
-          }
-        : invalidSelection(field);
-  }
-  return Fn.absurd(field);
+  const choice = findOrUndefined(
+    fieldChoices(field, options),
+    (entry) => entry.choice.value === value,
+  );
+  if (!choice) return { error: `Invalid ${field} selection.`, notices: [] };
+  return field === "writeIntent"
+    ? updateCandidateControls(candidate, choice.patch)
+    : { candidate: { ...candidate, ...choice.patch }, notices: [] };
 }

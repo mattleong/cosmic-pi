@@ -1,7 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Input, Key, matchesKey } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { FullScreenResolution } from "../manager/keymap.ts";
@@ -14,8 +13,8 @@ import { listDetailMotionFromAction, type DetailWindowPosition } from "../manage
 import { ListDetailShell } from "../manager/list-detail-shell.ts";
 import { isListMotion } from "../manager/list-navigation.ts";
 import {
-  activityActionForKey,
-  activityActionPages,
+  activityActionKeys,
+  type ActivityActionKeys,
   activityShortcuts,
   isSectionAction,
 } from "./action-keys.ts";
@@ -83,10 +82,6 @@ interface VisibleCache extends TreeCache {
   readonly expandedHistory: ReadonlySet<string>;
   readonly query: string;
 }
-interface ActivityMatcher {
-  readonly query: string;
-  readonly matches: ((row: ActivityRow) => boolean) | undefined;
-}
 const sameSet = (left: ReadonlySet<string>, right: ReadonlySet<string>) =>
   left.size === right.size && Arr.every([...left], (value) => right.has(value));
 const handsOff = (action: ActivityAction) => action.handoff !== false;
@@ -118,7 +113,6 @@ export class ActivityComponent {
   readonly presentation: ActivityPresentation;
   private alternateHelp = false;
   private actionPage = 0;
-  private detailRequestSequence = 0;
   private cancellationPending = false;
   private closed = false;
   private preserveDetailPosition = false;
@@ -126,14 +120,13 @@ export class ActivityComponent {
   private anchored = false;
   private follow = false;
   private technical = false;
-  private initialized = false;
   private selectedIdentity: string | undefined;
   private requested: ActivityDetailRequest | undefined;
   private displayed:
     | {
         readonly identity: string | undefined;
         readonly offers: ReadonlyArray<ActionOffer>;
-        readonly actionPage: number;
+        readonly actions: ActivityActionKeys;
       }
     | undefined;
   private filterQuery = "";
@@ -143,7 +136,7 @@ export class ActivityComponent {
   private readonly filterFolded = new Set<string>();
   /** The selection when filtering began, restored if a query left nothing selected. */
   private filterOrigin: string | undefined;
-  private matcherCache: ActivityMatcher = { query: "", matches: undefined };
+  private matches: ReturnType<typeof activityFilterMatcher>;
   private loaded:
     | { readonly request: ActivityDetailRequest; readonly detail: ActivityDetail }
     | undefined;
@@ -157,6 +150,8 @@ export class ActivityComponent {
     this.shell = this.presentation.shell;
     if (options.initialSection) this.presentation.focus = undefined;
     // The first selection previews at once; later selections preview as they change.
+    const initial = this.initialEntry();
+    if (initial) this.reveal(initial.id);
     this.syncDetails(source(this.selected().selected));
   }
   private allEntries() {
@@ -175,21 +170,12 @@ export class ActivityComponent {
     };
     return this.fullTree;
   }
-  /** The typed filter's matcher, or `undefined` while no query filters the tree. */
-  private matcher(): ((row: ActivityRow) => boolean) | undefined {
-    if (this.matcherCache.query !== this.filterQuery)
-      this.matcherCache = {
-        query: this.filterQuery,
-        matches: activityFilterMatcher(this.filterQuery),
-      };
-    return this.matcherCache.matches;
-  }
   private entries() {
     const prefs = this.presentation;
     const rows = this.options.snapshot();
     const all = this.allEntries();
     if (prefs.focus && !Arr.some(all, (entry) => entry.id === prefs.focus)) prefs.focus = undefined;
-    const matches = this.matcher();
+    const matches = this.matches;
     const query = matches ? this.filterQuery : "";
     const collapsed = matches ? this.filterFolded : prefs.collapsed;
     const cached = this.visibleTree;
@@ -219,7 +205,7 @@ export class ActivityComponent {
   }
   private reveal(id: string): void {
     this.presentation.focus = undefined;
-    const matches = this.matcher();
+    const matches = this.matches;
     const row = findOrUndefined(this.options.snapshot(), (candidate) => candidate.key === id);
     // A filter that hides the item gives way to it.
     if (matches && row && !matches(row)) this.resetFilter();
@@ -232,13 +218,8 @@ export class ActivityComponent {
     this.selectId(this.entries(), id);
   }
   private selectId(entries: readonly GroupedActivityRow[], id: string): void {
-    this.shell.select(
-      Option.getOrElse(
-        Arr.findFirstIndex(entries, (entry) => entry.id === id),
-        () => -1,
-      ),
-      Arr.map(entries, (entry) => entry.id),
-    );
+    const ids = Arr.map(entries, (entry) => entry.id);
+    this.shell.select(ids.indexOf(id), ids);
   }
   /**
    * Opening selects what needs the user's input first: the first such item in the tree, or, for
@@ -284,15 +265,9 @@ export class ActivityComponent {
     this.anchored = false;
     this.cancellationPending ||= this.requested !== undefined;
     this.requested = undefined;
-    this.detailRequestSequence++;
     this.shell.resetDetailWindow();
   }
   private selected() {
-    if (!this.initialized) {
-      this.initialized = true;
-      const initial = this.initialEntry();
-      if (initial) this.reveal(initial.id);
-    }
     const entries = this.selectableEntries();
     this.shell.reconcile(Arr.map(entries, (entry) => entry.id));
     const selected = entries[this.shell.state.selected];
@@ -304,7 +279,6 @@ export class ActivityComponent {
     return { entries, selected };
   }
   private cancelDetails(): void {
-    this.detailRequestSequence++;
     this.requested = undefined;
     this.cancellationPending = false;
     this.options.cancelDetail?.();
@@ -337,7 +311,6 @@ export class ActivityComponent {
   }
   private loadDetails(row: ActivityRow, preservePosition = false): void {
     if (this.closed || row.retained) return;
-    const sequence = ++this.detailRequestSequence;
     const request: ActivityDetailRequest = {
       key: row.key,
       revision: row.revision,
@@ -350,7 +323,7 @@ export class ActivityComponent {
       );
       if (
         this.closed ||
-        sequence !== this.detailRequestSequence ||
+        this.requested !== request ||
         current?.retained ||
         current?.key !== request.key ||
         current.revision !== request.revision ||
@@ -379,9 +352,7 @@ export class ActivityComponent {
     else if (isFinished(row) && this.shell.detailAtTop) this.loadDetails(row, true);
   }
   private settleInput(): void {
-    const { selected } = this.selected();
-    this.flushCancellation();
-    this.syncDetails(source(selected));
+    this.update();
     this.options.requestRender();
   }
   update(): void {
@@ -390,12 +361,16 @@ export class ActivityComponent {
     this.flushCancellation();
     this.syncDetails(source(selected));
   }
+  private resolve(data: string, mode: FullScreenKeymapOptions["mode"]) {
+    return this.shell.keymap.resolve(data, {
+      mode,
+      matchesKeybinding: this.options.matchesKeybinding,
+      reservedKeys: activityShortcuts,
+    });
+  }
   handleInput(data: string): void {
     if (this.closed) return;
-    if (this.confirmation) {
-      this.handleConfirmationInput(data, this.confirmation);
-      return;
-    }
+    if (this.confirmation) return this.handleConfirmationInput(data, this.confirmation);
     const { entries, selected } = this.selected();
     this.flushCancellation();
     if (this.filterTyping) {
@@ -409,11 +384,7 @@ export class ActivityComponent {
       this.handleTreeInput(data, entries, selected)
     )
       return this.settleInput();
-    const result = this.shell.keymap.resolve(data, {
-      mode: "navigation",
-      matchesKeybinding: this.options.matchesKeybinding,
-      reservedKeys: activityShortcuts,
-    });
+    const result = this.resolve(data, "navigation");
     if (!result) return;
     FullScreenResolution.$match(result, {
       Shortcut: ({ key }) => this.handleShortcut(key, selected, row),
@@ -433,7 +404,7 @@ export class ActivityComponent {
     // There is nothing to filter until something appears.
     else if (action === "search" && inList && this.fullTreeCache().members > 0) this.startFilter();
     // An applied filter is cleared before the next Esc closes.
-    else if (action === "cancel" && inList && this.matcher()) this.resetFilter();
+    else if (action === "cancel" && inList && this.matches) this.resetFilter();
     else this.handleNavigation(action, entries, selected);
   }
   /** While the filter takes the keys, letters type and only list motions, Enter, and Esc act. */
@@ -442,15 +413,12 @@ export class ActivityComponent {
     entries: readonly GroupedActivityRow[],
     selected: GroupedActivityRow | undefined,
   ): void {
-    const result = this.shell.keymap.resolve(data, {
-      mode: "search",
-      matchesKeybinding: this.options.matchesKeybinding,
-    });
+    const result = this.resolve(data, "search");
     if (Predicate.isTagged(result, "Action")) {
       if (result.action === "cancel") this.resetFilter();
       else if (result.action === "confirm") {
         this.filterTyping = false;
-        if (!this.matcher()) this.resetFilter();
+        if (!this.matches) this.resetFilter();
       } else if (isListMotion(result.action))
         this.handleNavigation(result.action, entries, selected);
       return;
@@ -460,7 +428,7 @@ export class ActivityComponent {
     if (query !== this.filterQuery) this.applyFilter(query);
   }
   private startFilter(): void {
-    if (!this.matcher()) this.filterOrigin = this.shell.state.selectedId;
+    if (!this.matches) this.filterOrigin = this.shell.state.selectedId;
     this.filterTyping = true;
     this.filterInput.setValue(this.filterQuery);
     this.shell.keymap.resetChord();
@@ -468,10 +436,11 @@ export class ActivityComponent {
   /** A new query opens every branch to its matches and keeps the selection when it still shows. */
   private applyFilter(query: string): void {
     this.filterQuery = query;
+    const matches = activityFilterMatcher(query);
+    this.matches = matches;
     this.filterFolded.clear();
     const entries = this.entries();
     if (Arr.some(entries, (entry) => entry.id === this.shell.state.selectedId)) return;
-    const matches = this.matcher();
     const first =
       findOrUndefined(
         entries,
@@ -481,7 +450,8 @@ export class ActivityComponent {
   }
   /** Clears the filter, keeping the selected item in view. */
   private resetFilter(): void {
-    const filtered = this.matcher() !== undefined;
+    const filtered = this.matches !== undefined;
+    this.matches = undefined;
     this.filterTyping = false;
     this.filterQuery = "";
     this.filterInput.setValue("");
@@ -497,11 +467,7 @@ export class ActivityComponent {
       this.reveal(id);
   }
   private handleConfirmationInput(data: string, confirmation: PendingConfirmation): void {
-    const result = this.shell.keymap.resolve(data, {
-      mode: "confirmation",
-      matchesKeybinding: this.options.matchesKeybinding,
-      reservedKeys: activityShortcuts,
-    });
+    const result = this.resolve(data, "confirmation");
     if (
       (Predicate.isTagged(result, "Action") && result.action === "confirm") ||
       (Predicate.isTagged(result, "Shortcut") &&
@@ -543,7 +509,7 @@ export class ActivityComponent {
   }
   private setExpanded(id: string, expanded: boolean): void {
     // Folding under a filter lasts only as long as its query.
-    if (this.matcher()) {
+    if (this.matches) {
       if (expanded) this.filterFolded.delete(id);
       else this.filterFolded.add(id);
       return;
@@ -565,7 +531,7 @@ export class ActivityComponent {
     else if (key === "a")
       this.actionPage =
         (this.actionPage + 1) %
-        activityActionPages(Arr.map(this.offers(selected), (offer) => offer.action));
+        activityActionKeys(Arr.map(this.offers(selected), (offer) => offer.action)).pages;
     else if (key === "z")
       this.presentation.focus = this.presentation.focus ? undefined : selected?.id;
     else if (row) this.handleRowShortcut(key, row);
@@ -581,15 +547,8 @@ export class ActivityComponent {
   }
   private revealNextWaiting(row: ActivityRow | undefined): void {
     const waiting = needsYou(this.options.snapshot());
-    const urgent =
-      waiting[
-        (Option.getOrElse(
-          Arr.findFirstIndex(waiting, (item) => item.key === row?.key),
-          () => -1,
-        ) +
-          1) %
-          waiting.length
-      ];
+    const selected = Arr.map(waiting, (item) => item.key).indexOf(row?.key ?? "");
+    const urgent = waiting[(selected + 1) % waiting.length];
     if (urgent) this.reveal(urgent.key);
   }
   /** Only work that can still produce output is followed; following stops from any row. */
@@ -634,7 +593,7 @@ export class ActivityComponent {
     );
   }
   private filterView(): ActivityFilterView | undefined {
-    const matches = this.matcher();
+    const matches = this.matches;
     if (!this.filterTyping && !matches) return undefined;
     const theme = this.options.theme;
     return {
@@ -649,11 +608,7 @@ export class ActivityComponent {
   private invokeShortcutAction(key: string): void {
     const shown = this.displayed;
     if (!shown || shown.identity !== this.selectedIdentity) return;
-    const action = activityActionForKey(
-      Arr.map(shown.offers, (offer) => offer.action),
-      key,
-      shown.actionPage,
-    );
+    const action = findOrUndefined(shown.actions.shown, (entry) => entry.key === key)?.action;
     const offer = findOrUndefined(shown.offers, (candidate) => candidate.action === action);
     if (!action || !offer) return;
     const request = {
@@ -721,10 +676,13 @@ export class ActivityComponent {
     const row = source(selected);
     const detailPosition = this.detailPosition();
     const offers = this.offers(selected);
-    const actions = Arr.map(offers, (offer) => offer.action);
-    this.actionPage = Math.min(this.actionPage, activityActionPages(actions) - 1);
+    const actions = activityActionKeys(
+      Arr.map(offers, (offer) => offer.action),
+      this.actionPage,
+    );
+    this.actionPage = actions.page;
     this.displayed = offers.length
-      ? { identity: this.selectedIdentity, offers, actionPage: this.actionPage }
+      ? { identity: this.selectedIdentity, offers, actions }
       : undefined;
     const lines = renderGroupedActivity(
       this.options,
@@ -734,7 +692,6 @@ export class ActivityComponent {
         itemCount: this.fullTreeCache().members,
         selected,
         alternateHelp: this.alternateHelp,
-        actionPage: this.actionPage,
         loaded: this.loaded,
         loading:
           this.options.loadDetail !== undefined &&

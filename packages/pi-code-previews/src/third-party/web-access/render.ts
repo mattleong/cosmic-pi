@@ -16,12 +16,11 @@ import { previewIssuesSlot } from "../../preview/preview-issues";
 import { escapeControlChars, replaceSgrSequences } from "../../shared/terminal-text";
 import { withCodePreviewRenderers } from "../../tools/cooperative-tools";
 import { getFallbackResultText } from "../../tools/data/results";
-import { plainRows, plainText } from "../../tools/native-safe-content";
+import { guardContent, plainRows, plainText } from "../../tools/native-safe-content";
 import type {
-  RenderCall,
+  PreviewContext,
+  PreviewRenderers,
   RendererState,
-  RenderResult,
-  ToolRenderContext,
 } from "../../tools/renderers/shared/types";
 import { webAccessSubject } from "./evidence";
 import {
@@ -47,8 +46,6 @@ export const webAccessAdapter = {
   create: (name, downstream, appearance) =>
     isWebAccessTool(name) ? createWebAccessRenderers(name, downstream, appearance) : undefined,
 } satisfies ThirdPartyAdapter;
-
-type Context = ToolRenderContext<RendererState, unknown>;
 
 const visibleWords = (text: string): string =>
   Fn.pipe(
@@ -119,7 +116,7 @@ export function createWebAccessRenderers(
   function compose(
     slot: "call" | "result",
     input: readonly unknown[],
-    context: Context,
+    context: PreviewContext,
     build: (lastComponent: Component | undefined) => Component | undefined,
     extra: (original: Component | undefined) => Component,
     fallback: Component,
@@ -135,46 +132,21 @@ export function createWebAccessRenderers(
     )
       return fallback;
     const markFailed = () => failures.set(state, { ...failures.get(state), [slot]: input });
-    let original: Component | undefined;
-    let body: Component;
     try {
-      original = build(context.lastComponent && originals.get(context.lastComponent));
+      const original = build(context.lastComponent && originals.get(context.lastComponent));
       const container = new Container();
       if (original) container.addChild(present(original));
       container.addChild(extra(original));
-      body = container;
+      const component = guardContent(container, fallback, markFailed);
+      if (original) originals.set(component, original);
+      return component;
     } catch {
       markFailed();
       return fallback;
     }
-    let broken = false;
-    const guarded = <A>(run: () => A, otherwise: () => A): A => {
-      if (!broken)
-        try {
-          return run();
-        } catch {
-          broken = true;
-          markFailed();
-        }
-      return otherwise();
-    };
-    const component: Component = {
-      render: (width) =>
-        guarded(
-          () => body.render(width),
-          () => fallback.render(width),
-        ),
-      invalidate() {
-        guarded(() => body.invalidate(), Fn.constVoid);
-        fallback.invalidate();
-      },
-      handleMouse: (event) => guarded(() => body.handleMouse?.(event), Fn.constUndefined),
-    };
-    if (original) originals.set(component, original);
-    return component;
   }
 
-  const renderCall: RenderCall<unknown, RendererState> = (args, theme, context) => {
+  const renderCall: PreviewRenderers["renderCall"] = (args, theme, context) => {
     const full = invokeHostCallback(() => JSON.stringify(args, null, 2) ?? "", "");
     const subject = webAccessSubject(name, hostContainer(args));
     const fallback = context.expanded
@@ -215,12 +187,7 @@ export function createWebAccessRenderers(
       fallback,
     );
   };
-  const renderResult: RenderResult<unknown, unknown, RendererState> = (
-    result,
-    options,
-    theme,
-    context,
-  ) => {
+  const renderResult: PreviewRenderers["renderResult"] = (result, options, theme, context) => {
     const raw = getFallbackResultText(result.content, context.showImages);
     const fallback = options.expanded ? plainText(raw) : plainRows(raw, 5);
     return compose(

@@ -8,7 +8,6 @@ import {
   hiddenRowsStandIn,
   selectPreviewLines,
   selectPreviewTextLines,
-  type PreviewLineEntry,
 } from "../../../preview/format";
 import {
   normalizePreviewLanguageAlias,
@@ -84,31 +83,29 @@ export function renderContentPreview(options: {
     firstLine === undefined ? 0 : String(firstLine + Math.max(0, preview.total - 1)).length;
   // Numbered rows continue under a blank gutter, so wrapped code stays in its column.
   const blankGutter = theme.fg("dim", `${Fn.pipe(" ", Str.repeat(width))} │ `);
-  const rendered = renderChunkedPreviewEntries(
+  const rows = renderChunks<WrappedCodeRow>(
     preview,
-    (chunk): WrappedCodeRow[] => {
-      const normalizedChunk = Arr.map(chunk, (entry) => expandPreviewTabs(entry.line));
+    (chunk, start) => {
+      const normalized = Arr.map(chunk, expandPreviewTabs);
       const highlighted = renderHighlightedText(
-        Arr.join(normalizedChunk, "\n"),
+        Arr.join(normalized, "\n"),
         lang,
         theme,
         invalidate,
       );
-      return Arr.map(chunk, (entry, index) => {
-        const source = normalizedChunk[index] ?? "";
+      return Arr.map(normalized, (source, index) => {
         const line = highlighted[index] ?? theme.fg("toolOutput", escapeLineControlChars(source));
         if (firstLine === undefined)
           return { text: line, continuation: hangingContinuation(source) };
-        const lineNumber = Fn.pipe(String(firstLine + entry.index), Str.padStart(width, " "));
+        const lineNumber = Fn.pipe(String(firstLine + (start + index)), Str.padStart(width, " "));
         return { text: `${theme.fg("dim", `${lineNumber} │ `)}${line}`, continuation: blankGutter };
       });
     },
-    (hidden): WrappedCodeRow => ({ hidden }),
+    (hidden) => ({ hidden }),
   );
-  const code =
-    rendered.lines.length === 0
-      ? new Text(theme.fg("muted", options.emptyLabel), 0, 0)
-      : wrappedCodeText(rendered.lines, preview.total, options.limit, theme);
+  const code = rows.length
+    ? wrappedCodeText(rows, preview.total, options.limit, theme)
+    : new Text(theme.fg("muted", options.emptyLabel), 0, 0);
   if (!skipHighlight) return code;
   const body = new Container();
   body.addChild(code);
@@ -123,43 +120,19 @@ export function renderSelectedOutputLines(
   noun: { readonly singular: string; readonly plural?: string },
   renderChunk: (chunk: string[]) => string[],
 ): string {
-  const preview = renderChunkedPreviewEntries(
-    selectPreviewLines(rawLines, limit),
-    (chunk) => renderChunk(Arr.map(chunk, (entry) => entry.line)),
-    (hidden) => hiddenRowsStandIn(theme, hidden, noun.singular, noun.plural),
+  const rows = renderChunks(selectPreviewLines(rawLines, limit), renderChunk, (hidden) =>
+    hiddenRowsStandIn(theme, hidden, noun.singular, noun.plural),
   );
-  return Arr.join(preview.lines, "\n");
+  return Arr.join(rows, "\n");
 }
 
-/**
- * Rendered preview rows with one stand-in where rows are hidden: between the head and tail, or
- * after a head shown alone.
- */
-function renderChunkedPreviewEntries<T, Row>(
-  preview: { entries: Array<PreviewLineEntry<T>>; shown: number; hidden: number },
-  renderChunk: (chunk: Array<{ line: T; index: number }>) => Row[],
+// Render head and tail independently so highlighting never crosses a gap.
+function renderChunks<Row>(
+  { first, last, hidden, total }: ReturnType<typeof selectPreviewTextLines>,
+  render: (chunk: string[], start: number) => Row[],
   standIn: (hidden: number) => Row,
-) {
-  const lines: Row[] = [];
-  let chunk: Array<{ line: T; index: number }> = [];
-  let placed = false;
-
-  function flushChunk(): void {
-    if (chunk.length === 0) return;
-    lines.push(...renderChunk(chunk));
-    chunk = [];
-  }
-
-  for (const entry of preview.entries) {
-    if (entry.kind === "hidden") {
-      flushChunk();
-      lines.push(standIn(entry.hidden));
-      placed = true;
-    } else {
-      chunk.push({ line: entry.line, index: entry.index });
-    }
-  }
-  flushChunk();
-  if (!placed && preview.hidden > 0) lines.push(standIn(preview.hidden));
-  return { lines, shown: preview.shown, hidden: preview.hidden };
+): Row[] {
+  const head = first.length ? render(first, 0) : [];
+  if (!hidden) return head;
+  return head.concat([standIn(hidden)], last.length ? render(last, total - last.length) : []);
 }

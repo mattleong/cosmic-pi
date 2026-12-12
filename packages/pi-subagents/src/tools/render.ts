@@ -48,7 +48,7 @@ import { cardBlockLines, cardFactLines } from "./render-run-cards.ts";
 import { expandedFactDetails, factRowLines, indentedBody } from "../ui/agent-text.ts";
 import { aggregateUsage } from "../ui/metrics.ts";
 import { renderStartReceiptComponent } from "./render-start.ts";
-import { isTextFragment } from "./text-fragments.ts";
+import { isTextFragment, joinFacts } from "./text-fragments.ts";
 import { homeDisplayPath } from "../ui/display-path.ts";
 
 type ToolTextContent = ReadonlyArray<{ readonly type: string; readonly text?: string }>;
@@ -203,28 +203,16 @@ export const renderRequestedRuns = (
   renderComponent((width) => {
     const resolved = row?.piSubagentsResolvedRuns;
     const unnamed = Arr.filter(ids, (id) => !(resolved?.shown && resolved.names.has(id)));
-    const facts = [
-      ...(unnamed.length > 0
-        ? [
-            `Requested ${Arr.join(
-              Arr.map(unnamed, (id) => resolved?.names.get(id) ?? sanitizeTerminalLine(id)),
-              ", ",
-            )}`,
-          ]
-        : []),
-      ...(tool === "agent_await" && wait.until === "any_finished"
-        ? ["until the first finishes"]
-        : []),
-      ...(tool === "agent_await" && wait.timeoutSeconds !== undefined
-        ? [`timeout ${wait.timeoutSeconds}s`]
-        : []),
-    ];
-    return facts.length === 0
-      ? []
-      : wrapTextWithAnsi(
-          theme.fg("dim", Str.capitalize(Arr.join(facts, " · "))),
-          Math.max(1, width),
-        );
+    const waitCall = tool === "agent_await";
+    const requested = Arr.map(unnamed, (id) => resolved?.names.get(id) ?? sanitizeTerminalLine(id));
+    const facts = joinFacts(
+      requested.length > 0 && `Requested ${Arr.join(requested, ", ")}`,
+      waitCall && wait.until === "any_finished" && "until the first finishes",
+      waitCall && wait.timeoutSeconds !== undefined && `timeout ${wait.timeoutSeconds}s`,
+    );
+    return facts
+      ? wrapTextWithAnsi(theme.fg("dim", Str.capitalize(facts)), Math.max(1, width))
+      : [];
   });
 
 const awaitScope = (details: SubagentAwaitDetails) => {
@@ -365,17 +353,11 @@ interface WorkspaceView {
 const ORPHAN_LABELS = { adoptable: "adoptable", "discard-only": "discard only" } as const;
 
 const listEntryFact = (entry: NonNullable<WorkspaceToolDetails["entries"]>[number]): string =>
-  Arr.join(
-    Arr.filter(
-      [
-        `${entry.workspaceId}: ${entry.status}`,
-        entry.orphan && ORPHAN_LABELS[entry.orphan],
-        entry.revisionId && `revision ${entry.revisionId}`,
-        entry.sourceCwd && homeDisplayPath(entry.sourceCwd),
-      ],
-      isTextFragment,
-    ),
-    " · ",
+  joinFacts(
+    `${entry.workspaceId}: ${entry.status}`,
+    entry.orphan && ORPHAN_LABELS[entry.orphan],
+    entry.revisionId && `revision ${entry.revisionId}`,
+    entry.sourceCwd && homeDisplayPath(entry.sourceCwd),
   );
 
 /**

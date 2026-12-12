@@ -19,10 +19,10 @@ import { renderCodePreviewToolTitle } from "../presentation";
 import { shouldHideShellResultByCommand } from "../policy";
 import { splitShellNotice, withAgentNotes } from "./shared/output-notice";
 import { renderSelectedOutputLines } from "./shared/preview-text";
-import { renderResultPrelude } from "./shared/result-prelude";
 import type { PreviewRenderers } from "./shared/types";
 import { renderHiddenPreviewExpandHint } from "../../preview/bordered-tool-call";
 import { previewIssuesSlot } from "../../preview/preview-issues";
+import { lastDraw } from "../../preview/last-draw";
 import { takeHeadingRoom, wrapCommandLine } from "../../preview/heading-wrap";
 
 function shouldHideBashResult(args: HostObject | undefined): boolean {
@@ -59,25 +59,17 @@ function streamingTail(lines: readonly string[], theme: Theme): Component {
  */
 function commandHeading(lines: readonly string[]): Component {
   const room = takeHeadingRoom();
-  let cached:
-    | { readonly width: number; readonly reserve: number; readonly rows: string[] }
-    | undefined;
+  const cache = lastDraw((width: number, reserve: number) => {
+    const hang = width > COMMAND_HANG.length * 4 ? COMMAND_HANG : "";
+    return Arr.flatMap(lines, (line, index) =>
+      index === 0
+        ? wrapCommandLine(line, width, reserve)
+        : Arr.map(wrapCommandLine(line, width - hang.length), (row) => `${hang}${row}`),
+    );
+  });
   return {
-    render(width) {
-      const reserve = room?.reserve ?? 0;
-      if (cached?.width === width && cached.reserve === reserve) return cached.rows;
-      const hang = width > COMMAND_HANG.length * 4 ? COMMAND_HANG : "";
-      const rows = Arr.flatMap(lines, (line, index) =>
-        index === 0
-          ? wrapCommandLine(line, width, reserve)
-          : Arr.map(wrapCommandLine(line, width - hang.length), (row) => `${hang}${row}`),
-      );
-      cached = { width, reserve, rows };
-      return rows;
-    },
-    invalidate() {
-      cached = undefined;
-    },
+    render: (width) => cache.render(width, room?.reserve ?? 0),
+    invalidate: cache.invalidate,
   };
 }
 
@@ -114,8 +106,7 @@ export function bashPreviewRenderers(): PreviewRenderers {
       const hidden = !renderContext.isError && shouldHideBashResult(hostObject(renderContext.args));
       if (isPartial && !expanded && !hidden && Arr.some(lines, (line) => Str.trim(line) !== ""))
         return streamingTail(lines, theme);
-      const prelude = renderResultPrelude({ isPartial, theme });
-      if (prelude) return prelude;
+      if (isPartial) return new Text(toolRunningLine(theme), 0, 0);
       if (!expanded && hidden) return renderHiddenPreviewExpandHint(renderContext, theme, "output");
       const { lines: rawLines, notice } = splitShellNotice(
         renderContext.isError ? withoutShellStatus(lines) : lines,

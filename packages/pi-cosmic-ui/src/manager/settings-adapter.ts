@@ -1,10 +1,9 @@
 import { visibleWidth, type Component, type Focusable } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
-import * as Match from "effect/Match";
-import * as Option from "effect/Option";
+import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
+import { isListMotion, nextListMotionIndex, type ListMotion } from "./list-navigation.ts";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
 import { ForeignCallable } from "pi-cosmic-core/schema/foreign-callable";
 import { invokeBestEffort, invokeHostCallback } from "pi-cosmic-core/host-session";
 import {
@@ -23,7 +22,6 @@ import {
   keyHintRows,
   piSelectHintKeys,
   settingAffordanceHint,
-  type KeyHintBar,
   type SettingAffordance,
 } from "./key-labels.ts";
 
@@ -42,7 +40,7 @@ const SettingsListSelection = Schema.Struct({
   selectedIndex: Schema.Int,
   filteredItems: Schema.Array(Schema.Unknown),
 });
-const decodeSettingsListSelection = Schema.decodeUnknownOption(SettingsListSelection);
+const decodeSettingsListSelection = decodeUnknownOrUndefined(SettingsListSelection);
 
 const BOOLEAN_VALUE_SETS: ReadonlyArray<ReadonlySet<string>> = [
   new Set(["on", "off"]),
@@ -74,32 +72,15 @@ const openSettingsSubmenu = (list: Component): SettingsSubmenu | undefined => {
   return isSettingsSubmenu(submenu) ? submenu : undefined;
 };
 
-const decodeHintText = Schema.decodeUnknownOption(Schema.String);
+const decodeHintText = decodeUnknownOrUndefined(Schema.String);
 
-interface SettingsListPosition {
-  readonly index: number;
-  readonly count: number;
-  readonly row: SettingRowShape | undefined;
-}
-
-const settingsListPosition = (list: Component): SettingsListPosition | undefined =>
-  Option.getOrUndefined(
-    Option.map(decodeSettingsListSelection(list), ({ selectedIndex, filteredItems }) => {
-      const row = filteredItems[selectedIndex];
-      return {
-        index: selectedIndex,
-        count: filteredItems.length,
-        row: isSettingRow(row) ? row : undefined,
-      };
-    }),
-  );
-
-/** Where a list's cursor is: its row index and that row's id, so a refresh can keep it there. */
-export const settingsListFocus = (
-  list: Component,
-): { readonly index: number; readonly id: string | undefined } | undefined => {
-  const position = settingsListPosition(list);
-  return position && { index: position.index, id: position.row?.id };
+export const settingsListFocus = (list: Component) => {
+  const selection = decodeSettingsListSelection(list);
+  if (!selection) return undefined;
+  const { selectedIndex: index, filteredItems } = selection;
+  const selected = filteredItems[index];
+  const row = isSettingRow(selected) ? selected : undefined;
+  return { index, count: filteredItems.length, row };
 };
 
 /** The level whose Esc this hint describes: `top` closes the surface, `nested` goes back. */
@@ -121,29 +102,32 @@ export interface SettingsHintSource {
 }
 
 // Pi's select keys drive pi-tui lists, so their configured cancel aliases (`C-c`) join the exit.
-const genericSubmenuHint = (): KeyHintBar => {
+export const selectSubmenuHint = (expanded: boolean, more: readonly string[] = []) => {
   const keys = piSelectHintKeys();
-  return {
-    hints: [moveKeyHint(keys.move), keyHint(keys.confirm, "Select")],
-    more: [keyHint("j/k", "Move")],
-    exit: "nested",
-    exitKey: keys.cancel,
-    exitAliases: [...keys.cancelAliases, "h", "q"],
-  };
+  return keyHintBar(
+    {
+      hints: [moveKeyHint(keys.move), keyHint(keys.confirm, "Select")],
+      more: [keyHint("j/k", "Move"), ...more],
+      exit: "nested",
+      exitKey: keys.cancel,
+      exitAliases: [...keys.cancelAliases, "h", "q"],
+    },
+    expanded,
+  );
 };
 
 const submenuHint = (submenu: SettingsSubmenu, expanded: boolean): string => {
   const callback = submenu.settingsHint;
-  if (!callback) return keyHintBar(genericSubmenuHint(), expanded);
+  if (!callback) return selectSubmenuHint(expanded);
   const hint = invokeHostCallback<unknown>(() => callback.call(submenu, expanded), "");
-  return Option.getOrElse(decodeHintText(hint), () => "");
+  return decodeHintText(hint) ?? "";
 };
 
 /** The single hint line for a pi-tui `SettingsList`, delegating to an open submenu. */
 export const settingsListHint = (list: Component, options: SettingsHintOptions): string => {
   const submenu = openSettingsSubmenu(list);
   if (submenu) return submenuHint(submenu, options.expanded);
-  const row = settingsListPosition(list)?.row;
+  const row = settingsListFocus(list)?.row;
   const affordance = row && settingRowAffordance(row);
   const enter = affordance && settingAffordanceHint(affordance);
   const keys = piSelectHintKeys();
@@ -175,17 +159,6 @@ export const settingsListHint = (list: Component, options: SettingsHintOptions):
   );
 };
 
-type SettingsListMotion = "first" | "last" | "page-up" | "page-down";
-
-const MOTION_ACTIONS: Partial<Record<FullScreenAction, SettingsListMotion>> = {
-  first: "first",
-  last: "last",
-  "half-page-up": "page-up",
-  "full-page-up": "page-up",
-  "half-page-down": "page-down",
-  "full-page-down": "page-down",
-};
-
 const SETTINGS_PAGE_ROWS = 8;
 const UP = "\u001b[A";
 const DOWN = "\u001b[B";
@@ -196,26 +169,19 @@ const DOWN = "\u001b[B";
  */
 export const moveSettingsList = (
   list: Component,
-  motion: SettingsListMotion,
+  motion: ListMotion,
   pageRows = SETTINGS_PAGE_ROWS,
 ): boolean => {
-  const position = settingsListPosition(list);
-  if (!position || position.count === 0) return false;
-  const last = position.count - 1;
-  const target = Match.value(motion).pipe(
-    Match.when("first", () => 0),
-    Match.when("last", () => last),
-    Match.when("page-up", () => Math.max(0, position.index - pageRows)),
-    Match.when("page-down", () => Math.min(last, position.index + pageRows)),
-    Match.exhaustive,
-  );
+  const position = settingsListFocus(list);
+  if (!position?.count) return false;
+  const target = nextListMotionIndex(motion, position.index, position.count, {
+    page: pageRows,
+    half: pageRows,
+  });
   const step = target < position.index ? UP : DOWN;
   for (let moved = 0; moved < Math.abs(target - position.index); moved++) list.handleInput?.(step);
   return true;
 };
-
-export const settingsListMotion = (action: FullScreenAction): SettingsListMotion | undefined =>
-  MOTION_ACTIONS[action];
 
 /** Drops blank rows a child leaves where its own hint used to be. */
 export const trimTrailingBlankLines = (lines: ReadonlyArray<string>): string[] => {
@@ -268,19 +234,12 @@ const settingsSearchInput = (child: Component) => {
 const isValueGetter = Schema.is(ForeignCallable<[]>());
 
 /** The child's filter text, or none when it has no readable filter input. */
-const searchFilterText = (child: Component): Option.Option<string> => {
+const searchFilterText = (child: Component) => {
   const input = settingsSearchInput(child);
   const getValue = input?.getValue;
-  if (!isValueGetter(getValue)) return Option.none();
+  if (!isValueGetter(getValue)) return undefined;
   return decodeHintText(invokeHostCallback<unknown>(() => getValue.call(input), undefined));
 };
-
-// An idle, empty filter prompt is noise; the hint advertises `/ Filter` instead.
-const hasEmptySearchInput = (child: Component): boolean =>
-  Option.contains(searchFilterText(child), "");
-
-const hasAppliedFilter = (child: Component): boolean =>
-  Option.exists(searchFilterText(child), Str.isNonEmpty);
 
 const clearSettingsFilter = (child: Component): void => {
   const input = settingsSearchInput(child);
@@ -342,7 +301,7 @@ export class VimSettingsAdapter implements Component, Focusable {
 
   // A filter left applied after typing ends is cleared by Esc before Esc closes the surface.
   private filterApplied(): boolean {
-    return openSettingsSubmenu(this.child) === undefined && hasAppliedFilter(this.child);
+    return openSettingsSubmenu(this.child) === undefined && Boolean(searchFilterText(this.child));
   }
 
   private handleNavigationInput(data: string, action: FullScreenAction | undefined): boolean {
@@ -355,11 +314,12 @@ export class VimSettingsAdapter implements Component, Focusable {
       this.helpExpanded = false;
       this.keymap.resetChord();
     } else if (action !== undefined) {
-      const motion = settingsListMotion(action);
       if (
-        motion &&
+        isListMotion(action) &&
+        action !== "up" &&
+        action !== "down" &&
         openSettingsSubmenu(this.child) === undefined &&
-        moveSettingsList(this.child, motion)
+        moveSettingsList(this.child, action)
       )
         return true;
       const translated = this.forwardSelection(data, action);
@@ -400,7 +360,7 @@ export class VimSettingsAdapter implements Component, Focusable {
     const idleSearch =
       this.mode === "navigation" &&
       openSettingsSubmenu(this.child) === undefined &&
-      hasEmptySearchInput(this.child);
+      searchFilterText(this.child) === "";
     const lines = trimTrailingBlankLines(
       Arr.map(idleSearch ? Arr.drop(rendered, 2) : rendered, (line) =>
         clipToWidth(line, safeWidth, ""),

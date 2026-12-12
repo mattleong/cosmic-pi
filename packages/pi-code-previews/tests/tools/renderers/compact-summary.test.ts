@@ -19,6 +19,7 @@ import {
   setCodePreviewSettings,
 } from "../../../src/config/state";
 import { createBuiltinCompactSummary } from "../../../src/tools/builtin-compact-summary";
+import { CORE_CODE_PREVIEW_TOOLS as tools } from "../../../src/tools/names";
 import type { BuiltinCompactTool } from "../../../src/tools/builtin-subject";
 import type { CompactPhase, CompactSummary } from "../../../src/tools/compact-summary";
 import type { RendererState, ToolRenderContext } from "../../../src/tools/renderers/shared/types";
@@ -26,7 +27,6 @@ import { previewBodiesDisabled, textResult as result } from "../../support/rende
 import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Match from "effect/Match";
 import * as Str from "effect/String";
-import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 
@@ -85,8 +85,6 @@ function codes(value: CompactSummary | undefined): string[] {
 function issueFor(value: CompactSummary | undefined, code: string) {
   return findOrUndefined(value?.issues ?? [], (entry) => entry.code === code);
 }
-
-const tools: BuiltinCompactTool[] = ["read", "bash", "write", "edit", "grep", "find", "ls"];
 
 describe("builtin compact lifecycle", () => {
   test.each(tools)(
@@ -157,12 +155,7 @@ describe("issues independent of hidden preview bodies", () => {
       result("step 50", { truncation: { truncated: true }, fullOutputPath: "/tmp/pi-bash-1.log" }),
     );
     expect(value?.outcome).toBe("success");
-    expect(
-      Option.fromUndefinedOr(value?.issues).pipe(
-        Option.map((issues) => Arr.map(issues, ({ severity }) => severity)),
-        Option.getOrUndefined,
-      ),
-    ).toEqual(["info"]);
+    expect(Arr.map(value?.issues ?? [], ({ severity }) => severity)).toEqual(["info"]);
     const issue = issueFor(value, "output-truncated");
     expect(issue?.detail).toContain("/tmp/pi-bash-1.log");
     expect(issueMessageStyleProblems(issue?.message ?? "")).toEqual([]);

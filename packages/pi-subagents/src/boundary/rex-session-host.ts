@@ -5,7 +5,6 @@ import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { invokeBestEffort, invokeHostCallback } from "pi-cosmic-core/host-session";
@@ -150,7 +149,7 @@ const decodeNote = decodeUnknownOrUndefined(
     }),
   ]),
 );
-const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+const decodeJson = decodeUnknownOrUndefined(Schema.fromJsonString(Schema.Json));
 const decodeHello = decodeUnknownOrUndefined(
   Schema.Struct({ token: Schema.String, parked: Schema.Literal(true) }),
 );
@@ -216,16 +215,17 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
    */
   const placedBlocks = (): ReadonlySet<string> | undefined => {
     const listed = decodeBlocks(rexOutput(call("session.list_blocks", {})));
-    return (
-      listed &&
-      new Set(
-        Arr.map(
-          Arr.filter(listed.blocks, (block) => block.placement === "placed"),
-          (block) => block.block_id,
-        ),
-      )
+    if (!listed) return undefined;
+    return new Set(
+      Arr.flatMap(listed.blocks, (block) => (block.placement === "placed" ? [block.block_id] : [])),
     );
   };
+  const moveBesideRoot = (blockId: string, anchorId: string) =>
+    api("session.move_block", {
+      block_id: blockId,
+      anchor_block_id: anchorId,
+      direction: "horizontal",
+    });
   const isOpen = (entry: RexEntry): boolean => refreshPlacement(entry, placedBlocks());
 
   const entries = new Map<string, RexEntry>();
@@ -259,7 +259,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
   };
 
   const receiveParked = (socket: Socket, kind: string, body: string): void => {
-    const value = Option.getOrUndefined(decodeJson(body));
+    const value = decodeJson(body);
     if (kind === REX_FRAME.hello) {
       const hello = decodeHello(value);
       for (const [, entry] of entries)
@@ -280,26 +280,22 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       socket.destroy();
       return;
     }
-    if (kind === REX_FRAME.adopt) {
-      const receipt = decodeTransfer(value);
-      for (const entry of entries.values()) {
-        if (entry.parked !== socket || !entry.adopting || !receipt) continue;
+    for (const [runId, entry] of entries) {
+      if (entry.parked !== socket) continue;
+      if (kind === REX_FRAME.adopt && entry.adopting) {
+        const receipt = decodeTransfer(value);
+        if (!receipt) continue;
         entry.adopting = false;
         // Only a successful receipt releases our parked link. A refused candidate can retry.
         if (receipt.ok) entry.parked = undefined;
+      } else if (kind === REX_FRAME.hide) {
+        // Hidden from inside, a parked session has no reader left.
+        closeBlock(entry);
+      } else if (kind === REX_FRAME.resume) {
+        const resume = decodeResume(value);
+        if (resume) invokeBestEffort(() => options.onResume(runId, resume.text));
       }
-      return;
     }
-    // Hidden from inside, a parked session has no reader left, as when Activity hides it.
-    if (kind === REX_FRAME.hide) {
-      for (const entry of entries.values()) if (entry.parked === socket) closeBlock(entry);
-      return;
-    }
-    if (kind !== REX_FRAME.resume) return;
-    const resume = decodeResume(value);
-    for (const [runId, entry] of entries)
-      if (resume && entry.parked === socket)
-        invokeBestEffort(() => options.onResume(runId, resume.text));
   };
   const parkServer = () => {
     if (park) return park;
@@ -480,13 +476,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
           return true;
         }
         // Rex may have detached it via a user keybinding; reveal the existing screen.
-        if (
-          !api("session.move_block", {
-            block_id: previous.block,
-            anchor_block_id: anchor,
-            direction: "horizontal",
-          })
-        ) {
+        if (!moveBesideRoot(previous.block, anchor)) {
           previous.close();
           return false;
         }
@@ -530,11 +520,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       const entry = entries.get(runId);
       if (!entry?.blockId || !anchor) return false;
       if (!isOpen(entry)) {
-        const placed = api("session.move_block", {
-          block_id: entry.blockId,
-          anchor_block_id: anchor,
-          direction: "horizontal",
-        });
+        const placed = moveBesideRoot(entry.blockId, anchor);
         entry.placed = placed;
         // The user opened the pane to use it, so it takes the focus; failing to is harmless.
         if (placed && session) rex(["block", "focus", "-s", session, entry.blockId]);

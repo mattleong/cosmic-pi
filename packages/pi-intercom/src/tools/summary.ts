@@ -2,7 +2,6 @@ import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Result from "effect/Result";
 import * as Str from "effect/String";
 import type { CompactIssue, CompactSummary, CompactSummaryProvider } from "pi-code-previews";
 import { countLabel, formatCount } from "pi-cosmic-core/display";
@@ -52,17 +51,12 @@ const REFUSAL_DETAILS: Record<ToolRefusalCode, (id: string) => string> = {
     `Messages are limited to ${formatCount(MAX_MESSAGE_CHARS)} characters.`,
 };
 
-const NOTHING_SENT: ReadonlySet<ToolRefusalCode> = new Set([
-  "session_unreachable",
-  "session_unresponsive",
-  "session_unavailable",
-  "session_receive_disabled",
-  "session_message_too_long",
-]);
-
 /** The issue a refusal shows; its detail explains it to the user, without the agent's procedure. */
 export const refusalIssue = (refusal: SessionRefusal): CompactIssue => {
-  const nothingSent = refusal.tool === SESSION_TOOL.send && NOTHING_SENT.has(refusal.code);
+  const nothingSent =
+    refusal.tool === SESSION_TOOL.send &&
+    refusal.code !== "session_not_found" &&
+    refusal.code !== "session_ambiguous";
   return {
     severity: "error",
     code: `${refusal.tool}:${refusal.code}`,
@@ -83,17 +77,6 @@ export const uncertainIssue = (
 /** Delivery worth a word: a woken session reading the message at once is the plain case. */
 export const DISPOSITION_WORDS = { woken: "", queued: "queued", held: "held" } as const;
 
-const pending = (
-  tool: string,
-  to: string | undefined,
-  names: SessionNames | undefined,
-  sending: boolean,
-): CompactSummary => {
-  // Until it settles, expansion shows only a send's message.
-  if (tool === SESSION_TOOL.list) return { subject: "sessions", expandLabel: false };
-  return { subject: knownAddresseeSubject(to, names), expandLabel: sending ? "message" : false };
-};
-
 /** What an empty listing says, in a compact heading and a preview body alike. */
 export const NO_OTHER_SESSIONS = "no other live sessions";
 
@@ -106,29 +89,26 @@ const LISTED_STATES = ["idle", "busy", ...UNUSABLE_STATES] as const;
  * message (`2 unreachable`); then the total with how many can't be messaged, then the total.
  */
 const listCounters = (details: SessionListContract, total: number): string[] => {
-  const counts = Arr.filterMap(LISTED_STATES, (state) => {
-    const count = Arr.filter(details.sessions, (session) => session.state === state).length;
-    return count > 0
-      ? Result.succeed({ state, text: `${count} ${SESSION_STATE_LABELS[state]}` })
-      : Result.failVoid;
-  });
+  const counts = Arr.groupBy(details.sessions, (session) => session.state);
+  const states = Arr.filter(LISTED_STATES, (state) => counts[state] !== undefined);
   const sessions = countLabel(total, "session");
-  const [only, ...others] = counts;
-  const more = details.omitted > 0 ? [`${details.omitted} more`] : [];
-  const widest =
-    only !== undefined && (others.length > 0 || Arr.contains(UNUSABLE_STATES, only.state))
-      ? joinInline([...Arr.map(counts, (count) => count.text), ...more])
-      : sessions;
-  const unusable = Arr.filter(details.sessions, (session) =>
-    Arr.contains(UNUSABLE_STATES, session.state),
-  ).length;
-  return [
-    ...new Set([
-      widest,
-      ...(unusable > 0 ? [joinInline([sessions, `${unusable} can't be messaged`])] : []),
-      sessions,
-    ]),
-  ];
+  const unusable = Arr.reduce(
+    UNUSABLE_STATES,
+    0,
+    (sum, state) => sum + (counts[state]?.length ?? 0),
+  );
+  const alternatives = new Set<string>();
+  if (states.length > 1 || unusable > 0) {
+    const parts = Arr.map(
+      states,
+      (state) => `${counts[state]?.length ?? 0} ${SESSION_STATE_LABELS[state]}`,
+    );
+    if (details.omitted > 0) parts.push(`${details.omitted} more`);
+    alternatives.add(joinInline(parts));
+  }
+  if (unusable > 0) alternatives.add(joinInline([sessions, `${unusable} can't be messaged`]));
+  alternatives.add(sessions);
+  return [...alternatives];
 };
 
 /** A listing only looks, so it is neutral: `• session_list · 2 sessions`. */
@@ -145,20 +125,20 @@ const listSummary = (details: SessionListContract): CompactSummary => {
   };
 };
 
-const refusedSummary = (details: SessionRefusal): CompactSummary => {
-  const subject = details.session ? sessionSubject(details.session) : addresseeSubject(details.to);
-  const issues = [refusalIssue(details)];
-  return { subject, outcome: "error", issues };
-};
-
 const settled = (details: SessionToolDetails): CompactSummary => {
   if (details.tool === SESSION_TOOL.list) return listSummary(details);
-  if ("outcome" in details && details.outcome === "refused") return refusedSummary(details);
+  if ("outcome" in details && details.outcome === "refused")
+    return {
+      subject: details.session ? sessionSubject(details.session) : addresseeSubject(details.to),
+      outcome: "error",
+      issues: [refusalIssue(details)],
+    };
+  const subject = sessionSubject(details.session);
   if (details.tool === SESSION_TOOL.read)
     // A read only looks, so it is neutral, with the session's state as its first fact and, without
     // a reply, that there is none yet.
     return {
-      subject: sessionSubject(details.session),
+      subject,
       metadata: [
         SESSION_STATE_LABELS[details.state],
         ...(hasReply(details) ? [] : ["no reply yet"]),
@@ -168,13 +148,13 @@ const settled = (details: SessionToolDetails): CompactSummary => {
     };
   if (details.outcome === "uncertain")
     return {
-      subject: sessionSubject(details.session),
+      subject,
       outcome: "uncertain",
       messageIcon: "sent",
       issues: [uncertainIssue(details)],
     };
   return {
-    subject: sessionSubject(details.session),
+    subject,
     metadata: Arr.filter([DISPOSITION_WORDS[details.disposition]], Str.isNonEmpty),
     outcome: "success",
     messageIcon: "sent",
@@ -219,12 +199,17 @@ export const sessionToolCompactSummary =
     style: CollapsedStyle = "compact",
   ): CompactSummaryProvider<SessionToolArgs> =>
   ({ phase, args, result }) => {
-    // The words a send carries, which its expansion shows.
-    const sending =
-      tool === SESSION_TOOL.send &&
-      Predicate.isString(args.message) &&
-      Str.isNonEmpty(Str.trim(args.message));
-    if (phase !== "settled") return pending(tool, args.to, names, sending);
+    if (phase !== "settled") {
+      if (tool === SESSION_TOOL.list) return { subject: "sessions", expandLabel: false };
+      const sending =
+        tool === SESSION_TOOL.send &&
+        Predicate.isString(args.message) &&
+        Str.isNonEmpty(Str.trim(args.message));
+      return {
+        subject: knownAddresseeSubject(args.to, names),
+        expandLabel: sending ? "message" : false,
+      };
+    }
     const details = sessionToolDetails(tool, result);
     return details
       ? { expandLabel: settledExpandLabel(details, style), ...settled(details) }

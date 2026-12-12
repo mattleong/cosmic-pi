@@ -85,6 +85,10 @@ export class ProfileDashboardComponent implements Component, Focusable {
   private readonly renderSoon = (): void => {
     if (this.current()) this.options.workspace.requestRender();
   };
+  private refocus(): void {
+    this.focused = this.focusState;
+    this.renderSoon();
+  }
   private host() {
     return {
       ...this.options.workspace,
@@ -170,8 +174,7 @@ export class ProfileDashboardComponent implements Component, Focusable {
       return;
     }
     this.savedTarget = undefined;
-    this.focused = this.focusState;
-    this.renderSoon();
+    this.refocus();
   }
   /** The pane the current tab shows: the session editor, a saved set's editor, or the library. */
   private pane(): Pane {
@@ -200,16 +203,12 @@ export class ProfileDashboardComponent implements Component, Focusable {
         this.overlay = undefined;
         this.cancelDialog = undefined;
         resolve(value);
-        if (this.current()) {
-          this.focused = this.focusState;
-          this.renderSoon();
-        }
+        if (this.current()) this.refocus();
       };
       const cancel = () => close(undefined);
       this.cancelDialog = cancel;
       this.overlay = make(close);
-      this.focused = this.focusState;
-      this.renderSoon();
+      this.refocus();
       return cancel;
     });
   }
@@ -234,8 +233,7 @@ export class ProfileDashboardComponent implements Component, Focusable {
       if (action.target.scope === "project" && !isProjectTrusted(this.options.ctx)) return;
       this.savedTarget = { kind: "profile-set", set: action.target };
       this.editor(this.savedTarget);
-      this.focused = this.focusState;
-      this.renderSoon();
+      this.refocus();
       return;
     }
     this.busy = true;
@@ -333,8 +331,7 @@ export class ProfileDashboardComponent implements Component, Focusable {
           this.renaming = undefined;
           this.publish(this.inspection);
           this.busy = false;
-          this.focused = this.focusState;
-          this.renderSoon();
+          this.refocus();
         }
       });
     this.renderSoon();
@@ -367,14 +364,11 @@ export class ProfileDashboardComponent implements Component, Focusable {
       if (action === "cancel" || action === "quit") this.options.workspace.close();
       return;
     }
-    this.route(child, data, action, Predicate.isTagged(resolution, "Shortcut"));
-    this.focused = this.focusState;
-    this.renderSoon();
-  }
-  private route(child: Pane, data: string, action: string | undefined, shortcut: boolean): void {
     if (action === "next-pane" || action === "previous-pane") this.switchTab();
     // `s` saves the session as a set, so it does nothing on the saved tab.
-    else if (!(this.tab === "saved" && shortcut)) child.handleInput(data);
+    else if (!(this.tab === "saved" && Predicate.isTagged(resolution, "Shortcut")))
+      child.handleInput(data);
+    this.refocus();
   }
   private switchTab(): void {
     this.pane().dismissStatus();
@@ -394,21 +388,16 @@ export class ProfileDashboardComponent implements Component, Focusable {
     const transient = this.message ?? pane.status;
     const editing = pane instanceof ProfileWorkspaceComponent ? pane.target : undefined;
     // A success keeps the tab's context beside it, such as how many profiles now differ.
-    if (transient?.kind === "success")
+    const context = (available: number, compact = false) =>
+      profileDashboardContext(this.inspection, editing, available, compact);
+    if (transient?.kind === "success") {
+      const { text } = transient;
       return {
         kind: "success",
-        text: joinInline([
-          transient.text,
-          profileDashboardContext(
-            this.inspection,
-            editing,
-            width - visibleWidth(transient.text) - 5,
-            true,
-          ),
-        ]),
+        text: joinInline([text, context(width - visibleWidth(text) - 5, true)]),
       };
-    if (transient) return transient;
-    return { kind: "plain", text: profileDashboardContext(this.inspection, editing, width) };
+    }
+    return transient ?? { kind: "plain", text: context(width) };
   }
   render(width: number): string[] {
     if (!this.current()) return [];

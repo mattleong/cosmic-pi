@@ -61,15 +61,9 @@ const ROLE_NAMES: Record<ConversationItem["role"], string> = {
 };
 
 const modelItem = (item: ConversationItem): string => {
+  const source = item.source === undefined ? "" : `from ${item.source}`;
   const heading = Arr.join(
-    Arr.filter(
-      [
-        ROLE_NAMES[item.role],
-        item.source === undefined ? "" : `from ${item.source}`,
-        item.at ?? "",
-      ],
-      Str.isNonEmpty,
-    ),
+    Arr.filter([ROLE_NAMES[item.role], source, item.at ?? ""], Str.isNonEmpty),
     " · ",
   );
   const tools = Arr.map(

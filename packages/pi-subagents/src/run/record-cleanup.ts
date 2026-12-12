@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import { processError } from "./errors.ts";
-import type { RunContext, RunRecord } from "./internal.ts";
+import { runLock, type RunContext, type RunRecord } from "./internal.ts";
 import type { WriterPools } from "./writer-pool.ts";
 import type { BackendDriver, BackendHandle } from "../backend/model.ts";
 import type { SubagentCleanupDiagnostic } from "./model.ts";
@@ -41,27 +41,26 @@ export function recordCleanup(
   },
 ) {
   const { withLock, publish, writerPools } = dependencies;
+  const locked = runLock(withLock);
+  const resetReclaim = (record: RunRecord) =>
+    locked.sync(() => {
+      record.runStateReclaimState = "pending";
+    });
 
   const reclaimRecordRunState = Effect.fn("SubagentRecordCleanup.reclaimRecordRunState")(function* (
     record: RunRecord,
   ) {
-    const claimed = yield* withLock(
-      Effect.sync(() => {
-        if (record.runStateReclaimState !== "pending") return false;
-        record.runStateReclaimState = "running";
-        return true;
-      }),
-    );
+    const claimed = yield* locked.sync(() => {
+      if (record.runStateReclaimState !== "pending") return false;
+      record.runStateReclaimState = "running";
+      return true;
+    });
     if (!claimed) return;
     const reclaim = record.driver.reclaimRunState;
     if (reclaim)
       yield* reclaimWithinBound(record, reclaim).pipe(
         Effect.tapError((error) =>
-          withLock(
-            Effect.sync(() => {
-              record.runStateReclaimState = "pending";
-            }),
-          ).pipe(
+          resetReclaim(record).pipe(
             Effect.andThen(
               Effect.logWarning(
                 `Could not reclaim private subagent run state: ${failureDiagnostic("backend-scope", Cause.fail(error)).message}`,
@@ -71,15 +70,13 @@ export function recordCleanup(
         ),
         Effect.annotateLogs("runId", record.view.id),
       );
-    yield* withLock(
-      Effect.gen(function* () {
-        record.runStateReclaimState = "reclaimed";
-        if (record.view.sessionFile === undefined) return;
-        const { sessionFile: _reclaimed, ...view } = record.view;
-        record.view = view;
-        yield* publish;
-      }),
-    );
+    yield* locked.gen(function* () {
+      record.runStateReclaimState = "reclaimed";
+      if (record.view.sessionFile === undefined) return;
+      const { sessionFile: _reclaimed, ...view } = record.view;
+      record.view = view;
+      yield* publish;
+    });
   });
 
   /**
@@ -89,55 +86,41 @@ export function recordCleanup(
    */
   const reclaimCandidateRunState = Effect.fn("SubagentRecordCleanup.reclaimCandidateRunState")(
     function* (record: RunRecord) {
-      const reclaim = yield* withLock(
-        Effect.sync(() => {
-          const owned = record.driver.reclaimRunState;
-          // A session shutdown reclaiming the run already owns its state.
-          if (!owned || record.runStateReclaimState !== "pending") return undefined;
-          record.runStateReclaimState = "running";
-          return owned;
-        }),
-      );
+      const reclaim = yield* locked.sync(() => {
+        const owned = record.driver.reclaimRunState;
+        // A session shutdown reclaiming the run already owns its state.
+        if (!owned || record.runStateReclaimState !== "pending") return undefined;
+        record.runStateReclaimState = "running";
+        return owned;
+      });
       if (!reclaim) return;
-      yield* reclaimWithinBound(record, reclaim).pipe(
-        Effect.ensuring(
-          withLock(
-            Effect.sync(() => {
-              record.runStateReclaimState = "pending";
-            }),
-          ),
-        ),
-      );
+      yield* reclaimWithinBound(record, reclaim).pipe(Effect.ensuring(resetReclaim(record)));
     },
   );
 
   const markCleanupPending = (record: RunRecord) =>
-    withLock(
-      Effect.gen(function* () {
-        if (
-          record.closingScope === record.scope &&
-          (record.cleanupDisposition === "confirmed" || record.cleanupDisposition === "quarantined")
-        )
-          return;
-        record.cleanupDisposition = "pending";
-        record.view = { ...record.view, cleanup: { disposition: "pending" } };
-        yield* publish;
-      }),
-    );
+    locked.gen(function* () {
+      if (
+        record.closingScope === record.scope &&
+        (record.cleanupDisposition === "confirmed" || record.cleanupDisposition === "quarantined")
+      )
+        return;
+      record.cleanupDisposition = "pending";
+      record.view = { ...record.view, cleanup: { disposition: "pending" } };
+      yield* publish;
+    });
 
   const clearCleanupPending = (record: RunRecord, scope: Scope.Closeable = record.scope) =>
-    withLock(
-      Effect.gen(function* () {
-        if (record.scope !== scope) return;
-        record.cleanupDisposition = "confirmed";
-        record.cleanupRecovery = undefined;
-        record.process = undefined;
-        const { pid: _pid, ...view } = record.view;
-        record.view = { ...view, cleanup: { disposition: "confirmed" } };
-        yield* publish;
-        Deferred.doneUnsafe(record.cleanupSettlement, Effect.succeed("confirmed"));
-      }),
-    );
+    locked.gen(function* () {
+      if (record.scope !== scope) return;
+      record.cleanupDisposition = "confirmed";
+      record.cleanupRecovery = undefined;
+      record.process = undefined;
+      const { pid: _pid, ...view } = record.view;
+      record.view = { ...view, cleanup: { disposition: "confirmed" } };
+      yield* publish;
+      Deferred.doneUnsafe(record.cleanupSettlement, Effect.succeed("confirmed"));
+    });
 
   const retainCleanupQuarantine = (
     record: RunRecord,
@@ -148,74 +131,66 @@ export function recordCleanup(
     },
     recoverableProcess?: BackendHandle,
   ) =>
-    withLock(
-      Effect.gen(function* () {
-        if (record.scope !== scope) return;
-        record.writerPool?.quarantineLocked(record.view.id, diagnostic.phase === "writer-lease");
-        record.cleanupDisposition = "quarantined";
-        record.cleanupRecovery = recoverableProcess
-          ? { scope, process: recoverableProcess }
-          : undefined;
-        record.view = {
-          ...record.view,
-          cleanup: {
-            disposition: "quarantined",
-            recovery: recoverableProcess ? "stop" : "manual",
-            diagnostic: boundedCleanupDiagnostic(diagnostic),
-          },
-        };
-        yield* publish;
-        Deferred.doneUnsafe(record.cleanupSettlement, Effect.succeed("quarantined"));
-        const evidence = record.view.cleanup?.diagnostic;
-        yield* Effect.logWarning("Subagent cleanup remains quarantined.").pipe(
-          Effect.annotateLogs({
-            runId: record.view.id,
-            cleanupPhase: evidence?.phase,
-            cleanupCode: evidence?.code,
-            cleanupReason: evidence?.message,
-          }),
-        );
-      }),
-    );
+    locked.gen(function* () {
+      if (record.scope !== scope) return;
+      record.writerPool?.quarantineLocked(record.view.id, diagnostic.phase === "writer-lease");
+      record.cleanupDisposition = "quarantined";
+      record.cleanupRecovery = recoverableProcess
+        ? { scope, process: recoverableProcess }
+        : undefined;
+      record.view = {
+        ...record.view,
+        cleanup: {
+          disposition: "quarantined",
+          recovery: recoverableProcess ? "stop" : "manual",
+          diagnostic: boundedCleanupDiagnostic(diagnostic),
+        },
+      };
+      yield* publish;
+      Deferred.doneUnsafe(record.cleanupSettlement, Effect.succeed("quarantined"));
+      const evidence = record.view.cleanup?.diagnostic;
+      yield* Effect.logWarning("Subagent cleanup remains quarantined.").pipe(
+        Effect.annotateLogs({
+          runId: record.view.id,
+          cleanupPhase: evidence?.phase,
+          cleanupCode: evidence?.code,
+          cleanupReason: evidence?.message,
+        }),
+      );
+    });
 
   const detachWriterPoolAfterCleanup = Effect.fn(
     "SubagentRecordCleanup.detachWriterPoolAfterCleanup",
   )(function* (record: RunRecord, scope: Scope.Closeable, expectedProcess?: BackendHandle) {
     const pool = record.writerPool;
     if (!pool) return;
-    const preparation = yield* withLock(
-      Effect.sync(() =>
-        record.scope === scope && pool.state === "preparing" ? pool.preparationSettled : undefined,
-      ),
+    const preparation = yield* locked.sync(() =>
+      record.scope === scope && pool.state === "preparing" ? pool.preparationSettled : undefined,
     );
     if (preparation) yield* Deferred.await(preparation).pipe(Effect.ignore);
-    const release = yield* withLock(
-      Effect.gen(function* () {
-        if (
-          record.scope !== scope ||
-          record.writerPool !== pool ||
-          (expectedProcess && record.process !== expectedProcess)
-        )
-          return undefined;
-        if (pool.leaseCleanupUncertain)
-          return yield* processError(
-            "release writer lease",
-            "writer_lease_cleanup_uncertain",
-            "Writer lease cleanup is uncertain; its commit cannot be retried.",
-          );
-        const releasing = pool.detachAfterCleanupLocked(record.view.id);
-        if (!pool.members.has(record.view.id)) record.writerPool = undefined;
-        return releasing;
-      }),
-    );
+    const release = yield* locked.gen(function* () {
+      if (
+        record.scope !== scope ||
+        record.writerPool !== pool ||
+        (expectedProcess && record.process !== expectedProcess)
+      )
+        return undefined;
+      if (pool.leaseCleanupUncertain)
+        return yield* processError(
+          "release writer lease",
+          "writer_lease_cleanup_uncertain",
+          "Writer lease cleanup is uncertain; its commit cannot be retried.",
+        );
+      const releasing = pool.detachAfterCleanupLocked(record.view.id);
+      if (!pool.members.has(record.view.id)) record.writerPool = undefined;
+      return releasing;
+    });
     if (!release) return;
     yield* Scope.close(release, Exit.void);
-    yield* withLock(
-      Effect.sync(() => {
-        if (record.scope !== scope || record.writerPool !== pool) return;
-        if (writerPools.completeReleaseLocked(pool, record.view.id)) record.writerPool = undefined;
-      }),
-    );
+    yield* locked.sync(() => {
+      if (record.scope !== scope || record.writerPool !== pool) return;
+      if (writerPools.completeReleaseLocked(pool, record.view.id)) record.writerPool = undefined;
+    });
   });
 
   const confirmAfterPoolDetach = (
@@ -265,13 +240,11 @@ export function recordCleanup(
    */
   const finishWriterPoolHandover = Effect.fn("SubagentRecordCleanup.finishWriterPoolHandover")(
     function* (record: RunRecord, scope: Scope.Closeable) {
-      const owned = yield* withLock(
-        Effect.sync(() => {
-          if (record.scope !== scope || record.writerPoolHandover !== scope) return false;
-          record.writerPoolHandover = undefined;
-          return true;
-        }),
-      );
+      const owned = yield* locked.sync(() => {
+        if (record.scope !== scope || record.writerPoolHandover !== scope) return false;
+        record.writerPoolHandover = undefined;
+        return true;
+      });
       if (!owned) return undefined;
       return yield* confirmAfterPoolDetach(record, scope);
     },
@@ -279,16 +252,14 @@ export function recordCleanup(
 
   /** A closed candidate's processes are gone; its cleanup stays pending while the pool is held. */
   const holdWriterPoolHandover = (record: RunRecord, scope: Scope.Closeable) =>
-    withLock(
-      Effect.gen(function* () {
-        if (record.scope !== scope) return;
-        record.writerPoolHandover = scope;
-        record.process = undefined;
-        const { pid: _pid, ...view } = record.view;
-        record.view = view;
-        yield* publish;
-      }),
-    );
+    locked.gen(function* () {
+      if (record.scope !== scope) return;
+      record.writerPoolHandover = scope;
+      record.process = undefined;
+      const { pid: _pid, ...view } = record.view;
+      record.view = view;
+      yield* publish;
+    });
 
   // A scope is closed once. Cached Scope.close success is never evidence of later cleanup.
   const closeScope = (
@@ -299,30 +270,26 @@ export function recordCleanup(
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const closeSettled = yield* Deferred.make<void>();
-        const claim = yield* withLock(
-          Effect.sync(() => {
-            if (record.scope !== scope) return { close: false as const, settled: undefined };
-            if (record.closingScope === scope)
-              return { close: false as const, settled: record.closingScopeSettled };
-            record.closingScope = scope;
-            record.closingScopeSettled = closeSettled;
-            return {
-              close: true as const,
-              settled: closeSettled,
-              spawnSettled:
-                record.backendSpawnAttempt?.scope === scope
-                  ? record.backendSpawnAttempt.settled
-                  : undefined,
-            };
-          }),
-        );
+        const claim = yield* locked.sync(() => {
+          if (record.scope !== scope) return { close: false as const, settled: undefined };
+          if (record.closingScope === scope)
+            return { close: false as const, settled: record.closingScopeSettled };
+          record.closingScope = scope;
+          record.closingScopeSettled = closeSettled;
+          return {
+            close: true as const,
+            settled: closeSettled,
+            spawnSettled:
+              record.backendSpawnAttempt?.scope === scope
+                ? record.backendSpawnAttempt.settled
+                : undefined,
+          };
+        });
         if (!claim.close) {
           if (!claim.settled) return;
           yield* restore(Deferred.await(claim.settled));
-          const abandoned = yield* withLock(
-            Effect.sync(
-              () => record.scope === scope && record.closingScopeSettled !== claim.settled,
-            ),
+          const abandoned = yield* locked.sync(
+            () => record.scope === scope && record.closingScopeSettled !== claim.settled,
           );
           if (abandoned) yield* restore(closeScope(record, scope, handOverWriterPool));
           // Any other close of a handed-over scope ends the handover.
@@ -332,18 +299,13 @@ export function recordCleanup(
         if (claim.spawnSettled)
           yield* restore(Deferred.await(claim.spawnSettled)).pipe(
             Effect.onInterrupt(() =>
-              withLock(
-                Effect.sync(() => {
-                  if (
-                    record.closingScope === scope &&
-                    record.closingScopeSettled === closeSettled
-                  ) {
-                    record.closingScope = undefined;
-                    record.closingScopeSettled = undefined;
-                  }
-                  Deferred.doneUnsafe(closeSettled, Effect.void);
-                }),
-              ),
+              locked.sync(() => {
+                if (record.closingScope === scope && record.closingScopeSettled === closeSettled) {
+                  record.closingScope = undefined;
+                  record.closingScopeSettled = undefined;
+                }
+                Deferred.doneUnsafe(closeSettled, Effect.void);
+              }),
             ),
           );
         yield* Effect.gen(function* () {
@@ -375,31 +337,29 @@ export function recordCleanup(
       Effect.gen(function* () {
         const settled = yield* Deferred.make<void>();
         const cleanupSettlement = yield* Deferred.make<"confirmed" | "quarantined">();
-        const claim = yield* withLock(
-          Effect.gen(function* () {
-            if (record.cleanupVerification)
-              return { owned: false as const, settled: record.cleanupVerification.settled };
-            const recovery = record.cleanupRecovery;
-            if (
-              record.cleanupDisposition !== "quarantined" ||
-              !recovery ||
-              record.scope !== recovery.scope ||
-              record.process !== recovery.process ||
-              record.writerPool?.leaseCleanupUncertain
-            )
-              return { owned: false as const, settled: undefined };
-            const verification = { ...recovery, settled };
-            record.cleanupVerification = verification;
-            record.cleanupDisposition = "pending";
-            record.cleanupSettlement = cleanupSettlement;
-            record.view = {
-              ...record.view,
-              cleanup: { ...record.view.cleanup, disposition: "pending" },
-            };
-            yield* publish;
-            return { owned: true as const, verification };
-          }),
-        );
+        const claim = yield* locked.gen(function* () {
+          if (record.cleanupVerification)
+            return { owned: false as const, settled: record.cleanupVerification.settled };
+          const recovery = record.cleanupRecovery;
+          if (
+            record.cleanupDisposition !== "quarantined" ||
+            !recovery ||
+            record.scope !== recovery.scope ||
+            record.process !== recovery.process ||
+            record.writerPool?.leaseCleanupUncertain
+          )
+            return { owned: false as const, settled: undefined };
+          const verification = { ...recovery, settled };
+          record.cleanupVerification = verification;
+          record.cleanupDisposition = "pending";
+          record.cleanupSettlement = cleanupSettlement;
+          record.view = {
+            ...record.view,
+            cleanup: { ...record.view.cleanup, disposition: "pending" },
+          };
+          yield* publish;
+          return { owned: true as const, verification };
+        });
         if (!claim.owned) {
           if (claim.settled) yield* Deferred.await(claim.settled);
           return;
@@ -414,14 +374,12 @@ export function recordCleanup(
                 message: "Cleanup verifier is unavailable.",
               }),
           );
-          const current = yield* withLock(
-            Effect.sync(
-              () =>
-                record.scope === scope &&
-                record.process === process &&
-                record.cleanupVerification === verification &&
-                record.cleanupRecovery?.process === process,
-            ),
+          const current = yield* locked.sync(
+            () =>
+              record.scope === scope &&
+              record.process === process &&
+              record.cleanupVerification === verification &&
+              record.cleanupRecovery?.process === process,
           );
           if (!current) return undefined;
           if (Exit.isFailure(observed)) {
@@ -444,13 +402,11 @@ export function recordCleanup(
           return yield* confirmAfterPoolDetach(record, scope, process);
         }).pipe(
           Effect.ensuring(
-            withLock(
-              Effect.sync(() => {
-                if (record.cleanupVerification === verification)
-                  record.cleanupVerification = undefined;
-                Deferred.doneUnsafe(settled, Effect.void);
-              }),
-            ),
+            locked.sync(() => {
+              if (record.cleanupVerification === verification)
+                record.cleanupVerification = undefined;
+              Deferred.doneUnsafe(settled, Effect.void);
+            }),
           ),
         );
       }),
@@ -460,12 +416,10 @@ export function recordCleanup(
     scope: Scope.Closeable,
   ) {
     while (true) {
-      const initializing = yield* withLock(
-        Effect.sync(() =>
-          record.scope !== scope || record.closingScope === scope
-            ? ("stale" as const)
-            : record.initialization?.settled,
-        ),
+      const initializing = yield* locked.sync(() =>
+        record.scope !== scope || record.closingScope === scope
+          ? ("stale" as const)
+          : record.initialization?.settled,
       );
       if (initializing === "stale") return;
       if (!initializing) break;

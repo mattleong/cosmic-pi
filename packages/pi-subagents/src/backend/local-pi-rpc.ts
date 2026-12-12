@@ -19,20 +19,11 @@ import type { LocalPiParentControl, RpcCommand, RpcResponse } from "./local-pi-p
 
 const RPC_TIMEOUT = "10 seconds";
 
-const RPC_OUTCOME_CODES = new Map<RpcCommand["type"], string>([
-  ["abort", "interrupt_outcome_uncertain"],
-]);
-
-const isGuidance = (command: RpcCommand): boolean =>
-  command.type === "prompt" && command.streamingBehavior === "steer";
-
 const commandLabel = (command: RpcCommand): string =>
-  isGuidance(command) ? "guidance" : command.type;
+  command.type === "prompt" && command.streamingBehavior === "steer" ? "guidance" : command.type;
 
 const rpcOutcomeCode = (command: RpcCommand): string =>
-  isGuidance(command)
-    ? "guidance_outcome_uncertain"
-    : (RPC_OUTCOME_CODES.get(command.type) ?? `${command.type}_outcome_uncertain`);
+  `${command.type === "abort" ? "interrupt" : commandLabel(command)}_outcome_uncertain`;
 
 const appendQueueNote = (text: GuidedText): GuidedText =>
   appendShared(text, " Queue clearing could not be confirmed; abort was not sent.");
@@ -56,10 +47,7 @@ const mapTransportUncertainty = (command: RpcCommand, error: SubagentError): Sub
 
 type RpcResponseResolution = "unmatched" | "mismatched" | "resolved";
 
-interface RpcResponseHeader {
-  readonly id?: string | undefined;
-  readonly command: string;
-}
+type RpcResponseHeader = Pick<RpcResponse, "id" | "command">;
 
 interface PendingRpcResponse {
   readonly command: string;
@@ -127,9 +115,7 @@ export const localPiRpc = (child: Pick<ChildProcessHandle, "send" | "sendContact
           SubagentProcessError.make({
             operation: `execute ${command.type} in`,
             message: sanitizeDiagnosticText(
-              command.type === "clear_queue"
-                ? `${response.error ?? "Subagent RPC command clear_queue failed."} Abort was not sent.`
-                : (response.error ?? `Subagent RPC command ${command.type} failed.`),
+              `${response.error ?? `Subagent RPC command ${command.type} failed.`}${command.type === "clear_queue" ? " Abort was not sent." : ""}`,
               MAX_ERROR_CHARS,
             ),
           }),

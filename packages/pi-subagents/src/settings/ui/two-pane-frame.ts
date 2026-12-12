@@ -16,18 +16,32 @@ import {
   type ListDetailShell,
 } from "pi-cosmic-ui/manager/list-detail-shell";
 import type { DashboardPrompt } from "./profile-dashboard-render.ts";
+import type { SearchableSelectHostOptions } from "pi-cosmic-ui/manager/searchable-select";
+
+export interface DashboardPaneHost extends SearchableSelectHostOptions {
+  readonly theme: Theme;
+  /** Height of the entire surface, which determines how panes are arranged. */
+  readonly getFrameHeight?: (() => number) | undefined;
+}
+export interface DashboardPaneSize extends Pick<DashboardPaneHost, "theme" | "keybindingLabel"> {
+  readonly width: number;
+  readonly height: number;
+  readonly frameHeight: number;
+}
+export const paneSize = (host: DashboardPaneHost, width: number): DashboardPaneSize => ({
+  theme: host.theme,
+  width,
+  height: host.getHeight(),
+  frameHeight: host.getFrameHeight?.() ?? host.getHeight(),
+  keybindingLabel: host.keybindingLabel,
+});
 
 /** Text width inside a pane, between its gutters. */
 const textWidth = (paneWidth: number): number => Math.max(1, paneWidth - 2 * FRAME_GUTTER);
 
 type PaneRows = (textWidth: number, height: number) => ReadonlyArray<string>;
 
-interface TwoPaneFrameOptions {
-  readonly theme: Theme;
-  readonly width: number;
-  readonly height: number;
-  /** The whole surface's height, which with the width decides how panes are arranged. */
-  readonly frameHeight: number;
+interface TwoPaneFrameOptions extends DashboardPaneSize {
   /** Pane focus and the arrangement, synced to the frame before anything is drawn. */
   readonly shell: ListDetailShell;
   /** Whether the list has a row for the detail pane to show; without one, focus returns to it. */
@@ -76,6 +90,8 @@ export const renderTwoPaneFrame = (options: TwoPaneFrameOptions): string[] => {
       : options.footer(inner);
   const hintRows = keyHintRows(hints.overflow, inner, (row) => theme.fg("dim", row));
   const text = textWidth(inner);
+  const pane = (side: ListDetailPane, rows: number, paneWidth = inner) =>
+    framedGutter(options[side](textWidth(paneWidth), rows), paneWidth);
   const panes = (bodyHeight: number): ReadonlyArray<string> => {
     if (options.compact && bodyHeight <= 4 && !page)
       return framedFill(
@@ -87,39 +103,24 @@ export const renderTwoPaneFrame = (options: TwoPaneFrameOptions): string[] => {
       );
     if (columns)
       return framedWideRows(frame, {
-        left: framedGutter(
-          options.list(textWidth(columns.listWidth), bodyHeight),
-          columns.listWidth,
-        ),
-        right: framedGutter(
-          options.detail(textWidth(columns.detailWidth), bodyHeight),
-          columns.detailWidth,
-        ),
+        left: pane("list", bodyHeight, columns.listWidth),
+        right: pane("detail", bodyHeight, columns.detailWidth),
         height: bodyHeight,
-        listWidth: columns.listWidth,
-        detailWidth: columns.detailWidth,
+        ...columns,
       });
     if (arrangement === "stacked" && bodyHeight >= 6) {
       const listHeight = options.stackedListHeight(bodyHeight, text);
       return framedStackedRows(frame, {
-        list: framedGutter(options.list(text, listHeight), inner),
-        detail: framedGutter(options.detail(text, bodyHeight - listHeight - 1), inner),
+        list: pane("list", listHeight),
+        detail: pane("detail", bodyHeight - listHeight - 1),
         height: bodyHeight,
         inner,
       });
     }
     // One pane at a time: the detail, or a page opened from either pane, replaces the list.
-    const detail = shell.state.details || page !== undefined || options.singleShowsDetail;
-    return framedFill(
-      frame,
-      framedGutter(
-        detail ? options.detail(text, bodyHeight) : options.list(text, bodyHeight),
-        inner,
-      ),
-      bodyHeight,
-      inner,
-      detail ? "detail" : "list",
-    );
+    const side =
+      shell.state.details || page !== undefined || options.singleShowsDetail ? "detail" : "list";
+    return framedFill(frame, pane(side, bodyHeight), bodyHeight, inner, side);
   };
   return framedScreen(frame, {
     width,

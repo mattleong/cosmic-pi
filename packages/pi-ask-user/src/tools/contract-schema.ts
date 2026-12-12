@@ -1,14 +1,8 @@
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
-import {
-  AsyncDeliverySchema,
-  AsyncPresentationSchema,
-  AsyncStatusSchema,
-  MAX_RETAINED_REQUESTS,
-} from "../questionnaire/async-model.ts";
-import { QuestionnaireOutcomeSchema } from "../questionnaire/protocol.ts";
-import { ASYNC_CONTROL_ACTIONS, MAX_WORK_DESCRIPTION_LENGTH } from "../questionnaire/schema.ts";
+import { AsyncSnapshotSchema, MAX_RETAINED_REQUESTS } from "../questionnaire/async-model.ts";
+import { ASYNC_CONTROL_ACTIONS } from "../questionnaire/schema.ts";
 
 export const QUESTIONNAIRE_CONTRACT_ID = "pi-ask-user/questionnaire";
 export const QUESTIONNAIRE_CONTRACT_VERSION = 1;
@@ -16,24 +10,6 @@ const envelope = {
   contract: Schema.Literal(QUESTIONNAIRE_CONTRACT_ID),
   version: Schema.Literal(QUESTIONNAIRE_CONTRACT_VERSION),
 };
-const text = (maximum: number) =>
-  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum));
-const RequestId = text(100);
-const WorkDescription = text(MAX_WORK_DESCRIPTION_LENGTH).check(Schema.isPattern(/\S/));
-
-const AsyncSnapshotSchema = Schema.Struct({
-  requestId: RequestId,
-  deliveryId: text(120),
-  status: AsyncStatusSchema,
-  presentation: Schema.optionalKey(AsyncPresentationSchema),
-  independentWork: WorkDescription,
-  blockedWork: WorkDescription,
-  delivery: AsyncDeliverySchema.annotate({
-    description: "sent means the host call returned, not model acknowledgement.",
-  }),
-  outcome: Schema.optionalKey(QuestionnaireOutcomeSchema),
-});
-
 export const AskUserAsyncContractSchema = Schema.Struct({
   ...envelope,
   tool: Schema.Literal("ask_user_async"),
@@ -47,7 +23,7 @@ export const AskUserAsyncControlContractSchema = Schema.Struct({
   action: Schema.Literals(ASYNC_CONTROL_ACTIONS).annotate({
     description: "Cancellation can return a submitted outcome when completion won the race.",
   }),
-  requestId: Schema.optionalKey(RequestId),
+  requestId: Schema.optionalKey(AsyncSnapshotSchema.fields.requestId),
   requests: Schema.Array(AsyncSnapshotSchema).check(Schema.isMaxLength(MAX_RETAINED_REQUESTS)),
 });
 export const QuestionnaireContractSchema = Schema.Union([

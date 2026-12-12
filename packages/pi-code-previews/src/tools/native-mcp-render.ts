@@ -3,7 +3,6 @@ import type {
   Theme,
   ToolInfo,
   ToolRenderers,
-  ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Text, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import * as Predicate from "effect/Predicate";
@@ -28,18 +27,14 @@ import { expandedText } from "../preview/expanded-body";
 import { repeatsIssueMessage } from "../preview/compact-issues";
 import { previewHeadingText } from "../preview/heading-wrap";
 import { previewIssuesSlot } from "../preview/preview-issues";
+import { lastDraw } from "../preview/last-draw";
 import { getCodePreviewAnimationFrame } from "../preview/tool-timing";
 import { hostContainer, hostObject, type HostContainer } from "../shared/untrusted-value";
 import { escapeControlChars } from "../shared/terminal-text";
 import { withCodePreviewRenderers } from "./cooperative-tools";
 import { getFallbackResultText } from "./data/results";
 import { receivedArguments } from "./argument-failure";
-import type {
-  RenderCall,
-  RendererState,
-  RenderResult,
-  ToolRenderContext,
-} from "./renderers/shared/types";
+import type { PreviewContext, PreviewRenderers, RendererState } from "./renderers/shared/types";
 import {
   nativeMcpEvidence,
   nativeMcpProgress,
@@ -57,7 +52,6 @@ const DISPLAY_NAME = "mcp";
 const PREVIEW_LINES = 5;
 const ARGUMENT_PREVIEW_CHARS = 1000;
 
-type Context = ToolRenderContext<RendererState, unknown>;
 const unstyled: Pick<Theme, "fg"> = { fg: (_color, text) => text };
 
 function argumentsJson(args: HostContainer | undefined, space?: number): string {
@@ -89,9 +83,8 @@ function renderArguments(args: HostContainer | undefined, theme: Theme): Compone
 
 function renderOutput(
   result: AgentToolResult<unknown>,
-  _options: ToolRenderResultOptions,
   theme: Theme,
-  context: Context,
+  context: PreviewContext,
   issue?: string,
 ): Component {
   const text = getFallbackResultText(result.content, context.showImages);
@@ -159,7 +152,7 @@ function renderProgress(
 function renderOutputPreview(
   result: AgentToolResult<unknown>,
   theme: Theme,
-  context: Context,
+  context: PreviewContext,
   envelope: string | undefined,
 ): Component {
   const raw = Str.trim(envelope ?? getFallbackResultText(result.content, context.showImages));
@@ -167,14 +160,15 @@ function renderOutputPreview(
   const lines = Str.split(compactPlainText(raw), "\n");
   const color = context.isError ? "error" : "toolOutput";
   const preview = (style: Pick<Theme, "fg">): Component => {
-    let wrapped: { readonly width: number; readonly rows: readonly string[] } | undefined;
+    const cache = lastDraw((width: number) =>
+      Arr.flatMap(lines, (line) => wrapTextWithAnsi(line, width)),
+    );
     return {
       render(width) {
         if (width <= 0) return [];
-        if (wrapped?.width !== width)
-          wrapped = { width, rows: Arr.flatMap(lines, (line) => wrapTextWithAnsi(line, width)) };
-        const rows = Arr.map(wrapped.rows.slice(0, PREVIEW_LINES), (row) => style.fg(color, row));
-        const hidden = wrapped.rows.length - rows.length;
+        const wrapped = cache.render(width);
+        const rows = Arr.map(wrapped.slice(0, PREVIEW_LINES), (row) => style.fg(color, row));
+        const hidden = wrapped.length - rows.length;
         if (hidden > 0)
           rows.push(
             clipToWidth(
@@ -185,9 +179,7 @@ function renderOutputPreview(
           );
         return rows;
       },
-      invalidate() {
-        wrapped = undefined;
-      },
+      invalidate: cache.invalidate,
     };
   };
   return safeContent(() => preview(theme), preview(unstyled));
@@ -212,7 +204,7 @@ export function createNativeMcpRenderers(
   const receipts = new WeakMap<object, NativeMcpEvidence>();
   const recordReceipt = (
     result: AgentToolResult<unknown>,
-    context: Context,
+    context: PreviewContext,
   ): NativeMcpEvidence | undefined => {
     const receipt = nativeMcpReceipt(identity, result, hostContainer(context.args));
     if (receipt && Predicate.isObject(context.state)) receipts.set(context.state, receipt);
@@ -235,7 +227,7 @@ export function createNativeMcpRenderers(
         escapeControlChars(`${DISPLAY_NAME} ${current}`),
       );
     });
-  const renderCall: RenderCall<unknown, RendererState> = (args, theme, context) => {
+  const renderCall: PreviewRenderers["renderCall"] = (args, theme, context) => {
     if (nativeCall && !context.expanded) {
       const lastComponent =
         context.lastComponent && nativeComponents.has(context.lastComponent)
@@ -271,23 +263,18 @@ export function createNativeMcpRenderers(
       context.expanded ? plainText(() => raw(argumentsJson(input, 2))) : plainRows(raw(preview), 2),
     );
   };
-  const renderExpandedOutput: RenderResult<unknown, unknown, RendererState> = (
+  const renderExpandedOutput: PreviewRenderers["renderResult"] = (
     result,
-    options,
+    _options,
     theme,
     context,
   ) => {
     recordReceipt(result, context);
     // The expanded row shows the failure's issue above its error text.
     const issue = context.isError ? nativeMcpErrorIssue(identity, result).message : undefined;
-    return renderOutput(result, options, theme, context, issue);
+    return renderOutput(result, theme, context, issue);
   };
-  const renderResult: RenderResult<unknown, unknown, RendererState> = (
-    result,
-    options,
-    theme,
-    context,
-  ) => {
+  const renderResult: PreviewRenderers["renderResult"] = (result, options, theme, context) => {
     if (options.expanded) return renderExpandedOutput(result, options, theme, context);
     const receipt = recordReceipt(result, context);
     if (options.isPartial) return renderProgress(result, theme, context.state);

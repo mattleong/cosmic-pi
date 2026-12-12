@@ -7,6 +7,7 @@ import type {
   CompactSummaryProvider,
 } from "pi-code-previews";
 import { clipText, countLabel, formatBytes, formatDuration } from "pi-cosmic-core/display";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import { firstLineMessage, quoteText } from "pi-cosmic-core/message-text";
 import { sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
 import * as Arr from "effect/Array";
@@ -69,49 +70,31 @@ const awaitedText = (texts: ReadonlyArray<string>): string => {
     : `${quotedWaitText(first)} or ${countLabel(texts.length - 1, "other")}`;
 };
 
-function waitSubject(args: Partial<BackgroundTaskToolInput>): string {
-  if (args.until === "exit") return "for exit";
-  const awaited = awaitedText(waitTexts(args));
-  return awaited ? `for ${awaited}` : "";
-}
-
 export function backgroundTaskCallSubject(args: Partial<BackgroundTaskToolInput>): string {
-  switch (args.action) {
-    case "start":
-      // Commands may be 64 KiB; clip before sanitizing because this runs on every render.
-      return sanitizeTerminalLine(
-        clipText(
-          Str.trim(textValue(args.name)) || textValue(args.command),
-          BACKGROUND_TASK_FIELD_BOUNDS.maxCommandDisplayChars,
-        ),
-      );
-    case "wait":
-      return waitSubject(args);
-    case "list":
-      return args.state === "active" || args.state === "completed" ? args.state : "";
-    case "status":
-    case "logs":
-    case "stop":
-    case "stop_all":
-    case "clear":
-    case undefined:
-      return "";
+  if (args.action === "start")
+    // Commands may be 64 KiB; clip before sanitizing because this runs on every render.
+    return sanitizeTerminalLine(
+      clipText(
+        Str.trim(textValue(args.name)) || textValue(args.command),
+        BACKGROUND_TASK_FIELD_BOUNDS.maxCommandDisplayChars,
+      ),
+    );
+  if (args.action === "wait") {
+    if (args.until === "exit") return "for exit";
+    const awaited = awaitedText(waitTexts(args));
+    return awaited ? `for ${awaited}` : "";
   }
-  return "";
-}
-
-function resultSnapshot(details: BackgroundTaskToolDetails): BackgroundTaskSnapshot | undefined {
-  if (details.action === "start" || details.action === "status" || details.action === "stop")
-    return details.snapshot;
-  return details.action === "wait" ? details.wait.snapshot : undefined;
+  return args.action === "list" && (args.state === "active" || args.state === "completed")
+    ? args.state
+    : "";
 }
 
 export function backgroundTaskResultSubject(
   details: BackgroundTaskToolDetails,
   args: Partial<BackgroundTaskToolInput>,
 ): string {
-  const snapshot = resultSnapshot(details);
-  if (snapshot) return taskDisplayName(snapshot);
+  if ("snapshot" in details) return taskDisplayName(details.snapshot);
+  if (details.action === "wait") return taskDisplayName(details.wait.snapshot);
   if (details.action === "logs") return taskDisplayName(details.task);
   return details.action === "list" ? backgroundTaskCallSubject(args) : "";
 }
@@ -143,18 +126,6 @@ const cleanupUnconfirmedIssue = (id: string) =>
     "Some task processes may still be running",
     "Cleanup of the task's process tree isn't confirmed yet.",
   );
-const runtimeTimeoutIssue = (id: string, ranMs: number | undefined) =>
-  issue(
-    "error",
-    `${id}:runtime-timeout`,
-    ranMs === undefined ? "Timed out" : `Timed out after ${formatDuration(ranMs)}`,
-  );
-
-function taskErrorIssue(id: string, error: string): CompactIssue {
-  const { line, detail } = quoteText(Str.trim(stripTerminalControls(error)));
-  return issue("error", `${id}:error`, line ?? "Reported an error", detail);
-}
-
 type TaskSummary = CompactSummary & {
   readonly outcome: CompactOutcome;
   readonly issues: readonly CompactIssue[];
@@ -171,43 +142,6 @@ const failureCause = (value: BackgroundTaskSnapshot): string | undefined => {
   const cause = value.failureCause === undefined ? "" : sanitizeTerminalLine(value.failureCause);
   return cause ? clipText(cause, MAX_CAUSE_CHARS) : undefined;
 };
-
-function failureIssues(value: BackgroundTaskSnapshot): CompactIssue[] {
-  const issues: CompactIssue[] = [];
-  const cause = failureCause(value);
-  const exitCode = failingExitCode(value);
-  if (exitCode !== undefined) {
-    issues.push(
-      issue(
-        "error",
-        `${value.id}:exit-code`,
-        exitIssueMessage(exitCode, cause ?? exitStatusMeaning(exitCode)),
-      ),
-    );
-  }
-  if (value.signal) {
-    const meaning = exitStatusMeaning(undefined, value.signal);
-    issues.push(
-      issue(
-        "error",
-        `${value.id}:signal`,
-        firstLineMessage(
-          `Received signal ${sanitizeTerminalLine(value.signal)}${meaning ? `: ${meaning}` : ""}`,
-          "Received a signal",
-        ),
-      ),
-    );
-  }
-  if (value.state === "failed" && !value.error && issues.length === 0)
-    issues.push(
-      issue(
-        "error",
-        `${value.id}:failed`,
-        cause ? `Failed: ${cause}` : "Failed without reporting a cause",
-      ),
-    );
-  return issues;
-}
 
 /** The outcomes one task can have. */
 export type TaskOutcome = Extract<
@@ -229,22 +163,36 @@ export function taskOutcome(value: BackgroundTaskSnapshot): TaskOutcome {
 }
 
 function taskIssues(value: BackgroundTaskSnapshot, outcome: CompactOutcome): CompactIssue[] {
+  const { id, state, endedAt, startedAt, error, signal } = value;
   const issues: CompactIssue[] = [];
-  if (value.state === "timed_out")
-    issues.push(
-      runtimeTimeoutIssue(
-        value.id,
-        value.endedAt === undefined ? undefined : value.endedAt - value.startedAt,
-      ),
-    );
-  else if (outcome === "error") issues.push(...failureIssues(value));
-  if (value.error) issues.push(taskErrorIssue(value.id, value.error));
-  if (value.state === "stopping") issues.push(cleanupUnconfirmedIssue(value.id));
-  if (value.state === "exited" && Predicate.isNullish(value.exitCode) && !value.signal)
+  const failure = (code: string, message: string, detail?: string) =>
+    issues.push(issue("error", `${id}:${code}`, message, detail));
+  if (state === "timed_out") {
+    const ran = endedAt === undefined ? "" : ` after ${formatDuration(endedAt - startedAt)}`;
+    failure("runtime-timeout", `Timed out${ran}`);
+  } else if (outcome === "error") {
+    const cause = failureCause(value);
+    const exitCode = failingExitCode(value);
+    if (exitCode !== undefined)
+      failure("exit-code", exitIssueMessage(exitCode, cause ?? exitStatusMeaning(exitCode)));
+    if (signal) {
+      const meaning = exitStatusMeaning(undefined, signal);
+      const text = `Received signal ${sanitizeTerminalLine(signal)}${meaning ? `: ${meaning}` : ""}`;
+      failure("signal", firstLineMessage(text, "Received a signal"));
+    }
+    if (state === "failed" && !error && issues.length === 0)
+      failure("failed", cause ? `Failed: ${cause}` : "Failed without reporting a cause");
+  }
+  if (error) {
+    const { line, detail } = quoteText(Str.trim(stripTerminalControls(error)));
+    failure("error", line ?? "Reported an error", detail);
+  }
+  if (state === "stopping") issues.push(cleanupUnconfirmedIssue(id));
+  if (state === "exited" && Predicate.isNullish(value.exitCode) && !signal)
     issues.push(
       issue(
         "warning",
-        `${value.id}:exit-unknown`,
+        `${id}:exit-unknown`,
         "Exited, but its outcome is unknown",
         "The process exited without reporting an exit code.",
       ),
@@ -252,23 +200,17 @@ function taskIssues(value: BackgroundTaskSnapshot, outcome: CompactOutcome): Com
   return issues;
 }
 
-// Routine eviction keeps a long task's newest output; a read that misses some warns on its own.
-const discardedOutputIssue = (value: BackgroundTaskSnapshot): CompactIssue[] =>
-  value.droppedLogBytes > 0
-    ? [
-        issue(
-          "info",
-          `${value.id}:output-discarded`,
-          `${formatBytes(value.droppedLogBytes)} of earlier output was discarded`,
-          "The task keeps only its newest output; discarded output can't be recovered.",
-        ),
-      ]
-    : [];
-
 /** A status or notice: the task's own issues, then any output it no longer keeps. */
 function taskReportSummary(value: BackgroundTaskSnapshot): TaskSummary {
   const task = taskSummary(value);
-  return { ...task, issues: [...task.issues, ...discardedOutputIssue(value)] };
+  if (value.droppedLogBytes <= 0) return task;
+  const discarded = issue(
+    "info",
+    `${value.id}:output-discarded`,
+    `${formatBytes(value.droppedLogBytes)} of earlier output was discarded`,
+    "The task keeps only its newest output; discarded output can't be recovered.",
+  );
+  return { ...task, issues: [...task.issues, discarded] };
 }
 
 /**
@@ -304,16 +246,12 @@ function startSummary(value: BackgroundTaskSnapshot, action: string): CompactSum
     : { ...task, action };
 }
 
-/** A timed-out task's issue already says it timed out, so its row doesn't repeat the state. */
-const stateMetadata = (state: BackgroundTaskSnapshot["state"]): string[] =>
-  state === "timed_out" ? [] : [taskStateLabel(state)];
-
 function taskSummary(value: BackgroundTaskSnapshot): TaskSummary {
   const outcome = taskOutcome(value);
   return {
     subject: taskDisplayName(value),
     // A failing exit code is already the issue's message.
-    metadata: stateMetadata(value.state),
+    metadata: value.state === "timed_out" ? [] : [taskStateLabel(value.state)],
     outcome,
     issues: taskIssues(value, outcome),
   };
@@ -321,7 +259,7 @@ function taskSummary(value: BackgroundTaskSnapshot): TaskSummary {
 
 /** A listed task's own issues, which an expanded listing shows beneath the task's row. */
 export const listedTaskIssues = (value: BackgroundTaskSnapshot): ReadonlyArray<CompactIssue> =>
-  taskSummary(value).issues;
+  taskIssues(value, taskOutcome(value));
 
 /**
  * A finished task's notice: its outcome and issues as a status row has them, and its run time,
@@ -368,12 +306,16 @@ function stopSummary(details: DetailsFor<"stop">, action: string): CompactSummar
   };
 }
 
+/** Number repeated names in order, including the first occurrence. */
 function taskLabels(tasks: ReadonlyArray<BackgroundTaskSnapshot>): string[] {
   const names = Arr.map(tasks, (task) => clipText(taskDisplayName(task), MAX_TASK_LABEL_CHARS));
-  return Arr.map(names, (name, index) => {
-    const same = Arr.filter(names, (other) => other === name).length;
-    if (same === 1) return name;
-    return `${name} (${Arr.filter(names.slice(0, index + 1), (other) => other === name).length})`;
+  const groups = Arr.groupBy(names, (name) => name);
+  const seen = new Map<string, number>();
+  return Arr.map(names, (name) => {
+    if (groups[name]?.length === 1) return name;
+    const index = (seen.get(name) ?? 0) + 1;
+    seen.set(name, index);
+    return `${name} (${index})`;
   });
 }
 
@@ -389,9 +331,9 @@ function waitTimeoutIssue(
     appliedWaitSeconds > 0
       ? `Waited ${formatDuration(appliedWaitSeconds * 1_000)}`
       : "Stopped waiting";
-  const requested = Predicate.isNumber(args.waitSeconds) ? args.waitSeconds : undefined;
+  const requested = args.waitSeconds;
   const capped =
-    requested !== undefined && appliedWaitSeconds < requested
+    Predicate.isNumber(requested) && appliedWaitSeconds < requested
       ? ` The maxWaitSeconds setting capped the requested ${requested}s wait at ${appliedWaitSeconds}s.`
       : "";
   return issue(
@@ -427,9 +369,8 @@ const AGGREGATE_PRECEDENCE: ReadonlyArray<CompactOutcome> = [
 
 function aggregateOutcome(outcomes: readonly CompactOutcome[]): CompactOutcome {
   if (outcomes.length === 0) return "returned";
-  return Option.getOrElse(
-    Arr.findFirst(AGGREGATE_PRECEDENCE, (outcome) => outcomes.includes(outcome)),
-    () => "success",
+  return (
+    findOrUndefined(AGGREGATE_PRECEDENCE, (outcome) => Arr.contains(outcomes, outcome)) ?? "success"
   );
 }
 
@@ -445,18 +386,16 @@ const PROBLEM_STATES: ReadonlyArray<BackgroundTaskSnapshot["state"]> = [
  * (`2 running · 1 failed`), else the total, or the shared state where it is a problem (`2 failed`).
  */
 function aggregateCounters(tasks: ReadonlyArray<BackgroundTaskSnapshot>): string[] {
-  const counts = Arr.flatMap(BACKGROUND_TASK_STATES, (state) => {
-    const n = Arr.filter(tasks, (task) => task.state === state).length;
-    return n ? [{ state, text: `${n} ${taskStateLabel(state)}` }] : [];
-  });
+  const groups = Arr.groupBy(tasks, (task) => task.state);
+  const states = Arr.filter(BACKGROUND_TASK_STATES, (state) => groups[state] !== undefined);
   const total = countLabel(tasks.length, "task");
-  const [only, ...others] = counts;
+  const [first] = states;
   const widest =
-    only === undefined
-      ? total
-      : others.length > 0 || Arr.contains(PROBLEM_STATES, only.state)
-        ? joinInline(Arr.map(counts, (count) => count.text))
-        : total;
+    first && (states.length > 1 || Arr.contains(PROBLEM_STATES, first))
+      ? joinInline(
+          Arr.map(states, (state) => `${groups[state]?.length ?? 0} ${taskStateLabel(state)}`),
+        )
+      : total;
   const { active, failed } = countTaskStates(tasks);
   const failures = failed ? `${failed} failed` : "";
   const brief = joinInline([total, active ? `${active} active` : "", failures]);
@@ -493,31 +432,33 @@ function aggregateSummary(
       outcome: "returned",
       expandLabel: false,
     };
-  const tasks = Arr.map(details.tasks, taskSummary);
-  const labels = taskLabels(details.tasks);
-  // Labels are already sanitized display names; tidying the composed text would strip a task
-  // named like an error class, such as "BuildError".
-  const issues = Arr.flatMap(tasks, (task, index) => {
-    const label = labels[index];
-    if (label === undefined) return task.issues;
-    return Arr.map(task.issues, (entry) => ({ ...entry, message: `${label}: ${entry.message}` }));
-  });
+  const listing = details.action === "list";
+  const { tasks } = details;
   const outcomes = Arr.map(tasks, (task) =>
-    details.action === "stop_all" ? stopOutcome(task.outcome) : task.outcome,
-  );
-  const ordered = Arr.flatMap(SEVERITY_ORDER, (severity) =>
-    Arr.filter(issues, (entry) => entry.severity === severity),
+    listing ? taskOutcome(task) : stopOutcome(taskOutcome(task)),
   );
   const outcome = aggregateOutcome(outcomes);
-  // A listing is neutral even when listed tasks failed: its counts say so, and its expanded
-  // Tasks section shows each task's issues beneath the task (`listedTaskIssues`).
-  const listing = details.action === "list";
+  const heading = { action, subject, counters: aggregateCounters(tasks) };
+  // A listing shows issues under the tasks themselves on expansion, never as call problems.
+  if (listing)
+    return {
+      ...heading,
+      issues: [],
+      outcome: Arr.contains(LISTED_PROBLEMS, outcome) ? "returned" : outcome,
+    };
+  const labels = taskLabels(tasks);
+  const issues = Arr.flatMap(tasks, (task, index) =>
+    Arr.map(listedTaskIssues(task), (entry) => ({
+      ...entry,
+      message: `${labels[index] ?? ""}: ${entry.message}`,
+    })),
+  );
   return {
-    action,
-    subject,
-    counters: aggregateCounters(details.tasks),
-    issues: listing ? [] : ordered,
-    outcome: listing && Arr.contains(LISTED_PROBLEMS, outcome) ? "returned" : outcome,
+    ...heading,
+    issues: Arr.flatMap(SEVERITY_ORDER, (severity) =>
+      Arr.filter(issues, (entry) => entry.severity === severity),
+    ),
+    outcome,
   };
 }
 
@@ -546,10 +487,6 @@ function waitFacts(
     return { metadata: [`still ${taskStateLabel(wait.snapshot.state)}`] };
   return { metadata: state === undefined ? [] : [state] };
 }
-
-/** An output wait whose task finished first: the awaited text never appeared. */
-const unmatchedOutput = (wait: DetailsFor<"wait">["wait"], awaited: string): boolean =>
-  wait.outcome === "completed" && awaited !== "";
 
 // The task's own failure or uncertainty leads; otherwise the wait outcome classifies the row.
 function waitOutcome(
@@ -582,7 +519,7 @@ function waitSummary(
     );
   const texts = waitTexts(args);
   const awaited = awaitedText(texts);
-  const unmatched = unmatchedOutput(wait, awaited);
+  const unmatched = wait.outcome === "completed" && awaited !== "";
   if (wait.outcome === "timeout")
     issues.unshift(waitTimeoutIssue(wait.id, wait.snapshot, args, details.appliedWaitSeconds));
   // The task's own failure, already listed, explains more than the missing output.
@@ -674,8 +611,7 @@ export const projectBackgroundTaskCompactSummary = ({
   if (isError) return failureSummary(decodeBackgroundTaskFailure(result?.details), action, subject);
   const decoded = decodeBackgroundTaskDetails(result?.details);
   if (Option.isNone(decoded) || decoded.value.action !== args.action) return undefined;
-  const summary = settledSummary(decoded.value, args, action, subject);
-  return summary && { expandLabel: settledExpandLabel(decoded.value), ...summary };
+  return settledSummary(decoded.value, args, action, subject);
 };
 
 /**
@@ -685,49 +621,21 @@ export const projectBackgroundTaskCompactSummary = ({
 export const taskExpandLabel = (task: Pick<BackgroundTaskSnapshot, "name" | "command">): string =>
   taskDisplayName(task) === sanitizeTerminalLine(task.command) ? "details" : "command";
 
-/**
- * What expanding a settled row reveals that its heading and collapsed body don't: a task's output,
- * else its command, or every listed task. A summary may set its own label first.
- */
-function settledExpandLabel(details: BackgroundTaskToolDetails): string | false {
-  switch (details.action) {
-    case "start":
-    case "status":
-    case "stop":
-      return taskExpandLabel(details.snapshot);
-    case "wait":
-      return details.wait.tail ? "output" : taskExpandLabel(details.wait.snapshot);
-    case "logs":
-      return "output";
-    case "list":
-    case "stop_all":
-      return "tasks";
-    case "clear":
-      return false;
-  }
-  return false;
-}
-
 // An expected failure names itself; any other error leaves the shell to show the host's text.
 function failureSummary(
   failure: Option.Option<BackgroundTaskFailureDetails>,
   action: string,
   subject: string,
 ): CompactSummary {
-  return Option.match(failure, {
-    onNone: () => ({ action, subject, outcome: "error", issues: [] }),
-    onSome: (details) => {
-      const reported = failureIssue(details.failure);
-      return {
-        action,
-        subject,
-        outcome: reported.severity === "error" ? "error" : "uncertain",
-        issues: [reported],
-        // The request's arguments and the failure's facts.
-        expandLabel: "details",
-      };
-    },
-  });
+  if (Option.isNone(failure)) return { action, subject, outcome: "error", issues: [] };
+  const reported = failureIssue(failure.value.failure);
+  return {
+    action,
+    subject,
+    outcome: reported.severity === "error" ? "error" : "uncertain",
+    issues: [reported],
+    expandLabel: "details",
+  };
 }
 
 function settledSummary(
@@ -736,15 +644,17 @@ function settledSummary(
   action: string,
   subject: string,
 ): CompactSummary | undefined {
+  if ("snapshot" in details) {
+    const expandLabel = taskExpandLabel(details.snapshot);
+    if (details.action === "stop") return { expandLabel, ...stopSummary(details, action) };
+    if (details.action === "start")
+      return { expandLabel, ...startSummary(details.snapshot, action) };
+    return { expandLabel, ...inspectedSummary(details.snapshot), action };
+  }
   switch (details.action) {
-    case "start":
-      return startSummary(details.snapshot, action);
-    case "status":
-      return { ...inspectedSummary(details.snapshot), action };
-    case "stop":
-      return stopSummary(details, action);
     case "clear":
       return {
+        expandLabel: false,
         action,
         subject,
         counters: [`${details.removed} removed`],
@@ -753,11 +663,14 @@ function settledSummary(
       };
     case "list":
     case "stop_all":
-      return aggregateSummary(details, args, action, subject);
-    case "wait":
-      return waitSummary(details, args, action);
+      return { expandLabel: "tasks", ...aggregateSummary(details, args, action, subject) };
     case "logs":
-      return logsSummary(details, action);
+      return { expandLabel: "output", ...logsSummary(details, action) };
+    case "wait": {
+      const summary = waitSummary(details, args, action);
+      const { tail, snapshot } = details.wait;
+      return summary && { expandLabel: tail ? "output" : taskExpandLabel(snapshot), ...summary };
+    }
   }
   return undefined;
 }

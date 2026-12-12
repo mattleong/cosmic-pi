@@ -23,7 +23,11 @@ import {
 const warn = (ctx: ExtensionContext, message: string) =>
   notifyAtHostBoundary(ctx, message, "warning");
 
-const RETRY_HINT = "Start a new session with /new to try again";
+const unavailable = (ctx: ExtensionContext, reason: string) =>
+  warn(
+    ctx,
+    `Directory Models couldn't ${reason}, so models aren't restored or saved\nStart a new session with /new to try again`,
+  );
 
 interface DirectoryModelSession extends DirectoryModelSessionInput {
   readonly ctx: ExtensionContext;
@@ -47,12 +51,7 @@ export function registerDirectoryModelsApplication(
       );
     },
     startup: () => DirectoryModelPreferenceService.use((service) => service.initialize),
-    onStartFailure: ({ ctx }) => {
-      warn(
-        ctx,
-        `Directory Models couldn't start, so models aren't restored or saved\n${RETRY_HINT}`,
-      );
-    },
+    onStartFailure: ({ ctx }) => unavailable(ctx, "start"),
   });
 
   registerDirectoryModelsCommand(pi, slot);
@@ -60,23 +59,12 @@ export function registerDirectoryModelsApplication(
   pi.on("session_start", (event, ctx) => {
     const captured = captureDirectorySession(event, ctx);
     if (!captured) {
-      warn(
-        ctx,
-        `Directory Models couldn't read this session, so models aren't restored or saved\n${RETRY_HINT}`,
-      );
+      unavailable(ctx, "read this session");
       return slot.shutdown();
     }
+    const { cwd, fresh, signal } = captured;
     return slot
-      .start(
-        {
-          ctx,
-          models: directoryModelHost(ctx),
-          cwd: captured.cwd,
-          fresh: captured.fresh,
-          explicitPreference,
-        },
-        captured.signal,
-      )
+      .start({ ctx, models: directoryModelHost(ctx), cwd, fresh, explicitPreference }, signal)
       .then(() => undefined);
   });
 

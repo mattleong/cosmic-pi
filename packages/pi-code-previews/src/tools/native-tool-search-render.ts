@@ -10,7 +10,7 @@ import { previewHeadingText } from "../preview/heading-wrap";
 import { previewIssuesSlot } from "../preview/preview-issues";
 import { hostContainer, hostValue, type HostValue } from "../shared/untrusted-value";
 import { withCodePreviewRenderers } from "./cooperative-tools";
-import type { RenderCall, RendererState, RenderResult } from "./renderers/shared/types";
+import type { PreviewRenderers } from "./renderers/shared/types";
 import { getFallbackResultText } from "./data/results";
 import { hiddenResult, plainRows, runningLine, safeContent } from "./native-safe-content";
 import {
@@ -37,18 +37,13 @@ export function createNativeToolSearchRenderers(
 ): ToolRenderers {
   const renderArguments = (args: HostValue | undefined, theme: Theme): Component =>
     safeContent(() => expandedArguments(theme, args), `Arguments\n${argumentsText(args)}`);
-  const renderOutput: RenderResult<unknown, unknown, RendererState> = (
-    result,
-    _options,
-    theme,
-    context,
-  ) => {
+  const renderOutput: PreviewRenderers["renderResult"] = (result, _options, theme, context) => {
     const text = getFallbackResultText(result.content, context.showImages);
     return text
       ? section(theme, context.isPartial ? "Progress" : context.isError ? "Error" : "Output", text)
       : new Container();
   };
-  const renderCall: RenderCall<unknown, RendererState> = (args, theme, context) => {
+  const renderCall: PreviewRenderers["renderCall"] = (args, theme, context) => {
     const subject = nativeToolSearchSubject(hostContainer(args));
     const body = new Container();
     body.addChild(
@@ -64,12 +59,7 @@ export function createNativeToolSearchRenderers(
     if (context.expanded) body.addChild(renderArguments(hostValue(args), theme));
     return body;
   };
-  const renderResult: RenderResult<unknown, unknown, RendererState> = (
-    result,
-    options,
-    theme,
-    context,
-  ) => {
+  const renderResult: PreviewRenderers["renderResult"] = (result, options, theme, context) => {
     if (options.expanded) return renderOutput(result, options, theme, context);
     if (options.isPartial)
       return safeContent(() => runningLine(theme, context.state), plainRows("Running…", 1));

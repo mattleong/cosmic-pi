@@ -1,5 +1,5 @@
 import * as Arr from "effect/Array";
-import { completeSettingsArguments } from "pi-cosmic-core/settings-completion";
+import { settingsCommandMetadata } from "pi-cosmic-core/settings-completion";
 import { isInheritedSettingValue } from "pi-cosmic-ui/manager/settings-surface";
 import {
   BACKGROUND_TASK_SETTINGS,
@@ -42,21 +42,8 @@ export const TASK_SETTING_DESCRIPTORS = Arr.map(BACKGROUND_TASK_SETTINGS, (setti
   currentValue: (config: BackgroundTaskConfig) => sessionValue(config, setting),
 }));
 
-export const TASK_SETTINGS_COMMAND = {
-  name: "settings",
-  description: "Task settings",
-  complete: (prefix: string) =>
-    completeSettingsArguments(
-      prefix,
-      TASK_SETTING_DESCRIPTORS,
-      [
-        { value: "status", label: "status", description: "Show current values" },
-        { value: "help", label: "help", description: "Show setting ids" },
-      ],
-      Arr.map(SCOPES, (scope) => ({
-        value: scope.name,
-        label: scope.name,
-        description: scope.description,
-      })),
-    ),
-};
+export const TASK_SETTINGS_COMMAND = settingsCommandMetadata(
+  "Task settings",
+  TASK_SETTING_DESCRIPTORS,
+  SCOPES,
+);

@@ -11,6 +11,7 @@ import {
   TOOL_CALL_BACKGROUND_MODES,
   TOOL_CALL_COLLAPSED_STYLES,
   type CodePreviewSettings,
+  type CodePreviewSettingsSchema,
 } from "./schema";
 
 export let codePreviewSettings: CodePreviewSettings = defaultCodePreviewSettings;
@@ -60,7 +61,9 @@ export function setCodePreviewSettingsProblems(next: readonly SettingsLoadProble
   codePreviewSettingsProblems = freezeSnapshot([...next]);
 }
 
-export function cloneCodePreviewSettings(settings: CodePreviewSettings): CodePreviewSettings {
+export function cloneCodePreviewSettings(
+  settings: typeof CodePreviewSettingsSchema.Type,
+): CodePreviewSettings {
   return { ...settings, tools: [...settings.tools] };
 }
 

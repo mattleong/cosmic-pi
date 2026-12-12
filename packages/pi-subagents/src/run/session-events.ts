@@ -4,7 +4,8 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import type { SubagentSessionEvent, SubagentToolActivity } from "./model.ts";
+import { withUserGuidance, type SubagentSessionEvent, type SubagentToolActivity } from "./model.ts";
+import type { StoredRunView } from "./internal.ts";
 import { MAX_PROTOCOL_ID_CHARS, MAX_TARGET_RUNS } from "./limits.ts";
 import { sanitizeDiagnosticText, sanitizeOutputText } from "./state.ts";
 import { SUBAGENT_TOOL_NAME } from "./tool-policy.ts";
@@ -170,6 +171,28 @@ export function appendNoticeSessionEvent(
   });
 }
 
+/** Direct user input is a parent notice, not a counted agent message. A resume has
+ * already set its activity time on admission, possibly before newer process events. */
+export const userNotice = (
+  view: StoredRunView,
+  kind: "Reply" | "Guidance" | "Resume",
+  text: string,
+  now: number,
+) =>
+  withUserGuidance(
+    {
+      ...view,
+      lastActivityAt: kind === "Resume" ? view.lastActivityAt : now,
+      sessionEvents: appendNoticeSessionEvent(
+        view.sessionEvents,
+        "parent",
+        `${kind}: ${text}`,
+        now,
+      ),
+    },
+    text,
+  );
+
 /** Records an agent message this run received (`in`) or sent (`out`). */
 export function appendMessageSessionEvent(
   current: ReadonlyArray<SubagentSessionEvent>,
@@ -232,28 +255,23 @@ export function finishToolSessionEvent(
     current,
     (event) => event.type === "tool" && event.toolCallId === toolCallId,
   );
+  const finished = {
+    state: input.isError ? ("failed" as const) : ("completed" as const),
+    endedAt: input.endedAt,
+    ...(outputPreview && { outputPreview }),
+    ...(activity && { activity }),
+  };
   if (Option.isNone(index))
     return appendSessionEvent(current, {
       type: "tool",
       toolCallId,
       toolName: sanitizeDiagnosticText(input.toolName, 200),
-      state: input.isError ? "failed" : "completed",
       startedAt: input.endedAt,
-      endedAt: input.endedAt,
-      ...(outputPreview && { outputPreview }),
-      ...(activity && { activity }),
+      ...finished,
     });
   return fitSessionEvents(
     Arr.map(current, (event, eventIndex) =>
-      eventIndex === index.value && event.type === "tool"
-        ? {
-            ...event,
-            state: input.isError ? "failed" : "completed",
-            endedAt: input.endedAt,
-            ...(outputPreview && { outputPreview }),
-            ...(activity && { activity }),
-          }
-        : event,
+      eventIndex === index.value && event.type === "tool" ? { ...event, ...finished } : event,
     ),
   );
 }

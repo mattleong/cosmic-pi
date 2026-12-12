@@ -35,12 +35,8 @@ import {
   MAX_PROFILE_SETS,
   SUBAGENT_CONFIG_BASENAME,
   SUBAGENT_CONFIG_VERSION,
-  type DelegationMode,
-  type SessionHost,
   isDelegationMode,
   isSessionHost,
-  type SubagentNestingOverrides,
-  type WriterWorkspaceMode,
   isWriterWorkspaceMode,
 } from "./schema.ts";
 
@@ -88,9 +84,9 @@ export interface SubagentProfileRestorePatch extends SubagentConfigPatchBase {
   readonly declaration?: JsonObject[string] | undefined;
 }
 
-export interface SubagentDefaultProfileSetPatch extends SubagentConfigPatchBase {
-  readonly defaultProfileSet?: string | undefined;
-}
+type SettingPatch<Key extends keyof DecodedSubagentConfig["file"]> = SubagentConfigPatchBase &
+  Pick<DecodedSubagentConfig["file"], Key>;
+export type SubagentDefaultProfileSetPatch = SettingPatch<"defaultProfileSet">;
 
 export interface SubagentCreateProfileSetFromSnapshotPatch extends SubagentConfigPatchBase {
   readonly profileSet: string;
@@ -111,21 +107,8 @@ export interface SubagentDeleteProfileSetPatch extends SubagentConfigPatchBase {
   readonly profileSet: string;
 }
 
-export interface SubagentNestingPatch extends SubagentConfigPatchBase {
-  readonly nesting?: SubagentNestingOverrides | undefined;
-}
-
-interface SubagentWriterWorkspacePatch extends SubagentConfigPatchBase {
-  readonly writerWorkspaceMode?: WriterWorkspaceMode | undefined;
-}
-
-interface SubagentSessionHostPatch extends SubagentConfigPatchBase {
-  readonly sessionHost?: SessionHost | undefined;
-}
-
-export interface SubagentDelegationPatch extends SubagentConfigPatchBase {
-  readonly delegation?: DelegationMode | undefined;
-}
+export type SubagentNestingPatch = SettingPatch<"nesting">;
+export type SubagentDelegationPatch = SettingPatch<"delegation">;
 
 type ConfigRead<A> = (
   cwd: string,
@@ -149,10 +132,10 @@ export interface SubagentConfigStoreContract {
   readonly copyProfileSet: ConfigPatch<SubagentCopyProfileSetPatch>;
   readonly renameProfileSet: ConfigPatch<SubagentRenameProfileSetPatch>;
   readonly deleteProfileSet: ConfigPatch<SubagentDeleteProfileSetPatch>;
-  readonly patchWriterWorkspace: ConfigPatch<SubagentWriterWorkspacePatch>;
+  readonly patchWriterWorkspace: ConfigPatch<SettingPatch<"writerWorkspaceMode">>;
   readonly patchNesting: ConfigPatch<SubagentNestingPatch>;
   readonly patchDelegation: ConfigPatch<SubagentDelegationPatch>;
-  readonly patchSessionHost: ConfigPatch<SubagentSessionHostPatch>;
+  readonly patchSessionHost: ConfigPatch<SettingPatch<"sessionHost">>;
 }
 
 export class SubagentConfigStore extends Context.Service<
@@ -283,10 +266,6 @@ const snapshotProfilesJson = (
   routes: Readonly<Record<ProfileId, ProfileRoute>>,
   path: string,
 ): Effect.Effect<JsonObject, SubagentConfigStoreError> => {
-  const invalidRoute = mutationError(
-    path,
-    "The session snapshot contains an invalid profile route.",
-  );
   const keys = Rec.keys(routes);
   if (keys.length !== PROFILE_IDS.length || !Arr.every(keys, isProfileId))
     return Effect.fail(
@@ -295,11 +274,12 @@ const snapshotProfilesJson = (
   const profiles: JsonObject = {};
   for (const profile of PROFILE_IDS) {
     const route = decodeProfileRoute(routes[profile]);
-    if (!route) return Effect.fail(invalidRoute);
+    if (!route)
+      return Effect.fail(
+        mutationError(path, "The session snapshot contains an invalid profile route."),
+      );
     profiles[profile] =
-      route.candidates.length === 0
-        ? "disabled"
-        : Arr.map(route.candidates, (candidate) => candidateJson(candidate));
+      route.candidates.length === 0 ? "disabled" : Arr.map(route.candidates, candidateJson);
   }
   return Effect.succeed(profiles);
 };
@@ -404,32 +384,18 @@ const applyNestingPatch: ApplyPatch<SubagentNestingPatch> = Effect.fnUntraced(
   },
 );
 
-const applyWriterWorkspacePatch: ApplyPatch<SubagentWriterWorkspacePatch> = Effect.fnUntraced(
-  function* (current, patch, path) {
-    const mode = patch.writerWorkspaceMode;
-    if (mode !== undefined && !isWriterWorkspaceMode(mode))
-      return yield* mutationError(path, "Invalid writer workspace mode.");
-    return withEntry(current, "writerWorkspaceMode", mode);
-  },
-);
-
-const applySessionHostPatch: ApplyPatch<SubagentSessionHostPatch> = Effect.fnUntraced(
-  function* (current, patch, path) {
-    const host = patch.sessionHost;
-    if (host !== undefined && !isSessionHost(host))
-      return yield* mutationError(path, "Invalid session host.");
-    return withEntry(current, "sessionHost", host);
-  },
-);
-
-const applyDelegationPatch: ApplyPatch<SubagentDelegationPatch> = Effect.fnUntraced(
-  function* (current, patch, path) {
-    const mode = patch.delegation;
-    if (mode !== undefined && !isDelegationMode(mode))
-      return yield* mutationError(path, "Invalid delegation mode.");
-    return withEntry(current, "delegation", mode);
-  },
-);
+const choicePatch =
+  <K extends "writerWorkspaceMode" | "sessionHost" | "delegation">(
+    key: K,
+    valid: (value: string) => boolean,
+    label: string,
+  ): ApplyPatch<SettingPatch<K>> =>
+  (current, patch, path) => {
+    const value = patch[key];
+    return value !== undefined && !valid(value)
+      ? Effect.fail(mutationError(path, `Invalid ${label}.`))
+      : Effect.succeed(withEntry(current, key, value));
+  };
 
 export const subagentConfigStoreLayer = Layer.effect(
   SubagentConfigStore,
@@ -526,10 +492,12 @@ export const subagentConfigStoreLayer = Layer.effect(
       copyProfileSet: patchVoid(applyCopyProfileSet),
       renameProfileSet: patchVoid(applyRenameProfileSet),
       deleteProfileSet: patchVoid(applyDeleteProfileSet),
-      patchWriterWorkspace: patchVoid(applyWriterWorkspacePatch),
+      patchWriterWorkspace: patchVoid(
+        choicePatch("writerWorkspaceMode", isWriterWorkspaceMode, "writer workspace mode"),
+      ),
       patchNesting: patchVoid(applyNestingPatch),
-      patchDelegation: patchVoid(applyDelegationPatch),
-      patchSessionHost: patchVoid(applySessionHostPatch),
+      patchDelegation: patchVoid(choicePatch("delegation", isDelegationMode, "delegation mode")),
+      patchSessionHost: patchVoid(choicePatch("sessionHost", isSessionHost, "session host")),
     });
   }),
 );

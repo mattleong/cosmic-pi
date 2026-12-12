@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  createMcpExtension,
-  SessionManager,
-  type ExtensionFactory,
-} from "@earendil-works/pi-coding-agent";
+import { createMcpExtension, SessionManager } from "@earendil-works/pi-coding-agent";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,7 +8,7 @@ import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { vi } from "vitest";
 import { nativeManagerFixture } from "../support/native-mcp";
 import { step } from "../support/effect-test";
-import { codePreviewsUnderTest, offlineModels, scopedSession } from "../support/sdk-session";
+import { nativePresentation, offlineModels, scopedSession } from "../support/sdk-session";
 import {
   fauxAssistantMessage,
   fauxToolCall,
@@ -26,38 +22,6 @@ import * as Str from "effect/String";
 import * as Order from "effect/Order";
 
 const serializeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
-
-interface PresentationRegistrations {
-  readonly tools: string[];
-  resolvers: number;
-}
-
-function presentationFactory(
-  agentDir: string,
-  report: PresentationRegistrations,
-): ExtensionFactory {
-  return codePreviewsUnderTest(
-    agentDir,
-    {
-      tools: [],
-      syntaxHighlighting: false,
-      toolCallCollapsedStyle: "compact",
-      toolCallBackground: "off",
-    },
-    {
-      api: (pi) => ({
-        registerTool(definition) {
-          report.tools.push(definition.name);
-          pi.registerTool(definition);
-        },
-        registerToolRenderer(resolver) {
-          report.resolvers++;
-          pi.registerToolRenderer(resolver);
-        },
-      }),
-    },
-  );
-}
 
 it.live(
   "public loader keeps the independent native MCP manager when it loads after presentation",
@@ -77,7 +41,7 @@ it.live(
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
       const settings = quietSettings();
       const models = yield* offlineModels(cwd);
-      const report: PresentationRegistrations = { tools: [], resolvers: 0 };
+      const { report, factory } = nativePresentation(agentDir, []);
       const loader = yield* quietLoader({
         cwd,
         agentDir,
@@ -92,7 +56,7 @@ it.live(
           ),
         }),
         extensionFactories: [
-          { name: "code-previews", factory: presentationFactory(agentDir, report) },
+          { name: "code-previews", factory },
           { name: "mcp", builtin: true, replaceable: true, factory: createMcpExtension() },
         ],
       });
@@ -136,7 +100,7 @@ it.live(
       const agentDir = `${cwd}/agent`;
       yield* fs.makeDirectory(agentDir, { recursive: true });
       const manager = nativeManagerFixture();
-      const report: PresentationRegistrations = { tools: [], resolvers: 0 };
+      const { report, factory } = nativePresentation(agentDir, []);
       const settings = quietSettings();
       const models = yield* offlineModels(cwd);
       const loader = yield* quietLoader({
@@ -144,7 +108,7 @@ it.live(
         agentDir,
         settingsManager: settings,
         extensionFactories: [
-          { name: "code-previews", factory: presentationFactory(agentDir, report) },
+          { name: "code-previews", factory },
           { name: "mcp", builtin: true, factory: manager.factory },
         ],
       });

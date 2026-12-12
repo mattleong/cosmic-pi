@@ -20,6 +20,7 @@ import {
   AskUserValidationError,
   asyncBusy,
 } from "./errors.ts";
+import { cancelQuestionnaire } from "./reducer.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import {
   MAX_RETAINED_REQUESTS,
@@ -191,9 +192,7 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
     const result = yield* Effect.exit(
       Effect.raceFirst(
         ticket.run(show),
-        Deferred.await(entry.cancel).pipe(
-          Effect.as({ outcome: "cancelled", answers: [] } as const),
-        ),
+        Deferred.await(entry.cancel).pipe(Effect.as(cancelQuestionnaire())),
       ).pipe(Effect.ensuring(ticket.close)),
     );
     const outcome = Exit.isSuccess(result) ? result.value : undefined;
@@ -203,19 +202,19 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
         : { status: "failed", presentation: "settled", delivery: "none" },
     );
     yield* activity.settled(id, outcome?.outcome ?? "failed");
-    const failure = Exit.isFailure(result) ? Cause.findErrorOption(result.cause) : Option.none();
+    const closedError = Exit.isFailure(result)
+      ? Option.getOrUndefined(Cause.findErrorOption(result.cause))
+      : undefined;
     yield* Deferred.fail(
       entry.opened,
-      Option.getOrElse(failure, () =>
+      closedError ??
         AskUserHostError.make({
           operation: "open",
           message: "The questionnaire closed before its overlay opened.",
         }),
-      ),
     );
     // Queue closure can release this presenter before the shutdown finalizer reaches its entry;
     // its waiters still observe the same closed error.
-    const closedError = Option.getOrUndefined(failure);
     yield* Predicate.isTagged(closedError, "AskUserRuntimeClosedError")
       ? Deferred.fail(entry.completed, closedError)
       : Deferred.succeed(entry.completed, undefined);
@@ -241,14 +240,12 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
         Effect.gen(function* () {
           if (yield* Ref.get(closed)) return yield* notFound();
           const ticket = yield* queue.admit;
-          const reserved = ticket.immediate;
-          const sequence = yield* Ref.updateAndGet(counter, (n) => n + 1);
-          const requestId = `${idPrefix}-${sequence}`;
+          const requestId = `${idPrefix}-${yield* Ref.updateAndGet(counter, (n) => n + 1)}`;
           const snapshot: AsyncQuestionnaireSnapshot = {
             requestId,
             deliveryId: `${requestId}-answer`,
             status: "pending",
-            presentation: reserved ? "opening" : "queued",
+            presentation: ticket.immediate ? "opening" : "queued",
             delivery: "pending",
             independentWork: Str.trim(request.independentWork),
             blockedWork: Str.trim(request.blockedWork),
@@ -292,15 +289,14 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
           yield* Effect.forkIn(present(entry, normalized, ticket), scope, {
             startImmediately: true,
           });
-          return { reserved, snapshot, entry };
+          return entry;
         }),
       ),
     );
-    if (admittedRequest.reserved) {
-      yield* Deferred.await(admittedRequest.entry.opened);
-      return { ...admittedRequest.snapshot, presentation: "open" as const };
-    }
-    return admittedRequest.snapshot;
+    const { snapshot, opened } = admittedRequest;
+    if (snapshot.presentation === "queued") return snapshot;
+    yield* Deferred.await(opened);
+    return { ...snapshot, presentation: "open" as const };
   });
 
   // Each change in where the questionnaire stands for the user, while it is still pending.

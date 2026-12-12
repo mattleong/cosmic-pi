@@ -36,7 +36,7 @@ import {
   type BackgroundTaskSnapshot,
   type BackgroundTaskStatusWait,
   type ReadBackgroundLogs,
-  type StartBackgroundTask,
+  type BackgroundTaskStatus,
   type WaitForBackgroundTask,
 } from "../task/model.ts";
 import { detailsSnapshot } from "../task/redaction.ts";
@@ -88,8 +88,8 @@ const present = (
     ? Effect.succeed(value)
     : invalidCommand(`The ${action} action requires ${field}.`, "missing", [field]);
 
-const required = (value: string | undefined, field: string, action: BackgroundTaskAction) =>
-  Effect.map(present(value, field, action), (text) => Str.trim(text));
+const taskId = (input: BackgroundTaskToolInput) =>
+  Effect.map(present(input.id, "id", input.action), Str.trim);
 
 // The flat parameter schema stays provider-portable; each action accepts only its own fields.
 const FIELD_ACTIONS = {
@@ -287,12 +287,11 @@ const formatWait = (
   tail: string,
   request: WaitForBackgroundTask,
   now: number,
-  requestedSeconds?: number,
 ): string =>
   Arr.join(
     Arr.filter(
       [
-        withCause(waitHeader(result, now, requestedSeconds), task),
+        withCause(waitHeader(result, now, request.waitSeconds), task),
         waitFinding(result, request.until),
         waitLoss(result, request.afterCursor),
         tail
@@ -385,18 +384,9 @@ const reply = (
   contract: BackgroundTaskContract,
 ): BackgroundTaskContractResult => ({ text, details, contract });
 
-const taskReply = (
-  line: string,
-  task: BackgroundTaskSnapshot,
-  maxTextBytes: number,
-  details: BackgroundTaskToolDetails,
-  contract: BackgroundTaskContract,
-): BackgroundTaskContractResult =>
-  reply(boundedText(withCause(line, task), maxTextBytes), details, contract);
-
 const logsRequest = (input: BackgroundTaskToolInput) =>
   Effect.map(
-    required(input.id, "id", input.action),
+    taskId(input),
     (id): ReadBackgroundLogs => ({
       id,
       ...(input.afterCursor !== undefined && { afterCursor: input.afterCursor }),
@@ -433,7 +423,7 @@ const waitRequest = Effect.fn("BackgroundTaskCommand.waitRequest")(function* (
       ? undefined
       : yield* containsAlternatives(input.contains);
   const request: WaitForBackgroundTask = {
-    id: yield* required(input.id, "id", input.action),
+    id: yield* taskId(input),
     until,
     ...(contains !== undefined && { contains }),
     ...(input.afterCursor !== undefined &&
@@ -453,48 +443,55 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
   const path = yield* Path.Path;
   // Read after each action returns, so elapsed time covers what the call waited for.
   const now = Clock.currentTimeMillis;
-  switch (input.action) {
+  const { action, force, notify, timeoutSeconds } = input;
+  const taskResult = (operation: "start" | "status", task: BackgroundTaskStatus, at: number) => {
+    const snapshot = detailsSnapshot(task);
+    const line = formatBackgroundTask(snapshot, at);
+    const notice = notify === undefined ? "" : `\n${NOTICE_PROMISES[notify]}`;
+    const text = operation === "start" ? `Started ${line}${notice}` : line;
+    return reply(
+      boundedText(withCause(text, snapshot), maxTextBytes),
+      { action: operation, snapshot },
+      taskActionContract(operation, task),
+    );
+  };
+  switch (action) {
     case "start": {
       const name = input.name && Str.trim(input.name);
-      const request: StartBackgroundTask = {
-        command: yield* present(input.command, "command", input.action),
+      const task = yield* service.start({
+        command: yield* present(input.command, "command", action),
         cwd: path.resolve(sessionCwd, input.cwd ?? "."),
         ...(name && { name }),
-        ...(input.timeoutSeconds !== undefined && {
-          timeoutSeconds: input.timeoutSeconds,
-        }),
-        ...(input.notify !== undefined && { notify: input.notify }),
-      };
-      const task = yield* service.start(request);
-      const snapshot = detailsSnapshot(task);
-      return taskReply(
-        `Started ${formatBackgroundTask(snapshot, yield* now)}${input.notify === undefined ? "" : `\n${NOTICE_PROMISES[input.notify]}`}`,
-        snapshot,
-        maxTextBytes,
-        { action: "start", snapshot },
-        taskActionContract("start", task),
-      );
+        ...(timeoutSeconds !== undefined && { timeoutSeconds }),
+        ...(notify !== undefined && { notify }),
+      });
+      return taskResult(action, task, yield* now);
     }
-    case "list": {
-      const filter = input.state ?? "all";
-      const tasks = yield* service.list(filter);
-      const snapshots = Arr.map(tasks, detailsSnapshot);
+    case "status":
+      return taskResult(action, yield* service.status(yield* taskId(input)), yield* now);
+    case "stop": {
+      const stop = yield* service.stop(yield* taskId(input), force, "agent");
+      const { alreadyFinished } = stop;
+      const snapshot = detailsSnapshot(stop.snapshot);
+      const prefix = alreadyFinished ? "Already finished; nothing to stop:" : "Stopped";
+      const line = `${prefix} ${formatBackgroundTask(snapshot, yield* now)}`;
       return reply(
-        formatTaskList(snapshots, filter, maxTextBytes, yield* now),
-        { action: input.action, tasks: snapshots },
-        tasksActionContract(input.action, tasks),
+        boundedText(withCause(line, snapshot), maxTextBytes),
+        { action, snapshot, alreadyFinished },
+        stopContract(stop),
       );
     }
-    case "status": {
-      const task = yield* service.status(yield* required(input.id, "id", input.action));
-      const snapshot = detailsSnapshot(task);
-      return taskReply(
-        formatBackgroundTask(snapshot, yield* now),
-        snapshot,
-        maxTextBytes,
-        { action: "status", snapshot },
-        taskActionContract("status", task),
-      );
+    case "list":
+    case "stop_all": {
+      const filter = input.state ?? "all";
+      const tasks =
+        action === "list" ? yield* service.list(filter) : yield* service.stopAll(force, "agent");
+      const snapshots = Arr.map(tasks, detailsSnapshot);
+      const text =
+        action === "list"
+          ? formatTaskList(snapshots, filter, maxTextBytes, yield* now)
+          : boundedText(`Stopped ${countLabel(tasks.length, "background task")}.`, maxTextBytes);
+      return reply(text, { action, tasks: snapshots }, tasksActionContract(action, tasks));
     }
     case "logs": {
       const request = yield* logsRequest(input);
@@ -506,7 +503,7 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
       return reply(
         text,
         {
-          action: input.action,
+          action,
           logs: {
             id,
             state,
@@ -528,10 +525,7 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
       const snapshot = detailsSnapshot(wait.snapshot);
       const tail = recentOutput(recent);
       return reply(
-        boundedText(
-          formatWait(wait, snapshot, tail, request, yield* now, input.waitSeconds),
-          maxTextBytes,
-        ),
+        boundedText(formatWait(wait, snapshot, tail, request, yield* now), maxTextBytes),
         {
           action: "wait",
           wait: { ...member, snapshot, ...(tail && { tail }) },
@@ -540,36 +534,11 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
         waitContract(wait, tail),
       );
     }
-    case "stop": {
-      const stop = yield* service.stop(
-        yield* required(input.id, "id", input.action),
-        input.force,
-        "agent",
-      );
-      // Only the service knows whether the task finished before this stop landed.
-      const { alreadyFinished } = stop;
-      const snapshot = detailsSnapshot(stop.snapshot);
-      return taskReply(
-        `${alreadyFinished ? "Already finished; nothing to stop:" : "Stopped"} ${formatBackgroundTask(snapshot, yield* now)}`,
-        snapshot,
-        maxTextBytes,
-        { action: "stop", snapshot, alreadyFinished },
-        stopContract(stop),
-      );
-    }
-    case "stop_all": {
-      const tasks = yield* service.stopAll(input.force, "agent");
-      return reply(
-        boundedText(`Stopped ${countLabel(tasks.length, "background task")}.`, maxTextBytes),
-        { action: input.action, tasks: Arr.map(tasks, detailsSnapshot) },
-        tasksActionContract(input.action, tasks),
-      );
-    }
     case "clear": {
       const removed = yield* service.clear;
       return reply(
         boundedText(`Cleared ${countLabel(removed, "completed background task")}.`, maxTextBytes),
-        { action: input.action, removed },
+        { action, removed },
         clearContract(removed),
       );
     }

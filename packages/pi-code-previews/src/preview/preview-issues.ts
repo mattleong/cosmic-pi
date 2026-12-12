@@ -3,7 +3,7 @@ import type { ToolRenderContext } from "../tools/renderers/shared/types";
 import { Container, type Component } from "@earendil-works/pi-tui";
 import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
+import { lastDraw } from "./last-draw";
 import * as Str from "effect/String";
 import * as Fn from "effect/Function";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
@@ -43,14 +43,10 @@ interface PreviewFrame<TArgs, TDetails, TState> {
 }
 
 export class PreviewFrames<TArgs, TDetails, TState extends object> {
-  private readonly frames = new WeakMap<object, PreviewFrame<TArgs, TDetails, TState>>();
+  private readonly frameFor = Fn.memoize<TState, PreviewFrame<TArgs, TDetails, TState>>(() => ({}));
 
-  frame(context: ToolRenderContext<TState, TArgs>): PreviewFrame<TArgs, TDetails, TState> {
-    const existing = this.frames.get(context.state);
-    if (existing) return existing;
-    const created: PreviewFrame<TArgs, TDetails, TState> = {};
-    this.frames.set(context.state, created);
-    return created;
+  frame(context: ToolRenderContext<TState, TArgs>) {
+    return this.frameFor(context.state);
   }
 
   record(context: ToolRenderContext<TState, TArgs>, result: AgentToolResult<TDetails>): void {
@@ -65,7 +61,7 @@ export class PreviewFrames<TArgs, TDetails, TState extends object> {
 
   /** The latest context recorded for a row, which holds no earlier render context. */
   latestFor(state: TState): ToolRenderContext<TState, TArgs> | undefined {
-    return this.frames.get(state)?.context;
+    return this.frameFor(state).context;
   }
 
   currentResult(context: ToolRenderContext<TState, TArgs>): AgentToolResult<TDetails> | undefined {
@@ -263,30 +259,15 @@ export function capturePreviewCall<TArgs, TState extends object>(
   } finally {
     issueSlots.delete(context.state);
   }
-  let drawn:
-    | {
-        readonly width: number;
-        readonly heading: readonly string[] | undefined;
-        readonly rows: readonly string[];
-      }
-    | undefined;
-  const draw = (width: number) => {
-    if (drawn?.width === width) return drawn;
-    let all: readonly string[];
-    try {
-      all = body.render(width);
-    } catch {
-      all = [];
-    }
-    const end = Arr.findFirstIndex(all, (row) => Fn.pipe(row, Str.includes(HEADING_END)));
-    const heading = Option.isSome(end) ? all.slice(0, end.value) : all;
-    drawn = {
-      width,
+  const { render: draw } = lastDraw((width: number) => {
+    const all = invokeHostCallback(() => body.render(width), []);
+    const marker = (row: string) => Fn.pipe(row, Str.includes(HEADING_END));
+    const heading = Arr.takeWhile(all, (row) => !marker(row));
+    return {
       heading: Arr.some(heading, (row) => Str.trim(row) !== "") ? heading : undefined,
-      rows: Arr.filter(all, (row) => !Fn.pipe(row, Str.includes(HEADING_END))),
+      rows: Arr.filter(all, (row) => !marker(row)),
     };
-    return drawn;
-  };
+  });
   return { heading: (width) => draw(width).heading, rows: (width) => draw(width).rows };
 }
 
@@ -300,23 +281,12 @@ export function renderWithPreviewIssues<TArgs, TDetails, TState extends object>(
 ): Component {
   frames.frame(context).context = context;
   const detached: ToolRenderContext<TState, TArgs> = { ...context, lastComponent: undefined };
-  let drawn:
-    | {
-        readonly value: PreviewIssues;
-        readonly width: number;
-        readonly expanded: boolean;
-        readonly rows: string[];
-      }
-    | undefined;
+  const issues = lastDraw((value: PreviewIssues, width: number, expanded: boolean) =>
+    previewIssueRows(value, theme, width, expanded, ""),
+  );
   const lines = composeToolComponent((width) => {
     const current = frames.latest(detached);
-    const value = previewIssues(frames, provider, current);
-    const { expanded } = current;
-    if (drawn?.value === value && drawn.width === width && drawn.expanded === expanded)
-      return drawn.rows;
-    const rows = previewIssueRows(value, theme, width, expanded, "");
-    drawn = { value, width, expanded, rows };
-    return rows;
+    return issues.render(previewIssues(frames, provider, current), width, current.expanded);
   });
   const slot: IssueSlot = { lines, placed: false };
   issueSlots.set(context.state, slot);

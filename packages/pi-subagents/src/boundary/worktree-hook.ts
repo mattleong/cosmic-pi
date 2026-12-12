@@ -50,12 +50,10 @@ const lastLine = (stdout: string, stderr: string) => {
     { maximumLength: Number.POSITIVE_INFINITY },
   );
   return Fn.pipe(
-    Str.trim(
-      Fn.pipe(
-        Arr.findLast(Str.split(recent, "\n"), (line) => Str.isNonEmpty(Str.trim(line))),
-        Option.getOrElse(() => ""),
-      ),
-    ),
+    Str.split(recent, "\n"),
+    Arr.findLast((line) => Str.isNonEmpty(Str.trim(line))),
+    Option.getOrElse(() => ""),
+    Str.trim,
     Str.slice(-MESSAGE_LINE_CHARS),
   );
 };
@@ -103,6 +101,7 @@ export const runWorktreeHook = (
       ...(input.runId !== undefined && { runId: input.runId }),
     }),
   );
+  const failed = (message: string) => Effect.fail(WorktreeHookError.make({ message }));
   return runBoundedProcessNode({
     executable,
     args,
@@ -120,43 +119,28 @@ export const runWorktreeHook = (
       // A hook that never started left nothing behind; any other read failure leaves its group
       // unconfirmed.
       if (error.operation === "spawn")
-        return Effect.fail(
-          WorktreeHookError.make({
-            message: `${step} couldn't start.\n${label} couldn't start; check that the command exists on PATH.`,
-          }),
+        return failed(
+          `${step} couldn't start.\n${label} couldn't start; check that the command exists on PATH.`,
         );
       return cleanupWarning.pipe(
-        Effect.andThen(
-          Effect.fail(
-            WorktreeHookError.make({
-              message: `${step} failed.\n${label} couldn't be read to completion.`,
-            }),
-          ),
-        ),
+        Effect.andThen(failed(`${step} failed.\n${label} couldn't be read to completion.`)),
       );
     }),
     Effect.flatMap((result) => {
       const warned = result.cleanupUnconfirmed ? cleanupWarning : Effect.void;
       if (result.code === 0 && !result.timedOut && !result.overflowed) return warned;
-      const timeout = formatDuration(timeoutSeconds * 1000);
-      const summary = result.timedOut
-        ? `${step} timed out after ${timeout}`
-        : result.overflowed
-          ? `${step} produced too much output`
-          : `${step} failed`;
-      const reason = result.timedOut
-        ? `timed out after ${timeout}`
+      const problem = result.timedOut
+        ? `timed out after ${formatDuration(timeoutSeconds * 1000)}`
         : result.overflowed
           ? "produced too much output"
-          : `exited with ${result.code === null ? `signal ${result.signal ?? "unknown"}` : `code ${result.code}`}`;
+          : undefined;
+      const reason =
+        problem ??
+        `exited with ${result.code === null ? `signal ${result.signal ?? "unknown"}` : `code ${result.code}`}`;
       const line = lastLine(result.stdout, result.stderr);
       return warned.pipe(
         Effect.andThen(
-          Effect.fail(
-            WorktreeHookError.make({
-              message: `${summary}.\n${label} ${reason}${line ? `: ${line}` : "."}`,
-            }),
-          ),
+          failed(`${step} ${problem ?? "failed"}.\n${label} ${reason}${line ? `: ${line}` : "."}`),
         ),
       );
     }),

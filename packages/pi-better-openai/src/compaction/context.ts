@@ -10,7 +10,6 @@ import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { withOriginMarkerOf } from "pi-cosmic-core/host-message-origin";
 import { decodeOpenAICompactionDetails } from "./protocol.ts";
@@ -85,11 +84,11 @@ export function retryOmissions(
     );
     if (last && isRetryOmittable(last)) requested.add(last.id);
   }
-  return Arr.filterMap(branch, (entry, index) =>
+  return Arr.flatMap(branch, (entry, index) =>
     isRetryOmittable(entry) &&
     (requested.has(entry.id) || (index <= checkpointIndex && persisted.has(entry.id)))
-      ? Result.succeed(entry.id)
-      : Result.failVoid,
+      ? [entry.id]
+      : [],
   );
 }
 
@@ -203,9 +202,8 @@ export function repairOpenAIContext(
     return { omittedEntryIds: Arr.empty<string>(), messages: undefined };
   const nativeEntries = buildSessionProjection([...branch]).entries;
   const visibleIds = new Set(
-    Arr.map(
-      Arr.filter(nativeEntries, (entry) => entry.messages.length > 0),
-      (entry) => entry.sourceEntry.id,
+    Arr.flatMapNullishOr(nativeEntries, (entry) =>
+      entry.messages.length ? entry.sourceEntry.id : undefined,
     ),
   );
   const omitted = new Set(

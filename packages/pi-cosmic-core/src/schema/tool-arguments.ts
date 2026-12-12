@@ -68,65 +68,6 @@ const rejectsNull = (schema: Schema.JsonObject): boolean =>
   !Predicate.isString(schema.$ref) &&
   Option.exists(compileSchema(schema), (validator) => !validator.check(null));
 
-interface Omission {
-  readonly keepWhitespace: ToolWhitespaceFields;
-  /** Memoizes `rejectsNull` per property schema, as Pi caches compiled validators. */
-  readonly nullRejections: WeakMap<Schema.JsonObject, boolean>;
-}
-
-const isOmitted = (
-  value: JsonValue,
-  schema: Schema.JsonObject,
-  path: string,
-  { keepWhitespace, nullRejections }: Omission,
-): boolean => {
-  if (value !== null) return isBlank(value, keepWhitespace.includes(path));
-  const known = nullRejections.get(schema);
-  if (known !== undefined) return known;
-  const rejects = rejectsNull(schema);
-  nullRejections.set(schema, rejects);
-  return rejects;
-};
-
-const withoutBlankOptionalProperties = (
-  value: JsonObject,
-  schema: Schema.JsonObject,
-  path: string,
-  omission: Omission,
-): JsonObject => {
-  const properties: Schema.JsonObject = isJsonRecord(schema.properties) ? schema.properties : {};
-  const required = Arr.isArray(schema.required) ? schema.required : [];
-  return Rec.fromEntries(
-    Arr.flatMap(Rec.toEntries(value), ([key, item]) => {
-      const propertySchema = Rec.has<string, Schema.Json>(properties, key)
-        ? properties[key]
-        : undefined;
-      const propertyPath = fieldPath(path, key);
-      if (
-        isJsonRecord(propertySchema) &&
-        !required.includes(key) &&
-        isOmitted(item, propertySchema, propertyPath, omission)
-      )
-        return [];
-      return [[key, withoutBlankOptionals(item, propertySchema, propertyPath, omission)] as const];
-    }),
-  );
-};
-
-const withoutBlankOptionals = (
-  value: JsonValue,
-  schema: Schema.Json | undefined,
-  path: string,
-  omission: Omission,
-): JsonValue => {
-  if (!isJsonRecord(schema)) return value;
-  if (Arr.isArray(value))
-    return Arr.map(value, (item) => withoutBlankOptionals(item, schema.items, path, omission));
-  return isJsonObject(value)
-    ? withoutBlankOptionalProperties(value, schema, path, omission)
-    : value;
-};
-
 /**
  * Builds a pure normalizer of decoded tool arguments for a pi-schema or JSON Schema parameter
  * schema. It returns a copy without the declared optional properties whose value is empty or only
@@ -140,47 +81,36 @@ export const omitBlankOptionalArguments = (
   keepWhitespace: ToolWhitespaceFields = [],
 ): ((args: JsonObject) => JsonObject) => {
   const schema = decodeSerializedSchema(JSON.stringify(parameters));
-  const omission: Omission = { keepWhitespace, nullRejections: new WeakMap() };
-  return (args) =>
-    isJsonRecord(schema) ? withoutBlankOptionalProperties(args, schema, "", omission) : { ...args };
-};
-
-interface Location {
-  /** Display path with array indexes, such as `agents[0].task`. */
-  readonly path: string;
-  /** Dotted property path without indexes, such as `agents.task`. */
-  readonly field: string;
-}
-
-const childEntries = (
-  value: Schema.Json,
-  { path, field }: Location,
-): ReadonlyArray<readonly [Location, Schema.Json]> => {
-  if (isJsonArray(value))
-    return Arr.map(value, (item, index) => [{ path: `${path}[${index}]`, field }, item] as const);
-  return isJsonRecord(value)
-    ? Arr.map(
-        Rec.toEntries(value),
-        ([key, item]) =>
-          [{ path: fieldPath(path, key), field: fieldPath(field, key) }, item] as const,
-      )
-    : [];
-};
-
-const firstBlankString = (
-  value: Schema.Json,
-  location: Location,
-  keepWhitespace: ToolWhitespaceFields,
-): string | undefined => {
-  if (Predicate.isString(value))
-    return isBlank(value, keepWhitespace.includes(location.field))
-      ? location.path || "value"
-      : undefined;
-  for (const [childLocation, child] of childEntries(value, location)) {
-    const blank = firstBlankString(child, childLocation, keepWhitespace);
-    if (blank !== undefined) return blank;
-  }
-  return undefined;
+  const nullRejections = new WeakMap<Schema.JsonObject, boolean>();
+  const omitted = (value: JsonValue, property: Schema.JsonObject, path: string) => {
+    if (value !== null) return isBlank(value, keepWhitespace.includes(path));
+    const known = nullRejections.get(property);
+    if (known !== undefined) return known;
+    const rejects = rejectsNull(property);
+    nullRejections.set(property, rejects);
+    return rejects;
+  };
+  const visit = (value: JsonValue, node: Schema.Json | undefined, path: string): JsonValue => {
+    if (!isJsonRecord(node)) return value;
+    if (Arr.isArray(value)) return Arr.map(value, (item) => visit(item, node.items, path));
+    return isJsonObject(value) ? visitObject(value, node, path) : value;
+  };
+  const visitObject = (value: JsonObject, node: Schema.JsonObject, path: string): JsonObject => {
+    const properties = isJsonRecord(node.properties) ? node.properties : {};
+    const required = Arr.isArray(node.required) ? node.required : [];
+    return Rec.fromEntries(
+      Arr.flatMap(Rec.toEntries(value), ([key, item]) => {
+        const property = Rec.has<string, Schema.Json>(properties, key)
+          ? properties[key]
+          : undefined;
+        const child = fieldPath(path, key);
+        if (isJsonRecord(property) && !required.includes(key) && omitted(item, property, child))
+          return [];
+        return [[key, visit(item, property, child)] as const];
+      }),
+    );
+  };
+  return (args) => (isJsonRecord(schema) ? visitObject(args, schema, "") : { ...args });
 };
 
 /**
@@ -190,7 +120,25 @@ const firstBlankString = (
 export const blankStringPath = (
   value: Schema.Json,
   keepWhitespace: ToolWhitespaceFields = [],
-): string | undefined => firstBlankString(value, { path: "", field: "" }, keepWhitespace);
+): string | undefined => {
+  const visit = (item: Schema.Json, path: string, field: string): string | undefined => {
+    if (Predicate.isString(item))
+      return isBlank(item, keepWhitespace.includes(field)) ? path || "value" : undefined;
+    if (isJsonArray(item)) {
+      for (const [index, child] of item.entries()) {
+        const blank = visit(child, `${path}[${index}]`, field);
+        if (blank !== undefined) return blank;
+      }
+    } else if (isJsonRecord(item)) {
+      for (const [key, child] of Rec.toEntries(item)) {
+        const blank = visit(child, fieldPath(path, key), fieldPath(field, key));
+        if (blank !== undefined) return blank;
+      }
+    }
+    return undefined;
+  };
+  return visit(value, "", "");
+};
 
 const pathSegments = (pointer: string): ReadonlyArray<string> =>
   Fn.pipe(
@@ -246,21 +194,6 @@ export const replacementField = (
     ],
     (candidate) => candidate !== undefined && candidate !== key && accepted.includes(candidate),
   );
-};
-
-const unknownFieldsIssue = (
-  subject: string,
-  keys: ReadonlyArray<string>,
-  accepted: ReadonlyArray<string>,
-  aliases: ToolFieldAliases,
-): string => {
-  const named = Arr.map(keys, (key) => {
-    const replacement = replacementField(key, accepted, aliases);
-    return replacement ? `"${key}" (use "${replacement}")` : `"${key}"`;
-  });
-  const fields =
-    accepted.length > 0 ? `accepted fields: ${Arr.join(accepted, ", ")}` : "it takes no fields";
-  return `${subject} does not accept ${Arr.join(named, ", ")}; ${fields}.`;
 };
 
 interface IssueContext {
@@ -359,14 +292,13 @@ const issueText = (
     const key = segments.at(-1) ?? "";
     const parent = segments.slice(0, -1);
     const accepted = [...new Set(Arr.flatMap(schemasAt(schema, parent), acceptedFields))];
-    const parentPath = Fn.pipe(
-      error.path,
-      Str.slice(
-        0,
-        Option.getOrElse(Fn.pipe(error.path, Str.lastIndexOf("/")), () => 0),
-      ),
-    );
-    return unknownFieldsIssue(displayPath(parentPath, toolName), [key], accepted, aliases);
+    const slash = Option.getOrElse(Fn.pipe(error.path, Str.lastIndexOf("/")), () => 0);
+    const parentPath = Fn.pipe(error.path, Str.slice(0, slash));
+    const replacement = replacementField(key, accepted, aliases);
+    const named = replacement ? `"${key}" (use "${replacement}")` : `"${key}"`;
+    const fields =
+      accepted.length > 0 ? `accepted fields: ${Arr.join(accepted, ", ")}` : "it takes no fields";
+    return `${displayPath(parentPath, toolName)} does not accept ${named}; ${fields}.`;
   }
   if (error.keyword === "required") return `${subject} is required.`;
   if (error.keyword === "enum" || error.keyword === "const" || error.keyword === "anyOf")

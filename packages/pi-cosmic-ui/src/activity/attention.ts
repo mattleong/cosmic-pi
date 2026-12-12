@@ -1,6 +1,5 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Str from "effect/String";
 import {
   managerActivityColor,
   managerActivityLabel,
@@ -98,24 +97,20 @@ export const activityAttentionColor = (counts: ActivityAttentionCounts) =>
 export const activityAttentionParts = (
   counts: ActivityAttentionCounts,
 ): ReadonlyArray<{ readonly label: string; readonly tone: ManagerStatusColor }> => {
-  const waiting = managerNoticeColor("attention");
-  return Arr.filter(
-    [
-      {
-        label: counts.user
-          ? `${counts.user} ${counts.user === 1 ? "needs" : "need"} your input`
-          : "",
-        tone: waiting,
-      },
-      { label: counts.parent ? `${counts.parent} waiting for reply` : "", tone: waiting },
-      { label: counts.blocked ? `${counts.blocked} blocked` : "", tone: "warning" as const },
-      {
-        label: counts.failed ? `${counts.failed} failed` : "",
-        tone: managerActivityColor("failed"),
-      },
-    ],
-    (part) => Str.isNonEmpty(part.label),
-  );
+  const parts: Array<{ label: string; tone: ManagerStatusColor }> = [];
+  const { user, parent, blocked, failed } = counts;
+  const add = (
+    count: number,
+    message: string,
+    tone: ManagerStatusColor = managerNoticeColor("attention"),
+  ) => {
+    if (count) parts.push({ label: `${count} ${message}`, tone });
+  };
+  add(user, user === 1 ? "needs your input" : "need your input");
+  add(parent, "waiting for reply");
+  add(blocked, "blocked", "warning");
+  add(failed, "failed", managerActivityColor("failed"));
+  return parts;
 };
 
 export const activityAttentionLabels = (counts: ActivityAttentionCounts): string[] =>

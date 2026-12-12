@@ -121,16 +121,7 @@ describe("SubagentConfigStore activation", () => {
         [PROJECT]: { version: 6 },
       });
       const config = yield* store.load(CWD, AGENT, true);
-      expect(config.profiles.worker).toEqual({
-        candidates: [
-          {
-            model: "openai/worker",
-            effort: "high",
-            context: "fresh",
-            writeIntent: "writer",
-          },
-        ],
-      });
+      expect(config.profiles.worker).toEqual({ candidates: [worker] });
       expect(config.profileSources.worker).toBe("global");
       expect(config.nesting).toEqual({ maxDirectChildren: 12, maxDepth: 3, maxActiveRuns: 16 });
     }),
@@ -320,18 +311,14 @@ describe("SubagentConfigStore profile writes", () => {
         v6({ explorer: declaredCandidate("parent", { effort }) });
       const { memory, store } = yield* setup({ [GLOBAL]: explorerDocument("high") });
       const stale = at("global", explorerDocument("low"));
+      const profile = { ...stale, profileSet: "default", profile: "worker" } as const;
       for (const write of [
-        store.patchProfile(CWD, AGENT, {
-          ...stale,
-          profileSet: "default",
-          profile: "worker",
-          route: "disabled",
-        }),
+        store.patchProfile(CWD, AGENT, { ...profile, route: "disabled" }),
         store.patchNesting(CWD, AGENT, {
           ...stale,
           nesting: { maxDirectChildren: 8, maxDepth: 4 },
         }),
-        store.patchProfile(CWD, AGENT, { ...stale, profileSet: "default", profile: "worker" }),
+        store.patchProfile(CWD, AGENT, profile),
         store.patchWriterWorkspace(CWD, AGENT, { ...stale, writerWorkspaceMode: "worktree" }),
       ])
         yield* conflicts(write, GLOBAL);
@@ -401,14 +388,7 @@ describe("SubagentConfigStore profile sets", () => {
       expect(memory.documents.get(GLOBAL)?.profileSets).toEqual({
         alpha: {
           profiles: objectContaining({
-            explorer: [
-              {
-                model: "parent",
-                effort: "default",
-                context: "fresh",
-                writeIntent: "read-only",
-              },
-            ],
+            explorer: [declaredCandidate("parent", { effort: "default" })],
           }),
         },
       });

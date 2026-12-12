@@ -20,7 +20,6 @@ import {
   supportsSubagentFastMode,
   type LaunchRouteSource,
   type ProfileCandidate,
-  type ProfileDefinition,
   type ProfileId,
   type ProfileRoute,
   type SkippedProfileCandidate,
@@ -142,12 +141,7 @@ type UnscopedProfileCandidateAttempt = Omit<
   "routeSource" | "reason" | "skippedBefore"
 >;
 
-interface CandidateResult {
-  readonly attempt?: UnscopedProfileCandidateAttempt | undefined;
-  readonly skipped?: SkippedProfileCandidate | undefined;
-}
-
-type PiModelSkips = typeof PARENT_MODEL_SKIPS | typeof LOCAL_PI_MODEL_SKIPS;
+type CandidateResult = UnscopedProfileCandidateAttempt | SkippedProfileCandidate;
 
 const PARENT_MODEL_SKIPS = {
   ambiguousCode: "parent_model_ambiguous",
@@ -170,87 +164,70 @@ const resolveCandidate = (
   profileDefaultEffort: SubagentEffort,
 ): CandidateResult => {
   const hardEffort = candidate.effort === "default" ? undefined : candidate.effort;
-  const skipCandidate = (code: string, reason: string): CandidateResult => ({
-    skipped: {
-      candidateIndex,
-      candidate: skippedCandidateRoute(candidate),
-      code,
-      reason,
-    },
+  const skip = (code: string, reason: string): SkippedProfileCandidate => ({
+    candidateIndex,
+    candidate: skippedCandidateRoute(candidate),
+    code,
+    reason,
   });
-  // Only profile defaults move to the nearest supported level. Explicit efforts stay strict.
-  const softEffort = (modelEfforts: ReadonlyArray<SubagentEffort> | undefined) =>
-    clampSubagentEffort(profileDefaultEffort, modelEfforts ?? SUBAGENT_EFFORTS);
-  const accept = (
-    model = candidate.model,
-    modelEfforts?: ReadonlyArray<SubagentEffort>,
-  ): CandidateResult => ({
-    attempt: {
-      source: candidate.model === "parent" ? "profile-parent-candidate" : "profile-candidate",
-      candidateIndex,
-      model,
-      effectiveContext: candidate.context,
-      writeIntent: candidate.writeIntent,
-      openaiFastMode: candidate.openaiFastMode ?? false,
-      effort: hardEffort ?? softEffort(modelEfforts),
-      effortWasExplicit: hardEffort !== undefined,
-    },
-  });
-  const resolvePiModel = (selector: string, skips: PiModelSkips): CandidateResult => {
-    const resolved = resolvePiModelSelector(selector, environment.availablePiModels);
-    if (resolved.kind !== "resolved")
-      return skipCandidate(
-        resolved.kind === "ambiguous" ? skips.ambiguousCode : skips.unresolvedCode,
-        resolved.kind === "ambiguous"
-          ? `${skips.ambiguous}: ${Arr.join(resolved.candidates, ", ")}.`
-          : `${skips.unresolved}${
-              resolved.nearMatches.length > 0
-                ? `; close matches: ${Arr.join(resolved.nearMatches, ", ")}`
-                : ""
-            }.`,
-      );
-    const resolvedModel = `${resolved.provider}/${resolved.id}`;
-    const { supportedEfforts, contextWindow } = resolved;
-    const inherited = environment.parentContextTokens;
-    if (
-      candidate.context === "fork" &&
-      inherited !== undefined &&
-      contextWindow !== undefined &&
-      inherited > contextWindow * FORK_CONTEXT_HEADROOM
-    )
-      return skipCandidate(
-        "fork_context_too_large",
-        `Pi model ${resolvedModel} has a ${formatCount(contextWindow)}-token window, too small for the ${formatCount(inherited)}-token conversation a fork inherits.`,
-      );
-    if (hardEffort !== undefined && supportedEfforts && !supportedEfforts.includes(hardEffort))
-      return skipCandidate(
-        "pi_effort_unsupported",
-        unsupportedEffortReason(resolvedModel, hardEffort, supportedEfforts),
-      );
-    if (
-      candidate.openaiFastMode &&
-      !supportsSubagentFastMode(resolvedModel, candidate.openaiFastMode)
-    )
-      return skipCandidate(
-        "fast_mode_unsupported",
-        `Pi model ${resolvedModel} does not support ${candidate.openaiFastMode === "ultrafast" ? "ultrafast" : "fast mode"}.`,
-      );
-    return accept(resolvedModel, supportedEfforts);
-  };
-
   if (candidate.context === "fork" && !environment.forkAvailable)
-    return skipCandidate(
+    return skip(
       "fork_context_unavailable",
       "Copying this conversation needs a saved session with at least one message.",
     );
 
-  if (candidate.model === "parent") {
-    const parent = environment.parentModel;
-    if (!parent)
-      return skipCandidate("parent_model_missing", "No active parent model is available.");
-    return resolvePiModel(parent, PARENT_MODEL_SKIPS);
+  const parent = candidate.model === "parent";
+  const selector = parent ? environment.parentModel : candidate.model;
+  if ((parent && !selector) || selector === undefined)
+    return skip("parent_model_missing", "No active parent model is available.");
+  const resolved = resolvePiModelSelector(selector, environment.availablePiModels);
+  if (resolved.kind !== "resolved") {
+    const reasons = parent ? PARENT_MODEL_SKIPS : LOCAL_PI_MODEL_SKIPS;
+    if (resolved.kind === "ambiguous")
+      return skip(
+        reasons.ambiguousCode,
+        `${reasons.ambiguous}: ${Arr.join(resolved.candidates, ", ")}.`,
+      );
+    const matches = resolved.nearMatches;
+    const hint = matches.length ? `; close matches: ${Arr.join(matches, ", ")}` : "";
+    return skip(reasons.unresolvedCode, `${reasons.unresolved}${hint}.`);
   }
-  return resolvePiModel(candidate.model, LOCAL_PI_MODEL_SKIPS);
+  const { supportedEfforts, contextWindow } = resolved;
+  const model = `${resolved.provider}/${resolved.id}`;
+  const inherited = environment.parentContextTokens;
+  if (
+    candidate.context === "fork" &&
+    inherited !== undefined &&
+    contextWindow !== undefined &&
+    inherited > contextWindow * FORK_CONTEXT_HEADROOM
+  )
+    return skip(
+      "fork_context_too_large",
+      `Pi model ${model} has a ${formatCount(contextWindow)}-token window, too small for the ${formatCount(inherited)}-token conversation a fork inherits.`,
+    );
+  if (hardEffort !== undefined && supportedEfforts && !supportedEfforts.includes(hardEffort))
+    return skip(
+      "pi_effort_unsupported",
+      unsupportedEffortReason(model, hardEffort, supportedEfforts),
+    );
+  const openaiFastMode = candidate.openaiFastMode ?? false;
+  if (openaiFastMode && !supportsSubagentFastMode(model, openaiFastMode))
+    return skip(
+      "fast_mode_unsupported",
+      `Pi model ${model} does not support ${openaiFastMode === "ultrafast" ? "ultrafast" : "fast mode"}.`,
+    );
+  return {
+    source: parent ? "profile-parent-candidate" : "profile-candidate",
+    candidateIndex,
+    model,
+    effectiveContext: candidate.context,
+    writeIntent: candidate.writeIntent,
+    openaiFastMode,
+    // Only profile defaults move to the nearest supported level.
+    effort:
+      hardEffort ?? clampSubagentEffort(profileDefaultEffort, supportedEfforts ?? SUBAGENT_EFFORTS),
+    effortWasExplicit: hardEffort !== undefined,
+  };
 };
 
 const resolveKnownProfileRoute = (
@@ -261,7 +238,7 @@ const resolveKnownProfileRoute = (
   agent?: CustomAgent,
   context?: SubagentContextMode,
 ): ProfileResolution => {
-  const { defaultEffort }: ProfileDefinition = PROFILE_DEFINITIONS[profile];
+  const { defaultEffort } = PROFILE_DEFINITIONS[profile];
   const subject = agent ? `Agent ${agent.name} (profile ${profile})` : `Profile ${profile}`;
   const routeLabel = Match.value(routeSource).pipe(
     Match.when("builtin", () => "built-in route"),
@@ -280,25 +257,19 @@ const resolveKnownProfileRoute = (
       environment,
       defaultEffort,
     );
-    if (result.attempt) {
-      attempts.push({
-        ...result.attempt,
-        reason: `${subject} selected ${routeLabel} candidate ${result.attempt.candidateIndex + 1}.`,
-        routeSource,
-        skippedBefore: pendingSkipped,
-      });
-      pendingSkipped = [];
+    if ("code" in result) {
+      skippedCandidates.push(result);
+      pendingSkipped.push(result);
+      return;
     }
-    if (result.skipped) {
-      skippedCandidates.push(result.skipped);
-      pendingSkipped.push(result.skipped);
-    }
+    attempts.push({
+      ...result,
+      reason: `${subject} selected ${routeLabel} candidate ${candidateIndex + 1}.`,
+      routeSource,
+      skippedBefore: pendingSkipped,
+    });
+    pendingSkipped = [];
   });
-  const skippedReasons = Fn.pipe(
-    skippedCandidates,
-    Arr.map((candidate) => ` ${candidate.reason}`),
-    Arr.join(""),
-  );
   if (attempts.length > 0)
     return {
       kind: "resolved",
@@ -315,17 +286,13 @@ const resolveKnownProfileRoute = (
       problem: FORK_FAILURES[forkFailure].problem,
       skippedCandidates,
     };
+  const reasons = Arr.map(skippedCandidates, ({ reason }) => reason);
+  const problems = Arr.join(["no eligible options", ...Arr.map(reasons, clause)], " · ");
   return {
     kind: "failed",
     code: "profile_no_eligible_model",
-    message: `${subject} has no eligible candidate.${skippedReasons}`,
-    problem: `${Arr.join(
-      [
-        "no eligible options",
-        ...Arr.map(skippedCandidates, (candidate) => clause(candidate.reason)),
-      ],
-      " · ",
-    )}; change the route with /subagents profiles ${profile}`,
+    message: Arr.join([`${subject} has no eligible candidate.`, ...reasons], " "),
+    problem: `${problems}; change the route with /subagents profiles ${profile}`,
     skippedCandidates,
   };
 };
@@ -338,38 +305,31 @@ export function resolveProfilePlan(
   agent?: CustomAgent,
   context?: SubagentContextMode,
 ): ProfileResolution {
-  if (!isProfileId(profile))
+  if (!isProfileId(profile)) {
+    const available = Arr.join(Rec.keys(config.profiles), ", ");
     return {
       kind: "failed",
       code: "profile_unknown",
-      message: `Unknown subagent profile "${profile}". Available profiles: ${Arr.join(Rec.keys(config.profiles), ", ")}.`,
-      problem: `unknown profile ${profile}; available profiles: ${Arr.join(Rec.keys(config.profiles), ", ")}`,
+      message: `Unknown subagent profile "${profile}". Available profiles: ${available}.`,
+      problem: `unknown profile ${profile}; available profiles: ${available}`,
       skippedCandidates: [],
     };
+  }
   const route = config.profiles[profile];
+  const source = config.profileSources[profile];
   if (route.candidates.length === 0) {
-    const invalid = (scope: "global" | "project", file: string): readonly [string, string] => [
-      `Profile ${profile} has an invalid ${scope} route, so it can't start until you repair ${homeDisplayPath(file)}.`,
-      `invalid ${scope} route, so it can't start until you repair ${homeDisplayPath(file)}`,
-    ];
-    const sessionRemedy = "clear it in /subagents profiles to reveal the loaded persistent route";
-    // The launch's sentence, and the same problem for a row already labeled with the profile.
-    const [profileMessage, problem] = Match.value(config.profileSources[profile]).pipe(
-      Match.when("global-invalid", () => invalid("global", config.globalConfigPath)),
-      Match.when("project-invalid", () => invalid("project", config.projectConfigPath)),
-      Match.when(
-        "session",
-        () =>
-          [
-            `Profile ${profile} is temporarily disabled by a session override; ${sessionRemedy}.`,
-            `temporarily disabled by a session override; ${sessionRemedy}`,
-          ] as const,
-      ),
-      Match.orElse(
-        () =>
-          [`Profile ${profile} is disabled and has no eligible candidate.`, "disabled"] as const,
-      ),
-    );
+    let problem = "disabled";
+    let profileMessage = `Profile ${profile} is disabled and has no eligible candidate.`;
+    if (source === "project-invalid" || source === "global-invalid") {
+      const scope = source === "project-invalid" ? "project" : "global";
+      const path = homeDisplayPath(config[`${scope}ConfigPath`]);
+      problem = `invalid ${scope} route, so it can't start until you repair ${path}`;
+      profileMessage = `Profile ${profile} has an ${problem}.`;
+    } else if (source === "session") {
+      problem =
+        "temporarily disabled by a session override; clear it in /subagents profiles to reveal the loaded persistent route";
+      profileMessage = `Profile ${profile} is ${problem}.`;
+    }
     const message = agent
       ? `Agent ${agent.name} routes to profile ${profile}. ${profileMessage}`
       : profileMessage;
@@ -381,14 +341,7 @@ export function resolveProfilePlan(
       skippedCandidates: [],
     };
   }
-  return resolveKnownProfileRoute(
-    profile,
-    route,
-    config.profileSources[profile],
-    environment,
-    agent,
-    context,
-  );
+  return resolveKnownProfileRoute(profile, route, source, environment, agent, context);
 }
 
 /**

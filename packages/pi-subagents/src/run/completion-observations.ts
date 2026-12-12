@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
+import * as Struct from "effect/Struct";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
 import {
@@ -20,25 +21,23 @@ import {
   withGuidance,
   withGuidanceClause,
 } from "./errors.ts";
-import { snapshotRun, type RunContext, type RunRecord, type WithRunLock } from "./internal.ts";
+import {
+  runLock,
+  snapshotRun,
+  type RunContext,
+  type RunRecord,
+  type WithRunLock,
+} from "./internal.ts";
 import {
   isTerminalRunState,
   isParentActionRequiredRun,
   type SubagentProjection,
   type SubagentRunView,
 } from "./model.ts";
-import type {
-  AgentMessageArrivals,
-  AgentMessageWatch,
-  AgentMessageWatches,
-} from "./message-watches.ts";
+import type { AgentMessageArrivals, AgentMessageWatches } from "./message-watches.ts";
 import type { RunNotificationDelivery } from "./notification-delivery.ts";
 import { questionRecipientRunId } from "./notification-routing.ts";
-import type {
-  SubagentAwaitUntil,
-  SubagentRunObservation,
-  SubagentServiceContract,
-} from "./service.ts";
+import type { SubagentAwaitUntil, SubagentRunObservation } from "./service.ts";
 import { runTreeView } from "./tree.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
@@ -65,22 +64,13 @@ const reportStatusOf = (finalText: string | undefined, unresolved: boolean, avai
 
 const REDACTED_REPORT_TEXT = "[report redacted: owned or already delivered]";
 
-const withoutCompletionReport = (view: SubagentRunView) => {
-  const {
-    finalText: _finalText,
-    finalTextTruncation: _finalTextTruncation,
-    reportArchive: _reportArchive,
-    ...withoutReport
-  } = view;
-  return withoutReport;
-};
+const withoutCompletionReport = (view: SubagentRunView) =>
+  Struct.omit(view, ["finalText", "finalTextTruncation", "reportArchive"]);
 
 /** The events with each assistant message's text redacted; the replaced events are frozen. */
 const redactedEvents = (events: SubagentRunView["sessionEvents"]) =>
   Arr.map(events, (event) =>
-    event.type === "assistant"
-      ? Object.freeze(Object.assign({}, event, { text: REDACTED_REPORT_TEXT }))
-      : event,
+    event.type === "assistant" ? Object.freeze({ ...event, text: REDACTED_REPORT_TEXT }) : event,
   );
 
 const redactCompletionReport = (view: SubagentRunView): SubagentRunView =>
@@ -148,6 +138,7 @@ export function completionObservationOperations(
     delivery,
     messageWatches,
   } = dependencies;
+  const locked = runLock(withLock);
 
   // The record's current snapshot with the latest projection's child counts. While that
   // projection is current, this is the projection's own view of the run.
@@ -184,49 +175,43 @@ export function completionObservationOperations(
     };
   };
 
-  const consumeCompletions: SubagentServiceContract["consumeCompletions"] = Effect.fn(
-    "SubagentService.consumeCompletions",
-  )((receipts: Parameters<SubagentServiceContract["consumeCompletions"]>[0]) =>
-    withLock(
-      Effect.sync(() => {
-        for (const receipt of receipts) {
-          const record = records.get(receipt.id);
+  const consumeLocked = (record: RunRecord, id: string, generation: number) => {
+    record.completionGenerations.delete(generation);
+    record.completionClaims.delete(generation);
+    delivery.forgetTakenReportLocked(id, generation);
+    delivery.signalOutboxChangedLocked();
+  };
+  const consumeCompletions = Effect.fn("SubagentService.consumeCompletions")(
+    (receipts: ReadonlyArray<NonNullable<SubagentRunObservation["completionReceipt"]>>) =>
+      locked.sync(() => {
+        for (const { id, generation, claimToken } of receipts) {
+          const record = records.get(id);
           if (
-            !record?.completionGenerations.has(receipt.generation) ||
-            completionClaimOwner(record, receipt.generation) !== receipt.claimToken
+            record?.completionGenerations.has(generation) &&
+            completionClaimOwner(record, generation) === claimToken
           )
-            continue;
-          record.completionGenerations.delete(receipt.generation);
-          record.completionClaims.delete(receipt.generation);
-          delivery.forgetTakenReportLocked(receipt.id, receipt.generation);
-          delivery.signalOutboxChangedLocked();
+            consumeLocked(record, id, generation);
         }
       }),
-    ),
   );
 
   // The call reported every failure it held once it composed its result, so success consumes them;
   // any other exit hands them to their notices. Only `holdStartFailures` creates and ends a hold,
   // so no hold outlives its call.
   const endStartFailureHold = (hold: StartFailureHold, reported: boolean) =>
-    withLock(
-      Effect.sync(() => {
-        hold.open = false;
-        for (const [id, generation] of hold.held) {
-          const record = records.get(id);
-          if (!record || completionClaimOwner(record, generation) !== hold.claimToken) continue;
+    locked.sync(() => {
+      hold.open = false;
+      for (const [id, generation] of hold.held) {
+        const record = records.get(id);
+        if (!record || completionClaimOwner(record, generation) !== hold.claimToken) continue;
+        if (reported) consumeLocked(record, id, generation);
+        else {
           record.completionClaims.delete(generation);
-          if (!reported) {
-            delivery.wakeCompletionLocked();
-            continue;
-          }
-          record.completionGenerations.delete(generation);
-          delivery.forgetTakenReportLocked(id, generation);
-          delivery.signalOutboxChangedLocked();
+          delivery.wakeCompletionLocked();
         }
-        hold.held.clear();
-      }),
-    );
+      }
+      hold.held.clear();
+    });
   const holdStartFailures = <A, E, R>(
     use: (hold: StartFailureHold) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E, R> =>
@@ -238,16 +223,6 @@ export function completionObservationOperations(
       (hold, exit) => endStartFailureHold(hold, Exit.isSuccess(exit)),
     );
 
-  interface CompletionClaim {
-    readonly claimToken: string;
-    readonly selected: ReadonlyArray<RunRecord>;
-    readonly claimed: ReadonlyArray<{
-      readonly record: RunRecord;
-      readonly generation: number;
-    }>;
-    /** Messages to the caller from here on end the wait; earlier ones don't. */
-    readonly messages: AgentMessageWatch;
-  }
   // An await claims every target's current or next outcome. Questions stay with their notices.
   const acquireCompletionClaims = (ids: ReadonlyArray<string>, recipient: string) =>
     withCompletionGate(
@@ -292,29 +267,19 @@ export function completionObservationOperations(
             );
             if (claimed.length > 0) delivery.signalOutboxChangedLocked();
             const messages = messageWatches.watchLocked(recipient);
-            return { claimToken, selected, claimed, messages } satisfies CompletionClaim;
+            return { claimToken, selected, claimed, messages };
           }),
-          releaseCompletionClaims,
+          ({ claimToken, messages, claimed }) =>
+            locked.sync(() => {
+              messages.closeLocked();
+              for (const { record, generation } of claimed)
+                if (releaseCompletionClaim(record, generation, claimToken))
+                  delivery.wakeCompletionLocked();
+            }),
         ),
       ),
     );
-  const releaseCompletionClaims = (claim: CompletionClaim) =>
-    withLock(
-      Effect.sync(() => {
-        claim.messages.closeLocked();
-        for (const claimed of claim.claimed)
-          if (releaseCompletionClaim(claimed.record, claimed.generation, claim.claimToken))
-            delivery.wakeCompletionLocked();
-      }),
-    );
-  const withCompletionClaims = <A, E, R>(
-    ids: ReadonlyArray<string>,
-    recipient: string,
-    use: (claim: CompletionClaim) => Effect.Effect<A, E, R>,
-  ) =>
-    Effect.scopedWith((scope) =>
-      acquireCompletionClaims(ids, recipient).pipe(Scope.provide(scope), Effect.flatMap(use)),
-    );
+  type CompletionClaim = Effect.Success<ReturnType<typeof acquireCompletionClaims>>;
 
   // Questions from runs the caller is not awaiting, which nonetheless reach this caller first.
   const questionsForCallerLocked = (
@@ -332,12 +297,6 @@ export function completionObservationOperations(
     );
   };
 
-  interface TerminalObservations {
-    readonly observations: ReadonlyArray<SubagentRunObservation>;
-    readonly questions: ReadonlyArray<SubagentRunView>;
-    readonly messages: AgentMessageArrivals;
-  }
-
   const waitForTerminalObservations = Effect.fn("SubagentService.waitForTerminalObservations")(
     function* (
       claim: CompletionClaim,
@@ -347,28 +306,26 @@ export function completionObservationOperations(
         runs: ReadonlyArray<SubagentRunView>,
         projection?: ReadonlyArray<SubagentRunView>,
       ) => void,
-    ): Effect.fn.Return<TerminalObservations, SubagentRuntimeClosedError> {
+    ) {
       while (true) {
-        const step = yield* withLock(
-          Effect.sync(() => {
-            const observations = Arr.map(claim.selected, (record) =>
-              observeRecord(record, claim.claimToken),
-            );
-            const runs = Arr.map(observations, (observation) => observation.run);
-            const terminalCount = Arr.filter(runs, (run) => isTerminalRunState(run.state)).length;
-            const questions = questionsForCallerLocked(claim, callerRunId);
-            const messages = claim.messages.arrivals();
-            const parentActionRequired =
-              Arr.some(runs, isParentActionRequiredRun) || questions.length > 0;
-            const done =
-              parentActionRequired ||
-              messages.count > 0 ||
-              (until === "any_finished" ? terminalCount > 0 : terminalCount === runs.length);
-            if (done)
-              return { done: true as const, runs, result: { observations, questions, messages } };
-            return { done: false as const, runs, revision: currentProjection().revision };
-          }),
-        );
+        const step = yield* locked.sync(() => {
+          const observations = Arr.map(claim.selected, (record) =>
+            observeRecord(record, claim.claimToken),
+          );
+          const runs = Arr.map(observations, (observation) => observation.run);
+          const terminalCount = Arr.filter(runs, (run) => isTerminalRunState(run.state)).length;
+          const questions = questionsForCallerLocked(claim, callerRunId);
+          const messages = claim.messages.arrivals();
+          const parentActionRequired =
+            Arr.some(runs, isParentActionRequiredRun) || questions.length > 0;
+          const done =
+            parentActionRequired ||
+            messages.count > 0 ||
+            (until === "any_finished" ? terminalCount > 0 : terminalCount === runs.length);
+          if (done)
+            return { done: true as const, runs, result: { observations, questions, messages } };
+          return { done: false as const, runs, revision: currentProjection().revision };
+        });
         yield* Effect.sync(() =>
           invokeHostCallback(() => onUpdate?.(step.runs, currentProjection().runs), undefined),
         );
@@ -377,31 +334,33 @@ export function completionObservationOperations(
       }
     },
   );
-  const withAwaitTerminalObservations: SubagentServiceContract["withAwaitTerminalObservations"] =
-    Effect.fn("SubagentService.await")(function* <A, E, R>(
-      ids: ReadonlyArray<string>,
-      until: SubagentAwaitUntil,
-      onUpdate: Parameters<SubagentServiceContract["withAwaitTerminalObservations"]>[2],
-      use: (
-        observations: ReadonlyArray<SubagentRunObservation>,
-        questions?: ReadonlyArray<SubagentRunView>,
-        messages?: AgentMessageArrivals,
-      ) => Effect.Effect<A, E, R>,
-      callerRunId?: string,
-    ): Effect.fn.Return<A, SubagentError | E, R> {
-      if (ids.length === 0)
-        return yield* invalidRequest(
-          "run_ids_required",
-          "Await requires at least one subagent run ID.",
-        );
-      return yield* withCompletionClaims(ids, callerRunId ?? MAIN_AGENT_ID, (claim) =>
-        waitForTerminalObservations(claim, until, callerRunId, onUpdate).pipe(
-          Effect.flatMap(({ observations, questions, messages }) =>
-            use(observations, questions, messages),
-          ),
-        ),
+  const withAwaitTerminalObservations = Effect.fn("SubagentService.await")(function* <A, E, R>(
+    ids: ReadonlyArray<string>,
+    until: SubagentAwaitUntil,
+    onUpdate: Parameters<typeof waitForTerminalObservations>[3],
+    /** Additional questions and messages delivered to the caller also end the wait. */
+    use: (
+      observations: ReadonlyArray<SubagentRunObservation>,
+      questions?: ReadonlyArray<SubagentRunView>,
+      messages?: AgentMessageArrivals,
+    ) => Effect.Effect<A, E, R>,
+    callerRunId?: string,
+  ): Effect.fn.Return<A, SubagentError | E, R> {
+    if (ids.length === 0)
+      return yield* invalidRequest(
+        "run_ids_required",
+        "Await requires at least one subagent run ID.",
       );
-    });
+    return yield* Effect.scopedWith((scope) =>
+      acquireCompletionClaims(ids, callerRunId ?? MAIN_AGENT_ID).pipe(
+        Scope.provide(scope),
+        Effect.flatMap((claim) => waitForTerminalObservations(claim, until, callerRunId, onUpdate)),
+        Effect.flatMap(({ observations, questions, messages }) =>
+          use(observations, questions, messages),
+        ),
+      ),
+    );
+  });
   return {
     redactCompletionReport,
     consumeCompletions,

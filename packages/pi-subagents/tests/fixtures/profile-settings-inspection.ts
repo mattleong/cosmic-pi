@@ -1,4 +1,12 @@
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { provideBuiltLayer } from "pi-cosmic-core/testing";
+import { SubagentConfigStore, type SubagentConfigInspection } from "../../src/config/store.ts";
+import {
+  SubagentProfileService,
+  subagentProfileServiceLayer,
+  type SubagentProfileLayerOptions,
+} from "../../src/profiles/service.ts";
 import * as Schema from "effect/Schema";
 import { resolveSubagentConfig } from "../../src/config/options.ts";
 import { subagentConfigDecoder } from "../../src/config/schema.ts";
@@ -55,6 +63,42 @@ export const profileSettingsInspection = (
     projectDocument,
     session: sessionProfileSnapshot(config, seed),
   };
+};
+
+const unexpected = () => Effect.die(new Error("Unexpected profile store call."));
+
+/** The startup path can read the config, never write it. Only flagged starts may inspect sets. */
+export const captureStartup = (
+  config: SubagentConfigInspection["config"],
+  options: Partial<SubagentProfileLayerOptions> = {},
+  telemetry: Layer.Layer<never> = Layer.empty,
+  inspection?: SubagentConfigInspection,
+) => {
+  const store = Layer.succeed(
+    SubagentConfigStore,
+    SubagentConfigStore.of({
+      load: () => Effect.succeed(config),
+      inspect: inspection ? () => Effect.succeed(inspection) : unexpected,
+      patchSessionHost: unexpected,
+      patchProfile: unexpected,
+      restoreProfileDeclaration: unexpected,
+      patchDefaultProfileSet: unexpected,
+      createProfileSetFromSnapshot: unexpected,
+      copyProfileSet: unexpected,
+      renameProfileSet: unexpected,
+      deleteProfileSet: unexpected,
+      patchWriterWorkspace: unexpected,
+      patchNesting: unexpected,
+      patchDelegation: unexpected,
+    }),
+  );
+  const layer = subagentProfileServiceLayer({
+    cwd: "/repo",
+    agentDirectory: "/agent",
+    projectTrusted: true,
+    ...options,
+  }).pipe(Layer.provide(Layer.merge(store, telemetry)));
+  return SubagentProfileService.use((service) => service.capture).pipe(provideBuiltLayer(layer));
 };
 
 export const INVALID_ROUTE = declaredCandidate("parent", { effort: "impossible" });

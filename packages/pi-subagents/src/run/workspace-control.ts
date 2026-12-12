@@ -12,7 +12,7 @@ import {
   type WorkspaceSwept,
 } from "../workspace/model.ts";
 import { invalidRequest as invalid, type SubagentError } from "./errors.ts";
-import type { RunContext } from "./internal.ts";
+import { runLock, type RunContext } from "./internal.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";
 import {
   isWithin,
@@ -22,28 +22,15 @@ import {
   type WorkspaceControlContext,
   type WorkspaceControlDependencies,
 } from "./workspace-binding.ts";
-import {
-  workspaceApplyOperations,
-  type WorkspaceApplyOptions,
-  type WorkspaceApplyResult,
-} from "./workspace-apply.ts";
+import { workspaceApplyOperations } from "./workspace-apply.ts";
 import { workspaceIntegrationOperations } from "./workspace-integration.ts";
-import {
-  workspaceLaunchOperations,
-  type WorkspaceReviseOptions,
-  type WorkspaceRevised,
-} from "./workspace-launch.ts";
+import { workspaceLaunchOperations } from "./workspace-launch.ts";
 import {
   type OrphanDisposition,
   orphanDisposition,
   workspaceOrphanOperations,
 } from "./workspace-orphan.ts";
-import {
-  workspaceReviewOperations,
-  type WorkspacePrepared,
-  type WorkspaceReview,
-  type WorkspaceReviewOptions,
-} from "./workspace-review.ts";
+import { workspaceReviewOperations } from "./workspace-review.ts";
 import { workspaceSettleOperations } from "./workspace-settle.ts";
 
 export interface WriterWorkspaceInspection {
@@ -62,38 +49,21 @@ export interface WorkspaceCoordinatorContract {
   readonly workspaceList: (
     callerRunId?: string,
   ) => Effect.Effect<WorkspaceCoordinatorListing, SubagentError>;
-  readonly workspaceReview: (
-    workspaceId: string,
-    options?: WorkspaceReviewOptions,
-    callerRunId?: string,
-  ) => Effect.Effect<WorkspaceReview, SubagentError>;
-  readonly workspacePrepare: (
-    workspaceId: string,
-    revisionId: string,
-    callerRunId?: string,
-  ) => Effect.Effect<WorkspacePrepared, SubagentError>;
+  readonly workspaceReview: RunWorkspaceControl["workspaceReview"];
+  readonly workspacePrepare: RunWorkspaceControl["workspacePrepare"];
   /**
    * The direct parent's integration. Without a preparation it freezes, prepares, and integrates
    * in one step, without requiring the diff to be read; `paths` integrates only those changes and
    * keeps the rest as the workspace's proposal. With a preparation it integrates exactly that
    * reviewed and prepared pair.
    */
-  readonly workspaceApply: (
-    workspaceId: string,
-    options?: WorkspaceApplyOptions,
-    callerRunId?: string,
-  ) => Effect.Effect<WorkspaceApplyResult, SubagentError>;
+  readonly workspaceApply: RunWorkspaceControl["workspaceApply"];
   readonly workspaceDiscard: (
     workspaceId: string,
     callerRunId?: string,
   ) => Effect.Effect<void, SubagentError>;
   /** Starts a successor writer; `rebase` first rebuilds its tree from current parent files. */
-  readonly workspaceRevise: (
-    workspaceId: string,
-    message: string,
-    callerRunId?: string,
-    options?: WorkspaceReviseOptions,
-  ) => Effect.Effect<WorkspaceRevised, SubagentError>;
+  readonly workspaceRevise: ReturnType<RunWorkspaceControl["revise"]>;
   readonly inspectWriterWorkspace: Effect.Effect<WriterWorkspaceInspection, SubagentError>;
   /**
    * Discards this checkout's orphans unchanged for 30 days, keeping each one's revision patch
@@ -118,6 +88,7 @@ function workspaceControlOperations(
   publish: RunContext["publish"],
 ) {
   const { engine, ownerId, withLock, isClosed, state, ownerFor } = context;
+  const locked = runLock(withLock);
   const { requireEngine, sourceCwd, writerLeases } = context;
   const sourceRecords = Effect.fn("SubagentWorkspace.sourceRecords")(function* (
     listing: WorkspaceListing,
@@ -150,33 +121,29 @@ function workspaceControlOperations(
     ).length;
   });
   // Informational only: unreadable recovery records leave the count out instead of failing.
-  const inspectWriterWorkspace: Effect.Effect<WriterWorkspaceInspection, SubagentError> =
-    Effect.gen(function* () {
-      const mode = yield* Effect.sync(() => state.mode);
+  const inspectWriterWorkspace: WorkspaceCoordinatorContract["inspectWriterWorkspace"] = Effect.gen(
+    function* () {
+      const mode = state.mode;
       const unresolved = yield* unresolvedWorkspaceCount.pipe(Effect.orElseSucceed(() => 0));
       return { mode, ...(unresolved > 0 && { unresolvedWorkspaceCount: unresolved }) };
-    });
+    },
+  );
   // The mode is a default for later launches; existing runs and workspaces keep their own.
   const setWriterWorkspaceMode: WorkspaceCoordinatorContract["setWriterWorkspaceMode"] = (
     next,
     persist,
   ) =>
-    withLock(
-      Effect.gen(function* () {
-        if (isClosed())
-          return yield* invalid("workspace_runtime_closed", "The subagent session is closed.");
-        yield* Effect.uninterruptible(
-          persist.pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                state.mode = next;
-              }),
-            ),
-          ),
-        );
-        return undefined;
-      }),
-    );
+    locked.gen(function* () {
+      if (isClosed())
+        return yield* invalid("workspace_runtime_closed", "The subagent session is closed.");
+      return yield* Effect.uninterruptible(
+        persist.pipe(
+          Effect.map(() => {
+            state.mode = next;
+          }),
+        ),
+      );
+    });
   const currentRecord = (record: WorkspaceRecord): WorkspaceRecord => {
     const binding = state.bindings.get(record.handle.workspaceId);
     const knowledge = binding && revisionKnowledge(binding);
@@ -213,26 +180,24 @@ function workspaceControlOperations(
               .pipe(Effect.mapError(mapWorkspaceError)),
             unavailable: [],
           };
-    return yield* withLock(
-      Effect.sync(() => {
-        const orphans = new Map(
-          caller === SUBAGENT_ROOT_RUN_ID
-            ? Arr.flatMap(listing.records, (record) => {
-                const { workspaceId } = record.handle;
-                const disposition = state.bindings.has(workspaceId)
-                  ? undefined
-                  : orphanDisposition(record, listing);
-                return disposition ? [[workspaceId, disposition] as const] : [];
-              })
-            : [],
-        );
-        return {
-          ...listing,
-          records: Arr.map(listing.records, currentRecord),
-          ...(orphans.size > 0 && { orphans }),
-        };
-      }),
-    );
+    return yield* locked.sync(() => {
+      const orphans = new Map(
+        caller === SUBAGENT_ROOT_RUN_ID
+          ? Arr.flatMap(listing.records, (record) => {
+              const { workspaceId } = record.handle;
+              const disposition = state.bindings.has(workspaceId)
+                ? undefined
+                : orphanDisposition(record, listing);
+              return disposition ? [[workspaceId, disposition] as const] : [];
+            })
+          : [],
+      );
+      return {
+        ...listing,
+        records: Arr.map(listing.records, currentRecord),
+        ...(orphans.size > 0 && { orphans }),
+      };
+    });
   });
   const review = workspaceReviewOperations(context, publish);
   const integrateHeld = workspaceIntegrationOperations(context, publish);
@@ -243,16 +208,28 @@ function workspaceControlOperations(
    * The root takes over a workspace no live binding owns, once its creating session has ended,
    * before the operation runs as on its own.
    */
-  const adopting = <A>(
-    workspaceId: string,
-    caller: string,
-    operation: Effect.Effect<A, SubagentError>,
-  ): Effect.Effect<A, SubagentError> =>
-    Effect.suspend(() =>
-      isOrphan(workspaceId, caller)
-        ? orphans.adopt(workspaceId).pipe(Effect.andThen(operation))
-        : context.awaitWriterCleanup(workspaceId).pipe(Effect.andThen(operation)),
-    );
+  const adopting =
+    <
+      Args extends [
+        workspaceId: string,
+        input?: unknown,
+        caller?: string | undefined,
+        ...extra: unknown[],
+      ],
+      A,
+    >(
+      operation: (...args: Args) => Effect.Effect<A, SubagentError>,
+    ) =>
+    (...args: Args) => {
+      const [workspaceId, , caller] = args;
+      const work = operation(...args);
+      return Effect.suspend(() =>
+        (isOrphan(workspaceId, caller ?? SUBAGENT_ROOT_RUN_ID)
+          ? orphans.adopt(workspaceId)
+          : context.awaitWriterCleanup(workspaceId)
+        ).pipe(Effect.andThen(work)),
+      );
+    };
   // An orphan is discarded without adoption, so mid-integration orphans can go too.
   const workspaceDiscard: WorkspaceCoordinatorContract["workspaceDiscard"] = (
     workspaceId,
@@ -269,17 +246,11 @@ function workspaceControlOperations(
   const apply = workspaceApplyOperations(context, review.held, integrateHeld);
   return {
     ...launch,
-    revise:
-      (start: Parameters<typeof launch.revise>[0]) =>
-      (...args: Parameters<ReturnType<typeof launch.revise>>) =>
-        adopting(args[0], args[2] ?? SUBAGENT_ROOT_RUN_ID, launch.revise(start)(...args)),
-    workspaceReview: (...args: Parameters<typeof review.workspaceReview>) =>
-      adopting(args[0], args[2] ?? SUBAGENT_ROOT_RUN_ID, review.workspaceReview(...args)),
-    workspacePrepare: (...args: Parameters<typeof review.workspacePrepare>) =>
-      adopting(args[0], args[2] ?? SUBAGENT_ROOT_RUN_ID, review.workspacePrepare(...args)),
+    revise: (start: Parameters<typeof launch.revise>[0]) => adopting(launch.revise(start)),
+    workspaceReview: adopting(review.workspaceReview),
+    workspacePrepare: adopting(review.workspacePrepare),
     workspaceDiscard,
-    workspaceApply: (...args: Parameters<typeof apply>) =>
-      adopting(args[0], args[2] ?? SUBAGENT_ROOT_RUN_ID, apply(...args)),
+    workspaceApply: adopting(apply),
     sweepOrphanedWorkspaces: orphans.sweepOrphans,
     /** Forked once a worktree writer completes; see `workspaceSettleOperations`. */
     settleCompletedWorkspace: workspaceSettleOperations(context, publish, review.held.discardHeld),

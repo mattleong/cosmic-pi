@@ -1,15 +1,10 @@
 import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
-import { completeSettingsArguments } from "pi-cosmic-core/settings-completion";
+import { settingsCommandMetadata } from "pi-cosmic-core/settings-completion";
 import {
   DELEGATION_MODES,
-  MAX_DIRECT_CHILDREN,
-  MAX_SUBAGENT_DEPTH,
-  MIN_DIRECT_CHILDREN,
-  MIN_ACTIVE_RUNS,
-  MAX_ACTIVE_RUNS,
-  MIN_SUBAGENT_DEPTH,
+  NESTING_BOUNDS,
   SESSION_HOSTS,
   WRITER_WORKSPACE_MODES,
   type SubagentNestingOverrides,
@@ -28,37 +23,26 @@ export const INHERIT = "inherit";
 export const DELEGATION_DESCRIPTION =
   "How much the main agent delegates to subagents: normal leaves its prompt unchanged, encouraged prefers subagents, and orchestration delegates nearly all substantive work.";
 
-interface NestingFieldInfo {
-  readonly label: string;
-  readonly description: string;
-  readonly minimum: number;
-  readonly maximum: number;
-  readonly presets: readonly string[];
-}
-
 export const NESTING_FIELDS = {
   maxDirectChildren: {
     label: "Max children",
     description: "How many subagents one subagent may start at a time.",
-    minimum: MIN_DIRECT_CHILDREN,
-    maximum: MAX_DIRECT_CHILDREN,
+    ...NESTING_BOUNDS.maxDirectChildren,
     presets: ["4", "8", "12", "16", "32"],
   },
   maxDepth: {
     label: "Max depth",
     description: "How many levels of subagents may start further subagents.",
-    minimum: MIN_SUBAGENT_DEPTH,
-    maximum: MAX_SUBAGENT_DEPTH,
+    ...NESTING_BOUNDS.maxDepth,
     presets: ["0", "1", "2", "3", "5", "8"],
   },
   maxActiveRuns: {
     label: "Max active",
     description: "How many subagents may run at once across the whole tree.",
-    minimum: MIN_ACTIVE_RUNS,
-    maximum: MAX_ACTIVE_RUNS,
+    ...NESTING_BOUNDS.maxActiveRuns,
     presets: ["4", "8", "16", "32", "64"],
   },
-} as const satisfies Record<NestingField, NestingFieldInfo>;
+} as const;
 
 export const NESTING_FIELD_IDS = Rec.keys(NESTING_FIELDS);
 
@@ -81,53 +65,42 @@ export const WORKSPACE_DESCRIPTION =
 export const SESSION_HOST_DESCRIPTION =
   "Enable Rex panes in Activity for interactive read-only sessions and live views of supervised writers. Headless disables panes for new runs. Rex panes require Pi to run inside Rex. Saved for new sessions.";
 
-export const SUBAGENT_SETTING_DESCRIPTORS = [
-  {
-    id: WORKSPACE,
-    label: WORKSPACE_LABEL,
-    description: WORKSPACE_DESCRIPTION,
-    values: [...WRITER_WORKSPACE_MODES],
-    currentValue: (values: SubagentSettingValues) => values[WORKSPACE],
-  },
-  {
-    id: SESSION_HOST,
-    label: SESSION_HOST_LABEL,
-    description: SESSION_HOST_DESCRIPTION,
-    values: [...SESSION_HOSTS],
-    currentValue: (values: SubagentSettingValues) => values[SESSION_HOST],
-  },
-  {
-    id: DELEGATION,
+export const SCOPED_SETTINGS = {
+  [DELEGATION]: {
     label: DELEGATION_LABEL,
     description: DELEGATION_DESCRIPTION,
-    values: [INHERIT, ...DELEGATION_MODES],
-    currentValue: (values: SubagentSettingValues) => values[DELEGATION],
+    presets: DELEGATION_MODES,
   },
-  ...Arr.map(NESTING_FIELD_IDS, (field) => ({
-    id: field,
-    label: NESTING_FIELDS[field].label,
-    description: NESTING_FIELDS[field].description,
-    values: [INHERIT, ...NESTING_FIELDS[field].presets],
-    openValues: true,
-    currentValue: (values: SubagentSettingValues) => values[field],
-  })),
+  ...NESTING_FIELDS,
+};
+export const SCOPED_SETTING_IDS = Rec.keys(SCOPED_SETTINGS);
+const descriptor = <Id extends keyof SubagentSettingValues>(
+  id: Id,
+  label: string,
+  description: string,
+  values: readonly string[],
+) => ({
+  id,
+  label,
+  description,
+  values: [...values],
+  currentValue: (config: SubagentSettingValues) => config[id],
+});
+
+export const SUBAGENT_SETTING_DESCRIPTORS = [
+  descriptor(WORKSPACE, WORKSPACE_LABEL, WORKSPACE_DESCRIPTION, WRITER_WORKSPACE_MODES),
+  descriptor(SESSION_HOST, SESSION_HOST_LABEL, SESSION_HOST_DESCRIPTION, SESSION_HOSTS),
+  ...Arr.map(SCOPED_SETTING_IDS, (id) => {
+    const { label, description, presets } = SCOPED_SETTINGS[id];
+    return {
+      ...descriptor(id, label, description, [INHERIT, ...presets]),
+      ...(id !== DELEGATION && { openValues: true }),
+    };
+  }),
 ];
 
-export const SUBAGENT_SETTINGS_COMMAND = {
-  name: "settings",
-  description: "Delegation settings",
-  complete: (prefix: string) =>
-    completeSettingsArguments(
-      prefix,
-      SUBAGENT_SETTING_DESCRIPTORS,
-      [
-        { value: "status", label: "status", description: "Show current values" },
-        { value: "help", label: "help", description: "Show setting ids" },
-      ],
-      Arr.map(SCOPES, (scope) => ({
-        value: scope.name,
-        label: scope.name,
-        description: scope.description,
-      })),
-    ),
-};
+export const SUBAGENT_SETTINGS_COMMAND = settingsCommandMetadata(
+  "Delegation settings",
+  SUBAGENT_SETTING_DESCRIPTORS,
+  SCOPES,
+);

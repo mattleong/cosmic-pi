@@ -1,6 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
@@ -52,13 +52,13 @@ import {
   profileWorkspaceRows,
   type ProfileWorkspaceRow,
 } from "./profile-workspace-model.ts";
-import type {
-  SearchableSelectHostOptions,
-  SearchableSelectPage,
-} from "pi-cosmic-ui/manager/searchable-select";
+import type { SearchableSelectPage } from "pi-cosmic-ui/manager/searchable-select";
 import { profileWorkspaceKeys } from "./profile-workspace-keys.ts";
 import type { DashboardPrompt } from "./profile-dashboard-render.ts";
-import { renderTwoPaneFrame } from "./two-pane-frame.ts";
+import {
+  renderTwoPaneFrame,
+  type DashboardPaneSize as ProfileWorkspaceRenderOptions,
+} from "./two-pane-frame.ts";
 import { countLabel } from "pi-cosmic-core/display";
 
 export interface ProfileWorkspaceConfirmation {
@@ -88,14 +88,6 @@ interface ProfileWorkspaceRenderState extends ProfileEditorModels {
   readonly confirmation?: ProfileWorkspaceConfirmation | undefined;
   /** A host's pending decision, such as saving the session as a set, in a band above the border. */
   readonly prompt?: DashboardPrompt | undefined;
-}
-interface ProfileWorkspaceRenderOptions {
-  readonly theme: Theme;
-  readonly width: number;
-  readonly height: number;
-  /** The whole surface's height, which with the width decides how panes are arranged. */
-  readonly frameHeight: number;
-  readonly keybindingLabel?: SearchableSelectHostOptions["keybindingLabel"];
 }
 const selectedProfile = (state: ProfileWorkspaceRenderState): ProfileId =>
   PROFILE_IDS[state.shell.state.selected] ?? PROFILE_IDS[0];
@@ -260,13 +252,11 @@ const profileTable = (state: ProfileWorkspaceRenderState, theme: Theme, width: n
     { fit: "short", headed: true },
     { fit: "short", headed: false },
   ] as const;
-  const { fit, headed } = Option.getOrElse(
-    Arr.findFirst(
+  const { fit, headed } =
+    findOrUndefined(
       layouts,
       (layout) => profileTableNaturalWidth(rows, layout.fit, layout.headed) <= width,
-    ),
-    () => ({ fit: "short" as const, headed: false }),
-  );
+    ) ?? layouts[4];
   const compact = fit !== "full";
   const listFocused = focusedPane(state) === "list" && !state.prompt && !state.confirmation;
   // The shared table leaves out a column with no cells, such as fallbacks when there are none.
@@ -625,10 +615,7 @@ export const renderProfileWorkspace = (
       ? state.choices.renderBody(text, height)
       : editorLines(state, theme, text, height);
   return renderTwoPaneFrame({
-    theme,
-    width: options.width,
-    height: options.height,
-    frameHeight: options.frameHeight,
+    ...options,
     shell: state.shell,
     hasSelection: true,
     focusedPane: () => focusedPane(state),

@@ -1,6 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
@@ -76,20 +75,18 @@ export const applyHostPreference = Effect.fn("DirectoryModelHost.apply")(functio
   preference: SavedDirectoryModelPreference,
 ) {
   const saved = savedModelLabel(preference);
-  const current = yield* Effect.try({
-    try: host.currentModel,
-    catch: hostError(
-      `Couldn't read Pi's current model, so ${saved}, saved for this directory, wasn't restored\nPick it with /model to use it`,
-    ),
-  });
-  const switching = current?.provider !== preference.provider || current.id !== preference.model;
-  if (switching) {
-    const model = yield* Effect.try({
-      try: () => host.findModel(preference.provider, preference.model),
+  const { provider, model: id, thinkingLevel, cwd } = preference;
+  const read = <A>(what: string, get: () => A) =>
+    Effect.try({
+      try: get,
       catch: hostError(
-        `Couldn't read Pi's model list, so ${saved}, saved for this directory, wasn't restored\nPick it with /model to use it`,
+        `Couldn't read Pi's ${what}, so ${saved}, saved for this directory, wasn't restored\nPick it with /model to use it`,
       ),
     });
+  const current = yield* read("current model", host.currentModel);
+  const switching = current?.provider !== provider || current.id !== id;
+  if (switching) {
+    const model = yield* read("model list", () => host.findModel(provider, id));
     if (!model)
       return yield* hostError(
         `${saved}, saved for this directory, isn't available\nPick another model with /model to replace it`,
@@ -109,8 +106,7 @@ export const applyHostPreference = Effect.fn("DirectoryModelHost.apply")(functio
         `${saved}, saved for this directory, isn't signed in\nRun /login ${preference.provider}, or pick another model with /model`,
       )();
   }
-  const before = yield* Effect.option(readThinkingLevel(pi));
-  const { thinkingLevel } = preference;
+  const before = yield* readThinkingLevel(pi).pipe(Effect.orElseSucceed(() => undefined));
   if (thinkingLevel !== undefined)
     yield* Effect.try({
       try: () => pi.setThinkingLevel(thinkingLevel),
@@ -120,13 +116,8 @@ export const applyHostPreference = Effect.fn("DirectoryModelHost.apply")(functio
     });
   const after = yield* readThinkingLevel(pi);
   return {
-    preference: directoryModelPreference(
-      preference.cwd,
-      preference.provider,
-      preference.model,
-      after,
-    ),
+    preference: directoryModelPreference(cwd, provider, id, after),
     /** Whether the restore changed Pi's model or thinking level, so it is worth a notice. */
-    changed: switching || Option.getOrUndefined(before) !== after,
+    changed: switching || before !== after,
   };
 });

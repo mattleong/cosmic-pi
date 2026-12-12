@@ -37,20 +37,18 @@ import {
   type SubagentRuntimeClosedError,
   withGuidanceClause,
 } from "./errors.ts";
-import { snapshotRun, type RunContext, type RunRecord } from "./internal.ts";
-import type { RunControlMessage } from "./control.ts";
+import { runLock, snapshotRun, type RunContext, type RunRecord } from "./internal.ts";
+import type { controlOperations } from "./control.ts";
 import { requireControlExpectation } from "./control-admission.ts";
 import type { AgentMessageWatches } from "./message-watches.ts";
 import type { AgentMessageResume } from "./resume.ts";
 import {
-  withUserGuidance,
   type SubagentControlExpectation,
   type SubagentRunView,
   type SubagentSendDelivery,
-  type SubagentSendOutcome,
 } from "./model.ts";
 import { sortRuns } from "./projection.ts";
-import { appendMessageSessionEvent, appendNoticeSessionEvent } from "./session-events.ts";
+import { appendMessageSessionEvent, userNotice } from "./session-events.ts";
 import { runSessionOwned } from "./session-owned.ts";
 import { projectRunTree } from "./tree.ts";
 
@@ -59,11 +57,7 @@ interface AgentMessageDependencies extends Pick<
   "ownerScope" | "withLock" | "publish" | "records"
 > {
   readonly main?: AgentMainCapabilities | undefined;
-  readonly deliverToRun: (
-    id: string,
-    message: RunControlMessage,
-    expected?: SubagentControlExpectation,
-  ) => Effect.Effect<SubagentSendOutcome, SubagentError>;
+  readonly deliverToRun: ReturnType<typeof controlOperations>["deliver"];
   readonly resume: (
     id: string,
     agentMessage: AgentMessageResume,
@@ -113,36 +107,13 @@ const recordMessageLocked = (
 const parked = (delivery: SubagentSendDelivery, run: SubagentRunView): boolean =>
   delivery === "guided" && run.state === "waiting_for_parent";
 
-// The user's messages show as parent notices, apart from the agent messages a run counts.
-const recordUserMessageLocked = (
-  record: RunRecord,
-  delivery: SubagentSendDelivery,
-  text: string,
-  now: number,
-) => {
-  record.view = withUserGuidance(
-    {
-      ...record.view,
-      lastActivityAt: now,
-      sessionEvents: appendNoticeSessionEvent(
-        record.view.sessionEvents,
-        "parent",
-        `${delivery === "answered" ? "Reply" : "Guidance"}: ${text}`,
-        now,
-      ),
-    },
-    text,
-  );
-};
-
 type ClaimedSend =
   | { readonly kind: "main"; readonly sender: AgentSender; readonly main: AgentMainCapabilities }
-  | { readonly kind: "resume"; readonly sender: AgentSender; readonly record: RunRecord }
+  | { readonly kind: "resume"; readonly sender: AgentSender }
   | {
       readonly kind: "answer" | "guide";
       /** The sending agent, or undefined for the user, whose messages arrive as bare text. */
       readonly sender: AgentSender | undefined;
-      readonly record: RunRecord;
       /** The run as the user saw it; the message applies only while it is unchanged. */
       readonly expected?: SubagentControlExpectation | undefined;
     };
@@ -150,27 +121,13 @@ type ClaimedSend =
 /** A claim either admits the message or finds its target still starting. */
 type SendClaim = ClaimedSend | { readonly kind: "starting" };
 
-const deliverToMain = Effect.fn("SubagentMessages.deliverToMain")(function* (
-  claimed: Extract<ClaimedSend, { kind: "main" }>,
-  frame: Parameters<AgentMainCapabilities["deliver"]>[0],
-) {
-  const disposition = yield* Effect.sync(() =>
-    invokeHostCallback(() => claimed.main.deliver(frame), "unavailable" as const),
-  );
-  if (disposition === "unavailable")
-    return yield* agentMessageRefusal(
-      "agent_unavailable",
-      "The main agent's session is no longer accepting messages.",
-    );
-  return { disposition: "guided" as const, mainState: disposition };
-});
-
 /**
  * `agent_*` messaging: any authenticated agent reaches every agent in the root tree plus `main`.
  * Messages are delivered when sent; nothing waits in a mailbox.
  */
 export function agentMessageOperations(dependencies: AgentMessageDependencies) {
   const { ownerScope, withLock, publish, records, main } = dependencies;
+  const locked = runLock(withLock);
 
   // Only the root binds the caller, so a run cannot speak as another agent.
   const resolveSenderLocked = (
@@ -192,15 +149,13 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
     caller: AgentCaller,
   ): Effect.fn.Return<AgentListResult, SubagentError> {
     const mainState = readMain()?.state ?? "unavailable";
-    return yield* withLock(
-      Effect.gen(function* () {
-        const sender = yield* resolveSenderLocked(caller);
-        const runs = Arr.map(sortRuns(projectRunTree(records)), (view) =>
-          runListEntry(view, sender.id),
-        );
-        return { agents: [mainListEntry(mainState, sender.id), ...runs] };
-      }),
-    );
+    return yield* locked.gen(function* () {
+      const sender = yield* resolveSenderLocked(caller);
+      const runs = Arr.map(sortRuns(projectRunTree(records)), (view) =>
+        runListEntry(view, sender.id),
+      );
+      return { agents: [mainListEntry(mainState, sender.id), ...runs] };
+    });
   });
 
   // Reads never claim or consume a report, so the parent's delivery is unaffected.
@@ -212,23 +167,21 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
     if (selected.length === 0)
       return yield* invalidRequest("agent_ids_required", "Name at least one agent to read.");
     const mainRead = selected.includes(MAIN_AGENT_ID) ? readMain() : undefined;
-    return yield* withLock(
-      Effect.gen(function* () {
-        yield* resolveSenderLocked(caller);
-        const views = new Map(Arr.map(projectRunTree(records), (view) => [view.id, view] as const));
-        const agents: Array<AgentReadResult["agents"][number]> = [];
-        const missingIds: string[] = [];
-        for (const id of selected) {
-          const record = id === MAIN_AGENT_ID ? undefined : records.get(id);
-          const view = views.get(id);
-          if (record && view) agents.push(runReadout(record, view));
-          else if (id === MAIN_AGENT_ID)
-            agents.push(mainRead ? mainReadout(mainRead) : unavailableMainReadout);
-          else missingIds.push(id);
-        }
-        return { agents, missingIds };
-      }),
-    );
+    return yield* locked.gen(function* () {
+      yield* resolveSenderLocked(caller);
+      const views = new Map(Arr.map(projectRunTree(records), (view) => [view.id, view] as const));
+      const agents: Array<AgentReadResult["agents"][number]> = [];
+      const missingIds: string[] = [];
+      for (const id of selected) {
+        const record = id === MAIN_AGENT_ID ? undefined : records.get(id);
+        const view = views.get(id);
+        if (record && view) agents.push(runReadout(record, view));
+        else if (id === MAIN_AGENT_ID)
+          agents.push(mainRead ? mainReadout(mainRead) : unavailableMainReadout);
+        else missingIds.push(id);
+      }
+      return { agents, missingIds };
+    });
   });
 
   const requireTargetLocked = (to: string) => {
@@ -253,8 +206,7 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
     function* (id: string) {
       while (true) {
         const observed = yield* dependencies.revision;
-        if (!(yield* withLock(Effect.sync(() => records.get(id)?.view.state === "starting"))))
-          return;
+        if (!(yield* locked.sync(() => records.get(id)?.view.state === "starting"))) return;
         yield* dependencies.waitForRevision(observed);
       }
     },
@@ -263,54 +215,50 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
   );
 
   const claimSend = (caller: AgentCaller, to: string, text: string) =>
-    withLock(
-      Effect.gen(function* (): Effect.fn.Return<SendClaim, SubagentError> {
-        const sender = yield* resolveSenderLocked(caller);
-        if (to === sender.id)
+    locked.gen(function* (): Effect.fn.Return<SendClaim, SubagentError> {
+      const sender = yield* resolveSenderLocked(caller);
+      if (to === sender.id)
+        return yield* agentMessageRefusal(
+          "agent_self_target",
+          withGuidanceClause(
+            "An agent cannot message itself",
+            "name another agent from agent_read.",
+          ),
+        );
+      if (to === MAIN_AGENT_ID) {
+        if (!main)
           return yield* agentMessageRefusal(
-            "agent_self_target",
-            withGuidanceClause(
-              "An agent cannot message itself",
-              "name another agent from agent_read.",
-            ),
+            "agent_unavailable",
+            "The main agent cannot receive agent messages in this session.",
           );
-        if (to === MAIN_AGENT_ID) {
-          if (!main)
-            return yield* agentMessageRefusal(
-              "agent_unavailable",
-              "The main agent cannot receive agent messages in this session.",
-            );
-          const tooLarge = messageSizeError("main", text);
-          if (tooLarge) return yield* tooLarge;
-          return { kind: "main", sender, main };
-        }
-        const record = yield* requireTargetLocked(to);
-        const plan = planRunMessage(records, record, sender.id);
-        if (plan.kind === "refuse") return yield* agentMessageRefusal(plan.code, plan.message);
-        const tooLarge = messageSizeError(plan.kind, text);
+        const tooLarge = messageSizeError("main", text);
         if (tooLarge) return yield* tooLarge;
-        if (plan.kind === "starting") return plan;
-        return { kind: plan.kind, sender, record };
-      }),
-    );
+        return { kind: "main", sender, main };
+      }
+      const record = yield* requireTargetLocked(to);
+      const plan = planRunMessage(records, record, sender.id);
+      if (plan.kind === "refuse") return yield* agentMessageRefusal(plan.code, plan.message);
+      const tooLarge = messageSizeError(plan.kind, text);
+      if (tooLarge) return yield* tooLarge;
+      if (plan.kind === "starting") return plan;
+      return { kind: plan.kind, sender };
+    });
 
   const claimUserSend = (
     to: string,
     expected: SubagentControlExpectation | undefined,
     text: string,
   ) =>
-    withLock(
-      Effect.gen(function* (): Effect.fn.Return<SendClaim, SubagentError> {
-        const record = yield* requireTargetLocked(to);
-        yield* requireControlExpectation(record, expected);
-        const plan = planUserMessage(records, record);
-        if (plan.kind === "refuse") return yield* agentMessageRefusal(plan.code, plan.message);
-        const tooLarge = messageSizeError(plan.kind, text);
-        if (tooLarge) return yield* tooLarge;
-        if (plan.kind === "starting") return plan;
-        return { kind: plan.kind, sender: undefined, record, expected };
-      }),
-    );
+    locked.gen(function* (): Effect.fn.Return<SendClaim, SubagentError> {
+      const record = yield* requireTargetLocked(to);
+      yield* requireControlExpectation(record, expected);
+      const plan = planUserMessage(records, record);
+      if (plan.kind === "refuse") return yield* agentMessageRefusal(plan.code, plan.message);
+      const tooLarge = messageSizeError(plan.kind, text);
+      if (tooLarge) return yield* tooLarge;
+      if (plan.kind === "starting") return plan;
+      return { kind: plan.kind, sender: undefined, expected };
+    });
 
   // Recorded once delivered, so a wait it ends returns with the message already at its recipient.
   const recordDeliveredLocked = Effect.fn("SubagentMessages.recordDeliveredLocked")(function* (
@@ -325,38 +273,6 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
     if (record || watched) yield* publish;
   });
 
-  const deliverRunMessage = (
-    claimed: Extract<ClaimedSend, { kind: "answer" | "guide" }>,
-    to: string,
-    text: string,
-  ): Effect.Effect<Omit<AgentSendResult, "messageId" | "to">, SubagentError> => {
-    const { sender } = claimed;
-    const recordReceived = (received: RunRecord, delivery: SubagentSendDelivery, now: number) =>
-      sender
-        ? recordMessageLocked(received, "in", sender.id, text, now)
-        : recordUserMessageLocked(received, delivery, text, now);
-    return dependencies
-      .deliverToRun(
-        to,
-        {
-          ...(claimed.kind === "answer" && { answer: text }),
-          guidance: sender ? agentMessageContent(sender, text) : text,
-          recordNoticeLocked: recordReceived,
-        },
-        claimed.expected,
-      )
-      .pipe(
-        Effect.map(
-          (outcome): Omit<AgentSendResult, "messageId" | "to"> => ({
-            name: outcome.run.name,
-            disposition: outcome.delivery,
-            ...(parked(outcome.delivery, outcome.run) && { parked: true }),
-            run: outcome.run,
-          }),
-        ),
-      );
-  };
-
   const commitSend = Effect.fn("SubagentMessages.commitSend")(function* (
     claimed: ClaimedSend,
     to: string,
@@ -366,17 +282,23 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
     let delivered: Omit<AgentSendResult, "messageId" | "to">;
     if (claimed.kind === "main") {
       const { sender } = claimed;
-      delivered = {
-        name: MAIN_AGENT_ID,
-        ...(yield* deliverToMain(claimed, {
-          messageId,
-          from: sender.id,
-          fromName: sender.name,
-          to,
-          content: agentMessageContent(sender, text),
-          text,
-        })),
+      const frame = {
+        messageId,
+        from: sender.id,
+        fromName: sender.name,
+        to,
+        content: agentMessageContent(sender, text),
+        text,
       };
+      const mainState = yield* Effect.sync(() =>
+        invokeHostCallback(() => claimed.main.deliver(frame), "unavailable" as const),
+      );
+      if (mainState === "unavailable")
+        return yield* agentMessageRefusal(
+          "agent_unavailable",
+          "The main agent's session is no longer accepting messages.",
+        );
+      delivered = { name: MAIN_AGENT_ID, disposition: "guided", mainState };
     } else if (claimed.kind === "resume") {
       const { sender } = claimed;
       const run = yield* dependencies.resume(to, {
@@ -385,7 +307,33 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
           recordMessageLocked(record, "in", sender.id, text, now),
       });
       delivered = { name: run.name, disposition: "resumed", run };
-    } else delivered = yield* deliverRunMessage(claimed, to, text);
+    } else {
+      const { sender, kind, expected } = claimed;
+      const { run, delivery } = yield* dependencies.deliverToRun(
+        to,
+        {
+          ...(kind === "answer" && { answer: text }),
+          guidance: sender ? agentMessageContent(sender, text) : text,
+          recordNoticeLocked: (received, applied, now) => {
+            if (sender) recordMessageLocked(received, "in", sender.id, text, now);
+            else
+              received.view = userNotice(
+                received.view,
+                applied === "answered" ? "Reply" : "Guidance",
+                text,
+                now,
+              );
+          },
+        },
+        expected,
+      );
+      delivered = {
+        name: run.name,
+        disposition: delivery,
+        ...(parked(delivery, run) && { parked: true }),
+        run,
+      };
+    }
     const { sender } = claimed;
     if (sender) {
       const now = yield* Clock.currentTimeMillis;
@@ -414,26 +362,15 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
     );
   });
 
-  const send = (
-    caller: AgentCaller,
-    rawTo: string,
-    message: string,
-  ): Effect.Effect<AgentSendResult, SubagentError> => {
-    const to = Str.trim(rawTo);
-    return deliver(message, to, (text) => claimSend(caller, to, text));
+  return {
+    list,
+    read,
+    send: (caller: AgentCaller, rawTo: string, message: string) => {
+      const to = Str.trim(rawTo);
+      return deliver(message, to, (text) => claimSend(caller, to, text));
+    },
+    // The user's Activity message is bare text, never a resume, and checks the captured run.
+    sendFromUser: (id: string, message: string, expected?: SubagentControlExpectation) =>
+      deliver(message, id, (text) => claimUserSend(id, expected, text)),
   };
-
-  /**
-   * The user's message from Activity, delivered like an agent's but as bare text: it answers a
-   * waiting run or steers a running one, never resumes one, and applies only while the run is as
-   * `expected` captured it.
-   */
-  const sendFromUser = (
-    id: string,
-    message: string,
-    expected?: SubagentControlExpectation,
-  ): Effect.Effect<AgentSendResult, SubagentError> =>
-    deliver(message, id, (text) => claimUserSend(id, expected, text));
-
-  return { list, read, send, sendFromUser };
 }

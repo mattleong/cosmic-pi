@@ -21,7 +21,6 @@ import type { ChildWarningLogContract } from "../boundary/child-warning-log.ts";
 import type { ReportArchive } from "../boundary/report-archive.ts";
 import { WriterLeaseService } from "../boundary/writer-lease.ts";
 import {
-  type InvalidSubagentRequestError,
   runNotFound,
   type SubagentError,
   type SubagentNotFoundError,
@@ -29,13 +28,7 @@ import {
 } from "./errors.ts";
 import { capacityUse, type CapacityUse } from "./admission.ts";
 import { agentMessageOperations } from "./agent-messages.ts";
-import type {
-  AgentCaller,
-  AgentListResult,
-  AgentMainCapabilities,
-  AgentReadResult,
-  AgentSendResult,
-} from "./agent-messaging.ts";
+import type { AgentMainCapabilities } from "./agent-messaging.ts";
 import { assignmentOperations } from "./assignment.ts";
 import type { StartFailureHold } from "./completion.ts";
 import { completionObservationOperations } from "./completion-observations.ts";
@@ -43,7 +36,7 @@ import { peerNotifier } from "./coordination.ts";
 import { controlOperations } from "./control.ts";
 import { backendEventHandler } from "./events.ts";
 import { launchOperations } from "./launch.ts";
-import { agentMessageWatches, type AgentMessageArrivals } from "./message-watches.ts";
+import { agentMessageWatches } from "./message-watches.ts";
 import type { RunContext, RunRecord, WithRunLock } from "./internal.ts";
 import { notificationDelivery } from "./notification-delivery.ts";
 import { notificationHandoff } from "./notification-handoff.ts";
@@ -75,7 +68,7 @@ import {
 import { sessionStartOperations } from "./session-starts.ts";
 import { sessionClosed } from "./session-owned.ts";
 import { subtreeStopper } from "./subtree-stop.ts";
-import { transcriptOperations, type SubagentTranscriptListener } from "./transcript.ts";
+import { transcriptOperations } from "./transcript.ts";
 import { turnInputGates } from "./turn-input.ts";
 import { visibilityOperations } from "./visibility.ts";
 import { proxyExecutionHandler } from "./proxy-execution.ts";
@@ -143,14 +136,18 @@ export type SubagentHeldStarts = Pick<
   "startSessionOwned" | "startScriptSessionOwned" | "startSessionOwnedFrom" | "workspaceRevise"
 >;
 
-export interface SubagentServiceContract extends WorkspaceCoordinatorContract {
+type AgentMessages = ReturnType<typeof agentMessageOperations>;
+type Observations = ReturnType<typeof completionObservationOperations>;
+type Controls = ReturnType<typeof controlOperations>;
+
+export interface SubagentServiceContract
+  extends
+    WorkspaceCoordinatorContract,
+    Readonly<ReturnType<typeof visibilityOperations>>,
+    Readonly<ReturnType<typeof transcriptOperations>> {
   readonly start: (request: StartSubagentRequest) => Effect.Effect<SubagentRunView, SubagentError>;
-  readonly startSessionOwned: (
-    request: StartSubagentRequest,
-  ) => Effect.Effect<SubagentRunView, SubagentError>;
-  readonly startScriptSessionOwned: (
-    request: StartSubagentRequest,
-  ) => Effect.Effect<SubagentRunView, SubagentError>;
+  readonly startSessionOwned: SubagentServiceContract["start"];
+  readonly startScriptSessionOwned: SubagentServiceContract["start"];
   readonly startSessionOwnedFrom: (
     callerRunId: string,
     request: StartSubagentRequest,
@@ -168,90 +165,36 @@ export interface SubagentServiceContract extends WorkspaceCoordinatorContract {
     runId: string,
     nativeContext?: SubagentParentContext,
   ) => Effect.Effect<SubagentLaunchParent, SubagentError>;
-  readonly visibleList: (callerRunId: string) => Effect.Effect<ReadonlyArray<SubagentRunView>>;
   /** The slots `parentRunId`'s direct children and the whole tree hold now, with `nesting`'s limits. */
   readonly capacityUse: (
     parentRunId: string,
     nesting: SubagentNestingPolicy,
   ) => Effect.Effect<CapacityUse>;
-  readonly authorizeTargets: (
-    callerRunId: string,
-    ids: ReadonlyArray<string>,
-  ) => Effect.Effect<void, InvalidSubagentRequestError | SubagentNotFoundError>;
-  readonly withAwaitTerminalObservations: <A, E, R>(
-    ids: ReadonlyArray<string>,
-    until: SubagentAwaitUntil,
-    onUpdate:
-      | ((
-          runs: ReadonlyArray<SubagentRunView>,
-          projection?: ReadonlyArray<SubagentRunView>,
-        ) => void)
-      | undefined,
-    /**
-     * Receives the target observations, any other run whose question reaches this caller, and the
-     * agent messages delivered to the caller during the wait; questions and messages end the wait
-     * as well.
-     */
-    use: (
-      observations: ReadonlyArray<SubagentRunObservation>,
-      questions?: ReadonlyArray<SubagentRunView>,
-      messages?: AgentMessageArrivals,
-    ) => Effect.Effect<A, E, R>,
-    /** The awaiting run, or undefined for the root session. */
-    callerRunId?: string,
-  ) => Effect.Effect<A, SubagentError | E, R>;
-  readonly consumeCompletions: (
-    receipts: ReadonlyArray<SubagentCompletionReceipt>,
-  ) => Effect.Effect<void>;
+  readonly withAwaitTerminalObservations: Observations["withAwaitTerminalObservations"];
+  readonly consumeCompletions: Observations["consumeCompletions"];
   /**
    * The user's message from Activity, through the agent-message delivery: it answers the target's
    * pending question or steers its running turn as bare text, and never resumes it.
    */
-  readonly send: (
-    id: string,
-    message: string,
-    expected?: SubagentControlExpectation,
-  ) => Effect.Effect<AgentSendResult, SubagentError>;
-  readonly interrupt: (
-    id: string,
-    expected?: SubagentControlExpectation,
-  ) => Effect.Effect<SubagentRunView, SubagentError>;
+  readonly send: AgentMessages["sendFromUser"];
+  readonly interrupt: Controls["interrupt"];
   readonly resume: (
     id: string,
     message?: string,
     expected?: SubagentControlExpectation,
   ) => Effect.Effect<SubagentRunView, SubagentError>;
-  readonly rename: (
-    id: string,
-    name: string,
-    expected?: SubagentControlExpectation,
-  ) => Effect.Effect<SubagentRunView, SubagentError>;
-  readonly stop: (
-    id: string,
-    expected?: SubagentControlExpectation,
-  ) => Effect.Effect<SubagentRunView, SubagentError>;
+  readonly rename: Controls["rename"];
+  readonly stop: ReturnType<typeof subtreeStopper>;
   /** Lists `main` and every run in the root tree, parents before children. */
-  readonly agentList: (caller: AgentCaller) => Effect.Effect<AgentListResult, SubagentError>;
+  readonly agentList: AgentMessages["list"];
   /**
    * Delivers one message to another agent in the root tree now: it wakes an idle main agent, and
    * resumes a paused or finished run when the sender is its ancestor or main.
    */
-  readonly agentSend: (
-    caller: AgentCaller,
-    to: string,
-    message: string,
-  ) => Effect.Effect<AgentSendResult, SubagentError>;
+  readonly agentSend: AgentMessages["send"];
   /** Reads agents' last messages without claiming or consuming any report. */
-  readonly agentRead: (
-    caller: AgentCaller,
-    ids: ReadonlyArray<string>,
-  ) => Effect.Effect<AgentReadResult, SubagentError>;
+  readonly agentRead: AgentMessages["read"];
   readonly projection: Effect.Effect<SubagentProjection>;
-  /** Shows the listener a run's conversation, live while it has a process, until the scope closes. */
-  readonly watchTranscript: (
-    id: string,
-    listener: SubagentTranscriptListener,
-  ) => Effect.Effect<void, SubagentError, Scope.Scope>;
   /**
    * As the root session ends, sends every notice to it from now on, hands it the reports runs
    * took, and delivers every eligible completion now.
@@ -295,39 +238,22 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   let closed = false;
   const withLock: WithRunLock = lock.withPermits(1);
   const withCompletionGate = completionGate.withPermits(1);
-  const { admitTurnInput, releaseTurnInput, claimTurnInputDrain } = turnInputGates(withLock);
-  const {
-    allocateClaimToken,
-    allocateAssignmentAttemptToken,
-    allocateMessageId,
-    allocateRunIdentity,
-    allocateQuestionId,
-  } = identityAllocators(runtimeNamespace);
+  const turnInput = turnInputGates(withLock);
+  const identities = identityAllocators(runtimeNamespace);
   const publish = Effect.uninterruptible(
-    Effect.sync(() => {
+    Effect.gen(function* () {
       for (const record of records.values()) {
         const quarantined = record.writerPool?.cleanupQuarantined ? true : undefined;
         if (record.view.writerCleanupQuarantined !== quarantined)
           record.view = { ...record.view, writerCleanupQuarantined: quarantined };
       }
-    }).pipe(
-      Effect.andThen(
-        Effect.suspend(() =>
-          closed
-            ? Effect.void
-            : SubscriptionRef.updateAndGet(projectionRef, (current) =>
-                frozenProjection(current.revision + 1),
-              ).pipe(
-                Effect.flatMap((projection) =>
-                  Effect.sync(() =>
-                    invokeHostCallback(() => options.publish?.(projection), undefined),
-                  ),
-                ),
-                Effect.andThen(recordSessionUsage(false)),
-              ),
-        ),
-      ),
-    ),
+      if (closed) return;
+      const projection = yield* SubscriptionRef.updateAndGet(projectionRef, (current) =>
+        frozenProjection(current.revision + 1),
+      );
+      invokeHostCallback(() => options.publish?.(projection), undefined);
+      yield* recordSessionUsage(false);
+    }),
   );
   // A direct subscription, not `SubscriptionRef.changes`: that stream turns an interrupted pull into
   // its end, so a cancelled await would surface a stream completion instead of its interruption.
@@ -357,7 +283,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     writerLeases,
     requireRecord,
     sendPeerNotices: peerNotifier(records),
-    allocateAssignmentAttemptToken,
+    allocateAssignmentAttemptToken: identities.allocateAssignmentAttemptToken,
     sessionUsage,
   };
   const workspaces = yield* workspaceControl({
@@ -378,8 +304,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     notify: notificationRouter({
       ...runContext,
       handoff,
-      admitTurnInput,
-      releaseTurnInput,
+      ...turnInput,
       notifyHost: (notification) => options.notify?.(notification),
     }),
   });
@@ -389,7 +314,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     withCompletionGate,
     currentProjection: () => SubscriptionRef.getUnsafe(projectionRef),
     waitForRevision,
-    allocateClaimToken,
+    allocateClaimToken: identities.allocateClaimToken,
     delivery,
     messageWatches,
   });
@@ -402,7 +327,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     ...runContext,
     delivery,
     closeRecordScope,
-    claimTurnInputDrain,
+    claimTurnInputDrain: turnInput.claimTurnInputDrain,
     settleCompletedWorkspace: workspaces.settleCompletedWorkspace,
     archiveReport: options.archiveReport,
   });
@@ -419,9 +344,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   const controls = controlOperations({
     ...runContext,
     processControls,
-    admitTurnInput,
-    releaseTurnInput,
-    claimTurnInputDrain,
+    ...turnInput,
     closeRecordScope,
     verifyCleanup: cleanup.verifyCleanup,
     settle: settlement.settle,
@@ -446,7 +369,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
 
   const handleWireEvent = backendEventHandler({
     settlement,
-    allocateQuestionId,
+    allocateQuestionId: identities.allocateQuestionId,
     queueQuestionLocked: delivery.queueActionNotificationLocked,
     onProxyEvent: handleProxyEvent,
     recordChildWarning: options.recordChildWarning,
@@ -468,7 +391,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     records,
     delivery,
     isClosed: () => closed,
-    allocateRunIdentity,
+    allocateRunIdentity: identities.allocateRunIdentity,
     cleanup,
     settle: settlement.settle,
     submitPrompt: assignment.submitPrompt,
@@ -498,7 +421,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     main: options.agentMain,
     deliverToRun: controls.deliver,
     resume: (id, agentMessage) => resume.resume(id, undefined, undefined, agentMessage),
-    allocateMessageId,
+    allocateMessageId: identities.allocateMessageId,
     revision,
     waitForRevision,
     messageWatches,

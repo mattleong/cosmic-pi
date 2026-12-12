@@ -112,6 +112,13 @@ describe("RPC questionnaire boundary", () => {
     return expect(rpc({ select: scriptedSelect(...script), input })).resolves.toEqual(cancelled);
   });
 
+  it("retries invalid choice numbers, then edits without leaking a removed note", () => {
+    const replies = ["0", "1,3", "2.", "draft", "2,2"];
+    const input = vi.fn(() => Promise.resolve(replies.shift()));
+    const select = scriptedSelect(0, 1, 1, 0, 2, 0);
+    return expect(rpc({ select, input }, multiple)).resolves.toEqual(submitted(chooseB));
+  });
+
   it("reopens a too-long typed answer with its text so the user can trim it", () => {
     const tooLong = Fn.pipe("Keep this wording. ", Str.repeat(220));
     const trimmed = "Keep this wording.";

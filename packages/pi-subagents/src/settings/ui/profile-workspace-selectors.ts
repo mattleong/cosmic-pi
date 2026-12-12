@@ -69,14 +69,29 @@ export const shortTargetLabel = (target: ProfileWorkspaceTarget): string =>
 export const profileBreadcrumb = (...parts: ReadonlyArray<string>): string =>
   Arr.join(parts, " › ");
 
-interface CandidateFieldSelectorOptions extends SharedSelectorOptions, ProfileEditorModels {
+interface Selector<A> extends SharedSelectorOptions {
+  readonly target: ProfileWorkspaceTarget;
+  readonly select: (value: A) => void;
+  readonly cancel: () => void;
+}
+
+interface CandidateSelector<A> extends Selector<A> {
   readonly profile: ProfileId;
   readonly candidateIndex: number;
+}
+
+const candidatePath = <A>(options: CandidateSelector<A>, label: string) =>
+  profileBreadcrumb(
+    shortTargetLabel(options.target),
+    options.profile,
+    profileRouteOptionLabel(options.candidateIndex),
+    label,
+  );
+
+interface CandidateFieldSelectorOptions
+  extends CandidateSelector<CandidateUpdate>, ProfileEditorModels {
   readonly candidate: ProfileCandidate;
   readonly field: SelectableCandidateField;
-  readonly target: ProfileWorkspaceTarget;
-  readonly select: (update: CandidateUpdate) => void;
-  readonly cancel: () => void;
 }
 
 const currentFieldValue = (candidate: ProfileCandidate, field: SelectableCandidateField): string =>
@@ -99,12 +114,7 @@ export const candidateFieldSelector = (
   };
   return new SearchableSelectPage<string>({
     ...selectHost(options),
-    breadcrumb: profileBreadcrumb(
-      shortTargetLabel(options.target),
-      options.profile,
-      profileRouteOptionLabel(options.candidateIndex),
-      label,
-    ),
+    breadcrumb: candidatePath(options, label),
     title: `Choose ${Str.toLowerCase(label)}`,
     // The list marks the current value, and the pane heading names the profile.
     subtitle: profileRouteOptionLabel(options.candidateIndex),
@@ -126,13 +136,8 @@ export const candidateFieldSelector = (
   });
 };
 
-interface RouteActionsSelectorOptions extends SharedSelectorOptions {
-  readonly profile: ProfileId;
-  readonly candidateIndex: number;
+interface RouteActionsSelectorOptions extends CandidateSelector<CandidateMenuAction> {
   readonly draft: ProfileRouteDraft;
-  readonly target: ProfileWorkspaceTarget;
-  readonly select: (action: CandidateMenuAction) => void;
-  readonly cancel: () => void;
 }
 
 export const routeActionsSelector = (
@@ -140,12 +145,7 @@ export const routeActionsSelector = (
 ): SearchableSelectPage<CandidateMenuAction> =>
   new SearchableSelectPage<CandidateMenuAction>({
     ...selectHost(options),
-    breadcrumb: profileBreadcrumb(
-      shortTargetLabel(options.target),
-      options.profile,
-      profileRouteOptionLabel(options.candidateIndex),
-      "Actions",
-    ),
+    breadcrumb: candidatePath(options, "Actions"),
     title: `Manage ${profileRouteOptionLabel(options.candidateIndex)}`,
     subtitle: "",
     choices: Arr.map(profileWorkspaceActionChoices(options), (choice) =>
@@ -157,13 +157,10 @@ export const routeActionsSelector = (
     cancel: options.cancel,
   });
 
-interface ProfileSearchSelectorOptions extends SharedSelectorOptions {
+interface ProfileSearchSelectorOptions extends Selector<ProfileId> {
   readonly inspection: ProfileSettingsInspection;
   readonly current: ProfileId;
-  readonly target: ProfileWorkspaceTarget;
   readonly parentModel?: string | undefined;
-  readonly select: (profile: ProfileId) => void;
-  readonly cancel: () => void;
 }
 
 export const profileSearchSelector = (

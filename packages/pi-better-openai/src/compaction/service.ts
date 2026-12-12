@@ -35,7 +35,6 @@ import {
   OPENAI_COMPACTION_DETAILS_TYPE,
   OPENAI_COMPACTION_SUMMARY,
   type OpenAICompactionCheckpoint,
-  type OpenAICompactionJsonObject,
 } from "./protocol.ts";
 
 import { compactWithPi } from "../boundary/host-compaction.ts";
@@ -62,16 +61,6 @@ const compactionInstructions = (systemPrompt: string, guidance: string | undefin
     "\n\n",
   );
 };
-
-const checkpointedInput = (
-  active: OpenAICompactionCheckpoint | undefined,
-  restored: { readonly coverageChanged: boolean } | undefined,
-  rawInput: readonly OpenAICompactionJsonObject[],
-  covered: readonly OpenAICompactionJsonObject[] | undefined,
-) =>
-  active && !restored?.coverageChanged && covered && hasExactPrefix(rawInput, covered)
-    ? [...active.output, ...rawInput.slice(covered.length)]
-    : rawInput;
 
 const compactionUsage = (model: Model<"openai-responses">, reported: OpenAICompactUsage): Usage => {
   const cacheRead = Math.min(reported.cachedInputTokens ?? 0, reported.inputTokens);
@@ -161,27 +150,26 @@ export class OpenAICompactionService extends Context.Service<OpenAICompactionSer
         const anchor = current.branch.at(-1);
         if (!anchor || anchor.type === "compaction") return undefined;
         const firstKeptEntryId = anchor.id;
-        const model = current.model;
-        const projected = yield* Effect.try({
+        const { model, branch, restored, contextEntries, serviceTier } = current;
+        const { rawInput, covered } = yield* Effect.try({
           try: () => ({
-            input: projectOpenAIResponseInput(model, current.contextEntries),
-            covered: projectOpenAIResponseInput(model, current.restored?.coveredEntries ?? []),
+            rawInput: projectOpenAIResponseInput(model, contextEntries),
+            covered: projectOpenAIResponseInput(model, restored?.coveredEntries ?? []),
           }),
           catch: projectionFailed,
         });
-        const rawInput = projected.input;
         if (!rawInput) return yield* projectionFailed();
         const instructions = compactionInstructions(current.systemPrompt, event.customInstructions);
+        const active = findActiveOpenAICompactionCheckpoint(branch, model);
+        const input =
+          active && !restored?.coverageChanged && covered && hasExactPrefix(rawInput, covered)
+            ? [...active.output, ...rawInput.slice(covered.length)]
+            : rawInput;
         const result = yield* client.compact({
           model,
-          input: checkpointedInput(
-            findActiveOpenAICompactionCheckpoint(current.branch, model),
-            current.restored,
-            rawInput,
-            projected.covered,
-          ),
+          input,
           ...(instructions && { instructions }),
-          ...(current.serviceTier && { serviceTier: current.serviceTier }),
+          ...(serviceTier && { serviceTier }),
         });
         const usage = compactionUsage(model, result.usage);
         const now = yield* Clock.currentTimeMillis;
@@ -228,24 +216,21 @@ export class OpenAICompactionService extends Context.Service<OpenAICompactionSer
       const inject = Effect.fn("OpenAICompaction.inject")(function* <Payload>(payload: Payload) {
         const config = options.config();
         if (!config?.compaction.enabled) return undefined;
-        const current = yield* readHost((ctx) => ({
+        const { model, branch } = yield* readHost((ctx) => ({
           model: ctx.model,
           branch: ctx.sessionManager.getBranch(),
         }));
-        if (!isEligibleOpenAICompactionModel(current.model)) return undefined;
-        const active = findActiveOpenAICompactionCheckpoint(current.branch, current.model);
+        if (!isEligibleOpenAICompactionModel(model)) return undefined;
+        const active = findActiveOpenAICompactionCheckpoint(branch, model);
         if (!active) return undefined;
-        const model = current.model;
         const observed = yield* SynchronizedRef.get(observedOmissions);
         return yield* Effect.try({
           try: () => {
-            const restored = reconstructOpenAIContext(current.branch, observed);
-            if (restored?.coverageChanged) return undefined;
-            return restored
-              ? injectOpenAICompactionCheckpoint(payload, active, (projection) =>
-                  coveredInput(model, restored, projection),
-                )
-              : undefined;
+            const restored = reconstructOpenAIContext(branch, observed);
+            if (!restored || restored.coverageChanged) return undefined;
+            return injectOpenAICompactionCheckpoint(payload, active, (projection) =>
+              coveredInput(model, restored, projection),
+            );
           },
           catch: () =>
             compactionError("projection", "Unable to project the restored Pi conversation."),

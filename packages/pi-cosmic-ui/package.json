@@ -35,6 +35,7 @@
   "exports": {
     ".": "./index.ts",
     "./activity": "./src/activity/protocol.ts",
+    "./activity/command": "./src/boundary/host-activity-command.ts",
     "./activity/testing": "./src/activity/testing.ts",
     "./activity/view": "./src/activity/view-protocol.ts",
     "./boundary/host-settings-command": "./src/boundary/host-settings-command.ts",

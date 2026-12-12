@@ -37,7 +37,6 @@ import { SubagentService } from "../run/service.ts";
 import { reportFileText } from "../run/state.ts";
 import { AGENT_TOOL_NAME } from "../run/tool-policy.ts";
 import {
-  encodeSubagentContract,
   MAX_CONTRACT_MODEL_CHARS,
   MAX_CONTRACT_TASK_CHARS,
   type AgentReadContract,
@@ -51,15 +50,10 @@ import {
   projectStall,
   readStatusTarget,
 } from "./contract.ts";
+import { toolResult } from "./execute-result.ts";
 import { agentName, listDetails, readDetails, sendDetails } from "./agent-details.ts";
-import { projectReportFile } from "./details-projection.ts";
-import {
-  boundToolOutput,
-  formatRunCard,
-  proposalGuidance,
-  runStallFact,
-  type RunFormatOptions,
-} from "./format.ts";
+import { optionalFields, projectReportFile } from "./details-projection.ts";
+import { formatRunCard, proposalGuidance, runStallFact, type RunFormatOptions } from "./format.ts";
 import type { AgentToolInput } from "./schema.ts";
 import { projectRunRoutePresentation } from "../ui/run-presentation.ts";
 import { isTextFragment } from "./text-fragments.ts";
@@ -136,22 +130,19 @@ const listContract = (result: AgentListResult, now: number): AgentReadContract =
   ...envelope(AGENT_TOOL_NAME.read),
   view: "list",
   agents: Arr.map(result.agents, (entry) => {
-    const profile = knownProfile(entry.profile);
-    const task = metadata(entry.task, MAX_CONTRACT_TASK_CHARS);
     const { run } = entry;
-    const model = run && metadata(projectRunRoutePresentation(run).model, MAX_CONTRACT_MODEL_CHARS);
-    const attention = run && projectAttention(run);
-    const stall = run && projectStall(run, now);
     const outcome = run?.workspaceOutcome;
     return {
       id: entry.id,
       name: agentName(entry),
       kind: entry.kind,
       state: entry.state,
-      ...(entry.parentId !== undefined && { parentId: entry.parentId }),
-      ...(entry.depth !== undefined && { depth: entry.depth }),
-      ...(model !== undefined && { model }),
-      ...(profile !== undefined && { profile }),
+      ...optionalFields({
+        parentId: entry.parentId,
+        depth: entry.depth,
+        model: run && metadata(projectRunRoutePresentation(run).model, MAX_CONTRACT_MODEL_CHARS),
+        profile: knownProfile(entry.profile),
+      }),
       ...knownAgent(entry.agent),
       ...(run !== undefined && { writeIntent: run.writeIntent }),
       ...(run?.workspaceId !== undefined && {
@@ -161,9 +152,11 @@ const listContract = (result: AgentListResult, now: number): AgentReadContract =
           ...(outcome?.status === "proposal" && { changedFileCount: outcome.changedFileCount }),
         },
       }),
-      ...(attention !== undefined && { attention }),
-      ...(stall !== undefined && { stall }),
-      ...(task !== undefined && { task }),
+      ...optionalFields({
+        attention: run && projectAttention(run),
+        stall: run && projectStall(run, now),
+        task: metadata(entry.task, MAX_CONTRACT_TASK_CHARS),
+      }),
       self: entry.self,
     };
   }),
@@ -281,14 +274,13 @@ const readBody = (result: AgentReadResult, options: AgentReadOptions): string =>
     ],
     (section) => Str.isNonEmpty(section.text),
   );
-  let room =
-    MAX_TOOL_OUTPUT_CHARS -
-    Fn.pipe(
-      sections,
-      Arr.map((section) => section.text),
-      Arr.join("\n\n"),
-    ).length;
   const shown = new Map<ReadSection, string>();
+  const body = () =>
+    Arr.join(
+      Arr.map(sections, (section) => shown.get(section) ?? section.text),
+      "\n\n",
+    );
+  let room = MAX_TOOL_OUTPUT_CHARS - body().length;
   for (const section of Arr.sortWith(
     sections,
     (candidate) => candidate.retained?.length ?? 0,
@@ -297,16 +289,9 @@ const readBody = (result: AgentReadResult, options: AgentReadOptions): string =>
     if (section.retained === undefined) continue;
     if (section.retained.length + 1 > room) break;
     room -= section.retained.length + 1;
-    shown.set(section, section.retained);
+    shown.set(section, `${section.text}\n${section.retained}`);
   }
-  return Fn.pipe(
-    sections,
-    Arr.map((section) => {
-      const retained = shown.get(section);
-      return retained === undefined ? section.text : `${section.text}\n${retained}`;
-    }),
-    Arr.join("\n\n"),
-  );
+  return body();
 };
 
 const readContract = (result: AgentReadResult, now: number): AgentReadContract => ({
@@ -376,20 +361,20 @@ export const executeAgentActionEffect = Effect.fn("SubagentTools.agents")(functi
       if (agentIds === undefined) {
         const result = yield* service.agentList(caller);
         const now = yield* Clock.currentTimeMillis;
-        return {
-          content: [{ type: "text", text: boundToolOutput(listText(result, now)) }],
-          details: listDetails(result, now),
-          structuredContent: encodeSubagentContract(listContract(result, now)),
-        } satisfies AgentToolResult<unknown>;
+        return toolResult(
+          listText(result, now),
+          listDetails(result, now),
+          listContract(result, now),
+        );
       }
       const result = yield* service.agentRead(caller, agentIds);
       const now = yield* Clock.currentTimeMillis;
       const options = { caller, parentCwd: callerCwd, verbose: input.args.verbose === true, now };
-      return {
-        content: [{ type: "text", text: boundToolOutput(readBody(result, options)) }],
-        details: readDetails(result, (readout) => readText(readoutDisplayText(readout)), now),
-        structuredContent: encodeSubagentContract(readContract(result, now)),
-      } satisfies AgentToolResult<unknown>;
+      return toolResult(
+        readBody(result, options),
+        readDetails(result, (readout) => readText(readoutDisplayText(readout)), now),
+        readContract(result, now),
+      );
     }
   }
   return Fn.absurd<never>(input);

@@ -22,8 +22,9 @@ import { getFailedStartRecovery } from "../run/launch.ts";
 import { failureFileText, MAX_NAME_CHARS } from "../run/state.ts";
 import { SubagentService, type SubagentServiceContract } from "../run/service.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "../run/model.ts";
+import type { WorkspacePrepared, WorkspaceReview } from "../run/workspace-review.ts";
 import type { WorkspaceReviseOptions } from "../run/workspace-launch.ts";
-import type { WorkspaceIntegrationOutcome } from "../run/workspace-integration.ts";
+import type { WorkspaceApplyResult } from "../run/workspace-apply.ts";
 import { UnavailableWorkspaceArtifactSchema, WorkspaceRecordSchema } from "../workspace/model.ts";
 import {
   MAX_WORKSPACE_CWD_CHARS,
@@ -32,6 +33,7 @@ import {
   type WorkspaceWarning,
 } from "./details-schema.ts";
 import { MAX_PROTOCOL_ID_CHARS } from "../run/limits.ts";
+import { joinLines } from "./text-fragments.ts";
 import { failedStartRecoveryAction } from "./format.ts";
 import {
   WorkspaceParameters,
@@ -39,22 +41,37 @@ import {
   type SubagentWorkspaceInput,
 } from "./schema.ts";
 
-const preparedCwdMetadata = (
-  cwd: string,
-  span: NonNullable<WorkspaceToolDetails["displayContent"]>,
-) => (cwd.length <= 1_024 ? { preparedCwd: cwd } : { displayContent: span });
-
 const result = (
   text: string,
   details: Omit<WorkspaceToolDetails, "version" | "action">,
+  warnings: readonly GuidedWarning[] = [],
 ): AgentToolResult<WorkspaceToolDetails> => ({
-  content: [{ type: "text", text }],
+  content: [
+    {
+      type: "text",
+      text: joinLines(
+        text,
+        ...Arr.map(warnings, (warning) => `Warning: ${warning.detail.message}`),
+      ),
+    },
+  ],
   details: {
     version: 1,
     action: "workspace",
     displayContent: { offset: 0, length: 0 },
     ...details,
+    ...(warnings.length > 0 && {
+      warnings: Arr.map(warnings, ({ detail, ...warning }) => ({
+        ...warning,
+        detail: detail.userMessage,
+      })),
+    }),
   },
+});
+
+const displaySpan = (heading: string, body: string) => ({
+  offset: heading.length + 1,
+  length: body.length,
 });
 
 const MAX_LISTED_PATHS = 8;
@@ -81,13 +98,7 @@ interface GuidedWarning extends Omit<WorkspaceWarning, "detail"> {
   readonly detail: GuidedText;
 }
 
-const warningDetails = (warnings: ReadonlyArray<GuidedWarning>): WorkspaceWarning[] =>
-  Arr.map(warnings, ({ detail, ...warning }) => ({ ...warning, detail: detail.userMessage }));
-
-const warningLines = (warnings: ReadonlyArray<GuidedWarning>): string[] =>
-  Arr.map(warnings, (warning) => `Warning: ${warning.detail.message}`);
-
-function integrationWarnings(outcome: WorkspaceIntegrationOutcome): GuidedWarning[] {
+function integrationWarnings(outcome: WorkspaceApplyResult): GuidedWarning[] {
   const warnings: GuidedWarning[] = [];
   const worker = JSON.stringify(outcome.workerRoot);
   const drifted = outcome.untouchedDriftPaths;
@@ -231,20 +242,14 @@ const executeWorkspaceList = Effect.fn("SubagentTools.workspaceList")(function* 
     ...("orphan" in entry && entry.orphan !== undefined && { orphan: entry.orphan }),
   }));
   return result(
-    Arr.join(
-      [
-        ...lines,
-        ...(listing.unavailable.length > 0
-          ? [
-              "Incomplete worktree metadata: some recovery records are missing, invalid, or unreadable. Their ownership, source identity, and cleanup are unknown; manual recovery is required.",
-            ]
-          : []),
-        omitted === 0
-          ? "End of worktree list."
-          : `${countLabel(omitted, "more worktree")} didn't fit the output and ${omitted === 1 ? "was" : "were"} left out.`,
-        ...(listing.orphans !== undefined && listing.orphans.size > 0 ? [ORPHAN_GUIDANCE] : []),
-      ],
-      "\n",
+    joinLines(
+      ...lines,
+      listing.unavailable.length > 0 &&
+        "Incomplete worktree metadata: some recovery records are missing, invalid, or unreadable. Their ownership, source identity, and cleanup are unknown; manual recovery is required.",
+      omitted === 0
+        ? "End of worktree list."
+        : `${countLabel(omitted, "more worktree")} didn't fit the output and ${omitted === 1 ? "was" : "were"} left out.`,
+      listing.orphans !== undefined && listing.orphans.size > 0 && ORPHAN_GUIDANCE,
     ),
     {
       operation: "list",
@@ -257,80 +262,52 @@ const executeWorkspaceList = Effect.fn("SubagentTools.workspaceList")(function* 
   );
 });
 
-type WorkspaceReceipt = Pick<WorkspaceToolDetails, "operation" | "workspaceId">;
+type WorkspaceReceipt = Pick<WorkspaceToolDetails, "operation" | "writerName"> & {
+  readonly workspaceId: string;
+};
 
-const executeWorkspaceReview = Effect.fn("SubagentTools.workspaceReview")(function* (
-  service: SubagentServiceContract,
-  operation: SubagentWorkspaceInput,
-  receipt: WorkspaceReceipt,
-  callerRunId: string,
-) {
-  const workspaceId = operation.workspaceId ?? "";
-  const review = yield* service.workspaceReview(
-    workspaceId,
-    {
-      ...(operation.revisionId !== undefined && { revisionId: operation.revisionId }),
-      offset: operation.offset ?? 0,
-    },
-    callerRunId,
-  );
-  const prefix = Arr.join(
-    [
-      `Worktree ${workspaceId}; immutable revision ${review.revisionId}.`,
-      `Review characters ${review.offset}..${review.offset + review.text.length} of ${review.totalChars}: a summary of changed files and line counts, then the diff.`,
-      review.nextOffset !== undefined
-        ? `More pages: review workspaceId=${workspaceId} offset=${review.nextOffset}.`
-        : "End of review. Apply it, or prepare it and test in the returned cwd first.",
-      "BEGIN IMMUTABLE REVIEW PAGE",
-    ],
-    "\n",
+const reviewResult = (receipt: WorkspaceReceipt, review: WorkspaceReview) => {
+  const { workspaceId } = receipt;
+  const prefix = joinLines(
+    `Worktree ${workspaceId}; immutable revision ${review.revisionId}.`,
+    `Review characters ${review.offset}..${review.offset + review.text.length} of ${review.totalChars}: a summary of changed files and line counts, then the diff.`,
+    review.nextOffset !== undefined
+      ? `More pages: review workspaceId=${workspaceId} offset=${review.nextOffset}.`
+      : "End of review. Apply it, or prepare it and test in the returned cwd first.",
+    "BEGIN IMMUTABLE REVIEW PAGE",
   );
   return result(Arr.join([prefix, review.text, "END IMMUTABLE REVIEW PAGE"], "\n"), {
     ...receipt,
     revisionId: review.revisionId,
     offset: review.offset,
     totalChars: review.totalChars,
-    displayContent: { offset: prefix.length + 1, length: review.text.length },
+    displayContent: displaySpan(prefix, review.text),
     ...(review.nextOffset !== undefined && { nextOffset: review.nextOffset }),
   });
-});
+};
 
-const executeWorkspacePrepare = Effect.fn("SubagentTools.workspacePrepare")(function* (
-  service: SubagentServiceContract,
-  operation: SubagentWorkspaceInput,
-  receipt: WorkspaceReceipt,
-  callerRunId: string,
-) {
-  const preparation = yield* service.workspacePrepare(
-    operation.workspaceId ?? "",
-    operation.revisionId ?? "",
-    callerRunId,
-  );
-  const prefix = `Prepared revision ${preparation.revisionId}; preparationId=${preparation.preparationId}.`;
-  const cwdLine = `Combined test cwd: ${preparation.cwd}`;
-  const warnings = leftOutWarnings(preparation.leftOutPaths);
+const prepareResult = (receipt: WorkspaceReceipt, preparation: WorkspacePrepared) => {
+  const { workspaceId } = receipt;
+  const { revisionId, preparationId, cwd } = preparation;
+  const prefix = `Prepared revision ${revisionId}; preparationId=${preparationId}.`;
+  const cwdLine = `Combined test cwd: ${cwd}`;
   return result(
-    Arr.join(
-      [
-        prefix,
-        cwdLine,
-        `Run relevant tests in this cwd, which combines the proposal with your current edits; don't edit it. Then apply workspaceId=${operation.workspaceId ?? ""}, which integrates this preparation.`,
-        ...warningLines(warnings),
-      ],
-      "\n",
+    joinLines(
+      prefix,
+      cwdLine,
+      `Run relevant tests in this cwd, which combines the proposal with your current edits; don't edit it. Then apply workspaceId=${workspaceId}, which integrates this preparation.`,
     ),
     {
       ...receipt,
-      revisionId: preparation.revisionId,
-      preparationId: preparation.preparationId,
-      ...(warnings.length > 0 && { warnings: warningDetails(warnings) }),
-      ...preparedCwdMetadata(preparation.cwd, {
-        offset: prefix.length + 1,
-        length: cwdLine.length,
-      }),
+      revisionId,
+      preparationId,
+      ...(cwd.length <= MAX_WORKSPACE_CWD_CHARS
+        ? { preparedCwd: cwd }
+        : { displayContent: displaySpan(prefix, cwdLine) }),
     },
+    leftOutWarnings(preparation.leftOutPaths),
   );
-});
+};
 
 const APPLY_TESTING_LINES = {
   "parent-tested":
@@ -339,39 +316,32 @@ const APPLY_TESTING_LINES = {
     "Untested: apply prepared and integrated in one call, so nothing ran against the combined tree.",
 } as const;
 
-const executeWorkspaceApply = Effect.fn("SubagentTools.workspaceApply")(function* (
-  service: SubagentServiceContract,
-  operation: SubagentWorkspaceInput,
-  receipt: WorkspaceReceipt,
-  callerRunId: string,
-) {
-  const workspaceId = operation.workspaceId ?? "";
-  const applied = yield* service.workspaceApply(
-    workspaceId,
-    { revisionId: operation.revisionId },
-    callerRunId,
-  );
-  const ids = `worktree ${workspaceId}, revision ${applied.revisionId}, preparationId=${applied.preparationId}`;
-  const changed = `Changed files (${applied.changedPathCount}): ${applied.changedPaths.length > 0 ? listedPaths(applied.changedPaths) : "none listed"}${applied.changedPathCount > applied.changedPaths.length ? ` (${applied.changedPathCount - applied.changedPaths.length} not listed)` : ""}`;
+const applyResult = (receipt: WorkspaceReceipt, applied: WorkspaceApplyResult) => {
+  const { revisionId, preparationId, changedPathCount, changedPaths, testing, preparedCwd } =
+    applied;
+  const ids = `worktree ${receipt.workspaceId}, revision ${revisionId}, preparationId=${preparationId}`;
+  const missing = changedPathCount - changedPaths.length;
+  const files = changedPaths.length > 0 ? listedPaths(changedPaths) : "none listed";
+  const changed = `Changed files (${changedPathCount}): ${files}${missing > 0 ? ` (${missing} not listed)` : ""}`;
   const warnings = [...integrationWarnings(applied), ...leftOutWarnings(applied.leftOutPaths)];
-  const heading = Arr.join(
-    [
-      `Applied ${ids} as uncommitted parent edits. The parent index was preserved. Do not stage or commit unless the user asks.`,
-      APPLY_TESTING_LINES[applied.testing],
-    ],
-    "\n",
+  const heading = joinLines(
+    `Applied ${ids} as uncommitted parent edits. The parent index was preserved. Do not stage or commit unless the user asks.`,
+    APPLY_TESTING_LINES[testing],
   );
-  return result(Arr.join([heading, changed, ...warningLines(warnings)], "\n"), {
-    ...receipt,
-    revisionId: applied.revisionId,
-    preparationId: applied.preparationId,
-    changedPathCount: applied.changedPathCount,
-    testing: applied.testing,
-    ...(applied.preparedCwd.length <= 1_024 && { preparedCwd: applied.preparedCwd }),
-    ...(warnings.length > 0 && { warnings: warningDetails(warnings) }),
-    displayContent: { offset: heading.length + 1, length: changed.length },
-  });
-});
+  return result(
+    joinLines(heading, changed),
+    {
+      ...receipt,
+      revisionId,
+      preparationId,
+      changedPathCount,
+      testing,
+      ...(preparedCwd.length <= MAX_WORKSPACE_CWD_CHARS && { preparedCwd }),
+      displayContent: displaySpan(heading, changed),
+    },
+    warnings,
+  );
+};
 
 /**
  * A revision whose successor was admitted and then failed during startup. Its call holds the
@@ -387,14 +357,11 @@ const successorStartFailure = (error: SubagentError): Effect.Effect<never, Subag
       ? failedStartRecoveryAction(admitted)
       : `Review the failure with agent_read ${runId}, then revise again, or apply or discard the worktree.`;
   const lines = (failure: string, warning: string | undefined) =>
-    Arr.join(
-      [
-        `The revision's writer failed during startup: ${failure}`,
-        `Successor runId=${runId} was admitted before it failed.`,
-        ...(admitted.failureFile ? [failureFileText(admitted.failureFile)] : []),
-        ...(warning ? [`Warning: ${warning}`] : []),
-      ],
-      "\n",
+    joinLines(
+      `The revision's writer failed during startup: ${failure}`,
+      `Successor runId=${runId} was admitted before it failed.`,
+      admitted.failureFile && failureFileText(admitted.failureFile),
+      warning && `Warning: ${warning}`,
     );
   const text = withGuidance(
     {
@@ -436,20 +403,30 @@ export const executeWorkspaceAction = Effect.fn("SubagentTools.workspace")(funct
   const service = yield* SubagentService;
   const workspaceId = operation.workspaceId ?? "";
   const writerName = workspaceId ? yield* workspaceWriterName(service, workspaceId) : undefined;
-  const receipt = {
-    operation: operation.action,
-    ...(workspaceId && { workspaceId }),
-    ...(writerName && { writerName }),
-  };
+  const receipt = { operation: operation.action, workspaceId, ...(writerName && { writerName }) };
+  const { revisionId } = operation;
   switch (operation.action) {
     case "list":
       return yield* executeWorkspaceList(service, callerRunId);
     case "review":
-      return yield* executeWorkspaceReview(service, operation, receipt, callerRunId);
+      return reviewResult(
+        receipt,
+        yield* service.workspaceReview(
+          workspaceId,
+          { ...(revisionId !== undefined && { revisionId }), offset: operation.offset ?? 0 },
+          callerRunId,
+        ),
+      );
     case "prepare":
-      return yield* executeWorkspacePrepare(service, operation, receipt, callerRunId);
+      return prepareResult(
+        receipt,
+        yield* service.workspacePrepare(workspaceId, revisionId ?? "", callerRunId),
+      );
     case "apply":
-      return yield* executeWorkspaceApply(service, operation, receipt, callerRunId);
+      return applyResult(
+        receipt,
+        yield* service.workspaceApply(workspaceId, { revisionId }, callerRunId),
+      );
     case "discard":
       yield* service.workspaceDiscard(workspaceId, callerRunId);
       return result("Discarded the worktree proposal; parent files were not changed.", receipt);
@@ -467,20 +444,14 @@ export const executeWorkspaceAction = Effect.fn("SubagentTools.workspace")(funct
       const { run, rebase } = revised.success;
       const conflicts = rebase?.conflictedPaths ?? [];
       const rebased =
-        rebase === undefined
-          ? []
-          : [
-              conflicts.length === 0
-                ? "Rebased: the writer's tree was rebuilt from your current files, and its changes reapplied cleanly."
-                : `Rebased: the writer's tree was rebuilt from your current files, and its changes were reapplied with ${countLabel(conflicts.length, "conflicted file")} the successor was told to resolve first: ${listedPaths(conflicts)}.`,
-            ];
+        rebase &&
+        (conflicts.length === 0
+          ? "Rebased: the writer's tree was rebuilt from your current files, and its changes reapplied cleanly."
+          : `Rebased: the writer's tree was rebuilt from your current files, and its changes were reapplied with ${countLabel(conflicts.length, "conflicted file")} the successor was told to resolve first: ${listedPaths(conflicts)}.`);
       return result(
-        Arr.join(
-          [
-            `Revision requested; successor runId=${run.id}. Await it, then apply or review its new revision; earlier review and preparation no longer apply.`,
-            ...rebased,
-          ],
-          "\n",
+        joinLines(
+          `Revision requested; successor runId=${run.id}. Await it, then apply or review its new revision; earlier review and preparation no longer apply.`,
+          rebased,
         ),
         {
           ...receipt,

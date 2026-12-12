@@ -1,3 +1,4 @@
+import * as Fn from "effect/Function";
 import * as Arr from "effect/Array";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
@@ -13,15 +14,7 @@ interface PreviewEntry {
   readonly component: Component;
 }
 
-const previewEntries = new WeakMap<object, Map<string, PreviewEntry>>();
-
-function entriesFor(state: RendererState): Map<string, PreviewEntry> {
-  const existing = previewEntries.get(state);
-  if (existing) return existing;
-  const created = new Map<string, PreviewEntry>();
-  previewEntries.set(state, created);
-  return created;
-}
+const entriesFor = Fn.memoize(() => new Map<string, PreviewEntry>());
 
 export function cachedPreview(
   state: RendererState,

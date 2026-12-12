@@ -6,8 +6,6 @@ import {
 } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Match from "effect/Match";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { lastIndexOfFrom } from "pi-cosmic-core/text-scan";
@@ -93,71 +91,44 @@ export const managerArrangement = (width: number, height: number): ManagerArrang
 /** `attention` marks work waiting on a person's or agent's reply or decision; it is not a problem. */
 export type ManagerNoticeKind = "info" | "success" | "warning" | "error" | "attention";
 
-const MANAGER_NOTICE_GLYPHS = {
-  info: "ℹ",
-  success: "✓",
-  warning: "⚠",
-  error: "✗",
-  attention: "?",
-} satisfies Readonly<Record<ManagerNoticeKind, string>>;
+const NOTICES = {
+  info: { glyph: SUITE_STATUS_GLYPHS.info, color: "muted" },
+  success: { glyph: SUITE_STATUS_GLYPHS.succeeded, color: "success" },
+  warning: { glyph: SUITE_STATUS_GLYPHS.warning, color: "warning" },
+  error: { glyph: SUITE_STATUS_GLYPHS.failed, color: "error" },
+  attention: { glyph: SUITE_STATUS_GLYPHS.waiting, color: "accent" },
+} as const;
 
-export const managerNoticeGlyph = (kind: ManagerNoticeKind): string => MANAGER_NOTICE_GLYPHS[kind];
-
-const MANAGER_NOTICE_COLORS = {
-  info: "muted",
-  success: "success",
-  warning: "warning",
-  error: "error",
-  attention: "accent",
-} as const satisfies Readonly<Record<ManagerNoticeKind, string>>;
-
-export const managerNoticeColor = (kind: ManagerNoticeKind) => MANAGER_NOTICE_COLORS[kind];
+export const managerNoticeGlyph = (kind: ManagerNoticeKind): string => NOTICES[kind].glyph;
+export const managerNoticeColor = (kind: ManagerNoticeKind) => NOTICES[kind].color;
 
 type ManagerStateGlyphKind = "paused" | "done" | "failed" | "stopped" | "stopping";
 export type ManagerActivityKind = "pending" | "running" | "waiting" | ManagerStateGlyphKind;
 export type ManagerStatusColor = "accent" | "success" | "warning" | "error" | "muted" | "dim";
 
-const MANAGER_STATE_GLYPHS = {
-  paused: "‖",
-  done: "✓",
-  failed: "✗",
-  stopped: "⊘",
-  stopping: "◒",
-} satisfies Readonly<Record<ManagerStateGlyphKind, string>>;
-
 export const managerStateGlyph = (kind: ManagerStateGlyphKind): string =>
-  MANAGER_STATE_GLYPHS[kind];
+  SUITE_STATUS_GLYPHS[kind === "done" ? "succeeded" : kind];
 
-export const managerActivityGlyph = (kind: ManagerActivityKind, frame = 0): string =>
-  Match.value(kind).pipe(
-    Match.when("pending", () => startingSpinnerFrame(frame)),
-    Match.when("running", () => frameAt(BRAILLE_SPINNER_FRAMES, frame, "⠋")),
-    Match.when("waiting", () => managerNoticeGlyph("attention")),
-    Match.orElse(managerStateGlyph),
-  );
-
-export const managerActivityColor = (kind: ManagerActivityKind): ManagerStatusColor => {
-  if (kind === "pending" || kind === "running") return "accent";
-  if (kind === "waiting") return managerNoticeColor("attention");
-  if (kind === "done") return "success";
-  if (kind === "failed") return "error";
-  if (kind === "stopped" || kind === "paused") return "muted";
-  return "warning";
+export const managerActivityGlyph = (kind: ManagerActivityKind, frame = 0): string => {
+  if (kind === "pending") return startingSpinnerFrame(frame);
+  if (kind === "running") return frameAt(BRAILLE_SPINNER_FRAMES, frame, "⠋");
+  return kind === "waiting" ? managerNoticeGlyph("attention") : managerStateGlyph(kind);
 };
 
-const MANAGER_ACTIVITY_LABELS = {
-  pending: "starting",
-  running: "running",
-  waiting: "waiting",
-  paused: "paused",
-  stopping: "stopping",
-  done: "finished",
-  failed: "failed",
-  stopped: "stopped",
-} satisfies Readonly<Record<ManagerActivityKind, string>>;
+const ACTIVITY = {
+  pending: { label: "starting", color: "accent" },
+  running: { label: "running", color: "accent" },
+  waiting: { label: "waiting", color: "accent" },
+  paused: { label: "paused", color: "muted" },
+  stopping: { label: "stopping", color: "warning" },
+  done: { label: "finished", color: "success" },
+  failed: { label: "failed", color: "error" },
+  stopped: { label: "stopped", color: "muted" },
+} as const;
 
-export const managerActivityLabel = (kind: ManagerActivityKind): string =>
-  MANAGER_ACTIVITY_LABELS[kind];
+export const managerActivityColor = (kind: ManagerActivityKind): ManagerStatusColor =>
+  ACTIVITY[kind].color;
+export const managerActivityLabel = (kind: ManagerActivityKind): string => ACTIVITY[kind].label;
 
 /**
  * The words each status glyph already says, which a fact beside it on the same row would only
@@ -179,12 +150,12 @@ export const STATUS_GLYPH_WORDS = {
 export type StatusGlyphMeaning = keyof typeof STATUS_GLYPH_WORDS;
 
 /** What an Activity glyph says in words; `?` says nothing a word beside it repeats. */
-export const managerActivityMeaning = (kind: ManagerActivityKind): StatusGlyphMeaning | undefined =>
-  Match.value(kind).pipe(
-    Match.whenOr("pending", "running", () => "running" as const),
-    Match.when("waiting", () => undefined),
-    Match.orElse((state) => state),
-  );
+export const managerActivityMeaning = (
+  kind: ManagerActivityKind,
+): StatusGlyphMeaning | undefined => {
+  if (kind === "waiting") return undefined;
+  return kind === "pending" ? "running" : kind;
+};
 
 const saysGlyphWord = (meaning: StatusGlyphMeaning, text: string): boolean => {
   const words: ReadonlyArray<string> = STATUS_GLYPH_WORDS[meaning];
@@ -297,7 +268,7 @@ const breakWideWord = (word: string, firstWidth: number, restWidth: number): str
       Str.isNonEmpty,
     );
     rows.push(...chunks.slice(0, -1));
-    current = Option.getOrElse(Arr.last(chunks), () => "");
+    current = chunks.at(-1) ?? "";
   }
   if (current) rows.push(current);
   return rows;
@@ -311,7 +282,7 @@ const meaningfulHead = (restWidth: number): number => Math.min(8, Math.ceil(rest
 const wrapUnits = (text: string): string[] => {
   const units: string[] = [];
   for (const word of Str.split(text, " ")) {
-    const previous = Option.getOrUndefined(Arr.last(units));
+    const previous = units.at(-1);
     if (previous === "→" || previous === "·") units[units.length - 1] = `${previous} ${word}`;
     else units.push(word);
   }
@@ -355,7 +326,7 @@ export const wrapWords = (text: string, firstWidth: number, restWidth: number): 
     }
     if (filled) rows.push(filled);
     rows.push(...tail.slice(0, -1));
-    current = Option.getOrElse(Arr.last(tail), () => "");
+    current = tail.at(-1) ?? "";
   }
   if (current || rows.length === 0) rows.push(current);
   return rows;
@@ -399,7 +370,7 @@ export const wrapFacts = (facts: string, width: number, hangingIndent = "  "): s
       (row, index) => (index === 0 ? row : `${under}${row}`),
     );
     lines.push(...rows.slice(0, -1));
-    current = Option.getOrElse(Arr.last(rows), () => "");
+    current = rows.at(-1) ?? "";
   }
   if (current) lines.push(current);
   return Arr.map(lines, (line, index) => (index === 0 ? line : `${hanging}${line}`));

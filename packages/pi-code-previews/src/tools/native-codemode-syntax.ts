@@ -1,20 +1,6 @@
 import * as Arr from "effect/Array";
 import type { AnyNode } from "acorn";
 
-export type SyntaxNodeType = AnyNode["type"];
-export type SyntaxNode<Type extends SyntaxNodeType> = Extract<AnyNode, { readonly type: Type }>;
-
-export function syntaxNodeGuard<const Types extends readonly SyntaxNodeType[]>(
-  types: Types,
-): (node: AnyNode) => node is SyntaxNode<Types[number]> {
-  const members: ReadonlySet<SyntaxNodeType> = new Set(types);
-  return (node): node is SyntaxNode<Types[number]> => members.has(node.type);
-}
-
-export function unhandledSyntax(node: never): never {
-  throw new Error("Unhandled syntax node", { cause: node });
-}
-
 const present = <T>(value: T | null | undefined): T[] =>
   value === null || value === undefined ? [] : [value];
 

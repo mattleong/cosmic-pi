@@ -14,7 +14,7 @@ import {
   type SubagentError,
   withGuidance,
 } from "./errors.ts";
-import { isCleanupOwed, type RunContext, type RunRecord } from "./internal.ts";
+import { runLock, isCleanupOwed, type RunContext, type RunRecord } from "./internal.ts";
 import {
   isActiveRunState,
   type StartSubagentRequest,
@@ -269,23 +269,21 @@ export interface WorkspaceControlContext extends WorkspaceControlDependencies {
 const WRITER_CLEANUP_WAIT = "30 seconds";
 
 /** A workspace error's text: its message and detail, then, for the model only, its remedy. */
-export const workspaceErrorText = (error: {
-  readonly message: string;
-  readonly detail?: string | undefined;
-  readonly remedy?: string | undefined;
-}): GuidedText => {
+export const workspaceErrorText = (error: WorkspaceFailure): GuidedText => {
   const facts = error.detail === undefined ? error.message : `${error.message}\n${error.detail}`;
   return error.remedy === undefined
     ? guidedText(facts)
     : withGuidance(facts, `Remedy: ${error.remedy}`, "\n");
 };
 
-export const mapWorkspaceError = (error: {
+interface WorkspaceFailure {
   readonly message: string;
   readonly detail?: string | undefined;
   readonly remedy?: string | undefined;
   readonly code?: string | undefined;
-}) => invalid(error.code ?? "workspace_operation_failed", workspaceErrorText(error));
+}
+export const mapWorkspaceError = (error: WorkspaceFailure) =>
+  invalid(error.code ?? "workspace_operation_failed", workspaceErrorText(error));
 
 export const isWithin = (cwd: string, root: string) =>
   cwd === root || Fn.pipe(cwd, Str.startsWith(`${Fn.pipe(root, Str.replace(/\/$/, ""))}/`));
@@ -443,41 +441,36 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
       );
     return binding;
   });
-  const awaitWriterCleanup = (workspaceId: string) =>
-    dependencies
-      .withLock(
-        Effect.sync(() => {
-          const record = state.bindings.get(workspaceId)?.record;
-          return record &&
-            !isActiveRunState(record.view.state) &&
-            (record.cleanupDisposition === "pending" ||
-              (record.cleanupDisposition === "none" && record.process !== undefined))
-            ? record.cleanupSettlement
-            : undefined;
-        }),
-      )
-      .pipe(
-        Effect.flatMap((settlement) =>
-          settlement === undefined
-            ? Effect.void
-            : Deferred.await(settlement).pipe(
-                Effect.asVoid,
-                Effect.timeoutOrElse({
-                  duration: WRITER_CLEANUP_WAIT,
-                  orElse: () =>
-                    Effect.fail(
-                      invalid(
-                        "workspace_process_unsettled",
-                        withGuidance(
-                          "The workspace writer's process cleanup is still settling.",
-                          "Retry shortly.",
-                        ),
-                      ),
-                    ),
-                }),
+  const locked = runLock(dependencies.withLock);
+  const awaitWriterCleanup = Effect.fn("SubagentWorkspace.awaitWriterCleanup")(function* (
+    workspaceId: string,
+  ) {
+    const settlement = yield* locked.sync(() => {
+      const record = state.bindings.get(workspaceId)?.record;
+      return record &&
+        !isActiveRunState(record.view.state) &&
+        (record.cleanupDisposition === "pending" ||
+          (record.cleanupDisposition === "none" && record.process !== undefined))
+        ? record.cleanupSettlement
+        : undefined;
+    });
+    if (!settlement) return;
+    yield* Deferred.await(settlement).pipe(
+      Effect.timeoutOrElse({
+        duration: WRITER_CLEANUP_WAIT,
+        orElse: () =>
+          Effect.fail(
+            invalid(
+              "workspace_process_unsettled",
+              withGuidance(
+                "The workspace writer's process cleanup is still settling.",
+                "Retry shortly.",
               ),
-        ),
-      );
+            ),
+          ),
+      }),
+    );
+  });
   const releaseExclusionLocked = (exclusion: WorkspaceExclusion) => {
     if (!state.exclusions.delete(exclusion)) return;
     const released = state.exclusionReleased;
@@ -492,8 +485,7 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
         ),
       ),
       (claim) => runInSessionScope(dependencies.ownerScope, work(claim)),
-      ({ exclusion }) =>
-        dependencies.withLock(Effect.sync(() => releaseExclusionLocked(exclusion))),
+      ({ exclusion }) => locked.sync(() => releaseExclusionLocked(exclusion)),
     );
   return {
     ...dependencies,

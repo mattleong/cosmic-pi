@@ -28,13 +28,6 @@ const isProjectionError = Schema.is(ProjectionError);
 
 const projectionError = (path: string, message: string) => ProjectionError.make({ path, message });
 
-const unsupported = (path: string, kind: string): never => {
-  throw projectionError(path, `Projection snapshot value at ${path} is not plain data (${kind}).`);
-};
-
-const childPath = (path: string, key: string | number): string =>
-  Predicate.isNumber(key) ? `${path}[${key}]` : `${path}.${key}`;
-
 /** A snapshot location, formatted only when a check fails. */
 interface SnapshotPath {
   readonly parent: SnapshotPath | undefined;
@@ -43,29 +36,26 @@ interface SnapshotPath {
 
 const rootPath: SnapshotPath = { parent: undefined, key: "$" };
 
-const formatPath = (path: SnapshotPath): string =>
-  path.parent === undefined ? `${path.key}` : childPath(formatPath(path.parent), path.key);
+const formatPath = ({ parent, key }: SnapshotPath): string => {
+  if (!parent) return String(key);
+  const prefix = formatPath(parent);
+  return Predicate.isNumber(key) ? `${prefix}[${key}]` : `${prefix}.${key}`;
+};
 
-const unsupportedAt = (path: SnapshotPath, kind: string): never =>
-  unsupported(formatPath(path), kind);
+const unsupportedAt = (location: SnapshotPath, kind: string): never => {
+  const path = formatPath(location);
+  throw projectionError(path, `Projection snapshot value at ${path} is not plain data (${kind}).`);
+};
 
-const unsupportedChild = (parent: SnapshotPath, key: string | number, kind: string): never =>
-  unsupportedAt({ parent, key }, kind);
+function unsupportedChild(parent: SnapshotPath, key: string | number, kind: string): never {
+  return unsupportedAt({ parent, key }, kind);
+}
 
 /**
  * Containers this copy of core validated, copied, and deeply froze. Their contents can no longer
  * change, so later snapshots reuse them by reference instead of validating and copying them again.
  */
 const frozenByCore = new WeakSet<object>();
-
-interface SnapshotWalk {
-  /** Finished copies by source container, so shared references stay shared. */
-  readonly copies: Map<object, object>;
-  readonly activePaths: Map<object, SnapshotPath>;
-  firstProxy: object | undefined;
-}
-
-type CopiedEntry = readonly [key: string | number, copy: object];
 
 const checkedPrimitive = <Value>(
   value: Value,
@@ -83,110 +73,70 @@ const checkedPrimitive = <Value>(
   return value;
 };
 
-const copyChild = <Value>(
-  walk: SnapshotWalk,
-  value: Value,
-  parent: SnapshotPath,
-  key: string | number,
-) => {
-  if (!Predicate.isObjectOrArray(value)) return checkedPrimitive(value, parent, key);
-  if (frozenByCore.has(value)) return value;
-  const activePath = walk.activePaths.get(value);
-  if (activePath !== undefined)
-    unsupportedChild(parent, key, `cyclic reference to ${formatPath(activePath)}`);
-  return walk.copies.get(value) ?? copyContainer(walk, value, { parent, key });
-};
-
-/** Copies a validated data property's value, recording it when the copy is a new container. */
-const copyEntry = (
-  walk: SnapshotWalk,
-  copied: Array<CopiedEntry>,
-  descriptor: PropertyDescriptor,
-  parent: SnapshotPath,
-  key: string | number,
-): void => {
-  const value: unknown = descriptor.value;
-  const copy = copyChild(walk, value, parent, key);
-  if (copy !== value && Predicate.isObjectOrArray(copy)) copied.push([key, copy]);
-};
-
-const copyArray = <Entries extends ReadonlyArray<unknown>>(
-  walk: SnapshotWalk,
-  entries: Entries,
-  path: SnapshotPath,
-): Entries => {
-  if (Reflect.ownKeys(entries).length !== entries.length + 1)
-    unsupportedAt(path, "array with extra or symbol-keyed properties");
-  const copied: Array<CopiedEntry> = [];
-  for (let index = 0; index < entries.length; index++) {
-    const descriptor = Object.getOwnPropertyDescriptor(entries, index);
-    if (!descriptor) unsupportedChild(path, index, "sparse array entry");
-    else if (!("value" in descriptor) || !descriptor.enumerable)
-      unsupportedChild(path, index, "non-data array entry");
-    else copyEntry(walk, copied, descriptor, path, index);
-  }
-  // Every entry is now known to be enumerable data, so copying reads no accessors.
-  const copy = Object.assign([], entries);
-  for (const [index, child] of copied) Reflect.set(copy, index, child);
-  return copy;
-};
-
-const copyRecord = <Container extends object>(
-  walk: SnapshotWalk,
-  record: Container,
-  path: SnapshotPath,
-): Container => {
-  const prototype: unknown = Object.getPrototypeOf(record);
-  if (prototype !== Object.prototype && prototype !== null) {
-    const owner = Predicate.hasProperty(prototype, "constructor")
-      ? prototype.constructor
-      : undefined;
-    unsupportedAt(path, Predicate.isFunction(owner) ? owner.name : "non-plain object");
-  }
-  const ownKeys = Reflect.ownKeys(record);
-  if (!Arr.every(ownKeys, (key) => Predicate.isString(key)))
-    return unsupportedAt(path, "symbol-keyed property");
-  const copied: Array<CopiedEntry> = [];
-  for (const key of ownKeys) {
-    const descriptor = Object.getOwnPropertyDescriptor(record, key);
-    if (!descriptor) unsupportedChild(path, key, "missing property descriptor");
-    else if (!("value" in descriptor)) unsupportedChild(path, key, "accessor");
-    else if (!descriptor.enumerable) unsupportedChild(path, key, "non-enumerable property");
-    else copyEntry(walk, copied, descriptor, path, key);
-  }
-  // Every property is now known to be enumerable data, so spreading reads no accessors. Spread
-  // also defines an own `__proto__` key as data rather than changing the copy's prototype.
-  const copy = { ...record };
-  for (const [key, child] of copied) Reflect.set(copy, key, child);
-  return copy;
-};
-
-/** Validates a container depth-first and returns its frozen copy, which later snapshots reuse. */
-const copyContainer = <Container extends object>(
-  walk: SnapshotWalk,
-  container: Container,
-  path: SnapshotPath,
-): Container => {
-  if (nodeIsProxy(container)) walk.firstProxy ??= container;
-  walk.activePaths.set(container, path);
-  const copy = Arr.isArray(container)
-    ? copyArray(walk, container, path)
-    : copyRecord(walk, container, path);
-  walk.activePaths.delete(container);
-  Object.freeze(copy);
-  frozenByCore.add(copy);
-  walk.copies.set(container, copy);
-  return copy;
-};
-
 export const freezeSnapshot = <Snapshot>(snapshot: Snapshot): Snapshot => {
   if (!Predicate.isObjectOrArray(snapshot)) return checkedPrimitive(snapshot, undefined, "$");
   if (frozenByCore.has(snapshot)) return snapshot;
-  const walk: SnapshotWalk = { copies: new Map(), activePaths: new Map(), firstProxy: undefined };
-  const copy = copyContainer(walk, snapshot, rootPath);
+  // Preserve shared references, but reject cyclic ones and report the path back to the ancestor.
+  const copies = new Map<object, object>();
+  const active = new Map<object, SnapshotPath>();
+  let firstProxy: object | undefined;
+  const copyContainer = <Container extends object>(
+    source: Container,
+    parent: SnapshotPath,
+  ): Container => {
+    if (nodeIsProxy(source)) firstProxy ??= source;
+    active.set(source, parent);
+    const copied: Array<readonly [string | number, object]> = [];
+    const array = Arr.isArray(source);
+    const copyEntry = (key: string | number) => {
+      const descriptor = Object.getOwnPropertyDescriptor(source, key);
+      if (!descriptor)
+        unsupportedChild(parent, key, array ? "sparse array entry" : "missing property descriptor");
+      if (!("value" in descriptor) || !descriptor.enumerable) {
+        const reason = "value" in descriptor ? "non-enumerable property" : "accessor";
+        unsupportedChild(parent, key, array ? "non-data array entry" : reason);
+      }
+      const value: unknown = descriptor.value;
+      if (!Predicate.isObjectOrArray(value)) {
+        checkedPrimitive(value, parent, key);
+        return;
+      }
+      if (frozenByCore.has(value)) return;
+      const ancestor = active.get(value);
+      if (ancestor) unsupportedChild(parent, key, `cyclic reference to ${formatPath(ancestor)}`);
+      copied.push([key, copies.get(value) ?? copyContainer(value, { parent, key })]);
+    };
+    if (array) {
+      if (Reflect.ownKeys(source).length !== source.length + 1)
+        unsupportedAt(parent, "array with extra or symbol-keyed properties");
+      for (let index = 0; index < source.length; index++) copyEntry(index);
+    } else {
+      const prototype: unknown = Object.getPrototypeOf(source);
+      if (prototype !== Object.prototype && prototype !== null) {
+        const owner = Predicate.hasProperty(prototype, "constructor")
+          ? prototype.constructor
+          : undefined;
+        unsupportedAt(parent, Predicate.isFunction(owner) ? owner.name : "non-plain object");
+      }
+      const keys = Reflect.ownKeys(source);
+      if (!Arr.every(keys, Predicate.isString))
+        return unsupportedAt(parent, "symbol-keyed property");
+      for (const key of keys) copyEntry(key);
+    }
+    // Every entry is now known to be enumerable data. Spread defines an own `__proto__`
+    // property as data rather than changing the record copy's prototype.
+    const copy = array ? Object.assign([], source) : { ...source };
+    for (const [key, child] of copied) Reflect.set(copy, key, child);
+    active.delete(source);
+    Object.freeze(copy);
+    frozenByCore.add(copy);
+    copies.set(source, copy);
+    return copy;
+  };
+  const copy = copyContainer(snapshot, rootPath);
   // The structured clone this copy replaces rejected proxies once validation passed; cloning
   // the first one natively throws the same DataCloneError.
-  if (walk.firstProxy !== undefined) structuredClone(walk.firstProxy);
+  if (firstProxy !== undefined) structuredClone(firstProxy);
   return copy;
 };
 

@@ -1,4 +1,4 @@
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { expect, layer } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -31,6 +31,40 @@ const checkpointedSession = (cwd: string) => {
   const retained = manager.appendMessage({ role: "user", content: "tail question", timestamp: 2 });
   appendCheckpoint(manager, retained);
   return manager;
+};
+
+type Compactions = OpenAICompactionService["Service"];
+const pauseService = (
+  wrap: (service: Compactions, gate: Effect.Effect<void>) => Partial<Compactions>,
+) => {
+  const started = deferredPromise();
+  const gate = deferredPromise();
+  const pause = Effect.promise(() => {
+    started.resolve();
+    return gate.promise;
+  });
+  const make = OpenAICompactionService.make;
+  vi.spyOn(OpenAICompactionService, "make").mockImplementation((options) =>
+    make(options).pipe(Effect.map((service) => ({ ...service, ...wrap(service, pause) }))),
+  );
+  return { started: Effect.promise(() => started.promise), release: () => gate.resolve() };
+};
+
+// Invoke shutdown immediately, while the prior hook's promise is still pending.
+const retire = <A>(
+  h: Effect.Success<ReturnType<typeof extensionHarness>>,
+  ctx: ExtensionContext,
+  pending: A | Promise<A>,
+) => {
+  const shutdown = h.handlers.get("session_shutdown")[0]!(
+    { type: "session_shutdown", reason: "quit" },
+    ctx,
+  );
+  return Effect.gen(function* () {
+    const result = yield* Effect.promise(() => Promise.resolve(pending));
+    yield* Effect.promise(() => Promise.resolve(shutdown));
+    return result;
+  });
 };
 
 layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
@@ -98,33 +132,22 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
 
   it.effect("shutdown cancels delayed compaction without late projection", () =>
     Effect.gen(function* () {
-      const started = deferredPromise();
-      const gate = deferredPromise();
-      const make = OpenAICompactionService.make;
       const projected = vi.fn();
-      vi.spyOn(OpenAICompactionService, "make").mockImplementation((options) =>
-        make(options).pipe(
-          Effect.map((service) => ({
-            ...service,
-            compact: (event) =>
-              Effect.promise(() => {
-                started.resolve();
-                return gate.promise;
-              }).pipe(
-                Effect.andThen(Effect.sync(projected)),
-                Effect.andThen(service.compact(event)),
-              ),
-          })),
-        ),
-      );
+      const gate = pauseService((service, pause) => ({
+        compact: (event) =>
+          pause.pipe(
+            Effect.andThen(Effect.sync(projected)),
+            Effect.andThen(service.compact(event)),
+          ),
+      }));
       const h = yield* extensionHarness({ config: { compaction: { enabled: true } } });
       yield* h.emit("session_start");
       const pending = h.handlers.get("session_before_compact")[0]!(beforeCompactEvent(), h.ctx);
-      yield* Effect.promise(() => started.promise);
+      yield* gate.started;
       h.notify.mockClear();
       yield* h.emit("session_shutdown");
       expect(yield* Effect.promise(() => Promise.resolve(pending))).toEqual({ cancel: true });
-      gate.resolve();
+      gate.release();
       yield* Effect.yieldNow;
       expect(projected).not.toHaveBeenCalled();
       expect(h.notify).not.toHaveBeenCalled();
@@ -165,21 +188,9 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
       `aborted checkpoint injection cannot regain authority from ${replacement ? "a new signal" : "a cleared signal"}`,
       () =>
         Effect.gen(function* () {
-          const started = deferredPromise();
-          const gate = deferredPromise();
-          const make = OpenAICompactionService.make;
-          vi.spyOn(OpenAICompactionService, "make").mockImplementation((options) =>
-            make(options).pipe(
-              Effect.map((service) => ({
-                ...service,
-                inject: (payload) =>
-                  Effect.promise(() => {
-                    started.resolve();
-                    return gate.promise;
-                  }).pipe(Effect.andThen(service.inject(payload))),
-              })),
-            ),
-          );
+          const gate = pauseService((service, pause) => ({
+            inject: (payload) => pause.pipe(Effect.andThen(service.inject(payload))),
+          }));
           const controller = new AbortController();
           let signal: AbortSignal | undefined = controller.signal;
           const h = yield* extensionHarness({ config: { compaction: { enabled: true } } });
@@ -196,10 +207,10 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
             { type: "before_provider_request", payload: { input: [] } },
             ctx,
           );
-          yield* Effect.promise(() => started.promise);
+          yield* gate.started;
           controller.abort();
           signal = replacement;
-          gate.resolve();
+          gate.release();
           expect(yield* Effect.promise(() => Promise.resolve(pending))).toBeUndefined();
           yield* h.emit("session_shutdown");
         }),
@@ -214,14 +225,7 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
         { type: "before_provider_request", payload: {} },
         h.ctx,
       );
-      const shutdown = h.handlers.get("session_shutdown")[0]!(
-        { type: "session_shutdown", reason: "quit" },
-        h.ctx,
-      );
-
-      const result = yield* Effect.promise(() => Promise.resolve(pending));
-      yield* Effect.promise(() => Promise.resolve(shutdown));
-
+      const result = yield* retire(h, h.ctx, pending);
       expect(result).toBeUndefined();
     }),
   );
@@ -237,14 +241,7 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
         { type: "context_with_system", messages: manager.buildSessionContext().messages },
         ctx,
       );
-      const shutdown = h.handlers.get("session_shutdown")[0]!(
-        { type: "session_shutdown", reason: "quit" },
-        ctx,
-      );
-
-      const result = yield* Effect.promise(() => Promise.resolve(pending));
-      yield* Effect.promise(() => Promise.resolve(shutdown));
-
+      const result = yield* retire(h, ctx, pending);
       expect(result).toBeUndefined();
       expect(ctx.abort).not.toHaveBeenCalled();
       expect(h.notify).not.toHaveBeenCalled();
@@ -260,14 +257,7 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
         beforeCompactEvent(yield* Effect.abortSignal),
         h.ctx,
       );
-      const shutdown = h.handlers.get("session_shutdown")[0]!(
-        { type: "session_shutdown", reason: "quit" },
-        h.ctx,
-      );
-
-      const result = yield* Effect.promise(() => Promise.resolve(pending));
-      yield* Effect.promise(() => Promise.resolve(shutdown));
-
+      const result = yield* retire(h, h.ctx, pending);
       expect(result).toEqual({ cancel: true });
       expect(h.notify).not.toHaveBeenCalled();
     }),

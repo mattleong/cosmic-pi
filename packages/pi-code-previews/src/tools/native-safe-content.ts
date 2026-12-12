@@ -1,4 +1,5 @@
 import { Text, type Component } from "@earendil-works/pi-tui";
+import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
@@ -105,33 +106,37 @@ export function nativeFailureIssue(text: string, code: string, fallback: string)
 
 export function safeContent(build: () => Component, fallback: string | Component): Component {
   const plain = Predicate.isString(fallback) ? plainText(fallback) : fallback;
-  let body: Component;
   try {
-    body = build();
+    const { render, invalidate } = guardContent(build(), plain);
+    return { render, invalidate };
   } catch {
     return plain;
   }
+}
+
+/** Retire a failed component permanently. Never replay a provider callback on redraw. */
+export function guardContent(body: Component, plain: Component, onFailure?: () => void) {
   let failed = false;
+  const guarded = <A>(run: () => A, fallback: () => A): A => {
+    if (!failed)
+      try {
+        return run();
+      } catch {
+        failed = true;
+        onFailure?.();
+      }
+    return fallback();
+  };
   return {
-    render(width) {
-      if (!failed) {
-        try {
-          return body.render(width);
-        } catch {
-          failed = true;
-        }
-      }
-      return plain.render(width);
-    },
-    invalidate() {
-      if (!failed) {
-        try {
-          body.invalidate();
-        } catch {
-          failed = true;
-        }
-      }
+    render: (width) =>
+      guarded(
+        () => body.render(width),
+        () => plain.render(width),
+      ),
+    invalidate: () => {
+      guarded(() => body.invalidate(), Fn.constVoid);
       plain.invalidate();
     },
-  };
+    handleMouse: (event) => guarded(() => body.handleMouse?.(event), Fn.constUndefined),
+  } satisfies Component;
 }

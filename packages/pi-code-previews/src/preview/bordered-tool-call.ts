@@ -30,16 +30,10 @@ interface BorderState {
 
 type BorderColorKey = "borderMuted" | "accent" | "warning" | "success" | "error";
 
-const borderStates = new WeakMap<object, BorderState>();
+const borderStateFor = Fn.memoize<object, BorderState>(() => ({}));
 
-export function borderState(context: { readonly state: unknown }): BorderState {
-  const owner = context.state;
-  if (!Predicate.isObject(owner)) return {};
-  const existing = borderStates.get(owner);
-  if (existing) return existing;
-  const created: BorderState = {};
-  borderStates.set(owner, created);
-  return created;
+export function borderState({ state }: { readonly state: unknown }): BorderState {
+  return Predicate.isObject(state) ? borderStateFor(state) : {};
 }
 
 /**

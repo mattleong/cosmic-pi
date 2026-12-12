@@ -203,9 +203,8 @@ export function registerOpenAIImage(
     parameters: TOOL_PARAMS,
     prepareArguments: prepareImageArguments,
     outputSchema: IMAGE_OUTPUT_SCHEMA,
-    renderCall: (args, theme, context) => renderImageCall(args, theme, context),
-    renderResult: (result, options, theme, context) =>
-      renderImageResult(result, options, theme, context),
+    renderCall: renderImageCall,
+    renderResult: renderImageResult,
     execute(_id, params, signal, onUpdate, ctx) {
       if (!isCurrent()) return retired();
       noteCwd(ctx);

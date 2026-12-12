@@ -21,6 +21,7 @@ import {
   activityKey,
   type ActivityEnvelope,
   type ActivityItem,
+  type ActivityProviderOptions,
 } from "../src/activity/protocol.ts";
 import type { ActivityRow } from "../src/activity/model.ts";
 const item = (revision = "1"): ActivityItem => ({
@@ -36,21 +37,23 @@ const throwingCallback = () => {
 };
 // Hosts admit provider envelopes through the protocol schema.
 const envelope = Schema.decodeUnknownSync(ActivityEnvelopeSchema);
-const registration = (
-  token: ActivityEnvelope["token"],
-  invoke = () => Promise.resolve(),
-  items: readonly ActivityItem[] = [item()],
-): ActivityEnvelope =>
+type Registration<Detail> = Pick<ActivityEnvelope, "token" | "providerId" | "items"> & {
+  invoke: ActivityProviderOptions["invoke"];
+  getDetail: () => Detail;
+  acknowledge: (available: boolean) => void | Promise<void>;
+};
+const registration = <Detail>(overrides: Partial<Registration<Detail>> = {}): ActivityEnvelope =>
   envelope({
     version: 1,
     sessionId: "session",
     providerId: "tasks",
-    token,
+    token: {},
     hostToken: {},
     operation: "register",
-    items,
-    invoke,
+    items: [item()],
+    invoke: () => Promise.resolve(),
     acknowledge: () => undefined,
+    ...overrides,
   });
 const action = (row: ActivityRow): ActivityActionRequest => ({
   key: row.key,
@@ -70,40 +73,19 @@ const recordingService = (connect?: ActivityServiceOptions["connect"]) =>
       },
       ...(connect && { connect }),
     });
-    const register = (
-      items: ActivityEnvelope["items"],
-      overrides: Partial<ActivityEnvelope> = {},
-    ): ActivityEnvelope => ({
-      ...registration({}),
-      items,
-      acknowledge: (next) => {
-        available = next;
-      },
-      ...overrides,
-    });
-    const rejectsEach = (
-      event: ActivityEnvelope,
-      snapshots: ReadonlyArray<ActivityEnvelope["items"]>,
-    ) =>
-      Effect.forEach(
-        snapshots,
-        (items) =>
-          Effect.gen(function* () {
-            yield* service.receive(event);
-            expect(available).toBe(true);
-            expect(rows).not.toEqual([]);
-            yield* Effect.flip(service.receive({ ...event, operation: "publish", items }));
-            expect([rows, starting, available]).toEqual([[], 0, false]);
-          }),
-        { discard: true },
-      );
+    const register = (items: ActivityEnvelope["items"]) =>
+      registration({
+        items,
+        acknowledge: (next) => {
+          available = next;
+        },
+      });
     return {
       service,
       rows: () => rows,
       starting: () => starting,
       available: () => available,
       register,
-      rejectsEach,
     };
   });
 const near = (limit: number) => `${Fn.pipe("a", Str.repeat(limit - 8))} token=x`;
@@ -114,12 +96,12 @@ describe("activity service", () => {
     () =>
       Effect.gen(function* () {
         const { service, rows } = yield* recordingService();
-        const original = { ...registration({}), providerId: "provider-0" };
+        const original = registration({ providerId: "provider-0" });
         yield* service.receive(original);
         const originalAction = action(rows()[0]!);
         for (let index = 1; index < 32; index++)
-          yield* service.receive({ ...registration({}), providerId: `provider-${index}` });
-        yield* service.receive({ ...registration({}), providerId: "additional" });
+          yield* service.receive(registration({ providerId: `provider-${index}` }));
+        yield* service.receive(registration({ providerId: "additional" }));
         expect(rows()).toHaveLength(32);
         expect(Arr.some(rows(), (row) => row.providerId === "additional")).toBe(false);
         let replacementAvailable = false;
@@ -151,22 +133,33 @@ describe("activity service", () => {
   );
   it.effect("withdraws a snapshot that throws while it is decoded", () =>
     Effect.gen(function* () {
-      const { register, rejectsEach } = yield* recordingService();
+      const { register, service, available, rows, starting } = yield* recordingService();
       const hostile = new Proxy([], {
         get() {
           throw new Error("hostile snapshot");
         },
       });
-      yield* rejectsEach(register([item()]), [hostile]);
+      const event = register([item()]);
+      yield* service.receive(event);
+      expect(available()).toBe(true);
+      expect(rows()).not.toEqual([]);
+      yield* Effect.flip(service.receive({ ...event, operation: "publish", items: hostile }));
+      expect([rows(), starting(), available()]).toEqual([[], 0, false]);
     }),
   );
   it.effect("keeps each cleaned field within its own limit after redaction lengthens it", () =>
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();
       yield* service.receive(
-        registration({}, undefined, [
-          { ...item(), title: near(ACTIVITY_LIMITS.title), profile: near(ACTIVITY_LIMITS.profile) },
-        ]),
+        registration({
+          items: [
+            {
+              ...item(),
+              title: near(ACTIVITY_LIMITS.title),
+              profile: near(ACTIVITY_LIMITS.profile),
+            },
+          ],
+        }),
       );
       const [row] = rows();
       assert.ok(row);
@@ -181,28 +174,19 @@ describe("activity service", () => {
       const calls: string[] = [];
       const { service, rows } = yield* recordingService();
       const token = {};
-      yield* service.receive(
-        registration(token, () => {
-          calls.push("old");
-          return Promise.resolve();
-        }),
-      );
+      const invoke = (name: string) => () => {
+        calls.push(name);
+        return Promise.resolve();
+      };
+      const original = registration({ token, invoke: invoke("old") });
+      yield* service.receive(original);
       const old = action(rows()[0]!);
-      yield* service.receive({ ...registration(token), operation: "publish", items: [item("2")] });
+      yield* service.receive({ ...original, operation: "publish", items: [item("2")] });
       yield* Effect.flip(service.invoke(old));
       const second = action(rows()[0]!);
-      yield* service.receive(
-        registration(
-          {},
-          () => {
-            calls.push("new");
-            return Promise.resolve();
-          },
-          [item("2")],
-        ),
-      );
+      yield* service.receive(registration({ items: [item("2")], invoke: invoke("new") }));
       yield* Effect.flip(service.invoke(second));
-      yield* service.receive(registration(token));
+      yield* service.receive(registration({ token }));
       yield* service.invoke(action(rows()[0]!));
       expect(calls).toEqual(["new"]);
       expect(rows()[0]!.key).toBe(activityKey("tasks", "one"));
@@ -216,11 +200,11 @@ describe("activity service", () => {
         const service = yield* ActivityService.make({
           publish: (rows) => void published.push(rows),
         });
-        const token = {};
         const other = { ...item(), id: "two", title: "Other" };
+        const event = registration({ items: [item(), other] });
         const publish = (items: readonly ActivityItem[], starting?: number) =>
-          service.receive({ ...registration(token), operation: "publish", items, starting });
-        yield* service.receive(registration(token, undefined, [item(), other]));
+          service.receive({ ...event, operation: "publish", items, starting });
+        yield* service.receive(event);
         const accepted = published.length;
         const [first] = published.at(-1) ?? [];
 
@@ -260,12 +244,13 @@ describe("activity service", () => {
           const { service, rows } = yield* recordingService(() => () => {
             releases++;
           });
-          yield* service.receive({
-            ...registration({}),
-            acknowledge: (value) => {
-              availability.push(value);
-            },
-          });
+          yield* service.receive(
+            registration({
+              acknowledge: (value) => {
+                availability.push(value);
+              },
+            }),
+          );
           return { service, rows, request: action(rows()[0]!) };
         }),
       );
@@ -278,11 +263,9 @@ describe("activity service", () => {
   it.effect("loads bounded redacted details lazily and rejects late stale results", () =>
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();
-      const token = {};
       let calls = 0;
       yield* service.receive(
-        envelope({
-          ...registration(token),
+        registration({
           getDetail: () => {
             calls++;
             return Promise.resolve(`token=private-value\n${Fn.pipe("x", Str.repeat(20000))}`);
@@ -301,8 +284,7 @@ describe("activity service", () => {
       const pending = deferredPromise<string>();
       let started = false;
       yield* service.receive(
-        envelope({
-          ...registration({}),
+        registration({
           getDetail: () => {
             started = true;
             return pending.promise;
@@ -311,7 +293,7 @@ describe("activity service", () => {
       );
       const fiber = yield* service.detail(action(rows()[0]!)).pipe(Effect.exit, Effect.forkScoped);
       yield* yieldUntil(() => started);
-      yield* service.receive(registration({}));
+      yield* service.receive(registration());
       pending.resolve("late detail");
       expect(Exit.isFailure(yield* Fiber.join(fiber))).toBe(true);
     }),
@@ -342,9 +324,8 @@ describe("activity service", () => {
       let signal: AbortSignal | undefined;
       const pending = deferredPromise();
       yield* service.receive(
-        envelope({
-          ...registration({}),
-          invoke: (_item: string, _action: string, _revision: string, value: AbortSignal) => {
+        registration({
+          invoke: (_item, _action, _revision, value) => {
             signal = value;
             return pending.promise;
           },
@@ -360,12 +341,12 @@ describe("activity service", () => {
   it.effect("fails typed when a producer callback throws or returns a malformed detail", () =>
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();
-      yield* service.receive(envelope({ ...registration({}), getDetail: () => 42 }));
+      yield* service.receive(registration({ getDetail: () => 42 }));
       expect(yield* Effect.flip(service.detail(action(rows()[0]!)))).toMatchObject({
         reason: "invalid",
       });
       yield* service.receive(
-        envelope({ ...registration({}, throwingCallback), getDetail: throwingCallback }),
+        registration({ invoke: throwingCallback, getDetail: throwingCallback }),
       );
       expect(yield* Effect.flip(service.detail(action(rows()[0]!)))).toMatchObject({
         reason: "failed",
@@ -373,7 +354,7 @@ describe("activity service", () => {
       expect(yield* Effect.flip(service.invoke(action(rows()[0]!)))).toMatchObject({
         reason: "failed",
       });
-      yield* service.receive(envelope({ ...registration({}), getDetail: () => "Ready" }));
+      yield* service.receive(registration({ getDetail: () => "Ready" }));
       expect(yield* service.detail(action(rows()[0]!))).toEqual({ sections: [{ body: "Ready" }] });
     }),
   );
@@ -381,8 +362,7 @@ describe("activity service", () => {
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();
       yield* service.receive(
-        envelope({
-          ...registration({}),
+        registration({
           getDetail: () =>
             Promise.resolve({
               sections: [
@@ -406,21 +386,20 @@ describe("activity service", () => {
   it.effect("cannot revive a revoked token and contains rejected producer actions", () =>
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();
-      const token = {};
-      yield* service.receive(
-        registration(token, () => Promise.reject(new Error("private producer error"))),
-      );
+      const event = registration({
+        invoke: () => Promise.reject(new Error("private producer error")),
+      });
+      yield* service.receive(event);
       yield* Effect.flip(service.invoke(action(rows()[0]!)));
-      yield* service.receive({ ...registration(token), operation: "revoke" });
-      yield* service.receive(registration(token));
+      yield* service.receive({ ...event, operation: "revoke" });
+      yield* service.receive(event);
       expect(rows()).toEqual([]);
     }),
   );
   it.live("contains a rejected acknowledgement", () =>
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();
-      const event = envelope({
-        ...registration({}),
+      const event = registration({
         acknowledge: () => Promise.reject(new Error("private producer error")),
       });
       yield* service.receive(event);

@@ -26,12 +26,13 @@ import {
 import { ProfileEditVisit } from "./profile-edit-visit.ts";
 import { withoutNavigationKeys } from "./ui/profile-workspace-keys.ts";
 
-type Selection = {
-  control: ProfileWorkspaceField | undefined;
-  candidateIndex: number;
-  fields: Map<number, ProfileWorkspaceField>;
-  expanded: Set<number>;
-};
+const selectionFrom = (saved?: ProfileWorkspaceSelectionMemory) => ({
+  control: saved?.control,
+  candidateIndex: saved?.candidateIndex ?? 0,
+  fields: new Map(saved?.fields),
+  expanded: new Set(saved?.expanded),
+});
+type Selection = ReturnType<typeof selectionFrom>;
 /** A profile's remembered cursor, which a new editor copies. */
 export interface ProfileWorkspaceSelectionMemory {
   readonly control: ProfileWorkspaceField | undefined;
@@ -48,6 +49,9 @@ type WorkspaceMessage = {
   readonly kind: "info" | "success" | "warning" | "error";
   readonly text: string;
 };
+
+const clampIndex = (index: number, rows: readonly unknown[]) =>
+  Math.max(0, Math.min(rows.length - 1, index));
 
 export abstract class ProfileWorkspaceState {
   protected inspection: ProfileSettingsInspection;
@@ -84,12 +88,7 @@ export abstract class ProfileWorkspaceState {
     this.editVisit = options.editVisit ?? new ProfileEditVisit(options.inspection);
     this.scope = profileWorkspaceScope(options.target);
     for (const [profile, saved] of options.initialSelections ?? []) {
-      this.selections.set(profile, {
-        control: saved.control,
-        candidateIndex: saved.candidateIndex,
-        fields: new Map(saved.fields),
-        expanded: new Set(saved.expanded),
-      });
+      this.selections.set(profile, selectionFrom(saved));
     }
     this.shell.select(
       Math.max(0, PROFILE_IDS.indexOf(options.initialProfile ?? PROFILE_IDS[0])),
@@ -187,7 +186,7 @@ export abstract class ProfileWorkspaceState {
   protected selection(): Selection {
     let selection = this.selections.get(this.profile());
     if (!selection) {
-      selection = { control: undefined, candidateIndex: 0, fields: new Map(), expanded: new Set() };
+      selection = selectionFrom();
       this.selections.set(this.profile(), selection);
     }
     return selection;
@@ -208,11 +207,8 @@ export abstract class ProfileWorkspaceState {
     );
   }
   protected reconcile(): void {
-    this.candidateIndex = Math.max(
-      0,
-      Math.min(Math.max(0, this.draft().candidates.length - 1), this.candidateIndex),
-    );
-    this.fieldIndex = Math.max(0, Math.min(this.rows().length - 1, this.fieldIndex));
+    this.candidateIndex = clampIndex(this.candidateIndex, this.draft().candidates);
+    this.fieldIndex = clampIndex(this.fieldIndex, this.rows());
   }
   protected renderSoon(): void {
     if (this.disposed) return;
@@ -253,7 +249,7 @@ export abstract class ProfileWorkspaceState {
   }
   protected selectCandidate(index: number): void {
     this.rememberSelection();
-    this.candidateIndex = Math.max(0, Math.min(this.draft().candidates.length - 1, index));
+    this.candidateIndex = clampIndex(index, this.draft().candidates);
     this.selectField(this.selection().fields.get(this.candidateIndex) ?? "model");
   }
   protected selectProfileRow(index: number): void {
@@ -263,7 +259,7 @@ export abstract class ProfileWorkspaceState {
   }
   protected moveRow(index: number): void {
     this.rememberSelection();
-    this.fieldIndex = Math.max(0, Math.min(this.rows().length - 1, index));
+    this.fieldIndex = clampIndex(index, this.rows());
     const row = this.rows()[this.fieldIndex];
     if (row?.scope === "candidate") this.candidateIndex = row.candidateIndex;
     this.rememberSelection();

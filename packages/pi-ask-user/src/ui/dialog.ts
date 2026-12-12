@@ -152,25 +152,17 @@ export class AskUserDialog implements Focusable {
 
   /** A lone question submits as soon as it is answered; otherwise move on to the next tab. */
   private advance(): void {
-    if (isSingleQuestion(this.state)) {
-      this.submit();
-      return;
-    }
-    this.dispatch({
-      type: "set-tab",
-      tab: Math.min(this.state.request.questions.length, this.state.currentTab + 1),
-    });
+    if (isSingleQuestion(this.state)) return this.submit();
+    this.dispatch({ type: "set-tab", tab: this.state.currentTab + 1 });
     this.refresh();
   }
 
   private initialInputValue(kind: DialogInputMode["kind"], question: number): string {
     const draft = this.state.drafts[question];
     if (kind === "note") return draft?.note ?? "";
-    const buffered = kind === "text" ? this.textBuffers.get(question) : undefined;
-    if (buffered !== undefined) return buffered;
-    return draft?.answer?.kind === "custom" || draft?.answer?.kind === "text"
-      ? draft.answer.text
-      : "";
+    const answer = draft?.answer;
+    const saved = answer && answer.kind !== "choices" ? answer.text : "";
+    return kind === "text" ? (this.textBuffers.get(question) ?? saved) : saved;
   }
 
   private openInput(kind: DialogInputMode["kind"]): void {
@@ -207,19 +199,17 @@ export class AskUserDialog implements Focusable {
       this.refresh();
       return;
     }
+    const { kind, question } = input;
+    const { value: text } = checked;
     this.dispatch(
-      input.kind === "note"
-        ? { type: "set-note", question: input.question, note: checked.value }
-        : {
-            type: input.kind === "text" ? "set-text" : "set-custom",
-            question: input.question,
-            text: checked.value,
-          },
+      kind === "note"
+        ? { type: "set-note", question, note: text }
+        : { type: kind === "text" ? "set-text" : "set-custom", question, text },
     );
     this.input = undefined;
-    if (input.kind === "text") this.textBuffers.delete(input.question);
-    if (input.kind !== "note") this.advance();
-    else this.refresh();
+    if (kind === "text") this.textBuffers.delete(question);
+    if (kind === "note") this.refresh();
+    else this.advance();
   }
 
   private openExternalEditor(active: DialogInputMode): void {
@@ -255,19 +245,13 @@ export class AskUserDialog implements Focusable {
     )
       return;
     this.revision++;
-    if (this.input) {
-      this.handleEditorInput(this.input, data);
-      return;
-    }
+    if (this.input) return this.handleEditorInput(this.input, data);
     const resolution = this.keymap.resolve(data, {
       mode: "navigation",
       matchesKeybinding: this.matchesKeybinding,
       reservedKeys: DIALOG_SHORTCUTS,
     });
-    if (Predicate.isTagged(resolution, "Shortcut")) {
-      this.handleShortcut(resolution.key);
-      return;
-    }
+    if (Predicate.isTagged(resolution, "Shortcut")) return this.handleShortcut(resolution.key);
     if (Predicate.isTagged(resolution, "Action") && this.handleAction(resolution.action)) return;
     if (this.onReview()) this.handleReviewInput(data);
     else this.handleQuestionInput(data);
@@ -285,14 +269,10 @@ export class AskUserDialog implements Focusable {
       return;
     }
     this.viewport.follow();
-    if (Predicate.isTagged(resolution, "Action") && resolution.action === "cancel") {
-      this.closeInput(input);
-      return;
-    }
-    if (this.options.keybindings.matches(data, "app.editor.external")) {
-      this.openExternalEditor(input);
-      return;
-    }
+    if (Predicate.isTagged(resolution, "Action") && resolution.action === "cancel")
+      return this.closeInput(input);
+    if (this.options.keybindings.matches(data, "app.editor.external"))
+      return this.openExternalEditor(input);
     input.editor.handleInput(data);
     this.refresh();
   }
@@ -346,11 +326,8 @@ export class AskUserDialog implements Focusable {
 
   private handleReviewInput(data: string): void {
     if (!this.options.keybindings.matches(data, "tui.select.confirm")) return;
-    if (this.state.reviewCursor === 1) {
-      this.options.done(cancelQuestionnaire());
-      return;
-    }
-    this.submit();
+    if (this.state.reviewCursor === 1) this.options.done(cancelQuestionnaire());
+    else this.submit();
   }
 
   private submit(): void {
@@ -393,14 +370,8 @@ export class AskUserDialog implements Focusable {
   }
 
   private confirmQuestion(question: AskUserChoiceQuestion, draft: QuestionDraft): void {
-    if (draft.cursor < question.choices.length) {
-      this.activateChoice(question, draft.cursor);
-      return;
-    }
-    if (draft.cursor === question.choices.length) {
-      this.openInput("custom");
-      return;
-    }
+    if (draft.cursor < question.choices.length) return this.activateChoice(question, draft.cursor);
+    if (draft.cursor === question.choices.length) return this.openInput("custom");
     if (draft.answer) this.advance();
     else {
       this.inputError = "Select at least one choice or write a custom answer.";
@@ -409,29 +380,15 @@ export class AskUserDialog implements Focusable {
   }
 
   private activateChoice(question: AskUserQuestion, choice: number): void {
-    this.dispatch({
-      type: "set-cursor",
-      question: this.state.currentTab,
-      cursor: choice,
-    });
-    if (question.mode === "single") {
-      this.dispatch({
-        type: "select-one",
-        question: this.state.currentTab,
-        choice,
-      });
-      this.advance();
-      return;
-    }
-    this.toggleMultiple(choice);
+    const index = this.state.currentTab;
+    this.dispatch({ type: "set-cursor", question: index, cursor: choice });
+    if (question.mode !== "single") return this.toggleMultiple(choice);
+    this.dispatch({ type: "select-one", question: index, choice });
+    this.advance();
   }
 
   private toggleMultiple(choice: number): void {
-    this.dispatch({
-      type: "toggle-many",
-      question: this.state.currentTab,
-      choice,
-    });
+    this.dispatch({ type: "toggle-many", question: this.state.currentTab, choice });
     this.refresh();
   }
 

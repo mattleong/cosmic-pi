@@ -333,34 +333,34 @@ const child = (flags: Record<string, string | boolean | undefined>) => {
   };
 };
 
+const childWithParent = Effect.gen(function* () {
+  const { file, fs } = yield* parentFile;
+  const h = child({
+    "rex-btw": true,
+    "rex-btw-parent": PARENT_ID,
+    "rex-btw-parent-file": file,
+  });
+  yield* h.started;
+  const tool = h.tools.get(PARENT_TOOL)!;
+  const read = (args: { messages?: number } = {}) =>
+    Effect.promise(() =>
+      Promise.resolve(
+        tool.execute("call", args, undefined, undefined, extensionContextFixture({})),
+      ),
+    );
+  return { h, file, fs, tool, read };
+});
+
 describe("BTW child registration", () => {
   it.effect(
     "gives a child with a parent the read-only tool and tells the user what the pane is",
     () =>
       Effect.gen(function* () {
-        const { file } = yield* parentFile;
-        const h = child({
-          "rex-btw": true,
-          "rex-btw-parent": PARENT_ID,
-          "rex-btw-parent-file": file,
-        });
-        yield* h.started;
+        const { h, file, read } = yield* childWithParent;
         // A widget, not a notice: Pi replaces a notice with the next one.
         expect(h.setWidget).toHaveBeenCalledOnce();
         expect(h.notify).not.toHaveBeenCalled();
-        const tool = h.tools.get(PARENT_TOOL);
-        expect(tool).toBeDefined();
-        const result = yield* Effect.promise(() =>
-          Promise.resolve(
-            tool!.execute(
-              "call",
-              { messages: 2 },
-              undefined,
-              undefined,
-              extensionContextFixture({}),
-            ),
-          ),
-        );
+        const result = yield* read({ messages: 2 });
         expect(getTextContent(result.content)).toContain("Fixed `cart.test.ts`.");
         expect(getTextContent(result.content)).not.toContain(file);
       }).pipe(Effect.scoped, Effect.provide(nodeFilePlatformLayer)),
@@ -368,27 +368,15 @@ describe("BTW child registration", () => {
 
   it.effect("distinguishes an empty conversation from a read window with no messages", () =>
     Effect.gen(function* () {
-      const { fs, file } = yield* parentFile;
-      const h = child({
-        "rex-btw": true,
-        "rex-btw-parent": PARENT_ID,
-        "rex-btw-parent-file": file,
-      });
-      yield* h.started;
-      const tool = h.tools.get(PARENT_TOOL)!;
-      const read = Effect.promise(() =>
-        Promise.resolve(
-          tool.execute("call", {}, undefined, undefined, extensionContextFixture({})),
-        ),
-      );
+      const { fs, file, tool, read } = yield* childWithParent;
       yield* fs.writeFileString(file, jsonl([]));
-      const empty = yield* read;
+      const empty = yield* read();
       expect(empty.isError).not.toBe(true);
       expect(empty.details).toMatchObject({ items: [], earlier: false });
 
       const large = user(null, Fn.pipe("x", Str.repeat(16 * 1024 * 1024)));
       yield* fs.writeFileString(file, jsonl([large]));
-      const limited = yield* read;
+      const limited = yield* read();
       const failure = { failure: "windowLimit", requested: 15 } satisfies ParentReadFailure;
       expect(limited.isError).toBe(true);
       expect(limited.details).toEqual(failure);
@@ -402,7 +390,7 @@ describe("BTW child registration", () => {
       // A complete metadata entry is not proof that the branch contains no messages either.
       const metadata = entry(large.id, { type: "model_change" });
       yield* fs.writeFileString(file, `${metadata.line}\n`, { flag: "a" });
-      expect((yield* read).details).toEqual(failure);
+      expect((yield* read()).details).toEqual(failure);
     }).pipe(Effect.scoped, Effect.provide(nodeFilePlatformLayer)),
   );
 

@@ -42,7 +42,7 @@ import {
   type AgentToolDetails,
 } from "./details-schema.ts";
 import { runStallFact } from "./format.ts";
-import { isTextFragment } from "./text-fragments.ts";
+import { isTextFragment, joinFacts } from "./text-fragments.ts";
 import * as Fn from "effect/Function";
 
 export const agentName = (entry: { readonly name: string }): string =>
@@ -50,8 +50,8 @@ export const agentName = (entry: { readonly name: string }): string =>
 
 const fact = (text: string): string =>
   clipText(sanitizeTerminalLine(text), MAX_AGENT_DETAIL_FACT_CHARS);
-const facts = (lines: ReadonlyArray<string | undefined>): ReadonlyArray<string> =>
-  Arr.map(Arr.filter(lines, isTextFragment).slice(0, MAX_AGENT_DETAIL_FACTS), fact);
+const facts = (lines: ReadonlyArray<string | undefined>, limit = MAX_AGENT_DETAIL_FACTS) =>
+  Arr.map(Arr.filter(lines, isTextFragment).slice(0, limit), fact);
 const status = (text: string): string =>
   clipText(sanitizeTerminalLine(text), MAX_AGENT_STATUS_CHARS);
 
@@ -78,19 +78,11 @@ const parentLabel = (parentId: string, names: ReadonlyMap<string, string>): stri
 const listFacts = (entry: AgentListEntry, names: ReadonlyMap<string, string>): string => {
   const run = entry.run;
   return fact(
-    Arr.join(
-      Arr.filter(
-        [
-          entry.id,
-          run ? runRouteFact(run) : undefined,
-          run ? writerFact({ ...run, workspaceOutcome: undefined }) : undefined,
-          entry.parentId === undefined
-            ? undefined
-            : `child of ${parentLabel(entry.parentId, names)}`,
-        ],
-        isTextFragment,
-      ),
-      " · ",
+    joinFacts(
+      entry.id,
+      run && runRouteFact(run),
+      run && writerFact({ ...run, workspaceOutcome: undefined }),
+      entry.parentId !== undefined && `child of ${parentLabel(entry.parentId, names)}`,
     ),
   );
 };
@@ -188,39 +180,27 @@ const runReadFacts = (
   const next = run.state === "failed" ? failedRunNextCandidate(run) : undefined;
   // The first fact is the run's one line of short facts; the rest nest beneath it.
   return facts([
-    Arr.join(
-      Arr.filter(
-        [
-          run.id,
-          runRouteFact(run),
-          writerFact(run),
-          run.parentRunId === undefined || run.parentRunId === SUBAGENT_ROOT_RUN_ID
-            ? undefined
-            : `child of ${run.parentRunId}`,
-          run.context === "fork" ? "forked context" : undefined,
-          readout.reportGeneration > 1 ? `assignment ${readout.reportGeneration}` : undefined,
-          usage,
-          elapsed,
-        ],
-        isTextFragment,
-      ),
-      " · ",
+    joinFacts(
+      run.id,
+      runRouteFact(run),
+      writerFact(run),
+      run.parentRunId !== undefined &&
+        run.parentRunId !== SUBAGENT_ROOT_RUN_ID &&
+        `child of ${run.parentRunId}`,
+      run.context === "fork" && "forked context",
+      readout.reportGeneration > 1 && `assignment ${readout.reportGeneration}`,
+      usage,
+      elapsed,
     ),
     readout.reportFile ? savedFileFact("Report file", readout.reportFile) : undefined,
     next === undefined ? undefined : nextCandidateFact(next),
   ]);
 };
 
-const runReadNotes = (run: SubagentRunView, now: number): ReadonlyArray<string> =>
-  Arr.map(
-    Arr.filter(
-      [
-        !isTerminalRunState(run.state) && run.progress ? run.progress : undefined,
-        runStallFact(run, now),
-      ],
-      isTextFragment,
-    ).slice(0, MAX_AGENT_DETAIL_NOTES),
-    fact,
+const runReadNotes = (run: SubagentRunView, now: number) =>
+  facts(
+    [isTerminalRunState(run.state) ? undefined : run.progress, runStallFact(run, now)],
+    MAX_AGENT_DETAIL_NOTES,
   );
 
 export const readDetails = (

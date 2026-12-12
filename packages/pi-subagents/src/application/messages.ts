@@ -1,5 +1,5 @@
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
+import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import type { ExtensionAPI, MessageRenderer } from "@earendil-works/pi-coding-agent";
 import { withCodePreviewMessageShell } from "pi-code-previews";
 import * as Schema from "effect/Schema";
@@ -48,7 +48,7 @@ const SUBAGENT_MESSAGE_RENDERERS: ReadonlyMap<string, MessageRenderer> = new Map
 
 type QuestionStatus = (questionId?: string, runId?: string) => QuestionRowStatus;
 
-const decodeQuestionIdentity = Schema.decodeUnknownOption(
+const decodeQuestionIdentity = decodeUnknownOrUndefined(
   Schema.Struct({
     questionId: Schema.optionalKey(AgentIdSchema),
     id: Schema.optionalKey(AgentIdSchema),
@@ -58,31 +58,23 @@ const decodeQuestionIdentity = Schema.decodeUnknownOption(
 const questionRenderer =
   (lookup: QuestionStatus): MessageRenderer =>
   (message, options, theme) => {
-    const ids = Option.getOrUndefined(decodeQuestionIdentity(message.details));
+    const ids = decodeQuestionIdentity(message.details);
     let status: QuestionRowStatus | undefined;
-    let row: ReturnType<typeof renderSubagentRow> | undefined;
+    let row: ReturnType<typeof renderSubagentMessage> | undefined;
     return {
       render(width) {
         const next = lookup(ids?.questionId, ids?.id);
         if (!row || next !== status) {
           status = next;
-          row = renderSubagentRow(message, options, theme, next);
+          row = withCodePreviewMessageShell((input, view, rowTheme) =>
+            presentSubagentNotification(input, view, rowTheme, next),
+          )(message, options, theme);
         }
         return row.render(width);
       },
       invalidate: () => row?.invalidate(),
     };
   };
-
-const renderSubagentRow = (
-  message: Parameters<MessageRenderer>[0],
-  options: Parameters<MessageRenderer>[1],
-  theme: Parameters<MessageRenderer>[2],
-  status: QuestionRowStatus,
-) =>
-  withCodePreviewMessageShell((input, view, rowTheme) =>
-    presentSubagentNotification(input, view, rowTheme, status),
-  )(message, options, theme);
 
 export function registerSubagentMessageRenderers(pi: ExtensionAPI, lookup?: QuestionStatus): void {
   for (const [type, renderer] of SUBAGENT_MESSAGE_RENDERERS)

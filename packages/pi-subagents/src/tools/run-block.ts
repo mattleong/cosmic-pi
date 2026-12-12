@@ -127,70 +127,45 @@ const preview = (text: string): { readonly line: string; readonly cut: boolean }
     : { line: clipText(whole, MAX_OUTCOME_PREVIEW_CHARS), cut: true };
 };
 
-/**
- * An outcome is at most one preview-sized line and one file line, each clipped to its bound: a
- * report's file, or a preview followed by where the rest is.
- */
-interface OutcomeLines {
-  readonly preview?: string | undefined;
-  /** A saved file, or where the rest of a cut preview is when no file holds it. */
-  readonly rest?: { readonly kind: "file" | "pointer"; readonly text: string } | undefined;
-}
+const previewLine = (text: string) => clipLine(text, MAX_PREVIEW_LINE_CHARS);
+const fileLine = (text: string) => clipLine(text, MAX_FILE_LINE_CHARS);
 
-const OUTCOME_REST_BOUNDS = { file: MAX_FILE_LINE_CHARS, pointer: MAX_PREVIEW_LINE_CHARS } as const;
+/** At most one preview-sized line and one file or pointer line, each clipped to its bound. */
+const outcomeLines = (id: string, outcome: RunBlockOutcome): string[] => {
+  if (outcome.kind === "note") return [previewLine(outcome.text)];
+  if (outcome.kind === "report" && outcome.archive)
+    return [fileLine(reportFileText(outcome.archive))];
 
-/**
- * The question stays a preview; its notice, sent once whatever awaits are running, delivers the
- * whole question, and agent_read returns it if that notice hasn't arrived.
- */
-const questionOutcomeLines = (id: string, text: string): OutcomeLines => {
+  const text = outcome.kind === "report" ? Str.trim(outcome.text ?? "") : outcome.text;
+  if (outcome.kind === "report" && !text) return [previewLine("Completed without a final report.")];
   const { line, cut } = preview(text);
-  return {
-    preview: `${PREVIEW_LABELS.question}${line}`,
-    ...(cut && {
-      rest: {
-        kind: "pointer",
-        text: `The full question arrives in its own question notice; if it hasn't, agent_read ${id} returns it.`,
-      },
-    }),
-  };
-};
-
-const outcomeLines = (id: string, outcome: RunBlockOutcome): OutcomeLines => {
+  const lines = [previewLine(`${PREVIEW_LABELS[outcome.kind]}${line}`)];
   switch (outcome.kind) {
-    case "report": {
-      if (outcome.archive) return { rest: { kind: "file", text: reportFileText(outcome.archive) } };
-      const text = outcome.text === undefined ? undefined : Str.trim(outcome.text);
-      if (!text) return { preview: "Completed without a final report." };
-      const { line, cut } = preview(text);
-      const kept = outcome.truncation ? ` (${reportTruncationText(outcome.truncation)})` : "";
-      return {
-        preview: `${PREVIEW_LABELS.report}${line}`,
-        ...((cut || outcome.truncation) && {
-          rest: { kind: "pointer", text: `agent_read ${id} gives the retained report${kept}.` },
-        }),
-      };
-    }
-    case "failure": {
-      const { line, cut } = preview(outcome.text);
-      return {
-        preview: `${PREVIEW_LABELS.failure}${line}`,
-        ...(cut && {
-          rest: outcome.archive
-            ? { kind: "file", text: failureFileText(outcome.archive) }
-            : {
-                kind: "pointer",
-                text: `No failure file was saved; agent_read ${id} gives the full failure.`,
-              },
-        }),
-      };
-    }
+    case "report":
+      if (cut || outcome.truncation) {
+        const kept = outcome.truncation ? ` (${reportTruncationText(outcome.truncation)})` : "";
+        lines.push(previewLine(`agent_read ${id} gives the retained report${kept}.`));
+      }
+      break;
+    case "failure":
+      if (cut)
+        lines.push(
+          outcome.archive
+            ? fileLine(failureFileText(outcome.archive))
+            : previewLine(`No failure file was saved; agent_read ${id} gives the full failure.`),
+        );
+      break;
     case "question":
-      return questionOutcomeLines(id, outcome.text);
-    case "note":
-      return { preview: outcome.text };
+      // Only the separate question notice delivers the whole question.
+      if (cut)
+        lines.push(
+          previewLine(
+            `The full question arrives in its own question notice; if it hasn't, agent_read ${id} returns it.`,
+          ),
+        );
+      break;
   }
-  return Fn.absurd(outcome);
+  return lines;
 };
 
 /** One run's block, within `MAX_RUN_BLOCK_CHARS` by construction. */
@@ -202,27 +177,15 @@ export const formatRunBlock = ({ id, name, facts, outcome, actions }: RunBlock):
     ],
     " · ",
   );
-  const lines = outcome ? outcomeLines(id, outcome) : {};
-  return Arr.join(
-    [
-      clipLine(identity, MAX_BLOCK_LINE_CHARS),
-      ...(lines.preview === undefined ? [] : [clipLine(lines.preview, MAX_PREVIEW_LINE_CHARS)]),
-      ...(lines.rest === undefined
-        ? []
-        : [clipLine(lines.rest.text, OUTCOME_REST_BOUNDS[lines.rest.kind])]),
-      ...Arr.flatMap(ACTION_KINDS, (kind) => {
-        const action = actions[kind];
-        if (!action) return [];
-        return [
-          clipLine(
-            kind === "warning" ? warningLine(id, action, MAX_BLOCK_LINE_CHARS) : action,
-            MAX_BLOCK_LINE_CHARS,
-          ),
-        ];
-      }),
-    ],
-    "\n",
-  );
+  const lines = [clipLine(identity, MAX_BLOCK_LINE_CHARS)];
+  if (outcome) lines.push(...outcomeLines(id, outcome));
+  for (const kind of ACTION_KINDS) {
+    const action = actions[kind];
+    if (!action) continue;
+    const text = kind === "warning" ? warningLine(id, action, MAX_BLOCK_LINE_CHARS) : action;
+    lines.push(clipLine(text, MAX_BLOCK_LINE_CHARS));
+  }
+  return Arr.join(lines, "\n");
 };
 
 /**
@@ -239,10 +202,8 @@ export const formatMessageBlock = ({ from, fromName, text, truncated }: AgentMes
   return Arr.join(
     [
       clipLine(`${sender} · sent you a message`, MAX_BLOCK_LINE_CHARS),
-      clipLine(`${PREVIEW_LABELS.message}${line}`, MAX_PREVIEW_LINE_CHARS),
-      ...(cut || truncated
-        ? [clipLine("The whole message follows this result.", MAX_PREVIEW_LINE_CHARS)]
-        : []),
+      previewLine(`${PREVIEW_LABELS.message}${line}`),
+      ...(cut || truncated ? [previewLine("The whole message follows this result.")] : []),
     ],
     "\n",
   );

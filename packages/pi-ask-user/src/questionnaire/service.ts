@@ -6,6 +6,7 @@ import { acquireAsyncQuestionnaires, type AsyncDelivery } from "./async-service.
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { cancelQuestionnaire } from "./reducer.ts";
 import { acquireQuestionnaireQueue } from "./queue.ts";
 import type { AskUserRequest } from "./schema.ts";
 import type { AskUserHostError, AskUserRuntimeClosedError } from "./errors.ts";
@@ -77,23 +78,17 @@ const makeService = Effect.fn("AskUserService.make")(function* (
         const ticket = yield* queue.admit;
         const id = `${idPrefix}-blocking-${yield* Ref.updateAndGet(blockingCount, (n) => n + 1)}`;
         const cancel = yield* Deferred.make<void>();
+        const admitted = activity.admitted(
+          id,
+          normalized,
+          Effect.asVoid(Deferred.succeed(cancel, undefined)),
+        );
+        const show = activity
+          .presenting(id)
+          .pipe(Effect.andThen(() => present(normalized, presentHere)));
+        const cancelled = Deferred.await(cancel).pipe(Effect.as(cancelQuestionnaire()));
         return yield* restore(
-          activity
-            .admitted(id, normalized, Effect.asVoid(Deferred.succeed(cancel, undefined)))
-            .pipe(
-              Effect.andThen(
-                Effect.raceFirst(
-                  ticket.run(
-                    activity
-                      .presenting(id)
-                      .pipe(Effect.andThen(() => present(normalized, presentHere))),
-                  ),
-                  Deferred.await(cancel).pipe(
-                    Effect.as<AskUserOutcome>({ outcome: "cancelled", answers: [] }),
-                  ),
-                ),
-              ),
-            ),
+          admitted.pipe(Effect.andThen(Effect.raceFirst(ticket.run(show), cancelled))),
         ).pipe(
           Effect.onExit((exit) =>
             activity.settled(
@@ -121,12 +116,7 @@ export class AskUserService extends Context.Service<
   AskUserService,
   Readonly<Effect.Success<ReturnType<typeof makeService>>>
 >()("pi-ask-user/questionnaire/service/AskUserService") {
-  static layer(
-    host: AskUserHost,
-    delivery?: AsyncDelivery,
-    idPrefix?: string,
-    activity?: QuestionnaireActivity,
-  ): Layer.Layer<AskUserService> {
-    return Layer.effect(this, makeService(host, delivery, idPrefix, activity));
+  static layer(...args: Parameters<typeof makeService>): Layer.Layer<AskUserService> {
+    return Layer.effect(this, makeService(...args));
   }
 }

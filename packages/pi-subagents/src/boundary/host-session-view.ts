@@ -2,11 +2,9 @@ import type {
   ExtensionAPI,
   ExtensionContext,
   MessageRenderer,
-  KeybindingsManager,
-  Theme,
   ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { TuiMainScreen, getKeybindings, type TUI, type Terminal } from "@earendil-works/pi-tui";
+import { TuiMainScreen, getKeybindings, type Terminal } from "@earendil-works/pi-tui";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -30,7 +28,7 @@ import {
 import { SubagentService } from "../run/service.ts";
 import type { SubagentTranscriptEvent } from "../run/transcript.ts";
 import { SessionTranscript } from "../ui/session-transcript.ts";
-import { SubagentSessionView } from "../ui/session-view.ts";
+import { SubagentSessionView, type SessionViewOptions } from "../ui/session-view.ts";
 
 const SPINNER_REFRESH = "160 millis";
 const WATCH_RETRY = { schedule: Schedule.spaced("2 seconds"), times: 5 } as const;
@@ -207,17 +205,14 @@ export const openSubagentSessionView = Effect.fn("SubagentSessionView.open")(fun
         ),
       );
 
+      type Screen = Pick<SessionViewOptions, "tui" | "theme" | "keybindings" | "getHeight">;
       const mount = ({
         tui,
         theme,
         keybindings,
         getHeight,
         finish,
-      }: {
-        readonly tui: TUI;
-        readonly theme: Theme;
-        readonly keybindings: Pick<KeybindingsManager, "matches" | "getKeys">;
-        readonly getHeight: () => number;
+      }: Screen & {
         readonly finish: (value: undefined) => void;
       }) => {
         render = () => invokeHostCallback(() => tui.requestRender(), undefined);

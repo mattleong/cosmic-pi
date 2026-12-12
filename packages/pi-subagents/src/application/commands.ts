@@ -4,6 +4,7 @@ import { isProjectTrusted } from "pi-cosmic-core/host-session";
 import { discoverActivityView } from "pi-cosmic-ui/activity/view";
 import type { RexSessionHost } from "../boundary/rex-session-host.ts";
 import { SubagentConfigStore, type SubagentConfigStoreContract } from "../config/store.ts";
+import type { SessionHost, WriterWorkspaceMode } from "../config/schema.ts";
 import type { SubagentApplication } from "../layer.ts";
 import { SubagentProfileService } from "../profiles/service.ts";
 import { SubagentService } from "../run/service.ts";
@@ -61,6 +62,45 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
           ),
         ),
       );
+
+  // Both defaults use the nearest trusted document with the same optimistic write check.
+  const editDefault = (
+    patch: { writerWorkspaceMode: WriterWorkspaceMode } | { sessionHost: SessionHost },
+  ) =>
+    withCurrentActivation(({ ctx, cwd, agentDirectory }) => {
+      const projectTrusted = isProjectTrusted(ctx);
+      return run(
+        Effect.gen(function* () {
+          const store = yield* SubagentConfigStore;
+          const inspection = yield* store.inspect(cwd, agentDirectory, projectTrusted);
+          const expectedDocument = projectTrusted
+            ? inspection.projectDocument
+            : inspection.globalDocument;
+          const target = {
+            scope: projectTrusted ? "project" : "global",
+            expectedExists: expectedDocument !== undefined,
+            expectedDocument,
+            projectTrusted,
+          } as const;
+          if ("sessionHost" in patch) {
+            yield* store.patchSessionHost(cwd, agentDirectory, { ...target, ...patch });
+            // Later launches follow the choice at once; running subagents stay where they are.
+            host.rexHost.setEnabled(patch.sessionHost === "rex");
+            return;
+          }
+          const service = yield* SubagentService;
+          const profiles = yield* SubagentProfileService;
+          const save = store.patchWriterWorkspace(cwd, agentDirectory, { ...target, ...patch });
+          // The session's base configuration keeps the new default across /tree.
+          yield* service.setWriterWorkspaceMode(
+            patch.writerWorkspaceMode,
+            save.pipe(
+              Effect.andThen(profiles.recordWriterWorkspaceMode(patch.writerWorkspaceMode)),
+            ),
+          );
+        }),
+      );
+    });
 
   const managerActions: SubagentCommandActions = {
     captureAuthority: host.captureAuthority,
@@ -129,67 +169,9 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
           );
         }),
       ),
-    setWriterWorkspaceMode: (mode) =>
-      withCurrentActivation((activation) => {
-        const projectTrusted = isProjectTrusted(activation.ctx);
-        return run(
-          Effect.gen(function* () {
-            const store = yield* SubagentConfigStore;
-            const service = yield* SubagentService;
-            const profiles = yield* SubagentProfileService;
-            const inspection = yield* store.inspect(
-              activation.cwd,
-              activation.agentDirectory,
-              projectTrusted,
-            );
-            const scope = projectTrusted ? "project" : "global";
-            const document =
-              scope === "project" ? inspection.projectDocument : inspection.globalDocument;
-            yield* service.setWriterWorkspaceMode(
-              mode,
-              store
-                .patchWriterWorkspace(activation.cwd, activation.agentDirectory, {
-                  scope,
-                  expectedExists: document !== undefined,
-                  expectedDocument: document,
-                  projectTrusted,
-                  writerWorkspaceMode: mode,
-                })
-                .pipe(
-                  // The session's base configuration keeps the new default across /tree.
-                  Effect.andThen(profiles.recordWriterWorkspaceMode(mode)),
-                ),
-            );
-          }),
-        );
-      }),
+    setWriterWorkspaceMode: (writerWorkspaceMode) => editDefault({ writerWorkspaceMode }),
     sessionHost: () => (host.rexHost.isEnabled() ? "rex" : "headless"),
-    setSessionHost: (mode) =>
-      withCurrentActivation((activation) => {
-        const projectTrusted = isProjectTrusted(activation.ctx);
-        return run(
-          Effect.gen(function* () {
-            const store = yield* SubagentConfigStore;
-            const inspection = yield* store.inspect(
-              activation.cwd,
-              activation.agentDirectory,
-              projectTrusted,
-            );
-            const scope = projectTrusted ? "project" : "global";
-            const document =
-              scope === "project" ? inspection.projectDocument : inspection.globalDocument;
-            yield* store.patchSessionHost(activation.cwd, activation.agentDirectory, {
-              scope,
-              expectedExists: document !== undefined,
-              expectedDocument: document,
-              projectTrusted,
-              sessionHost: mode,
-            });
-            // Later launches follow the choice at once; running subagents stay where they are.
-            host.rexHost.setEnabled(mode === "rex");
-          }),
-        );
-      }),
+    setSessionHost: (sessionHost) => editDefault({ sessionHost }),
     patchProfile: withConfigStore((store) => store.patchProfile),
     restoreProfileDeclaration: withConfigStore((store) => store.restoreProfileDeclaration),
     patchDefaultProfileSet: withConfigStore((store) => store.patchDefaultProfileSet),

@@ -1,18 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import { provideBuiltLayer } from "pi-cosmic-core/testing";
 import type { ResolvedSubagentConfig } from "../src/config/options.ts";
 import { subagentConfigDecoder } from "../src/config/schema.ts";
 import { resolveStartupProfileSet } from "../src/config/startup-profile-set.ts";
-import { SubagentConfigStore, type SubagentConfigStoreContract } from "../src/config/store.ts";
-import {
-  SubagentProfileService,
-  subagentProfileServiceLayer,
-  type SubagentProfileLayerOptions,
-} from "../src/profiles/service.ts";
+import type { SubagentProfileLayerOptions } from "../src/profiles/service.ts";
 import { decodeSessionProfileRestore } from "../src/profiles/session-overrides.ts";
 import {
+  captureStartup,
   INVALID_ROUTE,
   resolveTestConfig,
   type ConfigDocumentValue,
@@ -146,42 +140,18 @@ describe("startup profile set flag", () => {
   });
 });
 
-const unexpectedStoreCall = () =>
-  Effect.die(new Error("The profile service only reads configuration."));
-
-const inspectingStore = (projectTrusted = true): SubagentConfigStoreContract => {
-  const inspected = inspection(projectTrusted);
-  return {
-    load: () => Effect.succeed(inspected.config),
-    inspect: () => Effect.succeed(inspected),
-    patchSessionHost: unexpectedStoreCall,
-    patchProfile: unexpectedStoreCall,
-    restoreProfileDeclaration: unexpectedStoreCall,
-    patchDefaultProfileSet: unexpectedStoreCall,
-    createProfileSetFromSnapshot: unexpectedStoreCall,
-    copyProfileSet: unexpectedStoreCall,
-    renameProfileSet: unexpectedStoreCall,
-    deleteProfileSet: unexpectedStoreCall,
-    patchWriterWorkspace: unexpectedStoreCall,
-    patchNesting: unexpectedStoreCall,
-    patchDelegation: unexpectedStoreCall,
-  };
-};
-
 const capture = (options: Partial<SubagentProfileLayerOptions>) => {
   const issues: string[] = [];
-  return SubagentProfileService.use((service) => service.capture).pipe(
-    provideBuiltLayer(
-      subagentProfileServiceLayer({
-        cwd: "/repo",
-        agentDirectory: "/agent",
-        projectTrusted: true,
-        reportStartupProfileSetIssue: (issue) => issues.push(issue),
-        ...options,
-      }).pipe(Layer.provide(Layer.succeed(SubagentConfigStore, inspectingStore()))),
-    ),
-    Effect.map((snapshot) => ({ snapshot, issues })),
-  );
+  const inspected = inspection();
+  return captureStartup(
+    inspected.config,
+    {
+      reportStartupProfileSetIssue: (issue) => issues.push(issue),
+      ...options,
+    },
+    undefined,
+    inspected,
+  ).pipe(Effect.map((snapshot) => ({ snapshot, issues })));
 };
 
 /** A reload handoff whose session used Global/saved in place of the configured set. */

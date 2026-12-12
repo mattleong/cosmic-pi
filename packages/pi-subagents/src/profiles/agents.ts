@@ -1,6 +1,3 @@
-import * as Arr from "effect/Array";
-import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Rec from "effect/Record";
 import type { WriterWorkspaceMode } from "../config/schema.ts";
 import type {
@@ -99,11 +96,7 @@ export const resolveCustomAgents = (
     }
     for (const [name, definition] of Rec.toEntries(layer.agents ?? {})) {
       invalidNames.delete(name);
-      agents.set(name, {
-        ...definition,
-        name,
-        source: layer.scope,
-      });
+      agents.set(name, { ...definition, name, source: layer.scope });
     }
     for (const name of layer.invalidNames) {
       agents.delete(name);
@@ -128,14 +121,10 @@ export const lookupCustomAgent = (
   const agent = findOrUndefined(resolved.agents, (candidate) => candidate.name === name);
   if (agent) return { kind: "found", agent };
   // An invalid entry, or an invalid `agents` object that may have declared it, fails it closed.
-  return Fn.pipe(
-    Arr.findFirst(resolved.invalidAgents, (entry) => entry.name === name),
-    Option.orElse(() => Arr.findFirst(resolved.invalidAgents, (entry) => entry.name === undefined)),
-    Option.match({
-      onNone: () => ({ kind: "unknown" }),
-      onSome: (invalid) => ({ kind: "invalid", scope: invalid.scope }),
-    }),
-  );
+  const invalid =
+    findOrUndefined(resolved.invalidAgents, (entry) => entry.name === name) ??
+    findOrUndefined(resolved.invalidAgents, (entry) => entry.name === undefined);
+  return invalid ? { kind: "invalid", scope: invalid.scope } : { kind: "unknown" };
 };
 
 /**

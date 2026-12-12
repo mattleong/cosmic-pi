@@ -11,7 +11,6 @@ import {
   type CompactSummary,
 } from "../../src/tools/compact-summary";
 import * as Str from "effect/String";
-import * as Option from "effect/Option";
 
 const issue = (overrides: Partial<CompactIssue> = {}): CompactIssue => ({
   severity: "error",
@@ -54,20 +53,14 @@ test("the style guard flags machine text and accepts human messages", () => {
     "Worker failed.",
     "Worker agent-7 failed",
   ])
-    expect({
-      message,
-      flagged: issueMessageStyleProblems(message, { forbidden: ["agent-7"] }).length > 0,
-    }).toEqual({ message, flagged: true });
+    expect(issueMessageStyleProblems(message, { forbidden: ["agent-7"] }), message).not.toEqual([]);
   for (const message of [
     "No tool named pi.grepp",
     "auth-review asks: Should I update the migration?",
     "Timed out after 100 ms (line 1)",
     'read: unexpected field "file"',
   ])
-    expect({ message, problems: issueMessageStyleProblems(message) }).toEqual({
-      message,
-      problems: [],
-    });
+    expect(issueMessageStyleProblems(message), message).toEqual([]);
 });
 
 test("the style guard flags an error that says what failed before its cause", () => {
@@ -75,10 +68,7 @@ test("the style guard flags an error that says what failed before its cause", ()
     "Image generation failed: OpenAI gave no reason",
     "The questionnaire failed, so no answer was recorded",
   ]) {
-    expect({ message, flagged: issueMessageStyleProblems(message).length > 0 }).toEqual({
-      message,
-      flagged: true,
-    });
+    expect(issueMessageStyleProblems(message), message).not.toEqual([]);
     // A warning or info issue isn't under a `✗`, so it may say what failed.
     expect(issueMessageStyleProblems(message, { severity: "warning" })).toEqual([]);
   }
@@ -88,10 +78,7 @@ test("the style guard flags an error that says what failed before its cause", ()
     "The script failed",
     "2 failed: auth, billing",
   ])
-    expect({ message, problems: issueMessageStyleProblems(message) }).toEqual({
-      message,
-      problems: [],
-    });
+    expect(issueMessageStyleProblems(message), message).toEqual([]);
 });
 
 describe("summary resolution", () => {
@@ -128,12 +115,7 @@ describe("summary resolution", () => {
     const unexplained = resolveCompactSummary(base, "settled", true, "")!;
     expect(unexplained.issues).toHaveLength(1);
     expect(unexplained.issues?.[0]?.severity).toBe("error");
-    expect(
-      Option.fromUndefinedOr(unexplained.issues?.[0]).pipe(
-        Option.map((first) => Str.trim(first.message)),
-        Option.getOrUndefined,
-      ),
-    ).not.toBe("");
+    expect(Str.trim(unexplained.issues?.[0]?.message ?? "")).not.toBe("");
   });
 });
 

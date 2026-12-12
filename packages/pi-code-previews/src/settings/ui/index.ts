@@ -127,8 +127,36 @@ export function createSettingsCategoryItems(
   onSettingChange: SettingChangeHandler,
   theme?: Theme,
 ): SettingItem[] {
-  const groupItem = (definition: SettingsGroupDefinition) =>
-    createSettingsGroupItemFromDefinition(definition, getCurrent, onSettingChange, theme);
+  const groupItem = ({
+    name,
+    label,
+    description,
+    ids,
+    groups,
+    summarize,
+  }: SettingsGroupDefinition): SettingsSurfaceItem => {
+    const summary = () => summarize(getCurrent());
+    return {
+      kind: "group",
+      id: `group:${name}`,
+      label,
+      description,
+      currentValue: summary(),
+      submenu: (_value, done) =>
+        createSettingsGroupSubmenu({
+          title: label,
+          description,
+          items: () => [
+            ...Arr.map(groups ?? [], groupItem),
+            ...Arr.map(ids ?? [], (id) => createSettingItem(getCurrent(), id, theme)),
+          ],
+          onChange: onSettingChange,
+          done,
+          summary,
+          listTheme: settingsListTheme(theme),
+        }),
+    };
+  };
   const current = getCurrent();
   return [
     ...Arr.map(SETTINGS_CATEGORY_GROUPS.slice(0, 2), groupItem),
@@ -154,37 +182,6 @@ export function createSettingsCategoryItems(
     },
     ...Arr.map(SETTINGS_CATEGORY_GROUPS.slice(2), groupItem),
   ];
-}
-
-function createSettingsGroupItemFromDefinition(
-  definition: SettingsGroupDefinition,
-  getCurrent: SettingsProvider,
-  onSettingChange: SettingChangeHandler,
-  theme?: Theme,
-): SettingsSurfaceItem {
-  return {
-    kind: "group",
-    id: `group:${definition.name}`,
-    label: definition.label,
-    description: definition.description,
-    currentValue: definition.summarize(getCurrent()),
-    submenu: (_currentValue, done) =>
-      createSettingsGroupSubmenu({
-        title: definition.label,
-        description: definition.description,
-        // Nested groups come first, then the group's own settings.
-        items: () => [
-          ...Arr.map(definition.groups ?? [], (group) =>
-            createSettingsGroupItemFromDefinition(group, getCurrent, onSettingChange, theme),
-          ),
-          ...Arr.map(definition.ids ?? [], (id) => createSettingItem(getCurrent(), id, theme)),
-        ],
-        onChange: onSettingChange,
-        done,
-        summary: () => definition.summarize(getCurrent()),
-        listTheme: settingsListTheme(theme),
-      }),
-  };
 }
 
 function createSettingItem(

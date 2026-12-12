@@ -2,12 +2,11 @@ import type { DoctorCheck } from "../application/doctor.ts";
 import * as Arr from "effect/Array";
 import type * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
-import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { withCapturedHostSignal } from "pi-cosmic-core/host-invocation";
-import { captureHostSignal, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
-import { registerExtensionCommand, type ExtensionSubcommand } from "pi-cosmic-core/host-command";
+import { notifyAtHostBoundary } from "pi-cosmic-core/host-session";
+import { registerExtensionCommand } from "pi-cosmic-core/host-command";
+import { activityCommand, type ActivityCommandActions } from "pi-cosmic-ui/activity/command";
 import { type JsonObject } from "pi-cosmic-core/platform/json-document";
 import type { WriterWorkspaceInspection } from "../run/workspace-control.ts";
 import type { SessionHost, WriterWorkspaceMode } from "../config/schema.ts";
@@ -41,10 +40,7 @@ interface SessionProfileSetSnapshotWrite extends Omit<
   readonly expectedRevision: number;
 }
 
-export interface SubagentCommandActions {
-  readonly captureAuthority: () => () => boolean;
-  readonly openActivity: (signal?: AbortSignal) => Promise<boolean>;
-  readonly isAvailable: () => boolean;
+export interface SubagentCommandActions extends ActivityCommandActions {
   readonly captureModelRefresh: () => {
     readonly isCurrent: () => boolean;
     readonly run: <A>(effect: Effect.Effect<A>, signal: AbortSignal) => Promise<A>;
@@ -90,60 +86,15 @@ export function registerSubagentManagerCommand(
   actions: SubagentCommandActions,
   modules: SubagentCommandModules = COMMAND_MODULES,
 ): void {
-  // A single settings owner preserves write serialization after the first lazy load.
-  let settings: ExtensionSubcommand | undefined;
-  const invoke = (
-    ctx: ExtensionCommandContext,
-    operation: (invocation: ExtensionCommandContext, isCurrent: () => boolean) => Promise<void>,
-  ): Promise<void> => {
-    const authority = actions.captureAuthority();
-    const captured = captureHostSignal(ctx);
-    if (!Predicate.isTagged(captured, "Captured")) return Promise.resolve();
-    const { signal } = captured;
-    const isCurrent = () => authority() && !signal?.aborted;
-    if (!isCurrent()) return Promise.resolve();
-    const invocation = withCapturedHostSignal(ctx, signal);
-    return operation(invocation, isCurrent).catch((cause: unknown) => {
-      if (isCurrent()) throw cause;
-    });
-  };
+  const command = activityCommand(actions, "subagents");
   registerExtensionCommand(pi, {
     name: "subagents",
     description: "Subagent activity",
-    bare: {
-      description: "Open subagent activity",
-      handler: (_args, ctx) =>
-        invoke(ctx, (invocation, isCurrent) => {
-          if (invocation.mode !== "tui") {
-            if (invocation.hasUI)
-              notifyAtHostBoundary(
-                invocation,
-                "Open Pi in an interactive terminal to use /subagents",
-                "warning",
-              );
-            return Promise.resolve();
-          }
-          if (!actions.isAvailable()) {
-            notifyAtHostBoundary(
-              invocation,
-              "Subagents aren't running; run /reload, then reopen /subagents",
-              "warning",
-            );
-            return Promise.resolve();
-          }
-          return actions
-            .openActivity(invocation.signal)
-            .then((opened) =>
-              opened || !isCurrent()
-                ? undefined
-                : notifyAtHostBoundary(
-                    invocation,
-                    "/subagents needs Activity from pi-cosmic-ui; install or enable it, then run /reload",
-                    "warning",
-                  ),
-            );
-        }),
-    },
+    bare: command.bare(
+      "Open subagent activity",
+      "Open Pi in an interactive terminal to use /subagents",
+      "Subagents aren't running; run /reload, then reopen /subagents",
+    ),
     subcommands: [
       {
         name: "profiles",
@@ -161,63 +112,55 @@ export function registerSubagentManagerCommand(
           );
           return matches.length ? matches : null;
         },
-        handler: (args, ctx) =>
-          invoke(ctx, (invocation, isCurrent) => {
-            const parts = Fn.pipe(args, Str.trim, Str.split(/\s+/u), Arr.filter(Str.isNonEmpty));
-            const profile = findOrUndefined(PROFILE_IDS, (id) => id === parts[0]);
-            if (parts.length > 1 || (parts.length === 1 && !profile)) {
-              notifyAtHostBoundary(
-                invocation,
-                `Usage: /subagents profiles [${Arr.join(PROFILE_IDS, "|")}]`,
-                "warning",
-              );
-              return Promise.resolve();
-            }
-            return modules.profiles().then(({ openProfileDashboard }) =>
-              isCurrent()
-                ? openProfileDashboard(invocation, actions, {
-                    initialProfile: profile ?? PROFILE_IDS[0],
-                    initialFocus: profile ? "fields" : "profiles",
-                  })
-                : undefined,
+        handler: command.handler((args, invocation, isCurrent) => {
+          const parts = Fn.pipe(args, Str.trim, Str.split(/\s+/u), Arr.filter(Str.isNonEmpty));
+          const profile = findOrUndefined(PROFILE_IDS, (id) => id === parts[0]);
+          if (parts.length > 1 || (parts.length === 1 && !profile)) {
+            notifyAtHostBoundary(
+              invocation,
+              `Usage: /subagents profiles [${Arr.join(PROFILE_IDS, "|")}]`,
+              "warning",
             );
-          }),
+            return Promise.resolve();
+          }
+          return modules.profiles().then(({ openProfileDashboard }) =>
+            isCurrent()
+              ? openProfileDashboard(invocation, actions, {
+                  initialProfile: profile ?? PROFILE_IDS[0],
+                  initialFocus: profile ? "fields" : "profiles",
+                })
+              : undefined,
+          );
+        }),
       },
-      {
-        ...SUBAGENT_SETTINGS_COMMAND,
-        handler: (args, ctx) =>
-          invoke(ctx, (invocation, isCurrent) =>
-            modules.settings().then(({ subagentSettingsSubcommand }) => {
-              if (!isCurrent()) return undefined;
-              settings ??= subagentSettingsSubcommand(actions);
-              return settings.handler(args, invocation);
-            }),
-          ),
-      },
+      command.settings(
+        SUBAGENT_SETTINGS_COMMAND,
+        () => modules.settings(),
+        ({ subagentSettingsSubcommand }) => subagentSettingsSubcommand(actions),
+      ),
       {
         name: "doctor",
         description: "Check subagent setup",
-        handler: (_args, ctx) =>
-          invoke(ctx, (invocation, isCurrent) =>
-            modules
-              .doctor()
-              .then(({ showDoctorReport }) => {
-                if (!isCurrent()) return undefined;
-                return actions
-                  .runDoctor(invocation)
-                  .then((checks) =>
-                    isCurrent() ? showDoctorReport(invocation, checks, isCurrent) : undefined,
-                  );
-              })
-              .catch(() => {
-                if (isCurrent())
-                  notifyAtHostBoundary(
-                    invocation,
-                    "Subagents doctor couldn't run; run /reload and try again",
-                    "error",
-                  );
-              }),
-          ),
+        handler: command.handler((_args, invocation, isCurrent) =>
+          modules
+            .doctor()
+            .then(({ showDoctorReport }) => {
+              if (!isCurrent()) return undefined;
+              return actions
+                .runDoctor(invocation)
+                .then((checks) =>
+                  isCurrent() ? showDoctorReport(invocation, checks, isCurrent) : undefined,
+                );
+            })
+            .catch(() => {
+              if (isCurrent())
+                notifyAtHostBoundary(
+                  invocation,
+                  "Subagents doctor couldn't run; run /reload and try again",
+                  "error",
+                );
+            }),
+        ),
       },
     ],
   });

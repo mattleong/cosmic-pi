@@ -21,7 +21,6 @@ import {
   SubagentStartDetailsSchema,
   type CompactSubagentToolDetails,
   type SubagentAwaitDetails,
-  type SubagentCardFailure,
   type SubagentRunCard,
   type SubagentStartAwaitCardDetails,
   type SubagentStartDetails,
@@ -109,60 +108,29 @@ const PreflightedDetails = Schema.Unknown.check(
 );
 const decodePreflighted = Schema.decodeUnknownOption(PreflightedDetails);
 
-interface StartRelationships {
-  readonly failedIndexes: ReadonlySet<number>;
-  readonly runIds: Set<string>;
-}
-
-const collectStartRelationships = (
-  entries: SubagentStartDetails["startEntries"],
-): StartRelationships | undefined => {
-  const failedIndexes = new Set<number>();
+/** Failures correspond one-to-one, in order, to failed slots. All admitted IDs are unique. */
+const validStartRelationships = ({
+  startEntries,
+  startFailures = [],
+}: SubagentStartDetails): boolean => {
   const runIds = new Set<string>();
-  for (let index = 0; index < entries.length; index += 1) {
-    const entry = entries[index];
-    if (!entry || entry.index !== index) return undefined;
-    if (entry.status === "failed") failedIndexes.add(index);
-    if (entry.status !== "started") continue;
-    if (runIds.has(entry.runId)) return undefined;
-    runIds.add(entry.runId);
+  let failed = 0;
+  for (let index = 0; index < startEntries.length; index++) {
+    const entry = startEntries[index];
+    if (!entry || entry.index !== index) return false;
+    if (entry.status === "pending") continue;
+    let runId: string;
+    if (entry.status === "failed") {
+      const failure = startFailures[failed++];
+      if (failure?.index !== index) return false;
+      if (!failure.admittedRun) continue;
+      if (entry.routeStatus !== "selected") return false;
+      runId = failure.admittedRun.runId;
+    } else runId = entry.runId;
+    if (runIds.has(runId)) return false;
+    runIds.add(runId);
   }
-  return { failedIndexes, runIds };
-};
-
-type FailedStartRecovery = NonNullable<SubagentCardFailure["admittedRun"]>;
-
-const registerRecovery = (
-  entry: SubagentStartDetails["startEntries"][number] | undefined,
-  recovery: FailedStartRecovery,
-  runIds: Set<string>,
-): boolean => {
-  if (entry?.routeStatus !== "selected" || runIds.has(recovery.runId)) return false;
-  runIds.add(recovery.runId);
-  return true;
-};
-
-const validStartRelationships = (details: SubagentStartDetails): boolean => {
-  const relationships = collectStartRelationships(details.startEntries);
-  if (!relationships) return false;
-  const failures = details.startFailures ?? [];
-  if (failures.length !== relationships.failedIndexes.size) return false;
-  let previousFailureIndex = -1;
-  for (const failure of failures) {
-    if (!relationships.failedIndexes.has(failure.index) || failure.index <= previousFailureIndex)
-      return false;
-    previousFailureIndex = failure.index;
-    if (
-      failure.admittedRun &&
-      !registerRecovery(
-        details.startEntries[failure.index],
-        failure.admittedRun,
-        relationships.runIds,
-      )
-    )
-      return false;
-  }
-  return true;
+  return failed === startFailures.length;
 };
 
 const validReportOmission = (details: {
@@ -229,20 +197,17 @@ const safeDecoder = <S extends Schema.ConstraintDecoder<unknown>>(
   };
 };
 
-const validStartAwaitDetails = (details: SubagentStartAwaitCardDetails) =>
-  details.action === "start" ? validStartRelationships(details) : validAwaitRelationships(details);
-
-const validCompactDetails = (details: CompactSubagentToolDetails) =>
-  details.action === "models" || validReportOmission(details);
-
 const carriesRunCards = (details: SubagentStartAwaitCardDetails | CompactSubagentToolDetails) =>
   details.action === "start" || details.action === "await";
 
 /** Every outcome's details under one cache, so a published object decodes once for all readers. */
 export const decodeOutcomeDetails = safeDecoder(
   Schema.Union([SubagentStartAwaitCardDetailsSchema, CompactSubagentToolDetailsSchema]),
-  (details) =>
-    carriesRunCards(details) ? validStartAwaitDetails(details) : validCompactDetails(details),
+  (details) => {
+    if (details.action === "start") return validStartRelationships(details);
+    if (details.action === "await") return validAwaitRelationships(details);
+    return details.action === "models" || validReportOmission(details);
+  },
 );
 
 /** A start's or an await's details, which carry run cards. */

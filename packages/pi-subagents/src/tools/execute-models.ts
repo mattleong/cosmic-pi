@@ -20,10 +20,9 @@ import {
 import { PROFILE_DEFINITIONS } from "../profiles/definitions.ts";
 import { resolveProfilePlan, type ProfileResolution } from "../profiles/resolve.ts";
 import { SubagentProfileService } from "../profiles/service.ts";
-import { encodeSubagentContract } from "./contract-schema.ts";
+import { toolResult } from "./execute-result.ts";
 import { modelsContract } from "./discovery-contract.ts";
 import { modelDetails } from "./details.ts";
-import { boundToolOutput } from "./format.ts";
 import type {
   ProfileCandidateDiscovery,
   SubagentAgentView,
@@ -169,19 +168,9 @@ export const executeModelsAction = Effect.fn("SubagentTools.models")(function* (
     ),
   );
   const { invalidAgents } = snapshot.effectiveConfig;
-  return {
-    content: [
-      {
-        type: "text" as const,
-        text: boundToolOutput(formatProfileDiscovery(profiles, agents, invalidAgents)),
-      },
-    ],
-    details: modelDetails({
-      profiles,
-      agents,
-      invalidAgents,
-      parentModel: environment.parentModel,
-    }),
-    structuredContent: encodeSubagentContract(modelsContract(profiles, agents, invalidAgents)),
-  };
+  return toolResult(
+    formatProfileDiscovery(profiles, agents, invalidAgents),
+    modelDetails({ profiles, agents, invalidAgents, parentModel: environment.parentModel }),
+    modelsContract(profiles, agents, invalidAgents),
+  );
 });

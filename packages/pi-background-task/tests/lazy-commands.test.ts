@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import {
+  commandSessionFixture,
   deferredPromise,
   extensionContextFixture,
   recordingExtensionHost,
@@ -12,19 +13,8 @@ import { registerTasksCommand } from "../src/settings/controller.ts";
 
 const harness = (wait: Promise<void> = Promise.resolve()) => {
   const host = recordingExtensionHost();
-  let generation = 0;
-  let available = true;
-  const signal = new AbortController();
-  let liveSignal: AbortSignal | undefined = signal.signal;
   const notify = vi.fn<ExtensionUIContext["notify"]>();
-  const ctx = extensionContextFixture({
-    mode: "tui",
-    hasUI: true,
-    get signal() {
-      return liveSignal;
-    },
-    ui: { notify },
-  });
+  const { ctx, authority, ...session } = commandSessionFixture(notify);
   const settingsHandler = vi.fn<(args: string, ctx: ExtensionCommandContext) => Promise<void>>(() =>
     Promise.resolve(),
   );
@@ -47,11 +37,7 @@ const harness = (wait: Promise<void> = Promise.resolve()) => {
   registerTasksCommand(
     host.pi,
     {
-      captureAuthority: () => {
-        const captured = generation;
-        return () => generation === captured;
-      },
-      isAvailable: () => available,
+      ...authority,
       openActivity,
       config: () => undefined,
       read: () => Promise.resolve({}),
@@ -69,21 +55,8 @@ const harness = (wait: Promise<void> = Promise.resolve()) => {
     entered,
     settingsHandler,
     openActivity,
-    originalSignal: signal.signal,
-    setSignal: (next: AbortSignal | undefined) => {
-      liveSignal = next;
-    },
+    ...session,
     run: (args: string) => Promise.resolve(command.handler(args, ctx)),
-    retire: (reason: "shutdown" | "replacement" | "abort" | "abort-cleared" | "abort-replaced") => {
-      if (reason === "abort" || reason === "abort-cleared" || reason === "abort-replaced") {
-        signal.abort();
-        if (reason !== "abort")
-          liveSignal = reason === "abort-cleared" ? undefined : new AbortController().signal;
-      } else {
-        generation++;
-        available = reason === "replacement";
-      }
-    },
   };
 };
 

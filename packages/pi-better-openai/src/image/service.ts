@@ -52,46 +52,6 @@ const resolveModel = (
     : cfg.image.defaultModel;
 };
 
-interface SaveLocations {
-  readonly cwd: string;
-  readonly agentDir: string;
-  readonly custom: string | undefined;
-  readonly home: string | undefined;
-}
-
-interface SaveTarget {
-  readonly directory: string;
-  readonly root: string | undefined;
-}
-
-const resolveCustomDirectory = (path: Path.Path, { cwd, custom, home }: SaveLocations) => {
-  if (!custom) return undefined;
-  if (custom === "~") return home;
-  if (Fn.pipe(custom, Str.startsWith("~/")))
-    return home ? path.resolve(home, Fn.pipe(custom, Str.slice(2))) : undefined;
-  return path.resolve(cwd, custom);
-};
-
-const resolveSaveTarget = (
-  path: Path.Path,
-  save: ImageSaveMode,
-  locations: SaveLocations,
-): SaveTarget | undefined => {
-  if (save === "none") return undefined;
-  if (save === "project")
-    return {
-      directory: path.join(locations.cwd, CONFIG_DIR_NAME, "generated-images"),
-      root: locations.cwd,
-    };
-  if (save === "global")
-    return {
-      directory: path.join(locations.agentDir, "generated-images"),
-      root: locations.agentDir,
-    };
-  const directory = resolveCustomDirectory(path, locations);
-  return directory === undefined ? undefined : { directory, root: undefined };
-};
-
 // Direct callers get the tool's own argument preparation: blanks are absent and errors name the field.
 const prepareToolParams = (params: ToolParams) =>
   Effect.try({
@@ -100,19 +60,8 @@ const prepareToolParams = (params: ToolParams) =>
       fail("params", Predicate.isError(error) ? error.message : "Invalid OpenAI image parameters."),
   });
 
-const requestOptions = (params: ToolParams, cfg: ResolvedConfig) => ({
-  imageModel: params.imageModel ?? DEFAULT_IMAGE_MODEL,
-  action: params.action ?? "auto",
-  outputFormat: params.outputFormat ?? cfg.image.outputFormat,
-  save: params.save ?? cfg.image.defaultSave,
-});
-
-const customDirectory = (params: ToolParams, configured: Option.Option<string>) => {
-  const requested = params.saveDir === undefined ? undefined : Str.trim(params.saveDir);
-  return requested !== undefined && requested.length > 0
-    ? requested
-    : Option.getOrUndefined(Option.map(configured, Str.trim));
-};
+const readHost = <A>(field: string, read: () => A) =>
+  Effect.try({ try: read, catch: failWith("context", `Unable to read the Pi ${field}.`) });
 
 type ImageProgress = (stage: ImageStage) => void;
 
@@ -132,7 +81,24 @@ export class OpenAIImageService extends Context.Service<OpenAIImageService>()(
       const sharp = yield* SharpAdapter;
       const agentDir = yield* AgentDirectory;
       const customSaveDir = yield* Config.option(Config.String("PI_IMAGE_SAVE_DIR"));
-      const homeDirectory = yield* Config.option(Config.String("HOME"));
+      const home = Option.getOrUndefined(yield* Config.option(Config.String("HOME")));
+      const saveTargetFor = (save: ImageSaveMode, cwd: string, requested?: string) => {
+        if (save === "none") return undefined;
+        if (save === "project")
+          return { directory: path.join(cwd, CONFIG_DIR_NAME, "generated-images"), root: cwd };
+        if (save === "global")
+          return { directory: path.join(agentDir, "generated-images"), root: agentDir };
+        const custom =
+          Str.trim(requested ?? "") || Option.getOrUndefined(Option.map(customSaveDir, Str.trim));
+        if (!custom) return undefined;
+        if (custom === "~")
+          return home === undefined ? undefined : { directory: home, root: undefined };
+        if (Fn.pipe(custom, Str.startsWith("~/")))
+          return home
+            ? { directory: path.resolve(home, Fn.pipe(custom, Str.slice(2))), root: undefined }
+            : undefined;
+        return { directory: path.resolve(cwd, custom), root: undefined };
+      };
 
       const readInputs = imageInputReader({ fs, path, safeFile, sharp });
       const { validatedGeneratedImage, persistImage } = imageOutput({ fs, path, sharp });
@@ -146,25 +112,17 @@ export class OpenAIImageService extends Context.Service<OpenAIImageService>()(
         if (!cfg) return yield* fail("config", "Better OpenAI session has not started.");
         if (!cfg.image.enabled)
           return yield* fail("config", "Image generation is off: turn it on in /openai settings.");
-        const cwd = yield* Effect.try({
-          try: () => ctx.cwd,
-          catch: failWith("context", "Unable to read the Pi working directory."),
-        });
-        const model = yield* Effect.try({
-          try: () => resolveModel(params, ctx, cfg),
-          catch: failWith("context", "Unable to read the Pi model context."),
-        });
-        const modelRegistry = yield* Effect.try({
-          try: () => ctx.modelRegistry,
-          catch: failWith("context", "Unable to read the Pi model registry."),
-        });
-        const { imageModel, action, outputFormat, save } = requestOptions(params, cfg);
-        const saveTarget = resolveSaveTarget(path, save, {
-          cwd,
-          agentDir,
-          custom: customDirectory(params, customSaveDir),
-          home: Option.getOrUndefined(homeDirectory),
-        });
+        const cwd = yield* readHost("working directory", () => ctx.cwd);
+        const model = yield* readHost("model context", () => resolveModel(params, ctx, cfg));
+        const modelRegistry = yield* readHost("model registry", () => ctx.modelRegistry);
+        const {
+          prompt,
+          imageModel = DEFAULT_IMAGE_MODEL,
+          action = "auto",
+          outputFormat = cfg.image.outputFormat,
+          save = cfg.image.defaultSave,
+        } = params;
+        const saveTarget = saveTargetFor(save, cwd, params.saveDir);
         if (save === "custom" && !saveTarget)
           return yield* fail("save", "save=custom requires saveDir or PI_IMAGE_SAVE_DIR.");
         const credentials = yield* getCodexCredentials({ modelRegistry });
@@ -190,14 +148,7 @@ export class OpenAIImageService extends Context.Service<OpenAIImageService>()(
               },
             },
             ImageRequestSchema,
-            buildImageRequest({
-              prompt: params.prompt,
-              model,
-              imageModel,
-              action,
-              outputFormat,
-              images: inputs,
-            }),
+            buildImageRequest({ prompt, model, imageModel, action, outputFormat, images: inputs }),
           )
           .pipe(
             Effect.mapError(() => generationFailure("request", "OpenAI couldn't be reached.")),
@@ -226,7 +177,7 @@ export class OpenAIImageService extends Context.Service<OpenAIImageService>()(
         const { bytes: _bytes, ...image } = validated;
         const result: CodexImageResult = {
           ...image,
-          prompt: params.prompt,
+          prompt,
           ...(savedPath !== undefined && { savedPath }),
           model,
           imageModel,
@@ -243,11 +194,9 @@ export class OpenAIImageService extends Context.Service<OpenAIImageService>()(
             Effect.timeoutOrElse({
               duration: timeoutMs,
               orElse: () =>
-                Effect.fail(
-                  generationFailure(
-                    "timeout",
-                    `OpenAI didn't finish within ${formatDuration(timeoutMs)}.`,
-                  ),
+                generationFailure(
+                  "timeout",
+                  `OpenAI didn't finish within ${formatDuration(timeoutMs)}.`,
                 ),
             }),
           );

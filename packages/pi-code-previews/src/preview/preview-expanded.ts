@@ -3,6 +3,8 @@ import * as Arr from "effect/Array";
 import * as Match from "effect/Match";
 import * as Str from "effect/String";
 import * as Fn from "effect/Function";
+import { lastDraw } from "./last-draw";
+import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { stripTerminalControls } from "pi-cosmic-core/security";
 import { clipToWidth, RUNNING_SPINNER_FRAMES, SUITE_STATUS_GLYPHS } from "pi-cosmic-ui/manager";
 import { toolRunningLine, toolStatusLine } from "pi-cosmic-ui/tool";
@@ -91,15 +93,7 @@ interface ContentCache {
   result?: Component | undefined;
 }
 
-const contentCaches = new WeakMap<WeakKey, ContentCache>();
-
-function contentCache(state: WeakKey): ContentCache {
-  const existing = contentCaches.get(state);
-  if (existing) return existing;
-  const created: ContentCache = {};
-  contentCaches.set(state, created);
-  return created;
-}
+const contentCache = Fn.memoize<object, ContentCache>(() => ({}));
 
 interface ExpandedSlotInput<TArgs, TDetails, TState extends object> {
   readonly frames: PreviewFrames<TArgs, TDetails, TState>;
@@ -177,19 +171,10 @@ function captureCollapsedResult<TArgs, TState extends object>(
     collapsedResults.delete(context.state);
     return;
   }
-  let drawn: { readonly width: number; readonly rows: readonly string[] } | undefined;
-  collapsedResults.set(context.state, (width) => {
-    if (drawn?.width !== width) {
-      let rows: readonly string[];
-      try {
-        rows = body.render(width);
-      } catch {
-        rows = [];
-      }
-      drawn = { width, rows };
-    }
-    return drawn.rows;
-  });
+  const { render: draw } = lastDraw((width: number) =>
+    invokeHostCallback(() => body.render(width), []),
+  );
+  collapsedResults.set(context.state, draw);
 }
 
 const plainText = (rows: readonly string[]): string =>

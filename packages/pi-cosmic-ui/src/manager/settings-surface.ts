@@ -16,7 +16,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Result from "effect/Result";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Str from "effect/String";
 import type { SettingsOptionDescriptor } from "pi-cosmic-core";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
@@ -24,13 +24,13 @@ import { focusedField, LIST_CURSOR, managerTone, selectionMarker } from "./style
 import { FullScreenKeymap, type FullScreenKeymapOptions } from "./keymap.ts";
 import { clipToWidth, INLINE_SEPARATOR, STYLE_RESET } from "./chrome.ts";
 import { listWindowStart } from "./list-detail.ts";
-import { keyHint, keyHintBar, moveKeyHint, piSelectHintKeys } from "./key-labels.ts";
+import { keyHint } from "./key-labels.ts";
 import {
   moveSettingsList,
   settingRowAffordance,
   settingsListHint,
   settingsListFocus,
-  settingsListMotion,
+  selectSubmenuHint,
   settingsSurfaceBridge,
   VimSettingsAdapter,
   type SettingsSurfaceBridgeOptions,
@@ -124,11 +124,13 @@ const nestedTitleLines = (
 const clipAtFact = (full: string, room: number): string | undefined => {
   const facts = Str.split(full, INLINE_SEPARATOR);
   const ending = `${INLINE_SEPARATOR}…`;
-  const leading = Arr.map(facts.slice(0, -1), (_, index) =>
-    Arr.join(facts.slice(0, index + 1), INLINE_SEPARATOR),
-  );
-  const fits = Arr.takeWhile(leading, (prefix) => visibleWidth(`${prefix}${ending}`) <= room);
-  return Option.getOrUndefined(Option.map(Arr.last(fits), (prefix) => `${prefix}${ending}`));
+  let clipped: string | undefined;
+  for (let count = 1; count < facts.length; count++) {
+    const value = `${Arr.join(facts.slice(0, count), INLINE_SEPARATOR)}${ending}`;
+    if (visibleWidth(value) > room) break;
+    clipped = value;
+  }
+  return clipped;
 };
 
 /**
@@ -147,11 +149,12 @@ const withClippedValueMarker = (
       : text;
     if (shown.length <= 1 || Arr.some(items, (item) => item.currentValue === shown))
       return theme.value(text, selected);
-    const full = Arr.findFirst(items, (item) => Fn.pipe(item.currentValue, Str.startsWith(shown)));
-    if (Option.isNone(full)) return theme.value(text, selected);
+    const full = findOrUndefined(items, (item) =>
+      Fn.pipe(item.currentValue, Str.startsWith(shown)),
+    );
+    if (!full) return theme.value(text, selected);
     const clipped =
-      clipAtFact(full.value.currentValue, visibleWidth(shown)) ??
-      `${Fn.pipe(shown, Str.slice(0, -1))}…`;
+      clipAtFact(full.currentValue, visibleWidth(shown)) ?? `${Fn.pipe(shown, Str.slice(0, -1))}…`;
     return theme.value(clipped, selected);
   },
 });
@@ -260,22 +263,11 @@ class SettingsChoiceSubmenu implements Component {
   }
 
   settingsHint(expanded: boolean): string {
-    const keys = piSelectHintKeys();
-    return keyHintBar(
-      {
-        hints: [moveKeyHint(keys.move), keyHint(keys.confirm, "Select")],
-        more: [
-          keyHint("j/k", "Move"),
-          keyHint("gg/G", "Ends"),
-          keyHint("PgUp/PgDn", "Page"),
-          keyHint("Space/l", "Select"),
-        ],
-        exit: "nested",
-        exitKey: keys.cancel,
-        exitAliases: [...keys.cancelAliases, "h", "q"],
-      },
-      expanded,
-    );
+    return selectSubmenuHint(expanded, [
+      keyHint("gg/G", "Ends"),
+      keyHint("PgUp/PgDn", "Page"),
+      keyHint("Space/l", "Select"),
+    ]);
   }
 
   render(width: number): string[] {
@@ -411,11 +403,7 @@ export const withoutGroupRowChanges = (
   items: readonly SettingsSurfaceItem[],
   onChange: (id: string, value: string) => void,
 ): ((id: string, value: string) => void) => {
-  const groupIds = new Set(
-    Arr.filterMap(items, (item) =>
-      item.kind === "group" ? Result.succeed(item.id) : Result.failVoid,
-    ),
-  );
+  const groupIds = new Set(Arr.flatMap(items, (item) => (item.kind === "group" ? [item.id] : [])));
   return (id, value) => {
     if (!groupIds.has(id)) onChange(id, value);
   };
@@ -443,12 +431,7 @@ interface SettingsGroupSubmenuOptions {
   readonly description?: string | undefined;
   /** The group's rows as they are now; read again whenever a save settles. */
   readonly items: () => SettingsSurfaceItem[];
-  /** Saves a row; `show` puts the value that persisted on the row, such as a restored one. */
-  readonly onChange: (
-    id: string,
-    value: string,
-    show: (shown: string) => void,
-  ) => void | Promise<void>;
+  readonly onChange: SettingsRowChange;
   readonly done: (summary?: string) => void;
   readonly summary?: (() => string) | undefined;
   readonly listTheme: SettingsListTheme;
@@ -458,10 +441,10 @@ interface SettingsGroupSubmenuOptions {
 
 // The surface adapter replays ends and pages as these keys while a submenu is open.
 const groupMotion = (data: string) => {
-  if (matchesKey(data, Key.home)) return settingsListMotion("first");
-  if (matchesKey(data, Key.end)) return settingsListMotion("last");
-  if (matchesKey(data, Key.pageUp)) return settingsListMotion("full-page-up");
-  if (matchesKey(data, Key.pageDown)) return settingsListMotion("full-page-down");
+  if (matchesKey(data, Key.home)) return "first";
+  if (matchesKey(data, Key.end)) return "last";
+  if (matchesKey(data, Key.pageUp)) return "full-page-up";
+  if (matchesKey(data, Key.pageDown)) return "full-page-down";
   return undefined;
 };
 
@@ -542,25 +525,22 @@ class SettingsGroupSubmenu extends Container {
    * that can't be derived keep the ones shown.
    */
   private refresh(): void {
-    const fresh = invokeHostCallback<ReadonlyArray<SettingsSurfaceItem> | undefined>(
-      () => this.options.items(),
-      undefined,
-    );
-    if (fresh === undefined) return;
+    const fresh = invokeHostCallback(() => this.options.items(), undefined);
+    if (!fresh) return;
     const focus = settingsListFocus(this.list);
     const { listTheme } = this.options;
-    const next = Arr.map(fresh, (row) =>
-      Option.match(
-        Arr.findFirst(this.rows, (shown) => shown.id === row.id),
-        {
-          onNone: () => withChoiceList({ ...row }, listTheme),
-          onSome: (shown) => refreshRow(shown, row, this.pending.has(row.id), listTheme),
-        },
-      ),
-    );
+    const next = Arr.map(fresh, (row) => {
+      const shown = findOrUndefined(this.rows, (candidate) => candidate.id === row.id);
+      return shown
+        ? refreshRow(shown, row, this.pending.has(row.id), listTheme)
+        : withChoiceList({ ...row }, listTheme);
+    });
     this.rows.splice(0, this.rows.length, ...next);
-    const kept = focus?.id !== undefined && Arr.some(next, (row) => row.id === focus.id);
-    const target = kept ? focus?.id : next[Math.min(focus?.index ?? 0, next.length - 1)]?.id;
+    const id = focus?.row?.id;
+    const target =
+      id !== undefined && Arr.some(next, (row) => row.id === id)
+        ? id
+        : next[Math.min(focus?.index ?? 0, next.length - 1)]?.id;
     if (target !== undefined) this.list.selectItem(target);
   }
 }

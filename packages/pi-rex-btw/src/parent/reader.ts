@@ -7,7 +7,6 @@ import {
   ParentReadFailureReason,
   READ_WINDOW_BYTES,
   scanParentConversation,
-  type ParentConversation,
 } from "./transcript.ts";
 import type { ParentReference } from "../launch.ts";
 
@@ -45,12 +44,7 @@ const readWindow = Effect.fnUntraced(function* (
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesRead } = yield* attempt(() =>
-        handle.read({
-          buffer: bytes,
-          offset,
-          length: bytes.length - offset,
-          position: position + offset,
-        }),
+        handle.read(bytes, offset, bytes.length - offset, position + offset),
       );
       // A concurrent truncation left a gap. Never join fragments from opposite sides of it.
       if (bytesRead === 0) return scan.finish();
@@ -66,32 +60,24 @@ const readWindow = Effect.fnUntraced(function* (
   return conversation;
 });
 
+/** Read the parent's current branch without following a final link. */
+const read = Effect.fn("ParentTranscript.read")(function* (
+  parent: ParentReference,
+  messages: number,
+) {
+  const { O_RDONLY, O_NONBLOCK, O_NOFOLLOW } = nodeFsConstants;
+  return yield* Effect.acquireUseRelease(
+    attempt(() => nodeFsPromises.open(parent.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)),
+    (handle) => readWindow(handle, parent.id, messages),
+    (handle) => attempt(() => handle.close()).pipe(Effect.ignore),
+  );
+});
 export interface ParentTranscriptContract {
-  /** The latest `messages` on the parent's current branch, read without following a final link. */
-  readonly read: (
-    parent: ParentReference,
-    messages: number,
-  ) => Effect.Effect<ParentConversation, ParentTranscriptError>;
+  readonly read: typeof read;
 }
 
 export class ParentTranscript extends Context.Service<ParentTranscript, ParentTranscriptContract>()(
   "pi-rex-btw/parent/reader/ParentTranscript",
 ) {
-  static readonly layer = Layer.succeed(
-    this,
-    ParentTranscript.of({
-      read: Effect.fn("ParentTranscript.read")(function* (parent, messages) {
-        return yield* Effect.acquireUseRelease(
-          attempt(() =>
-            nodeFsPromises.open(
-              parent.path,
-              nodeFsConstants.O_RDONLY | nodeFsConstants.O_NONBLOCK | nodeFsConstants.O_NOFOLLOW,
-            ),
-          ),
-          (handle) => readWindow(handle, parent.id, messages),
-          (handle) => attempt(() => handle.close()).pipe(Effect.ignore),
-        );
-      }),
-    }),
-  );
+  static readonly layer = Layer.succeed(this, { read });
 }

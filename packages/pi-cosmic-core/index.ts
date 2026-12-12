@@ -223,6 +223,7 @@ export {
 } from "./src/security.ts";
 export {
   completeSettingsArguments,
+  settingsCommandMetadata,
   decodeSettingUpdate,
   InvalidSettingError,
   oneOfRule,

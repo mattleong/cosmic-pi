@@ -66,23 +66,6 @@ const missingIssue = (missingIds: ReadonlyArray<string>): CompactIssue[] =>
         },
       ];
 
-/**
- * A settled call's outcome from its issues: a call that changed something succeeded, and one that
- * only looked returned neutrally, unless it raised a problem or something waits on a reply.
- */
-const settled = (
-  summary: CompactSummary,
-  issues: CompactIssue[],
-  routine: "success" | "returned" = "success",
-): CompactSummary => {
-  const severity = compactIssueSeverity(issues);
-  return {
-    ...summary,
-    outcome: severity === "warning" || severity === "attention" ? severity : routine,
-    issues,
-  };
-};
-
 const summarizeList = (details: AgentListDetails): CompactSummary => {
   const states = Arr.map(details.states, ({ state, count }) =>
     details.agentCount === 1 ? agentStateLabel(state) : `${count} ${agentStateLabel(state)}`,
@@ -99,25 +82,18 @@ const summarizeList = (details: AgentListDetails): CompactSummary => {
           ? [`${agents} · ${Arr.join(states, " · ")}`, agents]
           : [agents];
   const noun = details.agentCount === 1 ? "agent" : "agents";
-  const summary = settled(
-    {
-      subject: details.only ? displayName(details.only.name) : "",
-      // One agent's state describes the agent, which the listing's own glyph doesn't say.
-      ...(details.only && { subjectState: true as const }),
-      counters,
-      // An empty listing says so in its heading, so expanding it would show nothing more.
-      expandLabel: details.agentCount === 0 ? false : noun,
-    },
-    [],
-    "returned",
-  );
-  // An agent waiting on its parent's reply is a decision someone owes; the list rows show who.
-  return waiting && summary.outcome === "returned" ? { ...summary, outcome: "attention" } : summary;
+  return {
+    subject: details.only ? displayName(details.only.name) : "",
+    ...(details.only && { subjectState: true as const }),
+    counters,
+    // An empty listing says so in its heading, so expanding it would show nothing more.
+    expandLabel: details.agentCount === 0 ? false : noun,
+    outcome: waiting ? "attention" : "returned",
+    issues: [],
+  };
 };
 
-type SendDetails = AgentSendDetails;
-
-const sendIssues = (details: SendDetails): CompactIssue[] =>
+const sendIssues = (details: AgentSendDetails): CompactIssue[] =>
   details.mainState === "held"
     ? [
         {
@@ -130,18 +106,17 @@ const sendIssues = (details: SendDetails): CompactIssue[] =>
       ]
     : [];
 
-const summarizeSend = (details: SendDetails): CompactSummary => {
+const summarizeSend = (details: AgentSendDetails): CompactSummary => {
   const status = sendStatus(details);
-  return settled(
-    {
-      subject: details.to === MAIN_AGENT_ID ? "main" : displayName(details.name),
-      counters: status === undefined ? [] : [status],
-      messageIcon: "sent",
-      // Expansion explains a departure from plain delivery and names a recipient that isn't main.
-      ...(status === undefined && details.to === details.name && { expandLabel: false }),
-    },
-    sendIssues(details),
-  );
+  return {
+    subject: details.to === MAIN_AGENT_ID ? "main" : displayName(details.name),
+    counters: status === undefined ? [] : [status],
+    messageIcon: "sent",
+    // Expansion explains a departure from plain delivery and names a recipient that isn't main.
+    ...(status === undefined && details.to === details.name && { expandLabel: false }),
+    outcome: "success",
+    issues: sendIssues(details),
+  };
 };
 
 type ReadAgent = AgentReadDetails["agents"][number];
@@ -149,18 +124,7 @@ type ReadAgent = AgentReadDetails["agents"][number];
 /** What reading an agent shows of it, as a tag names it: `report`, `error`, `question`. */
 const readNoun = (agent: ReadAgent): string => {
   if (agent.textStatus === "none" && agent.source !== "report") return "details";
-  switch (agent.source) {
-    case "report":
-      return "report";
-    case "error":
-      return "error";
-    case "question":
-      return "question";
-    case "assistant":
-    case undefined:
-      return "message";
-  }
-  return Fn.absurd(agent.source);
+  return agent.source === "assistant" || agent.source === undefined ? "message" : agent.source;
 };
 
 /**
@@ -202,26 +166,26 @@ const summarizeRead = (details: AgentReadDetails): CompactSummary => {
     Arr.join(" · "),
   );
   const agents = countLabel(details.agents.length, "agent");
-  return settled(
-    {
-      expandLabel: readExpandLabel(details.agents),
-      // A few agents read are named, as a wait names the runs it waited for.
-      subject: single ? displayName(only.name) : (shortNameList(names) ?? ""),
-      // The agents' states, such as `failed`, describe the agents; reading them is neutral.
-      ...(details.agents.length > 0 && { subjectState: true as const }),
-      counters: single
-        ? [agentStateLabel(only.state)]
-        : details.agents.length > 0
-          ? [states, agents]
-          : [agents],
-      metadata: [
-        ...(empty > 0 ? [single ? "no message yet" : `${empty} without a message`] : []),
-        ...(truncated > 0 ? [single ? "truncated" : `${truncated} truncated`] : []),
-      ],
-    },
-    [...statusIssues, ...missingIssue(details.missingIds)],
-    "returned",
-  );
+  const issues = [...statusIssues, ...missingIssue(details.missingIds)];
+  const severity = compactIssueSeverity(issues);
+  return {
+    expandLabel: readExpandLabel(details.agents),
+    // A few agents read are named, as a wait names the runs it waited for.
+    subject: single ? displayName(only.name) : (shortNameList(names) ?? ""),
+    // The agents' states, such as `failed`, describe the agents; reading them is neutral.
+    ...(details.agents.length > 0 && { subjectState: true as const }),
+    counters: single
+      ? [agentStateLabel(only.state)]
+      : details.agents.length > 0
+        ? [states, agents]
+        : [agents],
+    metadata: [
+      ...(empty > 0 ? [single ? "no message yet" : `${empty} without a message`] : []),
+      ...(truncated > 0 ? [single ? "truncated" : `${truncated} truncated`] : []),
+    ],
+    outcome: severity === "warning" || severity === "attention" ? severity : "returned",
+    issues,
+  };
 };
 
 const summarizeDetails = (details: AgentToolDetails): CompactSummary =>

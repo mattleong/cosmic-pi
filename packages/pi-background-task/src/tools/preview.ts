@@ -1,12 +1,12 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Container, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
 import * as Str from "effect/String";
 import {
   exitStatusMeaning,
+  expandedBody,
   expandedDetails,
   expandedFields,
   expandedSection,
@@ -130,20 +130,15 @@ const listedStateLabel = (
     ? undefined
     : withoutStatusGlyphWords(label, glyph.meaning);
 
-/** Text drawn in one style; a fact is one or more of them. */
+/** Keep style boundaries while wrapping a row of plain, separator-delimited facts. */
 interface Styled {
   readonly text: string;
   readonly style: (text: string) => string;
 }
 
-type Fact = ReadonlyArray<Styled>;
-
 interface Row {
   readonly text: string;
-  /** A row of facts, which wraps between whole facts. */
-  readonly facts?: ReadonlyArray<Fact>;
-  readonly wrap?: boolean;
-  /** Columns that wrapped continuation rows indent, hanging beneath the row's first line. */
+  readonly parts?: readonly Styled[];
   readonly hang?: number;
 }
 
@@ -163,87 +158,49 @@ function taskPreviewRow(
     ? state.label
     : listedStateLabel(task, state.label, listed, issuesBeneath);
   const stateStyle = (text: string) => theme.fg(state.color, text);
-  const facts: Fact[] = [
-    ...(inHeading
-      ? []
-      : [
-          [
-            { text: `${glyph} `, style: (text: string) => theme.fg(color, text) },
-            { text: taskDisplayName(task), style: (text: string) => theme.fg("toolOutput", text) },
-          ],
-        ]),
-    ...(stateLabel ? [[{ text: stateLabel, style: stateStyle }]] : []),
-    ...(status ? [[{ text: status, style: stateStyle }]] : []),
-    // An unnamed task's display name is its command. Expanded beneath a heading that names it, the
-    // command appears too, since nothing proves that heading drew it whole; a start's request
-    // above already shows it.
-    ...((task.name && Str.trim(task.name)) || (inHeading && expanded && !started)
-      ? [
-          [
-            {
-              text: sanitizeTerminalLine(task.command),
-              style: (text: string) => theme.fg("dim", text),
-            },
-          ],
-        ]
-      : []),
-  ];
-  return { text: styledFacts(facts, theme), facts, hang: 2 };
-}
-
-const separatorStyle =
-  (theme: PreviewTheme) =>
-  (text: string): string =>
-    theme.fg("dim", text);
-
-const styledFacts = (facts: ReadonlyArray<Fact>, theme: PreviewTheme): string =>
-  Arr.join(
-    Arr.map(facts, (fact) =>
-      Arr.join(
-        Arr.map(fact, (part) => part.style(part.text)),
-        "",
-      ),
+  const facts: Styled[][] = [];
+  if (!inHeading)
+    facts.push([
+      { text: `${glyph} `, style: (text) => theme.fg(color, text) },
+      { text: taskDisplayName(task), style: (text) => theme.fg("toolOutput", text) },
+    ]);
+  if (stateLabel) facts.push([{ text: stateLabel, style: stateStyle }]);
+  if (status) facts.push([{ text: status, style: stateStyle }]);
+  // Expanded preview headings don't prove the command fit. A start already shows its request.
+  if ((task.name && Str.trim(task.name)) || (inHeading && expanded && !started))
+    facts.push([
+      { text: sanitizeTerminalLine(task.command), style: (text) => theme.fg("dim", text) },
+    ]);
+  const separator: Styled = { text: INLINE_SEPARATOR, style: (text) => theme.fg("dim", text) };
+  const parts = Arr.flatten(Arr.intersperse(facts, [separator]));
+  return {
+    text: Arr.join(
+      Arr.map(parts, (part) => part.style(part.text)),
+      "",
     ),
-    separatorStyle(theme)(INLINE_SEPARATOR),
-  );
-
-/** A part's visible characters, each with the part's style. */
-const visibleChars = (part: Styled) =>
-  Arr.filterMap(Array.from(part.text), (char) =>
-    Str.trim(char) === "" ? Result.failVoid : Result.succeed({ char, style: part.style }),
-  );
+    parts,
+  };
+}
 
 /**
  * Wraps facts with `wrapFacts`, which keeps each fact whole where it fits, then styles every part of
  * each line as the fact it came from. Wrapping only adds spaces and drops the separators where it
  * breaks, so each visible character still matches the next one of the facts.
  */
-function wrapStyledFacts(
-  facts: ReadonlyArray<Fact>,
-  width: number,
-  hang: number,
-  theme: PreviewTheme,
-): string[] {
-  const separator = separatorStyle(theme);
-  const styled = Arr.flatMap(facts, (fact, index) => [
-    ...(index > 0 ? visibleChars({ text: INLINE_SEPARATOR, style: separator }) : []),
-    ...Arr.flatMap(fact, visibleChars),
-  ]);
+function wrapStyledFacts(parts: readonly Styled[], width: number): string[] {
   const plain = Arr.join(
-    Arr.map(facts, (fact) =>
-      Arr.join(
-        Arr.map(fact, (part) => part.text),
-        "",
-      ),
-    ),
-    INLINE_SEPARATOR,
+    Arr.map(parts, (part) => part.text),
+    "",
+  );
+  const styled = Arr.flatMap(parts, ({ text, style }) =>
+    Arr.flatMap(Array.from(text), (char) => (Str.trim(char) === "" ? [] : [{ char, style }])),
   );
   let next = 0;
   const styleOf = (char: string) => {
     while (next < styled.length && styled[next]?.char !== char) next++;
     return styled[next++]?.style;
   };
-  return Arr.map(wrapFacts(plain, width, Fn.pipe(" ", Str.repeat(hang))), (line) => {
+  return Arr.map(wrapFacts(plain, width, "  "), (line) => {
     let out = "";
     let run = "";
     let runStyle: ((text: string) => string) | undefined;
@@ -370,186 +327,19 @@ function foundRows(
   ];
 }
 
-function waitRows(
-  details: Extract<BackgroundTaskToolDetails, { readonly action: "wait" }>,
-  theme: PreviewTheme,
-): Row[] {
-  const { wait } = details;
-  return [
-    taskPreviewRow(wait.snapshot, theme, { inHeading: true, expanded: false }),
-    ...foundRows(wait, theme),
-    // Expansion shows the whole tail.
-    ...(wait.outcome === "completed" ? tailRows(wait.tail, theme) : []),
-  ];
-}
-
-// `stop all` stops the active tasks, so an empty one reads like an empty active listing.
-const emptyListLabel = (state: string | undefined): string =>
-  Str.capitalize(emptyTaskListLabel(state));
-
-function logRows(
-  details: Extract<BackgroundTaskToolDetails, { readonly action: "logs" }>,
-  text: string,
-  theme: PreviewTheme,
-  expanded: boolean,
-): Row[] {
-  const lines = backgroundLogLines(text, details);
-  if (lines.length === 0) return [{ text: theme.fg("muted", "No new output") }];
-  return expanded
-    ? Arr.map(lines, (line) => ({ text: styledTaskOutputLine(line, theme) }))
-    : boundedLines(lines, theme);
-}
-
-function collapsedRows(
-  details: BackgroundTaskToolDetails,
-  text: string,
-  args: Partial<BackgroundTaskToolInput>,
-  theme: PreviewTheme,
-): Row[] {
-  const options = { inHeading: true, expanded: false };
-  switch (details.action) {
-    case "start":
-      return [taskPreviewRow(details.snapshot, theme, { ...options, started: true })];
-    case "status":
-      return [taskPreviewRow(details.snapshot, theme, { ...options, exit: true })];
-    case "stop":
-      return [
-        taskPreviewRow(details.snapshot, theme, options),
-        ...(details.alreadyFinished
-          ? [{ text: theme.fg("muted", "Already finished; nothing was stopped") }]
-          : []),
-      ];
-    case "wait":
-      return waitRows(details, theme);
-    case "list":
-    case "stop_all":
-      return taskRows(
-        details.tasks,
-        emptyListLabel(details.action === "list" ? args.state : "active"),
-        false,
-        theme,
-      );
-    case "clear":
-      return [
-        { text: theme.fg("muted", `Removed ${countLabel(details.removed, "completed task")}`) },
-      ];
-    case "logs":
-      return logRows(details, text, theme, false);
-  }
-  return [];
-}
-
-interface Section {
-  /** Labeled sections indent beneath their label, like the arguments above them. */
-  readonly label?: string;
-  readonly rows: Row[];
-  /** Labeled facts, drawn in a shared label column beneath the heading instead of rows. */
-  readonly facts?: ReadonlyArray<LabeledRow>;
-}
-
-/**
- * What a compact heading doesn't say about one task: its command, unless the heading drew that
- * exact command whole as an unnamed task's subject, and its runtime, unless the row's timeout issue
- * (`timeoutStated`) already says how long it ran.
- */
+/** What a compact heading doesn't say: the command unless shown whole, and the runtime
+ * unless already stated by a timeout issue. */
 function taskFacts(
   task: BackgroundTaskSnapshot,
   subjectShown: boolean,
   timeoutStated: boolean,
-): Section[] {
-  const commandShown = subjectShown && taskDisplayName(task) === task.command;
-  const facts: LabeledRow[] = [
-    ...(commandShown ? [] : [{ label: "Command", lines: commandLines(task.command) }]),
-    ...(task.endedAt === undefined || (task.state === "timed_out" && timeoutStated)
-      ? []
-      : [{ label: "Ran", lines: [formatDuration(task.endedAt - task.startedAt)] }]),
-  ];
-  return facts.length > 0 ? [{ rows: [], facts }] : [];
-}
-
-/**
- * Expanded content beyond the heading. A compact heading already states the task and its state, so
- * only a preview heading needs the task's line.
- */
-function expandedSections(
-  details: BackgroundTaskToolDetails,
-  text: string,
-  args: Partial<BackgroundTaskToolInput>,
-  theme: PreviewTheme,
-  headingShowsState: boolean,
-  subjectShown: boolean,
-): Section[] {
-  // Only a status leaves a timeout to its heading's state rather than to an issue.
-  const taskLine = (task: BackgroundTaskSnapshot, started = false): Section[] =>
-    headingShowsState
-      ? started
-        ? []
-        : taskFacts(task, subjectShown, details.action !== "status")
-      : [
-          {
-            rows: [taskPreviewRow(task, theme, { inHeading: true, expanded: true, started })],
-          },
-        ];
-  switch (details.action) {
-    case "start":
-      return taskLine(details.snapshot, true);
-    case "status":
-      return taskLine(details.snapshot);
-    case "stop":
-      return headingShowsState
-        ? taskFacts(details.snapshot, subjectShown, !details.alreadyFinished)
-        : [{ rows: collapsedRows(details, text, args, theme) }];
-    case "clear":
-      return headingShowsState ? [] : [{ rows: collapsedRows(details, text, args, theme) }];
-    case "wait": {
-      const { wait } = details;
-      const tail = wait.tail ? outputLines(wait.tail) : [];
-      // A compact heading already says what was found; only the line around it is new.
-      const found = headingShowsState
-        ? wait.matchedLine
-          ? [{ text: theme.fg("toolOutput", sanitizeTerminalLine(wait.matchedLine)) }]
-          : []
-        : foundRows(wait, theme);
-      return [
-        ...taskLine(wait.snapshot),
-        ...(found.length > 0
-          ? [headingShowsState ? { label: "Matched line", rows: found } : { rows: found }]
-          : []),
-        ...(tail.length > 0
-          ? [
-              {
-                label: "Output",
-                rows: Arr.map(tail, (line) => ({ text: styledTaskOutputLine(line, theme) })),
-              },
-            ]
-          : []),
-      ];
-    }
-    // A compact heading already says a listing is empty.
-    case "list":
-    case "stop_all": {
-      const listing = details.action === "list";
-      const empty = emptyListLabel(listing ? args.state : "active");
-      return headingShowsState && details.tasks.length === 0
-        ? []
-        : [{ label: "Tasks", rows: taskRows(details.tasks, empty, true, theme, listing) }];
-    }
-    case "logs":
-      return [{ label: "Output", rows: logRows(details, text, theme, true) }];
-  }
-  return [];
-}
-
-function rawRows(text: string, theme: PreviewTheme): Row[] {
-  const raw = Fn.pipe(text, Str.replace(/\n+$/u, ""));
-  if (!raw) return [];
-  return [
-    { text: theme.fg("muted", "Raw result") },
-    ...Arr.map(Str.split(raw, "\n"), (line) => ({
-      text: theme.fg("toolOutput", line),
-      wrap: true,
-    })),
-  ];
+): LabeledRow[] {
+  const facts: LabeledRow[] = [];
+  if (!subjectShown || taskDisplayName(task) !== task.command)
+    facts.push({ label: "Command", lines: commandLines(task.command) });
+  if (task.endedAt !== undefined && (task.state !== "timed_out" || !timeoutStated))
+    facts.push({ label: "Ran", lines: [formatDuration(task.endedAt - task.startedAt)] });
+  return facts;
 }
 
 export interface BackgroundTaskPreviewInput {
@@ -565,25 +355,115 @@ export interface BackgroundTaskPreviewInput {
   readonly headingState?: WeakKey;
 }
 
-function previewSections(
+/** The same facts feed both styles. A compact heading states the task and its state;
+ * a preview heading needs the task line beneath it. */
+function previewContent(
   input: BackgroundTaskPreviewInput,
-  theme: PreviewTheme,
+  theme: Theme,
   subjectShown: boolean,
-): Section[] {
-  const { text, args, expanded } = input;
+): Component | undefined {
+  const { text, args, expanded, headingShowsState: compact } = input;
+  const rows = (items: readonly Row[], label?: string) => {
+    const body = rowsComponent(items, expanded);
+    return expanded ? expandedSection(theme, label, body) : body;
+  };
+  const muted = (line: string) => ({ text: theme.fg("muted", line) });
+  const output = (lines: readonly string[]) =>
+    rows(
+      expanded
+        ? Arr.map(lines, (line) => ({ text: styledTaskOutputLine(line, theme) }))
+        : boundedLines(lines, theme),
+      "Output",
+    );
   // The shell shows a failure's issue; its facts are details.
-  if (Option.isSome(input.failure)) return [];
+  if (Option.isSome(input.failure)) return undefined;
   if (Option.isNone(input.details)) {
-    if (expanded) return [{ rows: rawRows(text, theme) }];
-    if (input.isError) return [];
-    return [{ rows: boundedLines(outputLines(text), theme) }];
+    if (!expanded) return input.isError ? undefined : output(outputLines(text));
+    const raw = Fn.pipe(text, Str.replace(/\n+$/u, ""));
+    if (!raw) return undefined;
+    // The raw heading clips, but the body keeps every line.
+    return expandedSection(
+      theme,
+      undefined,
+      expandedBody(
+        rowsComponent([muted("Raw result")], false),
+        rowsComponent(
+          Arr.map(Str.split(raw, "\n"), (line) => ({ text: theme.fg("toolOutput", line) })),
+          true,
+        ),
+      ),
+    );
   }
   const details = input.details.value;
-  if (!expanded) return [{ rows: collapsedRows(details, text, args, theme) }];
-  return Arr.map(
-    expandedSections(details, text, args, theme, input.headingShowsState === true, subjectShown),
-    (section) => ({ ...section, rows: Arr.map(section.rows, (row) => ({ ...row, wrap: true })) }),
-  );
+  const taskLine = (task: BackgroundTaskSnapshot) => {
+    const started = details.action === "start";
+    if (expanded && compact) {
+      if (started) return undefined;
+      const timeoutStated =
+        details.action !== "status" && !(details.action === "stop" && details.alreadyFinished);
+      const facts = taskFacts(task, subjectShown, timeoutStated);
+      return facts.length ? expandedFields(theme, facts) : undefined;
+    }
+    const line = taskPreviewRow(task, theme, {
+      inHeading: true,
+      expanded: expanded && details.action !== "stop",
+      started,
+      exit: details.action === "status",
+    });
+    return rows(
+      details.action === "stop" && details.alreadyFinished
+        ? [line, muted("Already finished; nothing was stopped")]
+        : [line],
+    );
+  };
+  switch (details.action) {
+    case "start":
+    case "status":
+    case "stop":
+      return taskLine(details.snapshot);
+    case "list":
+    case "stop_all": {
+      if (expanded && compact && details.tasks.length === 0) return undefined;
+      const listing = details.action === "list";
+      const empty = Str.capitalize(emptyTaskListLabel(listing ? args.state : "active"));
+      return rows(taskRows(details.tasks, empty, expanded, theme, listing), "Tasks");
+    }
+    case "clear":
+      return expanded && compact
+        ? undefined
+        : rows([muted(`Removed ${countLabel(details.removed, "completed task")}`)]);
+    case "logs": {
+      const lines = backgroundLogLines(text, details);
+      return lines.length ? output(lines) : rows([muted("No new output")], "Output");
+    }
+    case "wait": {
+      const { wait } = details;
+      const found = foundRows(wait, theme);
+      if (!expanded)
+        return expandedBody(
+          taskLine(wait.snapshot),
+          rows(found),
+          wait.outcome === "completed" ? rows(tailRows(wait.tail, theme)) : undefined,
+        );
+      // A compact heading says what was found; only the line around it is new.
+      const match = compact
+        ? wait.matchedLine
+          ? rows(
+              [{ text: theme.fg("toolOutput", sanitizeTerminalLine(wait.matchedLine)) }],
+              "Matched line",
+            )
+          : undefined
+        : found.length
+          ? rows(found)
+          : undefined;
+      return expandedBody(
+        taskLine(wait.snapshot),
+        match,
+        wait.tail ? output(outputLines(wait.tail)) : undefined,
+      );
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -618,49 +498,24 @@ function hangingRows(text: string, width: number, hang: number): string[] {
   );
 }
 
-const rowsComponent = (rows: ReadonlyArray<Row>, theme: PreviewTheme): Component =>
+const rowsComponent = (rows: ReadonlyArray<Row>, expanded: boolean): Component =>
   cachedComponent((width) =>
-    Arr.flatMap(rows, (row) =>
-      row.wrap
-        ? row.facts !== undefined
-          ? wrapStyledFacts(row.facts, width, row.hang ?? 2, theme)
-          : row.hang === undefined
-            ? wrapTextWithAnsi(row.text, width)
-            : hangingRows(row.text, width, row.hang)
-        : [clipToWidth(row.text, width)],
-    ),
+    Arr.flatMap(rows, (row) => {
+      if (!expanded) return [clipToWidth(row.text, width)];
+      if (row.parts) return wrapStyledFacts(row.parts, width);
+      return row.hang === undefined
+        ? wrapTextWithAnsi(row.text, width)
+        : hangingRows(row.text, width, row.hang);
+    }),
   );
-
-function buildPreview(
-  input: BackgroundTaskPreviewInput,
-  theme: Theme,
-  subjectShown: boolean,
-): Component {
-  const container = new Container();
-  // Expanded, unlabeled rows indent with the labeled sections around them.
-  const indentUnlabeled = input.expanded;
-  for (const section of previewSections(input, theme, subjectShown)) {
-    if (section.facts !== undefined) {
-      container.addChild(expandedFields(theme, section.facts));
-      continue;
-    }
-    const rows = rowsComponent(section.rows, theme);
-    container.addChild(
-      section.label !== undefined
-        ? expandedSection(theme, section.label, rows)
-        : indentUnlabeled
-          ? expandedSection(theme, undefined, rows)
-          : rows,
-    );
-  }
-  container.addChild(expandedDetails(theme, factLines(input)));
-  return container;
-}
 
 export const renderBackgroundTaskPreview = (
   input: BackgroundTaskPreviewInput,
   theme: Theme,
 ): Component =>
   subjectAwareComponent(input.headingState, (subjectShown) =>
-    buildPreview(input, theme, subjectShown),
+    expandedBody(
+      previewContent(input, theme, subjectShown),
+      expandedDetails(theme, factLines(input)),
+    ),
   );

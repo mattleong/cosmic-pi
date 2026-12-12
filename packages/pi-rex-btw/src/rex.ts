@@ -68,19 +68,6 @@ const ENVIRONMENT_KEYS: ReadonlySet<string> = new Set([
   "LC_CTYPE",
 ]);
 
-const selectEnvironment = (source: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv =>
-  Rec.filter(
-    source,
-    (value, key) =>
-      value !== undefined &&
-      (ENVIRONMENT_KEYS.has(key) ||
-        Fn.pipe(key, Str.startsWith("REX_")) ||
-        Fn.pipe(key, Str.startsWith("XDG_"))),
-  );
-
-const rexExecutable = (environment: Readonly<NodeJS.ProcessEnv>): string =>
-  environment.REX_BIN_DIR ? nodePath.join(environment.REX_BIN_DIR, "rex") : "rex";
-
 const failure = (reason: RexBtwError["reason"], message: string) =>
   RexBtwError.make({ reason, message });
 
@@ -96,27 +83,30 @@ const exitDetail = (output: BoundedProcessResult): string => {
 const isMissingBlock = (output: BoundedProcessResult, blockId: string): boolean =>
   Fn.pipe(output.stderr, Str.includes(`block target ${JSON.stringify(blockId)} not found`));
 
-const decode = <A>(
-  schema: Schema.Codec<A, string>,
-  stdout: string,
-  error: RexBtwError,
-): Effect.Effect<A, RexBtwError> =>
-  Schema.decodeEffect(schema)(stdout).pipe(Effect.mapError(() => error));
+const unconfirmed = () =>
+  failure("uncertain", "Rex may have opened a BTW pane, but couldn't confirm it");
+const decodeSize = Schema.decodeEffect(SizeSchema);
+const decodeSplit = Schema.decodeEffect(SplitSchema);
 
 export const makeRexClient = (
   sourceEnvironment: Readonly<NodeJS.ProcessEnv>,
   processRunner: BoundedProcessRunner,
 ) => {
-  const environment = selectEnvironment(sourceEnvironment);
-  const executable = rexExecutable(sourceEnvironment);
+  const environment = Rec.filter(
+    sourceEnvironment,
+    (value, key) =>
+      value !== undefined && (ENVIRONMENT_KEYS.has(key) || /^(?:REX|XDG)_/u.test(key)),
+  );
+  const { REX_BIN_DIR } = sourceEnvironment;
+  const executable = REX_BIN_DIR ? nodePath.join(REX_BIN_DIR, "rex") : "rex";
 
   /** Runs one command; `mutation` marks failures after spawn as possibly applied. */
-  const run = (
+  const run = Effect.fnUntraced(function* (
     args: ReadonlyArray<string>,
     blockId: string,
-    mutation: boolean,
-  ): Effect.Effect<string, RexBtwError> =>
-    processRunner({
+    mutation = false,
+  ) {
+    const output = yield* processRunner({
       executable,
       args,
       environment,
@@ -128,41 +118,31 @@ export const makeRexClient = (
     }).pipe(
       Effect.mapError((error) =>
         mutation && error.operation !== "spawn"
-          ? failure("uncertain", "Rex may have opened a BTW pane, but couldn't confirm it")
+          ? unconfirmed()
           : failure("failed", "Couldn't run Rex to open a BTW pane"),
       ),
-      Effect.flatMap((output) => {
-        if (output.overflowed || output.timedOut || output.cleanupUnconfirmed)
-          return Effect.fail(
-            mutation
-              ? failure("uncertain", "Rex may have opened a BTW pane, but couldn't confirm it")
-              : failure("failed", "Rex didn't answer while opening a BTW pane"),
-          );
-        if (output.code === 0) return Effect.succeed(output.stdout);
-        if (isMissingBlock(output, blockId))
-          return Effect.fail(failure("anchorMissing", `Rex couldn't find pane ${blockId}`));
-        return Effect.fail(
-          mutation
-            ? failure(
-                "uncertain",
-                `Rex may have opened a BTW pane, but reported an error${exitDetail(output)}`,
-              )
-            : failure("failed", `Rex couldn't open a BTW pane${exitDetail(output)}`),
-        );
-      }),
     );
+    if (output.overflowed || output.timedOut || output.cleanupUnconfirmed)
+      return yield* mutation
+        ? unconfirmed()
+        : failure("failed", "Rex didn't answer while opening a BTW pane");
+    if (output.code === 0) return output.stdout;
+    if (isMissingBlock(output, blockId))
+      return yield* failure("anchorMissing", `Rex couldn't find pane ${blockId}`);
+    const detail = exitDetail(output);
+    return yield* mutation
+      ? failure("uncertain", `Rex may have opened a BTW pane, but reported an error${detail}`)
+      : failure("failed", `Rex couldn't open a BTW pane${detail}`);
+  });
 
   return {
     paneColumns: Effect.fn("RexClient.paneColumns")(function* (anchor: RexAnchor) {
       const stdout = yield* run(
         ["block", "call", ...anchorFlags(anchor), "size"],
         anchor.anchorBlockId,
-        false,
       );
-      const size = yield* decode(
-        SizeSchema,
-        stdout,
-        failure("failed", "Rex sent an unexpected pane size"),
+      const size = yield* decodeSize(stdout).pipe(
+        Effect.mapError(() => failure("failed", "Rex sent an unexpected pane size")),
       );
       return size.columns;
     }),
@@ -185,10 +165,10 @@ export const makeRexClient = (
         input.anchorBlockId,
         true,
       );
-      const split = yield* decode(
-        SplitSchema,
-        stdout,
-        failure("uncertain", "Rex opened a BTW pane but sent an unexpected reply"),
+      const split = yield* decodeSplit(stdout).pipe(
+        Effect.mapError(() =>
+          failure("uncertain", "Rex opened a BTW pane but sent an unexpected reply"),
+        ),
       );
       return split.block_ids[0];
     }),

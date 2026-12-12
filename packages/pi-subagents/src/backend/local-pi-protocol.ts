@@ -1,5 +1,5 @@
 import { contentText } from "pi-cosmic-core/message-text";
-import * as Option from "effect/Option";
+import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import * as Predicate from "effect/Predicate";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -17,19 +17,12 @@ const MAX_PROTOCOL_NAME_CHARS = 256;
 const MAX_PROTOCOL_ERROR_CHARS = 64 * 1024;
 const MAX_PROXY_PAYLOAD_CHARS = 2 * 1024 * 1024;
 
-const ProtocolIdSchema = Schema.String.check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(MAX_PROTOCOL_ID_CHARS),
-);
-const ProtocolNameSchema = Schema.String.check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(MAX_PROTOCOL_NAME_CHARS),
-);
+const boundedText = (max: number) =>
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max));
+const ProtocolIdSchema = boundedText(MAX_PROTOCOL_ID_CHARS);
+const ProtocolNameSchema = boundedText(MAX_PROTOCOL_NAME_CHARS);
 const ProtocolErrorSchema = Schema.String.check(Schema.isMaxLength(MAX_PROTOCOL_ERROR_CHARS));
-const ParentMessageSchema = Schema.String.check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(MAX_PARENT_MESSAGE_CHARS),
-);
+const ParentMessageSchema = boundedText(MAX_PARENT_MESSAGE_CHARS);
 
 const piSubagentsMessage = <const Type extends string, const Fields extends Schema.Struct.Fields>(
   type: Type,
@@ -46,118 +39,43 @@ const RpcResponseSchema = Schema.Struct({
   error: Schema.optional(ProtocolErrorSchema),
 });
 
-const AgentStartSchema = Schema.Struct({ type: Schema.Literal("agent_start") });
-const AgentEndSchema = Schema.Struct({
-  type: Schema.Literal("agent_end"),
-  willRetry: Schema.optional(Schema.Boolean),
-});
-const AgentSettledSchema = Schema.Struct({ type: Schema.Literal("agent_settled") });
-const MessageUpdateSchema = Schema.Struct({
-  type: Schema.Literal("message_update"),
-  assistantMessageEvent: Schema.Struct({ type: ProtocolNameSchema }),
-});
-const MessageStartSchema = Schema.Struct({
-  type: Schema.Literal("message_start"),
-  message: Schema.Struct({ role: Schema.String }),
-});
-const MessageEndSchema = Schema.Struct({
-  type: Schema.Literal("message_end"),
-  message: Schema.Json,
-});
-const ToolStartSchema = Schema.Struct({
-  type: Schema.Literal("tool_execution_start"),
-  toolCallId: ProtocolIdSchema,
-  toolName: ProtocolNameSchema,
-  args: Schema.Unknown,
-});
-const ToolEndSchema = Schema.Struct({
-  type: Schema.Literal("tool_execution_end"),
-  toolCallId: ProtocolIdSchema,
-  toolName: ProtocolNameSchema,
-  result: Schema.Unknown,
-  isError: Schema.Boolean,
-});
-const ExtensionErrorSchema = Schema.Struct({
-  type: Schema.Literal("extension_error"),
-  error: ProtocolErrorSchema,
-});
-const ExtensionUiRequestSchema = Schema.Struct({
-  type: Schema.Literal("extension_ui_request"),
-  id: ProtocolIdSchema,
-  method: ProtocolNameSchema,
-});
-const ContactParentSchema = piSubagentsMessage("contact_request", {
-  requestId: ProtocolIdSchema,
-  kind: Schema.Literals(["progress", "question", "warning"]),
-  message: ParentMessageSchema,
-});
-const ContactCancelSchema = piSubagentsMessage("contact_cancel", { requestId: ProtocolIdSchema });
-const ProxyRequestSchema = piSubagentsMessage("proxy_request", {
-  requestId: ProtocolIdSchema,
-  tool: ProtocolNameSchema,
-  argumentsJson: Schema.String.check(Schema.isMaxLength(MAX_PROXY_PAYLOAD_CHARS)),
-});
-const ProxyCancelSchema = piSubagentsMessage("proxy_cancel", { requestId: ProtocolIdSchema });
-const ProxyNotificationAckSchema = piSubagentsMessage("proxy_notification_ack", {
-  requestId: ProtocolIdSchema,
-  ok: Schema.Boolean,
-});
-const TurnInputBarrierAckSchema = piSubagentsMessage("turn_input_barrier_ack", {
-  requestId: ProtocolIdSchema,
-});
-const ParentReplySchema = piSubagentsMessage("parent_reply", {
-  requestId: ProtocolIdSchema,
-  ackId: ProtocolIdSchema,
-  message: Schema.String.check(Schema.isMaxLength(MAX_PARENT_MESSAGE_CHARS)),
-});
-const ParentReplyAckSchema = piSubagentsMessage("parent_reply_ack", {
-  requestId: ProtocolIdSchema,
-  ok: Schema.Boolean,
-});
-const PeerNoticeSchema = piSubagentsMessage("peer_notice", {
-  message: Schema.String.check(Schema.isMaxLength(MAX_PARENT_MESSAGE_CHARS)),
-  /** The notice's display receipt, which the child's renderer decodes. */
-  details: Schema.optionalKey(Schema.Json),
-});
-const ProxyResponseSchema = piSubagentsMessage("proxy_response", {
-  requestId: ProtocolIdSchema,
-  ok: Schema.Boolean,
-  payloadJson: Schema.String.check(Schema.isMaxLength(MAX_PROXY_PAYLOAD_CHARS)),
-});
-const ProxyNotificationSchema = piSubagentsMessage("proxy_notification", {
-  requestId: ProtocolIdSchema,
-  /**
-   * The notice's stable identity across retries: a completion's run ID and generation, or a
-   * question's run ID and notification generation. The parent shows each key once.
-   */
-  key: ProtocolIdSchema,
-  message: Schema.String.check(Schema.isMaxLength(MAX_PARENT_MESSAGE_CHARS)),
-  /** The notice's display receipt, which the child's renderer decodes. */
-  details: Schema.optionalKey(Schema.Json),
-});
-const TurnInputBarrierSchema = piSubagentsMessage("turn_input_barrier", {
-  requestId: ProtocolIdSchema,
-});
-/** What the user typed into the child's own session, where a Rex-hosted child shows one. */
-const UserInputSchema = piSubagentsMessage("user_input", {
-  text: Schema.String.check(Schema.isMaxLength(MAX_PARENT_MESSAGE_CHARS)),
-});
+const request = { requestId: ProtocolIdSchema };
+const ack = { ...request, ok: Schema.Boolean };
+const payload = Schema.String.check(Schema.isMaxLength(MAX_PROXY_PAYLOAD_CHARS));
+const outboundText = Schema.String.check(Schema.isMaxLength(MAX_PARENT_MESSAGE_CHARS));
+/** The child's renderer decodes the display receipt carried beside the model-facing notice. */
+const notice = { message: outboundText, details: Schema.optionalKey(Schema.Json) };
+
 const LocalPiContactSchema = Schema.Union([
-  ContactParentSchema,
-  UserInputSchema,
-  ContactCancelSchema,
-  ParentReplyAckSchema,
-  ProxyRequestSchema,
-  ProxyCancelSchema,
-  ProxyNotificationAckSchema,
-  TurnInputBarrierAckSchema,
+  piSubagentsMessage("contact_request", {
+    ...request,
+    kind: Schema.Literals(["progress", "question", "warning"]),
+    message: ParentMessageSchema,
+  }),
+  /** What the user typed into the child's own session, where a Rex-hosted child shows one. */
+  piSubagentsMessage("user_input", { text: outboundText }),
+  piSubagentsMessage("contact_cancel", request),
+  piSubagentsMessage("parent_reply_ack", ack),
+  piSubagentsMessage("proxy_request", {
+    ...request,
+    tool: ProtocolNameSchema,
+    argumentsJson: payload,
+  }),
+  piSubagentsMessage("proxy_cancel", request),
+  piSubagentsMessage("proxy_notification_ack", ack),
+  piSubagentsMessage("turn_input_barrier_ack", request),
 ]);
 const LocalPiParentControlSchema = Schema.Union([
-  ParentReplySchema,
-  PeerNoticeSchema,
-  ProxyResponseSchema,
-  ProxyNotificationSchema,
-  TurnInputBarrierSchema,
+  piSubagentsMessage("parent_reply", {
+    ...request,
+    ackId: ProtocolIdSchema,
+    message: outboundText,
+  }),
+  piSubagentsMessage("peer_notice", notice),
+  piSubagentsMessage("proxy_response", { ...ack, payloadJson: payload }),
+  // The key identifies a completion or question generation across delivery retries.
+  piSubagentsMessage("proxy_notification", { ...request, key: ProtocolIdSchema, ...notice }),
+  piSubagentsMessage("turn_input_barrier", request),
 ]);
 export type LocalPiContact = typeof LocalPiContactSchema.Type;
 export type LocalPiParentControl = typeof LocalPiParentControlSchema.Type;
@@ -166,20 +84,26 @@ export const decodeLocalPiParentControlOption = Schema.decodeUnknownOption(
   LocalPiParentControlSchema,
 );
 
-const IgnoredEventSchema = Schema.Struct({ type: Schema.String });
-const RpcDiscriminantSchema = Schema.Struct({ type: Schema.optional(Schema.String) });
+const RpcDiscriminantSchema = Schema.Struct({ type: Schema.String });
+const rpcEvent = <const Type extends string, const Fields extends Schema.Struct.Fields>(
+  type: Type,
+  fields: Fields,
+) => Schema.Struct({ type: Schema.Literal(type), ...fields });
+const tool = { toolCallId: ProtocolIdSchema, toolName: ProtocolNameSchema };
 const RpcEventSchema = Schema.Union([
   RpcResponseSchema,
-  AgentStartSchema,
-  AgentEndSchema,
-  AgentSettledSchema,
-  MessageUpdateSchema,
-  MessageEndSchema,
-  MessageStartSchema,
-  ToolStartSchema,
-  ToolEndSchema,
-  ExtensionErrorSchema,
-  ExtensionUiRequestSchema,
+  rpcEvent("agent_start", {}),
+  rpcEvent("agent_end", { willRetry: Schema.optional(Schema.Boolean) }),
+  rpcEvent("agent_settled", {}),
+  rpcEvent("message_update", {
+    assistantMessageEvent: Schema.Struct({ type: ProtocolNameSchema }),
+  }),
+  rpcEvent("message_end", { message: Schema.Json }),
+  rpcEvent("message_start", { message: Schema.Struct({ role: Schema.String }) }),
+  rpcEvent("tool_execution_start", { ...tool, args: Schema.Unknown }),
+  rpcEvent("tool_execution_end", { ...tool, result: Schema.Unknown, isError: Schema.Boolean }),
+  rpcEvent("extension_error", { error: ProtocolErrorSchema }),
+  rpcEvent("extension_ui_request", { id: ProtocolIdSchema, method: ProtocolNameSchema }),
 ]);
 const RPC_EVENT_TYPES: ReadonlySet<string> = new Set(
   Arr.map(RpcEventSchema.members, (member) => member.fields.type.literal),
@@ -192,11 +116,9 @@ export type RpcChildEnvelope =
 export const decodeRpcEnvelope = Effect.fnUntraced(function* (
   value: Schema.Json,
 ): Effect.fn.Return<RpcChildEnvelope, Schema.SchemaError> {
-  const discriminant = yield* Schema.decodeUnknownEffect(RpcDiscriminantSchema)(value);
-  if (RPC_EVENT_TYPES.has(discriminant.type ?? ""))
-    return yield* Schema.decodeUnknownEffect(RpcEventSchema)(value);
-  const ignored = yield* Schema.decodeUnknownEffect(IgnoredEventSchema)(value);
-  return { type: "ignored" as const, eventType: ignored.type };
+  const { type } = yield* Schema.decodeUnknownEffect(RpcDiscriminantSchema)(value);
+  if (RPC_EVENT_TYPES.has(type)) return yield* Schema.decodeUnknownEffect(RpcEventSchema)(value);
+  return { type: "ignored" as const, eventType: type };
 });
 
 const OversizedRpcFieldsSchema = Schema.Struct({
@@ -205,7 +127,7 @@ const OversizedRpcFieldsSchema = Schema.Struct({
   toolName: Schema.optional(ProtocolNameSchema),
   "message.role": Schema.optional(ProtocolNameSchema),
 });
-const decodeOversizedRpcFields = Schema.decodeUnknownOption(OversizedRpcFieldsSchema);
+const decodeOversizedRpcFields = decodeUnknownOrUndefined(OversizedRpcFieldsSchema);
 // Pi writes `isError` after the tool result, optionally followed by `durationMs`.
 const TOOL_END_ERROR_SUFFIX = /"isError":(true|false)(?:,"durationMs":[\d.eE+-]+)?\}$/;
 
@@ -216,8 +138,8 @@ const TOOL_END_ERROR_SUFFIX = /"isError":(true|false)(?:,"durationMs":[\d.eE+-]+
  */
 export const oversizedRpcEnvelope = (line: OversizedLine): RpcChildEnvelope | undefined => {
   const fields = decodeOversizedRpcFields(Rec.fromEntries(jsonPrefixScalars(line.prefix)));
-  if (Option.isNone(fields)) return undefined;
-  const { type, toolCallId, toolName, "message.role": role } = fields.value;
+  if (!fields) return undefined;
+  const { type, toolCallId, toolName, "message.role": role } = fields;
   switch (type) {
     case "agent_end":
       return { type };
@@ -249,7 +171,7 @@ const OversizedRpcResponseSchema = Schema.Struct({
   id: Schema.optional(ProtocolIdSchema),
   command: Schema.Literal("get_entries"),
 });
-const decodeOversizedRpcResponse = Schema.decodeUnknownOption(OversizedRpcResponseSchema);
+const decodeOversizedRpcResponse = decodeUnknownOrUndefined(OversizedRpcResponseSchema);
 
 /**
  * The request an oversized `get_entries` reply answers. A transcript snapshot can outgrow the
@@ -258,37 +180,27 @@ const decodeOversizedRpcResponse = Schema.decodeUnknownOption(OversizedRpcRespon
 export const oversizedEntriesResponse = (
   line: OversizedLine,
 ): typeof OversizedRpcResponseSchema.Type | undefined =>
-  Option.getOrUndefined(
-    decodeOversizedRpcResponse(Rec.fromEntries(jsonPrefixScalars(line.prefix))),
-  );
+  decodeOversizedRpcResponse(Rec.fromEntries(jsonPrefixScalars(line.prefix)));
 
-const EffortSchema = Schema.Literals(SUBAGENT_EFFORTS);
-const RpcStateModelSchema = Schema.Struct({
-  provider: ProtocolNameSchema,
-  id: ProtocolNameSchema,
-});
-const RpcStateModelIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512));
-const RpcStateSessionIdSchema = Schema.String.check(
-  Schema.isNonEmpty(),
-  Schema.isMaxLength(MAX_PROTOCOL_ID_CHARS),
-);
-const RpcStateSessionFileSchema = Schema.String.check(Schema.isMaxLength(64 * 1024));
 const RpcStateDataSchema = Schema.Struct({
-  thinkingLevel: EffortSchema,
-  model: Schema.optional(Schema.Union([RpcStateModelIdSchema, RpcStateModelSchema])),
-  sessionFile: Schema.optional(RpcStateSessionFileSchema),
-  sessionId: RpcStateSessionIdSchema,
+  thinkingLevel: Schema.Literals(SUBAGENT_EFFORTS),
+  model: Schema.optional(
+    Schema.Union([
+      boundedText(512),
+      Schema.Struct({ provider: ProtocolNameSchema, id: ProtocolNameSchema }),
+    ]),
+  ),
+  sessionFile: Schema.optional(Schema.String.check(Schema.isMaxLength(64 * 1024))),
+  sessionId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(MAX_PROTOCOL_ID_CHARS)),
 });
 
 type RpcStateData = typeof RpcStateDataSchema.Type;
 
 export const decodeRpcStateData = Schema.decodeUnknownEffect(RpcStateDataSchema);
 
-const RpcPromptDataSchema = Schema.Struct({
-  disposition: Schema.Literals(["started", "queued", "handled"]),
-});
-
-export const decodeRpcPromptData = Schema.decodeUnknownEffect(RpcPromptDataSchema);
+export const decodeRpcPromptData = Schema.decodeUnknownEffect(
+  Schema.Struct({ disposition: Schema.Literals(["started", "queued", "handled"]) }),
+);
 
 export const rpcStateModelId = (model: RpcStateData["model"]): string | undefined =>
   Predicate.isString(model) ? model : model ? `${model.provider}/${model.id}` : undefined;
@@ -320,26 +232,24 @@ export const assistantModel = (message: typeof AssistantMessageSchema.Type): str
 export const assistantText = (message: typeof AssistantMessageSchema.Type): string =>
   Str.trim(contentText(message.content));
 
-type CorrelatedRpcCommand =
-  | { readonly type: "get_state"; readonly id?: string | undefined }
-  | { readonly type: "get_session_stats"; readonly id?: string | undefined }
-  | {
-      readonly type: "prompt";
-      readonly id?: string | undefined;
-      readonly message: string;
-      readonly streamingBehavior?: "steer" | undefined;
-    }
-  | { readonly type: "clear_queue"; readonly id?: string | undefined }
-  | {
-      readonly type: "get_entries";
-      readonly id?: string | undefined;
-      /** A session entry ID; the reply holds only the entries appended after it. */
-      readonly since?: string | undefined;
-    }
-  | { readonly type: "abort"; readonly id?: string | undefined };
+const command = { id: Schema.optional(Schema.String) };
+/** The parent writes these commands; a Rex-hosted child accepts the same protocol. */
+export const CorrelatedRpcCommand = Schema.Union([
+  rpcEvent("get_state", command),
+  rpcEvent("get_session_stats", command),
+  rpcEvent("prompt", {
+    ...command,
+    message: Schema.String,
+    streamingBehavior: Schema.optional(Schema.Literal("steer")),
+  }),
+  rpcEvent("clear_queue", command),
+  // A session entry ID; the reply holds only the entries appended after it.
+  rpcEvent("get_entries", { ...command, since: Schema.optional(Schema.String) }),
+  rpcEvent("abort", command),
+]);
 
 export type RpcCommand =
-  | CorrelatedRpcCommand
+  | typeof CorrelatedRpcCommand.Type
   /** For a Rex-hosted run's launcher: leave the session alive, waiting on the root's socket. */
   | {
       readonly type: "pi_subagents_park";

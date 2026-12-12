@@ -18,16 +18,10 @@ export class PrivateFileError extends Schema.TaggedError<
 
 const classify = (cause: unknown): PrivateFileError => {
   const code = nodeErrorCode(cause);
-  return PrivateFileError.make({
-    reason:
-      code === "ENOENT"
-        ? "missing"
-        : code === "EEXIST"
-          ? "exists"
-          : code === "ELOOP" || code === "ENOTDIR" || code === "EMLINK"
-            ? "unsafe"
-            : "failed",
-  });
+  if (code === "ENOENT") return PrivateFileError.make({ reason: "missing" });
+  if (code === "EEXIST") return PrivateFileError.make({ reason: "exists" });
+  const unsafe = code === "ELOOP" || code === "ENOTDIR" || code === "EMLINK";
+  return PrivateFileError.make({ reason: unsafe ? "unsafe" : "failed" });
 };
 
 /** Runs one filesystem call of a private-file boundary, classifying its failure. */
@@ -65,6 +59,8 @@ export const isPrivateDirectoryInfo = (info: EntryInfo): boolean =>
 
 type FileHandle = Awaited<ReturnType<typeof fs.open>>;
 
+const close = (handle: FileHandle) => Effect.ignore(tryPrivateFileOperation(() => handle.close()));
+
 const withHandle = <A>(
   path: string,
   flags: number,
@@ -73,7 +69,7 @@ const withHandle = <A>(
   Effect.acquireUseRelease(
     tryPrivateFileOperation(() => fs.open(path, flags)),
     use,
-    (handle) => Effect.ignore(tryPrivateFileOperation(() => handle.close())),
+    close,
   );
 
 /** Requires the open directory to be a real directory of this user, then makes it 0700. */
@@ -148,39 +144,27 @@ export const replacePrivateFile = Effect.fnUntraced(function* (
   target: string,
   temporary: string,
   source: string,
-): Effect.fn.Return<void, PrivateFileError> {
+) {
   let committed = false;
-  yield* Effect.scoped(
+  const handle = yield* Effect.acquireRelease(
+    tryPrivateFileOperation(() => fs.open(temporary, EXCLUSIVE_CREATE, 0o600)),
+    (opened) =>
+      Effect.gen(function* () {
+        yield* close(opened);
+        if (!committed) yield* Effect.ignore(tryPrivateFileOperation(() => fs.unlink(temporary)));
+      }),
+  );
+  yield* tryPrivateFileOperation(() => handle.writeFile(source, "utf8"));
+  yield* tryPrivateFileOperation(() => handle.sync());
+  yield* tryPrivateFileOperation(() => handle.chmod(0o600));
+  // A late interruption must not remove a file the rename already published.
+  yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      const handle = yield* Effect.acquireRelease(
-        tryPrivateFileOperation(() => fs.open(temporary, EXCLUSIVE_CREATE, 0o600)),
-        (opened) =>
-          Effect.ignore(tryPrivateFileOperation(() => opened.close())).pipe(
-            Effect.andThen(
-              Effect.suspend(() =>
-                committed
-                  ? Effect.void
-                  : Effect.ignore(tryPrivateFileOperation(() => fs.unlink(temporary))),
-              ),
-            ),
-          ),
-      );
-      yield* tryPrivateFileOperation(() => handle.writeFile(source, "utf8"));
-      yield* tryPrivateFileOperation(() => handle.sync());
-      yield* tryPrivateFileOperation(() => handle.chmod(0o600));
-      // Recording the commit in the same uninterruptible region keeps a late interruption from
-      // removing a file the rename already published.
-      yield* tryPrivateFileOperation(() => fs.rename(temporary, target)).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            committed = true;
-          }),
-        ),
-        Effect.uninterruptible,
-      );
+      yield* tryPrivateFileOperation(() => fs.rename(temporary, target));
+      committed = true;
     }),
   );
-});
+}, Effect.scoped);
 
 /**
  * Removes a non-directory entry of this user without following a link; a missing entry is
@@ -200,23 +184,15 @@ export const removeOwnEntry = (path: string): Effect.Effect<void, PrivateFileErr
   );
 
 /** Restores owner access to every directory in a private tree, one directory at a time. */
-const restoreDirectoryAccess = (path: string): Effect.Effect<void, PrivateFileError> =>
-  tryPrivateFileOperation(() => fs.lstat(path)).pipe(
-    Effect.flatMap((info) =>
-      info.isDirectory()
-        ? tryPrivateFileOperation(() => fs.chmod(path, 0o700)).pipe(
-            Effect.andThen(tryPrivateFileOperation(() => fs.readdir(path))),
-            Effect.flatMap((names) =>
-              Effect.forEach(
-                names,
-                (name) => Effect.suspend(() => restoreDirectoryAccess(nodePath.join(path, name))),
-                { discard: true },
-              ),
-            ),
-          )
-        : Effect.void,
-    ),
-  );
+const restoreDirectoryAccess = Effect.fnUntraced(function* (
+  path: string,
+): Effect.fn.Return<void, PrivateFileError> {
+  const info = yield* tryPrivateFileOperation(() => fs.lstat(path));
+  if (!info.isDirectory()) return;
+  yield* tryPrivateFileOperation(() => fs.chmod(path, 0o700));
+  const names = yield* tryPrivateFileOperation(() => fs.readdir(path));
+  for (const name of names) yield* restoreDirectoryAccess(nodePath.join(path, name));
+});
 
 const removeTree = (path: string) =>
   tryPrivateFileOperation(() => fs.rm(path, { recursive: true, force: true }));

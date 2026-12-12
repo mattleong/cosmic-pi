@@ -139,8 +139,8 @@ export const subjectForms = (subject: string, alternatives: readonly string[] = 
  */
 export function layoutCompactHeader(
   identity: string,
-  subject: string,
-  candidateCounters: readonly string[],
+  fullSubject: string,
+  allCounters: readonly string[],
   optional: readonly (string | undefined)[],
   width: number,
   separator: string,
@@ -149,30 +149,73 @@ export function layoutCompactHeader(
   subjectMinimumColumns: number,
   subjectAlternatives: readonly string[],
 ) {
-  const lay = (shown: string, counters: readonly string[]) =>
-    layoutSubjectHeader(
-      identity,
-      shown,
-      counters,
-      optional,
-      width,
-      separator,
-      timing,
-      subjectKind,
-      subjectMinimumColumns,
-    );
-  const base = lay(subject, candidateCounters);
+  // Every alternative uses the same available columns, styling, and fact priorities.
+  const layout = (subject: string, candidateCounters: readonly string[]) => {
+    const counters = Arr.filter(candidateCounters, (value) => Str.isNonEmpty(Str.trim(value)));
+    const extra = promotedFact(counters, optional);
+    const remaining = width - visibleWidth(identity);
+    // A clipped heading always ends in an ellipsis, so it never reads as complete; the identity stays
+    // whole beside a subject cut to its first column and `…`.
+    const identityComplete = remaining >= (subject ? 3 : 0);
+    const clipped = () => ({
+      row: clipToWidth(`${identity}${subject ? ` ${subject}` : ""}`, width),
+      counter: undefined,
+      fact: undefined,
+      subjectComplete: !subject,
+      identityComplete,
+    });
+    if (remaining <= 0) return clipped();
+    const subjectMinimum = subject ? 1 + Math.min(subjectMinimumColumns, visibleWidth(subject)) : 0;
+    const counterBudget = remaining - subjectMinimum;
+    const timingToken = timing && Str.trim(timing) ? `${separator}${timing}` : "";
+    const lay = (facts: readonly string[]) => {
+      const counter = findOrUndefined(
+        facts,
+        (value) => visibleWidth(`${separator}${value}`) <= counterBudget,
+      );
+      const counterText = counter === undefined ? "" : `${separator}${counter}`;
+      const counterWidth = visibleWidth(counterText);
+      const timingText =
+        (!counters.length || counterText.length > 0) &&
+        counterWidth + visibleWidth(timingToken) <= counterBudget
+          ? timingToken
+          : "";
+      const target = elideSubject(
+        subject,
+        remaining - counterWidth - visibleWidth(timingText) - 1,
+        subjectKind,
+        counter === undefined ? WORD_CUT_SLACK : FACT_CUT_SLACK,
+      );
+      return { counter, counterText, timingText, target };
+    };
+    const promoted = extra === undefined ? undefined : lay([extra]);
+    const { counter, counterText, timingText, target } =
+      counters.length > 0
+        ? lay(counters)
+        : promoted?.counter !== undefined && cutsCleanly(subject, promoted.target, subjectKind)
+          ? promoted
+          : lay([]);
+    if (subject && !target) return clipped();
+    return {
+      row: identity + (target ? ` ${target}` : "") + counterText + timingText,
+      counter: counters.length ? counter : undefined,
+      fact: counter,
+      subjectComplete: target === subject,
+      identityComplete,
+    };
+  };
+  const base = layout(fullSubject, allCounters);
   if (base.subjectComplete || !base.identityComplete) return base;
   // A narrower form takes the counter its own room allows, else the one the subject kept.
-  const counterChoices = [
-    candidateCounters,
-    ...(base.counter === undefined ? [] : [[base.counter]]),
-  ];
-  for (const form of Arr.drop(subjectForms(subject, subjectAlternatives), 1))
+  const counterChoices = [allCounters, ...(base.counter === undefined ? [] : [[base.counter]])];
+  for (const form of Arr.drop(subjectForms(fullSubject, subjectAlternatives), 1))
     for (const counters of counterChoices) {
-      const layout = lay(form, counters);
-      if (layout.subjectComplete && (base.fact === undefined || layout.fact !== undefined))
-        return { ...layout, subjectComplete: false };
+      const alternative = layout(form, counters);
+      if (
+        alternative.subjectComplete &&
+        (base.fact === undefined || alternative.fact !== undefined)
+      )
+        return { ...alternative, subjectComplete: false };
     }
   return base;
 }
@@ -185,75 +228,3 @@ export const promotedFact = (
   counters.length > 0
     ? undefined
     : findOrUndefined(optional, (value) => value !== undefined && Str.isNonEmpty(Str.trim(value)));
-
-function layoutSubjectHeader(
-  identity: string,
-  subject: string,
-  candidateCounters: readonly string[],
-  optional: readonly (string | undefined)[],
-  width: number,
-  separator: string,
-  timing: string | undefined,
-  subjectKind: CompactSubjectKind,
-  subjectMinimumColumns: number,
-) {
-  const counters = Arr.filter(candidateCounters, (value) => Str.isNonEmpty(Str.trim(value)));
-  const extra = promotedFact(counters, optional);
-  const remaining = width - visibleWidth(identity);
-  // A clipped heading always ends in an ellipsis, so it never reads as complete; the identity stays
-  // whole beside a subject cut to its first column and `…`.
-  const identityComplete = remaining >= (subject ? 3 : 0);
-  if (remaining <= 0)
-    return {
-      row: clipToWidth(`${identity}${subject ? ` ${subject}` : ""}`, width),
-      counter: undefined,
-      fact: undefined,
-      subjectComplete: !subject,
-      identityComplete,
-    };
-  const subjectMinimum = subject ? 1 + Math.min(subjectMinimumColumns, visibleWidth(subject)) : 0;
-  const counterBudget = remaining - subjectMinimum;
-  const timingToken = timing && Str.trim(timing) ? `${separator}${timing}` : "";
-  const lay = (facts: readonly string[]) => {
-    const counter = findOrUndefined(
-      facts,
-      (value) => visibleWidth(`${separator}${value}`) <= counterBudget,
-    );
-    const counterText = counter === undefined ? "" : `${separator}${counter}`;
-    const counterWidth = visibleWidth(counterText);
-    const timingText =
-      (!counters.length || counterText.length > 0) &&
-      counterWidth + visibleWidth(timingToken) <= counterBudget
-        ? timingToken
-        : "";
-    const target = elideSubject(
-      subject,
-      remaining - counterWidth - visibleWidth(timingText) - 1,
-      subjectKind,
-      counter === undefined ? WORD_CUT_SLACK : FACT_CUT_SLACK,
-    );
-    return { counter, counterText, timingText, target };
-  };
-  const promoted = extra === undefined ? undefined : lay([extra]);
-  const { counter, counterText, timingText, target } =
-    counters.length > 0
-      ? lay(counters)
-      : promoted?.counter !== undefined && cutsCleanly(subject, promoted.target, subjectKind)
-        ? promoted
-        : lay([]);
-  if (subject && !target)
-    return {
-      row: clipToWidth(`${identity} ${subject}`, width),
-      counter: undefined,
-      fact: undefined,
-      subjectComplete: false,
-      identityComplete,
-    };
-  return {
-    row: identity + (target ? ` ${target}` : "") + counterText + timingText,
-    counter: counters.length ? counter : undefined,
-    fact: counter,
-    subjectComplete: target === subject,
-    identityComplete,
-  };
-}

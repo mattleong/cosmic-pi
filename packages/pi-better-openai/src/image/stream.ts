@@ -38,13 +38,10 @@ const decodeSseJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 const messageText = (message: typeof ProviderMessageSchema.Type) =>
   Predicate.isString(message) ? message : message.message;
 const errorBodyReason = (text: string) => {
-  const reason = Option.getOrUndefined(
-    Option.map(decodeErrorBody(text), (body) => {
-      if ("error" in body) return messageText(body.error);
-      return "detail" in body ? messageText(body.detail) : body.message;
-    }),
-  );
-  return reason === undefined ? undefined : Str.trim(reason);
+  const body = Option.getOrUndefined(decodeErrorBody(text));
+  if (!body) return undefined;
+  if ("error" in body) return Str.trim(messageText(body.error));
+  return Str.trim("detail" in body ? messageText(body.detail) : body.message);
 };
 
 const leadingBytes = (body: Stream.Stream<Uint8Array, StreamingHttpError>, limit: number) => {

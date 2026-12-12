@@ -45,12 +45,6 @@ export function resolveActivityOwnership(byKey: ReadonlyMap<string, ActivityRow>
 
 type Ownership = ReturnType<typeof resolveActivityOwnership>;
 
-interface CompletedCounts {
-  readonly childCounts: Map<string, number>;
-  readonly branchCounts: Map<string, number>;
-  readonly completed: number;
-}
-
 const retainedHistory = (row: ActivityRow) =>
   row.retained === true && row.awaited === false && row.actions?.length === 0;
 
@@ -108,12 +102,13 @@ const keptWithinHistoryLimit = (
   );
 };
 
-const completedCounts = (
+const trimCompleted = (
   rows: readonly ActivityRow[],
-  keep: ReadonlySet<string>,
+  byKey: ReadonlyMap<string, ActivityRow>,
+  keep: Set<string>,
   { parents, roots }: Ownership,
   protectedKeys: ReadonlySet<string>,
-): CompletedCounts => {
+): Map<string, number> => {
   const childCounts = new Map<string, number>();
   const branchCounts = new Map<string, number>();
   let completed = 0;
@@ -127,20 +122,6 @@ const completedCounts = (
       branchCounts.set(root, (branchCounts.get(root) ?? 0) + 1);
     }
   }
-  return { childCounts, branchCounts, completed };
-};
-
-const trimCompleted = (
-  rows: readonly ActivityRow[],
-  byKey: ReadonlyMap<string, ActivityRow>,
-  keep: Set<string>,
-  ownership: Ownership,
-  protectedKeys: ReadonlySet<string>,
-): Map<string, number> => {
-  const { parents, roots } = ownership;
-  const counts = completedCounts(rows, keep, ownership, protectedKeys);
-  const { childCounts, branchCounts } = counts;
-  let completed = counts.completed;
   const omitted = new Map<string, number>();
   const queue = Arr.filter(
     rows,

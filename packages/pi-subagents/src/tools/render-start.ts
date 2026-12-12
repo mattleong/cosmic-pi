@@ -1,7 +1,5 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Fn from "effect/Function";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -23,7 +21,7 @@ import { agentFactLines, runRoleLabel, runRouteFact } from "../ui/run-facts.ts";
 import type { SubagentStartEntry } from "./details-schema.ts";
 import type { SubagentStartFailure } from "./model.ts";
 import { previewHeading } from "./render-preview.ts";
-import { isTextFragment } from "./text-fragments.ts";
+import { joinFacts } from "./text-fragments.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
 // Raw call arguments reach the renderer before Pi validates them, and models send null for absent
@@ -58,21 +56,17 @@ const firstLine = (text: string | undefined): string =>
   sanitizeTerminalLine(Str.split(Str.trim(text ?? ""), "\n")[0] ?? "");
 
 const requestRoute = (agent: RequestedStart): string =>
-  Fn.pipe(
-    [
-      `${Str.trim(agent.agent ?? "") ? "agent" : "profile"} ${requestedProfile(agent)}`,
-      agent.model
-        ? `model ${sanitizeTerminalLine(`${agent.model.model}${agent.model.effort === undefined ? "" : `:${agent.model.effort}`}`)}`
-        : undefined,
-      agent.isolation === undefined
-        ? undefined
-        : `isolation ${sanitizeTerminalLine(agent.isolation)}`,
-      Str.trim(agent.context ?? "")
-        ? `context ${sanitizeTerminalLine(Str.trim(agent.context ?? ""))}`
-        : undefined,
-    ],
-    Arr.filter(isTextFragment),
-    Arr.join(" · "),
+  joinFacts(
+    `${Str.trim(agent.agent ?? "") ? "agent" : "profile"} ${requestedProfile(agent)}`,
+    agent.model
+      ? `model ${sanitizeTerminalLine(`${agent.model.model}${agent.model.effort === undefined ? "" : `:${agent.model.effort}`}`)}`
+      : undefined,
+    agent.isolation === undefined
+      ? undefined
+      : `isolation ${sanitizeTerminalLine(agent.isolation)}`,
+    Str.trim(agent.context ?? "")
+      ? `context ${sanitizeTerminalLine(Str.trim(agent.context ?? ""))}`
+      : undefined,
   );
 
 const COLLAPSED_LAUNCHES = 6;
@@ -132,10 +126,7 @@ const entryFacts = (
   entry: SubagentStartEntry,
   failure: SubagentStartFailure | undefined,
 ): ReadonlyArray<string> => {
-  const runId = Match.value(entry).pipe(
-    Match.when({ status: "started" }, (started) => started.runId),
-    Match.orElse(() => failure?.admittedRun?.runId),
-  );
+  const runId = entry.status === "started" ? entry.runId : failure?.admittedRun?.runId;
   const role = runRoleLabel(entry);
   const route =
     entry.routeStatus === "selected"

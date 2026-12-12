@@ -6,7 +6,6 @@ import type {
 } from "pi-code-previews";
 import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";
-import * as Result from "effect/Result";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { countLabel } from "pi-cosmic-core/display";
 import {
@@ -20,12 +19,11 @@ import {
   headingAnswer,
   isStatusList,
   storedTitlesLabel,
-  questionnaireState,
+  questionnaireStates,
   stateCounts,
   stateWords,
   type QuestionnaireState,
   type ReplayedAnswer,
-  type ReplayedOutcome,
   type ReplayedSnapshot,
 } from "./tool-render-projection.ts";
 import type { QuestionnaireArgs } from "./tool-body.ts";
@@ -44,9 +42,9 @@ function identity(args: QuestionnaireArgs, storedTitles?: string): CompactSummar
   return { subject: callTitles(args) ?? "questionnaire" };
 }
 
-/** What expanding a row reveals: the questions its call asked, or else `fallback`. */
-const revealed = (args: QuestionnaireArgs, fallback: string): string =>
-  decodeCallQuestions(args)?.questions.length ? "questions" : fallback;
+/** Expansion names the questions only when the call asked some. */
+const revealed = (args: QuestionnaireArgs): string =>
+  decodeCallQuestions(args)?.questions.length ? "questions" : "details";
 
 const QUEUED_ORDER = "Queued questionnaires open automatically in order.";
 const QUEUED_ISSUE: CompactIssue = {
@@ -97,22 +95,6 @@ function liveSummary(
   return { ...identity(args), ...waits, expandLabel: "details" };
 }
 
-type CompactQuestion = NonNullable<ReturnType<typeof decodeCompactChoices>>["questions"][number];
-
-// Labels come from the result, so only labels that match the asked choices are shown verbatim.
-function verifiedLabels(
-  question: CompactQuestion | undefined,
-  labels: readonly string[],
-): readonly string[] | undefined {
-  if (!question) return undefined;
-  const verified =
-    labels.length > 0 &&
-    Arr.every(labels, (label) =>
-      Arr.some(question.choices ?? [], (choice) => choice.label === label),
-    );
-  return verified ? labels : undefined;
-}
-
 type CollapsedStyle = "compact" | "preview";
 
 /**
@@ -124,12 +106,14 @@ function answerFacts(
   answers: readonly ReplayedAnswer[],
 ): Pick<CompactSummary, "counters" | "subjectState"> {
   const questions = decodeCompactChoices(args)?.questions ?? [];
-  const value = headingAnswer(answers, (answer) =>
-    verifiedLabels(
-      findOrUndefined(questions, (question) => question.key === answer.key),
-      answer.labels,
-    ),
-  );
+  // A result's labels are trustworthy only if the call offered them.
+  const value = headingAnswer(answers, ({ key, labels }) => {
+    const choices = findOrUndefined(questions, (question) => question.key === key)?.choices;
+    return choices &&
+      Arr.every(labels, (label) => Arr.some(choices, (choice) => choice.label === label))
+      ? labels
+      : undefined;
+  });
   // An answer is a fact about the questions, so it stays even where it is a word the glyph says.
   return value === undefined
     ? { counters: [countLabel(answers.length, "answer")] }
@@ -146,39 +130,32 @@ function answeredExpandLabel(
   facts: Pick<CompactSummary, "subjectState">,
   style: CollapsedStyle,
 ): string {
-  if (style === "compact" && facts.subjectState !== true) return "answers";
-  return revealed(args, "details");
+  return style === "compact" && !facts.subjectState ? "answers" : revealed(args);
 }
 
-function settledSummary(
-  args: QuestionnaireArgs,
-  outcome: ReplayedOutcome,
-  style: CollapsedStyle,
-): CompactSummary | undefined {
-  // Expansion shows the questions in both styles; a compact row also gets the full answers.
-  if (outcome.outcome === "cancelled")
-    return { ...identity(args), outcome: "cancelled", expandLabel: revealed(args, "details") };
-  if (outcome.answers.length === 0) return undefined;
-  const facts = answerFacts(args, outcome.answers);
-  return {
-    ...identity(args),
-    outcome: "success",
-    ...facts,
-    expandLabel: answeredExpandLabel(args, facts, style),
-  };
-}
+const failedSummary = (args: QuestionnaireArgs): CompactSummary => ({
+  ...identity(args),
+  outcome: "error",
+  expandLabel: revealed(args),
+});
 
-/** The blocking tool's summary for rows drawn in `style`, which decides what expansion reveals. */
 export const askUserCompactSummaryFor =
   (style: CollapsedStyle): CompactSummaryProvider<QuestionnaireArgs> =>
   ({ phase, args, result, context }) => {
     if (phase !== "settled")
       return context.isError ? undefined : liveSummary(args, decodePresentation(result?.details));
     const decoded = decodeOutcome(result?.details);
-    if (decoded?.outcome === "cancelled") return settledSummary(args, decoded, style);
-    if (context.isError)
-      return { ...identity(args), outcome: "error", expandLabel: revealed(args, "details") };
-    return decoded && settledSummary(args, decoded, style);
+    if (decoded?.outcome === "cancelled")
+      return { ...identity(args), outcome: "cancelled", expandLabel: revealed(args) };
+    if (context.isError) return failedSummary(args);
+    if (!decoded?.answers.length) return undefined;
+    const facts = answerFacts(args, decoded.answers);
+    return {
+      ...identity(args),
+      outcome: "success",
+      ...facts,
+      expandLabel: answeredExpandLabel(args, facts, style),
+    };
   };
 
 const DELIVERY_RETAINED = "The saved result stays available to the agent.";
@@ -188,19 +165,6 @@ const hiddenIssue = (hidden: number, list: boolean): CompactIssue =>
   hidden === 1 && !list
     ? HIDDEN_ISSUE
     : { ...HIDDEN_ISSUE, message: `${countLabel(hidden, "questionnaire")} hidden; ${RESUME_HINT}` };
-
-function answersPending(
-  states: readonly QuestionnaireState[],
-  list: boolean,
-): readonly CompactIssue[] {
-  const hidden = Arr.filter(states, (state) => state === "hidden").length;
-  // The heading already counts what needs the user's input and what is queued; only why queued
-  // ones wait is new.
-  return [
-    ...(hidden > 0 ? [hiddenIssue(hidden, list)] : []),
-    ...(states.includes("queued") ? [QUEUED_ISSUE] : []),
-  ];
-}
 
 /** A failure's issue; under the row's `✗`, one questionnaire's says only what it left undone. */
 function questionnaireFailed(count: number, list: boolean): CompactIssue | undefined {
@@ -230,38 +194,6 @@ function deliveryFailed(failed: readonly QuestionnaireState[]): CompactIssue | u
   };
 }
 
-type ClassifiedRow = Pick<ReplayedSnapshot, "delivery" | "outcome" | "titles"> & {
-  readonly state: QuestionnaireState;
-};
-
-const classified = <Row extends { readonly state: QuestionnaireState | undefined }>(
-  row: Row,
-): row is Row & { readonly state: QuestionnaireState } => row.state !== undefined;
-
-/**
- * What expanding a result reveals: the questionnaires a list names, else the questions a call
- * asked, else one row's answers where a compact row hides them (a preview body lists them), else
- * the delivery details.
- */
-function rowsExpandLabel(
-  args: QuestionnaireArgs,
-  rows: readonly ClassifiedRow[],
-  list: boolean,
-  facts: Pick<CompactSummary, "subjectState">,
-  style: CollapsedStyle,
-): string | false {
-  // An empty list's heading already says everything expansion would.
-  if (rows.length === 0) return false;
-  if (list) return "questionnaires";
-  const [only] = rows;
-  return only?.outcome?.outcome === "submitted"
-    ? answeredExpandLabel(args, facts, style)
-    : revealed(args, "details");
-}
-
-// States a listing names even when every questionnaire shares it: they wait on the user, or failed.
-const NOTABLE_STATES: readonly QuestionnaireState[] = ["waiting", "hidden", "queued", "failed"];
-
 /**
  * A listing's counter: each state's count where the questionnaires' states differ, else the total,
  * unless their one state still needs something (`1 needs your input`, `2 failed`).
@@ -269,8 +201,7 @@ const NOTABLE_STATES: readonly QuestionnaireState[] = ["waiting", "hidden", "que
 function listCounters(states: readonly QuestionnaireState[]): readonly string[] {
   const [first] = states;
   const shared =
-    first !== undefined &&
-    !Arr.contains(NOTABLE_STATES, first) &&
+    (first === "answered" || first === "cancelled") &&
     Arr.every(states, (state) => state === first);
   return shared ? [countLabel(states.length, "questionnaire")] : stateCounts(states);
 }
@@ -296,45 +227,51 @@ function rowsOutcome(states: readonly QuestionnaireState[], inspecting: boolean)
 
 function rowsSummary(
   args: QuestionnaireArgs,
-  rows: readonly ClassifiedRow[],
+  rows: readonly ReplayedSnapshot[],
+  states: readonly QuestionnaireState[],
   style: CollapsedStyle,
 ): CompactSummary {
-  const states = Arr.map(rows, (row) => row.state);
   const list = isStatusList(args) || rows.length !== 1;
   const inspecting = decodeAsyncControl(args)?.action === "status";
+  const hidden = Arr.filter(states, (state) => state === "hidden").length;
+  const undelivered = Arr.filter(
+    states,
+    (state, index) =>
+      rows[index]?.delivery === "failed" && (state === "answered" || state === "cancelled"),
+  );
   const issues = Arr.filter(
     [
       inspecting
         ? undefined
         : questionnaireFailed(Arr.filter(states, (state) => state === "failed").length, list),
-      deliveryFailed(
-        Arr.filterMap(rows, (row) =>
-          row.delivery === "failed" && (row.state === "answered" || row.state === "cancelled")
-            ? Result.succeed(row.state)
-            : Result.failVoid,
-        ),
-      ),
-      ...answersPending(states, list),
+      deliveryFailed(undelivered),
+      hidden ? hiddenIssue(hidden, list) : undefined,
+      states.includes("queued") ? QUEUED_ISSUE : undefined,
     ],
     Predicate.isNotUndefined,
   );
   const [only] = rows;
-  const ended = only?.state === "cancelled" || only?.state === "failed";
+  const [state] = states;
+  const ended = state === "cancelled" || state === "failed";
+  const submitted = only?.outcome?.outcome === "submitted" ? only.outcome : undefined;
   const facts: Pick<CompactSummary, "counters" | "subjectState"> =
-    list || !only
+    list || !state
       ? { counters: listCounters(states) }
-      : only.outcome?.outcome === "submitted"
-        ? answerFacts(args, only.outcome.answers)
-        : // Beside a neutral status glyph, an ended questionnaire's state is the heading's fact.
-          inspecting && ended
-          ? { counters: stateWords(only.state), subjectState: true }
-          : { counters: ended ? [] : stateWords(only.state) };
+      : submitted
+        ? answerFacts(args, submitted.answers)
+        : inspecting && ended
+          ? { counters: stateWords(state), subjectState: true }
+          : { counters: ended ? [] : stateWords(state) };
   return {
     ...identity(args, rows.length === 1 ? storedTitlesLabel(only?.titles) : undefined),
     outcome: rowsOutcome(states, inspecting),
     ...(facts.counters?.length ? facts : {}),
     ...(issues.length > 0 && { issues }),
-    expandLabel: rowsExpandLabel(args, rows, list, facts, style),
+    expandLabel: list
+      ? rows.length > 0 && "questionnaires"
+      : submitted
+        ? answeredExpandLabel(args, facts, style)
+        : revealed(args),
   };
 }
 
@@ -344,15 +281,11 @@ export const asyncAskUserCompactSummaryFor =
   ({ phase, args, result, context }) => {
     if (phase !== "settled")
       return context.isError ? undefined : liveSummary(args, decodePresentation(result?.details));
-    const decoded = decodeAsyncRows(result?.details);
-    const rows =
-      decoded &&
-      Arr.map(decoded, (row) => Object.assign({}, row, { state: questionnaireState(row) }));
-    if (rows && Arr.every(rows, classified)) {
-      const cancelled = rows.length > 0 && Arr.every(rows, (row) => row.state === "cancelled");
-      if (!context.isError || cancelled) return rowsSummary(args, rows, style);
+    const rows = decodeAsyncRows(result?.details);
+    const states = questionnaireStates(rows);
+    if (rows && states) {
+      const cancelled = states.length > 0 && Arr.every(states, (state) => state === "cancelled");
+      if (!context.isError || cancelled) return rowsSummary(args, rows, states, style);
     }
-    if (context.isError)
-      return { ...identity(args), outcome: "error", expandLabel: revealed(args, "details") };
-    return undefined;
+    return context.isError ? failedSummary(args) : undefined;
   };

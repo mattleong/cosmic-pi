@@ -1,5 +1,5 @@
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Result from "effect/Result";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
@@ -49,7 +49,7 @@ import {
   candidateModelLabel,
 } from "./profile-workspace-model.ts";
 import type { DashboardPrompt } from "./profile-dashboard-render.ts";
-import { renderTwoPaneFrame } from "./two-pane-frame.ts";
+import { renderTwoPaneFrame, type DashboardPaneSize } from "./two-pane-frame.ts";
 
 interface ProfileSetPickerRenderState extends ProfileEditorModels {
   /** The entries the filter keeps, scope notes included, in display order. */
@@ -66,17 +66,6 @@ interface ProfileSetPickerRenderState extends ProfileEditorModels {
   readonly menu?: Pick<SearchableSelectPage<unknown>, "renderBody" | "keyHints"> | undefined;
   /** A host's pending decision in a band above the border; the panes above stay in view. */
   readonly prompt?: DashboardPrompt | undefined;
-}
-
-interface ProfileSetPickerRenderOptions extends Pick<
-  SearchableSelectHostOptions,
-  "keybindingLabel"
-> {
-  readonly theme: Theme;
-  readonly width: number;
-  readonly height: number;
-  /** The whole surface's height, which with the width decides how panes are arranged. */
-  readonly frameHeight: number;
 }
 
 export const PROFILE_SET_SHORTCUTS: ReadonlySet<string> = new Set(["/", "a", "u"]);
@@ -377,13 +366,11 @@ const previewLines = (
         ),
       ]);
     });
-  const rows = Option.getOrElse(
-    Arr.findFirst(
+  const rows =
+    findOrUndefined(
       Arr.map(PREVIEW_FITS, rowsAt),
       (candidate) => managerTableNaturalWidth(candidate, PREVIEW_CELL_WIDTHS) <= width,
-    ),
-    () => rowsAt("unlabelled"),
-  );
+    ) ?? rowsAt("unlabelled");
   const table = managerTable(rows, PREVIEW_COLUMNS, width);
   return [
     ...Arr.map(wrapFacts(note, width), (line) => theme.fg("muted", line)),
@@ -430,14 +417,11 @@ const previewRows = (
 
 export const renderProfileSetPicker = (
   state: ProfileSetPickerRenderState,
-  options: ProfileSetPickerRenderOptions,
+  options: DashboardPaneSize,
 ): string[] => {
   const { theme } = options;
   return renderTwoPaneFrame({
-    theme,
-    width: options.width,
-    height: options.height,
-    frameHeight: options.frameHeight,
+    ...options,
     shell: state.shell,
     hasSelection: state.selected !== undefined,
     focusedPane: () => focusedPane(state),

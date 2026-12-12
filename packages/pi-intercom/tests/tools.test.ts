@@ -187,13 +187,7 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
       const listed = yield* pastDeadline(listSessions(), 2);
       const sent = yield* pastDeadline(sendToSession("stuck", "Hello."), 4);
 
-      expect(
-        Arr.map(Result.getOrThrow(listed).sessions, ({ sessionId, state, duplicate }) => ({
-          sessionId,
-          state,
-          duplicate,
-        })),
-      ).toEqual([
+      expect(Result.getOrThrow(listed).sessions).toMatchObject([
         { sessionId: "gone", state: "unreachable", duplicate: false },
         { sessionId: "stuck", state: "unresponsive", duplicate: false },
         { sessionId: "stuck", state: "unresponsive", duplicate: false },
@@ -226,7 +220,7 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
         );
 
       const listed = yield* fromA(listSessions());
-      expect(Arr.map(listed.sessions, ({ sessionId, state }) => ({ sessionId, state }))).toEqual([
+      expect(listed.sessions).toMatchObject([
         { sessionId: "session-b", state: "idle" },
         { sessionId: "silent", state: "unreachable" },
       ]);
@@ -321,30 +315,19 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
     Effect.gen(function* () {
       const { a, b } = yield* twoSessions;
 
-      const woken = yield* a.callTool(SESSION_TOOL.send, {
-        to: "session-b",
-        message: "Can you rerun the web tests?",
-      });
-
+      const text = "Can you rerun the web tests?";
+      const from = { sessionId: "session-a", name: "api work", cwd: a.base };
+      const woken = yield* a.callTool(SESSION_TOOL.send, { to: "session-b", message: text });
       expect(detailsOf(woken)).toMatchObject({ outcome: "delivered", disposition: "woken" });
       const [sent, options] = b.sendMessage.mock.calls[0] ?? [];
       expect(options).toMatchObject({ triggerTurn: true });
       expect(sent).toMatchObject({
         customType: INTERCOM_MESSAGE_TYPE,
         display: true,
-        details: {
-          from: { sessionId: "session-a", name: "api work", cwd: a.base },
-          text: "Can you rerun the web tests?",
-        },
+        details: { from, text },
       });
       // The model reads the frame alone; the display text rides in details.
-      expect(sent?.content).toBe(
-        frameMessage({
-          from: { sessionId: "session-a", name: "api work", cwd: a.base },
-          messageId: "unused",
-          text: "Can you rerun the web tests?",
-        }),
-      );
+      expect(sent?.content).toBe(frameMessage({ from, messageId: "unused", text }));
 
       b.setIdle(false);
       const queued = yield* a.callTool(SESSION_TOOL.send, {

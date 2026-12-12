@@ -87,27 +87,14 @@ function formatResetCountdown(seconds: number): string {
   return total < 60 ? `${total}s` : formatDuration(total * 1000);
 }
 
-interface ResetMoment {
-  readonly countdown: string;
-  readonly at: string;
-}
-
-function resetMoment(seconds: number | null, now: number): ResetMoment | undefined {
-  if (!Predicate.isNumber(seconds) || !Number.isFinite(seconds) || !Number.isFinite(now))
-    return undefined;
+function resetMoment(resetInSeconds: number | null, capturedAt: number, now: number) {
+  if (resetInSeconds === null) return undefined;
+  const seconds = resetInSeconds - (now - capturedAt) / 1000;
+  if (!Number.isFinite(seconds) || !Number.isFinite(now)) return undefined;
   const reset = DateTime.make(now + seconds * 1000);
   return Option.isSome(reset)
     ? { countdown: formatResetCountdown(seconds), at: formatClockTime(reset.value, now) }
     : undefined;
-}
-
-/**
- * The footer's reset segment, `<window> ↺ <countdown> - <local time>`. Cosmic UI parses this
- * shape, so neither part may contain `-` or `|`.
- */
-function formatFooterReset(label: string, seconds: number | null, now: number): string | null {
-  const moment = resetMoment(seconds, now);
-  return moment === undefined ? null : `${label} ↺ ${moment.countdown} - ${moment.at}`;
 }
 
 function usedToLeftPercent(value: number | null | undefined): number | null {
@@ -129,42 +116,25 @@ function formatPercent(value: number | null): string {
     : "--";
 }
 
-/** Seconds left until a reset; {@link resetMoment} rejects every non-finite result. */
-const remainingResetSeconds = (
-  seconds: number | null,
-  capturedAt: number,
-  now: number,
-): number | null => (seconds === null ? null : seconds - (now - capturedAt) / 1000);
+const windows = [
+  { key: "fiveHour", label: "5h", name: "5-hour" },
+  { key: "sevenDay", label: "7d", name: "7-day" },
+] as const;
+const windowNameWidth = Math.max(...Arr.map(windows, ({ name }) => name.length));
 
-interface UsageWindowView {
-  /** The compact label the footer protocol and status line use. */
-  readonly label: "5h" | "7d";
-  /** The spelled-out name `/openai usage` uses. */
-  readonly name: string;
-  readonly leftPercent: number | null;
-  readonly resetInSeconds: number | null;
-}
-
-const usageWindows = (snapshot: UsageSnapshot): ReadonlyArray<UsageWindowView> => [
-  {
-    label: "5h",
-    name: "5-hour",
-    leftPercent: snapshot.fiveHourLeftPercent,
-    resetInSeconds: snapshot.fiveHourResetInSeconds,
-  },
-  {
-    label: "7d",
-    name: "7-day",
-    leftPercent: snapshot.sevenDayLeftPercent,
-    resetInSeconds: snapshot.sevenDayResetInSeconds,
-  },
-];
-
-const reportedWindows = (snapshot: UsageSnapshot): ReadonlyArray<UsageWindowView> =>
-  Arr.filter(
-    usageWindows(snapshot),
-    (window) => window.leftPercent !== null || window.resetInSeconds !== null,
-  );
+const usageWindows = (snapshot: UsageSnapshot, now: number) =>
+  Arr.map(windows, ({ key, name, label }) => {
+    const left = snapshot[`${key}LeftPercent`];
+    const seconds = snapshot[`${key}ResetInSeconds`];
+    return {
+      label,
+      name,
+      percent: formatPercent(left),
+      hasReading: left !== null,
+      reported: left !== null || seconds !== null,
+      reset: () => resetMoment(seconds, snapshot.capturedAt, now),
+    };
+  });
 
 /**
  * The footer text Cosmic UI parses: `Usage: 5h: 50% | 7d: 90% | 7d ↺ 6d 1h - Nov 9, 10:59 PM`.
@@ -176,22 +146,16 @@ export function formatUsageSnapshot(
   options: { readonly showResetTimes: boolean },
   now: number,
 ): string {
-  const { capturedAt } = snapshot;
-  const visible = reportedWindows(snapshot);
-  const labels = Arr.map(
-    visible,
-    (window) => `${window.label}: ${formatPercent(window.leftPercent)}`,
-  );
-  const resets = options.showResetTimes
-    ? Arr.flatMapNullishOr(visible, (window) =>
-        formatFooterReset(
-          window.label,
-          remainingResetSeconds(window.resetInSeconds, capturedAt, now),
-          now,
-        ),
-      )
-    : [];
-  return `Usage: ${labels.length ? Arr.join(labels, " | ") : "--"}${resets.length ? ` | ${Arr.join(resets, " | ")}` : ""}`;
+  const visible = Arr.filter(usageWindows(snapshot, now), (window) => window.reported);
+  const segments = Arr.map(visible, ({ label, percent }) => `${label}: ${percent}`);
+  if (options.showResetTimes) {
+    for (const { label, reset } of visible) {
+      const moment = reset();
+      // Cosmic UI parses this segment; neither part may contain "-" or "|".
+      if (moment) segments.push(`${label} ↺ ${moment.countdown} - ${moment.at}`);
+    }
+  }
+  return `Usage: ${Arr.join(segments, " | ") || "--"}`;
 }
 
 /**
@@ -204,29 +168,16 @@ export function formatUsageStatus(
   now: number,
   providerLabel: string,
 ): string | undefined {
-  const visible = Arr.filter(reportedWindows(snapshot), (window) => window.leftPercent !== null);
+  const visible = Arr.filter(usageWindows(snapshot, now), (window) => window.hasReading);
   if (visible.length === 0) return undefined;
-  const windows = Arr.map(
-    visible,
-    (window) => `${window.label} ${formatPercent(window.leftPercent)} left`,
-  );
-  const resets = options.showResetTimes
-    ? Arr.flatMapNullishOr(visible, (window) => {
-        const moment = resetMoment(
-          remainingResetSeconds(window.resetInSeconds, snapshot.capturedAt, now),
-          now,
-        );
-        return moment === undefined ? null : `${window.label} resets ${moment.at}`;
-      })
-    : [];
-  return `${providerLabel} ${Arr.join([...windows, ...resets], " · ")}`;
-}
-
-function windowDetail(window: UsageWindowView, capturedAt: number, now: number): string {
-  if (window.leftPercent === null) return "not reported";
-  const moment = resetMoment(remainingResetSeconds(window.resetInSeconds, capturedAt, now), now);
-  const left = `${formatPercent(window.leftPercent)} left`;
-  return moment === undefined ? left : `${left} · resets ${moment.at}`;
+  const segments = Arr.map(visible, ({ label, percent }) => `${label} ${percent} left`);
+  if (options.showResetTimes) {
+    for (const { label, reset } of visible) {
+      const moment = reset();
+      if (moment) segments.push(`${label} resets ${moment.at}`);
+    }
+  }
+  return `${providerLabel} ${Arr.join(segments, " · ")}`;
 }
 
 /**
@@ -234,16 +185,16 @@ function windowDetail(window: UsageWindowView, capturedAt: number, now: number):
  * same absolute form the footer uses. Lines stay short so a narrow pane doesn't wrap them.
  */
 export function formatUsageDetails(snapshot: UsageSnapshot, now: number): string {
-  const windows = usageWindows(snapshot);
-  const width = Math.max(...Arr.map(windows, (window) => window.name.length));
+  const details = Arr.map(usageWindows(snapshot, now), ({ name, percent, hasReading, reset }) => {
+    const heading = `  ${Fn.pipe(name, Str.padEnd(windowNameWidth))}  `;
+    if (!hasReading) return `${heading}not reported`;
+    const moment = reset();
+    return `${heading}${percent} left${moment ? ` · resets ${moment.at}` : ""}`;
+  });
   return Arr.join(
     [
       `OpenAI subscription usage · updated ${formatClockTime(DateTime.makeUnsafe(now), now)}`,
-      ...Arr.map(
-        windows,
-        (window) =>
-          `  ${Fn.pipe(window.name, Str.padEnd(width))}  ${windowDetail(window, snapshot.capturedAt, now)}`,
-      ),
+      ...details,
     ],
     "\n",
   );

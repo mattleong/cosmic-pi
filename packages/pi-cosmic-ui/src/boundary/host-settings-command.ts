@@ -13,7 +13,7 @@ import {
   notifyAtHostBoundary,
 } from "pi-cosmic-core/host-session";
 import {
-  completeSettingsArguments,
+  settingsCommandMetadata,
   oneOfRule,
   type SettingsOptionDescriptor,
 } from "pi-cosmic-core/settings-completion";
@@ -635,22 +635,7 @@ export function settingsSubcommand<Config>(
   };
 
   return {
-    name: "settings",
-    description: options.description,
-    complete: (prefix) =>
-      completeSettingsArguments(
-        prefix,
-        descriptors,
-        [
-          { value: "status", label: "status", description: "Show current values" },
-          { value: "help", label: "help", description: "Show setting ids" },
-        ],
-        Arr.map(scopes, (scope) => ({
-          value: scope.name,
-          label: scope.name,
-          description: scope.description,
-        })),
-      ),
+    ...settingsCommandMetadata(options.description, descriptors, scopes),
     handler: (args, ctx) => Promise.resolve(handle(args, ctx)),
   };
 }

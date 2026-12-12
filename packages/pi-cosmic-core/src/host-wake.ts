@@ -6,7 +6,6 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
 import { invokeHostCallback } from "./host-session.ts";
 
 type ContextMessage = BoundaryContextPreview["contextMessages"][number];
@@ -28,12 +27,12 @@ export const hasUnansweredNotice = (
 ): boolean => {
   const isNotice = isNoticeOf(customTypes);
   if (Arr.some(context.pendingMessages, isNotice)) return true;
-  const messages = context.contextMessages;
-  const lastReply = Arr.findLastIndex(messages, (message) => message.role === "assistant");
-  return Arr.some(
-    messages.slice(Option.match(lastReply, { onNone: () => 0, onSome: (index) => index + 1 })),
-    isNotice,
-  );
+  for (let index = context.contextMessages.length - 1; index >= 0; index--) {
+    const message = context.contextMessages[index];
+    if (message?.role === "assistant") break;
+    if (message && isNotice(message)) return true;
+  }
+  return false;
 };
 
 // Every owner in a session hears on Pi's shared event bus when another starts a turn.
@@ -238,8 +237,8 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
   pi.on("session_tree", forgetNotices);
 
   // A manual compaction makes the session busy without a run; wake it once compaction ends.
-  pi.on("session_compact", () => wakeWhenIdle());
-  pi.on("session_compact_failed", () => wakeWhenIdle());
+  pi.on("session_compact", wakeWhenIdle);
+  pi.on("session_compact_failed", wakeWhenIdle);
 
   if (options.holdDuringDialogs) {
     pi.on("ui_prompt_start", () => {
@@ -253,15 +252,10 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
 
   pi.on("agent_before_settle", (event, ctx): SessionWakeSettleResult => {
     if (event.outcome !== "completed") return undefined;
-    const unanswered = hasUnansweredNotice(event.context, options.noticeTypes);
-    let landed = false;
-    if (!unanswered || holding()) owed = false;
+    const unanswered = hasUnansweredNotice(event.context, options.noticeTypes) && !holding();
     // An open dialog defers the turn; the notice stays owed until it closes.
-    else if (dialogs > 0) owed = true;
-    else {
-      landed = true;
-      owed = false;
-    }
+    owed = unanswered && dialogs > 0;
+    const landed = unanswered && !owed;
     const settle: SessionWakeSettle = {
       landed,
       held: holding,

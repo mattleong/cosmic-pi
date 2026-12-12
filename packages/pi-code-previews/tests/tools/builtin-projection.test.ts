@@ -10,7 +10,6 @@ import { builtinProjectionPolicy } from "../support/render";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import * as Option from "effect/Option";
 
 const base: BuiltinCompactProjectionInput = {
   ...builtinProjectionPolicy,
@@ -62,10 +61,7 @@ describe("builtin issue style", () => {
     const issues = Arr.flatMap(summaries, (summary) => summary?.issues ?? []);
     expect(issues.length).toBeGreaterThanOrEqual(summaries.length);
     for (const { message } of issues)
-      expect({ message, problems: issueMessageStyleProblems(message) }).toEqual({
-        message,
-        problems: [],
-      });
+      expect(issueMessageStyleProblems(message), message).toEqual([]);
   });
 });
 
@@ -107,10 +103,7 @@ describe("builtin failure classification", () => {
       ["python3: can't open file '/x/run.py': [Errno 2] No such file or directory", "run.py"],
     ] as const) {
       const message = firstShellIssueMessage(`${diagnostic}\nCommand exited with code 1`) ?? "";
-      expect({ diagnostic, named: Fn.pipe(message, Str.includes(subject)) }).toEqual({
-        diagnostic,
-        named: true,
-      });
+      expect(message, diagnostic).toContain(subject);
       expect(issueMessageStyleProblems(message)).toEqual([]);
       expect(message).not.toContain(diagnostic);
     }
@@ -135,12 +128,7 @@ describe("builtin failure classification", () => {
     expect(detached?.[0]?.detail).toContain("code 2");
     const unknown = failed("bash", "Command exited with code 7\nunknown tail");
     expect(unknown?.outcome).toBe("error");
-    expect(
-      Option.fromUndefinedOr(unknown?.issues).pipe(
-        Option.map((issues) => Arr.map(issues, ({ code }) => code)),
-        Option.getOrUndefined,
-      ),
-    ).toEqual(["failure"]);
+    expect(Arr.map(unknown?.issues ?? [], ({ code }) => code)).toEqual(["failure"]);
     expect(JSON.stringify(unknown)).not.toContain("unknown tail");
     expect(failed("bash", "stdout\n\nCommand aborted")).toMatchObject({
       outcome: "cancelled",

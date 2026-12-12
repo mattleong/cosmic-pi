@@ -1,10 +1,9 @@
 import * as Predicate from "effect/Predicate";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import { paneSize, type DashboardPaneHost } from "./ui/two-pane-frame.ts";
 import { matchesKey, type Component, type Focusable } from "@earendil-works/pi-tui";
 import { pageSteps, type FullScreenAction } from "pi-cosmic-ui/manager/keymap";
 import { listDetailMotionFromAction } from "pi-cosmic-ui/manager/list-detail";
 import { isMovementMotion, movementOffset } from "pi-cosmic-ui/manager/list-navigation";
-import type { SearchableSelectHostOptions } from "pi-cosmic-ui/manager/searchable-select";
 import { PROFILE_IDS, type ProfileCandidate, type ProfileId } from "../profiles/model.ts";
 import {
   type ProfileRouteDraft,
@@ -45,10 +44,7 @@ export type ProfileWorkspaceSaveResult =
     }
   | { readonly refreshError: string };
 
-export interface ProfileWorkspaceOptions extends SearchableSelectHostOptions, ProfileEditorModels {
-  readonly theme: Theme;
-  /** The whole surface's height, which with the width decides how panes are arranged. */
-  readonly getFrameHeight?: (() => number) | undefined;
+export interface ProfileWorkspaceOptions extends DashboardPaneHost, ProfileEditorModels {
   readonly inspection: ProfileSettingsInspection;
   readonly target: ProfileWorkspaceTarget;
   readonly initialProfile?: ProfileId | undefined;
@@ -134,16 +130,9 @@ export class ProfileWorkspaceComponent
     }
     const candidate =
       row.scope === "candidate" ? this.draft().candidates[this.candidateIndex] : undefined;
-    if (candidate) this.openCandidateField(candidate, row.field);
-    else this.performDraftAction("add");
-  }
-
-  private openCandidateField(
-    candidate: ProfileCandidate,
-    field: Exclude<ProfileWorkspaceField, "advanced">,
-  ): void {
-    if (field === "model") this.openModelPicker(candidate);
-    else this.showFieldPicker(candidate, field);
+    if (!candidate) this.performDraftAction("add");
+    else if (row.field === "model") this.openModelPicker(candidate);
+    else this.showFieldPicker(candidate, row.field);
   }
 
   protected back(): void {
@@ -186,36 +175,27 @@ export class ProfileWorkspaceComponent
   }
 
   protected handleModalInput(data: string): void {
-    if (isWorkspaceNavigationKey(data)) return;
-    if (this.pendingAction) {
-      const resolution = this.keymap.resolve(data, {
-        mode: "confirmation",
-        matchesKeybinding: this.options.matchesKeybinding,
-      });
-      const action = Predicate.isTagged(resolution, "Action") ? resolution.action : undefined;
-      if (action === "cancel") {
-        this.pendingAction = undefined;
-        this.message = undefined;
-        this.renderSoon();
-      } else if (action === "confirm") this.performDraftAction(this.pendingAction);
-    }
+    if (isWorkspaceNavigationKey(data) || !this.pendingAction) return;
+    const resolution = this.keymap.resolve(data, {
+      mode: "confirmation",
+      matchesKeybinding: this.options.matchesKeybinding,
+    });
+    if (!Predicate.isTagged(resolution, "Action")) return;
+    if (resolution.action === "cancel") {
+      this.pendingAction = undefined;
+      this.message = undefined;
+      this.renderSoon();
+    } else if (resolution.action === "confirm") this.performDraftAction(this.pendingAction);
   }
 
   handleInput(data: string): void {
     if (this.disposed) return;
-    if ((this.modelPicker || this.selectPage) && matchesKey(data, "right")) return;
-    if (this.modelPicker) {
-      this.modelPicker.handleInput(data);
+    const page = this.modelPicker ?? this.selectPage;
+    if (page) {
+      if (!matchesKey(data, "right")) page.handleInput(data);
       return;
     }
-    if (this.selectPage) {
-      this.selectPage.handleInput(data);
-      return;
-    }
-    if (this.pendingAction || this.busy) {
-      this.handleModalInput(data);
-      return;
-    }
+    if (this.pendingAction || this.busy) return this.handleModalInput(data);
     const resolution = this.keymap.resolve(data, {
       mode: "navigation",
       matchesKeybinding: this.options.matchesKeybinding,
@@ -226,23 +206,16 @@ export class ProfileWorkspaceComponent
       if (!this.handleShortcutKey(resolution.key)) this.renderSoon();
       return;
     }
-    if (this.handleNavigationAction(resolution.action)) this.renderSoon();
+    const { action } = resolution;
+    if (action === "confirm") return this.forward();
+    if (action === "cancel" || action === "quit") return this.back();
+    if (action === "help") this.hintsExpanded = !this.hintsExpanded;
+    else if (!this.handleNavigationAction(action)) return;
+    this.renderSoon();
   }
 
   /** The fields pane moves its own cursor; the shell moves the profile selection and focus. */
   protected handleNavigationAction(action: FullScreenAction): boolean {
-    if (action === "help") {
-      this.hintsExpanded = !this.hintsExpanded;
-      return true;
-    }
-    if (action === "confirm") {
-      this.forward();
-      return false;
-    }
-    if (action === "cancel" || action === "quit") {
-      this.back();
-      return false;
-    }
     if (this.pane === "fields" && isMovementMotion(action)) {
       this.moveRow(
         this.fieldIndex + movementOffset(action, pageSteps(this.options.getHeight() - 8)),
@@ -322,13 +295,7 @@ export class ProfileWorkspaceComponent
         confirmation: this.confirmation(),
         prompt,
       },
-      {
-        theme: this.options.theme,
-        width,
-        height: this.options.getHeight(),
-        frameHeight: this.options.getFrameHeight?.() ?? this.options.getHeight(),
-        keybindingLabel: this.options.keybindingLabel,
-      },
+      paneSize(this.options, width),
     );
   }
 

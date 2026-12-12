@@ -77,12 +77,13 @@ export const failureFields = (
 /** The user copy of an error, kept when a wrapper rewrites its model text. */
 const keptUserMessage = (error: FailureText) => ({ userMessage: userFailureText(error) });
 
+const messageFields = { message: Schema.String, userMessage: Schema.optional(Schema.String) };
+
 export class InvalidSubagentRequestError extends Schema.TaggedError<
   InvalidSubagentRequestError,
   { readonly brand: unique symbol }
 >()("InvalidSubagentRequestError", {
-  message: Schema.String,
-  userMessage: Schema.optional(Schema.String),
+  ...messageFields,
   code: Schema.optional(Schema.String),
 }) {}
 
@@ -91,8 +92,7 @@ export class SubagentNotFoundError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("SubagentNotFoundError", {
   id: Schema.String,
-  message: Schema.String,
-  userMessage: Schema.optional(Schema.String),
+  ...messageFields,
 }) {}
 
 export class SubagentCapacityError extends Schema.TaggedError<
@@ -101,8 +101,7 @@ export class SubagentCapacityError extends Schema.TaggedError<
 >()("SubagentCapacityError", {
   limit: Schema.Finite,
   code: Schema.optional(Schema.String),
-  message: Schema.String,
-  userMessage: Schema.optional(Schema.String),
+  ...messageFields,
 }) {}
 
 export class SubagentHistoryCapacityError extends Schema.TaggedError<
@@ -111,8 +110,7 @@ export class SubagentHistoryCapacityError extends Schema.TaggedError<
 >()("SubagentHistoryCapacityError", {
   limit: Schema.Finite,
   code: Schema.String,
-  message: Schema.String,
-  userMessage: Schema.optional(Schema.String),
+  ...messageFields,
 }) {}
 
 export class SubagentWriterConflictError extends Schema.TaggedError<
@@ -121,8 +119,7 @@ export class SubagentWriterConflictError extends Schema.TaggedError<
 >()("SubagentWriterConflictError", {
   activeId: Schema.String,
   activeName: Schema.String,
-  message: Schema.String,
-  userMessage: Schema.optional(Schema.String),
+  ...messageFields,
   transient: Schema.optional(Schema.Boolean),
 }) {}
 
@@ -131,8 +128,7 @@ export class SubagentProcessError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("SubagentProcessError", {
   operation: Schema.String,
-  message: Schema.String,
-  userMessage: Schema.optional(Schema.String),
+  ...messageFields,
   code: Schema.optional(Schema.String),
 }) {}
 
@@ -241,18 +237,12 @@ export const isCleanupUnconfirmed = (error: { readonly code?: string | undefined
 export class SubagentProtocolError extends Schema.TaggedError<
   SubagentProtocolError,
   { readonly brand: unique symbol }
->()("SubagentProtocolError", {
-  message: Schema.String,
-  userMessage: Schema.optional(Schema.String),
-}) {}
+>()("SubagentProtocolError", messageFields) {}
 
 export class SubagentRuntimeClosedError extends Schema.TaggedError<
   SubagentRuntimeClosedError,
   { readonly brand: unique symbol }
->()("SubagentRuntimeClosedError", {
-  message: Schema.String,
-  userMessage: Schema.optional(Schema.String),
-}) {}
+>()("SubagentRuntimeClosedError", messageFields) {}
 
 const SubagentErrorSchema = Schema.Union([
   InvalidSubagentRequestError,

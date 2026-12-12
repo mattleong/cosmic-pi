@@ -1,5 +1,4 @@
 import * as Predicate from "effect/Predicate";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
@@ -90,11 +89,7 @@ function uiSettingCandidate(
   }
   if (key === "editCollapsedLines") return value === "all" ? value : Number(value);
   if (Predicate.isBoolean(currentValue))
-    return Match.value(value).pipe(
-      Match.when("on", () => true),
-      Match.when("off", () => false),
-      Match.orElse(() => undefined),
-    );
+    return value === "on" || value === "off" ? value === "on" : undefined;
   if (Predicate.isNumber(currentValue)) return Number(value);
   return value;
 }
@@ -109,7 +104,5 @@ export function updateSetting(
     ...current,
     [id]: uiSettingCandidate(id, current[id], value),
   });
-  return Option.isSome(decoded)
-    ? { ...decoded.value, tools: [...decoded.value.tools] }
-    : cloneCodePreviewSettings(current);
+  return cloneCodePreviewSettings(Option.getOrElse(decoded, () => current));
 }

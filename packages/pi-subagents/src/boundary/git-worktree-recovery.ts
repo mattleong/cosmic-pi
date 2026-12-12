@@ -204,64 +204,38 @@ interface WorkspaceCollection {
   readonly beforeRemove?: BeforeTreeRemoval | undefined;
 }
 
-// Runs while holding the free owner lease, or returns none while its session still runs.
-const whenOwnerEnded = (
-  collection: WorkspaceCollection,
-  record: WorkspaceRecord,
-  effect: Effect.Effect<boolean, WorkspaceError, SafeFile>,
-) =>
-  withFreeLock(
-    collection.locks,
-    collection.lockDirectory,
-    ownerLockNamespace(record.ownerLease),
-    effect,
-  );
-
-// A create that crashed after adding its worker left a locked worktree in the user's repository
-// that no run was ever given; once its session has provably ended, its trees and refs go.
-const abandonCreate = Effect.fn("GitWorktreeRecovery.abandonCreate")(function* (
-  registry: string,
-  workspaceId: string,
-  collection: WorkspaceCollection,
-) {
-  const record = yield* readWorkspaceRecord(registry, workspaceId);
-  if (record.status !== "creating") return false;
-  const removed = yield* whenOwnerEnded(
-    collection,
-    record,
-    Effect.gen(function* () {
-      yield* removeWorkspaceTrees(registry, record);
-      yield* saveWorkspaceRecord(registry, { ...record, status: "discarded" });
-      return false;
-    }),
-  );
-  return Option.getOrElse(removed, () => false);
-});
-
 const hasEditableTree = (registry: string, workspaceId: string) =>
   workspaceIOIfPresent("collect", () => fs.readdir(workspaceDirectory(registry, workspaceId))).pipe(
     Effect.map((names) => Arr.some(names ?? [], editableTreeName)),
   );
 
-// Integration keeps trees a run still uses. Once its session has provably ended, so no run can
-// still use them, its trees and refs go; the record stays for collection.
-const removeRetainedTrees = Effect.fn("GitWorktreeRecovery.removeRetainedTrees")(function* (
+// A crashed create was never handed out; integration kept its trees for running agents.
+// Recheck the listed status under the source lock, and remove only while holding the owner lease.
+const collectTrees = Effect.fn("GitWorktreeRecovery.collectTrees")(function* (
   registry: string,
-  workspaceId: string,
-  collection: WorkspaceCollection,
+  listed: WorkspaceRecord,
+  { locks, lockDirectory, beforeRemove }: WorkspaceCollection,
 ) {
+  const { workspaceId } = listed.handle;
   const record = yield* readWorkspaceRecord(registry, workspaceId);
-  if (!isFinishedWorkspace(record)) return false;
-  yield* checkDirectory(workspaceDirectory(registry, workspaceId));
-  if (!(yield* hasEditableTree(registry, workspaceId))) return false;
-  const removed = yield* whenOwnerEnded(
-    collection,
-    record,
-    removeWorkspaceTrees(registry, record, { beforeRemove: collection.beforeRemove }).pipe(
-      Effect.as(true),
-    ),
+  const creating = listed.status === "creating";
+  if (creating) {
+    if (record.status !== "creating") return false;
+  } else {
+    if (!isFinishedWorkspace(record)) return false;
+    yield* checkDirectory(workspaceDirectory(registry, workspaceId));
+    if (!(yield* hasEditableTree(registry, workspaceId))) return false;
+  }
+  const removed = yield* withFreeLock(
+    locks,
+    lockDirectory,
+    ownerLockNamespace(record.ownerLease),
+    Effect.gen(function* () {
+      yield* removeWorkspaceTrees(registry, record, creating ? {} : { beforeRemove });
+      if (creating) yield* saveWorkspaceRecord(registry, { ...record, status: "discarded" });
+    }),
   );
-  return Option.getOrElse(removed, () => false);
+  return Option.isSome(removed);
 });
 
 /**
@@ -296,19 +270,20 @@ export const collectWorkspaceRecords = Effect.fn("GitWorktreeRecovery.collectWor
       );
     for (const record of records) {
       const workspaceId = record.handle.workspaceId;
-      if (record.status === "creating" && !collection.owned(workspaceId))
+      const creating = record.status === "creating";
+      if ((!creating && !isFinishedWorkspace(record)) || collection.owned(workspaceId)) continue;
+      if (
+        creating ||
+        (yield* hasEditableTree(registry, workspaceId).pipe(Effect.orElseSucceed(() => false)))
+      )
         yield* attempt(
           record,
-          "Abandoned workspace was not removed",
-          abandonCreate(registry, workspaceId, collection),
+          creating
+            ? "Abandoned workspace was not removed"
+            : "Retained workspace trees were not removed",
+          collectTrees(registry, record, collection),
         );
-      if (!isFinishedWorkspace(record) || collection.owned(workspaceId)) continue;
-      if (yield* hasEditableTree(registry, workspaceId).pipe(Effect.orElseSucceed(() => false)))
-        yield* attempt(
-          record,
-          "Retained workspace trees were not removed",
-          removeRetainedTrees(registry, workspaceId, collection),
-        );
+      if (creating) continue;
       if (
         yield* attempt(
           record,

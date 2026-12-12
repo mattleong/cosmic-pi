@@ -58,9 +58,12 @@ const HOME = "\x1b[H";
 const END = "\x1b[F";
 const UNDO = "\x1f"; // Ctrl+-
 
+const press = (dialog: AskUserDialog, ...keys: string[]) => {
+  for (const key of keys) dialog.handleInput(key);
+};
+
 const openCustomInput = (dialog: AskUserDialog): void => {
-  dialog.handleInput(DOWN);
-  dialog.handleInput(DOWN);
+  press(dialog, DOWN, DOWN);
   dialog.handleInput(ENTER);
 };
 
@@ -101,8 +104,7 @@ describe("AskUserDialog", () => {
     typeText(dialog, "bq1234");
     dialog.handleInput("\x1b[200~\nnext line\x1b[201~");
     expect(collapse).not.toHaveBeenCalled();
-    dialog.handleInput(ESCAPE);
-    dialog.handleInput("b");
+    press(dialog, ESCAPE, "b");
     expect(collapse).toHaveBeenCalledOnce();
     dialog.handleInput("n");
     typeText(dialog, "context");
@@ -129,17 +131,12 @@ describe("AskUserDialog", () => {
       ],
     });
     typeText(dialog, "first");
-    dialog.handleInput(ESCAPE);
-    dialog.handleInput(RIGHT);
-    dialog.handleInput(UNDO);
+    press(dialog, ESCAPE, RIGHT, UNDO);
     typeText(dialog, "second");
     dialog.handleInput(ENTER);
 
     dialog.handleInput(ENTER); // Review returns to the unanswered question.
-    dialog.handleInput(ENTER);
-    dialog.handleInput(ENTER);
-    dialog.handleInput(RIGHT);
-    dialog.handleInput(ENTER);
+    press(dialog, ENTER, ENTER, RIGHT, ENTER);
     expect(done).toHaveBeenCalledWith(
       submitted(
         { key: "details", kind: "text", text: "first" },
@@ -152,17 +149,13 @@ describe("AskUserDialog", () => {
     const { dialog, done } = makeDialog();
     openCustomInput(dialog);
     typeText(dialog, "discarded answer");
-    dialog.handleInput(ESCAPE);
-    dialog.handleInput("n");
-    dialog.handleInput(UNDO);
+    press(dialog, ESCAPE, "n", UNDO);
     typeText(dialog, "context");
     dialog.handleInput(ENTER);
 
     dialog.handleInput("n");
     typeText(dialog, " discarded edit");
-    dialog.handleInput(ESCAPE);
-    dialog.handleInput(ENTER);
-    dialog.handleInput(UNDO);
+    press(dialog, ESCAPE, ENTER, UNDO);
     typeText(dialog, "answer");
     dialog.handleInput(ENTER);
     expect(done).toHaveBeenCalledWith(
@@ -172,9 +165,7 @@ describe("AskUserDialog", () => {
 
   it("submits a lone question as soon as it is answered and ignores tab moves", () => {
     const { dialog, done } = makeDialog();
-    dialog.handleInput(RIGHT);
-    dialog.handleInput(DOWN);
-    dialog.handleInput(ENTER);
+    press(dialog, RIGHT, DOWN, ENTER);
     expect(done).toHaveBeenCalledOnce();
     expect(done).toHaveBeenCalledWith(
       submitted({ key: "approach", kind: "choices", values: ["second"], labels: ["Second"] }),
@@ -183,13 +174,9 @@ describe("AskUserDialog", () => {
 
   it("submits a lone multiple-choice question from its submit row", () => {
     const { dialog, done } = makeDialog(request("multiple"));
-    dialog.handleInput("1");
-    dialog.handleInput("2");
+    press(dialog, "1", "2");
     expect(done).not.toHaveBeenCalled();
-    dialog.handleInput(DOWN);
-    dialog.handleInput(DOWN);
-    dialog.handleInput(DOWN);
-    dialog.handleInput(ENTER);
+    press(dialog, DOWN, DOWN, DOWN, ENTER);
     expect(done).toHaveBeenCalledWith(
       submitted({
         key: "approach",
@@ -203,13 +190,11 @@ describe("AskUserDialog", () => {
   it("requires a fresh confirm for a choice, a text answer and the final review", () => {
     const repeat = "\x1b[13;1:2u";
     const { dialog, done } = makeDialog(severalQuestions);
-    dialog.handleInput(repeat);
-    dialog.handleInput("2");
+    press(dialog, repeat, "2");
     typeText(dialog, "Keep");
     dialog.handleInput(repeat);
     typeText(dialog, " it small");
-    dialog.handleInput(ENTER);
-    dialog.handleInput(repeat);
+    press(dialog, ENTER, repeat);
     expect(done).not.toHaveBeenCalled();
     dialog.handleInput(ENTER);
     expect(done).toHaveBeenCalledWith(
@@ -271,8 +256,7 @@ describe("AskUserDialog", () => {
         const { dialog, done } = makeDialog(request(), editExternally);
         openCustomInput(dialog);
 
-        dialog.handleInput(EXTERNAL_EDITOR);
-        dialog.handleInput(EXTERNAL_EDITOR);
+        press(dialog, EXTERNAL_EDITOR, EXTERNAL_EDITOR);
         expect(editExternally).toHaveBeenCalledOnce();
 
         dialog.handleInput(ESCAPE);
@@ -304,8 +288,7 @@ describe("AskUserDialog", () => {
       yield* Effect.promise(() =>
         vi.waitFor(() => expect(rendered(dialog, 100)).toContain("written in the editor")),
       );
-      dialog.handleInput(UNDO);
-      dialog.handleInput(ENTER);
+      press(dialog, UNDO, ENTER);
       expect(done).toHaveBeenCalledWith(
         submitted({ key: "approach", kind: "custom", text: "original" }),
       );

@@ -11,7 +11,7 @@ import {
   SubagentProcessError,
   SubagentWriterConflictError,
 } from "./errors.ts";
-import type { RunContext, RunRecord } from "./internal.ts";
+import { runLock, type RunContext, type RunRecord } from "./internal.ts";
 
 const mapWriterLeaseConflict = ({ message }: WriterLeaseConflictError) =>
   SubagentWriterConflictError.make({
@@ -24,6 +24,7 @@ export function writerSpawnPreparation({
   withLock,
   writerLeases,
 }: Pick<RunContext, "withLock" | "writerLeases">) {
+  const locked = runLock(withLock);
   const prepareWriterLeaseForSpawn = (record: RunRecord): Effect.Effect<void, SubagentError> => {
     const canonicalCwd = record.canonicalWriterCwd;
     const pool = record.writerPool;
@@ -43,7 +44,7 @@ export function writerSpawnPreparation({
       );
     const attachedLocked = () =>
       record.writerPool === pool && pool.members.has(record.view.id) && !record.stoppedByParent;
-    const stillAttached = withLock(Effect.sync(attachedLocked));
+    const stillAttached = locked.sync(attachedLocked);
     return Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const role = yield* withLock(
@@ -99,13 +100,11 @@ export function writerSpawnPreparation({
                 ? writerLeases.release(ownedLease).pipe(Effect.orDie)
                 : Effect.void,
           ).pipe(Effect.provideService(Scope.Scope, pool.leaseScope));
-          const attached = yield* withLock(
-            Effect.sync(() => {
-              if (record.writerPool !== pool || !pool.adoptLeaseLocked(lease)) return false;
-              handedOff = true;
-              return true;
-            }),
-          );
+          const attached = yield* locked.sync(() => {
+            if (record.writerPool !== pool || !pool.adoptLeaseLocked(lease)) return false;
+            handedOff = true;
+            return true;
+          });
           if (!attached) return yield* cancelled();
           const marked = yield* writerLeases.markSpawnStarted(lease).pipe(
             Effect.mapError((error) =>
@@ -116,23 +115,19 @@ export function writerSpawnPreparation({
               }),
             ),
           );
-          yield* withLock(
-            Effect.sync(() => {
-              pool.completePreparationLocked(marked);
-            }),
-          );
+          yield* locked.sync(() => {
+            pool.completePreparationLocked(marked);
+          });
           if (!(yield* stillAttached)) return yield* cancelled();
           return undefined;
         });
         yield* restore(prepareOwner).pipe(
           Effect.onExit((exit) =>
-            withLock(
-              Effect.sync(() => {
-                if (pool.state !== "preparing") return;
-                const error = Option.getOrElse(Exit.findErrorOption(exit), cancelled);
-                pool.failPreparationLocked(error);
-              }),
-            ),
+            locked.sync(() => {
+              if (pool.state !== "preparing") return;
+              const error = Option.getOrElse(Exit.findErrorOption(exit), cancelled);
+              pool.failPreparationLocked(error);
+            }),
           ),
         );
         return undefined;

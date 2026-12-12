@@ -42,6 +42,7 @@ import {
   type SubagentStartContract,
 } from "./contract-schema.ts";
 import {
+  optionalFields,
   projectModelOverride,
   projectReportFile,
   projectRunCleanup,
@@ -171,29 +172,27 @@ const targetFields = (
   now: number | undefined,
   detailChars = MAX_CONTRACT_PREVIEW_CHARS,
 ): Omit<ContractRunTarget, "report"> => {
-  const profile = knownProfile(run.profile);
-  const attention = projectAttention(run, detailChars);
-  const stall = now === undefined ? undefined : projectStall(run, now);
   const error = metadata(run.error, detailChars);
-  const errorFile = error === undefined ? undefined : projectReportFile(run.errorArchive);
   return {
-    ...(run.writerCleanupQuarantined !== undefined && {
-      writerCleanupQuarantined: run.writerCleanupQuarantined,
-    }),
+    ...optionalFields({ writerCleanupQuarantined: run.writerCleanupQuarantined }),
     runId: run.id,
     name: projectName(run.name) || "subagent",
-    ...(profile !== undefined && { profile }),
+    ...optionalFields({ profile: knownProfile(run.profile) }),
     ...knownAgent(run.agent),
     state: run.state,
     finished: isTerminalRunState(run.state),
     writeIntent: run.writeIntent,
     ...projectModelOverride(run.modelOverride),
     parentActionRequired: isParentActionRequiredRun(run),
-    ...(attention !== undefined && { attention }),
-    ...(stall !== undefined && { stall }),
+    ...optionalFields({
+      attention: projectAttention(run, detailChars),
+      stall: now === undefined ? undefined : projectStall(run, now),
+    }),
     warnings: projectWarnings(run, detailChars),
-    ...(error !== undefined && { error }),
-    ...(errorFile !== undefined && { errorFile }),
+    ...optionalFields({
+      error,
+      errorFile: error === undefined ? undefined : projectReportFile(run.errorArchive),
+    }),
   };
 };
 
@@ -202,11 +201,10 @@ const targetFields = (
  * warnings, the error, and cleanup diagnostics.
  */
 export const readStatusTarget = (run: SubagentRunView, now: number): ContractReadStatus => {
-  const cleanup = projectRunCleanup(run.cleanup);
   return {
     ...targetFields(run, now, MAX_CONTACT_TEXT_CHARS),
     report: withheldReport(run),
-    ...(cleanup !== undefined && { cleanup }),
+    ...optionalFields({ cleanup: projectRunCleanup(run.cleanup) }),
   };
 };
 
@@ -216,62 +214,50 @@ const UNOBSERVED_LAUNCH: SubagentStartFailure = {
   message: "Launch outcome was not observed.",
 };
 
-const startedLaunch = (
+const projectLaunch = (
   spec: SubagentStartSpec,
   index: number,
-  run: SubagentRunView,
+  outcome: SubagentStartOutcome | undefined,
 ): ContractStartLaunch => {
-  const profile = knownProfile(run.profile ?? spec.profile);
-  return {
-    index,
-    status: "started",
-    runId: run.id,
-    name: projectName(run.name) || projectName(spec.name ?? "") || `launch ${index + 1}`,
-    ...(profile !== undefined && { profile }),
-    ...knownAgent(run.agent ?? spec.agent),
-    state: run.state,
-    writeIntent: run.writeIntent,
-    ...projectModelOverride(run.modelOverride),
+  const route = outcome && ("run" in outcome ? outcome.run : outcome.resolvedRoute);
+  const role = {
+    ...optionalFields({ profile: knownProfile(route?.profile ?? spec.profile) }),
+    ...knownAgent(route?.agent ?? spec.agent),
   };
-};
-
-const failedLaunch = (
-  spec: SubagentStartSpec,
-  index: number,
-  outcome: Extract<SubagentStartOutcome, { readonly failure: unknown }> | undefined,
-): ContractStartLaunch => {
+  if (outcome && "run" in outcome) {
+    const { run } = outcome;
+    return {
+      index,
+      status: "started",
+      runId: run.id,
+      name: projectName(run.name) || projectName(spec.name ?? "") || `launch ${index + 1}`,
+      ...role,
+      state: run.state,
+      writeIntent: run.writeIntent,
+      ...projectModelOverride(run.modelOverride),
+    };
+  }
   const failure = outcome?.failure ?? UNOBSERVED_LAUNCH;
   const name = projectName(spec.name ?? "");
-  const profile = knownProfile(outcome?.resolvedRoute?.profile ?? spec.profile);
   const admitted = failure.admittedRun;
-  const errorFile = projectReportFile(admitted?.failureFile);
-  const warning = metadata(admitted?.warning, MAX_CONTRACT_PREVIEW_CHARS);
   return {
     index,
     status: "failed",
     ...(name && { name }),
-    ...(profile !== undefined && { profile }),
-    ...knownAgent(outcome?.resolvedRoute?.agent ?? spec.agent),
+    ...role,
     failure: projectFailure(failure),
     ...(admitted !== undefined && {
       admittedRun: {
         runId: admitted.runId,
         cleanup: admitted.cleanupDisposition,
-        ...(errorFile !== undefined && { errorFile }),
-        ...(warning !== undefined && { warning }),
+        ...optionalFields({
+          errorFile: projectReportFile(admitted.failureFile),
+          warning: metadata(admitted.warning, MAX_CONTRACT_PREVIEW_CHARS),
+        }),
       },
     }),
   };
 };
-
-const projectLaunch = (
-  spec: SubagentStartSpec,
-  index: number,
-  outcome: SubagentStartOutcome | undefined,
-): ContractStartLaunch =>
-  outcome !== undefined && "run" in outcome
-    ? startedLaunch(spec, index, outcome.run)
-    : failedLaunch(spec, index, outcome);
 
 export const startContract = (
   specs: ReadonlyArray<SubagentStartSpec>,

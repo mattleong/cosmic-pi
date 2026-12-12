@@ -276,11 +276,7 @@ const panelHeader = (
   const paused = Arr.filter(trackedRuns, (run) => run.state === "paused").length;
   const usage = aggregateUsage(trackedRuns);
   const finishedIds = new Set(
-    Fn.pipe(
-      panel.awaitedRuns,
-      Arr.filter((run) => isTerminalRunState(run.state)),
-      Arr.map((run) => run.id),
-    ),
+    Arr.flatMap(panel.awaitedRuns, (run) => (isTerminalRunState(run.state) ? [run.id] : [])),
   );
   const startCount = Arr.reduce(
     presentation.starts,
@@ -412,41 +408,31 @@ const activityMetadataVariants = (
         ? runStateColor(run.state)
         : "accent";
   const themedActivity = activity ? theme.fg(tone, activity) : "";
-  const elapsed = ancestorOnly ? "" : runElapsed(run, now);
-  const themedElapsed = elapsed ? theme.fg("dim", elapsed) : undefined;
+  const age = ancestorOnly ? "" : runElapsed(run, now);
+  const themedElapsed = age ? theme.fg("dim", age) : undefined;
   const messageCount = ancestorOnly ? 0 : runMessageCount(panel, run.id);
   const messages = messageCount > 0 ? theme.fg("muted", countLabel(messageCount, "message")) : "";
   // As in the shared Activity widget, the activity text clips with `…` first, then the model's
   // qualifiers go, then the activity, then the profile; `provider/model` and elapsed time stay.
   const { full, short, model } = identity;
-  const variants: ActivityMetadataVariant[] = [
-    { parts: [full, themedActivity, messages], elapsed: themedElapsed },
-    // Only activity text clips; a row without any keeps its route whole or drops to the model.
-    ...(themedActivity
-      ? Arr.map([full, short], (route) => ({
-          parts: [route, themedActivity],
-          elapsed: themedElapsed,
-          clipLastAt: MIN_CLIPPED_ACTIVITY_WIDTH,
-        }))
-      : []),
-    // A stall warning or recent message outranks the route when the row is too narrow for both.
-    ...(stall || message
-      ? [
-          {
-            parts: [themedActivity],
-            elapsed: themedElapsed,
-            clipLastAt: MIN_CLIPPED_MESSAGE_WIDTH,
-          },
-          { parts: [themedActivity], clipLastAt: MIN_CLIPPED_MESSAGE_WIDTH },
-        ]
-      : []),
-    ...Arr.map([full, short, model], (route) => ({ parts: [route], elapsed: themedElapsed })),
-    { parts: [model] },
-  ];
-  return Arr.flatMap(variants, (variant) => {
-    const parts = Arr.filter(variant.parts, Str.isNonEmpty);
-    return parts.length > 0 ? [{ ...variant, parts }] : [];
-  });
+  const variants: ActivityMetadataVariant[] = [];
+  const add = (words: string[], elapsed: string | undefined, clipLastAt?: number) => {
+    const parts = Arr.filter(words, Str.isNonEmpty);
+    if (parts.length > 0) variants.push({ parts, elapsed, clipLastAt });
+  };
+  add([full, themedActivity, messages], themedElapsed);
+  // Only activity text clips; a row without any keeps its route whole or drops to the model.
+  if (themedActivity)
+    for (const route of [full, short])
+      add([route, themedActivity], themedElapsed, MIN_CLIPPED_ACTIVITY_WIDTH);
+  // A stall warning or recent message outranks the route when the row is too narrow for both.
+  if (stall || message) {
+    add([themedActivity], themedElapsed, MIN_CLIPPED_MESSAGE_WIDTH);
+    add([themedActivity], undefined, MIN_CLIPPED_MESSAGE_WIDTH);
+  }
+  for (const route of [full, short, model]) add([route], themedElapsed);
+  add([model], undefined);
+  return variants;
 };
 
 const fitActivityMetadata = (

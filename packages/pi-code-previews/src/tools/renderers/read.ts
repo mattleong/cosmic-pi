@@ -30,16 +30,10 @@ export function readPreviewRenderers(cwd: string): PreviewRenderers {
       return previewHeadingText(() => text);
     },
 
-    renderResult: (result, { expanded, isPartial }, theme, renderContext) => {
-      const firstText = getTextContent(result.content);
-      const prelude = renderResultPrelude({
-        isPartial,
-        theme,
-        loadingLabel: "Reading…",
-        isError: renderContext.isError,
-        expanded,
-        errorText: firstText,
-      });
+    renderResult(result, options, theme, renderContext) {
+      const { expanded } = options;
+      const error = renderContext.isError ? getTextContent(result.content) : undefined;
+      const prelude = renderResultPrelude(theme, options, "Reading…", error);
       if (prelude) return prelude;
 
       const input = hostObject(renderContext.args);

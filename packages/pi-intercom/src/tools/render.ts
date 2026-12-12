@@ -41,13 +41,9 @@ import {
   SESSION_TOOL,
   type ListedSession,
   type SessionListContract,
-  type SessionReadContract,
-  type SessionRefusal,
-  type SessionSendDetails,
   type SessionToolArgs,
   type SessionToolDetails,
   type SessionToolName,
-  type SessionView,
 } from "./contract.ts";
 import {
   displayDirectory,
@@ -83,12 +79,6 @@ const heading = (tool: SessionToolName, target: string): PreviewMessageHeading =
   return { title: target ? "Reply ←" : "Reply", name: target };
 };
 
-const stacked = (parts: ReadonlyArray<Component>): Component => {
-  const body = new Container();
-  for (const part of parts) body.addChild(part);
-  return body;
-};
-
 /** The message a send carries, from its arguments: bounded collapsed, a complete section expanded. */
 const callBody = (args: SessionToolArgs, theme: Theme, expanded: boolean): Component => {
   const message = args.message ?? "";
@@ -119,51 +109,20 @@ export const renderSessionCall =
     const message =
       tool === SESSION_TOOL.send ? callBody(args, theme, context.expanded) : undefined;
     // Issues follow the heading, so an expanded preview row reuses only the heading above them.
-    return stacked([
-      header,
-      previewIssuesSlot(context),
-      runningLine,
-      ...(message ? [message] : []),
-    ]);
+    return expandedBody(header, previewIssuesSlot(context), runningLine, message);
   };
 
 const STATE_COLORS = {
-  idle: "muted",
-  busy: "accent",
-  unavailable: "warning",
-  unresponsive: "warning",
-  unreachable: "warning",
-} as const satisfies Record<ListedSession["state"], "muted" | "accent" | "warning">;
-
-const STATE_GLYPH_COLORS = {
-  idle: "success",
-  busy: "accent",
-  unavailable: "warning",
-  unresponsive: "warning",
-  unreachable: "error",
-} as const satisfies Record<ListedSession["state"], "success" | "accent" | "warning" | "error">;
-
-const listedFacts = (session: ListedSession, theme: Theme, expanded: boolean) => [
-  theme.fg(STATE_COLORS[session.state], SESSION_STATE_LABELS[session.state]),
-  ...(session.duplicate ? [theme.fg("warning", "duplicate id")] : []),
-  ...(expanded ? [theme.fg("muted", displayDirectory(session.cwd))] : []),
-];
+  idle: { text: "muted", glyph: "success" },
+  busy: { text: "accent", glyph: "accent" },
+  unavailable: { text: "warning", glyph: "warning" },
+  unresponsive: { text: "warning", glyph: "warning" },
+  unreachable: { text: "warning", glyph: "error" },
+} as const;
 
 const FACT_SEPARATOR = " · ";
 /** A label cut to make room for its state keeps whole words, however much room that gives up. */
 const WHOLE_WORDS = 1;
-
-/**
- * A listed session: its status glyph, label, and state, then its `~` directory when expanded.
- * Columns after the glyph hang beneath the label when the row wraps.
- */
-const listedRow = (session: ListedSession, label: string, theme: Theme, expanded: boolean) => {
-  const glyph = theme.fg(STATE_GLYPH_COLORS[session.state], SESSION_STATE_GLYPHS[session.state]);
-  return `${glyph} ${Arr.join(
-    [theme.fg("toolOutput", label), ...listedFacts(session, theme, expanded)],
-    theme.fg("dim", FACT_SEPARATOR),
-  )}`;
-};
 
 /** Two columns past a fact row's hang, so a wrapped name never reads as its directory's row. */
 const NAME_HANGING = "    ";
@@ -179,49 +138,38 @@ const wrappedFacts = (facts: string, width: number, hanging: string, theme: Them
     return `${indent}${theme.fg("dim", FACT_MARKER)}${Fn.pipe(body, Str.slice(FACT_MARKER.length))}`;
   });
 
-/**
- * An expanded listed session: a name too long for its first row wraps hanging two columns past the
- * facts' column, and its facts follow on the name's last row while they fit there; the rest wrap
- * beneath it, each row that starts a fact led by `· `.
- */
-const expandedListedRows = (
+/** Collapsed names make room for the facts. Expanded names wrap with a deeper hang, then
+ * the facts continue on the last name row and hang two columns beneath it. */
+function listedRows(
   session: ListedSession,
   label: string,
   theme: Theme,
   width: number,
-): string[] => {
-  const glyph = theme.fg(STATE_GLYPH_COLORS[session.state], SESSION_STATE_GLYPHS[session.state]);
-  const name = `${glyph} ${theme.fg("toolOutput", label)}`;
-  if (visibleWidth(name) <= width)
-    return wrappedFacts(listedRow(session, label, theme, true), width, FACT_HANGING, theme);
-  const nameRows = wrapFacts(name, width, NAME_HANGING);
-  const [lastName = ""] = nameRows.slice(-1);
-  // The name's last row already fits, so wrapping it with the facts keeps it whole.
-  const lastRows = wrappedFacts(
-    Arr.join([lastName, ...listedFacts(session, theme, true)], theme.fg("dim", FACT_SEPARATOR)),
-    width,
-    FACT_HANGING,
-    theme,
-  );
-  return [...nameRows.slice(0, -1), ...lastRows];
-};
-
-/** A collapsed listed session on one row: a label too long for it ends at a word boundary first. */
-const collapsedListedRow = (
-  session: ListedSession,
-  label: string,
-  theme: Theme,
-  width: number,
-): string => {
-  const facts = listedFacts(session, theme, false);
-  const reserved =
-    visibleWidth(`${SESSION_STATE_GLYPHS[session.state]} `) +
-    Arr.reduce(facts, 0, (total, fact) => total + FACT_SEPARATOR.length + visibleWidth(fact));
-  // Too narrow for the state, the row is cut at the edge instead.
-  const room = width - reserved;
-  const shown = room > 1 ? endElide(label, room, WHOLE_WORDS) : label;
-  return clipToWidth(listedRow(session, shown, theme, false), width);
-};
+  expanded: boolean,
+): string[] {
+  const { state } = session;
+  const colors = STATE_COLORS[state];
+  const glyph = theme.fg(colors.glyph, SESSION_STATE_GLYPHS[state]);
+  const facts = [
+    theme.fg(colors.text, SESSION_STATE_LABELS[state]),
+    ...(session.duplicate ? [theme.fg("warning", "duplicate id")] : []),
+    ...(expanded ? [theme.fg("muted", displayDirectory(session.cwd))] : []),
+  ];
+  const withFacts = (name: string) => Arr.join([name, ...facts], theme.fg("dim", FACT_SEPARATOR));
+  const named = (text: string) => `${glyph} ${theme.fg("toolOutput", text)}`;
+  if (!expanded) {
+    const room =
+      width -
+      visibleWidth(`${SESSION_STATE_GLYPHS[state]} `) -
+      Arr.reduce(facts, 0, (total, fact) => total + FACT_SEPARATOR.length + visibleWidth(fact));
+    const shown = room > 1 ? endElide(label, room, WHOLE_WORDS) : label;
+    return [clipToWidth(withFacts(named(shown)), width)];
+  }
+  const name = named(label);
+  const rows = visibleWidth(name) <= width ? [name] : wrapFacts(name, width, NAME_HANGING);
+  const last = rows.pop() ?? "";
+  return [...rows, ...wrappedFacts(withFacts(last), width, FACT_HANGING, theme)];
+}
 
 const NO_SESSIONS = Str.capitalize(NO_OTHER_SESSIONS);
 
@@ -238,7 +186,7 @@ const listExpanded = (details: SessionListContract, theme: Theme, compact: boole
   const label = (index: number) => labels[index] ?? "";
   const rows = cachedComponent((width) => [
     ...Arr.flatMap(details.sessions, (session, index) =>
-      expandedListedRows(session, label(index), theme, width),
+      listedRows(session, label(index), theme, width, true),
     ),
     ...(details.omitted > 0 ? [theme.fg("muted", `and ${details.omitted} more`)] : []),
   ]);
@@ -258,8 +206,8 @@ const listBody = (details: SessionListContract, theme: Theme): Component => {
   const shown = details.sessions.slice(0, MAX_COLLAPSED_SESSIONS);
   const hidden = details.sessions.length - shown.length + details.omitted;
   return cachedComponent((width) => {
-    const rows = Arr.map(shown, (session, index) =>
-      collapsedListedRow(session, labels[index] ?? sessionSubject(session), theme, width),
+    const rows = Arr.flatMap(shown, (session, index) =>
+      listedRows(session, labels[index] ?? sessionSubject(session), theme, width, false),
     );
     if (hidden > 0)
       rows.push(
@@ -273,10 +221,6 @@ const listBody = (details: SessionListContract, theme: Theme): Component => {
   });
 };
 
-/** The `Details` section: the session's id and directory, or how it was addressed. */
-const detailsOf = (session: SessionView | undefined, to: string | undefined, theme: Theme) =>
-  sessionDetails(theme, session ?? { sessionId: to ?? "" });
-
 /** How a recipient reads a message, worth saying only when it waits; a woken one reads it now. */
 const DELIVERY_STATUS = {
   woken: undefined,
@@ -284,97 +228,52 @@ const DELIVERY_STATUS = {
   held: "Held until its user's next prompt",
 } as const;
 
-type SendOutcome = SessionSendDetails | SessionRefusal;
-type ReadOutcome = SessionReadContract | SessionRefusal;
-
-/** Collapsed, a delivery shows how it will be read only when that departs from the usual. */
-const deliveryStatus = (details: SendOutcome): string | undefined =>
-  details.outcome === "delivered" ? DELIVERY_STATUS[details.disposition] : undefined;
-
-const sendCollapsed = (details: SendOutcome, theme: Theme): ReadonlyArray<Component> => {
-  const status = deliveryStatus(details);
-  return status === undefined ? [] : [statusLine(status, theme)];
-};
-
-const sendExpanded = (details: SendOutcome, to: string | undefined, theme: Theme): Component => {
-  const status = deliveryStatus(details);
-  return expandedBody(
-    status === undefined
-      ? undefined
-      : expandedFields(theme, [{ label: "Delivery", lines: [status] }]),
-    detailsOf("session" in details ? details.session : undefined, to, theme),
-  );
-};
-
-/** The reply's text, unless the latest message has none to show. */
-const replyText = (details: SessionReadContract): string | undefined =>
-  hasReply(details) ? details.text : undefined;
-
-const readStatus = (details: SessionReadContract): ReadonlyArray<string> =>
-  Arr.filter(
-    [
-      replyText(details) === undefined ? "No reply yet" : "",
-      details.state === "busy" ? "Still working" : "",
-    ],
-    Str.isNonEmpty,
-  );
-
-const readCollapsed = (details: ReadOutcome, theme: Theme): ReadonlyArray<Component> => {
-  if ("outcome" in details) return [];
-  const status = readStatus(details);
-  const reply = replyText(details);
-  return [
-    ...(reply === undefined ? [] : [textBody(reply, theme, false, PREVIEW_BODY_INDENT)]),
-    ...(status.length > 0 ? [statusLine(Arr.join(status, " · "), theme)] : []),
-  ];
-};
-
-/**
- * Expanded, the reply in full, then the session's state, then its id and directory. A compact
- * heading already says the session's state and when there is no reply yet; a preview heading
- * doesn't.
- */
-const readExpanded = (
-  details: ReadOutcome,
-  to: string | undefined,
-  theme: Theme,
-  compact: boolean,
-): Component => {
-  if ("outcome" in details) return detailsOf(details.session, to, theme);
-  const reply = replyText(details);
-  const noReply: ReadonlyArray<ExpandedField> =
-    reply === undefined && !compact
-      ? [{ label: "Reply", lines: [{ text: "No reply yet", tone: "muted" }] }]
-      : [];
-  return expandedBody(
-    expandedAuthoredText(theme, "Reply", reply && sessionText(reply)),
-    expandedFields(theme, [
-      ...noReply,
-      ...(compact ? [] : [{ label: "State", lines: [SESSION_STATE_LABELS[details.state]] }]),
-      ...(details.truncated
-        ? [{ label: "Length", lines: [`Cut to the first ${formatBytes(MAX_READ_BYTES)}`] }]
-        : []),
-    ]),
-    detailsOf(details.session, to, theme),
-  );
-};
-
-const collapsedContent = (details: SessionToolDetails, theme: Theme): ReadonlyArray<Component> => {
-  if (details.tool === SESSION_TOOL.list) return [listBody(details, theme)];
-  if (details.tool === SESSION_TOOL.send) return sendCollapsed(details, theme);
-  return readCollapsed(details, theme);
-};
-
-const expandedContent = (
+/** A compact heading already states a read's state and whether it found a reply. */
+function content(
   details: SessionToolDetails,
   args: SessionToolArgs,
   theme: Theme,
-  compact: boolean,
-): Component => {
-  if (details.tool === SESSION_TOOL.list) return listExpanded(details, theme, compact);
-  if (details.tool === SESSION_TOOL.send) return sendExpanded(details, args.to, theme);
-  return readExpanded(details, args.to, theme, compact);
-};
+  expanded: boolean,
+  compact = false,
+): Component {
+  if (details.tool === SESSION_TOOL.list)
+    return expanded ? listExpanded(details, theme, compact) : listBody(details, theme);
+  const identity = expanded
+    ? sessionDetails(theme, details.session ?? { sessionId: args.to ?? "" })
+    : undefined;
+  if ("outcome" in details) {
+    const status =
+      details.outcome === "delivered" ? DELIVERY_STATUS[details.disposition] : undefined;
+    if (!status) return identity ?? new Container();
+    return expanded
+      ? expandedBody(expandedFields(theme, [{ label: "Delivery", lines: [status] }]), identity)
+      : statusLine(status, theme);
+  }
+  const reply = hasReply(details) ? details.text : undefined;
+  if (!expanded) {
+    const status = Arr.filter(
+      [reply === undefined ? "No reply yet" : "", details.state === "busy" ? "Still working" : ""],
+      Str.isNonEmpty,
+    );
+    return expandedBody(
+      reply === undefined ? undefined : textBody(reply, theme, false, PREVIEW_BODY_INDENT),
+      status.length ? statusLine(Arr.join(status, " · "), theme) : undefined,
+    );
+  }
+  const fields: ExpandedField[] = [];
+  if (!compact) {
+    if (reply === undefined)
+      fields.push({ label: "Reply", lines: [{ text: "No reply yet", tone: "muted" }] });
+    fields.push({ label: "State", lines: [SESSION_STATE_LABELS[details.state]] });
+  }
+  if (details.truncated)
+    fields.push({ label: "Length", lines: [`Cut to the first ${formatBytes(MAX_READ_BYTES)}`] });
+  return expandedBody(
+    expandedAuthoredText(theme, "Reply", reply && sessionText(reply)),
+    expandedFields(theme, fields),
+    identity,
+  );
+}
 
 /** A result whose details don't decode shows the text the agent read, as before. */
 const fallbackText = (result: AgentToolResult<unknown>, theme: Theme): Component =>
@@ -383,11 +282,6 @@ const fallbackText = (result: AgentToolResult<unknown>, theme: Theme): Component
     undefined,
     Fn.pipe(getTextContent(result.content), Str.replace(/\n+$/u, ""), Str.split("\n")),
   );
-
-const settledTarget = (details: SessionToolDetails): string | undefined => {
-  if (details.tool === SESSION_TOOL.list) return undefined;
-  return "session" in details && details.session ? sessionSubject(details.session) : undefined;
-};
 
 export const renderSessionResult =
   (tool: SessionToolName) =>
@@ -399,11 +293,12 @@ export const renderSessionResult =
   ): Component => {
     if (options.isPartial) return new Container();
     const details = sessionToolDetails(tool, result);
-    context.state.sessionTarget = details ? settledTarget(details) : undefined;
+    context.state.sessionTarget =
+      details && "session" in details && details.session
+        ? sessionSubject(details.session)
+        : undefined;
     if (!details) return options.expanded ? fallbackText(result, theme) : new Container();
-    return options.expanded
-      ? expandedContent(details, context.args, theme, false)
-      : stacked(collapsedContent(details, theme));
+    return content(details, context.args, theme, options.expanded);
   };
 
 /** Content compact expansion shows below the shared heading and issues. */
@@ -418,7 +313,7 @@ export const sessionExpandedContent = (tool: SessionToolName) => ({
   ): Component => {
     const details = sessionToolDetails(tool, result);
     return details
-      ? expandedContent(details, context.args, theme, true)
+      ? content(details, context.args, theme, true, true)
       : fallbackText(result, theme);
   },
 });

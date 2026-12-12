@@ -2,7 +2,6 @@ import type { ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-co
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
-import * as Match from "effect/Match";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 import { notifyAtHostBoundary, type HostNotificationLevel } from "pi-cosmic-core/host-session";
@@ -82,98 +81,79 @@ const choiceDraft = (choices: ReadonlyArray<AskUserChoice>): AskUserAnswerDraft 
   values: Arr.map(choices, (choice) => choice.value),
 });
 
-const askSingleQuestion = Effect.fn("AskUserHost.askSingleQuestion")(function* (
+const selectIndex = (ui: ExtensionUIContext, title: string, options: string[]) =>
+  dialogCall((signal) => ui.select(title, options, { signal })).pipe(
+    Effect.map((selected) => (selected === undefined ? -1 : options.indexOf(selected))),
+  );
+
+const askChoiceNumbers = Effect.fn("AskUserHost.askChoiceNumbers")(function* (
   ui: ExtensionUIContext,
   question: AskUserChoiceQuestion,
   title: string,
-): Effect.fn.Return<AskUserAnswerDraft | undefined, AskUserHostError> {
-  const options = [
-    ...optionLines(question),
-    `${question.choices.length + 1}. Write a custom answer`,
-  ];
+) {
+  const prompt = `${title}\n\n${Arr.join(optionLines(question), "\n")}\n\nEnter choice numbers separated by commas.`;
   while (true) {
-    const selected = yield* dialogCall((signal) => ui.select(title, options, { signal }));
-    if (selected === undefined) return undefined;
-    const index = options.indexOf(selected);
-    if (index < 0) return undefined;
-    const choice = question.choices[index];
-    if (choice !== undefined) return choiceDraft([choice]);
-    const text = yield* boundedInput(ui, `${title}\n\nWrite your answer:`, "Your answer");
-    if (text !== undefined) return { kind: "custom", text };
+    const value = yield* boundedInput(ui, prompt, "1,3");
+    if (value === undefined) {
+      yield* notifyBestEffort(
+        ui,
+        "Choice selection dismissed; choose how to answer or cancel the question",
+        "info",
+      );
+      return undefined;
+    }
+    const tokens = Arr.filter(Str.split(value, /[\s,]+/), Str.isNonEmpty);
+    if (tokens.length === 0 || !Arr.every(tokens, (token) => /^\d+\.?$/.test(token))) {
+      yield* notifyBestEffort(
+        ui,
+        'Enter only choice numbers, or go back and choose "Write a custom answer"',
+        "warning",
+      );
+      continue;
+    }
+    const indices = Arr.map(tokens, (token) => Number.parseInt(token, 10) - 1);
+    const choices = Arr.getSomes(Arr.map(indices, (index) => Arr.get(question.choices, index)));
+    if (choices.length === indices.length) return choiceDraft(choices);
     yield* notifyBestEffort(
       ui,
-      "Custom answer dismissed; choose an option or cancel the question",
-      "info",
+      `Use choice numbers from 1 to ${question.choices.length}`,
+      "warning",
     );
   }
 });
 
-const askMultipleQuestion = Effect.fn("AskUserHost.askMultipleQuestion")(function* (
+const askChoice = Effect.fn("AskUserHost.askChoice")(function* (
   ui: ExtensionUIContext,
   question: AskUserChoiceQuestion,
   title: string,
 ): Effect.fn.Return<AskUserAnswerDraft | undefined, AskUserHostError> {
-  const modes = ["Choose listed options", "Write a custom answer"];
+  const multiple = question.mode === "multiple";
+  const prompt = multiple ? `${title}\n\nHow would you like to answer?` : title;
+  const options = multiple
+    ? ["Choose listed options", "Write a custom answer"]
+    : [...optionLines(question), `${question.choices.length + 1}. Write a custom answer`];
   while (true) {
-    const mode = yield* dialogCall((signal) =>
-      ui.select(`${title}\n\nHow would you like to answer?`, modes, { signal }),
-    );
-    if (mode === undefined) return undefined;
-    if (mode === modes[1]) {
+    const index = yield* selectIndex(ui, prompt, options);
+    if (index < 0) return undefined;
+    if (index === options.length - 1) {
       const text = yield* boundedInput(ui, `${title}\n\nWrite your answer:`, "Your answer");
       if (text !== undefined) return { kind: "custom", text };
       yield* notifyBestEffort(
         ui,
-        "Custom answer dismissed; choose options, write an answer, or cancel the question",
+        multiple
+          ? "Custom answer dismissed; choose options, write an answer, or cancel the question"
+          : "Custom answer dismissed; choose an option or cancel the question",
         "info",
       );
-      continue;
-    }
-    if (mode !== modes[0]) return undefined;
-
-    while (true) {
-      const value = yield* boundedInput(
-        ui,
-        `${title}\n\n${Arr.join(optionLines(question), "\n")}\n\nEnter choice numbers separated by commas.`,
-        "1,3",
-      );
-      if (value === undefined) {
-        yield* notifyBestEffort(
-          ui,
-          "Choice selection dismissed; choose how to answer or cancel the question",
-          "info",
-        );
-        break;
-      }
-      const tokens = Arr.filter(Str.split(value, /[\s,]+/), Str.isNonEmpty);
-      if (tokens.length === 0 || !Arr.every(tokens, (token) => /^\d+\.?$/.test(token))) {
-        yield* notifyBestEffort(
-          ui,
-          'Enter only choice numbers, or go back and choose "Write a custom answer"',
-          "warning",
-        );
-        continue;
-      }
-      const indices = Arr.map(tokens, (token) => Number.parseInt(token, 10) - 1);
-      if (Arr.some(indices, (index) => index < 0 || index >= question.choices.length)) {
-        yield* notifyBestEffort(
-          ui,
-          `Use choice numbers from 1 to ${question.choices.length}`,
-          "warning",
-        );
-        continue;
-      }
-      return choiceDraft(
-        Arr.getSomes(Arr.map(indices, (index) => Arr.get(question.choices, index))),
-      );
+    } else if (multiple) {
+      const draft = yield* askChoiceNumbers(ui, question, title);
+      if (draft) return draft;
+    } else {
+      const choice = question.choices[index];
+      if (choice) return choiceDraft([choice]);
     }
   }
 });
-
-const attachNote = (answer: AskUserAnswerDraft, note: string | undefined): AskUserAnswerDraft => {
-  const { note: _previous, ...withoutNote } = answer;
-  return note ? { ...withoutNote, note } : withoutNote;
-};
 
 const askOptionalNote = Effect.fn("AskUserHost.askOptionalNote")(function* (
   ui: ExtensionUIContext,
@@ -182,28 +162,24 @@ const askOptionalNote = Effect.fn("AskUserHost.askOptionalNote")(function* (
   existingNote: string | undefined,
 ): Effect.fn.Return<AskUserAnswerDraft | undefined, AskUserHostError> {
   const title = `Optional note for [${titleLabel(question.title)}]`;
+  const options = existingNote
+    ? ["Keep current note", "Edit note", "Remove note"]
+    : ["Continue without a note", "Add a note"];
+  const currentNote = existingNote
+    ? `\n\nCurrent note: ${Fn.pipe(stripTerminalControls(existingNote), Str.slice(0, 600))}`
+    : "";
   while (true) {
-    const options = existingNote
-      ? ["Keep current note", "Edit note", "Remove note"]
-      : ["Continue without a note", "Add a note"];
-    const currentNote = existingNote
-      ? `\n\nCurrent note: ${Fn.pipe(stripTerminalControls(existingNote), Str.slice(0, 600))}`
-      : "";
-    const selected = yield* dialogCall((signal) =>
-      ui.select(`${title}${currentNote}`, options, { signal }),
-    );
-    if (selected === undefined) return undefined;
-    if (selected === options[0]) return attachNote(answer, existingNote);
-    if (existingNote && selected === options[2]) return attachNote(answer, undefined);
-    if (selected !== options[1]) return undefined;
-
+    const selected = yield* selectIndex(ui, title + currentNote, options);
+    if (selected === 0) return existingNote ? { ...answer, note: existingNote } : answer;
+    if (selected === 2) return answer;
+    if (selected !== 1) return undefined;
     const note = yield* boundedInput(
       ui,
       `${title}\n\nLeave blank to omit the note.`,
       "Optional context",
       "note",
     );
-    if (note !== undefined) return attachNote(answer, note || undefined);
+    if (note !== undefined) return note ? { ...answer, note } : answer;
     yield* notifyBestEffort(ui, "Note dismissed; choose how to continue", "info");
   }
 });
@@ -216,16 +192,11 @@ const askRpcQuestion = Effect.fn("AskUserHost.askRpcQuestion")(function* (
 ): Effect.fn.Return<AskUserAnswerDraft | undefined, AskUserHostError> {
   // A native dialog has one title, so it names another agent's question there too.
   const title = `${asker === undefined ? "" : `${askerLabel(asker)} asks: `}[${titleLabel(question.title)}] ${stripTerminalControls(question.prompt)}${previewText(question)}`;
-  const answer = yield* Match.value(question).pipe(
-    Match.when({ mode: "text" }, () =>
-      boundedInput(ui, title, "Your answer", "text").pipe(
+  const answer = yield* question.mode === "text"
+    ? boundedInput(ui, title, "Your answer", "text").pipe(
         Effect.map((text) => (text === undefined ? undefined : { kind: "text" as const, text })),
-      ),
-    ),
-    Match.when({ mode: "single" }, (choice) => askSingleQuestion(ui, choice, title)),
-    Match.when({ mode: "multiple" }, (choice) => askMultipleQuestion(ui, choice, title)),
-    Match.exhaustive,
-  );
+      )
+    : askChoice(ui, question, title);
   if (!answer) return undefined;
   return yield* askOptionalNote(ui, question, answer, existingNote);
 });
@@ -237,14 +208,6 @@ const answerSummary = (answer: AskUserAnswer): string => {
     : "";
   return `${Fn.pipe(stripTerminalControls(value), Str.slice(0, 120))}${note}`;
 };
-
-const answeredQuestions = (request: AskUserRequest, drafts: readonly AskUserAnswerDraft[]) =>
-  Arr.filterMap(request.questions, (question, index) => {
-    const draft = drafts[index];
-    return draft === undefined
-      ? Result.failVoid
-      : Result.succeed({ question, answer: finalizeAskUserAnswer(question, draft) });
-  });
 
 const runRpc = Effect.fn("AskUserHost.runRpc")(function* (
   ctx: ExtensionContext,
@@ -258,11 +221,15 @@ const runRpc = Effect.fn("AskUserHost.runRpc")(function* (
   }
 
   while (true) {
+    const answered = Arr.zipWith(request.questions, drafts, (question, draft) => ({
+      question,
+      answer: finalizeAskUserAnswer(question, draft),
+    }));
     const reviewTitle = Arr.join(
       [
         "Review answers",
         ...Arr.map(
-          answeredQuestions(request, drafts),
+          answered,
           ({ question, answer }, index) =>
             `${index + 1}. [${titleLabel(question.title)}] ${answerSummary(answer)}`,
         ),
@@ -274,17 +241,10 @@ const runRpc = Effect.fn("AskUserHost.runRpc")(function* (
       (question, index) => `Edit ${index + 1}. ${titleLabel(question.title)}`,
     );
     const options = ["Submit answers", ...editOptions, "Cancel questionnaire"];
-    const selected = yield* dialogCall((signal) => ctx.ui.select(reviewTitle, options, { signal }));
-    if (selected === undefined || selected === options.at(-1)) {
-      return cancelQuestionnaire();
-    }
-    if (selected === options[0]) {
-      return {
-        outcome: "submitted",
-        answers: Arr.map(answeredQuestions(request, drafts), ({ answer }) => answer),
-      };
-    }
-    const editIndex = editOptions.indexOf(selected);
+    const selected = yield* selectIndex(ctx.ui, reviewTitle, options);
+    if (selected === 0)
+      return { outcome: "submitted", answers: Arr.map(answered, ({ answer }) => answer) };
+    const editIndex = selected - 1;
     const question = request.questions[editIndex];
     if (question === undefined) return cancelQuestionnaire();
     const replacement = yield* askRpcQuestion(

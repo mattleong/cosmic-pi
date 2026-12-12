@@ -28,6 +28,14 @@ import type { WriterPoolEntry, WriterPools } from "./writer-pool.ts";
 
 export type WithRunLock = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
+/** Runs the entire transition, including the first read and any publication, under the run lock. */
+export const runLock = (withLock: WithRunLock) => ({
+  sync: <A>(read: () => A) => withLock(Effect.sync(read)),
+  gen: <Eff extends Effect.Effect<unknown, unknown, unknown>, A>(
+    body: () => Generator<Eff, A, never>,
+  ) => withLock(Effect.gen(body)),
+});
+
 export interface RunContext {
   readonly ownerScope: Scope.Scope;
   readonly withLock: WithRunLock;

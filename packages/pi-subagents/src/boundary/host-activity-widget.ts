@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Fn from "effect/Function";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
@@ -22,14 +22,6 @@ import {
 
 const WIDGET_KEY = "pi-subagents.activity";
 
-type PresentationLease =
-  | { readonly action: "start"; readonly requestedCount: number }
-  | {
-      readonly action: "await";
-      readonly runIds: ReadonlyArray<string>;
-      readonly until: SubagentActivityAwaitMode;
-    };
-
 export interface SubagentToolPresentation {
   readonly beginStart: (requestedCount: number) => () => void;
   readonly beginAwait: (
@@ -51,38 +43,24 @@ interface SubagentActivityPresentationController {
 export const subagentActivityPresentation = (): SubagentActivityPresentationController => {
   let generation = 0;
   let panelAvailable = false;
-  let nextLeaseId = 0;
   let snapshot = EMPTY_ACTIVITY_PRESENTATION;
-  const leases = new Map<number, PresentationLease>();
+  const starts = new Set<SubagentActivityPresentationSnapshot["starts"][number]>();
+  const awaits = new Set<SubagentActivityPresentationSnapshot["awaits"][number]>();
   const listeners = new Set<() => void>();
 
   const publish = () => {
     snapshot = Object.freeze({
-      starts: Object.freeze(
-        Arr.flatMap([...leases.values()], (lease) =>
-          lease.action === "start" ? [Object.freeze({ requestedCount: lease.requestedCount })] : [],
-        ),
-      ),
-      awaits: Object.freeze(
-        Arr.flatMap([...leases.values()], (lease) =>
-          lease.action === "await"
-            ? [Object.freeze({ runIds: Object.freeze([...lease.runIds]), until: lease.until })]
-            : [],
-        ),
-      ),
+      starts: Object.freeze([...starts]),
+      awaits: Object.freeze([...awaits]),
     });
     notifyListeners(listeners);
   };
-  const acquire = (lease: PresentationLease): (() => void) => {
-    const id = ++nextLeaseId;
-    leases.set(id, lease);
+  // Each frozen lease is its own token, even when two calls request the same runs.
+  const acquire = <A extends object>(leases: Set<A>, lease: A) => {
+    leases.add(Object.freeze(lease));
     publish();
-    let active = true;
     return () => {
-      if (!active) return;
-      active = false;
-      if (!leases.delete(id)) return;
-      publish();
+      if (leases.delete(lease)) publish();
     };
   };
 
@@ -97,17 +75,16 @@ export const subagentActivityPresentation = (): SubagentActivityPresentationCont
       return {
         beginStart: (requestedCount) =>
           ownerGeneration === generation
-            ? acquire({
-                action: "start",
+            ? acquire(starts, {
                 requestedCount: Number.isFinite(requestedCount)
                   ? Math.max(0, Math.floor(requestedCount))
                   : 0,
               })
-            : () => undefined,
+            : Fn.constVoid,
         beginAwait: (runIds, until) =>
           ownerGeneration === generation
-            ? acquire({ action: "await", runIds: [...new Set(runIds)], until })
-            : () => undefined,
+            ? acquire(awaits, { runIds: Object.freeze([...new Set(runIds)]), until })
+            : Fn.constVoid,
         isLiveHierarchyAvailable: () => ownerGeneration === generation && panelAvailable,
       };
     },
@@ -119,9 +96,10 @@ export const subagentActivityPresentation = (): SubagentActivityPresentationCont
     },
     clear: () => {
       generation += 1;
-      const changed = panelAvailable || leases.size > 0;
+      const changed = panelAvailable || starts.size > 0 || awaits.size > 0;
       panelAvailable = false;
-      leases.clear();
+      starts.clear();
+      awaits.clear();
       if (changed) publish();
     },
   };

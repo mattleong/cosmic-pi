@@ -52,7 +52,7 @@ import {
   unconfirmedActionRecovery,
   type ActionFailureDisposition,
 } from "./outcome.ts";
-import { isTextFragment } from "./text-fragments.ts";
+import { joinFacts, joinLines } from "./text-fragments.ts";
 
 export const boundToolOutput = (text: string): string =>
   clipWithMarker(
@@ -133,28 +133,17 @@ export const cleanupEvidenceText = (
   run: Pick<AttentionRun, "cleanup" | "writerCleanupQuarantined">,
 ): string => {
   const cleanup = run.cleanup?.disposition === "quarantined" ? run.cleanup : undefined;
-  return Fn.pipe(
-    [
-      cleanup === undefined ? undefined : "Cleanup: quarantined",
-      cleanup?.diagnostic === undefined
-        ? undefined
-        : Fn.pipe(
-            [
-              cleanup.diagnostic.phase,
-              cleanup.diagnostic.code === undefined
-                ? undefined
-                : sanitizeDiagnosticContent(cleanup.diagnostic.code, { maximumLength: 80 }),
-              sanitizeDiagnosticContent(cleanup.diagnostic.message, { maximumLength: 1_024 }),
-            ],
-            Arr.filter(isTextFragment),
-            Arr.join(" · "),
-          ),
-      run.writerCleanupQuarantined === true
-        ? "Writer pool is quarantined by unconfirmed cleanup"
-        : undefined,
-    ],
-    Arr.filter(isTextFragment),
-    Arr.join("\n"),
+  const diagnostic = cleanup?.diagnostic;
+  return joinLines(
+    cleanup && "Cleanup: quarantined",
+    diagnostic &&
+      joinFacts(
+        diagnostic.phase,
+        diagnostic.code !== undefined &&
+          sanitizeDiagnosticContent(diagnostic.code, { maximumLength: 80 }),
+        sanitizeDiagnosticContent(diagnostic.message, { maximumLength: 1_024 }),
+      ),
+    run.writerCleanupQuarantined === true && "Writer pool is quarantined by unconfirmed cleanup",
   );
 };
 
@@ -186,22 +175,13 @@ export const attentionRecoveryText = (runs: ReadonlyArray<AttentionRun>): string
       ...Arr.flatMap(attention, (run) => {
         const state = runAttention(run);
         const cleanup = cleanupRecoveryText(run);
-        const claim = ((): ReadonlyArray<string> => {
-          switch (state?.kind) {
-            case "paused":
-              return runCleanupAttention(run) === undefined ? ordinaryPauseRecovery(run) : [];
-            case "question":
-              return [
-                `Question from ${sanitizeTerminalLine(run.name)}: ${boundedLine(state.message, 512)}`,
-                `Answer with agent_send({ to: ${JSON.stringify(run.id)}, message: "..." }), then call agent_await again.`,
-              ];
-            case "question-unavailable":
-            case undefined:
-              return [];
-          }
-          return Fn.absurd(state);
-        })();
-        return claim.concat(cleanup);
+        if (state?.kind === "paused" && cleanup.length === 0) return ordinaryPauseRecovery(run);
+        if (state?.kind !== "question") return cleanup;
+        return [
+          `Question from ${sanitizeTerminalLine(run.name)}: ${boundedLine(state.message, 512)}`,
+          `Answer with agent_send({ to: ${JSON.stringify(run.id)}, message: "..." }), then call agent_await again.`,
+          ...cleanup,
+        ];
       }),
     ],
     "\n",
@@ -314,36 +294,17 @@ const runWorkspaceLabel = (run: SubagentRunView): string | undefined =>
       ? "writer"
       : undefined;
 
-/**
- * One line per run: `id name · profile · provider/model:effort [· worktree <wsId>] [· forked
- * conversation]`.
- */
-const formatStartedRun = (run: SubagentRunView): string =>
-  Fn.pipe(
-    [
-      `${sanitizeTerminalLine(run.id)} ${sanitizeTerminalLine(run.name)}`,
-      runProfileLabel(run),
-      projectRunRoutePresentation(run).model,
-      runWorkspaceLabel(run),
-      run.context === "fork" ? "forked conversation" : undefined,
-    ],
-    Arr.filter(isTextFragment),
-    Arr.join(" · "),
-  );
-
-const formatRunHeader = (run: SubagentRunView): string =>
-  Fn.pipe(
-    [
-      `${sanitizeTerminalLine(run.id)} ${sanitizeTerminalLine(run.name)}`,
-      runStateLabel(run.state),
-      runProfileLabel(run),
-      projectRunRoutePresentation(run).model,
-      runWorkspaceLabel(run),
-      run.depth && run.depth > 1 ? `depth ${run.depth}` : undefined,
-      run.descendantCount ? countLabel(run.descendantCount, "descendant") : undefined,
-    ],
-    Arr.filter(isTextFragment),
-    Arr.join(" · "),
+/** A started run names a forked context; a status card instead gives the run state and tree. */
+const formatRunHeader = (run: SubagentRunView, started = false): string =>
+  joinFacts(
+    `${sanitizeTerminalLine(run.id)} ${sanitizeTerminalLine(run.name)}`,
+    !started && runStateLabel(run.state),
+    runProfileLabel(run),
+    projectRunRoutePresentation(run).model,
+    runWorkspaceLabel(run),
+    started && run.context === "fork" && "forked conversation",
+    !started && run.depth !== undefined && run.depth > 1 && `depth ${run.depth}`,
+    !started && run.descendantCount ? countLabel(run.descendantCount, "descendant") : undefined,
   );
 
 /** A route candidate as `model:effort`, without a default effort. */
@@ -480,19 +441,15 @@ export const formatRunCard = (run: SubagentRunView, options: RunFormatOptions = 
   );
   const question = run.question && Str.trim(sanitizeTerminalText(run.question.message));
   const warnings = distinctRunWarnings(run);
-  return Fn.pipe(
-    [
-      clipText(formatRunHeader(run), MAX_CARD_FIELD_CHARS),
-      question
-        ? `  Needs reply:\n${indentQuestionLines(clipText(question, MAX_CONTACT_TEXT_CHARS), "    ")}`
-        : undefined,
-      optionalStatusField("Failure", run.error, MAX_ERROR_CHARS),
-      optionalStatusField("Warning", warnings.child, MAX_CONTACT_TEXT_CHARS),
-      optionalStatusField("System warning", warnings.system, MAX_ERROR_CHARS),
-      details && clipWithMarker(details, MAX_CARD_DETAIL_CHARS, "\n  … [more fields omitted]"),
-    ],
-    Arr.filter(isTextFragment),
-    Arr.join("\n"),
+  return joinLines(
+    clipText(formatRunHeader(run), MAX_CARD_FIELD_CHARS),
+    question
+      ? `  Needs reply:\n${indentQuestionLines(clipText(question, MAX_CONTACT_TEXT_CHARS), "    ")}`
+      : undefined,
+    optionalStatusField("Failure", run.error, MAX_ERROR_CHARS),
+    optionalStatusField("Warning", warnings.child, MAX_CONTACT_TEXT_CHARS),
+    optionalStatusField("System warning", warnings.system, MAX_ERROR_CHARS),
+    details && clipWithMarker(details, MAX_CARD_DETAIL_CHARS, "\n  … [more fields omitted]"),
   );
 };
 
@@ -586,12 +543,9 @@ export const startedRunWarning = (
 
 const formatStartedEntry = (run: SubagentRunView): string => {
   const warning = startedRunWarning(run);
-  return Arr.join(
-    [
-      startLine(formatStartedRun(run)),
-      ...(warning ? [startLine(`  Warning: ${sanitizeTerminalLine(warning)}`)] : []),
-    ],
-    "\n",
+  return joinLines(
+    startLine(formatRunHeader(run, true)),
+    warning && startLine(`  Warning: ${sanitizeTerminalLine(warning)}`),
   );
 };
 
@@ -651,13 +605,10 @@ export const formatActionFailures = (failures: ReadonlyArray<SubagentActionFailu
       );
       if (entries.length === 0) return [];
       return [
-        Arr.join(
-          [
-            `${title} (${entries.length})`,
-            ...Arr.map(entries, actionFailureLine),
-            ...(guidance ? [`  ${guidance}`] : []),
-          ],
-          "\n",
+        joinLines(
+          `${title} (${entries.length})`,
+          ...Arr.map(entries, actionFailureLine),
+          guidance && `  ${guidance}`,
         ),
       ];
     }),

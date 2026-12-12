@@ -37,7 +37,7 @@ import {
   type SubagentToolRenderContext,
 } from "./render-await.ts";
 import { indentedBody } from "../ui/agent-text.ts";
-import { rejectionAwareCall } from "./render-preview.ts";
+import { type RowResultRenderer, rejectionAwareCall } from "./render-preview.ts";
 import { hasRecordedFailure } from "./failure-details.ts";
 import {
   renderSubagentCall,
@@ -61,6 +61,7 @@ import {
   subagentArgumentPreparer,
   subagentToolAction,
   SUBAGENT_TOOL_SCHEMAS,
+  type SubagentToolArgs,
   type SubagentToolInput,
   type SubagentToolParameters,
 } from "./schema.ts";
@@ -99,31 +100,14 @@ type SubagentToolSpec<N extends SubagentToolName> = Pick<
   "label" | "description" | "promptSnippet" | "promptGuidelines"
 > &
   Required<Pick<ToolDefinition<SubagentToolParameters<N>>, "renderCall">> & {
+    readonly inputFor: (args: SubagentToolArgs<N>) => SubagentToolInput;
     readonly lease?: (
       presentation: SubagentToolPresentation,
-      args: Parameters<ToolDefinition<SubagentToolParameters<N>>["execute"]>[1],
+      args: SubagentToolArgs<N>,
     ) => () => void;
   };
 
 type SubagentToolSpecs = { readonly [N in SubagentToolName]: SubagentToolSpec<N> };
-
-type SubagentToolInputs = {
-  readonly [N in SubagentToolName]: (
-    args: Parameters<ToolDefinition<SubagentToolParameters<N>>["execute"]>[1],
-  ) => SubagentToolInput;
-};
-
-const TOOL_INPUTS: SubagentToolInputs = {
-  [SUBAGENT_TOOL_NAME.models]: (args) => ({ tool: SUBAGENT_TOOL_NAME.models, args }),
-  [SUBAGENT_TOOL_NAME.start]: (args) => ({ tool: SUBAGENT_TOOL_NAME.start, args }),
-  [SUBAGENT_TOOL_NAME.await]: (args) => ({ tool: SUBAGENT_TOOL_NAME.await, args }),
-  [SUBAGENT_TOOL_NAME.lifecycle]: (args) => ({ tool: SUBAGENT_TOOL_NAME.lifecycle, args }),
-  [SUBAGENT_TOOL_NAME.workspace]: (args) => ({ tool: SUBAGENT_TOOL_NAME.workspace, args }),
-};
-
-type SubagentToolParameterSet = {
-  readonly [N in SubagentToolName]: SubagentToolParameters<N>;
-};
 
 // The audience-specific delegation rule from delegation/prompt.ts is prepended at registration.
 // Start and run failures carry their own next steps in their results. A child's delegation rule
@@ -135,6 +119,7 @@ const START_GUIDELINES = [
 
 const TOOL_SPECS: SubagentToolSpecs = {
   [SUBAGENT_TOOL_NAME.models]: {
+    inputFor: (args) => ({ tool: SUBAGENT_TOOL_NAME.models, args }),
     label: "Inspect Profile Routes",
     description:
       "Show each profile's configured route: its model candidates in fallback order, with effort, context, write intent, and fast mode, plus the user's custom agents and the candidates their overrides leave eligible. Launches use these routes by default; a start item's model overrides one launch, only when the user asks for a specific model or a failed run names its next candidate. Authentication is checked only at launch.",
@@ -145,6 +130,7 @@ const TOOL_SPECS: SubagentToolSpecs = {
         : renderSubagentCall("Inspect profile routes", "", theme),
   },
   [SUBAGENT_TOOL_NAME.start]: {
+    inputFor: (args) => ({ tool: SUBAGENT_TOOL_NAME.start, args }),
     label: "Start Subagents",
     description:
       "Start background subagents, up to your direct-child limit. Returns run IDs immediately; each report is delivered to you as a saved file when its run finishes, and runs end after reporting. Run IDs are opaque and come only from this result, so a call that names a new run must wait for it. Each launch requires a profile or a named custom agent, never both. The profile sets the role, model route, and write intent. Each launch may choose a fresh start or a fork of your conversation, and the result marks forked runs. Only the main session can start worktree writers. Subagents started from a codemode script, and their descendants, stay read-only.",
@@ -154,6 +140,7 @@ const TOOL_SPECS: SubagentToolSpecs = {
     lease: (presentation, args) => presentation.beginStart(args.agents.length),
   },
   [SUBAGENT_TOOL_NAME.await]: {
+    inputFor: (args) => ({ tool: SUBAGENT_TOOL_NAME.await, args }),
     label: "Wait for Subagents",
     description:
       "Wait for subagents you started, or their descendants, and return their report files, and reports short enough to fit inline, with live progress. Returns early when a selected run pauses, when any subagent asks you a question, when another agent messages you, or when the user sends a message; children keep running.",
@@ -172,6 +159,7 @@ const TOOL_SPECS: SubagentToolSpecs = {
       presentation.beginAwait(requestedRunIds(args) ?? [], awaitUntil(args)),
   },
   [SUBAGENT_TOOL_NAME.lifecycle]: {
+    inputFor: (args) => ({ tool: SUBAGENT_TOOL_NAME.lifecycle, args }),
     label: "Manage Subagents",
     description:
       "Interrupt or stop subagents you started, or their descendants. Each target's result is reported separately.",
@@ -182,6 +170,7 @@ const TOOL_SPECS: SubagentToolSpecs = {
     },
   },
   [SUBAGENT_TOOL_NAME.workspace]: {
+    inputFor: (args) => ({ tool: SUBAGENT_TOOL_NAME.workspace, args }),
     label: "Manage Writer Worktrees",
     description:
       "Apply worktree writers' proposals as their direct parent. apply integrates the current proposal as uncommitted edits, keeps your index, and refuses if anything is stale or conflicts. To check first, review pages a summary and the diff, prepare builds a cwd combining it with your current edits for testing, and apply then integrates that preparation. revise asks the writer for another pass, rebase first rebuilding its tree from your current files; discard deletes a proposal. list marks worktrees left by ended sessions; review, prepare, apply, or revise takes over an adoptable one, and discard works on any orphan.",
@@ -248,16 +237,13 @@ export function registerSubagentTools(
 
   const nested = runtime.proxyCall !== undefined;
   const agents = nested ? undefined : (runtime.agents ?? []);
-  const startParameters = startToolParameters(agents);
-  const toolParameters: SubagentToolParameterSet = {
-    [SUBAGENT_TOOL_NAME.models]: SUBAGENT_TOOL_SCHEMAS[SUBAGENT_TOOL_NAME.models].parameters,
-    [SUBAGENT_TOOL_NAME.start]: startParameters,
-    [SUBAGENT_TOOL_NAME.await]: SUBAGENT_TOOL_SCHEMAS[SUBAGENT_TOOL_NAME.await].parameters,
-    [SUBAGENT_TOOL_NAME.lifecycle]: SUBAGENT_TOOL_SCHEMAS[SUBAGENT_TOOL_NAME.lifecycle].parameters,
-    [SUBAGENT_TOOL_NAME.workspace]: SUBAGENT_TOOL_SCHEMAS[SUBAGENT_TOOL_NAME.workspace].parameters,
+  const parameters = {
+    ...SUBAGENT_TOOL_SCHEMAS,
+    [SUBAGENT_TOOL_NAME.start]: { parameters: startToolParameters(agents) },
   };
   const buildTool = <N extends SubagentToolName>(name: N) => {
-    const { lease, renderCall, ...spec }: SubagentToolSpec<N> = TOOL_SPECS[name];
+    const params: SubagentToolParameters<N> = parameters[name].parameters;
+    const { lease, renderCall, inputFor, ...spec }: SubagentToolSpec<N> = TOOL_SPECS[name];
     // Root contract tools are the script-callable ones.
     const scriptable = !nested && isSubagentContractTool(name);
     // Read when the shell is: a compact heading's glyph states a single awaited run's state, and its
@@ -265,16 +251,52 @@ export function registerSubagentTools(
     const collapsedStyle = captureCodePreviewPresentationPolicy().toolCallCollapsedStyle;
     const compactHeadings = collapsedStyle === "compact";
     const project = createSubagentCompactSummary(name, collapsedStyle);
-    /** A recorded failure's issue carries all of it, so its result repeats nothing. */
-    const issueCarriesFailure = (
-      result: NonNullable<Parameters<typeof project>[0]["result"]>,
-      isPartial: boolean,
-      context: Parameters<typeof project>[0]["context"] & { readonly args: unknown },
-    ): boolean =>
-      context.isError &&
-      !isPartial &&
-      hasRecordedFailure(result) &&
-      (project({ phase: "settled", args: context.args, result, context })?.issues?.length ?? 0) > 0;
+    const renderResult =
+      (compactBody: boolean): RowResultRenderer<SubagentRowState> =>
+      (result, options, theme, context) => {
+        const { isPartial, expanded } = options;
+        const { args, state, isError } = context;
+        const panelOwnsLiveHierarchy = panelOwnsHierarchy(result, isPartial, context);
+        // A recorded failure's issue carries all of it, so its result repeats nothing.
+        const failed = isError && !isPartial && hasRecordedFailure(result);
+        const summary =
+          compactBody || failed
+            ? project({ phase: isPartial ? "running" : "settled", args, result, context })
+            : undefined;
+        const carried = failed && (summary?.issues?.length ?? 0) > 0;
+        const shown = !compactBody || summary !== undefined;
+        // The requested line beside this result draws later and names its runs from here.
+        rememberRunNames(
+          state,
+          decodeOutcomeDetails(result.details),
+          shown && bodyNamesRuns(isPartial, carried, panelOwnsLiveHierarchy),
+        );
+        rememberWorkspaceIds(state, result, shown && !isError);
+        if (!shown)
+          return renderSubagentResult({ content: result.content }, isPartial, true, theme);
+        if (carried) return new Container();
+        const display = { panelOwnsLiveHierarchy, isError, args };
+        if (!compactBody)
+          return renderSubagentResult(result, isPartial, expanded, theme, {
+            ...display,
+            row: context,
+          });
+        const content = renderSubagentExpandedContent(result, isPartial, theme, {
+          ...display,
+          // A compact heading draws its counter only where its width fits one.
+          awaitHeading: () => ({
+            compact: compactHeadings,
+            counted: headingCounter(state) !== undefined,
+          }),
+        });
+        // Only a failed worktree receipt keeps the agent's own copy as output.
+        if (!isError || decodeWorkspaceToolDetails(result.details) === undefined) return content;
+        const container = new Container();
+        container.addChild(content);
+        const output = rawResultSection(result.content, theme, "Output");
+        if (output) container.addChild(output);
+        return container;
+      };
     /**
      * What an expanded call shows beneath its heading, at the heading's column, beyond the heading's
      * own facts: the runs an
@@ -329,8 +351,8 @@ export function registerSubagentTools(
         outputSchema: toPiToolOutputSchema(CONTRACT_SCHEMAS[name]),
         namespace: ROOT_SCRIPT_NAMESPACE,
       }),
-      parameters: toolParameters[name],
-      prepareArguments: subagentArgumentPreparer(name, toolParameters[name]),
+      parameters: params,
+      prepareArguments: subagentArgumentPreparer(name, params),
       renderCall: rejectionAwareCall(spec.label, (args, theme, context) => {
         const heading = renderCall(args, theme, context);
         const body = context.expanded ? expandedCallContent(args, theme, context.state) : undefined;
@@ -343,7 +365,7 @@ export function registerSubagentTools(
         return container;
       }),
       execute: (id, args, ...rest) => {
-        const input = TOOL_INPUTS[name](args);
+        const input = inputFor(args);
         return settlePresentation(
           (runtime.toolPresentation && lease?.(runtime.toolPresentation, args)) ??
             (() => undefined),
@@ -372,27 +394,9 @@ export function registerSubagentTools(
           },
         );
       },
-      renderResult: (result, options, theme, context) => {
-        const carried = issueCarriesFailure(result, options.isPartial, context);
-        const panelOwnsLiveHierarchy = panelOwnsHierarchy(result, options.isPartial, context);
-        // The requested line beside this result draws later and names its runs from here.
-        rememberRunNames(
-          context.state,
-          decodeOutcomeDetails(result.details),
-          bodyNamesRuns(options.isPartial, carried, panelOwnsLiveHierarchy),
-        );
-        rememberWorkspaceIds(context.state, result, !context.isError);
-        return carried
-          ? new Container()
-          : renderSubagentResult(result, options.isPartial, options.expanded, theme, {
-              panelOwnsLiveHierarchy,
-              isError: context.isError,
-              args: context.args,
-              row: context,
-            });
-      },
+      renderResult: renderResult(false),
     });
-    const wrapped = shell<SubagentToolParameters<N>, unknown, SubagentRowState, typeof tool>(tool, {
+    return shell<SubagentToolParameters<N>, unknown, SubagentRowState, typeof tool>(tool, {
       ...(runtime.scheduleAnimation && { scheduleAnimation: runtime.scheduleAnimation }),
       expandedContent: {
         // Expanded bodies indent beneath the heading, as every workspace tool's do.
@@ -405,52 +409,7 @@ export function registerSubagentTools(
                 // Profile routes' heading names the profile it asked for.
                 renderSubagentInputContent(decodeCallArguments(args), theme, ["profile"]),
               )),
-        renderResult: (result, options, theme, context) => {
-          const panelOwnsLiveHierarchy = panelOwnsHierarchy(result, options.isPartial, context);
-          const summary = project({
-            phase: options.isPartial ? "running" : "settled",
-            args: context.args,
-            result,
-            context,
-          });
-          const carried =
-            summary !== undefined && issueCarriesFailure(result, options.isPartial, context);
-          // The requested line beside this result draws later and names its runs from here.
-          rememberRunNames(
-            context.state,
-            decodeOutcomeDetails(result.details),
-            summary !== undefined &&
-              bodyNamesRuns(options.isPartial, carried, panelOwnsLiveHierarchy),
-          );
-          rememberWorkspaceIds(context.state, result, summary !== undefined && !context.isError);
-          if (!summary)
-            return renderSubagentResult(
-              { content: result.content },
-              options.isPartial,
-              true,
-              theme,
-            );
-          if (carried) return new Container();
-          const content = renderSubagentExpandedContent(result, options.isPartial, theme, {
-            panelOwnsLiveHierarchy,
-            // A compact heading draws its counter only where its width fits one.
-            awaitHeading: () => ({
-              compact: compactHeadings,
-              counted: headingCounter(context.state) !== undefined,
-            }),
-            isError: context.isError,
-            args: context.args,
-          });
-          // A run receipt's issues carry each failure and its text is the agent's own copy; only a
-          // failed worktree receipt keeps its output.
-          if (!context.isError || decodeWorkspaceToolDetails(result.details) === undefined)
-            return content;
-          const container = new Container();
-          container.addChild(content);
-          const output = rawResultSection(result.content, theme, "Output");
-          if (output) container.addChild(output);
-          return container;
-        },
+        renderResult: renderResult(true),
       },
       compactSummary: (input) => {
         const summary = project(input);
@@ -459,7 +418,6 @@ export function registerSubagentTools(
         return withLiveRunTree(summary, input);
       },
     });
-    return wrapped;
   };
   for (const name of nested ? NESTED_SUBAGENT_TOOL_NAMES : SUBAGENT_TOOL_NAMES)
     pi.registerTool(buildTool(name));

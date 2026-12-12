@@ -2,6 +2,7 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import * as Fn from "effect/Function";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { lastDraw } from "./last-draw";
 import { recordHeadingSubject } from "./heading-coverage";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -267,30 +268,13 @@ export function takeHeadingRoom(): HeadingRoom | undefined {
  */
 export function previewHeadingText(text: () => string, state?: WeakKey): Component {
   const room = takeHeadingRoom();
-  let cached:
-    | {
-        readonly text: string;
-        readonly width: number;
-        readonly reserve: number;
-        readonly rows: string[];
-      }
-    | undefined;
+  const cache = lastDraw(wrapPreviewHeading);
   return {
     render(width) {
-      const current = text();
-      const reserve = room?.reserve ?? 0;
-      if (cached?.text !== current || cached.width !== width || cached.reserve !== reserve)
-        cached = {
-          text: current,
-          width,
-          reserve,
-          rows: wrapPreviewHeading(current, width, reserve),
-        };
-      if (state !== undefined) recordHeadingSubject(state, true, cached.rows);
-      return cached.rows;
+      const rows = cache.render(text(), width, room?.reserve ?? 0);
+      if (state !== undefined) recordHeadingSubject(state, true, rows);
+      return rows;
     },
-    invalidate() {
-      cached = undefined;
-    },
+    invalidate: cache.invalidate,
   };
 }

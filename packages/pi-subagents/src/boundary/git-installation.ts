@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
 import { hasControlCharacter } from "pi-cosmic-core/security";
 import { runBoundedProcessNode } from "pi-cosmic-core/platform/process";
@@ -119,31 +118,19 @@ export const gitInstallationProbe: Effect.Effect<GitInstallationProbe> = Effect.
       ),
 );
 
-export const gitInstallation: Effect.Effect<GitInstallation, WorkspaceError> =
-  gitInstallationProbe.pipe(
-    Effect.flatMap((probe) =>
-      Match.value(probe).pipe(
-        Match.when({ kind: "found" }, ({ installation }) => Effect.succeed(installation)),
-        Match.when({ kind: "missing" }, () =>
-          Effect.fail(
-            unavailable(
-              "Git isn't installed, so isolated writer workspaces are unavailable.",
-              `Searched ${PREFERRED_GIT} and every absolute directory on PATH. Install Git ${Arr.join(Arr.map(MINIMUM_GIT_VERSION, String), ".")} or later, or use the shared-checkout writer workspace.`,
-            ),
-          ),
-        ),
-        Match.when({ kind: "unversioned" }, ({ executable }) =>
-          Effect.fail(
-            unavailable(
-              "Git didn't report its version, so isolated writer workspaces are unavailable.",
-              `Executable: ${homeDisplayPath(executable)}`,
-            ),
-          ),
-        ),
-        Match.exhaustive,
-      ),
-    ),
+export const gitInstallation = Effect.gen(function* () {
+  const probe = yield* gitInstallationProbe;
+  if (probe.kind === "found") return probe.installation;
+  if (probe.kind === "missing")
+    return yield* unavailable(
+      "Git isn't installed, so isolated writer workspaces are unavailable.",
+      `Searched ${PREFERRED_GIT} and every absolute directory on PATH. Install Git ${Arr.join(Arr.map(MINIMUM_GIT_VERSION, String), ".")} or later, or use the shared-checkout writer workspace.`,
+    );
+  return yield* unavailable(
+    "Git didn't report its version, so isolated writer workspaces are unavailable.",
+    `Executable: ${homeDisplayPath(probe.executable)}`,
   );
+});
 
 export const supportedGitInstallation = gitInstallation.pipe(
   Effect.filterOrFail(

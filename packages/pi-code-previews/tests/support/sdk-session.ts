@@ -92,3 +92,34 @@ export const codePreviewsUnderTest =
         registerRenderers: options.registerRenderers ?? (() => undefined),
       },
     );
+
+/** Native renderers may register a resolver, never execution or activation. */
+export function nativePresentation(agentDir: string, tools: CodePreviewSettings["tools"]) {
+  const report = { tools: Array<string>(), resolvers: 0 };
+  const factory = codePreviewsUnderTest(
+    agentDir,
+    {
+      tools,
+      syntaxHighlighting: false,
+      toolCallCollapsedStyle: "compact",
+      toolCallBackground: "off",
+      ...(tools.includes("tool_search") && { toolCallTiming: false }),
+    },
+    {
+      api: (pi) => ({
+        registerTool(definition) {
+          report.tools.push(definition.name);
+          throw new Error("presentation execution registration");
+        },
+        setActiveTools() {
+          throw new Error("presentation activation");
+        },
+        registerToolRenderer(resolver) {
+          report.resolvers++;
+          pi.registerToolRenderer(resolver);
+        },
+      }),
+    },
+  );
+  return { report, factory };
+}

@@ -2,14 +2,14 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import {
-  failureFields,
+  processError,
   type GuidedText,
   isOutcomeUncertain,
-  SubagentProcessError,
   withCause,
   withGuidance,
 } from "./errors.ts";
 import {
+  runLock,
   isInactiveRunRecord,
   recordLatestAssistantText,
   snapshotRun,
@@ -78,18 +78,17 @@ const runningView = (record: RunRecord, now: number): StoredRunView => ({
 export function assignmentOperations(dependencies: RunAssignmentDependencies) {
   const { withLock, publish, startPrompt, activateAssignmentLocked, replayAssignmentActivation } =
     dependencies;
+  const locked = runLock(withLock);
 
   const confirmIssuedAssignment = Effect.fn("SubagentAssignment.confirmIssuedAssignment")(
     function* (record: RunRecord, attemptToken: string) {
-      const result = yield* withLock(
-        Effect.gen(function* () {
-          if (!isCurrentIssuingAssignment(record, attemptToken))
-            return { kind: "unchanged" as const, view: snapshotRun(record) };
-          const now = yield* Clock.currentTimeMillis;
-          record.assignment.outcomeUncertain = false;
-          return yield* activateAssignmentLocked(record, runningView(record, now));
-        }),
-      );
+      const result = yield* locked.gen(function* () {
+        if (!isCurrentIssuingAssignment(record, attemptToken))
+          return { kind: "unchanged" as const, view: snapshotRun(record) };
+        const now = yield* Clock.currentTimeMillis;
+        record.assignment.outcomeUncertain = false;
+        return yield* activateAssignmentLocked(record, runningView(record, now));
+      });
       return result.kind === "unchanged"
         ? result.view
         : yield* replayAssignmentActivation(record, result);
@@ -99,12 +98,10 @@ export function assignmentOperations(dependencies: RunAssignmentDependencies) {
   // A report proves the attempt's task was issued, so it answers a start request that failed
   // afterwards: an uncertain start's own events can activate and settle the assignment first.
   const answerFailedStart = (record: RunRecord, attemptToken: string) =>
-    withLock(
-      Effect.sync(() =>
-        record.assignment.attemptToken === attemptToken && record.assignment.phase === "reported"
-          ? snapshotRun(record)
-          : undefined,
-      ),
+    locked.sync(() =>
+      record.assignment.attemptToken === attemptToken && record.assignment.phase === "reported"
+        ? snapshotRun(record)
+        : undefined,
     );
 
   const submitPrompt = (
@@ -116,42 +113,27 @@ export function assignmentOperations(dependencies: RunAssignmentDependencies) {
     startPrompt(record, message, record.assignment.epoch).pipe(
       Effect.catchTag("SubagentProcessError", (error) => {
         if (!isOutcomeUncertain(error)) return Effect.fail(error);
-        const reported =
+        const guidance =
           operation === "resume"
-            ? SubagentProcessError.make({
-                operation,
-                code: "resume_outcome_uncertain",
-                ...failureFields(
-                  withCause(
-                    withGuidance(
-                      "The resume prompt may already have applied.",
-                      "Inspect the run with agent_read before retrying.",
-                    ),
-                    error,
-                  ),
-                ),
-              })
+            ? withGuidance(
+                "The resume prompt may already have applied.",
+                "Inspect the run with agent_read before retrying.",
+              )
             : record.view.writeIntent === "writer"
-              ? SubagentProcessError.make({
-                  operation,
-                  code: "start_outcome_uncertain",
-                  ...failureFields(
-                    withCause(
-                      withGuidance(
-                        "The writer task may have been accepted, but startup could not confirm the outcome.",
-                        "Inspect the workspace and the run with agent_read before starting another writer.",
-                      ),
-                      error,
-                    ),
-                  ),
-                })
-              : error;
-        return withLock(
-          Effect.sync(() => {
+              ? withGuidance(
+                  "The writer task may have been accepted, but startup could not confirm the outcome.",
+                  "Inspect the workspace and the run with agent_read before starting another writer.",
+                )
+              : undefined;
+        const reported = guidance
+          ? processError(operation, `${operation}_outcome_uncertain`, withCause(guidance, error))
+          : error;
+        return locked
+          .sync(() => {
             if (isCurrentIssuingAssignment(record, attemptToken))
               record.assignment.outcomeUncertain = true;
-          }),
-        ).pipe(Effect.andThen(Effect.fail(reported)));
+          })
+          .pipe(Effect.andThen(Effect.fail(reported)));
       }),
       Effect.andThen(confirmIssuedAssignment(record, attemptToken)),
       Effect.catch((error) =>
@@ -163,23 +145,21 @@ export function assignmentOperations(dependencies: RunAssignmentDependencies) {
 
   const retainUncertainAssignment = Effect.fn("SubagentAssignment.retainUncertainAssignment")(
     function* (record: RunRecord, attemptToken: string, warning: string | GuidedText) {
-      const replay = yield* withLock(
-        Effect.gen(function* () {
-          if (!isCurrentIssuingAssignment(record, attemptToken)) return undefined;
-          const now = yield* Clock.currentTimeMillis;
-          record.assignment.outcomeUncertain = true;
-          const diagnostic = sanitizeGuidedDiagnostic(warning);
-          record.view = {
-            ...record.view,
-            ...recordRunWarning(record, record.view.sessionEvents, "system", diagnostic, now),
-          };
-          if (!record.assignment.startedObserved) {
-            yield* publish;
-            return undefined;
-          }
-          return yield* activateAssignmentLocked(record, runningView(record, now));
-        }),
-      );
+      const replay = yield* locked.gen(function* () {
+        if (!isCurrentIssuingAssignment(record, attemptToken)) return undefined;
+        const now = yield* Clock.currentTimeMillis;
+        record.assignment.outcomeUncertain = true;
+        const diagnostic = sanitizeGuidedDiagnostic(warning);
+        record.view = {
+          ...record.view,
+          ...recordRunWarning(record, record.view.sessionEvents, "system", diagnostic, now),
+        };
+        if (!record.assignment.startedObserved) {
+          yield* publish;
+          return undefined;
+        }
+        return yield* activateAssignmentLocked(record, runningView(record, now));
+      });
       if (replay) yield* replayAssignmentActivation(record, replay);
     },
   );

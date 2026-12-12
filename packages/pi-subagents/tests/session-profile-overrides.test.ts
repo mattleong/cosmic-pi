@@ -25,23 +25,18 @@ import * as Arr from "effect/Array";
 
 const route = (model: string): ProfileRoute => ({ candidates: [candidate(model)] });
 
+const reviewerEdit = (expectedRevision: number, replacement?: ProfileRoute) =>
+  ({ profile: "reviewer", expectedRevision, ...(replacement && { route: replacement }) }) as const;
+
+const document = (model: string, maxDirectChildren: number, maxDepth: number) => ({
+  version: 6,
+  defaultProfileSet: "default",
+  profileSets: { default: { profiles: { reviewer: declaredCandidate(model) } } },
+  nesting: { maxDirectChildren, maxDepth },
+});
+
 const baseConfig = (projectReviewerModel = "openai/project") =>
-  resolveTestConfig(
-    {
-      version: 6,
-      defaultProfileSet: "default",
-      profileSets: { default: { profiles: { reviewer: declaredCandidate("openai/global") } } },
-      nesting: { maxDirectChildren: 20, maxDepth: 6 },
-    },
-    {
-      version: 6,
-      defaultProfileSet: "default",
-      profileSets: {
-        default: { profiles: { reviewer: declaredCandidate(projectReviewerModel) } },
-      },
-      nesting: { maxDirectChildren: 4, maxDepth: 2 },
-    },
-  );
+  resolveTestConfig(document("openai/global", 20, 6), document(projectReviewerModel, 4, 2));
 
 describe("session profile overrides", () => {
   it.effect(
@@ -62,21 +57,16 @@ describe("session profile overrides", () => {
         );
         expect(initial.effectiveConfig.profileSources.reviewer).toBe("project");
 
-        const overridden = yield* service.patchSessionProfile({
-          profile: "reviewer",
-          route: route("openai/session"),
-          expectedRevision: initial.revision,
-        });
+        const overridden = yield* service.patchSessionProfile(
+          reviewerEdit(initial.revision, route("openai/session")),
+        );
         expect(overridden.revision).toBe(1);
         expect(overridden.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe(
           "openai/session",
         );
         expect(overridden.effectiveConfig.profileSources.reviewer).toBe("session");
 
-        const cleared = yield* service.patchSessionProfile({
-          profile: "reviewer",
-          expectedRevision: overridden.revision,
-        });
+        const cleared = yield* service.patchSessionProfile(reviewerEdit(overridden.revision));
         expect(cleared.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe(
           "openai/project",
         );
@@ -171,11 +161,7 @@ describe("session profile overrides", () => {
             mode: snapshot.baseConfig.writerWorkspaceMode,
           }),
       });
-      const edited = yield* service.patchSessionProfile({
-        profile: "reviewer",
-        route: route("openai/session"),
-        expectedRevision: 0,
-      });
+      const edited = yield* service.patchSessionProfile(reviewerEdit(0, route("openai/session")));
       yield* service.recordWriterWorkspaceMode("worktree");
       const current = yield* service.capture;
       expect(current.revision).toBe(edited.revision);
@@ -192,11 +178,9 @@ describe("session profile overrides", () => {
       Effect.gen(function* () {
         const service = yield* builtProfileService(baseConfig());
         const initial = yield* service.capture;
-        const disabled = yield* service.patchSessionProfile({
-          profile: "reviewer",
-          route: { candidates: [] },
-          expectedRevision: initial.revision,
-        });
+        const disabled = yield* service.patchSessionProfile(
+          reviewerEdit(initial.revision, { candidates: [] }),
+        );
         expect(disabled.effectiveConfig.profiles.reviewer.candidates).toEqual([]);
         expect(disabled.effectiveConfig.profileSources.reviewer).toBe("session");
         expect(
@@ -222,17 +206,12 @@ describe("session profile overrides", () => {
           actualRevision: 1,
         });
 
-        const unchanged = yield* service.patchSessionProfile({
-          profile: "reviewer",
-          route: { candidates: [] },
-          expectedRevision: disabled.revision,
-        });
+        const unchanged = yield* service.patchSessionProfile(
+          reviewerEdit(disabled.revision, { candidates: [] }),
+        );
         expect(unchanged.revision).toBe(disabled.revision);
 
-        const cleared = yield* service.patchSessionProfile({
-          profile: "reviewer",
-          expectedRevision: unchanged.revision,
-        });
+        const cleared = yield* service.patchSessionProfile(reviewerEdit(unchanged.revision));
         expect(cleared.revision).toBe(2);
         expect(cleared.overrides).toEqual({});
         expect(cleared.effectiveConfig.profileSources.reviewer).toBe("project");
@@ -249,11 +228,9 @@ describe("session profile overrides", () => {
           nesting: { maxDirectChildren: 9, maxDepth: 4 },
           expectedRevision: initial.revision,
         });
-        const sparse = yield* service.patchSessionProfile({
-          profile: "reviewer",
-          route: route("openai/sparse"),
-          expectedRevision: nested.revision,
-        });
+        const sparse = yield* service.patchSessionProfile(
+          reviewerEdit(nested.revision, route("openai/sparse")),
+        );
         const replacementProfiles = {
           ...sparse.baseline.profiles,
           reviewer: route("openai/replacement"),
@@ -282,15 +259,10 @@ describe("session profile overrides", () => {
           maxActiveRuns: 16,
         });
 
-        const edited = yield* service.patchSessionProfile({
-          profile: "reviewer",
-          route: route("openai/after-replace"),
-          expectedRevision: replaced.revision,
-        });
-        const cleared = yield* service.patchSessionProfile({
-          profile: "reviewer",
-          expectedRevision: edited.revision,
-        });
+        const edited = yield* service.patchSessionProfile(
+          reviewerEdit(replaced.revision, route("openai/after-replace")),
+        );
+        const cleared = yield* service.patchSessionProfile(reviewerEdit(edited.revision));
         expect(cleared.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe(
           "openai/replacement",
         );
@@ -370,23 +342,16 @@ describe("session profile overrides", () => {
     Effect.gen(function* () {
       const service = yield* builtProfileService(baseConfig());
       const initial = yield* service.capture;
+      const race = (profile: "explorer" | "reviewer", model: string) =>
+        Effect.exit(
+          service.patchSessionProfile({
+            profile,
+            route: route(model),
+            expectedRevision: initial.revision,
+          }),
+        );
       const outcomes = yield* Effect.all(
-        [
-          Effect.exit(
-            service.patchSessionProfile({
-              profile: "explorer",
-              route: route("openai/one"),
-              expectedRevision: initial.revision,
-            }),
-          ),
-          Effect.exit(
-            service.patchSessionProfile({
-              profile: "reviewer",
-              route: route("openai/two"),
-              expectedRevision: initial.revision,
-            }),
-          ),
-        ],
+        [race("explorer", "openai/one"), race("reviewer", "openai/two")],
         { concurrency: "unbounded" },
       );
       expect(Arr.filter(outcomes, Exit.isSuccess)).toHaveLength(1);
@@ -423,11 +388,7 @@ describe("session profile overrides", () => {
       const editing = yield* Effect.forkChild(
         Effect.gen(function* () {
           yield* Deferred.succeed(editAttempted, undefined);
-          yield* service.patchSessionProfile({
-            profile: "reviewer",
-            route: { candidates: [] },
-            expectedRevision: 0,
-          });
+          yield* service.patchSessionProfile(reviewerEdit(0, { candidates: [] }));
           yield* Deferred.succeed(editFinished, undefined);
         }).pipe(Effect.orDie),
       );

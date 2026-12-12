@@ -31,6 +31,8 @@ import type {
   WorkspaceWorkerChanges,
 } from "./model.ts";
 
+type Operation<Target, Result = void> = (target: Target) => Effect.Effect<Result, WorkspaceError>;
+
 export interface WorkspaceServiceContract {
   /**
    * Snapshots `sourceCwd`, which must be outside private workspace storage, into a new workspace.
@@ -44,41 +46,31 @@ export interface WorkspaceServiceContract {
     readonly launch?: WorkspaceLaunch | undefined;
     readonly onAcquired?: WorkspaceAcquired | undefined;
   }) => Effect.Effect<WorkspaceHandle, WorkspaceError>;
-  readonly freeze: (
-    target: WorkspaceSettledTarget,
-  ) => Effect.Effect<WorkspaceRevision, WorkspaceError>;
-  readonly prepare: (
-    target: WorkspacePreparationTarget,
-  ) => Effect.Effect<WorkspacePreparation, WorkspaceError>;
+  readonly freeze: Operation<WorkspaceSettledTarget, WorkspaceRevision>;
+  readonly prepare: Operation<WorkspacePreparationTarget, WorkspacePreparation>;
   /**
    * Writes the prepared changes into the parent checkout's files through a scratch index. A write
    * that stops partway leaves the record `integrating` until discard rolls it back.
    */
-  readonly integrate: (
-    target: WorkspaceIntegrationTarget,
-  ) => Effect.Effect<WorkspaceIntegration, WorkspaceError>;
-  readonly revise: (
-    target: WorkspaceSettledTarget,
-  ) => Effect.Effect<WorkspaceHandle, WorkspaceError>;
+  readonly integrate: Operation<WorkspaceIntegrationTarget, WorkspaceIntegration>;
+  readonly revise: Operation<WorkspaceSettledTarget, WorkspaceHandle>;
   /**
    * Rebuilds the worker tree in place from a fresh snapshot of its source, reapplies its changes
    * with a three-way merge, and leaves the workspace active. Refuses, changing nothing, when the
    * merge can't run at all.
    */
-  readonly rebase: (
-    target: WorkspaceSettledTarget,
-  ) => Effect.Effect<WorkspaceRebase, WorkspaceError>;
-  readonly discard: (target: WorkspaceSettledTarget) => Effect.Effect<void, WorkspaceError>;
+  readonly rebase: Operation<WorkspaceSettledTarget, WorkspaceRebase>;
+  readonly discard: Operation<WorkspaceSettledTarget>;
   /**
    * Discards a workspace whose creating session provably ended; the caller proves its writer
    * stopped. A mid-integration orphan is rolled back first.
    */
-  readonly discardOrphan: (target: WorkspaceOrphanTarget) => Effect.Effect<void, WorkspaceError>;
+  readonly discardOrphan: Operation<WorkspaceOrphanTarget>;
   /**
    * Takes over an active, frozen, or prepared orphan whose creating session provably ended; the
    * caller proves its writer stopped. Returns the handle naming the new owner.
    */
-  readonly adopt: (target: WorkspaceAdoptTarget) => Effect.Effect<WorkspaceHandle, WorkspaceError>;
+  readonly adopt: Operation<WorkspaceAdoptTarget, WorkspaceHandle>;
   /** Orphans unchanged for the minimum age that the sweep may discard. */
   readonly sweepCandidates: (input: {
     readonly minimumAgeMillis: number;
@@ -87,9 +79,7 @@ export interface WorkspaceServiceContract {
    * Freezes and discards one old orphan, keeping its revision patch until collection; undefined
    * when it is no longer eligible. The caller proves its writer stopped.
    */
-  readonly sweepOrphan: (
-    target: WorkspaceSweepTarget,
-  ) => Effect.Effect<WorkspaceSwept | undefined, WorkspaceError>;
+  readonly sweepOrphan: Operation<WorkspaceSweepTarget, WorkspaceSwept | undefined>;
   /**
    * Runs WorktreeCreate hooks in order, stopping at the first failure; a timed-out or interrupted
    * hook's process group is killed. A failed or interrupted run in a prepared tree withdraws that
@@ -103,18 +93,12 @@ export interface WorkspaceServiceContract {
     },
   ) => Effect.Effect<void, WorkspaceError>;
   /** Paths WorktreeCreate hooks changed relative to the tree they ran in. */
-  readonly hookChanges: (
-    target: WorkspaceHookTarget,
-  ) => Effect.Effect<ReadonlyArray<string>, WorkspaceError>;
+  readonly hookChanges: Operation<WorkspaceHookTarget, ReadonlyArray<string>>;
   /** Compares the worker tree with its baseline without freezing or saving anything. */
-  readonly inspectWorkerChanges: (
-    target: WorkspaceSettledTarget,
-  ) => Effect.Effect<WorkspaceWorkerChanges, WorkspaceError>;
-  readonly inspect: (target: WorkspaceTarget) => Effect.Effect<WorkspaceRecord, WorkspaceError>;
+  readonly inspectWorkerChanges: Operation<WorkspaceSettledTarget, WorkspaceWorkerChanges>;
+  readonly inspect: Operation<WorkspaceTarget, WorkspaceRecord>;
   /** The record's current revision with its patch, or undefined while it holds none. */
-  readonly revision: (
-    target: WorkspaceTarget,
-  ) => Effect.Effect<WorkspaceRevision | undefined, WorkspaceError>;
+  readonly revision: Operation<WorkspaceTarget, WorkspaceRevision | undefined>;
   readonly list: (input: {
     readonly ownerId: string;
   }) => Effect.Effect<ReadonlyArray<WorkspaceRecord>, WorkspaceError>;

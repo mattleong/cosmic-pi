@@ -1,6 +1,9 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
+import * as Struct from "effect/Struct";
+import * as Rec from "effect/Record";
+import * as Predicate from "effect/Predicate";
 import { safeTextPrefix } from "pi-cosmic-core/text";
 import {
   sanitizeDiagnosticContent,
@@ -23,8 +26,6 @@ import {
   MAX_OUTCOME_DIFFSTAT_FILES,
   type SubagentReportArchive,
   type SubagentRunView,
-  type SubagentUsage,
-  type SubagentWorkspaceDiffStat,
 } from "../run/model.ts";
 import {
   MAX_OUTCOME_FILE_PATH_CHARS,
@@ -70,7 +71,6 @@ import {
   type SubagentProfileRouteCard,
   type SubagentRunCard,
   type SubagentStartEntry,
-  type WorkspaceDiffStatCard,
 } from "./details-schema.ts";
 import type {
   ProfileCandidateDiscovery,
@@ -110,14 +110,25 @@ export const projectAgentMessages = (
   ...(endedWait && { endedWait: true as const }),
 });
 
-const projectUsage = (usage: SubagentUsage): SubagentRunCard["usage"] => ({
-  input: nonNegative(usage.input),
-  output: nonNegative(usage.output),
-  cacheRead: nonNegative(usage.cacheRead),
-  cacheWrite: nonNegative(usage.cacheWrite),
-  totalTokens: nonNegative(usage.totalTokens),
-  ...(usage.cost !== undefined && { cost: nonNegative(usage.cost) }),
-});
+/** Receipt schemas distinguish absent optional keys from keys whose value is undefined. */
+export const optionalFields = <T extends object>(fields: T) => {
+  const result: { [K in keyof T]?: Exclude<T[K], undefined> } = {};
+  for (const key of Struct.keys(fields)) {
+    const value = fields[key];
+    if (Predicate.isNotUndefined(value)) result[key] = value;
+  }
+  return result;
+};
+
+const projectUsage = (usage: SubagentRunView["usage"]) => {
+  const { input, output, cacheRead, cacheWrite, totalTokens, cost } = usage;
+  return {
+    ...Rec.map({ input, output, cacheRead, cacheWrite, totalTokens }, nonNegative),
+    ...(cost !== undefined && { cost: nonNegative(cost) }),
+  };
+};
+
+const modelName = (model: string) => requiredText(model, MAX_CARD_MODEL_CHARS, "unknown-model");
 
 const projectSelection = (
   selection: SubagentRunView["selection"],
@@ -132,17 +143,17 @@ const projectSelection = (
     ),
     skippedCandidates: Arr.map(
       selection.skippedCandidates.slice(0, MAX_CARD_SKIPS),
-      (candidate) => ({
+      ({ candidate, code, reason }) => ({
         candidate: {
           model: requiredText(
-            candidate.candidate.model,
+            candidate.model,
             Math.min(MAX_CARD_PROVENANCE_CHARS, MAX_CARD_MODEL_CHARS),
             "unknown-model",
           ),
-          effort: candidate.candidate.effort,
+          effort: candidate.effort,
         },
-        code: requiredText(candidate.code, MAX_FAILURE_CODE_CHARS, "unavailable"),
-        reason: requiredText(candidate.reason, MAX_CARD_PROVENANCE_CHARS, "Unavailable."),
+        code: requiredText(code, MAX_FAILURE_CODE_CHARS, "unavailable"),
+        reason: requiredText(reason, MAX_CARD_PROVENANCE_CHARS, "Unavailable."),
       }),
     ),
     ...(selection.candidateIndex !== undefined && {
@@ -159,38 +170,35 @@ export const projectModelOverride = (
     ? {}
     : {
         modelOverride: {
-          model: requiredText(override.model, MAX_CARD_MODEL_CHARS, "unknown-model"),
+          model: modelName(override.model),
           ...(override.effort !== undefined && { effort: override.effort }),
         },
       };
 
-const projectWorkspaceFields = (value: {
-  readonly writerWorkspaceMode?: "worktree" | "shared-checkout" | undefined;
-  readonly workspaceId?: string | undefined;
-  readonly cwd?: string | undefined;
-  readonly sourceCwd?: string | undefined;
-}) => ({
-  ...(value.writerWorkspaceMode !== undefined && {
-    writerWorkspaceMode: value.writerWorkspaceMode,
-  }),
-  ...(value.workspaceId !== undefined && {
-    workspaceId: requiredText(value.workspaceId, MAX_PROTOCOL_ID_CHARS, "unknown-workspace"),
-  }),
-  ...(value.writerWorkspaceMode !== undefined &&
-    value.cwd !== undefined && { cwd: requiredText(value.cwd, 1_024, "unknown-cwd") }),
-  ...(value.sourceCwd !== undefined && {
-    sourceCwd: requiredText(value.sourceCwd, 1_024, "unknown-cwd"),
-  }),
-});
+type WorkspaceFields = Partial<
+  Pick<SubagentRunView, "writerWorkspaceMode" | "workspaceId" | "cwd" | "sourceCwd">
+>;
+const projectCwd = (cwd: string | undefined) =>
+  cwd === undefined ? undefined : requiredText(cwd, 1_024, "unknown-cwd");
 
-const projectDiffStatFile = (
-  file: SubagentWorkspaceDiffStat["files"][number],
-): WorkspaceDiffStatCard["files"][number] => ({
-  path: requiredText(file.path, MAX_CARD_DIFFSTAT_PATH_CHARS, "unknown-path"),
-  addedLines: nonNegativeInteger(file.addedLines),
-  deletedLines: nonNegativeInteger(file.deletedLines),
-  ...(file.binary && { binary: true as const }),
-});
+const projectWorkspaceFields = ({
+  writerWorkspaceMode,
+  workspaceId,
+  cwd,
+  sourceCwd,
+}: WorkspaceFields) =>
+  optionalFields({
+    writerWorkspaceMode,
+    workspaceId:
+      workspaceId === undefined
+        ? undefined
+        : requiredText(workspaceId, MAX_PROTOCOL_ID_CHARS, "unknown-workspace"),
+    cwd: writerWorkspaceMode === undefined ? undefined : projectCwd(cwd),
+    sourceCwd: projectCwd(sourceCwd),
+  });
+
+const lineCounts = ({ addedLines, deletedLines }: { addedLines: number; deletedLines: number }) =>
+  Rec.map({ addedLines, deletedLines }, nonNegativeInteger);
 
 const projectWorkspaceOutcome = (
   outcome: SubagentRunView["workspaceOutcome"],
@@ -205,13 +213,19 @@ const projectWorkspaceOutcome = (
     }),
     ...(stat !== undefined && {
       diffStat: {
-        addedLines: nonNegativeInteger(stat.addedLines),
-        deletedLines: nonNegativeInteger(stat.deletedLines),
-        files: Arr.map(stat.files.slice(0, MAX_OUTCOME_DIFFSTAT_FILES), projectDiffStatFile),
+        ...lineCounts(stat),
+        files: Arr.map(stat.files.slice(0, MAX_OUTCOME_DIFFSTAT_FILES), (file) => ({
+          path: requiredText(file.path, MAX_CARD_DIFFSTAT_PATH_CHARS, "unknown-path"),
+          ...lineCounts(file),
+          ...(file.binary && { binary: true as const }),
+        })),
       },
     }),
   };
 };
+
+const cleanDiagnostic = (text: string, maximumLength: number) =>
+  Str.trim(sanitizeDiagnosticContent(text, { maximumLength }));
 
 // Keep complete bounded cleanup evidence, even when condensed; it gates safe recovery.
 export const projectRunCleanup = (
@@ -222,11 +236,7 @@ export const projectRunCleanup = (
   const code =
     diagnostic?.code === undefined
       ? undefined
-      : Str.trim(
-          sanitizeDiagnosticContent(diagnostic.code, {
-            maximumLength: MAX_CLEANUP_DIAGNOSTIC_CODE_CHARS,
-          }),
-        );
+      : cleanDiagnostic(diagnostic.code, MAX_CLEANUP_DIAGNOSTIC_CODE_CHARS);
   return {
     disposition: cleanup.disposition,
     ...(cleanup.recovery !== undefined && { recovery: cleanup.recovery }),
@@ -235,48 +245,10 @@ export const projectRunCleanup = (
         phase: diagnostic.phase,
         ...(code && { code }),
         message:
-          Str.trim(
-            sanitizeDiagnosticContent(diagnostic.message, {
-              maximumLength: MAX_CLEANUP_DIAGNOSTIC_MESSAGE_CHARS,
-            }),
-          ) || "Cleanup verification detail unavailable.",
+          cleanDiagnostic(diagnostic.message, MAX_CLEANUP_DIAGNOSTIC_MESSAGE_CHARS) ||
+          "Cleanup verification detail unavailable.",
       },
     }),
-  };
-};
-
-const projectWriteCardFields = (run: SubagentRunView): Partial<SubagentRunCard> => {
-  const cleanup = projectRunCleanup(run.cleanup);
-  const workspaceOutcome = projectWorkspaceOutcome(run.workspaceOutcome);
-  return {
-    ...(cleanup !== undefined && { cleanup }),
-    ...(workspaceOutcome !== undefined && { workspaceOutcome }),
-    ...(run.writerCleanupQuarantined !== undefined && {
-      writerCleanupQuarantined: run.writerCleanupQuarantined,
-    }),
-    ...projectWorkspaceFields(run),
-  };
-};
-
-const projectOptionalCardFields = (run: SubagentRunView): Partial<SubagentRunCard> => {
-  const currentTool = optionalText(run.currentTool, MAX_CURRENT_TOOL_CHARS);
-  const progress = optionalText(run.progress, MAX_PROGRESS_CHARS);
-  // Cards are the user's view, so warnings show their user copies.
-  const shown = userRunText(run);
-  const warning = optionalText(shown.warning, MAX_WARNING_CHARS);
-  const systemWarning = optionalText(shown.systemWarning, MAX_WARNING_CHARS);
-  const endedAt = run.endedAt === undefined ? undefined : nonNegative(run.endedAt);
-  const question = optionalText(run.question?.message, MAX_CARD_QUESTION_CHARS);
-  return {
-    ...(currentTool !== undefined && { currentTool }),
-    ...(progress !== undefined && { progress }),
-    ...(warning !== undefined && { warning }),
-    ...((run.warningSource === "child" || run.warningSource === "system") && {
-      warningSource: run.warningSource,
-    }),
-    ...(systemWarning !== undefined && { systemWarning }),
-    ...(endedAt !== undefined && { endedAt }),
-    ...(question !== undefined && { question: { message: question } }),
   };
 };
 
@@ -295,29 +267,10 @@ export const projectReportFile = (
     : undefined;
 };
 
-/** A report's file and any cut capture made to the text the card keeps. */
-const projectReportRetention = (
-  run: SubagentRunView,
-): Pick<SubagentRunCard, "reportTruncation" | "reportArchive"> => {
-  const truncation = run.finalTextTruncation;
-  const reportArchive = projectReportFile(run.reportArchive);
-  return {
-    ...(truncation !== undefined && {
-      reportTruncation: {
-        retainedChars: nonNegativeInteger(truncation.retainedChars),
-        originalChars: nonNegativeInteger(truncation.originalChars),
-        originalLines: nonNegativeInteger(truncation.originalLines),
-      },
-    }),
-    ...(reportArchive !== undefined && { reportArchive }),
-  };
-};
-
-const projectReportCardFields = (run: SubagentRunView): Partial<SubagentRunCard> => {
+const projectReportCardFields = (run: SubagentRunView, shownError: string | undefined) => {
   const finalText = optionalText(run.finalText, MAX_FINAL_TEXT_CHARS);
-  // The card shows the failure as the user reads it, without the agent's procedure.
-  const shownError = userRunText(run).error;
   const error = optionalText(shownError, MAX_ERROR_CHARS);
+  const truncation = run.finalTextTruncation;
   // Capture may already have cut the report before this projection bounds it again.
   const finalTextTruncated =
     run.finalText !== undefined &&
@@ -326,17 +279,26 @@ const projectReportCardFields = (run: SubagentRunView): Partial<SubagentRunCard>
   const errorTruncated =
     shownError !== undefined && error?.length !== stripTerminalControls(shownError).length;
   return {
-    ...(finalText !== undefined && { finalText }),
-    ...(error !== undefined && { error }),
+    ...optionalFields({ finalText, error }),
     ...(finalTextTruncated && { finalTextTruncated: true as const }),
     ...(errorTruncated && { errorTruncated: true as const }),
-    ...(run.finalText !== undefined && projectReportRetention(run)),
+    ...(run.finalText !== undefined &&
+      optionalFields({
+        reportTruncation: truncation && {
+          retainedChars: nonNegativeInteger(truncation.retainedChars),
+          originalChars: nonNegativeInteger(truncation.originalChars),
+          originalLines: nonNegativeInteger(truncation.originalLines),
+        },
+        reportArchive: projectReportFile(run.reportArchive),
+      })),
   };
 };
 
 export const projectSubagentRunCard = (run: SubagentRunView): SubagentRunCard => {
   const profile = run.profile && PROFILE_IDS.includes(run.profile) ? run.profile : undefined;
-  const agent = optionalText(run.agent, MAX_CUSTOM_AGENT_NAME_CHARS);
+  // Cards are the user's view, so failures and warnings omit procedures for the agent.
+  const shown = userRunText(run);
+  const message = optionalText(run.question?.message, MAX_CARD_QUESTION_CHARS);
   const parentRunId = optionalText(run.parentRunId, MAX_PROTOCOL_ID_CHARS);
   return {
     id: requiredText(run.id, MAX_PROTOCOL_ID_CHARS, "unknown-run"),
@@ -344,7 +306,7 @@ export const projectSubagentRunCard = (run: SubagentRunView): SubagentRunCard =>
     state: run.state,
     reportGeneration: nonNegativeInteger(run.reportGeneration),
     ...(run.reportStatus !== undefined && { reportStatus: run.reportStatus }),
-    model: requiredText(run.model, MAX_CARD_MODEL_CHARS, "unknown-model"),
+    model: modelName(run.model),
     effort: SUBAGENT_EFFORTS.includes(run.effort) ? run.effort : ("off" as const),
     openaiFastMode: run.openaiFastMode,
     context: run.context,
@@ -354,17 +316,32 @@ export const projectSubagentRunCard = (run: SubagentRunView): SubagentRunCard =>
     usage: projectUsage(run.usage),
     selection: projectSelection(run.selection),
     ...projectModelOverride(run.modelOverride),
-    ...projectWriteCardFields(run),
-    ...projectOptionalCardFields(run),
+    ...optionalFields({
+      cleanup: projectRunCleanup(run.cleanup),
+      workspaceOutcome: projectWorkspaceOutcome(run.workspaceOutcome),
+      writerCleanupQuarantined: run.writerCleanupQuarantined,
+    }),
+    ...projectWorkspaceFields(run),
+    ...optionalFields({
+      currentTool: optionalText(run.currentTool, MAX_CURRENT_TOOL_CHARS),
+      progress: optionalText(run.progress, MAX_PROGRESS_CHARS),
+      warning: optionalText(shown.warning, MAX_WARNING_CHARS),
+      warningSource:
+        run.warningSource === "child" || run.warningSource === "system"
+          ? run.warningSource
+          : undefined,
+      systemWarning: optionalText(shown.systemWarning, MAX_WARNING_CHARS),
+      endedAt: run.endedAt === undefined ? undefined : nonNegative(run.endedAt),
+      question: message === undefined ? undefined : { message },
+    }),
     ...(parentRunId !== undefined && {
       parentRunId,
       depth: nonNegativeInteger(run.depth ?? 1),
       directChildCount: nonNegativeInteger(run.directChildCount ?? 0),
       descendantCount: nonNegativeInteger(run.descendantCount ?? 0),
     }),
-    ...(profile !== undefined && { profile }),
-    ...(agent !== undefined && { agent }),
-    ...projectReportCardFields(run),
+    ...optionalFields({ profile, agent: optionalText(run.agent, MAX_CUSTOM_AGENT_NAME_CHARS) }),
+    ...projectReportCardFields(run, shown.error),
   };
 };
 
@@ -446,20 +423,18 @@ export const projectFailure = (failure: SubagentStartFailure): SubagentCardFailu
             next === "none"
               ? next
               : {
-                  model: requiredText(next.model, MAX_CARD_MODEL_CHARS, "unknown-model"),
+                  model: modelName(next.model),
                   effort: next.effort,
                 },
         }),
-        ...(failureFile !== undefined && { failureFile }),
-        ...(warning !== undefined && { warning }),
+        ...optionalFields({ failureFile, warning }),
       }
     : undefined;
   return {
     index: nonNegativeInteger(failure.index),
     ...(name !== undefined && { name }),
     message,
-    ...(code !== undefined && { code }),
-    ...(admittedRun !== undefined && { admittedRun }),
+    ...optionalFields({ code, admittedRun }),
   };
 };
 
@@ -487,7 +462,7 @@ export const projectStartEntry = (entry: SubagentStartEntry): SubagentStartEntry
   const selectedFields = {
     ...projectWorkspaceFields(entry),
     routeStatus: "selected" as const,
-    model: requiredText(entry.model, MAX_CARD_MODEL_CHARS, "unknown-model"),
+    model: modelName(entry.model),
     effort: entry.effort,
     openaiFastMode: entry.openaiFastMode,
     ...(entry.candidateIndex !== undefined && {
@@ -541,12 +516,14 @@ const projectAgentRouteCard = (agent: SubagentAgentView): SubagentAgentRouteCard
   description: requiredText(agent.description, MAX_CUSTOM_AGENT_DESCRIPTION_CHARS, "Custom agent."),
   profile: agent.profile,
   source: agent.source,
-  ...(agent.effort !== undefined && { effort: agent.effort }),
-  ...(agent.context !== undefined && { context: agent.context }),
-  ...(agent.writeIntent !== undefined && { writeIntent: agent.writeIntent }),
-  ...(agent.isolation !== undefined && { isolation: agent.isolation }),
-  ...(agent.tools?.allow !== undefined && { allowedToolCount: agent.tools.allow.length }),
-  ...(agent.tools?.deny !== undefined && { deniedToolCount: agent.tools.deny.length }),
+  ...optionalFields({
+    effort: agent.effort,
+    context: agent.context,
+    writeIntent: agent.writeIntent,
+    isolation: agent.isolation,
+    allowedToolCount: agent.tools?.allow?.length,
+    deniedToolCount: agent.tools?.deny?.length,
+  }),
   candidates: projectCandidateCards(agent.candidates),
 });
 

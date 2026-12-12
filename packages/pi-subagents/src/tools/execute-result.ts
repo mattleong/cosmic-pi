@@ -15,15 +15,11 @@ import { awaitDetails, compactToolDetails, startDetails } from "./details.ts";
 import type {
   CompactSubagentToolDetails,
   SubagentStartAwaitCardDetails,
-  SubagentStartEntry,
+  AgentToolDetails,
 } from "./details-schema.ts";
-import {
-  boundToolOutput,
-  formatActionFailures,
-  formatStartResult,
-  type StartSlotUse,
-} from "./format.ts";
-import type { SubagentActionFailure, SubagentStartFailure } from "./model.ts";
+import { boundToolOutput, formatActionFailures, formatStartResult } from "./format.ts";
+import type { SubagentActionFailure } from "./model.ts";
+import type { StartBatchResult } from "./execute-start.ts";
 import { formatRunBlocks, runViewBlock } from "./run-block.ts";
 import type { SubagentLifecycleInput } from "./schema.ts";
 import * as Str from "effect/String";
@@ -46,9 +42,13 @@ const managementAcknowledgement = (
         Arr.map(runs, (run) => runViewBlock(run, undefined, now)),
       );
 
-const toolResult = (
+export const toolResult = (
   text: string,
-  details: SubagentStartAwaitCardDetails | CompactSubagentToolDetails,
+  details:
+    | SubagentStartAwaitCardDetails
+    | CompactSubagentToolDetails
+    | AgentToolDetails
+    | undefined,
   contract: SubagentContract,
 ): AgentToolResult<unknown> => ({
   // Each part bounds every run's share, so the guard never cuts a delivered outcome.
@@ -58,20 +58,12 @@ const toolResult = (
 });
 
 export const presentStartResult = (
-  result: {
-    readonly runs: ReadonlyArray<SubagentRunView>;
-    readonly startFailures: ReadonlyArray<SubagentStartFailure>;
-    readonly startEntries: ReadonlyArray<SubagentStartEntry>;
-    readonly slots?: StartSlotUse | undefined;
-  },
+  result: Omit<StartBatchResult, "startOutcomes">,
   contract: SubagentStartContract,
 ): AgentToolResult<unknown> =>
   toolResult(
     formatStartResult(result.runs, result.startFailures, result.slots),
-    startDetails({
-      startEntries: result.startEntries,
-      ...(result.startFailures.length > 0 && { startFailures: result.startFailures }),
-    }),
+    startDetails(result),
     contract,
   );
 
@@ -95,8 +87,8 @@ export const presentAwaitResult = (
       contextRuns: result.contextRuns,
       awaitedRunIds: result.awaitedRunIds,
       awaitUntil: result.awaitUntil,
-      ...(result.attentionRequired && { attentionRequired: true as const }),
-      ...(result.messages && { agentMessages: result.messages }),
+      attentionRequired: result.attentionRequired,
+      agentMessages: result.messages,
       // Why the wait ended is the contract's outcome; the cards alone can't tell.
       ...(contract.outcome === "message" && { endedByAgentMessage: true as const }),
     }),
@@ -123,10 +115,6 @@ export const presentLifecycleResult = (
       Arr.filter(Str.isNonEmpty),
       Arr.join("\n\n"),
     ),
-    compactToolDetails({
-      action,
-      runs: result.runs,
-      ...(result.actionFailures.length > 0 && { actionFailures: result.actionFailures }),
-    }),
+    compactToolDetails({ action, runs: result.runs, actionFailures: result.actionFailures }),
     contract,
   );

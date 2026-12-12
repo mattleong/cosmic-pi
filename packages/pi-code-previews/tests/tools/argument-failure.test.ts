@@ -13,6 +13,7 @@ import {
   projectBuiltinCompactSummary,
   type BuiltinCompactProjectionInput,
 } from "../../src/tools/builtin-projection";
+import { CORE_CODE_PREVIEW_TOOLS as builtins } from "../../src/tools/names";
 import type { BuiltinCompactTool } from "../../src/tools/builtin-subject";
 import type { CompactIssue } from "../../src/tools/compact-issues";
 import { resolveCompactSummary } from "../../src/tools/compact-summary";
@@ -48,16 +49,6 @@ const malformed = piRejection(MALFORMED_JSON);
 const notAnObject = piRejection('["TODO"]');
 const mismatched = piRejection('{"pattern":"TODO","limit":"many"}');
 const rejections = [malformed, notAnObject, mismatched];
-const builtins: readonly BuiltinCompactTool[] = [
-  "read",
-  "bash",
-  "grep",
-  "find",
-  "ls",
-  "edit",
-  "write",
-];
-
 const projection: BuiltinCompactProjectionInput = {
   ...builtinProjectionPolicy,
   args: {},
@@ -88,10 +79,7 @@ const renderedLs = (
 function expectArgumentIssue(issue: CompactIssue | undefined, value: string) {
   expect(issue).toMatchObject({ severity: "error", code: "invalid-arguments" });
   const message = issue?.message ?? "";
-  expect({ message, problems: issueMessageStyleProblems(message) }).toEqual({
-    message,
-    problems: [],
-  });
+  expect(issueMessageStyleProblems(message), message).toEqual([]);
   expect(Fn.pipe(value, Str.startsWith(message))).toBe(false);
   expect(issue?.detail).toBeTruthy();
 }

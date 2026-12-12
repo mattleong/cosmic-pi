@@ -101,17 +101,6 @@ const projectedEntryMessages = (entry: SessionEntry) => {
   return entry.systemMessage ? [entry.systemMessage] : [];
 };
 
-const compatFlags = (model: Model<"openai-responses">) => {
-  const compat = model.compat;
-  return {
-    supportsMidConvoSystemMessages: compat?.supportsMidConvoSystemMessages ?? false,
-    supportsOpenAIGrammarTools: compat?.supportsOpenAIGrammarTools ?? false,
-    supportsAdditionalTools: compat?.supportsAdditionalTools ?? false,
-    supportsToolSearch: compat?.supportsToolSearch ?? false,
-    supportsStrictMode: compat?.supportsStrictMode ?? false,
-  };
-};
-
 const decodeInputJson = decodeUnknownOrUndefined(InputJsonSchema);
 
 export function projectOpenAIResponseInput(
@@ -119,23 +108,22 @@ export function projectOpenAIResponseInput(
   entries: readonly SessionEntry[],
   options: CoveredProjectionOptions = {},
 ): readonly OpenAICompactionJsonObject[] | undefined {
-  const flags = compatFlags(model);
+  const compat = model.compat;
+  const supportsMidConvoSystemMessages = compat?.supportsMidConvoSystemMessages ?? false;
+  const supportsOpenAIGrammarTools = compat?.supportsOpenAIGrammarTools ?? false;
   const messages = convertToLlm(Arr.flatMap(entries, projectedEntryMessages));
-  const context = resolveTranscript(
-    normalizeContext({ messages }),
-    flags.supportsMidConvoSystemMessages,
-  );
+  const context = resolveTranscript(normalizeContext({ messages }), supportsMidConvoSystemMessages);
   const converted = convertResponsesMessages(model, context, OPENAI_TOOL_CALL_PROVIDERS, {
     grammarToolInputProperties: createGrammarToolInputProperties(
       getDeclaredTools(context.messages),
-      flags.supportsOpenAIGrammarTools,
+      supportsOpenAIGrammarTools,
     ),
-    supportsMidConvoSystemMessages: flags.supportsMidConvoSystemMessages,
-    supportsAdditionalTools: flags.supportsAdditionalTools,
-    supportsToolSearch: flags.supportsToolSearch,
+    supportsMidConvoSystemMessages,
+    supportsAdditionalTools: compat?.supportsAdditionalTools ?? false,
+    supportsToolSearch: compat?.supportsToolSearch ?? false,
     toolOptions: {
-      supportsStrictMode: flags.supportsStrictMode,
-      supportsOpenAIGrammarTools: flags.supportsOpenAIGrammarTools,
+      supportsStrictMode: compat?.supportsStrictMode ?? false,
+      supportsOpenAIGrammarTools,
     },
     ...(options.configurationUpdates && {
       configurationUpdateEffort: COVERED_CONFIGURATION_UPDATE_EFFORT,

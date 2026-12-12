@@ -4,7 +4,6 @@ import {
   type CallExpression,
   type Expression,
   type MemberExpression,
-  type NewExpression,
   type Pattern,
   type SpreadElement,
 } from "acorn";
@@ -17,7 +16,7 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { isNativeMcpName, isNativeMcpNamespaced } from "./native-mcp-identity";
 import type { HostContainer } from "../shared/untrusted-value";
 import { ownDataReader } from "./native-safe-content";
-import { syntaxChildren, syntaxNodeGuard, unhandledSyntax } from "./native-codemode-syntax";
+import { syntaxChildren } from "./native-codemode-syntax";
 
 const MAX_SOURCE_CHARS = 32768;
 const MAX_NODES = 4096;
@@ -42,8 +41,8 @@ function literalText(node: AnyNode | undefined): string | undefined {
 
 // Pi matches discovery names loosely (any case, `.` or `/` for `__`, other non-identifier characters
 // as `_`). Only discovery arguments get that leniency; tool-name identity elsewhere stays exact.
-function looseMcpTarget(value: string | undefined, matches: (name: string) => boolean): boolean {
-  return (
+function looseMcpTarget(matches: (name: string) => boolean) {
+  return (value: string | undefined) =>
     value !== undefined &&
     matches(
       Fn.pipe(
@@ -53,17 +52,11 @@ function looseMcpTarget(value: string | undefined, matches: (name: string) => bo
         Str.replaceAll(/[^A-Za-z0-9_]/g, "_"),
         Str.toLowerCase,
       ),
-    )
-  );
+    );
 }
 
-function mcpNamespace(value: string | undefined): boolean {
-  return looseMcpTarget(value, isNativeMcpNamespaced);
-}
-
-function mcpName(value: string | undefined): boolean {
-  return looseMcpTarget(value, isNativeMcpName);
-}
+const mcpNamespace = looseMcpTarget(isNativeMcpNamespaced);
+const mcpName = looseMcpTarget(isNativeMcpName);
 
 /** The static `namespace` of a plain object literal; undefined when it is absent, repeated, or not plain. */
 function objectNamespace(node: AnyNode | null | undefined): string | undefined {
@@ -129,34 +122,18 @@ function memberBindings(pattern: MemberExpression): readonly string[] {
   return isGlobalThis(object) ? globalThisBindings(pattern) : [];
 }
 
-const isBindingNode = syntaxNodeGuard([
-  "Identifier",
-  "ArrayPattern",
-  "ObjectPattern",
-  "AssignmentPattern",
-  "RestElement",
-  "MemberExpression",
-] as const);
-
 function bindings(pattern: Pattern | Expression): readonly string[] {
-  if (!isBindingNode(pattern)) return [];
-  switch (pattern.type) {
-    case "Identifier":
-      return [pattern.name];
-    case "ArrayPattern":
-      return Arr.flatMap(pattern.elements, (entry) => (entry ? bindings(entry) : []));
-    case "ObjectPattern":
-      return Arr.flatMap(pattern.properties, (entry) =>
-        bindings(entry.type === "RestElement" ? entry.argument : entry.value),
-      );
-    case "AssignmentPattern":
-      return bindings(pattern.left);
-    case "RestElement":
-      return bindings(pattern.argument);
-    case "MemberExpression":
-      return memberBindings(pattern);
-  }
-  return unhandledSyntax(pattern);
+  if (pattern.type === "Identifier") return [pattern.name];
+  if (pattern.type === "MemberExpression") return memberBindings(pattern);
+  if (pattern.type === "AssignmentPattern") return bindings(pattern.left);
+  if (pattern.type === "RestElement") return bindings(pattern.argument);
+  if (pattern.type === "ArrayPattern")
+    return Arr.flatMap(pattern.elements, (entry) => (entry ? bindings(entry) : []));
+  if (pattern.type === "ObjectPattern")
+    return Arr.flatMap(pattern.properties, (entry) =>
+      bindings(entry.type === "RestElement" ? entry.argument : entry.value),
+    );
+  return [];
 }
 
 function plumbing(call: CallExpression, shadowed: ReadonlySet<string>): boolean {
@@ -190,11 +167,10 @@ interface Inspection {
   exclusive: boolean;
 }
 
-const functionTypes: ReadonlySet<string> = new Set([
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-]);
+const isFunction = (node: AnyNode) =>
+  node.type === "FunctionDeclaration" ||
+  node.type === "FunctionExpression" ||
+  node.type === "ArrowFunctionExpression";
 
 const nonExclusiveTypes: ReadonlySet<string> = new Set([
   "NewExpression",
@@ -219,71 +195,42 @@ function parseProgram(source: string): AnyNode {
   });
 }
 
-const isNamedDeclaration = syntaxNodeGuard([
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-  "ClassDeclaration",
-  "ClassExpression",
-] as const);
-
-function declaredName(node: AnyNode): string | undefined {
-  return isNamedDeclaration(node) ? node.id?.name : undefined;
-}
-
-const isReassigningNode = syntaxNodeGuard([
-  "VariableDeclarator",
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-  "CatchClause",
-  "AssignmentExpression",
-  "UpdateExpression",
-  "UnaryExpression",
-  "ForInStatement",
-  "ForOfStatement",
-] as const);
-
 function reassignedPatterns(node: AnyNode): readonly (Pattern | Expression)[] {
-  if (!isReassigningNode(node)) return [];
-  switch (node.type) {
-    case "VariableDeclarator":
-      return [node.id];
-    case "FunctionDeclaration":
-    case "FunctionExpression":
-    case "ArrowFunctionExpression":
-      return node.params;
-    case "CatchClause":
-      return node.param ? [node.param] : [];
-    case "AssignmentExpression":
-      return [node.left];
-    case "UpdateExpression":
-      return [node.argument];
-    case "UnaryExpression":
-      return node.operator === "delete" ? [node.argument] : [];
-    case "ForInStatement":
-    case "ForOfStatement":
-      return node.left.type === "VariableDeclaration" ? [] : [node.left];
-  }
-  return unhandledSyntax(node);
+  if (isFunction(node)) return node.params;
+  if (node.type === "VariableDeclarator") return [node.id];
+  if (node.type === "CatchClause" && node.param) return [node.param];
+  if (node.type === "AssignmentExpression") return [node.left];
+  if (
+    node.type === "UpdateExpression" ||
+    (node.type === "UnaryExpression" && node.operator === "delete")
+  )
+    return [node.argument];
+  if (
+    (node.type === "ForInStatement" || node.type === "ForOfStatement") &&
+    node.left.type !== "VariableDeclaration"
+  )
+    return [node.left];
+  return [];
 }
 
 function recordShadowing(node: AnyNode, shadowed: Set<string>): void {
-  const name = declaredName(node);
-  if (name) shadowed.add(name);
+  if (
+    (isFunction(node) || node.type === "ClassDeclaration" || node.type === "ClassExpression") &&
+    node.id?.name
+  )
+    shadowed.add(node.id.name);
   for (const pattern of reassignedPatterns(node))
     for (const binding of bindings(pattern)) shadowed.add(binding);
 }
 
-function calleeNamed(node: CallExpression | NewExpression, names: readonly string[]): boolean {
-  return node.callee.type === "Identifier" && names.includes(node.callee.name);
-}
-
 function forbidden(node: AnyNode): boolean {
   if (node.type === "WithStatement") return true;
-  if (node.type === "CallExpression") return calleeNamed(node, ["eval", "Function"]);
-  if (node.type === "NewExpression") return calleeNamed(node, ["Function"]);
-  return false;
+  if (node.type !== "CallExpression" && node.type !== "NewExpression") return false;
+  return (
+    node.callee.type === "Identifier" &&
+    (node.callee.name === "Function" ||
+      (node.type === "CallExpression" && node.callee.name === "eval"))
+  );
 }
 
 function breaksExclusivity(node: AnyNode): boolean {
@@ -291,37 +238,26 @@ function breaksExclusivity(node: AnyNode): boolean {
   return nonExclusiveTypes.has(node.type);
 }
 
-function visit({ node, active }: Frame, inspection: Inspection): boolean {
-  recordShadowing(node, inspection.shadowed);
-  if (!active) return true;
-  if (forbidden(node)) return false;
-  if (node.type === "CallExpression") inspection.calls.push(node);
-  if (breaksExclusivity(node)) inspection.exclusive = false;
-  return true;
-}
-
-function instanceInitializer(node: AnyNode, child: AnyNode): boolean {
-  return node.type === "PropertyDefinition" && !node.static && child === node.value;
-}
-
-function pushChildren(stack: Frame[], { node, active, depth }: Frame): void {
-  const descend = active && !functionTypes.has(node.type);
-  for (const child of syntaxChildren(node))
-    stack.push({
-      node: child,
-      active: descend && !instanceInitializer(node, child),
-      depth: depth + 1,
-    });
-}
-
 function inspect(program: AnyNode): Inspection | undefined {
   const inspection: Inspection = { calls: [], shadowed: new Set(), exclusive: true };
   const stack: Frame[] = [{ node: program, active: true, depth: 0 }];
   let inspected = 0;
   for (let frame = stack.pop(); frame; frame = stack.pop()) {
-    if (++inspected > MAX_NODES || frame.depth > MAX_DEPTH) return undefined;
-    if (!visit(frame, inspection)) return undefined;
-    pushChildren(stack, frame);
+    const { node, active, depth } = frame;
+    if (++inspected > MAX_NODES || depth > MAX_DEPTH) return undefined;
+    // Even inactive declarations can shadow helpers, but their calls aren't program intent.
+    recordShadowing(node, inspection.shadowed);
+    if (active) {
+      if (forbidden(node)) return undefined;
+      if (node.type === "CallExpression") inspection.calls.push(node);
+      if (breaksExclusivity(node)) inspection.exclusive = false;
+    }
+    const descend = active && !isFunction(node);
+    for (const child of syntaxChildren(node)) {
+      const initializer =
+        node.type === "PropertyDefinition" && !node.static && child === node.value;
+      stack.push({ node: child, active: descend && !initializer, depth: depth + 1 });
+    }
   }
   return inspection;
 }

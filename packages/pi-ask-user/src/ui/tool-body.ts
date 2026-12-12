@@ -85,16 +85,7 @@ export const waitingState = (
 export const queuedState = (alternatives: readonly string[], theme: Pick<Theme, "fg">): Component =>
   stateLine(alternatives, (text) => theme.fg("muted", `${SUITE_STATUS_GLYPHS.queued} ${text}`), 2);
 
-interface AnswerEntry {
-  readonly label: string;
-  readonly value: string;
-  readonly note: string | undefined;
-}
-
-const answerEntries = (
-  answers: readonly ReplayedAnswer[],
-  titles: ReadonlyMap<string, string>,
-): AnswerEntry[] =>
+const answerEntries = (answers: readonly ReplayedAnswer[], titles: ReadonlyMap<string, string>) =>
   Arr.map(answers, (answer) => ({
     label: titleLabel(titles.get(answer.key) ?? answer.key),
     value: stripTerminalControls(
@@ -149,15 +140,9 @@ function appendAnswerLines(
     appendWrapped(lines, `${indent}${CONTINUATION_PREFIX}`, style(line), width);
 }
 
-interface FirstLine {
-  readonly text: string;
-  // A later nonblank line is hidden by the bounded view.
-  readonly hidesMore: boolean;
-}
-
 const TRAILING_PUNCTUATION = /[\s.,;:]+$/u;
 
-const firstLine = (text: string): FirstLine => {
+const firstLine = (text: string) => {
   const [first, ...rest] = Str.split(text, /\r?\n/u);
   return { text: first, hidesMore: Arr.some(rest, (entry) => Str.isNonEmpty(Str.trim(entry))) };
 };
@@ -235,7 +220,11 @@ export function answersBody(
   return widthRows((width, bare) => {
     // A long answer or note is cut at a word boundary, so every word left on the row is whole.
     // A first line with more after it ends in `…` too, as any quote cut before its end does.
-    const fit = (lead: string, line: FirstLine, style: (value: string) => string): string => {
+    const fit = (
+      lead: string,
+      line: ReturnType<typeof firstLine>,
+      style: (value: string) => string,
+    ): string => {
       const room = width - visibleWidth(lead);
       const shown = line.hidesMore
         ? `${Fn.pipe(line.text, Str.replace(TRAILING_PUNCTUATION, ""))}…`
@@ -316,18 +305,12 @@ function requestRows(request: RequestView, theme: Theme, width: number): string[
           append("       ", theme.fg("dim", line));
     });
   }
-  if (request.independentWork)
-    append(
-      "",
-      theme.fg("muted", `Meanwhile: ${stripTerminalControls(request.independentWork)}`),
-      CONTINUATION_HANG,
-    );
-  if (request.blockedWork)
-    append(
-      "",
-      theme.fg("muted", `Blocked until answered: ${stripTerminalControls(request.blockedWork)}`),
-      CONTINUATION_HANG,
-    );
+  const work = (label: string, text?: string) => {
+    if (text)
+      append("", theme.fg("muted", `${label}: ${stripTerminalControls(text)}`), CONTINUATION_HANG);
+  };
+  work("Meanwhile", request.independentWork);
+  work("Blocked until answered", request.blockedWork);
   return lines;
 }
 
@@ -386,23 +369,15 @@ export function callBody(
   // The heading reports whether it showed its titles whole, so an answer beneath may drop its label.
   const heading = previewHeadingText(() => renderToolHeader(header, theme), row);
   // A started call spins until it reports where its questions stand, as its expanded row does.
-  if (!context.expanded) {
-    const running = context.executionStarted && context.isPartial;
-    return stacked([
-      heading,
-      previewIssuesSlot(context),
-      composeToolComponent((width) =>
+  const running = context.executionStarted && context.isPartial;
+  const body = context.expanded
+    ? pendingRequest(theme, requestArguments(args), context)
+    : composeToolComponent((width) =>
         width >= 1 && running && !(row !== undefined && reportedRows.has(row))
           ? [clipToWidth(toolRunningLine(theme), width)]
           : [],
-      ),
-    ]);
-  }
-  return stacked([
-    heading,
-    previewIssuesSlot(context),
-    pendingRequest(theme, requestArguments(args), context),
-  ]);
+      );
+  return stacked([heading, previewIssuesSlot(context), body]);
 }
 
 interface ExpandedResultInput {

@@ -33,23 +33,9 @@ import {
   type ProfileRouteSource,
 } from "./model.ts";
 
-type SessionProfileOverrides = Partial<Readonly<Record<ProfileId, ProfileRoute>>>;
 const MAX_SESSION_PROFILE_REVISION = Number.MAX_SAFE_INTEGER;
-
-export interface SessionProfileBaseline {
-  readonly origin: ResolvedProfileSetSelection;
-  readonly profiles: Readonly<Record<ProfileId, ProfileRoute>>;
-  readonly profileSources: Readonly<Record<ProfileId, ProfileRouteSource>>;
-}
-
-export interface SessionProfileOverrideSeed {
-  readonly revision: number;
-  readonly overrides: SessionProfileOverrides;
-  /** Merged field by field over the activation-time policy. */
-  readonly nesting?: SubagentNestingOverrides | undefined;
-  readonly delegation?: DelegationMode | undefined;
-  readonly baseline?: SessionProfileBaseline | undefined;
-}
+export type SessionProfileBaseline = typeof SessionProfileBaselineSchema.Type;
+export type SessionProfileOverrideSeed = typeof SessionProfileOverrideSeedInputSchema.Type;
 
 export interface SessionProfileSnapshot extends SessionProfileOverrideSeed {
   readonly baseline: SessionProfileBaseline;
@@ -111,10 +97,8 @@ export class SessionProfileInvalidError extends Schema.TaggedError<
 
 export type SessionProfileEditError = SessionProfileConflictError | SessionProfileInvalidError;
 
-const SessionProfileRevisionSchema = Schema.Finite.check(
-  Schema.isInt(),
-  Schema.isGreaterThanOrEqualTo(0),
-  Schema.isLessThanOrEqualTo(MAX_SESSION_PROFILE_REVISION),
+const SessionProfileRevisionSchema = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: MAX_SESSION_PROFILE_REVISION }),
 );
 
 const SessionProfileBaselineSchema = Schema.Struct({
@@ -164,10 +148,6 @@ const baselineFromConfig = (config: ResolvedSubagentConfig): SessionProfileBasel
     profileSources: config.profileSources,
   });
 
-const isValidOrigin = (origin: ResolvedProfileSetSelection): boolean =>
-  origin.scope === "builtin" ||
-  (origin.name === undefined ? origin.invalid === true : isProfileSetName(origin.name));
-
 const DETACHED_BASELINE_SOURCES = {
   builtin: ["builtin"],
   global: ["builtin", "global", "global-invalid"],
@@ -176,8 +156,13 @@ const DETACHED_BASELINE_SOURCES = {
   Record<ResolvedProfileSetSelection["scope"], ReadonlyArray<ProfileRouteSource>>
 >;
 
-const isDetachedBaselineProvenanceValid = (baseline: SessionProfileBaseline): boolean => {
+const validBaseline = (baseline: SessionProfileBaseline): boolean => {
   const { origin } = baseline;
+  if (
+    origin.scope !== "builtin" &&
+    (origin.name === undefined ? !origin.invalid : !isProfileSetName(origin.name))
+  )
+    return false;
   const allowed: ReadonlyArray<ProfileRouteSource> =
     origin.scope !== "builtin" && origin.invalid === true
       ? [origin.scope === "global" ? "global-invalid" : "project-invalid"]
@@ -223,12 +208,7 @@ const decodeSeedInput = decodeUnknownOrUndefined(SessionProfileOverrideSeedInput
 export const decodeSessionProfileOverrideSeed = Fn.flow(
   decodeSeedInput,
   (decoded): SessionProfileOverrideSeed | undefined => {
-    const baseline = decoded?.baseline;
-    if (
-      !decoded ||
-      (baseline && !(isValidOrigin(baseline.origin) && isDetachedBaselineProvenanceValid(baseline)))
-    )
-      return undefined;
+    if (!decoded || (decoded.baseline && !validBaseline(decoded.baseline))) return undefined;
     return cloneSessionProfileOverrideSeed(decoded);
   },
 );
@@ -275,9 +255,7 @@ const decodeDelegation = decodeUnknownOrUndefined(DelegationModeSchema);
 const decodeBaseline = Fn.flow(
   decodeUnknownOrUndefined(SessionProfileBaselineSchema, { onExcessProperty: "error" }),
   (baseline): SessionProfileBaseline | undefined =>
-    baseline && isValidOrigin(baseline.origin) && isDetachedBaselineProvenanceValid(baseline)
-      ? cloneBaseline(baseline)
-      : undefined,
+    baseline && validBaseline(baseline) ? cloneBaseline(baseline) : undefined,
 );
 const decodeCandidateList = decodeUnknownOrUndefined(
   Schema.Struct({ candidates: Schema.Array(Schema.Unknown) }),
@@ -330,9 +308,9 @@ export const decodeSessionProfileRestore = Fn.flow(
       seed: cloneSessionProfileOverrideSeed({
         revision: decodeRevision(fields?.revision) ?? 0,
         overrides,
-        ...(nesting && { nesting }),
-        ...(delegation && { delegation }),
-        ...(baseline && { baseline }),
+        nesting,
+        delegation,
+        baseline,
       }),
       lost: {
         unreadable: fields === undefined,

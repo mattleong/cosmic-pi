@@ -1,10 +1,8 @@
 import type { ContextEvent, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
-import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { clipText } from "./display.ts";
@@ -103,23 +101,24 @@ const attribute = (value: string): string =>
  * is caught too. Each part keeps its place; only the `<` of a marker becomes `&lt;`.
  */
 const neutralizeRun = (texts: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const starts = Arr.map([...Fn.pipe(Arr.join(texts, ""), Str.matchAll(MARKER_START))], (match) =>
-    Option.getOrElse(Option.fromNullishOr(match.index), () => 0),
-  );
-  if (starts.length === 0) return texts;
+  const matches = Fn.pipe(Arr.join(texts, ""), Str.matchAll(MARKER_START));
+  const nextIndex = () => {
+    const match = matches.next();
+    return match.done ? Infinity : (match.value.index ?? 0);
+  };
+  let next = nextIndex();
+  if (next === Infinity) return texts;
   let offset = 0;
   return Arr.map(texts, (text) => {
-    const begin = offset;
-    offset += text.length;
-    const local = Arr.filterMap(starts, (start) =>
-      start >= begin && start < offset ? Result.succeed(start - begin) : Result.failVoid,
-    );
     let rebuilt = "";
     let cursor = 0;
-    for (const index of local) {
+    while (next < offset + text.length) {
+      const index = next - offset;
       rebuilt += `${Fn.pipe(text, Str.slice(cursor, index))}&lt;`;
       cursor = index + 1;
+      next = nextIndex();
     }
+    offset += text.length;
     return rebuilt + Fn.pipe(text, Str.slice(cursor));
   });
 };
@@ -164,22 +163,14 @@ const markedContent = (
         { type: "text", text: CLOSING_TAG },
       ];
 
-const originOf = (rule: MessageOriginRule, message: CustomContextMessage): MessageOrigin =>
-  Predicate.hasProperty(rule, "fromDetails") ? rule.fromDetails(message) : rule;
-
-/** `message`'s content wrapped in `source`'s marker, or undefined when `source` doesn't list it. */
-const originMarkedContent = (
-  message: CustomContextMessage,
-  source: MessageOriginSource,
-): CustomContextMessage["content"] | undefined =>
-  Option.match(Rec.get(source.types, message.customType), {
-    onNone: () => undefined,
-    onSome: (rule) =>
-      markedContent(
-        message.content,
-        openingTag(source.extension, message.customType, originOf(rule, message)),
-      ),
-  });
+const originMarkedContent = (message: CustomContextMessage, source: MessageOriginSource) => {
+  const { customType } = message;
+  if (!Rec.has(source.types, customType)) return undefined;
+  const rule = source.types[customType];
+  if (!rule) return undefined;
+  const origin = Predicate.hasProperty(rule, "fromDetails") ? rule.fromDetails(message) : rule;
+  return markedContent(message.content, openingTag(source.extension, customType, origin));
+};
 
 const OPENING_TAG = new RegExp(`^<${MESSAGE_ORIGIN_TAG} [^\\n]*>$`, "u");
 

@@ -28,6 +28,8 @@ The [footer protocol](src/protocol/protocol.ts) separates active ownership from 
 
 Producers own scheduling, retries, domain state, and action policy. Activity derives grouping and display from explicit parent relationships. [Retention](src/activity/model.ts) protects live work and its ancestors; source-removed history loses its actions. [Grouping](src/activity/grouped-tree.ts), [group summaries](src/activity/group-summary.ts), and [widget allocation](src/activity/widget-projection.ts) own the presentation algorithms rather than prescribing them here.
 
+The [producer command adapter](src/boundary/host-activity-command.ts) binds each invocation to the admitting session and turn before loading a subcommand. Each producer keeps its own settings owner and Activity opening capability.
+
 The [host](src/boundary/host-activity.ts) owns subscriptions, widget installation, and admission to one manager. Manager implementation and presentation state load only on opening; the host claims the opening before loading and rechecks its owner afterward. Failure or cancellation releases that claim, and retired loads never call the custom UI. Producers suppress fallback panels only after installation and accepted publication acknowledge replacement ownership. Detail requests are cancellable and checked for current authority; producers recheck their own authority after awaits before acting. These boundaries are covered by [service](tests/activity-service.test.ts), [host](tests/activity-host.test.ts), and [model](tests/activity-model.test.ts) tests.
 
 ## Shared presentation

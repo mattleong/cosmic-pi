@@ -13,7 +13,13 @@ import {
   deliveredCompletionKeys,
   hasEligibleCompletion,
 } from "./completion.ts";
-import type { CompletionGenerationRecord, RunContext, RunRecord, WithRunLock } from "./internal.ts";
+import {
+  runLock,
+  type CompletionGenerationRecord,
+  type RunContext,
+  type RunRecord,
+  type WithRunLock,
+} from "./internal.ts";
 import { COMPLETION_RETRY_INITIAL_MILLIS, COMPLETION_RETRY_MAX_MILLIS } from "./limits.ts";
 import type { NotificationHandoff } from "./notification-handoff.ts";
 import { keepsTakingNotifications } from "./notification-routing.ts";
@@ -38,6 +44,7 @@ export const notificationDelivery = Effect.fn("RunNotificationDelivery.acquire")
   dependencies: RunNotificationDeliveryDependencies,
 ) {
   const { ownerScope, records, withLock, withCompletionGate, handoff, notify } = dependencies;
+  const locked = runLock(withLock);
   // Each question reaches the model whole only through its notice, even while an await shows
   // its preview, so nothing claims or acknowledges it elsewhere.
   const pendingActionNotifications = new Map<string, SubagentQuestionNotification>();
@@ -64,34 +71,30 @@ export const notificationDelivery = Effect.fn("RunNotificationDelivery.acquire")
 
   const deliverCompletionBatch: Effect.Effect<boolean> = withCompletionGate(
     Effect.gen(function* () {
-      const selected = yield* withLock(
-        Effect.sync(() => {
-          Latch.closeUnsafe(completionWake);
-          return collectCompletionDeliveryBatch(records);
-        }),
-      );
+      const selected = yield* locked.sync(() => {
+        Latch.closeUnsafe(completionWake);
+        return collectCompletionDeliveryBatch(records);
+      });
       if (selected.length === 0) {
         completionRetryDelayMillis = COMPLETION_RETRY_INITIAL_MILLIS;
         return false;
       }
       const runs = Arr.map(selected, (item) => item.notification);
       const delivery = yield* notify({ type: "completed", runs });
-      return yield* withLock(
-        Effect.sync(() => {
-          const acknowledged = acknowledgeCompletionSelections(
-            selected,
-            deliveredCompletionKeys(delivery, runs),
-          );
-          if (acknowledged > 0) signalOutboxChangedLocked();
-          const eligibleRemain = hasEligibleCompletion(records);
-          completionRetryDelayMillis = nextRetryDelay(
-            completionRetryDelayMillis,
-            !eligibleRemain || acknowledged > 0,
-          );
-          if (eligibleRemain) Latch.openUnsafe(completionWake);
-          return eligibleRemain && acknowledged > 0;
-        }),
-      );
+      return yield* locked.sync(() => {
+        const acknowledged = acknowledgeCompletionSelections(
+          selected,
+          deliveredCompletionKeys(delivery, runs),
+        );
+        if (acknowledged > 0) signalOutboxChangedLocked();
+        const eligibleRemain = hasEligibleCompletion(records);
+        completionRetryDelayMillis = nextRetryDelay(
+          completionRetryDelayMillis,
+          !eligibleRemain || acknowledged > 0,
+        );
+        if (eligibleRemain) Latch.openUnsafe(completionWake);
+        return eligibleRemain && acknowledged > 0;
+      });
     }),
   );
 
@@ -105,11 +108,11 @@ export const notificationDelivery = Effect.fn("RunNotificationDelivery.acquire")
   );
 
   // Retiring first abandons any ancestor send the worker is waiting on, so the gate frees at once.
-  const retireDelivery: Effect.Effect<void> = withLock(
-    Effect.sync(() => {
+  const retireDelivery: Effect.Effect<void> = locked
+    .sync(() => {
       if (handoff.retireLocked()) Latch.openUnsafe(completionWake);
-    }),
-  ).pipe(Effect.andThen(deliverPendingCompletions));
+    })
+    .pipe(Effect.andThen(deliverPendingCompletions));
 
   const completionWorker = Effect.forever(
     Latch.await(completionWake).pipe(Effect.andThen(flushPendingCompletions)),
@@ -140,19 +143,17 @@ export const notificationDelivery = Effect.fn("RunNotificationDelivery.acquire")
   // Resolves to the wait before the next attempt, or to nothing once no question is pending.
   const flushPendingActions = withCompletionGate(
     Effect.gen(function* () {
-      const notifications = yield* withLock(
-        Effect.sync(() => {
-          Latch.closeUnsafe(actionWake);
-          const relevant = Arr.filter([...pendingActionNotifications.values()], (notification) => {
-            if (actionRelevant(notification)) return true;
-            if (pendingActionNotifications.get(notification.id) === notification)
-              pendingActionNotifications.delete(notification.id);
-            return false;
-          });
-          if (relevant.length === 0) actionRetryDelayMillis = COMPLETION_RETRY_INITIAL_MILLIS;
-          return relevant;
-        }),
-      );
+      const notifications = yield* locked.sync(() => {
+        Latch.closeUnsafe(actionWake);
+        const relevant = Arr.filter([...pendingActionNotifications.values()], (notification) => {
+          if (actionRelevant(notification)) return true;
+          if (pendingActionNotifications.get(notification.id) === notification)
+            pendingActionNotifications.delete(notification.id);
+          return false;
+        });
+        if (relevant.length === 0) actionRetryDelayMillis = COMPLETION_RETRY_INITIAL_MILLIS;
+        return relevant;
+      });
       if (notifications.length === 0) return undefined;
       const deliveries = yield* Effect.forEach(
         notifications,
@@ -166,29 +167,27 @@ export const notificationDelivery = Effect.fn("RunNotificationDelivery.acquire")
           ),
         { concurrency: 4 },
       );
-      return yield* withLock(
-        Effect.sync(() => {
-          let acknowledged = 0;
-          const attempted = new Set(Arr.map(deliveries, ({ notification }) => notification));
-          for (const { notification, accepted, recipientRunId } of deliveries) {
-            if (!accepted) continue;
-            if (pendingActionNotifications.get(notification.id) === notification)
-              pendingActionNotifications.delete(notification.id);
-            acknowledged += 1;
-            if (recipientRunId !== undefined) takeQuestionLocked(notification, recipientRunId);
-          }
-          actionRetryDelayMillis = nextRetryDelay(
-            actionRetryDelayMillis,
-            pendingActionNotifications.size === 0 || acknowledged > 0,
-          );
-          if (pendingActionNotifications.size === 0) return undefined;
-          const immediate = Arr.some(
-            [...pendingActionNotifications.values()],
-            (notification) => !attempted.has(notification) && actionRelevant(notification),
-          );
-          return { immediate, delayMillis: actionRetryDelayMillis };
-        }),
-      );
+      return yield* locked.sync(() => {
+        let acknowledged = 0;
+        const attempted = new Set(Arr.map(deliveries, ({ notification }) => notification));
+        for (const { notification, accepted, recipientRunId } of deliveries) {
+          if (!accepted) continue;
+          if (pendingActionNotifications.get(notification.id) === notification)
+            pendingActionNotifications.delete(notification.id);
+          acknowledged += 1;
+          if (recipientRunId !== undefined) takeQuestionLocked(notification, recipientRunId);
+        }
+        actionRetryDelayMillis = nextRetryDelay(
+          actionRetryDelayMillis,
+          pendingActionNotifications.size === 0 || acknowledged > 0,
+        );
+        if (pendingActionNotifications.size === 0) return undefined;
+        const immediate = Arr.some(
+          [...pendingActionNotifications.values()],
+          (notification) => !attempted.has(notification) && actionRelevant(notification),
+        );
+        return { immediate, delayMillis: actionRetryDelayMillis };
+      });
     }),
   );
 

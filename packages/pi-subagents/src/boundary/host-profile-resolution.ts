@@ -25,7 +25,7 @@ import {
 import { resolvePiModelSelector } from "../run/model-catalog.ts";
 import { sanitizeName } from "../run/state.ts";
 import type { SubagentNestingPolicy, WriterWorkspaceMode } from "../config/schema.ts";
-import type { SubagentContextMode, SubagentEffort } from "../domain/routing.ts";
+import type { SubagentContextMode } from "../domain/routing.ts";
 import type {
   RouteFallback,
   RouteFallbackRequest,
@@ -119,9 +119,7 @@ interface ResolvedModel {
 }
 
 const resolvePiModel = Effect.fn("HostProfileResolution.resolvePiModel")(function* (
-  selector: string,
-  effort: SubagentEffort,
-  effortWasExplicit: boolean,
+  { model: selector, effort, effortWasExplicit }: ProfileCandidateAttempt,
   registry: ModelRegistry,
 ): Effect.fn.Return<ResolvedModel, InvalidSubagentRequestError> {
   const availableModels = Arr.map(registry.getAvailable(), (model) => ({
@@ -204,12 +202,7 @@ const resolveConcreteModel = Effect.fn("HostProfileResolution.resolveConcreteMod
   modelRegistry: ModelRegistry,
 ): Effect.fn.Return<ResolvedModel, InvalidSubagentRequestError, SubagentBackendRegistry> {
   const registry = yield* SubagentBackendRegistry;
-  const resolved = yield* resolvePiModel(
-    attempt.model,
-    attempt.effort,
-    attempt.effortWasExplicit,
-    modelRegistry,
-  );
+  const resolved = yield* resolvePiModel(attempt, modelRegistry);
   if (attempt.openaiFastMode && !supportsSubagentFastMode(resolved.model, attempt.openaiFastMode))
     return yield* invalidRequest(
       "fast_mode_unsupported",
@@ -270,9 +263,6 @@ const routeSubject = (definition: ProfileDefinition, agent: CustomAgent | undefi
 const planSubject = (definition: ProfileDefinition, agent: CustomAgent | undefined): string =>
   agent ? `Agent ${agent.name} (profile ${definition.id})` : `Profile ${definition.id}`;
 
-const isolationFromAgent = (input: PlannedStartInput): boolean =>
-  input.rawInput.isolation === undefined && input.agent !== undefined;
-
 /**
  * Isolation chooses a writer's workspace. A read-only run still has write-capable tools, so a
  * requested worktree fails closed; a shared checkout asks for nothing stronger and is ignored.
@@ -280,24 +270,26 @@ const isolationFromAgent = (input: PlannedStartInput): boolean =>
 const readOnlyIsolation = (
   input: PlannedStartInput,
   isolation: WriterWorkspaceMode,
-): Effect.Effect<string, InvalidSubagentRequestError> =>
-  isolation === "worktree"
-    ? Effect.fail(
-        invalidRequest(
-          "isolation_requires_writer",
-          isolationFromAgent(input)
-            ? `${planSubject(input.definition, input.agent)} sets worktree isolation but resolved read-only.\n\nA read-only run can't be isolated in a worktree. Set the agent's writeIntent to writer, or remove its isolation.`
-            : withGuidance(
-                `${planSubject(input.definition, input.agent)} resolved read-only, so it can't run in a worktree.\n\nA read-only run can't be isolated in a worktree.`,
-                "Use profile worker or a writer agent, or omit isolation.",
-              ),
-        ),
-      )
-    : Effect.succeed(
-        isolationFromAgent(input)
-          ? `Ignored the agent's isolation: ${planSubject(input.definition, input.agent)} resolved read-only and shares the checkout.`
-          : `Ignored isolation: ${planSubject(input.definition, input.agent)} resolved read-only and shares the checkout.`,
-      );
+): Effect.Effect<string, InvalidSubagentRequestError> => {
+  const subject = planSubject(input.definition, input.agent);
+  const fromAgent = input.rawInput.isolation === undefined && input.agent !== undefined;
+  if (isolation !== "worktree")
+    return Effect.succeed(
+      `Ignored ${fromAgent ? "the agent's " : ""}isolation: ${subject} resolved read-only and shares the checkout.`,
+    );
+  const rule = "A read-only run can't be isolated in a worktree.";
+  return Effect.fail(
+    invalidRequest(
+      "isolation_requires_writer",
+      fromAgent
+        ? `${subject} sets worktree isolation but resolved read-only.\n\n${rule} Set the agent's writeIntent to writer, or remove its isolation.`
+        : withGuidance(
+            `${subject} resolved read-only, so it can't run in a worktree.\n\n${rule}`,
+            "Use profile worker or a writer agent, or omit isolation.",
+          ),
+    ),
+  );
+};
 
 const FORK_GUIDANCE = 'Start it again with context: "fresh" and a task that carries what it needs.';
 
@@ -374,13 +366,10 @@ const exhaustedRoute = (
     ),
     ", ",
   );
-  const reasons =
-    exhausted.length > 0
-      ? ` ${Arr.join(
-          Arr.map(exhausted, (candidate) => candidate.reason),
-          " ",
-        )}`
-      : "";
+  const reasons = Arr.join(
+    Arr.map(exhausted, (candidate) => ` ${candidate.reason}`),
+    "",
+  );
   const subject = `${planSubject(input.definition, input.agent)} has no eligible candidate after pre-start checks.`;
   return invalidRequest(
     "profile_no_eligible_model",
@@ -398,31 +387,21 @@ interface SelectedCandidate {
   readonly skipped: ReadonlyArray<SkippedProfileCandidate>;
 }
 
-interface CandidateSearch {
-  readonly selected?: SelectedCandidate | undefined;
-  /** Every candidate passed over, in route order; the route's trailing skips once none is ready. */
-  readonly skipped: ReadonlyArray<SkippedProfileCandidate>;
-}
-
-interface CandidateSearchStart {
-  readonly skippedBefore: ReadonlyArray<SkippedProfileCandidate>;
-  /** Only attempts after this route position are considered. */
-  readonly afterIndex: number;
-}
+type CandidateSearch = SelectedCandidate | Pick<SelectedCandidate, "skipped">;
 
 /** The first planned attempt after the start position whose model resolves and passes preflight. */
 const firstReadyCandidate = Effect.fn("HostProfileResolution.firstReadyCandidate")(function* (
   input: PlannedStartInput,
   registry: ModelRegistry,
-  start: CandidateSearchStart = { skippedBefore: [], afterIndex: -1 },
+  skippedBefore: ReadonlyArray<SkippedProfileCandidate> = [],
+  afterIndex = -1,
 ): Effect.fn.Return<CandidateSearch, InvalidSubagentRequestError, SubagentBackendRegistry> {
-  const skipped = [...start.skippedBefore];
+  const skipped = [...skippedBefore];
   for (const attempt of input.plan.attempts) {
-    if (attempt.candidateIndex <= start.afterIndex) continue;
+    if (attempt.candidateIndex <= afterIndex) continue;
     skipped.push(...(attempt.skippedBefore ?? []));
     const outcome = yield* Effect.result(resolveConcreteModel(attempt, registry));
-    if (Result.isSuccess(outcome))
-      return { selected: { attempt, resolved: outcome.success, skipped }, skipped };
+    if (Result.isSuccess(outcome)) return { attempt, resolved: outcome.success, skipped };
     skipped.push(dynamicCandidateSkip(attempt, outcome.failure));
   }
   return { skipped: [...skipped, ...input.plan.trailingSkippedCandidates] };
@@ -506,8 +485,8 @@ const resolvePlannedStart = Effect.fn("HostProfileResolution.resolvePlannedStart
   parent: SubagentParentContext,
 ): Effect.fn.Return<StartSubagentRequest, InvalidSubagentRequestError, SubagentBackendRegistry> {
   const task = yield* validatedStartInput(input.rawInput);
-  const { selected, skipped } = yield* firstReadyCandidate(input, registry);
-  if (!selected) return yield* exhaustedRoute(input, skipped);
+  const selected = yield* firstReadyCandidate(input, registry);
+  if (!("attempt" in selected)) return yield* exhaustedRoute(input, selected.skipped);
   const modelOverride = input.routeSource === "override" ? input.rawInput.model : undefined;
   // An item's isolation wins over the agent's.
   const requestedIsolation = input.rawInput.isolation ?? input.agent?.isolation;
@@ -525,19 +504,21 @@ const resolvePlannedStart = Effect.fn("HostProfileResolution.resolvePlannedStart
     selection,
     failed,
   }: RouteFallbackRequest) {
-    const next = yield* firstReadyCandidate(input, registry, {
-      skippedBefore: [...selection.skippedCandidates, failed],
-      afterIndex: failed.candidateIndex ?? Number.POSITIVE_INFINITY,
-    });
-    if (!next.selected) return { skippedCandidates: next.skipped };
+    const next = yield* firstReadyCandidate(
+      input,
+      registry,
+      [...selection.skippedCandidates, failed],
+      failed.candidateIndex ?? Number.POSITIVE_INFINITY,
+    );
+    if (!("attempt" in next)) return { skippedCandidates: next.skipped };
     return {
       skippedCandidates: next.skipped,
-      next: yield* plannedCandidate(pi, input, parent, next.selected, isolationWarning),
+      next: yield* plannedCandidate(pi, input, parent, next, isolationWarning),
     };
   }, Effect.provideContext(backends));
   // Every copy of the name, including a worktree's recorded launch, keeps the display bound.
   const name = sanitizeName(input.rawInput.name ?? "");
-  const request: StartSubagentRequest = {
+  return {
     ...(name && { name }),
     ...(isolation && { writerWorkspaceModeOverride: isolation }),
     task,
@@ -554,7 +535,6 @@ const resolvePlannedStart = Effect.fn("HostProfileResolution.resolvePlannedStart
     ...candidate,
     nestingPolicy: input.nestingPolicy,
   };
-  return request;
 });
 
 /** The agent a start item names, from the batch's captured configuration. */
@@ -630,64 +610,35 @@ export const resolveProfileStart = Effect.fn("HostProfileResolution.resolveProfi
     const parent = environment.parentContext ?? (yield* captureHostParentContext(pi, ctx));
     // Candidate probes can outlast the session, so later registry reads use this capture.
     const registry = yield* readHost(() => ctx.modelRegistry);
-    const route = profileSnapshot.effectiveConfig.profiles[definition.id];
-    if (rawInput.model) {
-      const candidate = yield* validatedModelOverride(
-        definition,
-        rawInput.model,
-        agent,
-        rawInput.context,
-      );
-      const plan = resolveProfileOverridePlan(
-        definition.id,
-        candidate,
-        profileEnvironment(registry, parent),
-      );
-      if (plan.kind === "failed")
-        return yield* isForkFailureCode(plan.code)
-          ? forkFailure(plan.code, plan.message)
-          : modelOverrideUnavailable(definition, rawInput.model, plan.skippedCandidates, agent);
-      // An override of one of the route's candidates keeps the rest of the route for its hint.
-      const routeIndex = overrideRouteIndex(route.candidates, rawInput.model);
-      return yield* resolvePlannedStart(
-        pi,
-        {
-          rawInput,
-          definition,
-          ...(agent && { agent }),
-          plan,
-          ...(routeIndex === undefined
-            ? { routeCandidates: [candidate] }
-            : { routeCandidates: route.candidates, routeIndex }),
-          routeSource: "override",
-          nestingPolicy: profileSnapshot.effectiveConfig.nesting,
-        },
-        registry,
-        environment,
-        parent,
-      );
-    }
-    const plan = resolveProfilePlan(
-      definition.id,
-      profileSnapshot.effectiveConfig,
-      profileEnvironment(registry, parent),
-      agent,
-      rawInput.context,
-    );
-    if (plan.kind === "failed")
-      return yield* isForkFailureCode(plan.code)
-        ? forkFailure(plan.code, plan.message)
+    const config = profileSnapshot.effectiveConfig;
+    const { candidates } = config.profiles[definition.id];
+    const override = rawInput.model;
+    const candidate = override
+      ? yield* validatedModelOverride(definition, override, agent, rawInput.context)
+      : undefined;
+    const available = profileEnvironment(registry, parent);
+    const plan = candidate
+      ? resolveProfileOverridePlan(definition.id, candidate, available)
+      : resolveProfilePlan(definition.id, config, available, agent, rawInput.context);
+    if (plan.kind === "failed") {
+      if (isForkFailureCode(plan.code)) return yield* forkFailure(plan.code, plan.message);
+      return yield* override
+        ? modelOverrideUnavailable(definition, override, plan.skippedCandidates, agent)
         : invalidRequest(plan.code, plan.message);
+    }
+    // An override matching a route candidate keeps the remaining route for its next-candidate hint.
+    const routeIndex = override ? overrideRouteIndex(candidates, override) : undefined;
     return yield* resolvePlannedStart(
       pi,
       {
         rawInput,
         definition,
-        ...(agent && { agent }),
+        agent,
         plan,
-        routeCandidates: route.candidates,
-        routeSource: profileSnapshot.effectiveConfig.profileSources[definition.id],
-        nestingPolicy: profileSnapshot.effectiveConfig.nesting,
+        routeCandidates: candidate && routeIndex === undefined ? [candidate] : candidates,
+        routeIndex,
+        routeSource: override ? "override" : config.profileSources[definition.id],
+        nestingPolicy: config.nesting,
       },
       registry,
       environment,

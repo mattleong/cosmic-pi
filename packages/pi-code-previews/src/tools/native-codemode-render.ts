@@ -1,9 +1,8 @@
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import * as Result from "effect/Result";
 import { renderToolHeader, toolRunningLine } from "pi-cosmic-ui/tool";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { hostContainer, type HostContainer } from "../shared/untrusted-value";
@@ -13,6 +12,7 @@ import { expandedText } from "../preview/expanded-body";
 import { previewHeadingText } from "../preview/heading-wrap";
 import { renderCompactChildren } from "../preview/compact-children";
 import { previewIssuesSlot } from "../preview/preview-issues";
+import { lastDraw } from "../preview/last-draw";
 import { getCodePreviewAnimationFrame } from "../preview/tool-timing";
 import {
   hiddenPreviewExpandHintForShell,
@@ -27,9 +27,9 @@ import { withCodePreviewRenderers } from "./cooperative-tools";
 import { getFallbackResultText, getTextContent } from "./data/results";
 import type {
   CodePreviewRenderers,
-  RenderCall,
+  PreviewContext,
+  PreviewRenderers,
   RendererState,
-  RenderResult,
 } from "./renderers/shared/types";
 import {
   nativeCodemodeChildren,
@@ -66,20 +66,15 @@ function frameCachedRows(
   animated: boolean,
   draw: (width: number, animationFrame: number, timingEnabled: boolean) => string[],
 ): Component {
-  let cached: { readonly key: string; readonly rows: string[] } | undefined;
+  const cache = lastDraw(draw);
   return {
-    render(width) {
-      const animationFrame = animated ? getCodePreviewAnimationFrame({ state }) : 0;
-      const timingEnabled = codePreviewSettings.toolCallTiming;
-      const key = `${width}:${animationFrame}:${timingEnabled}`;
-      if (cached?.key === key) return cached.rows;
-      const rows = draw(width, animationFrame, timingEnabled);
-      cached = { key, rows };
-      return rows;
-    },
-    invalidate() {
-      cached = undefined;
-    },
+    render: (width) =>
+      cache.render(
+        width,
+        animated ? getCodePreviewAnimationFrame({ state }) : 0,
+        codePreviewSettings.toolCallTiming,
+      ),
+    invalidate: cache.invalidate,
   };
 }
 
@@ -109,11 +104,20 @@ function renderCallList(
 // Built outside the render call, so the heading holds only its text, never the call's arguments.
 const fixedHeading = (text: string): Component => previewHeadingText(() => text);
 
-const rawText = (text: string) => (theme: Theme) =>
+const rawText = (theme: Theme, text: string) =>
   Arr.join(
     Arr.map(Str.split(text, "\n"), (line) => theme.fg("toolOutput", escapeControlChars(line))),
     "\n",
   );
+
+function unexplainedError(scriptError: string, evidence: NativeCallEvidence): string {
+  const calls = evidence.kind === "available" ? evidence.calls : [];
+  const errors = Arr.flatMap(calls, (call) =>
+    call.status === "error" && call.error !== undefined ? [call.error] : [],
+  );
+  const rest = withoutRestatedError(scriptError, errors);
+  return Str.trim(nativeEvidenceComplete(evidence) ? withoutCallSummary(rest) : rest);
+}
 
 export function createNativeCodemodeRenderers(
   cwd: string,
@@ -127,7 +131,7 @@ export function createNativeCodemodeRenderers(
   const program = (
     input: HostContainer | undefined,
     theme: Theme,
-    context: Parameters<RenderCall<unknown, RendererState>>[2],
+    context: PreviewContext,
     expanded: boolean,
   ) => {
     const label = nativeDiscoveryLabel(discovery(input));
@@ -146,8 +150,8 @@ export function createNativeCodemodeRenderers(
 
   const project = (
     phase: "running" | "settled",
-    result: Parameters<typeof renderOutput>[0],
-    context: Parameters<typeof renderOutput>[3],
+    result: AgentToolResult<unknown>,
+    context: PreviewContext,
   ) => {
     const args = Predicate.isObject(context.args) ? context.args : {};
     return summary({ phase, args, result, context: { ...context, args } });
@@ -156,7 +160,7 @@ export function createNativeCodemodeRenderers(
   // The shared expanded composition states that the script is still running under its heading,
   // so only the tool's own expanded body, drawn without that composition, says so here.
   const outputRenderer =
-    (statesRunning: boolean): RenderResult<unknown, unknown, RendererState> =>
+    (statesRunning: boolean): PreviewRenderers["renderResult"] =>
     (result, _options, theme, context) => {
       const raw = getFallbackResultText(result.content, context.showImages);
       return safeContent(() => {
@@ -178,90 +182,53 @@ export function createNativeCodemodeRenderers(
         // The program's own state: running children don't say the program still runs.
         if (statesRunning && previewStyle && context.isPartial)
           body.addChild(runningLine(theme, context.state));
-        if (evidence.fullOutputPath && !nativeCodemodeHeader(result))
-          body.addChild(
-            expandedText(
-              theme,
-              "Saved output",
-              [sanitizeDiagnosticContent(evidence.fullOutputPath)],
-              "muted",
-            ),
-          );
-        for (const [label, text] of outputSections(result, evidence, context))
-          body.addChild(expandedSection(theme, label, new Text(text(theme), 0, 0)));
+        const add = (label: string, value: string) =>
+          body.addChild(expandedSection(theme, label, new Text(value, 0, 0)));
+        if (!nativeCodemodeHeader(result)) {
+          if (evidence.fullOutputPath)
+            body.addChild(
+              expandedText(
+                theme,
+                "Saved output",
+                [sanitizeDiagnosticContent(evidence.fullOutputPath)],
+                "muted",
+              ),
+            );
+          if (raw) add("Output", rawText(theme, raw));
+          return body;
+        }
+        // Pi's header restates the outcome and timing. Truncation envelopes stay intact.
+        const parts = result.content.slice(1);
+        const text = getTextContent(parts);
+        const images = getFallbackResultText(
+          Arr.filter(parts, (part) => part.type === "image"),
+          context.showImages,
+        );
+        const first = parts[0];
+        if (
+          evidence.fullOutputPath !== undefined ||
+          (first?.type === "text" && parseNativeTruncatedOutput(first.text) !== undefined)
+        ) {
+          const full = Arr.join(Arr.filter([text, images], Str.isNonEmpty), "\n");
+          if (Str.trim(full)) add("Output", rawText(theme, full));
+          return body;
+        }
+        const { output, scriptError } = splitScriptError(text);
+        const rendered: string[] = [];
+        if (Str.trim(output)) rendered.push(renderScriptOutput(Str.trimEnd(output), theme));
+        if (images) rendered.push(rawText(theme, images));
+        if (rendered.length) add("Output", Arr.join(rendered, "\n"));
+        if (scriptError !== undefined) {
+          const issues = project("settled", result, context)?.issues ?? [];
+          if (!Arr.some(issues, (issue) => issue.code === "native-script-error")) {
+            const remaining = unexplainedError(scriptError, evidence);
+            if (remaining) add("Script error", rawText(theme, remaining));
+          }
+        }
         return body;
       }, raw);
     };
   const renderOutput = outputRenderer(true);
-
-  // Pi's header restates the outcome and timing the heading shows, and a script error that an
-  // issue already details would otherwise appear twice.
-  function outputSections(
-    result: Parameters<typeof renderOutput>[0],
-    evidence: ReturnType<typeof nativeCodemodeEvidence>,
-    context: Parameters<typeof renderOutput>[3],
-  ): Array<readonly [string, (theme: Theme) => string]> {
-    const header = nativeCodemodeHeader(result);
-    if (!header) {
-      const raw = getFallbackResultText(result.content, context.showImages);
-      return raw ? [["Output", rawText(raw)]] : [];
-    }
-    const parts = result.content.slice(1);
-    const text = getTextContent(parts);
-    const images = getFallbackResultText(
-      Arr.filter(parts, (part) => part.type === "image"),
-      context.showImages,
-    );
-    const second = result.content[1];
-    const truncated =
-      evidence.fullOutputPath !== undefined ||
-      (second?.type === "text" && parseNativeTruncatedOutput(second.text) !== undefined);
-    const withImages = (body: string) => Arr.join(Arr.filter([body, images], Str.isNonEmpty), "\n");
-    if (truncated) {
-      const raw = withImages(text);
-      return Str.trim(raw) ? [["Output", rawText(raw)]] : [];
-    }
-    const { output, scriptError } = splitScriptError(text);
-    const sections: Array<readonly [string, (theme: Theme) => string]> = [];
-    if (Str.trim(output) || images)
-      sections.push([
-        "Output",
-        (theme) =>
-          Arr.join(
-            [
-              ...(Str.trim(output) ? [renderScriptOutput(Str.trimEnd(output), theme)] : []),
-              ...(images ? [rawText(images)(theme)] : []),
-            ],
-            "\n",
-          ),
-      ]);
-    if (scriptError !== undefined && !scriptErrorIssued(result, context)) {
-      const childErrors = evidence.kind === "available" ? evidence.calls : [];
-      const unexplained = withoutRestatedError(
-        scriptError,
-        Arr.filterMap(childErrors, (call) =>
-          call.status === "error" && call.error !== undefined
-            ? Result.succeed(call.error)
-            : Result.failVoid,
-        ),
-      );
-      const remaining = Str.trim(
-        nativeEvidenceComplete(evidence) ? withoutCallSummary(unexplained) : unexplained,
-      );
-      if (remaining) sections.push(["Script error", rawText(remaining)]);
-    }
-    return sections;
-  }
-
-  function scriptErrorIssued(
-    result: Parameters<typeof renderOutput>[0],
-    context: Parameters<typeof renderOutput>[3],
-  ): boolean {
-    return Arr.some(
-      project("settled", result, context)?.issues ?? [],
-      (issue) => issue.code === "native-script-error",
-    );
-  }
 
   return withCodePreviewRenderers<unknown, unknown, RendererState>(
     { name: "codemode" },

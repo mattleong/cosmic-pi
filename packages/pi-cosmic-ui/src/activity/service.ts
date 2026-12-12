@@ -2,9 +2,10 @@ import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equivalence from "effect/Equivalence";
 import * as Fn from "effect/Function";
 import * as Layer from "effect/Layer";
-import * as Rec from "effect/Record";
+import * as Struct from "effect/Struct";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
@@ -129,58 +130,26 @@ const decodeSnapshot = (event: ActivityEnvelope): DecodedSnapshot | undefined =>
   if (items === undefined || starting === undefined) return undefined;
   return consistentSnapshot(items) ? { items, starting } : undefined;
 };
-// Each `satisfies` fails to compile when the protocol gains a field, so comparison covers it.
-const ITEM_FIELDS = {
-  id: true,
-  kind: true,
-  title: true,
-  profile: true,
-  model: true,
-  modelDetail: true,
-  awaited: true,
-  revision: true,
-  startedAt: true,
-  endedAt: true,
-  updatedAt: true,
-  summary: true,
-  detail: true,
-  status: true,
-  inputTarget: true,
-  blockedReason: true,
-  parent: false,
-  actions: false,
-} as const satisfies Record<keyof ActivityItem, boolean>;
-const ITEM_VALUE_FIELDS = Arr.filter(Rec.keys(ITEM_FIELDS), (key) => ITEM_FIELDS[key]);
-const ACTION_FIELDS = Rec.keys({
-  id: true,
-  label: true,
-  confirmation: true,
-  handoff: true,
-  scope: true,
-} as const satisfies Record<keyof ActivityAction, true>);
-const sameActions = (left: ActivityItem["actions"], right: ActivityItem["actions"]) =>
-  left === right ||
-  (left !== undefined &&
-    right !== undefined &&
-    left.length === right.length &&
-    Arr.every(left, (action, index) => {
-      const other = right[index];
-      return other !== undefined && Arr.every(ACTION_FIELDS, (key) => action[key] === other[key]);
-    }));
-/** Compares decoded items field by field; an absent field equals an explicit `undefined`. */
+// The schema owns the fields. Compare their values, not property presence: a producer may
+// send an explicit undefined on one publication and omit the same optional field on the next.
+const itemFields = ActivitySnapshotSchema.value.members[0].fields;
+const scalars = Struct.keys(Struct.omit(itemFields, ["parent", "actions"]));
+const actionFields = Struct.keys(itemFields.actions.schema.members[0].value.fields);
+const sameActions = Equivalence.Array<ActivityAction>((left, right) =>
+  Arr.every(actionFields, (field) => left[field] === right[field]),
+);
 const sameItem = (left: ActivityItem, right: ActivityItem) =>
-  Arr.every(ITEM_VALUE_FIELDS, (key) => left[key] === right[key]) &&
+  Arr.every(scalars, (key) => left[key] === right[key]) &&
   left.parent?.providerId === right.parent?.providerId &&
   left.parent?.itemId === right.parent?.itemId &&
-  sameActions(left.actions, right.actions);
+  (left.actions === right.actions ||
+    (left.actions !== undefined &&
+      right.actions !== undefined &&
+      sameActions(left.actions, right.actions)));
 // Item revisions are producer claims; content decides whether a republish changes anything.
+const sameItems = Equivalence.Array(sameItem);
 const sameSnapshot = (provider: Provider, snapshot: DecodedSnapshot) =>
-  provider.starting === snapshot.starting &&
-  provider.sources.length === snapshot.items.length &&
-  Arr.every(snapshot.items, (item, index) => {
-    const source = provider.sources[index];
-    return source !== undefined && sameItem(item, source);
-  });
+  provider.starting === snapshot.starting && sameItems(provider.sources, snapshot.items);
 /**
  * Cleans each item into a frozen row. An item equal to the one its provider last published keeps
  * that row, so it is not sanitized again and publications can share it by reference.

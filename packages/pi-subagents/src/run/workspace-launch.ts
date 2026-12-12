@@ -12,7 +12,7 @@ import {
   withGuidance,
   withGuidanceClause,
 } from "./errors.ts";
-import type { RunRecord } from "./internal.ts";
+import { runLock, type RunRecord } from "./internal.ts";
 import { SUBAGENT_ROOT_RUN_ID, type StartSubagentRequest, type SubagentRunView } from "./model.ts";
 import { runSessionOwned } from "./session-owned.ts";
 import { runWorktreeCreateHooks } from "./workspace-hooks.ts";
@@ -177,6 +177,7 @@ const releaseRevisionLocked = (succession: Succession) => {
 
 export function workspaceLaunchOperations(context: WorkspaceControlContext) {
   const { records, withLock, isClosed, state, ownerFor, requireEngine, requireBinding } = context;
+  const locked = runLock(withLock);
   const { worktreeCreate, operations, ownerScope } = context;
   const releaseSlotLocked = (slot: LaunchSlot | undefined) => {
     if (!slot || !state.launchSlots.delete(slot)) return;
@@ -261,22 +262,18 @@ export function workspaceLaunchOperations(context: WorkspaceControlContext) {
   const discardUnadmitted = (binding: WorkspaceBinding) => {
     const { workspaceId, ownerId } = binding.handle;
     return Effect.gen(function* () {
-      const unadmitted = yield* withLock(
-        Effect.sync(() => {
-          releaseBindingSlotLocked(binding);
-          return binding.record === undefined;
-        }),
-      );
+      const unadmitted = yield* locked.sync(() => {
+        releaseBindingSlotLocked(binding);
+        return binding.record === undefined;
+      });
       if (!unadmitted) return;
       const service = yield* requireEngine;
       yield* service
         .discard({ workspaceId, ownerId, processCleanupConfirmed: true })
         .pipe(Effect.mapError(mapWorkspaceError));
-      yield* withLock(
-        Effect.sync(() => {
-          if (state.bindings.get(workspaceId) === binding) state.bindings.delete(workspaceId);
-        }),
-      );
+      yield* locked.sync(() => {
+        if (state.bindings.get(workspaceId) === binding) state.bindings.delete(workspaceId);
+      });
     }).pipe(
       Effect.catch((error) =>
         Effect.logWarning(
@@ -327,12 +324,10 @@ export function workspaceLaunchOperations(context: WorkspaceControlContext) {
         };
         const acquireHandle = Effect.gen(function* () {
           if (succession) {
-            yield* withLock(
-              Effect.sync(() => {
-                const current = heldRevision(succession);
-                if (current) succession.binding.state = { ...current, slot };
-              }),
-            );
+            yield* locked.sync(() => {
+              const current = heldRevision(succession);
+              if (current) succession.binding.state = { ...current, slot };
+            });
             return succession.binding.handle;
           }
           const service = yield* requireEngine;
@@ -346,7 +341,7 @@ export function workspaceLaunchOperations(context: WorkspaceControlContext) {
               })
               .pipe(Effect.mapError(mapWorkspaceError)),
           );
-          yield* withLock(Effect.sync(() => onAcquired(handle)));
+          yield* locked.sync(() => onAcquired(handle));
           yield* restore(runWorktreeCreateHooks(service, worktreeCreate, handle, {}));
           return handle;
         });
@@ -367,16 +362,14 @@ export function workspaceLaunchOperations(context: WorkspaceControlContext) {
         }).pipe(
           Effect.onError(() => (binding ? discardUnadmitted(binding) : Effect.void)),
           Effect.ensuring(
-            withLock(
-              Effect.sync(() => {
-                state.launchReservations.delete(reservation);
-                releaseSlotLocked(slot);
-                const holder = binding ?? succession?.binding;
-                if (holder && bindingSlot(holder) === slot) clearBindingSlot(holder);
-                // An unadmitted workspace whose discard failed stays for the parent to discard.
-                if (binding?.state.phase === "creating") binding.state = UNREVIEWED;
-              }),
-            ),
+            locked.sync(() => {
+              state.launchReservations.delete(reservation);
+              releaseSlotLocked(slot);
+              const holder = binding ?? succession?.binding;
+              if (holder && bindingSlot(holder) === slot) clearBindingSlot(holder);
+              // An unadmitted workspace whose discard failed stays for the parent to discard.
+              if (binding?.state.phase === "creating") binding.state = UNREVIEWED;
+            }),
           ),
         );
       });
@@ -392,34 +385,30 @@ export function workspaceLaunchOperations(context: WorkspaceControlContext) {
     const service = yield* requireEngine;
     const { binding } = held;
     const { workspaceId, ownerId } = binding.handle;
-    yield* withLock(
-      Effect.gen(function* () {
-        if (!holdsRevision(held))
-          return yield* invalid(
-            "workspace_owner_unavailable",
-            "The revision that requested this rebase no longer holds its workspace.",
-          );
-        // A rebase removes and rewrites the worker's files, like discard removes them.
-        if (isTreeInUse(records, state.launchReservations, binding.handle.artifactRoot))
-          return yield* invalid(
-            "workspace_process_unsettled",
-            withGuidance(
-              "A run still uses this workspace's tree.",
-              "Stop it and confirm cleanup before a rebase rebuilds the tree.",
-            ),
-          );
-        return undefined;
-      }),
-    );
+    yield* locked.gen(function* () {
+      if (!holdsRevision(held))
+        return yield* invalid(
+          "workspace_owner_unavailable",
+          "The revision that requested this rebase no longer holds its workspace.",
+        );
+      // A rebase removes and rewrites the worker's files, like discard removes them.
+      if (isTreeInUse(records, state.launchReservations, binding.handle.artifactRoot))
+        return yield* invalid(
+          "workspace_process_unsettled",
+          withGuidance(
+            "A run still uses this workspace's tree.",
+            "Stop it and confirm cleanup before a rebase rebuilds the tree.",
+          ),
+        );
+      return undefined;
+    });
     const rebased = yield* service
       .rebase({ workspaceId, ownerId, processCleanupConfirmed: true })
       .pipe(Effect.mapError(mapWorkspaceError));
-    yield* withLock(
-      Effect.sync(() => {
-        const current = heldRevision(held);
-        if (current) binding.state = { ...current, knowledge: { kind: "unreviewed" } };
-      }),
-    );
+    yield* locked.sync(() => {
+      const current = heldRevision(held);
+      if (current) binding.state = { ...current, knowledge: { kind: "unreviewed" } };
+    });
     yield* runWorktreeCreateHooks(service, worktreeCreate, binding.handle, {
       runId: binding.record?.view.id,
     });
@@ -446,7 +435,7 @@ export function workspaceLaunchOperations(context: WorkspaceControlContext) {
         // The note goes to this successor only; later revisions extend the plain request.
         const run = yield* restore(launchWriter(rebasedSuccessor(successor, rebase), start, held));
         return { run, rebase };
-      }).pipe(Effect.ensuring(withLock(Effect.sync(() => releaseRevisionLocked(held)))));
+      }).pipe(Effect.ensuring(locked.sync(() => releaseRevisionLocked(held))));
     });
   /**
    * A read-only launch waits while destructive work excludes its directory, so it never starts in
@@ -461,18 +450,18 @@ export function workspaceLaunchOperations(context: WorkspaceControlContext) {
       caller: request.parentRunId ?? SUBAGENT_ROOT_RUN_ID,
       sharedWriter: false,
     };
-    const reserve: Effect.Effect<void> = withLock(
-      Effect.sync(() => reserveLaunchLocked(reservation)),
-    ).pipe(
-      Effect.flatMap((wait) =>
-        wait ? Deferred.await(wait).pipe(Effect.andThen(() => reserve)) : Effect.void,
-      ),
-    );
+    const reserve: Effect.Effect<void> = locked
+      .sync(() => reserveLaunchLocked(reservation))
+      .pipe(
+        Effect.flatMap((wait) =>
+          wait ? Deferred.await(wait).pipe(Effect.andThen(() => reserve)) : Effect.void,
+        ),
+      );
     return reserve.pipe(
       Effect.andThen(() =>
         start({ ...request, workspace: undefined, writerWorkspaceMode: undefined }),
       ),
-      Effect.ensuring(withLock(Effect.sync(() => state.launchReservations.delete(reservation)))),
+      Effect.ensuring(locked.sync(() => state.launchReservations.delete(reservation))),
     );
   };
   const withLaunch = (
@@ -540,41 +529,37 @@ export function workspaceLaunchOperations(context: WorkspaceControlContext) {
               Effect.gen(function* () {
                 // An adopted workspace's successor is resolved from its recorded launch first,
                 // outside the run lock; the binding is rechecked under it.
-                const adopted = yield* withLock(
-                  Effect.sync(() => {
-                    const binding = state.bindings.get(workspaceId);
-                    return binding && binding.request === undefined
-                      ? (binding.launch ?? {})
-                      : undefined;
-                  }),
-                );
+                const adopted = yield* locked.sync(() => {
+                  const binding = state.bindings.get(workspaceId);
+                  return binding && binding.request === undefined
+                    ? (binding.launch ?? {})
+                    : undefined;
+                });
                 const resolved =
                   adopted === undefined ? undefined : yield* resolveAdopted(adopted, message);
-                return yield* withLock(
-                  Effect.gen(function* () {
-                    const binding = yield* requireBinding(workspaceId, caller);
-                    const { state: current } = binding;
-                    if (current.phase !== "idle") return yield* workspaceFinishedError();
-                    const successor = binding.request
-                      ? successorRequest(binding.request, message)
-                      : resolved && adoptedSuccessor(resolved, binding, message);
-                    if (!successor) return yield* workspaceOwnerChanged();
-                    const revision: RevisionHold = {
-                      successor,
-                      rebase: options.rebase === true,
-                      launched: false,
-                    };
-                    yield* checkLaunchLocked(revision.successor);
-                    binding.state = {
-                      phase: "revising",
-                      hold: revision,
-                      slot: undefined,
-                      knowledge: current.knowledge,
-                    };
-                    held = { binding, revision };
-                    return held;
-                  }),
-                );
+                return yield* locked.gen(function* () {
+                  const binding = yield* requireBinding(workspaceId, caller);
+                  const { state: current } = binding;
+                  if (current.phase !== "idle") return yield* workspaceFinishedError();
+                  const successor = binding.request
+                    ? successorRequest(binding.request, message)
+                    : resolved && adoptedSuccessor(resolved, binding, message);
+                  if (!successor) return yield* workspaceOwnerChanged();
+                  const revision: RevisionHold = {
+                    successor,
+                    rebase: options.rebase === true,
+                    launched: false,
+                  };
+                  yield* checkLaunchLocked(revision.successor);
+                  binding.state = {
+                    phase: "revising",
+                    hold: revision,
+                    slot: undefined,
+                    knowledge: current.knowledge,
+                  };
+                  held = { binding, revision };
+                  return held;
+                });
               }),
             ),
           );
@@ -583,11 +568,9 @@ export function workspaceLaunchOperations(context: WorkspaceControlContext) {
           );
         }).pipe(
           Effect.ensuring(
-            withLock(
-              Effect.sync(() => {
-                if (held && !held.revision.launched) releaseRevisionLocked(held);
-              }),
-            ),
+            locked.sync(() => {
+              if (held && !held.revision.launched) releaseRevisionLocked(held);
+            }),
           ),
         );
       });

@@ -122,14 +122,11 @@ const isAbandoned = Effect.fnUntraced(function* (
  * Renames the entry to a tombstone first, so a concurrent Pi never finds it half deleted and a
  * deletion interrupted by a crash is finished by the next sweep.
  */
-const removeEntry = (parent: string, name: string): Effect.Effect<boolean> => {
+const removeEntry = (parent: string, name: string) => {
   const tombstone = nodePath.join(parent, `${TOMBSTONE_PREFIX}${name}-${synchronousRandomHex(6)}`);
-  return attempt(() => fs.rename(nodePath.join(parent, name), tombstone)).pipe(
-    Effect.flatMap((renamed) =>
-      Option.isNone(renamed)
-        ? Effect.succeed(false)
-        : removePrivateTree(tombstone).pipe(Effect.option, Effect.as(true)),
-    ),
+  return Effect.tryPromise(() => fs.rename(nodePath.join(parent, name), tombstone)).pipe(
+    Effect.andThen(() => removePrivateTree(tombstone)),
+    Effect.ignore,
   );
 };
 
@@ -166,25 +163,21 @@ const isTombstone = (name: string): boolean => Fn.pipe(name, Str.startsWith(TOMB
 const isRunDirectory = (name: string): boolean =>
   Fn.pipe(name, Str.startsWith(RUN_DIRECTORY_PREFIX));
 
-/** Sweeps one session directory's run directories; returns how many it removed. */
+/** Sweeps one session directory's run directories and left-over tombstones. */
 const sweepEntries = Effect.fn("PrivateState.sweepEntries")(function* (
   context: SweepContext,
   parent: string,
-): Effect.fn.Return<number> {
-  let removed = 0;
+) {
   for (const entry of yield* directoryEntries(parent)) {
-    const tombstone = isTombstone(entry.name);
-    if (!tombstone && (!entry.isDirectory() || !isRunDirectory(entry.name))) continue;
     const path = nodePath.join(parent, entry.name);
-    if (tombstone) {
-      yield* Effect.option(removePrivateTree(path));
-      removed += 1;
-      continue;
-    }
-    if (!(yield* isAbandoned(context, path))) continue;
-    if (yield* removeEntry(parent, entry.name)) removed += 1;
+    if (isTombstone(entry.name)) yield* Effect.ignore(removePrivateTree(path));
+    else if (
+      entry.isDirectory() &&
+      isRunDirectory(entry.name) &&
+      (yield* isAbandoned(context, path))
+    )
+      yield* removeEntry(parent, entry.name);
   }
-  return removed;
 });
 
 /**

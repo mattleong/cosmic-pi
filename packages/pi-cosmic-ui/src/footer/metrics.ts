@@ -1,4 +1,5 @@
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import * as Filter from "effect/Filter";
 import * as Arr from "effect/Array";
 import type { CosmicFooterTextContribution, CosmicFooterTheme } from "../protocol/protocol.ts";
 import {
@@ -36,7 +37,7 @@ function metricParts(
 ): MetricPart[] {
   const parts: MetricPart[] = [];
   let cacheAdded = false;
-  for (const entry of ranked(entries)) {
+  for (const entry of entries) {
     if (CACHE_IDS.includes(entry.id)) {
       if (!cacheAdded)
         parts.push({ text: metricCacheGroup(entries, compact, theme), id: "metrics.cache" });
@@ -96,15 +97,11 @@ export function renderMetricsLines(
   const visible = Arr.filter(ranked(contributions), (entry) =>
     Boolean(contributionText(entry, compact)),
   );
-  const left = metricParts(
-    Arr.filter(visible, (entry) => entry.align !== "right" && entry.id !== "metrics.cost"),
-    compact,
-    theme,
-  );
-  const right = Arr.filter(
+  const [right, regular] = Arr.partition(
     visible,
-    (entry) => entry.align === "right" || entry.id === "metrics.cost",
+    Filter.fromPredicate((entry) => entry.align === "right" || entry.id === "metrics.cost"),
   );
+  const left = metricParts(regular, compact, theme);
   const rightRaw = rawContributionLine(right, compact);
   const rightRendered = styledContributionLine(right, compact, rightRaw, rightRaw, theme);
   const rightRows = rightRendered ? wrapTextWithAnsi(rightRendered, Math.max(1, width)) : [];

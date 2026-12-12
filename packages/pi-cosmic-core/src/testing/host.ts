@@ -100,6 +100,45 @@ export const extensionContextFixture = (
   return Object.defineProperties(context, flatOverrides);
 };
 
+/** A command session whose live signal and activation can retire independently during a load. */
+export function commandSessionFixture(notify: ExtensionUIContext["notify"]) {
+  const turn = new AbortController();
+  let liveSignal: AbortSignal | undefined = turn.signal;
+  let generation = 0;
+  let available = true;
+  return {
+    ctx: extensionContextFixture({
+      mode: "tui",
+      hasUI: true,
+      get signal() {
+        return liveSignal;
+      },
+      ui: { notify },
+    }),
+    authority: {
+      captureAuthority: () => {
+        const captured = generation;
+        return () => captured === generation;
+      },
+      isAvailable: () => available,
+    },
+    originalSignal: turn.signal,
+    setSignal: (next: AbortSignal | undefined) => {
+      liveSignal = next;
+    },
+    retire: (reason: "shutdown" | "replacement" | "abort" | "abort-cleared" | "abort-replaced") => {
+      if (reason === "replacement" || reason === "shutdown") {
+        generation++;
+        available = reason === "replacement";
+      } else {
+        turn.abort();
+        if (reason === "abort-cleared") liveSignal = undefined;
+        if (reason === "abort-replaced") liveSignal = new AbortController().signal;
+      }
+    },
+  };
+}
+
 export const extensionApiFixture = (overrides: Partial<ExtensionAPI> = {}): ExtensionAPI =>
   overlay<ExtensionAPI>(
     {

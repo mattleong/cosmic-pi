@@ -15,7 +15,6 @@ import { getEnabledCodePreviewTools } from "../selection";
 import { setCodePreviewToolStatus } from "../status";
 import { bashPreviewRenderers } from "./bash";
 import { editPreviewRenderers } from "./edit";
-import { grepPreviewRenderers } from "./grep";
 import { pathListPreviewRenderers } from "./path-list";
 import { readPreviewRenderers } from "./read";
 import { builtinExpandedContent } from "./shared/builtin-expanded-content";
@@ -28,7 +27,7 @@ const RENDERER_FACTORIES = {
   read: readPreviewRenderers,
   write: writePreviewRenderers,
   edit: editPreviewRenderers,
-  grep: grepPreviewRenderers,
+  grep: (cwd) => pathListPreviewRenderers("grep", cwd),
   find: (cwd) => pathListPreviewRenderers("find", cwd),
   ls: (cwd) => pathListPreviewRenderers("ls", cwd),
 } satisfies Record<(typeof CORE_CODE_PREVIEW_TOOLS)[number], (cwd: string) => PreviewRenderers>;

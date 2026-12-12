@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import * as Option from "effect/Option";
+import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import * as Order from "effect/Order";
 import type { WorkspaceDiffStatFile } from "../workspace/diffstat.ts";
 import { credentialPrivatePath, credentialWorkspacePath } from "../workspace/policy.ts";
@@ -50,22 +50,11 @@ const unmergedRefusal = (name: string) =>
 /** The paths with unmerged entries in the index of the tree at `root`, each once. */
 export const unmergedPaths = (root: string, options?: GitOptions) =>
   gitFields(root, ["ls-files", "--unmerged", "-z"], options).pipe(
-    Effect.map((lines) => [
-      ...new Set(
-        Arr.map(lines, (line) =>
-          Fn.pipe(
-            line,
-            Str.slice(
-              Fn.pipe(
-                line,
-                Str.indexOf("\t"),
-                Option.getOrElse(() => -1),
-              ) + 1,
-            ),
-          ),
-        ),
+    Effect.map((lines) =>
+      Arr.dedupe(
+        Arr.map(lines, (line) => Fn.pipe(line, Str.slice(indexOfFrom(line, "\t", 0) + 1))),
       ),
-    ]),
+    ),
   );
 
 /** Runs `use` with a temporary index in `scratch`, so Git never reads or writes a real one. */
@@ -222,11 +211,7 @@ export const treeEntries = (repository: string, tree: string) =>
       (lines): TreeEntries =>
         new Map(
           Arr.map(lines, (line) => {
-            const tab = Fn.pipe(
-              line,
-              Str.indexOf("\t"),
-              Option.getOrElse(() => -1),
-            );
+            const tab = indexOfFrom(line, "\t", 0);
             const [mode, , id = ""] = Str.split(Fn.pipe(line, Str.slice(0, tab)), " ");
             return [Fn.pipe(line, Str.slice(tab + 1)), { mode, oid: id }] as const;
           }),

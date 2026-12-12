@@ -15,7 +15,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import {
+  deferredPromise,
   extensionContextFixture,
   modelFixture,
   recordingExtensionHost,
@@ -25,7 +27,6 @@ import { registerDirectoryModelsApplication } from "../src/application.ts";
 import { preferenceFilename } from "../src/config/path-key.ts";
 import {
   DirectoryModelPreferenceSchema,
-  directoryModelPreference,
   type DirectoryModelPreference,
 } from "../src/config/schema.ts";
 
@@ -105,14 +106,11 @@ const writePreference = (
     const path = yield* Path.Path;
     const target = yield* preferencePath(agentDirectory, cwd);
     yield* fs.makeDirectory(path.join(agentDirectory, "pi-directory-models"), { recursive: true });
-    const serialized = yield* Schema.encodeUnknownEffect(PreferenceFromJson)(
-      directoryModelPreference(
-        yield* fs.realPath(cwd),
-        preference.provider,
-        preference.model,
-        preference.thinkingLevel,
-      ),
-    );
+    const serialized = yield* Schema.encodeEffect(PreferenceFromJson)({
+      ...preference,
+      version: 1,
+      cwd: yield* fs.realPath(cwd),
+    });
     yield* fs.writeFileString(target, `${serialized}\n`);
     return target;
   });
@@ -147,12 +145,7 @@ const harness = (
     const remembered = model("openai-codex", "gpt-5.6-sol");
     const rememberedPreference = preferenceOf(remembered, "high");
     const alternate = model("xai", "grok-code");
-    const available = new Map(
-      Arr.map(
-        [initial, remembered, alternate],
-        (value) => [`${value.provider}/${value.id}`, value] as const,
-      ),
-    );
+    const available = [initial, remembered, alternate];
     let activeModel = initial;
     let thinkingLevel: "low" | "medium" | "high" = "low";
     const notify = vi.fn<ExtensionContext["ui"]["notify"]>();
@@ -200,19 +193,17 @@ const harness = (
       return thinkingLevel;
     };
     const host = recordingExtensionHost({}, { setModel, getThinkingLevel, setThinkingLevel });
-    const getEntries = () => {
-      if (options.sessionReadFailure === "entries" || options.sessionReadFailure === "both") {
-        throw new Error("entries read failed");
-      }
-      return [...(options.entries ?? [])];
-    };
-    const getLeafId = () => {
-      if (options.sessionReadFailure === "leaf" || options.sessionReadFailure === "both") {
-        throw new Error("leaf read failed");
-      }
-      if (options.leafId !== undefined) return options.leafId;
-      return options.entries?.at(-1)?.id ?? null;
-    };
+    const sessionField =
+      <A>(field: "entries" | "leaf", read: () => A) =>
+      () => {
+        if (options.sessionReadFailure === field || options.sessionReadFailure === "both")
+          throw new Error(`${field} read failed`);
+        return read();
+      };
+    const getEntries = sessionField("entries", () => [...(options.entries ?? [])]);
+    const getLeafId = sessionField("leaf", () =>
+      options.leafId === undefined ? (options.entries?.at(-1)?.id ?? null) : options.leafId,
+    );
     const ctx = extensionContextFixture({
       cwd,
       get model() {
@@ -221,7 +212,7 @@ const harness = (
       },
       modelRegistry: {
         find(provider: string, id: string) {
-          return available.get(`${provider}/${id}`);
+          return findOrUndefined(available, (item) => item.provider === provider && item.id === id);
         },
       },
       sessionManager: {
@@ -249,7 +240,19 @@ const harness = (
       initial,
       remembered,
       rememberedPreference,
-      seedRememberedPreference: () => writePreference(agentDirectory, cwd, rememberedPreference),
+      seedRememberedPreference: (level?: string) =>
+        Effect.gen(function* () {
+          const target = yield* writePreference(agentDirectory, cwd, rememberedPreference);
+          if (level !== undefined)
+            yield* fs.writeFileString(
+              target,
+              yield* encodeJsonDocument({
+                ...(yield* readPreference(agentDirectory, cwd)),
+                thinkingLevel: level,
+              }),
+            );
+          return target;
+        }),
       readPreference: () => readPreference(agentDirectory, cwd),
       preferenceExists: () => Effect.flatMap(preferencePath(agentDirectory, cwd), fs.exists),
       stampPreference: () =>
@@ -308,6 +311,19 @@ const harness = (
         ),
     };
   });
+
+const delayedModelSwitch = () => {
+  const settlement = deferredPromise();
+  const admitted = deferredPromise();
+  return {
+    harness: harness({
+      setModelSettlement: settlement.promise,
+      onSetModel: () => admitted.resolve(),
+    }),
+    admitted: Effect.promise(() => admitted.promise),
+    release: Effect.sync(() => settlement.resolve()),
+  };
+};
 
 layer(nodeFilePlatformLayer)("directory models application", (it) => {
   it.effect("reports the saved and live selections without applying or saving either", () =>
@@ -400,19 +416,18 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
   it.effect.each(["selection", "external", "replacement"] as const)(
     "does not act on a stale confirmation after a %s change",
     (change) => {
-      const confirmation = Deferred.makeUnsafe<boolean>();
-      const confirmed = Effect.runPromise(Deferred.await(confirmation));
+      const confirmation = deferredPromise<boolean>();
       return Effect.gen(function* () {
-        const opened = yield* Deferred.make<void>();
+        const opened = deferredPromise();
         const h = yield* harness();
         yield* h.seedRememberedPreference();
         yield* h.start("resume");
         h.confirm.mockImplementation(() => {
-          Deferred.doneUnsafe(opened, Effect.void);
-          return confirmed;
+          opened.resolve();
+          return confirmation.promise;
         });
         const pending = yield* h.command("forget").pipe(Effect.forkScoped());
-        yield* Deferred.await(opened);
+        yield* Effect.promise(() => opened.promise);
         const newer = preferenceOf(h.alternate, "medium");
         if (change === "selection") {
           h.select(h.alternate, "medium");
@@ -422,7 +437,7 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
         } else {
           yield* h.start("reload");
         }
-        yield* Deferred.succeed(confirmation, true);
+        confirmation.resolve(true);
         yield* Fiber.join(pending);
         if (change === "replacement") {
           expect(yield* h.readPreference()).toMatchObject(h.rememberedPreference);
@@ -431,7 +446,7 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
           expect(yield* h.readPreference()).toMatchObject(newer);
           expect(h.notices("warning")).not.toHaveLength(0);
         }
-      }).pipe(Effect.ensuring(Deferred.succeed(confirmation, false)));
+      }).pipe(Effect.ensuring(Effect.sync(() => confirmation.resolve(false))));
     },
   );
 
@@ -506,30 +521,20 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
   it.effect.each(["high", "invalid"] as const)(
     "keeps a newer selection saved during setModel when restoring thinking level %s",
     (thinkingLevel) => {
-      const settlement = Deferred.makeUnsafe<void>();
-      const settlementPromise = Effect.runPromise(Deferred.await(settlement));
+      const pending = delayedModelSwitch();
       return Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const admitted = yield* Deferred.make<void>();
-        const h = yield* harness({
-          setModelSettlement: settlementPromise,
-          onSetModel: () => Deferred.doneUnsafe(admitted, Effect.void),
-        });
-        const target = yield* h.seedRememberedPreference();
-        yield* fs.writeFileString(
-          target,
-          yield* encodeJsonDocument({ ...(yield* h.readPreference()), thinkingLevel }),
-        );
+        const h = yield* pending.harness;
+        yield* h.seedRememberedPreference(thinkingLevel);
         const startup = yield* h.start().pipe(Effect.forkScoped());
-        yield* Deferred.await(admitted);
+        yield* pending.admitted;
         const newer = preferenceOf(h.alternate, "medium");
         yield* writePreference(h.agentDirectory, h.cwd, newer);
-        yield* Deferred.succeed(settlement, undefined);
+        yield* pending.release;
         yield* Fiber.join(startup);
 
         expect(h.model()).toEqual(h.remembered);
         expect(yield* h.readPreference()).toMatchObject(newer);
-      }).pipe(Effect.ensuring(Deferred.succeed(settlement, undefined)));
+      }).pipe(Effect.ensuring(pending.release));
     },
   );
 
@@ -580,17 +585,12 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
   );
 
   it.effect("waits for a noncancelable model settlement before a successor session starts", () => {
-    const settlement = Deferred.makeUnsafe<void>();
-    const settlementPromise = Effect.runPromise(Deferred.await(settlement));
+    const pending = delayedModelSwitch();
     return Effect.gen(function* () {
-      const admitted = yield* Deferred.make<void>();
-      const h = yield* harness({
-        setModelSettlement: settlementPromise,
-        onSetModel: () => Deferred.doneUnsafe(admitted, Effect.void),
-      });
+      const h = yield* pending.harness;
       yield* h.seedRememberedPreference();
       const first = yield* h.start().pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* Deferred.await(admitted);
+      yield* pending.admitted;
       const successorSettled = yield* Deferred.make<void>();
       const successor = yield* h
         .start("new")
@@ -602,13 +602,13 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
 
       expect(yield* Deferred.isDone(successorSettled)).toBe(false);
 
-      yield* Deferred.succeed(settlement, undefined);
+      yield* pending.release;
       yield* Fiber.join(first);
       yield* Fiber.join(successor);
       expect(h.setModel).toHaveBeenCalledTimes(1);
       expect(h.thinking()).toBe("high");
       expect(h.notices("warning")).toEqual([]);
-    }).pipe(Effect.ensuring(Deferred.succeed(settlement, undefined)));
+    }).pipe(Effect.ensuring(pending.release));
   });
 
   it.effect("does not warn on a session retired before its runtime is disposed", () =>
@@ -635,11 +635,7 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
 
   it.effect("uses Pi's resolved session context to classify startup freshness", () =>
     Effect.gen(function* () {
-      const cases: ReadonlyArray<{
-        entries: readonly SessionEntry[];
-        leafId?: string;
-        initializes: boolean;
-      }> = [
+      const cases = [
         { entries: [userEntry("user")], initializes: false },
         { entries: [customEntry("custom")], initializes: true },
         {
@@ -807,19 +803,8 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
 
   it.effect("restores a saved model whose thinking level is invalid and warns once", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
       const h = yield* harness();
-      const target = yield* h.seedRememberedPreference();
-      yield* fs.writeFileString(
-        target,
-        yield* encodeJsonDocument({
-          version: 1,
-          cwd: yield* fs.realPath(h.cwd),
-          provider: h.remembered.provider,
-          model: h.remembered.id,
-          thinkingLevel: "High",
-        }),
-      );
+      yield* h.seedRememberedPreference("High");
 
       yield* h.start();
       expect(h.setModel).toHaveBeenCalledWith(h.remembered);

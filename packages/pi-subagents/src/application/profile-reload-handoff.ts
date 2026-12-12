@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Schema from "effect/Schema";
+import { invokeBestEffort, invokeHostCallback } from "pi-cosmic-core/host-session";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import * as Arr from "effect/Array";
 import { PROFILE_IDS } from "../profiles/model.ts";
@@ -39,40 +40,31 @@ const decodeEnvelope = decodeUnknownOrUndefined(
   { onExcessProperty: "error" },
 );
 
-const deleteEnvelope = (): void => {
-  try {
-    Reflect.deleteProperty(globalThis, PROFILE_RELOAD_HANDOFF_KEY);
-  } catch {}
-};
+const deleteEnvelope = () =>
+  invokeBestEffort(() => Reflect.deleteProperty(globalThis, PROFILE_RELOAD_HANDOFF_KEY));
 
 /** The handoff slot as it is; a missing slot or an accessor has no value. */
-const readEnvelope = (): PropertyDescriptor | undefined => {
-  try {
-    return Object.getOwnPropertyDescriptor(globalThis, PROFILE_RELOAD_HANDOFF_KEY);
-  } catch {
-    return undefined;
-  }
-};
+const readEnvelope = () =>
+  invokeHostCallback(
+    () => Object.getOwnPropertyDescriptor(globalThis, PROFILE_RELOAD_HANDOFF_KEY),
+    undefined,
+  );
 
-const writeEnvelope = ({ value }: Pick<PropertyDescriptor, "value">): void => {
-  try {
+const writeEnvelope = ({ value }: Pick<PropertyDescriptor, "value">) =>
+  invokeBestEffort(() =>
     Reflect.defineProperty(globalThis, PROFILE_RELOAD_HANDOFF_KEY, {
       configurable: true,
       enumerable: true,
       writable: true,
       value,
-    });
-  } catch {}
-};
+    }),
+  );
 
-export const profileReloadSessionKey = (ctx: ExtensionContext): string | undefined => {
-  try {
+export const profileReloadSessionKey = (ctx: ExtensionContext): string | undefined =>
+  invokeHostCallback(() => {
     const sessionId = ctx.sessionManager.getSessionId();
     return isProfileReloadSessionKey(sessionId) ? sessionId : undefined;
-  } catch {
-    return undefined;
-  }
-};
+  }, undefined);
 
 /** A session's captured handoff and what still decodes from it. */
 export interface ProfileReloadCapture {
@@ -139,22 +131,16 @@ export const sessionRestoreNotice = (resets: SessionProfileRestoreResets): strin
     ...(resets.profileSet ? ["profile set"] : []),
     ...(resets.delegation ? ["delegation mode"] : []),
   ];
-  return Arr.join(
-    [
-      ...(reset.length > 0
-        ? [`Subagents reset this session's ${listed(reset)} to the saved configuration.`]
-        : []),
-      ...(resets.readOnly.length > 0
-        ? [
-            `The ${listed(resets.readOnly)} ${resets.readOnly.length === 1 ? "route stays" : "routes stay"} read-only.`,
-          ]
-        : []),
-      ...(resets.nesting
-        ? [
-            "Invalid session nesting limits were brought within their bounds or set to their minimum.",
-          ]
-        : []),
-    ],
-    " ",
-  );
+  const notices: string[] = [];
+  if (reset.length > 0)
+    notices.push(`Subagents reset this session's ${listed(reset)} to the saved configuration.`);
+  if (resets.readOnly.length > 0)
+    notices.push(
+      `The ${listed(resets.readOnly)} ${resets.readOnly.length === 1 ? "route stays" : "routes stay"} read-only.`,
+    );
+  if (resets.nesting)
+    notices.push(
+      "Invalid session nesting limits were brought within their bounds or set to their minimum.",
+    );
+  return Arr.join(notices, " ");
 };

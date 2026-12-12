@@ -1,29 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import type * as Schema from "effect/Schema";
 import { ProjectionError } from "pi-cosmic-core";
-import {
-  capturedTelemetrySnapshot,
-  makeCapturedLogger,
-  provideBuiltLayer,
-} from "pi-cosmic-core/testing";
-import { type ResolvedSubagentConfig } from "../src/config/options.ts";
+import { capturedTelemetrySnapshot, makeCapturedLogger } from "pi-cosmic-core/testing";
 import {
   decodeSubagentConfig,
   subagentConfigDecoder,
   type DecodedSubagentConfig,
 } from "../src/config/schema.ts";
-import { SubagentConfigStore, type SubagentConfigStoreContract } from "../src/config/store.ts";
 import { resolvePiModelSelector } from "../src/run/model-catalog.ts";
 import { isProfileModelSelector, type ProfileCandidate } from "../src/profiles/model.ts";
 import { resolveProfilePlan } from "../src/profiles/resolve.ts";
 import {
-  SubagentProfileService,
-  subagentProfileServiceLayer,
-  type SubagentProfileLayerOptions,
-} from "../src/profiles/service.ts";
-import {
+  captureStartup as captureLoaded,
   jsonObject,
   resolveTestConfig,
   type ConfigDocumentValue,
@@ -38,14 +27,11 @@ describe("Pi catalog selector classification", () => {
     { provider: "p", id: "model" },
   ];
   it("prefers exact spelling and reports case-insensitive collisions", () => {
-    expect(resolvePiModelSelector("p/Model", catalog)).toMatchObject({
-      kind: "resolved",
-      id: "Model",
-    });
-    expect(resolvePiModelSelector("Model", catalog)).toMatchObject({
-      kind: "resolved",
-      id: "Model",
-    });
+    for (const selector of ["p/Model", "Model"])
+      expect(resolvePiModelSelector(selector, catalog)).toMatchObject({
+        kind: "resolved",
+        id: "Model",
+      });
     for (const selector of ["MODEL", "P/MODEL"])
       expect(resolvePiModelSelector(selector, catalog)).toEqual({
         kind: "ambiguous",
@@ -71,50 +57,6 @@ const candidate = (value: Partial<ProfileCandidate> = {}) =>
   profileCandidate("parent", { effort: "default", ...value });
 const invalidRoutes = (decoded: DecodedSubagentConfig) =>
   decoded.invalidProfileSetRoutes.default ?? [];
-
-const unexpectedStoreCall = () =>
-  Effect.die(new Error("Profile service tests only load configuration."));
-
-const loadedConfigStore = (config: ResolvedSubagentConfig): SubagentConfigStoreContract => {
-  return {
-    load: () => Effect.succeed(config),
-    inspect: unexpectedStoreCall,
-    patchSessionHost: unexpectedStoreCall,
-    patchProfile: unexpectedStoreCall,
-    restoreProfileDeclaration: unexpectedStoreCall,
-    patchDefaultProfileSet: unexpectedStoreCall,
-    createProfileSetFromSnapshot: unexpectedStoreCall,
-    copyProfileSet: unexpectedStoreCall,
-    renameProfileSet: unexpectedStoreCall,
-    deleteProfileSet: unexpectedStoreCall,
-    patchWriterWorkspace: unexpectedStoreCall,
-    patchNesting: unexpectedStoreCall,
-    patchDelegation: unexpectedStoreCall,
-  };
-};
-
-const captureLoaded = (
-  config: ResolvedSubagentConfig,
-  options: Partial<SubagentProfileLayerOptions> = {},
-  telemetry: Layer.Layer<never> = Layer.empty,
-) =>
-  SubagentProfileService.use((service) => service.capture).pipe(
-    provideBuiltLayer(
-      subagentProfileServiceLayer({
-        cwd: "/repo",
-        agentDirectory: "/agent",
-        projectTrusted: true,
-        ...options,
-      }).pipe(
-        Layer.provide(
-          Layer.merge(
-            Layer.succeed(SubagentConfigStore, SubagentConfigStore.of(loadedConfigStore(config))),
-            telemetry,
-          ),
-        ),
-      ),
-    ),
-  );
 
 const environment = {
   availablePiModels: [
@@ -310,18 +252,17 @@ describe("subagent v6 profile configuration and resolution", () => {
   });
 
   it("moves soft efforts to the nearest level the model supports", () => {
-    const explorer = resolveTestConfig(
-      document({ profiles: { explorer: candidate({ model: "openai/gpt-review" }) } }),
-    );
-    expect(resolveProfilePlan("explorer", explorer, environment)).toMatchObject({
-      attempts: [{ effort: "medium", effortWasExplicit: false }],
-    });
-    const planner = resolveTestConfig(
-      document({ profiles: { planner: candidate({ model: "openai/gpt-review" }) } }),
-    );
-    expect(resolveProfilePlan("planner", planner, environment)).toMatchObject({
-      attempts: [{ effort: "high", effortWasExplicit: false }],
-    });
+    for (const [id, effort] of [
+      ["explorer", "medium"],
+      ["planner", "high"],
+    ] as const) {
+      const profiles = { [id]: candidate({ model: "openai/gpt-review" }) };
+      expect(
+        resolveProfilePlan(id, resolveTestConfig(document({ profiles })), environment),
+      ).toMatchObject({
+        attempts: [{ effort, effortWasExplicit: false }],
+      });
+    }
   });
 
   it("keeps exploration low effort, fresh, and read-only by default", () => {

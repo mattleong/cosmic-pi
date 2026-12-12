@@ -54,6 +54,24 @@ const askFails = (
   Effect.exit(Effect.tryPromise((signal) => capability.ask(request, askOwner, signal))).pipe(
     Effect.map(Exit.isFailure),
   );
+const serve = (
+  events: QuestionnaireEvents,
+  service: Effect.Success<ReturnType<typeof acquireService>>,
+  capture?: (signal: AbortSignal) => void,
+) =>
+  registerQuestionnaireCapability({
+    events,
+    sessionId: "root",
+    generation: "one",
+    isCurrent: () => true,
+    run: (effect, signal) => {
+      capture?.(signal);
+      return Effect.runPromise(effect.pipe(Effect.provideService(AskUserService, service)), {
+        signal,
+      });
+    },
+  });
+
 const queries = makeSessionCapabilityProtocol({ version: 1 });
 it("decodes bounded structured transport data and rejects hostile or semantically invalid requests", () => {
   expect(decodeQuestionnaireRequest(request)).toEqual(request);
@@ -72,6 +90,17 @@ it("decodes bounded structured transport data and rejects hostile or semanticall
     hostile({}, "questions"),
   ])
     expect(decodeQuestionnaireRequest(input)).toBeUndefined();
+  const read = vi.fn(() => "unused");
+  const later = {
+    get key() {
+      return read();
+    },
+  };
+  expect(decodeQuestionnaireRequest({ questions: [{}, later] })).toBeUndefined();
+  expect(
+    decodeQuestionnaireOutcome({ outcome: "submitted", answers: [{}, later] }),
+  ).toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
   for (const input of [{ outcome: "cancelled", answers: answer.answers }, hostile({}, "answers")])
     expect(decodeQuestionnaireOutcome(input)).toBeUndefined();
 });
@@ -216,17 +245,8 @@ it.effect("cancel synchronously aborts its owner and acknowledges only after own
       ),
     );
     let signal: AbortSignal | undefined;
-    const dispose = registerQuestionnaireCapability({
-      events: bus,
-      sessionId: "root",
-      generation: "one",
-      isCurrent: () => true,
-      run: (effect, ownerSignal) => {
-        signal = ownerSignal;
-        return Effect.runPromise(effect.pipe(Effect.provideService(AskUserService, service)), {
-          signal: ownerSignal,
-        });
-      },
+    const dispose = serve(bus, service, (ownerSignal) => {
+      signal = ownerSignal;
     });
     const capability = sessionCapability(bus);
     const asking = capability.ask(request, owner, yield* Effect.abortSignal).then(
@@ -288,16 +308,7 @@ for (const scenario of [
           ),
         );
         const service = yield* acquireService(askUserHost(h.ctx, createAskUserDialogBridge()));
-        const dispose = registerQuestionnaireCapability({
-          events: bus,
-          sessionId: "root",
-          generation: "one",
-          isCurrent: () => true,
-          run: (effect, signal) =>
-            Effect.runPromise(effect.pipe(Effect.provideService(AskUserService, service)), {
-              signal,
-            }),
-        });
+        const dispose = serve(bus, service);
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             restore.resolve();
@@ -409,14 +420,7 @@ it.effect("an owned questionnaire reports shown once it opens, not while it is q
         ? Deferred.succeed(firstOpen, undefined).pipe(Effect.andThen(Deferred.await(firstAnswer)))
         : Effect.succeed(answer),
     );
-    const dispose = registerQuestionnaireCapability({
-      events: bus,
-      sessionId: "root",
-      generation: "one",
-      isCurrent: () => true,
-      run: (effect, signal) =>
-        Effect.runPromise(effect.pipe(Effect.provideService(AskUserService, service)), { signal }),
-    });
+    const dispose = serve(bus, service);
     const capability = queryQuestionnaireCapability(bus, "root")!;
     const shown: string[] = [];
     const signal = yield* Effect.abortSignal;

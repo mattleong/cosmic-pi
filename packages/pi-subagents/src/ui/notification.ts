@@ -1,5 +1,4 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -16,7 +15,6 @@ import {
   bodyIndent,
   expandedRowsBody,
   factRowLines,
-  indentedBody,
   indentedLines,
   pad,
 } from "./agent-text.ts";
@@ -216,16 +214,9 @@ const notificationHeading = (
   };
 };
 
-/** Whether the details carry words to show: a question its text, a completion a run. */
-const hasDisplayCopy = (details: NoticeDetails | undefined): boolean =>
-  details !== undefined &&
-  (details.kind === "completed"
-    ? details.runs.length > 0
-    : details.kind !== "question" || details.question !== undefined);
-
 interface NoticeBody {
   /** The rows beneath the heading: the words agents wrote and short notes. */
-  readonly rows: (width: number) => string[];
+  readonly rows: (width: number, expanded: boolean, indent: number) => string[];
   /** Technical facts shown only expanded, in the `Details` section. */
   readonly facts: ReadonlyArray<string>;
   /**
@@ -254,13 +245,11 @@ const reportsLabel = (runs: CompletedDetails["runs"], compact: boolean): string 
 const completedBody = (
   runs: CompletedDetails["runs"],
   theme: Theme,
-  expanded: boolean,
-  indent: number,
   compact: boolean,
 ): NoticeBody => {
   const [only] = runs;
   return {
-    rows: (width) =>
+    rows: (width, expanded, indent) =>
       // A failure's words are its heading issue and that issue's detail.
       runs.length === 1 && only !== undefined
         ? [
@@ -293,85 +282,70 @@ const completedBody = (
   };
 };
 
-const stoppedBody = (
-  details: StoppedDetails,
-  theme: Theme,
-  expanded: boolean,
-  indent: number,
-): NoticeBody => {
+const stoppedBody = (details: StoppedDetails, theme: Theme): NoticeBody => {
   const stopped = details.runs;
   const hidden = details.total - stopped.length;
-  const lead = pad(indent);
-  const note = (width: number) =>
-    indentedLines(
-      theme.fg("muted", "They won't report; partial work they left in the checkout remains."),
-      width,
-      indent,
-    );
   return {
-    rows: (width) =>
-      expanded
-        ? [
-            ...Arr.map(stopped, (run) =>
-              clipToWidth(
-                `${lead}${theme.fg("muted", managerActivityGlyph("stopped"))} ${sanitizeTerminalLine(run.name)} ${theme.fg("muted", `· was ${sanitizeTerminalLine(run.state)}`)}`,
-                width,
-              ),
-            ),
-            ...(hidden > 0
-              ? [clipToWidth(theme.fg("dim", `${lead}… ${countLabel(hidden, "more")}`), width)]
-              : []),
-            ...note(width),
-          ]
-        : note(width),
+    rows: (width, expanded, indent) => {
+      const note = indentedLines(
+        theme.fg("muted", "They won't report; partial work they left in the checkout remains."),
+        width,
+        indent,
+      );
+      if (!expanded) return note;
+      const lead = pad(indent);
+      return [
+        ...Arr.map(stopped, (run) =>
+          clipToWidth(
+            `${lead}${theme.fg("muted", managerActivityGlyph("stopped"))} ${sanitizeTerminalLine(run.name)} ${theme.fg("muted", `· was ${sanitizeTerminalLine(run.state)}`)}`,
+            width,
+          ),
+        ),
+        ...(hidden > 0
+          ? [clipToWidth(theme.fg("dim", `${lead}… ${countLabel(hidden, "more")}`), width)]
+          : []),
+        ...note,
+      ];
+    },
     facts: Arr.flatMap(stopped, (run) => agentFactLines(run.name, [run.id])),
     ...(stopped.length > 0 && { expandLabel: countLabel(details.total, "stopped run") }),
   };
 };
 
-const peersBody = (
-  details: PeerDetails,
-  theme: Theme,
-  expanded: boolean,
-  indent: number,
-  compact: boolean,
-) =>
-  ({
-    // Collapsed, each peer keeps one clipped row; expanded, its whole task wraps beneath it.
-    rows: (width: number) =>
-      Arr.flatMap(expanded ? details.peers : details.peers.slice(0, 3), (peer) =>
-        factRowLines(
+const peersBody = (details: PeerDetails, theme: Theme, compact: boolean): NoticeBody => ({
+  // Collapsed, each peer keeps one clipped row; expanded, its whole task wraps beneath it.
+  rows: (width, expanded, indent) =>
+    Arr.flatMap(expanded ? details.peers : details.peers.slice(0, 3), (peer) =>
+      factRowLines(
+        [
+          [sanitizeTerminalLine(peer.name), "toolTitle"],
           [
-            [sanitizeTerminalLine(peer.name), "toolTitle"],
-            [
-              ` · ${sanitizeTerminalLine(peer.ownership)} · ${sanitizeTerminalLine(peer.state)}${peer.task ? ` · ${sanitizeTerminalLine(peer.task)}` : ""}`,
-              "muted",
-            ],
+            ` · ${sanitizeTerminalLine(peer.ownership)} · ${sanitizeTerminalLine(peer.state)}${peer.task ? ` · ${sanitizeTerminalLine(peer.task)}` : ""}`,
+            "muted",
           ],
-          width,
-          theme,
-          expanded,
-          { indent },
-        ),
+        ],
+        width,
+        theme,
+        expanded,
+        { indent },
       ),
-    facts: [
-      ...(details.ownership ? [`This agent: ${details.ownership}`] : []),
-      ...Arr.flatMap(details.peers, (peer) => agentFactLines(peer.name, [peer.id])),
-    ],
-    // Expansion wraps each peer's whole task and names this agent's role and each peer's ID; a
-    // collapsed compact notice hides the peers themselves.
-    ...((details.ownership !== undefined || details.peers.length > 0) && {
-      expandLabel:
-        compact && details.peers.length > 0
-          ? "agents"
-          : details.peers.length > 3
-            ? countLabel(details.peers.length, "peer")
-            : "details",
-    }),
-    label: "Agents",
-  }) satisfies NoticeBody;
-
-/** The body a notice shows below its heading; undefined when its details carry no display copy. */
+    ),
+  facts: [
+    ...(details.ownership ? [`This agent: ${details.ownership}`] : []),
+    ...Arr.flatMap(details.peers, (peer) => agentFactLines(peer.name, [peer.id])),
+  ],
+  // Expansion wraps each peer's whole task and names this agent's role and each peer's ID; a
+  // collapsed compact notice hides the peers themselves.
+  ...((details.ownership !== undefined || details.peers.length > 0) && {
+    expandLabel:
+      compact && details.peers.length > 0
+        ? "agents"
+        : details.peers.length > 3
+          ? countLabel(details.peers.length, "peer")
+          : "details",
+  }),
+  label: "Agents",
+});
 /**
  * A question's body: its `asks:` line quotes it, so the body shows the whole question only when
  * that quote is cut, then its ID in `Details`.
@@ -380,14 +354,12 @@ const questionBody = (
   details: QuestionDetails,
   question: string,
   theme: Theme,
-  expanded: boolean,
-  indent: number,
   compact: boolean,
   status: QuestionRowStatus,
 ): NoticeBody => {
   const cut = status !== "pending" || questionCut(details);
   return {
-    rows: (width) => [
+    rows: (width, expanded, indent) => [
       ...(cut ? agentTextLines(question, width, theme, { expanded, indent }) : []),
       ...(details.questionCut
         ? indentedLines(theme.fg("muted", "Shown up to its display limit"), width, indent)
@@ -401,20 +373,19 @@ const questionBody = (
   };
 };
 
+/** A notice without display copy falls back to the message as received. */
 const noticeBody = (
   details: NoticeDetails | undefined,
   theme: Theme,
-  expanded: boolean,
-  indent: number,
   compact: boolean,
   status: QuestionRowStatus,
 ): NoticeBody | undefined => {
   if (details?.kind === "completed" && details.runs.length > 0)
-    return completedBody(details.runs, theme, expanded, indent, compact);
+    return completedBody(details.runs, theme, compact);
   if (details?.kind === "question" && details.question !== undefined)
-    return questionBody(details, details.question, theme, expanded, indent, compact, status);
-  if (details?.kind === "stopped") return stoppedBody(details, theme, expanded, indent);
-  if (details?.kind === "peers") return peersBody(details, theme, expanded, indent, compact);
+    return questionBody(details, details.question, theme, compact, status);
+  if (details?.kind === "stopped") return stoppedBody(details, theme);
+  if (details?.kind === "peers") return peersBody(details, theme, compact);
   return undefined;
 };
 
@@ -428,36 +399,21 @@ export const presentSubagentNotification = (
   const envelope = Option.getOrUndefined(decodeMessageEnvelope(input));
   const details = Option.getOrUndefined(decodeDetails(envelope?.details));
   const presentation = notificationHeading(details, status);
-  // Without a display copy, expansion keeps the notice as the agent received it.
-  if (!hasDisplayCopy(details))
+  const body = noticeBody(details, theme, options.collapsedStyle === "compact", status);
+  if (!body)
     return {
       ...presentation,
       expandLabel: details?.kind === "question" ? "question" : "message",
       expanded: () => receivedMessageBody(theme, envelope?.content),
     };
-  const compact = options.collapsedStyle === "compact";
-  const shape = noticeBody(details, theme, true, 0, compact, status);
   return {
     ...presentation,
-    ...(shape?.expandLabel !== undefined && { expandLabel: shape.expandLabel }),
-    ...(shape?.label !== undefined && { bodyLabel: shape.label }),
+    ...(body.expandLabel !== undefined && { expandLabel: body.expandLabel }),
+    ...(body.label !== undefined && { bodyLabel: body.label }),
     collapsed: () =>
-      composeToolComponent(
-        (width) =>
-          noticeBody(
-            details,
-            theme,
-            false,
-            bodyIndent({ ...options, expanded: false }),
-            compact,
-            status,
-          )?.rows(width) ?? [],
+      composeToolComponent((width) =>
+        body.rows(width, false, bodyIndent({ ...options, expanded: false })),
       ),
-    expanded: () => {
-      const body = noticeBody(details, theme, true, 0, compact, status);
-      return body
-        ? expandedRowsBody(theme, body.rows, body.facts)
-        : indentedBody(theme, new Text("", 0, 0));
-    },
+    expanded: () => expandedRowsBody(theme, (width) => body.rows(width, true, 0), body.facts),
   };
 };

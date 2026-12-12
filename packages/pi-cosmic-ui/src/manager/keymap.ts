@@ -5,6 +5,8 @@ import {
   matchesKey,
   type KeyId,
 } from "@earendil-works/pi-tui";
+import type { ListMotion } from "./list-navigation.ts";
+import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
@@ -20,16 +22,9 @@ export type FullScreenSelectionKeybindingId =
   | "tui.select.cancel";
 
 export type FullScreenAction =
+  | ListMotion
   | "cancel"
   | "confirm"
-  | "up"
-  | "down"
-  | "half-page-up"
-  | "half-page-down"
-  | "full-page-up"
-  | "full-page-down"
-  | "first"
-  | "last"
   | "back"
   | "forward"
   | "previous-pane"
@@ -77,23 +72,10 @@ const SELECTION_MOTIONS: ReadonlyArray<
   [Key.pageDown, "full-page-down", "tui.select.pageDown"],
 ];
 
-export const FULL_SCREEN_NAVIGATION_SHORTCUTS: ReadonlySet<string> = new Set([
-  "g",
-  "G",
-  "j",
-  "k",
-  "h",
-  "l",
-  "/",
-  "q",
-  "Q",
-  "?",
-]);
-
 const NAVIGATION_KEYS: ReadonlyArray<readonly [FullScreenAction, ReadonlyArray<string>, KeyId?]> = [
   ["last", ["G"]],
-  ["up", ["k"]],
   ["down", ["j"]],
+  ["up", ["k"]],
   ["previous-pane", [], Key.shift("tab")],
   ["next-pane", [], Key.tab],
   ["back", ["h"], Key.left],
@@ -105,101 +87,10 @@ const NAVIGATION_KEYS: ReadonlyArray<readonly [FullScreenAction, ReadonlyArray<s
   ["help", ["?"]],
 ];
 
-interface KeyInput {
-  readonly data: string;
-  readonly printable: string | undefined;
-  readonly configured: (id: FullScreenSelectionKeybindingId) => boolean;
-}
-
-const keyInput = (data: string, options: FullScreenKeymapOptions): KeyInput => {
-  const { mode, matchesKeybinding } = options;
-  const printable = decodeFullScreenPrintable(data);
-  const textOwnsPrintable = (mode === "search" || mode === "text-input") && printable !== undefined;
-  const sharedActionOwnsPrintable =
-    mode === "navigation" &&
-    printable !== undefined &&
-    FULL_SCREEN_NAVIGATION_SHORTCUTS.has(printable);
-  return {
-    data,
-    printable,
-    configured: (id) =>
-      !textOwnsPrintable && !sharedActionOwnsPrintable && Boolean(matchesKeybinding?.(data, id)),
-  };
-};
-
-const isReserved = (
-  { printable }: KeyInput,
-  reservedKeys: ReadonlySet<string> | undefined,
-): boolean => printable !== undefined && reservedKeys?.has(printable) === true;
-
-const shortcut = ({ data, printable }: KeyInput): FullScreenResolution | undefined =>
-  printable === undefined || isKeyRepeat(data)
-    ? undefined
-    : FullScreenResolution.Shortcut({ key: printable });
-
-const cancels = ({ data, configured }: KeyInput): boolean =>
-  matchesKey(data, Key.escape) || configured("tui.select.cancel");
-
-const confirms = ({ data, configured }: KeyInput): boolean =>
-  matchesKey(data, Key.enter) || configured("tui.select.confirm");
-
-const selectionMotion = ({ data, configured }: KeyInput): FullScreenResolution | undefined => {
-  for (const [key, motion, id] of SELECTION_MOTIONS)
-    if (matchesKey(data, key) || (id !== undefined && configured(id))) return action(motion);
-  return undefined;
-};
-
-const navigationKey = ({ data, printable }: KeyInput): FullScreenResolution | undefined => {
-  for (const [motion, printables, key] of NAVIGATION_KEYS)
-    if (
-      (printable !== undefined && printables.includes(printable)) ||
-      (key !== undefined && matchesKey(data, key))
-    )
-      return action(motion);
-  return undefined;
-};
-
-const resolveConfirmation = (
-  input: KeyInput,
-  reservedKeys: ReadonlySet<string> | undefined,
-): FullScreenResolution | undefined => {
-  if (isReserved(input, reservedKeys)) return shortcut(input);
-  if (isKeyRepeat(input.data)) return undefined;
-  if (cancels(input) || (input.printable !== undefined && Str.toLowerCase(input.printable) === "q"))
-    return action("cancel");
-  return confirms(input) ? action("confirm") : undefined;
-};
-
-const resolveBusy = (input: KeyInput): FullScreenResolution | undefined => {
-  if (cancels(input)) return action("cancel");
-  return input.printable !== undefined && Str.toLowerCase(input.printable) === "q"
-    ? action("quit")
-    : undefined;
-};
-
-const resolveTextInput = (input: KeyInput): FullScreenResolution | undefined => {
-  if (cancels(input)) return action("cancel");
-  return confirms(input) ? action("confirm") : undefined;
-};
-
-const resolveSearch = (input: KeyInput): FullScreenResolution | undefined => {
-  if (cancels(input)) return action("cancel");
-  if (confirms(input)) return action("confirm");
-  return input.printable === undefined ? selectionMotion(input) : undefined;
-};
-
-const MODE_RESOLVERS = {
-  confirmation: resolveConfirmation,
-  busy: resolveBusy,
-  "text-input": resolveTextInput,
-  search: resolveSearch,
-} satisfies Record<
-  Exclude<FullScreenMode, "navigation">,
-  (
-    input: KeyInput,
-    reservedKeys: ReadonlySet<string> | undefined,
-  ) => FullScreenResolution | undefined
->;
+export const FULL_SCREEN_NAVIGATION_SHORTCUTS: ReadonlySet<string> = new Set([
+  "g",
+  ...Arr.flatMap(NAVIGATION_KEYS, ([, keys]) => keys),
+]);
 
 export class FullScreenKeymap {
   private pendingFirst = false;
@@ -210,26 +101,43 @@ export class FullScreenKeymap {
 
   resolve(data: string, options: FullScreenKeymapOptions): FullScreenResolution | undefined {
     const pendingFirst = this.pendingFirst;
-    this.pendingFirst = false;
-    const input = keyInput(data, options);
-    if (options.mode === "navigation")
-      return this.resolveNavigation(input, options.reservedKeys, pendingFirst);
-    return MODE_RESOLVERS[options.mode](input, options.reservedKeys);
-  }
+    this.resetChord();
+    const { mode, matchesKeybinding, reservedKeys } = options;
+    const printable = decodeFullScreenPrintable(data);
+    if (
+      (mode === "navigation" || mode === "confirmation") &&
+      printable !== undefined &&
+      reservedKeys?.has(printable)
+    )
+      return isKeyRepeat(data) ? undefined : FullScreenResolution.Shortcut({ key: printable });
+    if (mode === "confirmation" && isKeyRepeat(data)) return undefined;
 
-  private resolveNavigation(
-    input: KeyInput,
-    reservedKeys: ReadonlySet<string> | undefined,
-    pendingFirst: boolean,
-  ): FullScreenResolution | undefined {
-    if (isReserved(input, reservedKeys)) return shortcut(input);
-    if (cancels(input)) return action("cancel");
-    if (confirms(input)) return action("confirm");
-    const motion = selectionMotion(input);
-    if (motion) return motion;
-    return input.printable === "g"
-      ? this.firstChord(input.data, pendingFirst)
-      : navigationKey(input);
+    // Text entry and shared navigation keys take precedence over configured selection aliases.
+    const typing = mode === "search" || mode === "text-input";
+    const reserved =
+      printable !== undefined &&
+      (typing || (mode === "navigation" && FULL_SCREEN_NAVIGATION_SHORTCUTS.has(printable)));
+    const configured = (id: FullScreenSelectionKeybindingId) =>
+      !reserved && matchesKeybinding?.(data, id);
+    if (matchesKey(data, Key.escape) || configured("tui.select.cancel")) return action("cancel");
+    if (mode === "busy" || mode === "confirmation") {
+      if (printable && Str.toLowerCase(printable) === "q")
+        return action(mode === "busy" ? "quit" : "cancel");
+      if (mode === "busy") return undefined;
+    }
+    if (matchesKey(data, Key.enter) || configured("tui.select.confirm")) return action("confirm");
+    if (mode !== "navigation" && (mode !== "search" || printable !== undefined)) return undefined;
+    for (const [key, motion, id] of SELECTION_MOTIONS)
+      if (matchesKey(data, key) || (id && configured(id))) return action(motion);
+    if (mode === "search") return undefined;
+    if (printable === "g") return this.firstChord(data, pendingFirst);
+    for (const [motion, printables, key] of NAVIGATION_KEYS)
+      if (
+        (printable !== undefined && printables.includes(printable)) ||
+        (key !== undefined && matchesKey(data, key))
+      )
+        return action(motion);
+    return undefined;
   }
 
   private firstChord(data: string, pendingFirst: boolean): FullScreenResolution | undefined {

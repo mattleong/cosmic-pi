@@ -156,18 +156,14 @@ function child(call: NativeCodemodeCall, phase: CompactPhase, cwd: string): Comp
 }
 
 type NativeChildren = NonNullable<CompactSummary["children"]>;
-const childrenByEvidence = new WeakMap<NativeCallEvidence, Map<string, NativeChildren>>();
+const childrenByEvidence = Fn.memoize(() => new Map<string, NativeChildren>());
 
 export function nativeCodemodeChildren(
   evidence: NativeCallEvidence,
   phase: CompactPhase,
   cwd: string,
 ): NativeChildren {
-  let projected = childrenByEvidence.get(evidence);
-  if (!projected) {
-    projected = new Map();
-    childrenByEvidence.set(evidence, projected);
-  }
+  const projected = childrenByEvidence(evidence);
   const key = `${phase}\0${cwd}`;
   const cached = projected.get(key);
   if (cached) return cached;

@@ -6,6 +6,7 @@ import type { Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
 import {
+  type CodePreviewShellOptions,
   expandedSection,
   isRejectedEmptyCall,
   previewHeadingText,
@@ -18,6 +19,11 @@ import {
   type ToolHeader,
 } from "pi-cosmic-ui/tool";
 import { countLabel } from "pi-cosmic-core/display";
+
+type ExpandedContent<State> = NonNullable<
+  CodePreviewShellOptions<unknown, unknown, State>["expandedContent"]
+>;
+export type RowResultRenderer<State> = NonNullable<ExpandedContent<State>["renderResult"]>;
 
 interface PreviewRenderContext {
   readonly expanded: boolean;

@@ -21,7 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
-import * as Option from "effect/Option";
+import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import type * as Scope from "effect/Scope";
 import {
   childCoordinationToolNames,
@@ -180,14 +180,7 @@ export function childProcessEnvironment(
       [RUNTIME_API_KEY_ENV]: Redacted.value(request.runtimeApiKey),
       [RUNTIME_API_PROVIDER_ENV]: Fn.pipe(
         request.model,
-        Str.slice(
-          0,
-          Fn.pipe(
-            request.model,
-            Str.indexOf("/"),
-            Option.getOrElse(() => -1),
-          ),
-        ),
+        Str.slice(0, indexOfFrom(request.model, "/", 0)),
       ),
     }),
   };
@@ -320,9 +313,8 @@ const acquireChild = Effect.fn("ChildProcess.acquire")(function* (
     fs.writeFile(promptPath, request.systemPrompt, { encoding: "utf8", mode: 0o600 }),
   );
   const sessionFile =
-    request.resumeSessionFile === undefined && request.context === "fork"
-      ? yield* createForkedSession(request, runDir)
-      : undefined;
+    request.resumeSessionFile ??
+    (request.context === "fork" ? yield* createForkedSession(request, runDir) : undefined);
 
   const packageDir = getPackageDir();
   const cliEntry = nodePath.join(packageDir, "dist", "bundle", "cli.js");
@@ -347,11 +339,7 @@ const acquireChild = Effect.fn("ChildProcess.acquire")(function* (
     request.projectTrusted ? "--approve" : "--no-approve",
     "--extension",
     extensionPath,
-    ...(request.resumeSessionFile
-      ? ["--session", request.resumeSessionFile]
-      : sessionFile
-        ? ["--session", sessionFile]
-        : ["--session-dir", runDir]),
+    ...(sessionFile ? ["--session", sessionFile] : ["--session-dir", runDir]),
   ];
   // A Rex block runs Pi's interactive SDK host; a headless child runs the bundled RPC CLI.
   // Both receive exactly the same session arguments. Writers stay headless whatever the

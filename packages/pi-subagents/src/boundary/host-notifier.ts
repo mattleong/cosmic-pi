@@ -7,14 +7,7 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
 import { type SessionWakeDelivery } from "pi-cosmic-core/host-wake";
 import { MAX_NOTIFICATION_CHARS } from "../run/limits.ts";
-import type {
-  SubagentNextCandidate,
-  SubagentReportArchive,
-  SubagentReportTruncation,
-  SubagentUsage,
-  SubagentUserGuidance,
-  SubagentWorkspaceOutcome,
-} from "../run/model.ts";
+import type { SubagentRunView, SubagentUsage } from "../run/model.ts";
 import { indentQuestionLines, proposalGuidance, runResourceFacts } from "../tools/format.ts";
 import { completionNoticeRuns, reportPartlySaved } from "../ui/notice-facts.ts";
 import { displayName, noticeName, noticeText, type NoticeDetails } from "../ui/notice-details.ts";
@@ -28,33 +21,29 @@ import {
   type RunBlock,
 } from "../tools/run-block.ts";
 
-export interface SubagentCompletionNotification {
-  readonly id: string;
-  readonly name: string;
+export interface SubagentCompletionNotification extends Pick<
+  SubagentRunView,
+  | "id"
+  | "name"
+  | "finalText"
+  | "finalTextTruncation"
+  | "reportArchive"
+  | "error"
+  | "userError"
+  | "errorArchive"
+  | "warning"
+  | "nextCandidate"
+  | "workspaceId"
+  | "workspaceOutcome"
+  | "userGuidance"
+> {
   readonly generation: number;
   readonly outcome: "completed" | "failed";
-  readonly finalText?: string | undefined;
-  /** `finalText` holds only the start of a longer report. */
-  readonly finalTextTruncation?: SubagentReportTruncation | undefined;
-  /** The report's file, saved at settlement; absent when it couldn't be written. */
-  readonly reportArchive?: SubagentReportArchive | undefined;
-  readonly error?: string | undefined;
-  /** `error` and `warning` without the agent procedures they carry; absent when they match. */
-  readonly userError?: string | undefined;
-  /** The failure's file, saved at settlement when the error is longer than its preview. */
-  readonly errorArchive?: SubagentReportArchive | undefined;
-  readonly warning?: string | undefined;
+  /** The warning without agent procedures, absent when the two copies match. */
   readonly userWarning?: string | undefined;
   readonly profile?: string | undefined;
-  /** A failure's next frozen route candidate. */
-  readonly nextCandidate?: SubagentNextCandidate | undefined;
-  /** A worktree writer's workspace; its outcome is known once the writer's cleanup settled. */
-  readonly workspaceId?: string | undefined;
-  readonly workspaceOutcome?: SubagentWorkspaceOutcome | undefined;
   /** Times the report was handed on by an ancestor run that took it; see `CompletionGenerationRecord`. */
   readonly handOns?: number | undefined;
-  /** What the user told the run directly during the assignment that ended in this outcome. */
-  readonly userGuidance?: SubagentUserGuidance | undefined;
   /** The run's time from its start to this outcome, in milliseconds. */
   readonly duration?: number | undefined;
   /** The run's usage up to this outcome. */
@@ -269,40 +258,29 @@ export function hostNotifier(
 ): SubagentNotifier {
   const delivery = options.delivery ?? STARTS_TURN;
   return (notification) => {
-    if (notification.type === "completed") {
-      const { runs } = notification;
-      let accepted = false;
-      delivery.deliver((startTurn) => {
-        accepted = sendNotice(
-          pi,
-          {
-            customType: COMPLETION_MESSAGE_TYPE,
-            content: completionContent(runs),
-            details: completionNoticeDetails(runs),
-          },
-          startTurn,
-        );
-        return accepted;
-      });
-      return {
-        deliveredCompletionKeys: accepted
-          ? Arr.map(runs, (run) => `${run.id}:${run.generation}`)
-          : [],
-      };
-    }
-    return {
-      actionAccepted:
-        delivery.deliver((startTurn) =>
-          sendNotice(
-            pi,
-            {
+    let accepted = false;
+    const outcome = delivery.deliver((startTurn) => {
+      const message =
+        notification.type === "completed"
+          ? {
+              customType: COMPLETION_MESSAGE_TYPE,
+              content: completionContent(notification.runs),
+              details: completionNoticeDetails(notification.runs),
+            }
+          : {
               customType: QUESTION_MESSAGE_TYPE,
               details: questionNoticeDetails(notification),
               content: clip(questionContent(notification, canAskUser(pi))),
-            },
-            startTurn,
-          ),
-        ) !== "refused",
+            };
+      accepted = sendNotice(pi, message, startTurn);
+      return accepted;
+    });
+    // Completions need the actual send receipt; a question can also be accepted for later.
+    if (notification.type === "question") return { actionAccepted: outcome !== "refused" };
+    return {
+      deliveredCompletionKeys: accepted
+        ? Arr.map(notification.runs, (run) => `${run.id}:${run.generation}`)
+        : [],
     };
   };
 }

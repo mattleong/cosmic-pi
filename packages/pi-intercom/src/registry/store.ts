@@ -1,12 +1,10 @@
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -35,7 +33,6 @@ import {
   sameEntry,
   writePrivateFile,
   type EntryIdentity,
-  type PrivateFileError,
 } from "./private-files.ts";
 import {
   RecordOwnerFromJson,
@@ -113,24 +110,6 @@ export interface SweepResult {
   /** Fallback socket directories of dead owners removed. */
   readonly socketDirectories: number;
 }
-
-type RecordRead = Data.TaggedEnum<{
-  Found: { readonly record: SessionRecord };
-  Vanished: Record<never, never>;
-  Skipped: { readonly reason: SkippedRecordReason };
-}>;
-const RecordRead = Data.taggedEnum<RecordRead>();
-
-/**
- * What a fallback socket directory's owner record shows: an owner of the instance its name
- * carries, no owner record at all, or a record that proves nothing.
- */
-type SocketOwnerEvidence = Data.TaggedEnum<{
-  Owner: { readonly owner: typeof SocketOwnerFromJson.Type };
-  Unowned: Record<never, never>;
-  Unproven: Record<never, never>;
-}>;
-const SocketOwnerEvidence = Data.taggedEnum<SocketOwnerEvidence>();
 
 export interface IntercomRegistryOptions {
   /** Where this user's fallback socket namespace goes when socket paths would be too long. */
@@ -237,20 +216,18 @@ export class IntercomRegistry extends Context.Service<IntercomRegistry>()(
       const readRecordAt = (path: string) =>
         readPrivateFile(path, MAX_RECORD_BYTES).pipe(Effect.map(decodeRecord));
 
-      const skippedFor = (error: PrivateFileError): RecordRead =>
-        error.reason === "missing"
-          ? // A record removed after the directory listing belongs to a session that just ended.
-            RecordRead.Vanished()
-          : RecordRead.Skipped({ reason: error.reason === "failed" ? "unreadable" : "unsafe" });
-
-      const readRecord = (file: string, instance: string) =>
+      // Files removed between listing and reading have no entry in either result.
+      const readRecord = (file: string): Effect.Effect<SessionRecord | SkippedRecord | undefined> =>
         readRecordAt(paths.join(sessions, file)).pipe(
           Effect.match({
-            onFailure: skippedFor,
-            onSuccess: (record) =>
-              Option.isSome(record) && record.value.instance === instance
-                ? RecordRead.Found({ record: record.value })
-                : RecordRead.Skipped({ reason: "invalid" }),
+            onFailure: ({ reason }): SkippedRecord | undefined =>
+              reason === "missing"
+                ? undefined
+                : { file, reason: reason === "failed" ? "unreadable" : "unsafe" },
+            onSuccess: (record): SessionRecord | SkippedRecord =>
+              Option.isSome(record) && `${record.value.instance}.json` === file
+                ? record.value
+                : { file, reason: "invalid" },
           }),
         );
 
@@ -260,23 +237,19 @@ export class IntercomRegistry extends Context.Service<IntercomRegistry>()(
 
       const list = Effect.fn("IntercomRegistry.list")(function* () {
         const files = yield* sessionEntries;
-        const candidates = files
-          .flatMap((file) => {
-            const instance = RECORD_FILE.exec(file)?.[1];
-            return instance === undefined ? [] : [{ file, instance }];
-          })
-          .slice(0, MAX_LISTED_RECORDS);
-        const reads = yield* Effect.forEach(
-          candidates,
-          ({ file, instance }) =>
-            readRecord(file, instance).pipe(Effect.map((read) => ({ file, read }))),
-          { concurrency: LIST_CONCURRENCY },
+        const candidates = Arr.filter(files, (file) => RECORD_FILE.test(file)).slice(
+          0,
+          MAX_LISTED_RECORDS,
         );
+        const reads = yield* Effect.forEach(candidates, readRecord, {
+          concurrency: LIST_CONCURRENCY,
+        });
         const records: Array<SessionRecord> = [];
         const skipped: Array<SkippedRecord> = [];
-        for (const { file, read } of reads) {
-          if (Predicate.isTagged(read, "Found")) records.push(read.record);
-          else if (Predicate.isTagged(read, "Skipped")) skipped.push({ file, reason: read.reason });
+        for (const read of reads) {
+          if (!read) continue;
+          if ("file" in read) skipped.push(read);
+          else records.push(read);
         }
         if (skipped.length > 0)
           yield* Effect.logWarning("Skipped unreadable intercom session records.").pipe(
@@ -429,36 +402,16 @@ export class IntercomRegistry extends Context.Service<IntercomRegistry>()(
         const entries = yield* listEntries(directory);
         if (!entries.every((entry) => SOCKET_DIRECTORY_ENTRY.test(entry))) return false;
         // The owner record goes last: until then the directory still proves whose it was.
-        const ordered = [
-          ...entries.filter((entry) => entry !== SOCKET_OWNER_FILE),
-          ...entries.filter((entry) => entry === SOCKET_OWNER_FILE),
-        ];
-        for (const entry of ordered) yield* removeOwnEntry(paths.join(directory, entry));
+        for (const entry of entries)
+          if (entry !== SOCKET_OWNER_FILE) yield* removeOwnEntry(paths.join(directory, entry));
+        if (Arr.contains(entries, SOCKET_OWNER_FILE))
+          yield* removeOwnEntry(paths.join(directory, SOCKET_OWNER_FILE));
         yield* removeEmptyDirectory(directory);
         return true;
       });
 
-      /** What a socket directory's owner record says, for the instance its name carries. */
-      const socketOwnerEvidence = (directory: string, instance: string) =>
-        readPrivateFile(paths.join(directory, SOCKET_OWNER_FILE), MAX_OWNER_BYTES).pipe(
-          Effect.match({
-            onFailure: (error) =>
-              error.reason === "missing"
-                ? SocketOwnerEvidence.Unowned()
-                : SocketOwnerEvidence.Unproven(),
-            onSuccess: (source) => {
-              const owner = decodeOwner(source);
-              return Option.isSome(owner) && owner.value.instance === instance
-                ? SocketOwnerEvidence.Owner({ owner: owner.value })
-                : SocketOwnerEvidence.Unproven();
-            },
-          }),
-        );
-
-      /**
-       * Whether the directory may be reclaimed: its owner record names this instance and a dead
-       * owner, or it has no owner record and nothing changed in it for the retention period.
-       */
+      /** A missing owner needs a day of inactivity. An unreadable or malformed one proves
+       * nothing. An answering session is live without asking about its owner. */
       const reclaimable = Effect.fnUntraced(function* (
         directory: string,
         instance: string,
@@ -466,17 +419,23 @@ export class IntercomRegistry extends Context.Service<IntercomRegistry>()(
         ownerDead: OwnerDeath,
       ) {
         const identity = yield* Effect.option(ownDirectory(directory));
-        if (Option.isNone(identity)) return Option.none();
-        const evidence = yield* socketOwnerEvidence(directory, instance);
+        if (Option.isNone(identity)) return identity;
+        const source = yield* Effect.result(
+          readPrivateFile(paths.join(directory, SOCKET_OWNER_FILE), MAX_OWNER_BYTES),
+        );
         const now = yield* Clock.currentTimeMillis;
-        const reclaim = yield* SocketOwnerEvidence.$match(evidence, {
-          // An instance whose session answered this sweep is live without asking about its owner.
-          Owner: ({ owner }) => (answered.has(instance) ? Effect.succeed(false) : ownerDead(owner)),
-          Unowned: () =>
-            Effect.succeed(now - identity.value.modifiedMillis > ABANDONED_RETENTION_MILLIS),
-          Unproven: () => Effect.succeed(false),
-        });
-        return reclaim ? Option.some(identity.value) : Option.none();
+        if (Result.isFailure(source))
+          return source.failure.reason === "missing" &&
+            now - identity.value.modifiedMillis > ABANDONED_RETENTION_MILLIS
+            ? identity
+            : Option.none();
+        const owner = decodeOwner(source.success);
+        return Option.isSome(owner) &&
+          owner.value.instance === instance &&
+          !answered.has(instance) &&
+          (yield* ownerDead(owner.value))
+          ? identity
+          : Option.none();
       });
 
       /**

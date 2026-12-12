@@ -24,6 +24,12 @@ const MAX_GENERATED_IMAGE_BYTES = 60 * 1024 * 1024;
 const imageVerificationLostMessage =
   "OpenAI image post-commit verification could not stat the destination; skipping identity check.";
 
+const saving = <A, E, R>(effect: Effect.Effect<A, E, R>, operation: string) =>
+  Effect.mapError(effect, failWith("save", `Unable to ${operation}.`));
+
+const escaped = () => fail("save", "Image output directory escapes its protected root.");
+const missingIdentity = failWith("save", "Unable to verify image temporary file identity.");
+
 const outputFormats = {
   png: { extension: "png", mimeType: "image/png" },
   jpeg: { extension: "jpg", mimeType: "image/jpeg" },
@@ -97,40 +103,34 @@ export const imageOutput = (dependencies: {
   ) {
     let canonicalBase: string | undefined;
     if (protectedBase) {
-      canonicalBase = yield* fs
-        .realPath(protectedBase)
-        .pipe(Effect.mapError(failWith("save", "Unable to resolve protected output root.")));
-      if (!isInside(protectedBase, requestedDirectory))
-        return yield* fail("save", "Image output directory escapes its protected root.");
-      const exists = (candidate: string) =>
-        fs
-          .exists(candidate)
-          .pipe(Effect.mapError(failWith("save", "Unable to inspect image output path.")));
+      canonicalBase = yield* saving(fs.realPath(protectedBase), "resolve protected output root");
+      if (!isInside(protectedBase, requestedDirectory)) return yield* escaped();
+      const inspect = "inspect image output path";
       let existingAncestor = path.resolve(requestedDirectory);
-      while (!(yield* exists(existingAncestor))) {
+      while (!(yield* saving(fs.exists(existingAncestor), inspect))) {
         const parent = path.dirname(existingAncestor);
         if (parent === existingAncestor)
           return yield* fail("save", "Unable to resolve image output directory.");
         existingAncestor = parent;
       }
-      const canonicalAncestor = yield* fs
-        .realPath(existingAncestor)
-        .pipe(Effect.mapError(failWith("save", "Unable to inspect image output path.")));
+      const canonicalAncestor = yield* saving(fs.realPath(existingAncestor), inspect);
       if (canonicalAncestor !== canonicalBase && !isInside(canonicalBase, canonicalAncestor))
-        return yield* fail("save", "Image output directory escapes its protected root.");
+        return yield* escaped();
     }
-    yield* fs
-      .makeDirectory(requestedDirectory, { recursive: true })
-      .pipe(Effect.mapError(failWith("save", "Unable to create image output directory.")));
-    const canonicalDirectory = yield* fs
-      .realPath(requestedDirectory)
-      .pipe(Effect.mapError(failWith("save", "Unable to resolve image output directory.")));
+    yield* saving(
+      fs.makeDirectory(requestedDirectory, { recursive: true }),
+      "create image output directory",
+    );
+    const canonicalDirectory = yield* saving(
+      fs.realPath(requestedDirectory),
+      "resolve image output directory",
+    );
     if (
       canonicalBase &&
       canonicalDirectory !== canonicalBase &&
       !isInside(canonicalBase, canonicalDirectory)
     )
-      return yield* fail("save", "Image output directory escapes its protected root.");
+      return yield* escaped();
     const now = yield* Clock.currentTimeMillis;
     const stamp = Fn.pipe(DateTime.formatIso(DateTime.makeUnsafe(now)), Str.replace(/[:.]/g, "-"));
     const safeId =
@@ -153,14 +153,9 @@ export const imageOutput = (dependencies: {
       if (isOwned(yield* fs.stat(temporary))) yield* fs.remove(temporary);
     }).pipe(Effect.ignoreCause);
     const verifyPublicationSource = Effect.fn("OpenAIImage.verifyPublicationSource")(function* () {
-      if (!ownedIdentity)
-        return yield* fail("save", "Unable to verify image temporary file identity.");
-      const actualTemporary = yield* fs
-        .realPath(temporary)
-        .pipe(Effect.mapError(failWith("save", "Unable to verify image temporary path.")));
-      const visible = yield* fs
-        .stat(temporary)
-        .pipe(Effect.mapError(failWith("save", "Unable to verify image temporary file.")));
+      if (!ownedIdentity) return yield* missingIdentity();
+      const actualTemporary = yield* saving(fs.realPath(temporary), "verify image temporary path");
+      const visible = yield* saving(fs.stat(temporary), "verify image temporary file");
       if (
         !isOwned(visible) ||
         !isInside(canonicalDirectory, actualTemporary) ||
@@ -169,35 +164,21 @@ export const imageOutput = (dependencies: {
         return yield* fail("save", "Image temporary file escaped its protected root.");
       return undefined;
     });
+    const writeTemporary = Effect.gen(function* () {
+      const file = yield* saving(fs.open(temporary, { flag: "wx" }), "create image temporary file");
+      const opened = yield* file.stat.pipe(Effect.mapError(missingIdentity));
+      const ino = Option.getOrUndefined(opened.ino);
+      if (opened.type !== "File" || ino === undefined) return yield* missingIdentity();
+      ownedIdentity = { dev: opened.dev, ino };
+      yield* verifyPublicationSource();
+      yield* saving(file.writeAll(bytes), "save generated image");
+      return yield* saving(file.sync, "sync generated image");
+    });
     const acquireTemporary = Effect.scoped(
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const parentScope = yield* Effect.scope;
-          const fileScope = yield* Scope.fork(parentScope);
-          const writeExit = yield* restore(
-            Effect.gen(function* () {
-              const file = yield* fs
-                .open(temporary, { flag: "wx" })
-                .pipe(Effect.mapError(failWith("save", "Unable to create image temporary file.")));
-              const opened = yield* file.stat.pipe(
-                Effect.mapError(
-                  failWith("save", "Unable to verify image temporary file identity."),
-                ),
-              );
-              const openedInode = Option.getOrUndefined(opened.ino);
-              if (opened.type !== "File" || openedInode === undefined)
-                return yield* fail("save", "Unable to verify image temporary file identity.");
-              ownedIdentity = { dev: opened.dev, ino: openedInode };
-              yield* verifyPublicationSource();
-              yield* file
-                .writeAll(bytes)
-                .pipe(Effect.mapError(failWith("save", "Unable to save generated image.")));
-              yield* file.sync.pipe(
-                Effect.mapError(failWith("save", "Unable to sync generated image.")),
-              );
-              return undefined;
-            }).pipe(Scope.provide(fileScope)),
-          ).pipe(Effect.exit);
+          const fileScope = yield* Scope.fork(yield* Effect.scope);
+          const writeExit = yield* Effect.exit(restore(Scope.provide(writeTemporary, fileScope)));
           const closeExit = yield* Scope.close(fileScope, writeExit).pipe(Effect.exit);
           if (Exit.isFailure(writeExit)) return yield* Effect.failCause(writeExit.cause);
           if (Exit.isFailure(closeExit))
@@ -212,13 +193,10 @@ export const imageOutput = (dependencies: {
         () =>
           Effect.gen(function* () {
             yield* verifyPublicationSource();
-            yield* fs
-              .link(temporary, destination)
-              .pipe(
-                Effect.mapError(
-                  failWith("save", "Unable to publish generated image without clobbering."),
-                ),
-              );
+            yield* saving(
+              fs.link(temporary, destination),
+              "publish generated image without clobbering",
+            );
             const published = yield* fs
               .stat(destination)
               .pipe(

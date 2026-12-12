@@ -1,6 +1,5 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -76,35 +75,27 @@ const OtherPart = Schema.Struct({ type: Schema.String });
 const Part = Schema.Union([TextPart, ToolCallPart, OtherPart]);
 const Content = Schema.Union([Schema.String, Schema.Array(Part)]);
 
-const UserMessage = Schema.Struct({ role: Schema.Literal("user"), content: Content });
-const AssistantMessage = Schema.Struct({
-  role: Schema.Literal("assistant"),
-  content: Schema.Array(Part),
-});
-const ToolResultMessage = Schema.Struct({
-  role: Schema.Literal("toolResult"),
-  toolCallId: Schema.String,
-  content: Content,
-  isError: Schema.optionalKey(Schema.Boolean),
-});
-const ShellMessage = Schema.Struct({
-  role: Schema.Literal("bashExecution"),
-  command: Schema.String,
-  output: Schema.String,
-  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
-});
-const CustomMessage = Schema.Struct({
-  role: Schema.Literal("custom"),
-  customType: Schema.String,
-  content: Content,
-  display: Schema.Boolean,
-});
 const Message = Schema.Union([
-  UserMessage,
-  AssistantMessage,
-  ToolResultMessage,
-  ShellMessage,
-  CustomMessage,
+  Schema.Struct({ role: Schema.Literal("user"), content: Content }),
+  Schema.Struct({ role: Schema.Literal("assistant"), content: Schema.Array(Part) }),
+  Schema.Struct({
+    role: Schema.Literal("toolResult"),
+    toolCallId: Schema.String,
+    content: Content,
+    isError: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    role: Schema.Literal("bashExecution"),
+    command: Schema.String,
+    output: Schema.String,
+    exitCode: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+  }),
+  Schema.Struct({
+    role: Schema.Literal("custom"),
+    customType: Schema.String,
+    content: Content,
+    display: Schema.Boolean,
+  }),
 ]);
 
 const Entry = Schema.Struct({
@@ -166,22 +157,15 @@ const SUBJECT_ARGUMENTS = [
 const toolSubject = (input: Schema.Json | undefined): string => {
   if (Predicate.isString(input)) return oneLine(input, MAX_TOOL_SUBJECT_CHARS);
   if (!Predicate.isObject(input)) return "";
-  const subject = Arr.findFirst([...SUBJECT_ARGUMENTS, ...Rec.keys(input)], (key) => {
+  for (const key of [...SUBJECT_ARGUMENTS, ...Rec.keys(input)]) {
     const value = input[key];
-    return Predicate.isString(value) && Str.isNonEmpty(Str.trim(value))
-      ? Option.some(value)
-      : Option.none();
-  });
-  return Option.match(subject, {
-    onNone: () => "",
-    onSome: (value) => oneLine(value, MAX_TOOL_SUBJECT_CHARS),
-  });
+    if (Predicate.isString(value) && Str.isNonEmpty(Str.trim(value)))
+      return oneLine(value, MAX_TOOL_SUBJECT_CHARS);
+  }
+  return "";
 };
 
-interface ToolResult {
-  readonly failed: boolean;
-  readonly output: string;
-}
+type ToolResult = Pick<ToolUse, "outcome" | "output">;
 
 const item = (
   role: ConversationItem["role"],
@@ -221,13 +205,11 @@ const entryItem = (
       const tools = Arr.map(
         Arr.filter(message.content, (part) => "id" in part),
         (call): ToolUse => {
-          const result = results.get(call.id);
           return {
             name: oneLine(call.name, MAX_TOOL_INPUT_CHARS),
             input: toolInput(call.arguments),
             subject: toolSubject(call.arguments),
-            outcome: result === undefined ? "pending" : result.failed ? "failed" : "done",
-            output: result?.output ?? "",
+            ...(results.get(call.id) ?? { outcome: "pending", output: "" }),
           };
         },
       );
@@ -249,7 +231,7 @@ const entryItem = (
     case "toolResult":
       if (!results.has(message.toolCallId)) {
         results.set(message.toolCallId, {
-          failed: message.isError === true,
+          outcome: message.isError === true ? "failed" : "done",
           output: oneLine(contentText(message.content), MAX_TOOL_OUTPUT_CHARS),
         });
       }

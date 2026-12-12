@@ -2,7 +2,7 @@ import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type { SubagentError } from "./errors.ts";
-import type { RunRecord } from "./internal.ts";
+import { runLock, type RunRecord } from "./internal.ts";
 import { diffStatTotals, type WorkspaceDiffStatFile } from "../workspace/diffstat.ts";
 import { MAX_OUTCOME_DIFFSTAT_FILES, type SubagentWorkspaceDiffStat } from "./model.ts";
 import {
@@ -42,6 +42,7 @@ export function workspaceSettleOperations(
   discardHeld: ReturnType<typeof workspaceReviewOperations>["held"]["discardHeld"],
 ) {
   const { engine, records, state, withLock, operations } = context;
+  const locked = runLock(withLock);
   // The parent may already be reviewing or applying it; only an untouched, settled
   // workspace that no run still uses is eligible. The engine refuses a quarantined one.
   const eligibleLocked = (
@@ -68,17 +69,13 @@ export function workspaceSettleOperations(
   const settle = Effect.fn("WorkspaceSettle.settle")(
     function* (record: RunRecord, assignmentEpoch: number) {
       if (!engine) return;
-      const cleanup = yield* withLock(
-        Effect.sync(() =>
-          record.cleanupDisposition === "confirmed" ? undefined : record.cleanupSettlement,
-        ),
+      const cleanup = yield* locked.sync(() =>
+        record.cleanupDisposition === "confirmed" ? undefined : record.cleanupSettlement,
       );
       if (cleanup && (yield* Deferred.await(cleanup)) !== "confirmed") return;
       yield* operations.withPermits(1)(
         Effect.gen(function* () {
-          const binding = yield* withLock(
-            Effect.sync(() => eligibleLocked(record, assignmentEpoch)),
-          );
+          const binding = yield* locked.sync(() => eligibleLocked(record, assignmentEpoch));
           if (!binding) return;
           const { workspaceId, ownerId } = binding.handle;
           const changes = yield* engine
@@ -89,25 +86,22 @@ export function workspaceSettleOperations(
           const unchanged = changedFileCount === 0 && uncapturedFileCount === 0;
           // An unchanged workspace stays busy through its discard, which records the outcome.
           yield* Effect.acquireUseRelease(
-            withLock(
-              Effect.gen(function* () {
-                if (eligibleLocked(record, assignmentEpoch) !== binding) return undefined;
-                if (unchanged) return holdBindingLocked(state.bindings, binding);
-                recordWorkspaceOutcomeLocked(binding, {
-                  status: "proposal",
-                  changedFileCount,
-                  ...(uncapturedFileCount > 0 && { uncapturedFileCount }),
-                  ...(changes.diffStat.length > 0 && {
-                    diffStat: outcomeDiffStat(changes.diffStat),
-                  }),
-                });
-                yield* publish;
-                return undefined;
-              }),
-            ),
+            locked.gen(function* () {
+              if (eligibleLocked(record, assignmentEpoch) !== binding) return undefined;
+              if (unchanged) return holdBindingLocked(state.bindings, binding);
+              recordWorkspaceOutcomeLocked(binding, {
+                status: "proposal",
+                changedFileCount,
+                ...(uncapturedFileCount > 0 && { uncapturedFileCount }),
+                ...(changes.diffStat.length > 0 && {
+                  diffStat: outcomeDiffStat(changes.diffStat),
+                }),
+              });
+              yield* publish;
+              return undefined;
+            }),
             (held) => (held ? discardHeld(engine, held, "auto-discarded") : Effect.void),
-            (held) =>
-              held ? withLock(Effect.sync(() => releaseBindingLocked(held))) : Effect.void,
+            (held) => (held ? locked.sync(() => releaseBindingLocked(held)) : Effect.void),
           );
         }),
       );

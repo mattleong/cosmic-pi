@@ -15,7 +15,6 @@ import {
   resolveCompactSummary,
   type CompactAnimationScheduler,
   type CompactPhase,
-  type CompactStatus,
   type CompactSummary,
   type CompactSummaryProvider,
 } from "../tools/compact-summary";
@@ -58,6 +57,11 @@ export interface CompactShellOptions<TArgs, TDetails, TState> {
   showShortTiming?: boolean | undefined;
 }
 
+type SlotBodies<TArgs, TState> = {
+  original: ShellRenderBody<TArgs, TState>;
+  content: ShellRenderBody<TArgs, TState> | undefined;
+};
+
 interface CompactPlan {
   readonly phase: CompactPhase;
   readonly summary: CompactSummary | undefined;
@@ -67,14 +71,10 @@ interface CompactPlan {
 class CompactShell<TArgs, TDetails, TState extends object> implements Component {
   private context: ToolRenderContext<TState, TArgs>;
   private theme: Theme;
-  private callRender: ShellRenderBody<TArgs, TState> | undefined;
-  private resultRender: ShellRenderBody<TArgs, TState> | undefined;
-  private contentCallRender: ShellRenderBody<TArgs, TState> | undefined;
-  private contentResultRender: ShellRenderBody<TArgs, TState> | undefined;
+  private readonly bodies: Partial<Record<CompactSlot, SlotBodies<TArgs, TState>>> = {};
   private readonly slots = new CompactSlots<TArgs, TDetails, TState>();
   private result: AgentToolResult<TDetails> | undefined;
   private resultPartial: boolean | undefined;
-  private callMounted = false;
   private timing: ToolCallTiming | undefined;
   private display: Component | undefined;
   private planned: { settings: object; plan: CompactPlan } | undefined;
@@ -86,7 +86,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
   private renderWidth: number | undefined;
   private readonly mode: ToolCallBackgroundMode;
   private readonly options: CompactShellOptions<TArgs, TDetails, TState>;
-  readonly resultSlot = resultStandIn(this, () => this.callMounted);
+  private readonly resultSlot = resultStandIn(this, () => this.bodies.call !== undefined);
 
   constructor(
     mode: ToolCallBackgroundMode,
@@ -100,33 +100,19 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
     this.theme = theme;
   }
 
-  setCall(
+  setSlot(
+    slot: CompactSlot,
     context: ToolRenderContext<TState, TArgs>,
     theme: Theme,
-    render: ShellRenderBody<TArgs, TState>,
+    original: ShellRenderBody<TArgs, TState>,
     content?: ShellRenderBody<TArgs, TState>,
-  ): void {
-    this.callMounted = true;
-    this.callRender = render;
-    this.contentCallRender = content;
-    this.update(context, theme);
-  }
-
-  setResult(
-    context: ToolRenderContext<TState, TArgs>,
-    theme: Theme,
-    render: ShellRenderBody<TArgs, TState>,
-    result: AgentToolResult<TDetails>,
-    content?: ShellRenderBody<TArgs, TState>,
-  ): void {
-    this.result = result;
-    this.resultPartial = context.isPartial;
-    this.resultRender = render;
-    this.contentResultRender = content;
-    this.update(context, theme);
-  }
-
-  private update(context: ToolRenderContext<TState, TArgs>, theme: Theme): void {
+    result?: AgentToolResult<TDetails>,
+  ): Component {
+    this.bodies[slot] = { original, content };
+    if (slot === "result") {
+      this.result = result;
+      this.resultPartial = context.isPartial;
+    }
     this.slots.update(context, this.result);
     this.context = context;
     this.theme = theme;
@@ -137,6 +123,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
       scheduleAnimation: this.options.scheduleAnimation,
       showShortTiming: this.options.showShortTiming,
     });
+    return slot === "call" ? this : this.resultSlot;
   }
 
   private forget(): void {
@@ -219,17 +206,10 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
   private renderDetails(hasResult: boolean, plan: CompactPlan, reuse = false): Component {
     const { summary } = plan;
     const status = compactStatus(plan.phase, plan.collapsedSummary);
-    const content = Boolean(summary && (this.contentCallRender ?? this.contentResultRender));
-    const callBody = this.detailSlot(
-      "call",
-      content,
-      reuse,
-      this.callRender,
-      this.contentCallRender,
-    );
-    const resultBody = hasResult
-      ? this.detailSlot("result", content, reuse, this.resultRender, this.contentResultRender)
-      : this.detailSlot("result", content, reuse);
+    const { call, result } = this.bodies;
+    const content = Boolean(summary && (call?.content ?? result?.content));
+    const callBody = this.detailSlot("call", content, reuse, call);
+    const resultBody = this.detailSlot("result", content, reuse, hasResult ? result : undefined);
     const issues = composeToolComponent((width) =>
       renderCompactIssues(summary?.issues, this.theme, width, true),
     );
@@ -242,21 +222,37 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
     const details = new Container();
     if (!content) details.addChild(issues);
     if (resultBody) details.addChild(resultBody);
-    return this.mode === "border"
-      ? this.borderedDetails(callSection, details, status, content)
-      : this.backgroundDetails(callSection, details, status, content);
+    const { context, theme, timing } = this;
+    if (this.mode === "border") {
+      const shell = new BorderedToolCall(theme);
+      const color = statusBorderColor(status, context.isPartial);
+      shell.setContent(
+        callSection,
+        details,
+        borderState(context),
+        color,
+        content ? undefined : timing?.label,
+      );
+      return shell;
+    }
+    const background = statusBackground(status, context.isPartial);
+    const shell =
+      this.mode === "on" ? new Box(1, 1, (text) => theme.bg(background, text)) : new Container();
+    shell.addChild(callSection);
+    shell.addChild(details);
+    if (timing && !content) shell.addChild(new Text(theme.fg("muted", timing.label), 0, 0));
+    return shell;
   }
 
   private detailSlot(
     name: CompactSlot,
     content: boolean,
     reuse: boolean,
-    original?: ShellRenderBody<TArgs, TState>,
-    unique?: ShellRenderBody<TArgs, TState>,
+    bodies: SlotBodies<TArgs, TState> | undefined,
   ): Component | undefined {
     const { context } = this;
-    const contentOnly = content && unique !== undefined;
-    const render = contentOnly ? unique : original;
+    const contentOnly = content && bodies?.content !== undefined;
+    const render = contentOnly ? bodies.content : bodies?.original;
     const build = () =>
       render &&
       this.slots.construct(
@@ -312,35 +308,6 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
     });
   }
 
-  private borderedDetails(
-    callSection: Component,
-    details: Component,
-    status: CompactStatus,
-    content: boolean,
-  ): Component {
-    const shell = new BorderedToolCall(this.theme);
-    const color = statusBorderColor(status, this.context.isPartial);
-    const label = content ? undefined : this.timing?.label;
-    shell.setContent(callSection, details, borderState(this.context), color, label);
-    return shell;
-  }
-
-  private backgroundDetails(
-    callSection: Component,
-    details: Component,
-    status: CompactStatus,
-    content: boolean,
-  ): Component {
-    const { context, theme, timing } = this;
-    const background = statusBackground(status, context.isPartial);
-    const shell =
-      this.mode === "on" ? new Box(1, 1, (text) => theme.bg(background, text)) : new Container();
-    shell.addChild(callSection);
-    shell.addChild(details);
-    if (timing && !content) shell.addChild(new Text(theme.fg("muted", timing.label), 0, 0));
-    return shell;
-  }
-
   private fallbackSlot(slot: CompactSlot, context: ToolRenderContext<TState, TArgs>): Component {
     if (slot === "result") {
       const color = context.isError ? "error" : "toolOutput";
@@ -377,15 +344,9 @@ export function createCompactToolShell<TArgs, TDetails, TState extends object>(
   );
   return {
     renderShell: "self",
-    renderCall(context, theme, render, content) {
-      const shell = row(context, theme);
-      shell.setCall(context, theme, render, content);
-      return shell;
-    },
-    renderResult(context, theme, render, result, content) {
-      const shell = row(context, theme);
-      shell.setResult(context, theme, render, result, content);
-      return shell.resultSlot;
-    },
+    renderCall: (context, theme, render, content) =>
+      row(context, theme).setSlot("call", context, theme, render, content),
+    renderResult: (context, theme, render, result, content) =>
+      row(context, theme).setSlot("result", context, theme, render, content, result),
   };
 }

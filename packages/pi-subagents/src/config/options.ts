@@ -100,16 +100,12 @@ interface ResolvedNamedProfileSet extends ResolvedProfileLayer {
   readonly invalidProfiles: ReadonlyArray<ProfileId>;
 }
 
-interface ResolveNamedProfileSetInput {
+interface ResolveNamedProfileSetInput extends Pick<
+  ResolveSubagentConfigInput,
+  "global" | "project"
+> {
   readonly scope: NamedProfileSetScope;
   readonly name: string;
-  readonly global: DecodedSubagentConfig;
-  readonly project?: DecodedSubagentConfig | undefined;
-}
-
-interface ResolvedNamedProfileLayer {
-  readonly layer: ResolvedProfileLayer;
-  readonly status: ResolvedNamedProfileSetStatus;
 }
 
 const BUILTIN_PROFILE_LAYER: ResolvedProfileLayer = {
@@ -124,18 +120,24 @@ const invalidProfileLayer = (
   profileSources: mapProfileIds(() => source),
 });
 
+interface NamedLayer {
+  readonly layer: ResolvedProfileLayer;
+  readonly status: ResolvedNamedProfileSetStatus;
+}
+
 const resolveNamedProfileLayer = (
-  decoded: DecodedSubagentConfig,
+  decoded: DecodedSubagentConfig | undefined,
   scope: NamedProfileSetScope,
   name: string,
   lower: ResolvedProfileLayer,
-): ResolvedNamedProfileLayer => {
+): NamedLayer => {
   const invalidSource = `${scope}-invalid` as const;
-  if (decoded.invalidProfileSets.includes(name))
+  if (decoded?.invalidProfileSets.includes(name))
     return { layer: invalidProfileLayer(invalidSource), status: "structurally-invalid" };
-  const profileSets = decoded.file.profileSets;
+  const profileSets = decoded?.file.profileSets;
   const profileSet = profileSets && Rec.has(profileSets, name) ? profileSets[name] : undefined;
-  if (!profileSet) return { layer: invalidProfileLayer(invalidSource), status: "missing" };
+  if (!decoded || !profileSet)
+    return { layer: invalidProfileLayer(invalidSource), status: "missing" };
   const invalidRoutes = decoded.invalidProfileSetRoutes[name] ?? [];
   const profiles = mapProfileIds((id): ProfileRoute => {
     const declaration = profileSet.profiles[id];
@@ -175,17 +177,14 @@ export function resolveNamedProfileSet(
       ? resolveProfileSetLayer(input.global, "global", BUILTIN_PROFILE_LAYER)
       : BUILTIN_PROFILE_LAYER;
   const decoded = input.scope === "global" ? input.global : input.project;
-  const resolved = decoded
-    ? resolveNamedProfileLayer(decoded, input.scope, input.name, lower)
-    : { layer: invalidProfileLayer(`${input.scope}-invalid`), status: "missing" as const };
+  const { layer, status } = resolveNamedProfileLayer(decoded, input.scope, input.name, lower);
   return freezeSnapshot({
     origin: { scope: input.scope, name: input.name },
-    status: resolved.status,
+    status,
     invalidProfiles: Arr.filter(PROFILE_IDS, (id) =>
-      Fn.pipe(resolved.layer.profileSources[id], Str.endsWith("-invalid")),
+      Fn.pipe(layer.profileSources[id], Str.endsWith("-invalid")),
     ),
-    profiles: resolved.layer.profiles,
-    profileSources: resolved.layer.profileSources,
+    ...layer,
   });
 }
 
@@ -205,13 +204,9 @@ const declaredSelection = (
 const layeredPolicy = (
   project: DecodedSubagentConfig | undefined,
   global: DecodedSubagentConfig,
-): Pick<
-  ResolvedSubagentConfig,
-  "currentProfileSet" | "nesting" | "writerWorkspaceMode" | "delegation" | "sessionHost"
-> => ({
+) => ({
   currentProfileSet: declaredSelection("project", project) ??
-    declaredSelection("global", global) ?? { scope: "builtin" },
-  // Each nesting field a scope omits or declares invalidly inherits from the scope below.
+    declaredSelection("global", global) ?? { scope: "builtin" as const },
   nesting: mergeSubagentNesting(
     mergeSubagentNesting(DEFAULT_SUBAGENT_NESTING_POLICY, global.file.nesting),
     project?.file.nesting,
@@ -269,10 +264,8 @@ export function resolveSubagentConfig(input: ResolveSubagentConfigInput): Resolv
     projectConfigPath: input.projectConfigPath,
     ...layeredPolicy(project, input.global),
     hooks: worktreeHooks(input.global, project),
-    profiles: effective.profiles,
-    profileSources: effective.profileSources,
-    agents: agents.agents,
-    invalidAgents: agents.invalidAgents,
+    ...effective,
+    ...agents,
     diagnostics: [...input.global.diagnostics, ...(project?.diagnostics ?? [])],
   });
 }

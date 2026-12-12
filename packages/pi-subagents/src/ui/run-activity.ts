@@ -80,36 +80,39 @@ const stopConfirmation = (title: string, activeDescendants: number): string =>
     ? `Stop "${title}" and its ${countLabel(activeDescendants, "subagent")}?`
     : `Stop "${title}"?`;
 
+const confirmationAction = (id: string, label: string, confirmation: string) => ({
+  id,
+  label,
+  confirmation,
+  handoff: false as const,
+});
+
 export function runActions(run: SubagentRunView, title: string, activeDescendants = 0) {
   const mode = runMessageMode(run);
-  return [
-    ...(canOpenRunSession(run) ? [handoff("open", "Open")] : []),
-    ...(isActiveRunState(run.state) || canStopRun(run)
-      ? [
-          {
-            id: "stop",
-            label: isActiveRunState(run.state) ? "Stop" : "Verify cleanup",
-            confirmation: isActiveRunState(run.state)
-              ? stopConfirmation(title, activeDescendants)
-              : `Verify cleanup for "${title}" and stop any active subagents?`,
-            handoff: false as const,
-          },
-        ]
-      : []),
-    ...(canInterruptRun(run)
-      ? [
-          {
-            id: "interrupt",
-            label: "Interrupt",
-            confirmation: `Interrupt "${title}"? Its subagents keep running.`,
-            handoff: false as const,
-          },
-        ]
-      : []),
-    ...(canResumeRun(run) ? [handoff("resume", "Resume")] : []),
-    ...(mode && (mode !== "reply" || run.question) ? [MESSAGE_ACTIONS[mode]] : []),
-    ...(canRenameRun(run) ? [handoff("rename", "Rename")] : []),
-  ];
+  const active = isActiveRunState(run.state);
+  return Arr.filter(
+    [
+      canOpenRunSession(run) && handoff("open", "Open"),
+      (active || canStopRun(run)) &&
+        confirmationAction(
+          "stop",
+          active ? "Stop" : "Verify cleanup",
+          active
+            ? stopConfirmation(title, activeDescendants)
+            : `Verify cleanup for "${title}" and stop any active subagents?`,
+        ),
+      canInterruptRun(run) &&
+        confirmationAction(
+          "interrupt",
+          "Interrupt",
+          `Interrupt "${title}"? Its subagents keep running.`,
+        ),
+      canResumeRun(run) && handoff("resume", "Resume"),
+      mode && (mode !== "reply" || run.question) && MESSAGE_ACTIONS[mode],
+      canRenameRun(run) && handoff("rename", "Rename"),
+    ],
+    (action) => action !== false && action !== undefined,
+  );
 }
 
 const runIdentity = (run: SubagentRunView): string =>
@@ -189,11 +192,7 @@ interface CachedActivityItem {
   readonly item: ActivityItem;
   readonly activeDescendants: number;
 }
-
-interface CachedActivityItems {
-  readonly awaited?: CachedActivityItem;
-  readonly idle?: CachedActivityItem;
-}
+type CachedActivityItems = Partial<Record<"awaited" | "idle", CachedActivityItem>>;
 
 // Projections keep an unchanged run's frozen view, so its item is built once per change.
 const activityItemCache = new WeakMap<SubagentRunView, CachedActivityItems>();
@@ -208,12 +207,12 @@ const cachedRunActivityItem = (
   if (!Object.isFrozen(run) || isWaitingOnRuns(run))
     return runActivityItem(run, awaited, nameOf, activeDescendants);
   const cached = activityItemCache.get(run);
-  const hit = awaited ? cached?.awaited : cached?.idle;
+  const key = awaited ? "awaited" : "idle";
+  const hit = cached?.[key];
   // The stop confirmation counts the subtree, which changes without this run's view changing.
   if (hit?.activeDescendants === activeDescendants) return hit.item;
   const item = runActivityItem(run, awaited, nameOf, activeDescendants);
-  const entry = { item, activeDescendants };
-  activityItemCache.set(run, awaited ? { ...cached, awaited: entry } : { ...cached, idle: entry });
+  activityItemCache.set(run, { ...cached, [key]: { item, activeDescendants } });
   return item;
 };
 

@@ -52,29 +52,6 @@ export const boundedMiddle = (value: string, maximum: number): string => {
   return `${Arr.join(characters.slice(0, left), "")}…${Arr.join(characters.slice(characters.length - (maximum - left - 1)), "")}`;
 };
 
-const effortLabel = (supportedEfforts: ModelPickerModel["supportedEfforts"]): string => {
-  const efforts =
-    supportedEfforts === undefined
-      ? undefined
-      : Arr.join(Arr.map(supportedEfforts, sanitizeTerminalLine), ", ");
-  return efforts === undefined || efforts === "" ? "default" : efforts;
-};
-
-const labeledItem = (
-  selector: string,
-  rawLabel: string,
-  unavailableReason: string | undefined,
-  modelDescription: string | undefined,
-): SelectItem => {
-  const label = sanitizeTerminalLine(rawLabel);
-  const base = {
-    value: selector,
-    label: `${label}${unavailableReason !== undefined && !/\bunavailable\b/i.test(label) ? " (unavailable)" : ""}`,
-  };
-  const description = unavailableReason ?? modelDescription;
-  return description ? { ...base, description: sanitizeTerminalLine(description) } : base;
-};
-
 // Under its provider's heading a model reads as its id; the selector stays its value and search text.
 const groupedLabel = (model: ModelPickerModel, selector: string): string => {
   if (model.pinned) return selector;
@@ -92,8 +69,17 @@ const modelItem = (model: ModelPickerModel): SelectItem => {
   const unavailableReason = unavailable
     ? sanitizeTerminalLine(model.unavailableReason ?? "Model is unavailable")
     : undefined;
-  if (model.label) return labeledItem(selector, model.label, unavailableReason, model.description);
-  const efforts = effortLabel(model.supportedEfforts);
+  if (model.label) {
+    const label = sanitizeTerminalLine(model.label);
+    const description = unavailableReason ?? model.description;
+    return {
+      value: selector,
+      label: /\bunavailable\b/i.test(label) ? label : `${label}${status}`,
+      ...(description && { description: sanitizeTerminalLine(description) }),
+    };
+  }
+  const efforts =
+    Arr.join(Arr.map(model.supportedEfforts ?? [], sanitizeTerminalLine), ", ") || "default";
   const name =
     model.name && model.name !== model.id
       ? `${boundedMiddle(sanitizeTerminalLine(model.name), 48)} · `
@@ -146,21 +132,19 @@ export class ModelPickerPage<M extends ModelPickerModel> implements Component, F
   private readonly canScope: boolean;
   private scope: ModelPickerScope;
   private page: SearchableSelectPage<M>;
-  private hasFocus = false;
 
   constructor(options: ModelPickerPageOptions<M>) {
     this.options = options;
     this.canScope = Boolean(options.allModels && options.scopedModels.length > 0);
     this.scope = this.canScope ? (options.initialScope ?? "scoped") : "all";
-    this.page = this.buildPage(options.current);
+    this.page = this.buildPage();
   }
 
   get focused(): boolean {
-    return this.hasFocus;
+    return this.page.focused;
   }
 
   set focused(value: boolean) {
-    this.hasFocus = value;
     this.page.focused = value;
   }
 
@@ -168,58 +152,35 @@ export class ModelPickerPage<M extends ModelPickerModel> implements Component, F
     return this.scope;
   }
 
-  private models(): ReadonlyArray<M> {
-    return this.scope === "scoped"
-      ? this.options.scopedModels
-      : (this.options.allModels ?? this.options.scopedModels);
-  }
-
-  private scopeSubtitle(): string {
-    if (!this.canScope) return this.options.subtitle ?? "";
-    const base = this.options.subtitle ? `${this.options.subtitle} · ` : "";
-    return `${base}${this.scope === "scoped" ? "Scoped models" : "All authenticated models"}`;
-  }
-
-  // Tab names the scope it switches to.
-  private scopeHint(): string | undefined {
-    if (!this.canScope) return undefined;
-    return keyHint("Tab", this.scope === "scoped" ? "All models" : "Scoped models");
-  }
-
-  private buildPage(
-    selected: string | undefined,
-    search?: { readonly query: string; readonly active: boolean },
-  ): SearchableSelectPage<M> {
+  private buildPage(previous?: SearchableSelectPage<M>): SearchableSelectPage<M> {
+    const { scopedModels, allModels, subtitle, current, initialSearchMode } = this.options;
+    const scoped = this.scope === "scoped";
+    const search = previous?.searchState;
+    const scope = scoped ? "Scoped models" : "All authenticated models";
+    const hint = keyHint("Tab", scoped ? "All models" : "Scoped models");
     return new SearchableSelectPage({
-      theme: this.options.theme,
+      ...this.options,
       breadcrumb: this.options.breadcrumb ?? "/models",
       title: this.options.title ?? "Choose model",
-      subtitle: this.scopeSubtitle(),
-      choices: createModelPickerChoices(this.models()),
-      current: selected ?? this.options.current,
-      markedValue: this.options.current,
-      notice: this.options.notice,
+      subtitle: this.canScope ? `${subtitle ? `${subtitle} · ` : ""}${scope}` : (subtitle ?? ""),
+      choices: createModelPickerChoices(scoped ? scopedModels : (allModels ?? scopedModels)),
+      current: previous?.selectedValue ?? current,
+      markedValue: current,
       emptyText: "No matching models",
       initialQuery: search?.query,
-      initialSearchMode: search?.active ?? this.options.initialSearchMode,
-      cancelBehavior: this.options.initialSearchMode ? "close" : "clear-search",
-      hints: [this.scopeHint()],
-      getHeight: this.options.getHeight,
-      requestRender: this.options.requestRender,
-      matchesKeybinding: this.options.matchesKeybinding,
-      keybindingLabel: this.options.keybindingLabel,
+      initialSearchMode: search?.active ?? initialSearchMode,
+      cancelBehavior: initialSearchMode ? "close" : "clear-search",
+      hints: [this.canScope ? hint : undefined],
       select: (model) => this.options.select(model),
-      cancel: this.options.cancel,
     });
   }
 
   handleInput(data: string): void {
     if (this.canScope && (matchesKey(data, Key.tab) || matchesKey(data, Key.shift("tab")))) {
-      const selected = this.page.selectedValue;
-      const search = this.page.searchState;
+      const { focused } = this.page;
       this.scope = this.scope === "scoped" ? "all" : "scoped";
-      this.page = this.buildPage(selected, search);
-      this.page.focused = this.hasFocus;
+      this.page = this.buildPage(this.page);
+      this.page.focused = focused;
       this.options.requestRender();
       return;
     }

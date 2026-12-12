@@ -43,7 +43,7 @@ export const authoredText = (text: string | undefined): string =>
 
 // Rows re-render on every frame; recent markdown layouts are reused until the theme changes.
 const MARKDOWN_CACHE_ENTRIES = 64;
-const markdownRows = new WeakMap<object, Map<string, ReadonlyArray<string>>>();
+const markdownRows = Fn.memoize(() => new Map<string, ReadonlyArray<string>>());
 
 const markdownLines = (
   text: string,
@@ -51,8 +51,7 @@ const markdownLines = (
   theme: AuthoredTextTheme,
   color: AuthoredTextColor,
 ): ReadonlyArray<string> => {
-  const cache = markdownRows.get(theme) ?? new Map<string, ReadonlyArray<string>>();
-  markdownRows.set(theme, cache);
+  const cache = markdownRows(theme);
   const key = `${color}\u0000${width}\u0000${text}`;
   const cached = cache.get(key);
   if (cached !== undefined) return cached;

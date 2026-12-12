@@ -12,7 +12,7 @@ import { registerAskUserTool } from "../src/tools/ask-user.ts";
 import { registerAsyncAskUserTools } from "../src/tools/ask-user-async.ts";
 import { renderAsyncMessage } from "../src/ui/async-tool-render.ts";
 import { formatAskUserOutcome, formatAsyncSnapshot } from "../src/questionnaire/format.ts";
-import { noExecution } from "./support/questionnaire.ts";
+import { cancelled, noExecution, submitted } from "./support/questionnaire.ts";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Match from "effect/Match";
@@ -63,18 +63,13 @@ const position = (text: string, part: string) =>
 
 describe("registered questionnaire presentation", () => {
   it("preserves answers and full call input, showing model text only without details", () => {
-    const selected = {
-      outcome: "submitted" as const,
-      answers: [
-        {
-          key: "decision",
-          kind: "choices" as const,
-          values: ["ACTUAL_VALUE"],
-          labels: ["Display label"],
-          note: "Answer note",
-        },
-      ],
-    };
+    const selected = submitted({
+      key: "decision",
+      kind: "choices",
+      values: ["ACTUAL_VALUE"],
+      labels: ["Display label"],
+      note: "Answer note",
+    });
     const row = {
       ...snapshot,
       status: "submitted" as const,
@@ -171,7 +166,6 @@ describe("registered questionnaire presentation", () => {
         blockedWork: "Apply",
       };
       const failed = { ...pending, status: "submitted" as const, delivery: "failed" as const };
-      const cancelled = { outcome: "cancelled" as const, answers: [] as const };
       const cases = [
         {
           name: "ask_user",
@@ -215,23 +209,18 @@ describe("registered questionnaire presentation", () => {
   );
 
   describe("collapsed compact rows", () => {
-    const ask = (
-      questions: ReadonlyArray<{ readonly key: string; readonly title: string }>,
-      answers: ReadonlyArray<{ readonly key: string; readonly text: string }>,
-    ) => {
-      const tool = Option.getOrThrow(
-        Arr.findFirst(register("compact", "off").tools, (entry) => entry.name === "ask_user"),
+    const compactTool = (name: string) =>
+      Option.getOrThrow(
+        Arr.findFirst(register("compact", "off").tools, (entry) => entry.name === name),
       );
-      const answered = {
-        outcome: "submitted" as const,
-        answers: Arr.map(answers, (answer) => ({ ...answer, kind: "text" as const })),
-      };
+    const ask = (...entries: { key: string; title: string; text: string }[]) => {
+      const tool = compactTool("ask_user");
+      const answered = submitted(
+        ...Arr.map(entries, ({ key, text }) => ({ key, text, kind: "text" as const })),
+      );
       return createToolPresentationHarness(tool, { width: 140 }).cycle(
         {
-          questions: Arr.map(questions, (question) => ({
-            ...question,
-            prompt: `${question.title}?`,
-          })),
+          questions: Arr.map(entries, ({ key, title }) => ({ key, title, prompt: `${title}?` })),
         },
         { details: answered, content: [{ type: "text", text: formatAskUserOutcome(answered) }] },
         { states: [false, true] },
@@ -239,10 +228,7 @@ describe("registered questionnaire presentation", () => {
     };
 
     it("carries a lone short answer in its one row and shows it once expanded", () => {
-      const [collapsed, expanded] = ask(
-        [{ key: "colour", title: "Colour" }],
-        [{ key: "colour", text: "Teal" }],
-      );
+      const [collapsed, expanded] = ask({ key: "colour", title: "Colour", text: "Teal" });
       expect(rowsOf(collapsed?.text)).toHaveLength(1);
       expect(collapsed?.text).toContain("Teal");
       expect(occurrences(expanded?.text ?? "", "Teal")).toBe(1);
@@ -251,14 +237,8 @@ describe("registered questionnaire presentation", () => {
 
     it("counts several answers in its one row and shows each, after the questions, expanded", () => {
       const [collapsed, expanded] = ask(
-        [
-          { key: "colour", title: "Colour" },
-          { key: "size", title: "Size" },
-        ],
-        [
-          { key: "colour", text: "Teal" },
-          { key: "size", text: "Large" },
-        ],
+        { key: "colour", title: "Colour", text: "Teal" },
+        { key: "size", title: "Size", text: "Large" },
       );
       expect(rowsOf(collapsed?.text)).toHaveLength(1);
       expect(collapsed?.text).not.toContain("Teal");
@@ -268,12 +248,7 @@ describe("registered questionnaire presentation", () => {
     });
 
     it("keeps a status list to its heading, listing each questionnaire expanded", () => {
-      const tool = Option.getOrThrow(
-        Arr.findFirst(
-          register("compact", "off").tools,
-          (entry) => entry.name === "ask_user_async_control",
-        ),
-      );
+      const tool = compactTool("ask_user_async_control");
       const open = {
         requestId: "request-open",
         deliveryId: "delivery-open",

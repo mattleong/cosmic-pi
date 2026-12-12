@@ -11,7 +11,7 @@ import {
   type RunRecord,
   type StoredRunView,
 } from "./internal.ts";
-import { type SubagentRunView, withUserGuidance } from "./model.ts";
+import type { SubagentRunView } from "./model.ts";
 import type { RunNotificationDelivery } from "./notification-delivery.ts";
 import type { RunProxyExecution } from "./proxy-execution.ts";
 import type { RunSettlement } from "./settlement.ts";
@@ -20,6 +20,7 @@ import {
   appendNoticeSessionEvent,
   finishToolSessionEvent,
   startToolSessionEvent,
+  userNotice,
 } from "./session-events.ts";
 import {
   captureOutputText,
@@ -112,20 +113,18 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
       if (current.state !== "running") return undefined;
       if (record.replyPendingRequestId === envelope.requestId) return undefined;
       record.replyPendingRequestId = undefined;
-      const questionId = allocateQuestionId();
+      const question = { questionId: allocateQuestionId(), requestId: envelope.requestId, message };
       queueQuestionLocked(record, {
         type: "question",
-        questionId,
         id: current.id,
         name: record.launch.name,
-        requestId: envelope.requestId,
-        message,
+        ...question,
       });
       return {
         ...current,
         state: "waiting_for_parent",
         lastActivityAt: now,
-        question: { questionId, requestId: envelope.requestId, message },
+        question,
         sessionEvents: appendNoticeSessionEvent(current.sessionEvents, "question", message, now),
       };
     });
@@ -165,27 +164,6 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
       };
     });
   };
-
-  const handleToolStarted = (
-    record: RunRecord,
-    event: Extract<BackendEvent, { readonly type: "tool_started" }>,
-  ) =>
-    mutateAt(record, event.assignmentEpoch, (current, now) => {
-      if (current.state === "paused") return undefined;
-      record.activeTools.set(event.toolCallId, event.toolName);
-      return {
-        ...current,
-        sessionEvents: startToolSessionEvent(current.sessionEvents, {
-          toolCallId: event.toolCallId,
-          toolName: event.toolName,
-          args: event.args,
-          startedAt: now,
-        }),
-        currentTool: [...record.activeTools.values()].at(-1),
-        toolUses: Math.min(Number.MAX_SAFE_INTEGER, (current.toolUses ?? 0) + 1),
-        lastActivityAt: now,
-      };
-    }).pipe(Effect.asVoid);
 
   const handleExit = (
     record: RunRecord,
@@ -231,8 +209,6 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
         );
       case "assistant_message":
         return handleAssistantMessage(record, event);
-      case "tool_started":
-        return handleToolStarted(record, event);
       case "supervisor_contact":
         return handleContact(record, event);
       case "protocol_error": {
@@ -247,22 +223,23 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
             ? undefined
             : { ...current, lastActivityAt: now },
         );
+      case "tool_started":
       case "tool_finished":
         return mutateAt(record, event.assignmentEpoch, (current, now) => {
           if (current.state === "paused") return undefined;
-          record.activeTools.delete(event.toolCallId);
+          const started = event.type === "tool_started";
+          if (started) record.activeTools.set(event.toolCallId, event.toolName);
+          else record.activeTools.delete(event.toolCallId);
           return {
             ...current,
             currentTool: [...record.activeTools.values()].at(-1),
             lastActivityAt: now,
-            sessionEvents: finishToolSessionEvent(current.sessionEvents, {
-              toolCallId: event.toolCallId,
-              toolName: event.toolName,
-              isError: event.isError,
-              endedAt: now,
-              outputPreview: event.outputPreview,
-              activity: event.activity,
+            ...(started && {
+              toolUses: Math.min(Number.MAX_SAFE_INTEGER, (current.toolUses ?? 0) + 1),
             }),
+            sessionEvents: started
+              ? startToolSessionEvent(current.sessionEvents, { ...event, startedAt: now })
+              : finishToolSessionEvent(current.sessionEvents, { ...event, endedAt: now }),
           };
         });
       case "parent_question_cancelled":
@@ -284,19 +261,7 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
           maximumLength: MAX_PARENT_MESSAGE_CHARS,
         });
         return mutateAt(record, event.assignmentEpoch, (current, now) =>
-          withUserGuidance(
-            {
-              ...current,
-              lastActivityAt: now,
-              sessionEvents: appendNoticeSessionEvent(
-                current.sessionEvents,
-                "parent",
-                `Guidance: ${text}`,
-                now,
-              ),
-            },
-            text,
-          ),
+          userNotice(current, "Guidance", text, now),
         );
       }
       case "warning": {

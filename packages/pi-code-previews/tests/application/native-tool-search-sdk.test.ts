@@ -12,7 +12,7 @@ import { nodeFilePlatformLayer, stripAnsi } from "pi-cosmic-core";
 import { getCodePreviewToolStatuses } from "../../src/tools/status";
 import { nativeToolSearchReceipt } from "../../src/tools/native-tool-search-summary";
 import { step } from "../support/effect-test";
-import { codePreviewsUnderTest, offlineModels, scopedSession } from "../support/sdk-session";
+import { nativePresentation, offlineModels, scopedSession } from "../support/sdk-session";
 import { quietLoader, quietSettings } from "pi-cosmic-core/testing/sdk";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { drawToolRow, hostToolRow } from "../../testing";
@@ -34,35 +34,9 @@ for (const order of ["native-first", "previews-first"] as const)
         });
         const models = yield* offlineModels(directory);
         const settings = quietSettings();
-        let rendererRegistrations = 0;
         let fixtureExecutions = 0;
-        const previews: InlineExtension = {
-          name: "code-previews",
-          factory: codePreviewsUnderTest(
-            directory,
-            {
-              tools: ["tool_search"],
-              syntaxHighlighting: false,
-              toolCallTiming: false,
-              toolCallCollapsedStyle: "compact",
-              toolCallBackground: "off",
-            },
-            {
-              api: (pi) => ({
-                registerTool() {
-                  throw new Error("presentation execution registration");
-                },
-                setActiveTools() {
-                  throw new Error("presentation activation");
-                },
-                registerToolRenderer(resolver) {
-                  rendererRegistrations++;
-                  pi.registerToolRenderer(resolver);
-                },
-              }),
-            },
-          ),
-        };
+        const { report, factory } = nativePresentation(directory, ["tool_search"]);
+        const previews: InlineExtension = { name: "code-previews", factory };
         const native: InlineExtension = {
           name: "tool-search",
           factory: createToolSearchExtension(),
@@ -99,12 +73,13 @@ for (const order of ["native-first", "previews-first"] as const)
         const session = yield* scopedSession({ cwd: directory, models, settings, loader });
         const definition = session.getToolDefinition("tool_search");
         assert.ok(definition);
-        const original = {
+        const identity = () => ({
           execute: executeDescriptor(definition),
           parameters: definition.parameters,
           exposure: definition.exposure,
           defaultActive: definition.defaultActive,
-        };
+        });
+        const original = identity();
         const active = session.getActiveToolNames();
         const callable = session.getCallableToolNames();
         assert.equal(active.includes("tool_search"), false);
@@ -143,18 +118,10 @@ for (const order of ["native-first", "previews-first"] as const)
         const row = hostToolRow("tool_search", args, renderers, { cwd: directory, result });
         row.render(100);
         yield* step(() => session.bindExtensions({ mode: "print" }));
-        assert.equal(rendererRegistrations, 1);
+        assert.deepEqual(report, { tools: [], resolvers: 1 });
         assert.equal(getCodePreviewToolStatuses().get("tool_search")?.state, "installed");
         assert.equal(session.getToolDefinition("tool_search"), definition);
-        assert.deepEqual(
-          {
-            execute: executeDescriptor(definition),
-            parameters: definition.parameters,
-            exposure: definition.exposure,
-            defaultActive: definition.defaultActive,
-          },
-          original,
-        );
+        assert.deepEqual(identity(), original);
         assert.deepEqual(session.getActiveToolNames(), active);
         assert.deepEqual(session.getCallableToolNames(), callable);
         for (const expanded of [false, true, false, true]) {
@@ -188,17 +155,13 @@ for (const order of ["native-first", "previews-first"] as const)
           (tool) => tool.name === "tool_search",
         );
         assert.ok(search);
-        const loaded = yield* step(() =>
-          search.execute("deliberate-native-search", { query: "nebula", limit: 1 }, undefined),
-        );
-        assert.deepEqual(nativeToolSearchReceipt(hostContainer(loaded.details)), {
-          loaded: ["nebula_fixture"],
-        });
+        const load = (id: string) =>
+          step(() => search.execute(id, { query: "nebula", limit: 1 }, undefined)).pipe(
+            Effect.map(({ details }) => nativeToolSearchReceipt(hostContainer(details))),
+          );
+        assert.deepEqual(yield* load("deliberate-native-search"), { loaded: ["nebula_fixture"] });
         assert.ok(session.getActiveToolNames().includes("nebula_fixture"));
-        const again = yield* step(() =>
-          search.execute("deliberate-native-repeat", { query: "nebula", limit: 1 }, undefined),
-        );
-        assert.deepEqual(nativeToolSearchReceipt(hostContainer(again.details)), { loaded: [] });
+        assert.deepEqual(yield* load("deliberate-native-repeat"), { loaded: [] });
         assert.equal(fixtureExecutions, 0);
         assert.equal(session.getToolDefinition("tool_search"), definition);
       }).pipe(Effect.scoped, Effect.provide(nodeFilePlatformLayer)),

@@ -71,13 +71,14 @@ export const isProfileModelSelector = (selector: string): boolean => {
 
 export const OpenAIFastModeSchema = Schema.Literals([false, true, "ultrafast"]);
 
-export interface ProfileCandidate {
-  readonly model: string;
-  readonly effort: ProfileCandidateEffort;
-  readonly context: SubagentContextMode;
-  readonly writeIntent: SubagentWriteIntent;
-  readonly openaiFastMode?: OpenAIFastMode | undefined;
-}
+export const ProfileCandidateSchema = Schema.Struct({
+  model: Schema.String,
+  effort: Schema.Literals(PROFILE_CANDIDATE_EFFORTS),
+  context: Schema.Literals(PROFILE_CANDIDATE_CONTEXTS),
+  writeIntent: Schema.Literals(PROFILE_CANDIDATE_WRITE_INTENTS),
+  openaiFastMode: Schema.optional(OpenAIFastModeSchema),
+});
+export type ProfileCandidate = typeof ProfileCandidateSchema.Type;
 
 export interface ProfileRoute {
   readonly candidates: ReadonlyArray<ProfileCandidate>;
@@ -85,23 +86,16 @@ export interface ProfileRoute {
 
 export type DeclaredProfileRoute = ProfileCandidate | ReadonlyArray<ProfileCandidate> | "disabled";
 
-const normalizeProfileCandidate = ({
-  model,
-  effort,
-  context,
-  writeIntent,
-  openaiFastMode,
-}: ProfileCandidate): ProfileCandidate => ({
-  model,
-  effort,
-  context,
-  writeIntent,
-  ...(openaiFastMode !== undefined && { openaiFastMode }),
-});
-
 export const cloneProfileCandidates = (
   candidates: ReadonlyArray<ProfileCandidate>,
-): ReadonlyArray<ProfileCandidate> => Arr.map(candidates, normalizeProfileCandidate);
+): ReadonlyArray<ProfileCandidate> =>
+  Arr.map(candidates, ({ model, effort, context, writeIntent, openaiFastMode }) => ({
+    model,
+    effort,
+    context,
+    writeIntent,
+    ...(openaiFastMode !== undefined && { openaiFastMode }),
+  }));
 
 export const cloneProfileRoute = (route: ProfileRoute): ProfileRoute => ({
   candidates: cloneProfileCandidates(route.candidates),
@@ -213,8 +207,7 @@ export interface SkippedProfileCandidate {
 }
 
 /** The launch-time route, frozen so later edits never change what a run reports as its next candidate. */
-export interface ProfileRouteContinuation {
-  readonly candidates: ReadonlyArray<ProfileCandidate>;
+export interface ProfileRouteContinuation extends ProfileRoute {
   readonly selectedCandidateIndex: number;
 }
 

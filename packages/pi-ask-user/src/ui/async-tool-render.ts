@@ -13,7 +13,6 @@ import {
 } from "pi-code-previews";
 import { INLINE_SEPARATOR, SUITE_STATUS_GLYPHS, wrapFacts } from "pi-cosmic-ui/manager";
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { countLabel } from "pi-cosmic-core/display";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
@@ -48,6 +47,7 @@ import {
   requestFacts,
   isPendingState,
   questionnaireState,
+  questionnaireStates,
   requestArguments,
   stateCounts,
   stateWords,
@@ -184,21 +184,17 @@ export function renderAsyncResult(
   if (options.isPartial)
     return presentationLine(decodePresentation(envelope(input)?.details), theme);
   const result = envelope(input);
-  const decoded = decodeAsyncRows(result?.details);
-  const rows = decoded ?? [];
-  const states = Arr.getSomes(
-    Arr.map(rows, (row) => Option.fromNullishOr(questionnaireState(row))),
-  );
-  const list = rows.length !== 1 || isStatusList(context.args);
-  const classified = decoded !== undefined && states.length === rows.length;
+  const rows = decodeAsyncRows(result?.details);
+  const states = questionnaireStates(rows);
+  const list = rows?.length !== 1 || isStatusList(context.args);
   if (options.expanded) {
     const content = renderAsyncContent(input, options, theme, context);
     // A list keeps its counts and a lone cancellation its line; expanded issues state pending work.
-    if (context.isError || !classified || (!list && states[0] !== "cancelled")) return content;
+    if (context.isError || !rows || !states || (!list && states[0] !== "cancelled")) return content;
     return stacked([collapsedRows(rows, states, list, theme), content]);
   }
   if (context.isError) return emptyBody();
-  if (!classified) return new Text(contentText(result?.content), 0, 0);
+  if (!rows || !states) return new Text(contentText(result?.content), 0, 0);
   const state: unknown = context.state;
   return collapsedRows(rows, states, list, theme, state === undefined ? undefined : { state });
 }

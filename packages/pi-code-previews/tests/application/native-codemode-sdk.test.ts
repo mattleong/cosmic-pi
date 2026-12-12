@@ -3,7 +3,6 @@ import {
   createCodemodeExtension,
   defineTool,
   type ToolDefinition,
-  type ToolRendererResolver,
 } from "@earendil-works/pi-coding-agent";
 import { it } from "@effect/vitest";
 import { vi } from "vitest";
@@ -12,7 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { getCodePreviewToolStatuses } from "../../src/tools/status";
 import { step } from "../support/effect-test";
-import { codePreviewsUnderTest, offlineModels, scopedSession } from "../support/sdk-session";
+import { nativePresentation, offlineModels, scopedSession } from "../support/sdk-session";
 import { quietLoader, quietSettings } from "pi-cosmic-core/testing/sdk";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { createToolPresentationHarness, renderContextFixture } from "../../testing";
@@ -45,27 +44,7 @@ it.live(
       const models = yield* offlineModels(directory);
       const settings = quietSettings({ defaultTools: ["+codemode"] });
       const nativeDefinitions: ToolDefinition[] = [];
-      const rendererRegistrations: ToolRendererResolver[] = [];
-      const presentation = codePreviewsUnderTest(
-        directory,
-        {
-          tools: ["codemode"],
-          syntaxHighlighting: false,
-          toolCallCollapsedStyle: "compact",
-          toolCallBackground: "off",
-        },
-        {
-          api: (pi) => ({
-            registerTool() {
-              throw new Error("presentation must not replace native execution");
-            },
-            registerToolRenderer(resolver) {
-              rendererRegistrations.push(resolver);
-              pi.registerToolRenderer(resolver);
-            },
-          }),
-        },
-      );
+      const { report, factory: presentation } = nativePresentation(directory, ["codemode"]);
       const loader = yield* quietLoader({
         cwd: directory,
         agentDir: directory,
@@ -125,7 +104,7 @@ it.live(
       yield* step(() => session.bindExtensions({ mode: "print" }));
       assert.deepEqual(session.getActiveToolNames(), initialActive);
       assert.equal(getCodePreviewToolStatuses().get("codemode")?.state, "installed");
-      assert.equal(rendererRegistrations.length, 1);
+      assert.deepEqual(report, { tools: [], resolvers: 1 });
       assert.equal(nativeDefinitions.length, 1);
       const visible = findOrUndefined(session.getAllTools(), (tool) => tool.name === "codemode");
       assert.ok(visible);
@@ -201,7 +180,7 @@ it.live(
       assert.deepEqual(image, imageBefore);
       assert.deepEqual(session.getActiveToolNames(), initialActive);
       assert.equal(nativeDefinitions.length, 1);
-      assert.equal(rendererRegistrations.length, 1);
+      assert.deepEqual(report, { tools: [], resolvers: 1 });
     }).pipe(Effect.provide(nodeFilePlatformLayer)),
   // Loads a real Pi SDK session and extension stack, whose cold imports alone can take longer than
   // the default five seconds while other test files run in parallel.

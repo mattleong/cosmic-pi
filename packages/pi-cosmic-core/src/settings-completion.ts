@@ -10,12 +10,8 @@ import { safeTextPrefix } from "./text.ts";
 import { lastIndexOfFrom } from "./text-scan.ts";
 import { findOrUndefined } from "./array.ts";
 
-interface SettingsCompletionDescriptor {
-  readonly id: string;
-  /** The setting's short name; completions describe each id with it, never the full description. */
-  readonly label: string;
-  readonly values?: ReadonlyArray<string> | undefined;
-}
+/** Completions describe each id with the short label, never the full description. */
+type SettingsCompletionDescriptor = Pick<SettingsOptionDescriptor, "id" | "label" | "values">;
 
 interface SettingsCompletionChoice {
   readonly value: string;
@@ -36,54 +32,30 @@ const completionDescription = (text: string): string => {
     : clipText(text, COMPLETION_DESCRIPTION_LIMIT);
 };
 
-const nonEmpty = (matches: SettingsCompletionChoice[]): SettingsCompletionChoice[] | null =>
-  matches.length > 0
-    ? Arr.map(matches, (choice) =>
-        Object.assign({}, choice, { description: completionDescription(choice.description) }),
-      )
-    : null;
+const settingChoice = (value: string, description: string): SettingsCompletionChoice => ({
+  value,
+  label: value,
+  description,
+});
 
-const completeSettingIds = (
-  head: string,
-  descriptors: ReadonlyArray<SettingsCompletionDescriptor>,
-  extras: ReadonlyArray<SettingsCompletionChoice>,
-  scopes: ReadonlyArray<SettingsCompletionChoice>,
-): SettingsCompletionChoice[] | null => {
-  const query = Str.toLowerCase(head);
-  const choices = [
-    ...Arr.map(descriptors, (descriptor) => ({
-      value: descriptor.id,
-      label: descriptor.id,
-      description: descriptor.label,
-    })),
-    ...scopes,
-    ...extras,
-  ];
-  return nonEmpty(
-    Arr.filter(choices, (choice) => Fn.pipe(choice.value, Str.toLowerCase, Str.startsWith(query))),
+const matching = (
+  query: string,
+  choices: ReadonlyArray<SettingsCompletionChoice>,
+  prepend = "",
+) => {
+  const prefix = Str.toLowerCase(query);
+  const matches = Arr.flatMap(choices, (choice) =>
+    Fn.pipe(choice.value, Str.toLowerCase, Str.startsWith(prefix))
+      ? [
+          Object.assign({}, choice, {
+            value: prepend + choice.value,
+            label: prepend + choice.label,
+            description: completionDescription(choice.description),
+          }),
+        ]
+      : [],
   );
-};
-
-const completeSettingValues = (
-  head: string,
-  valuePrefix: string,
-  descriptors: ReadonlyArray<SettingsCompletionDescriptor>,
-): SettingsCompletionChoice[] | null => {
-  const headId = Str.toLowerCase(head);
-  const descriptor = findOrUndefined(descriptors, (entry) => Str.toLowerCase(entry.id) === headId);
-  if (!descriptor) return null;
-  const query = Str.toLowerCase(valuePrefix);
-  return nonEmpty(
-    Fn.pipe(
-      descriptor.values ?? [],
-      Arr.filter((value) => Fn.pipe(value, Str.toLowerCase, Str.startsWith(query))),
-      Arr.map((value) => ({
-        value: `${descriptor.id} ${value}`,
-        label: `${descriptor.id} ${value}`,
-        description: descriptor.label,
-      })),
-    ),
-  );
+  return matches.length ? matches : null;
 };
 
 export const completeSettingsArguments = (
@@ -95,22 +67,39 @@ export const completeSettingsArguments = (
   const normalized = Fn.pipe(prefix, Str.replace(/^\s+/, ""));
   const scoped = /^(\S+)\s+([\s\S]*)$/u.exec(normalized);
   const scope = scoped && findOrUndefined(scopes, (choice) => choice.value === scoped[1]);
-  if (scoped && scope) {
-    const inner = completeSettingsArguments(scoped[2] ?? "", descriptors);
-    return inner === null
-      ? null
-      : Arr.map(inner, (choice) =>
-          Object.assign({}, choice, {
-            value: `${scope.value} ${choice.value}`,
-            label: `${scope.value} ${choice.label}`,
-          }),
-        );
+  const prepend = scope ? `${scope.value} ` : "";
+  const input = scoped && scope ? (scoped[2] ?? "") : normalized;
+  const [head, ...rest] = Str.split(input, /\s+/);
+  if (rest.length === 0 && !/\s$/.test(input)) {
+    const ids = Arr.map(descriptors, ({ id, label }) => settingChoice(id, label));
+    return matching(head, scope ? ids : [...ids, ...scopes, ...extras], prepend);
   }
-  const [head, ...rest] = Str.split(normalized, /\s+/);
-  return rest.length === 0 && !/\s$/.test(normalized)
-    ? completeSettingIds(head, descriptors, extras, scopes)
-    : completeSettingValues(head, rest[0] ?? "", descriptors);
+  const key = Str.toLowerCase(head);
+  const entry = findOrUndefined(descriptors, ({ id }) => Str.toLowerCase(id) === key);
+  if (!entry) return null;
+  return matching(
+    rest[0] ?? "",
+    Arr.map(entry.values ?? [], (value) => settingChoice(value, entry.label)),
+    `${prepend}${entry.id} `,
+  );
 };
+
+/** Available at registration time, independent of the settings picker and its write owner. */
+export const settingsCommandMetadata = (
+  description: string,
+  descriptors: ReadonlyArray<SettingsCompletionDescriptor>,
+  scopes: ReadonlyArray<{ readonly name: string; readonly description: string }>,
+) => ({
+  name: "settings",
+  description,
+  complete: (prefix: string) =>
+    completeSettingsArguments(
+      prefix,
+      descriptors,
+      [settingChoice("status", "Show current values"), settingChoice("help", "Show setting ids")],
+      Arr.map(scopes, (scope) => settingChoice(scope.name, scope.description)),
+    ),
+});
 
 const sectionSettingValue =
   (section: string, key: string, value: JsonValue): ((current: JsonObject) => JsonObject) =>
@@ -161,9 +150,8 @@ export const decodeSettingUpdate = <Config>(
       return yield* InvalidSettingError.make({ id, message: `Unknown setting: ${id}` });
     // Leads with the id so the settings shell can name the setting: `Label (id) <rule>`.
     const rule =
-      descriptor.rule === undefined || Str.isEmpty(Str.trim(descriptor.rule))
-        ? `can't be set to ${clipText(Str.trim(rawValue), REJECTED_VALUE_COLUMNS)}`
-        : Str.trim(descriptor.rule);
+      Str.trim(descriptor.rule ?? "") ||
+      `can't be set to ${clipText(Str.trim(rawValue), REJECTED_VALUE_COLUMNS)}`;
     const parsedValue = yield* Schema.decodeEffect(descriptor.decoder)(rawValue).pipe(
       Effect.mapError(() => InvalidSettingError.make({ id, message: `${id} ${rule}` })),
     );

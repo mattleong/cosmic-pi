@@ -1,15 +1,11 @@
 import type { OpenAIFastMode } from "pi-better-openai/fast-models";
+import type { ProfileCandidate, SubagentModelOverride } from "../profiles/model.ts";
+import type { SubagentEffort } from "../domain/routing.ts";
 import type {
-  ProfileCandidate,
-  ProfileId,
-  ProfileRouteSource,
-  SubagentModelOverride,
-} from "../profiles/model.ts";
-import type {
-  SubagentContextMode,
-  SubagentEffort,
-  SubagentWriteIntent,
-} from "../domain/routing.ts";
+  SubagentProfileRouteCard,
+  SubagentProfileCandidateCard,
+  CompactToolActionFailure,
+} from "./details-schema.ts";
 import type { CustomAgent, InvalidCustomAgent } from "../profiles/agents.ts";
 import type { FailedStartRecovery, SubagentRunView } from "../run/model.ts";
 
@@ -45,26 +41,15 @@ export type SubagentStartOutcome =
       readonly resolvedRoute?: SubagentStartResolvedRoute | undefined;
     };
 
-export interface SubagentActionFailure {
-  readonly id: string;
-  readonly message: string;
+export interface SubagentActionFailure extends CompactToolActionFailure {
   /** `message` without the agent procedure it carries; absent when they match. */
   readonly userMessage?: string;
-  readonly code?: string;
 }
 
-export interface ProfileCandidateDiscovery extends ProfileCandidate {
-  readonly status: "eligible" | "skipped";
-  readonly reason: string;
-}
+export interface ProfileCandidateDiscovery
+  extends ProfileCandidate, Pick<SubagentProfileCandidateCard, "status" | "reason"> {}
 
-export interface SubagentProfileView {
-  readonly id: ProfileId;
-  readonly description: string;
-  readonly source: ProfileRouteSource;
-  readonly defaultContext: SubagentContextMode;
-  readonly defaultWriteIntent: SubagentWriteIntent;
-  readonly defaultEffort: SubagentEffort;
+export interface SubagentProfileView extends Omit<SubagentProfileRouteCard, "candidates"> {
   readonly candidates: ReadonlyArray<ProfileCandidateDiscovery>;
 }
 

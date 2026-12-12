@@ -2,7 +2,7 @@ import type {
   AgentBeforeSettleEvent,
   BoundaryContextPreview,
   ExtensionAPI,
-  ExtensionContext,
+  ExtensionEvent,
   InputEvent,
   SessionBoundaryDraft,
 } from "@earendil-works/pi-coding-agent";
@@ -10,14 +10,13 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import { vi } from "vitest";
 import { registerSessionWake, type SessionWakeOptions } from "../src/host-wake.ts";
 import { extensionContextFixture } from "../src/testing/host.ts";
 import {
   agentBeforeSettleEventFixture,
   type DefaultedEventName,
-  type ExtensionEventName,
-  type ExtensionEventNamed,
 } from "../src/testing/extension-events.ts";
 import { recordingExtensionHost } from "../src/testing/extension-host.ts";
 import { step } from "../src/testing/steps.ts";
@@ -64,23 +63,6 @@ const inputEvent = (source: InputEvent["source"]): InputEvent => ({
 
 const dialog = { reason: "ui_prompt", kind: "confirm" } as const;
 
-/** The recording host's `emit`, bound to the harness's context and returned as an Effect. */
-interface ContextEmit {
-  <Name extends DefaultedEventName>(
-    name: Name,
-    event?: ExtensionEventNamed<Name>,
-  ): Effect.Effect<void>;
-  <Name extends ExtensionEventName>(
-    name: Name,
-    event: ExtensionEventNamed<Name>,
-  ): Effect.Effect<void>;
-}
-type UncheckedEmit<Name extends ExtensionEventName> = (
-  name: Name,
-  ctx: ExtensionContext,
-  event?: ExtensionEventNamed<Name>,
-) => Promise<void>;
-
 const harness = (options: Partial<SessionWakeOptions> = {}) => {
   let idle = true;
   const checks: Array<() => void> = [];
@@ -103,10 +85,10 @@ const harness = (options: Partial<SessionWakeOptions> = {}) => {
       turns.push(startTurn);
       return true;
     });
-  const emit: ContextEmit = <Name extends ExtensionEventName>(
-    name: Name,
-    event?: ExtensionEventNamed<Name>,
-  ) => step(() => (host.emit as UncheckedEmit<Name>)(name, ctx, event));
+  const emit = (event: DefaultedEventName | ExtensionEvent) =>
+    step(() =>
+      Predicate.isString(event) ? host.emit(event, ctx) : host.emit(event.type, ctx, event),
+    );
   const settle = (event: AgentBeforeSettleEvent) => {
     const [handler] = host.handlers.get("agent_before_settle");
     return Effect.promise(() => Promise.resolve(handler?.(event, ctx)));
@@ -204,15 +186,15 @@ describe("session wake", () => {
   it.effect("holds wakes after the user interrupts, until the user's next prompt", () =>
     Effect.gen(function* () {
       const test = harness();
-      yield* test.emit("agent_settled", { type: "agent_settled", aborted: true });
+      yield* test.emit({ type: "agent_settled", aborted: true });
       expect(test.onInterrupt).toHaveBeenCalledOnce();
       expect(test.deliver()).toBe("held");
       expect(yield* test.settle(settleEvent([reply()], [notice()]))).toBeUndefined();
       yield* test.emit("agent_settled");
 
-      yield* test.emit("input", inputEvent("extension"));
+      yield* test.emit(inputEvent("extension"));
       test.deliver();
-      yield* test.emit("input", inputEvent("interactive"));
+      yield* test.emit(inputEvent("interactive"));
       test.deliver();
 
       expect(test.turns).toEqual([false, false, true]);
@@ -223,13 +205,13 @@ describe("session wake", () => {
   it.effect("appends while a dialog is open and wakes once the dialog closes", () =>
     Effect.gen(function* () {
       const test = harness({ holdDuringDialogs: true });
-      yield* test.emit("ui_prompt_start", { type: "ui_prompt_start", ...dialog });
+      yield* test.emit({ type: "ui_prompt_start", ...dialog });
       expect(test.deliver()).toBe("held");
       yield* test.emit("agent_settled");
       expect(test.turns).toEqual([false]);
       expect(test.wakes()).toHaveLength(0);
 
-      yield* test.emit("ui_prompt_end", { type: "ui_prompt_end", ...dialog });
+      yield* test.emit({ type: "ui_prompt_end", ...dialog });
       expect(test.wakes()).toHaveLength(1);
     }),
   );
@@ -238,9 +220,9 @@ describe("session wake", () => {
     Effect.gen(function* () {
       const test = harness({ holdDuringDialogs: true });
       for (let cycle = 0; cycle < 3; cycle += 1) {
-        yield* test.emit("ui_prompt_start", { type: "ui_prompt_start", ...dialog });
+        yield* test.emit({ type: "ui_prompt_start", ...dialog });
         expect(test.deliver()).toBe("held");
-        yield* test.emit("ui_prompt_end", { type: "ui_prompt_end", ...dialog });
+        yield* test.emit({ type: "ui_prompt_end", ...dialog });
       }
       expect(test.wakes()).toHaveLength(3);
     }),
@@ -259,7 +241,7 @@ describe("session wake", () => {
   it.effect("does not hold for dialogs unless asked to", () =>
     Effect.gen(function* () {
       const test = harness();
-      yield* test.emit("ui_prompt_start", { type: "ui_prompt_start", ...dialog });
+      yield* test.emit({ type: "ui_prompt_start", ...dialog });
       test.deliver();
       expect(test.turns).toEqual([true]);
     }),
@@ -272,7 +254,7 @@ describe("session wake", () => {
         const test = harness();
         test.setIdle(false);
         test.deliver();
-        yield* test.emit("session_compact_failed", {
+        yield* test.emit({
           type: "session_compact_failed",
           reason: "manual",
           aborted,
@@ -390,10 +372,7 @@ describe("session wake", () => {
       runOtherChecks();
       yield* test.emit("agent_start");
       runOtherChecks();
-      yield* test.emit(
-        "agent_before_settle",
-        settleEvent([notice(), notice("other-notice"), reply()]),
-      );
+      yield* test.emit(settleEvent([notice(), notice("other-notice"), reply()]));
       yield* test.emit("agent_settled");
       setOtherIdle(true);
       runOtherChecks();
@@ -407,7 +386,7 @@ describe("session wake", () => {
       const test = harness();
       yield* test.emit("agent_start");
       expect(test.deliver()).toBe("queued");
-      yield* test.emit("agent_settled", { type: "agent_settled", aborted: true });
+      yield* test.emit({ type: "agent_settled", aborted: true });
       expect(test.turns).toEqual([false]);
       expect(test.wakes()).toHaveLength(0);
     }),
@@ -423,7 +402,7 @@ describe("session wake", () => {
         const test = harness();
         test.setIdle(false);
         test.deliver();
-        yield* test.emit(event.type, event);
+        yield* test.emit(event);
         expect(test.wake.closing()).toBe(true);
         yield* test.emit("agent_settled");
         test.setIdle(true);
@@ -432,7 +411,7 @@ describe("session wake", () => {
         expect(test.wakes()).toHaveLength(0);
 
         // Pi reports no cancelled or failed switch; the session is still open when its user prompts again.
-        yield* test.emit("input", inputEvent("interactive"));
+        yield* test.emit(inputEvent("interactive"));
         expect(test.wake.closing()).toBe(false);
         expect(test.deliver()).toBe("woken");
         expect(test.turns).toEqual([false, false, true]);
@@ -464,14 +443,14 @@ describe("session wake", () => {
       const test = harness({ holdDuringDialogs: true });
       test.setIdle(false);
       expect(test.deliver()).toBe("queued");
-      yield* test.emit("ui_prompt_start", { type: "ui_prompt_start", ...dialog });
+      yield* test.emit({ type: "ui_prompt_start", ...dialog });
 
       expect(yield* test.settle(settleEvent([reply()], [notice()]))).toBeUndefined();
       yield* test.emit("agent_settled");
       expect(test.wakes()).toHaveLength(0);
 
       test.setIdle(true);
-      yield* test.emit("ui_prompt_end", { type: "ui_prompt_end", ...dialog });
+      yield* test.emit({ type: "ui_prompt_end", ...dialog });
       expect(test.wakes()).toHaveLength(1);
     }),
   );

@@ -5,6 +5,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { BackendHandle } from "../backend/model.ts";
 import {
+  runLock,
   isCleanupOwed,
   isInactiveRunRecord,
   isStopClaimedRunRecord,
@@ -20,21 +21,20 @@ import type { RunSettlement } from "./settlement.ts";
 import type { WriterPreparation } from "./writer-preparation.ts";
 
 export function processControlOperations(withLock: WithRunLock) {
+  const locked = runLock(withLock);
   const runControl = Effect.fn("SubagentProcessLifecycle.runControl")(function* <A>(
     record: RunRecord,
     use: (handle: BackendHandle) => Effect.Effect<A, SubagentError>,
   ): Effect.fn.Return<A, SubagentError> {
-    const transport = yield* withLock(
-      Effect.gen(function* () {
-        const process = record.process;
-        if (!process || isInactiveRunRecord(record) || isCleanupOwed(record))
-          return yield* SubagentProcessError.make({
-            operation: "control",
-            message: `Subagent ${record.view.id} has no active backend handle.`,
-          });
-        return yield* use(process).pipe(Effect.forkChild({ startImmediately: true }));
-      }),
-    );
+    const transport = yield* locked.gen(function* () {
+      const process = record.process;
+      if (!process || isInactiveRunRecord(record) || isCleanupOwed(record))
+        return yield* SubagentProcessError.make({
+          operation: "control",
+          message: `Subagent ${record.view.id} has no active backend handle.`,
+        });
+      return yield* use(process).pipe(Effect.forkChild({ startImmediately: true }));
+    });
     return yield* Fiber.join(transport);
   });
 
@@ -74,6 +74,7 @@ export function processInitializer(dependencies: RunProcessInitializerDependenci
     closeExitedScope,
     failRun,
   } = dependencies;
+  const locked = runLock(withLock);
 
   const installProcess = (record: RunRecord) => {
     const scope = record.scope;
@@ -82,19 +83,17 @@ export function processInitializer(dependencies: RunProcessInitializerDependenci
       const spawnSettled = yield* Deferred.make<void>();
       let spawnClaimed = false;
       const process = yield* Effect.gen(function* () {
-        yield* withLock(
-          Effect.sync(() => {
-            if (
-              record.scope !== scope ||
-              record.closingScope === scope ||
-              isStopClaimedRunRecord(record) ||
-              record.backendSpawnAttempt !== undefined
-            )
-              return;
-            record.backendSpawnAttempt = { scope, settled: spawnSettled };
-            spawnClaimed = true;
-          }),
-        );
+        yield* locked.sync(() => {
+          if (
+            record.scope !== scope ||
+            record.closingScope === scope ||
+            isStopClaimedRunRecord(record) ||
+            record.backendSpawnAttempt !== undefined
+          )
+            return;
+          record.backendSpawnAttempt = { scope, settled: spawnSettled };
+          spawnClaimed = true;
+        });
         if (!spawnClaimed)
           return yield* invalidRequest(
             "start_cancelled",
@@ -107,29 +106,25 @@ export function processInitializer(dependencies: RunProcessInitializerDependenci
         Effect.ensuring(
           Effect.suspend(() =>
             spawnClaimed
-              ? withLock(
-                  Effect.sync(() => {
-                    if (record.backendSpawnAttempt?.settled === spawnSettled)
-                      record.backendSpawnAttempt = undefined;
-                    Deferred.doneUnsafe(spawnSettled, Effect.void);
-                  }),
-                )
+              ? locked.sync(() => {
+                  if (record.backendSpawnAttempt?.settled === spawnSettled)
+                    record.backendSpawnAttempt = undefined;
+                  Deferred.doneUnsafe(spawnSettled, Effect.void);
+                })
               : Effect.void,
           ),
         ),
       );
-      const attached = yield* withLock(
-        Effect.gen(function* () {
-          if (record.scope !== scope || isStopClaimedRunRecord(record)) return false;
-          record.process = process;
-          record.view = {
-            ...record.view,
-            ...(process.pid !== undefined && { pid: process.pid }),
-          };
-          yield* publish;
-          return true;
-        }),
-      );
+      const attached = yield* locked.gen(function* () {
+        if (record.scope !== scope || isStopClaimedRunRecord(record)) return false;
+        record.process = process;
+        record.view = {
+          ...record.view,
+          ...(process.pid !== undefined && { pid: process.pid }),
+        };
+        yield* publish;
+        return true;
+      });
       if (!attached)
         return yield* invalidRequest(
           "start_cancelled",

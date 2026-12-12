@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as Filter from "effect/Filter";
 import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -25,7 +26,7 @@ import {
 } from "./details-schema.ts";
 import { agentStateLabel, sendStatus } from "./render-agents.ts";
 import { PARENT_REPLY_PREFIX } from "./render-parent.ts";
-import { isTextFragment } from "./text-fragments.ts";
+import { joinFacts } from "./text-fragments.ts";
 
 const MAX_NAMES = 4;
 const MAX_FACTS = 8;
@@ -79,9 +80,7 @@ const failedName = (failure: NonNullable<SubagentStartDetails["startFailures"]>[
   displayName(failure.name ?? `Launch ${failure.index + 1}`);
 
 const startActivity = (details: SubagentStartDetails): SubagentToolActivity => {
-  const started = Arr.flatMap(details.startEntries, (entry) =>
-    entry.status === "started" ? [entry] : [],
-  );
+  const started = Arr.filter(details.startEntries, (entry) => entry.status === "started");
   const failures = details.startFailures ?? [];
   const [onlyFailure] = failures;
   const failedPart =
@@ -95,7 +94,7 @@ const startActivity = (details: SubagentStartDetails): SubagentToolActivity => {
       ? undefined
       : `started ${names(Arr.map(started, (entry) => `${displayName(entry.name)} (${displayName(entry.agent ?? entry.profile)})`))}`;
   return activity(
-    Arr.join(Arr.filter([startedPart, failedPart], isTextFragment), " · ") || "started nothing",
+    joinFacts(startedPart, failedPart) || "started nothing",
     failures.length > 1
       ? Arr.join(
           Arr.map(
@@ -152,18 +151,10 @@ const awaitActivity = (details: SubagentAwaitDetails): SubagentToolActivity => {
   const cards = Arr.filter(details.cards, (card) => awaitedIds.has(card.id));
   const tokens = Arr.reduce(cards, 0, (total, card) => total + card.usage.totalTokens);
   const phrases = Arr.map(cards, cardPhrase);
-  const summary = Arr.join(
-    Arr.filter(
-      [
-        awaitEnding(details),
-        phrases.length > MAX_NAMES
-          ? `${phrases.length} subagents: ${names(phrases)}`
-          : names(phrases),
-        tokens > 0 ? `${formatTokens(tokens)} tokens` : undefined,
-      ],
-      isTextFragment,
-    ),
-    " · ",
+  const summary = joinFacts(
+    awaitEnding(details),
+    phrases.length > MAX_NAMES ? `${phrases.length} subagents: ${names(phrases)}` : names(phrases),
+    tokens > 0 && `${formatTokens(tokens)} tokens`,
   );
   const [only] = cards;
   const words =
@@ -189,43 +180,29 @@ const awaitActivity = (details: SubagentAwaitDetails): SubagentToolActivity => {
 };
 
 const LIFECYCLE_VERBS = { interrupt: "interrupted", stop: "stopped" } as const;
-const LIFECYCLE_FAILURES = { interrupt: "couldn't interrupt", stop: "couldn't stop" } as const;
-
 const compactActivity = (details: CompactSubagentToolDetails): SubagentToolActivity => {
   if (details.action === "models")
     return activity(
-      Arr.join(
-        Arr.filter(
-          [
-            `listed ${countLabel(details.profiles.length, "profile")}`,
-            details.agents?.length ? countLabel(details.agents.length, "agent") : undefined,
-          ],
-          isTextFragment,
-        ),
-        " · ",
+      joinFacts(
+        `listed ${countLabel(details.profiles.length, "profile")}`,
+        details.agents?.length ? countLabel(details.agents.length, "agent") : undefined,
       ),
     );
   const failedIds = new Set(Arr.map(details.actionFailures ?? [], (failure) => failure.id));
-  const done = Arr.filter(details.cards, (card) => !failedIds.has(card.id));
-  const failed = Arr.filter(details.cards, (card) => failedIds.has(card.id));
+  const [failed, done] = Arr.partition(
+    details.cards,
+    Filter.fromPredicate((card) => failedIds.has(card.id)),
+  );
   const [onlyFailure] = details.actionFailures ?? [];
+  const verb = LIFECYCLE_VERBS[details.action];
+  const reason = failed.length === 1 && onlyFailure ? `: ${failureLine(onlyFailure.message)}` : "";
+  const targets = (cards: readonly SubagentRunCard[]) =>
+    names(Arr.map(cards, (card) => displayName(card.name)));
   return activity(
-    Arr.join(
-      Arr.filter(
-        [
-          done.length > 0
-            ? `${LIFECYCLE_VERBS[details.action]} ${names(Arr.map(done, (card) => displayName(card.name)))}`
-            : undefined,
-          failed.length > 0
-            ? `${LIFECYCLE_FAILURES[details.action]} ${names(Arr.map(failed, (card) => displayName(card.name)))}${
-                failed.length === 1 && onlyFailure ? `: ${failureLine(onlyFailure.message)}` : ""
-              }`
-            : undefined,
-        ],
-        isTextFragment,
-      ),
-      " · ",
-    ) || `${LIFECYCLE_VERBS[details.action]} nothing`,
+    joinFacts(
+      done.length > 0 && `${verb} ${targets(done)}`,
+      failed.length > 0 && `couldn't ${details.action} ${targets(failed)}${reason}`,
+    ) || `${verb} nothing`,
     undefined,
     Arr.map(details.cards, (card) => fact("Target", `${card.id} · ${card.name}`)),
   );
@@ -236,12 +213,9 @@ const SEND_VERBS = { answered: "answered", guided: "sent to", resumed: "resumed"
 const agentActivity = (details: AgentToolDetails): SubagentToolActivity => {
   if (details.action === "agent_send")
     return activity(
-      Arr.join(
-        Arr.filter(
-          [`${SEND_VERBS[details.disposition]} ${displayName(details.name)}`, sendStatus(details)],
-          isTextFragment,
-        ),
-        " · ",
+      joinFacts(
+        `${SEND_VERBS[details.disposition]} ${displayName(details.name)}`,
+        sendStatus(details),
       ),
       undefined,
       [fact("To", details.to)],
@@ -252,12 +226,9 @@ const agentActivity = (details: AgentToolDetails): SubagentToolActivity => {
       ({ state, count }) => `${count} ${agentStateLabel(state)}`,
     );
     return activity(
-      Arr.join(
-        [
-          countLabel(details.agentCount, "agent"),
-          ...(states.length > 1 ? [Arr.join(states, ", ")] : []),
-        ],
-        " · ",
+      joinFacts(
+        countLabel(details.agentCount, "agent"),
+        states.length > 1 && Arr.join(states, ", "),
       ),
     );
   }

@@ -14,6 +14,7 @@ export {
   type StreamingHttpTestRequest,
 } from "./src/testing/layers.ts";
 export {
+  commandSessionFixture,
   extensionApiFixture,
   extensionContextFixture,
   type ExtensionContextOverrides,

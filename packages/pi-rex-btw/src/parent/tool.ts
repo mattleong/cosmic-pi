@@ -9,13 +9,7 @@ import { withCodePreviewShell } from "pi-code-previews";
 import { toolArgumentPreparer } from "pi-cosmic-core/tool-arguments";
 import { Type } from "typebox";
 import type { ParentReference } from "../launch.ts";
-import {
-  conversationText,
-  failureText,
-  PARENT_TOOL,
-  type ParentReadFailure,
-  type ParentToolDetails,
-} from "./contract.ts";
+import { conversationText, failureText, PARENT_TOOL, type ParentToolDetails } from "./contract.ts";
 import {
   parentCompactSummary,
   parentResultBody,
@@ -48,11 +42,14 @@ const prepareParentArguments = toolArgumentPreparer(PARENT_TOOL, ParentToolParam
   aliases: { count: "messages", limit: "messages", last: "messages", n: "messages" },
 });
 
-const failedResult = (failure: ParentReadFailure): AgentToolResult<ParentToolDetails> => ({
-  content: [{ type: "text", text: failureText(failure) }],
-  details: failure,
-  isError: true,
-});
+const parentResult = (details: ParentToolDetails): AgentToolResult<ParentToolDetails> => {
+  const failed = "failure" in details;
+  return {
+    content: [{ type: "text", text: failed ? failureText(details) : conversationText(details) }],
+    details,
+    ...(failed && { isError: true }),
+  };
+};
 
 /**
  * Registers the BTW child's read-only view of its parent session. Only a child launched with a
@@ -78,15 +75,10 @@ export function registerParentConversationTool(
           const requested = parentMessageCount(args.messages);
           return runner.run(
             ParentTranscript.use((transcript) => transcript.read(parent, requested)).pipe(
-              Effect.map(
-                (conversation): AgentToolResult<ParentToolDetails> => ({
-                  content: [{ type: "text", text: conversationText(conversation) }],
-                  details: conversation,
-                }),
-              ),
-              Effect.catchTag("ParentTranscriptError", (error) =>
-                Effect.succeed(failedResult({ failure: error.reason, requested })),
-              ),
+              Effect.match({
+                onSuccess: parentResult,
+                onFailure: ({ reason: failure }) => parentResult({ failure, requested }),
+              }),
             ),
             signal,
           );

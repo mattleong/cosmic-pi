@@ -1,8 +1,7 @@
 import { fastModeMark } from "pi-better-openai/fast-models";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
+import { joinFacts } from "./text-fragments.ts";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
@@ -16,6 +15,7 @@ import {
 } from "pi-cosmic-ui/tool";
 import type {
   CompactSubagentToolDetails,
+  SubagentAgentRouteCard as AgentRouteCard,
   SubagentProfileCandidateCard,
   SubagentProfileRouteCard,
 } from "./details-schema.ts";
@@ -25,7 +25,6 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 
 type ModelsToolDetails = Extract<CompactSubagentToolDetails, { readonly action: "models" }>;
 type RunToolDetails = Exclude<CompactSubagentToolDetails, ModelsToolDetails>;
-type AgentRouteCard = NonNullable<ModelsToolDetails["agents"]>[number];
 
 /** A parent model and the profile's default effort. */
 interface InheritedRoute {
@@ -91,11 +90,11 @@ const effectiveRoute = (
   inherited: InheritedRoute,
 ): Pick<RouteRow, "route" | "attention"> & { readonly writeIntent?: string } => {
   if (invalid) return { route: "invalid settings", attention: true };
-  const eligible = Arr.findFirst(candidates, (candidate) => candidate.status === "eligible");
-  if (Option.isSome(eligible))
+  const eligible = findOrUndefined(candidates, (candidate) => candidate.status === "eligible");
+  if (eligible)
     return {
-      route: candidateRoute(eligible.value, inherited),
-      writeIntent: eligible.value.writeIntent,
+      route: candidateRoute(eligible, inherited),
+      writeIntent: eligible.writeIntent,
       attention: false,
     };
   return candidates.length === 0
@@ -153,12 +152,6 @@ const routeRowLines = (row: RouteRow, width: number, theme: Theme, expanded: boo
 const eligibleCount = (candidates: ReadonlyArray<SubagentProfileCandidateCard>): string =>
   `${Arr.countBy(candidates, (candidate) => candidate.status === "eligible")}/${candidates.length} eligible`;
 
-/** The context and write intent a profile's or agent's line states, which its candidates needn't. */
-interface CandidateDefaults {
-  readonly context: string;
-  readonly writeIntent: string;
-}
-
 /**
  * Each candidate in route order, with its context and write intent where they differ from the
  * defaults stated above it; a skipped one gives its reason.
@@ -166,20 +159,14 @@ interface CandidateDefaults {
 const candidateFacts = (
   candidates: ReadonlyArray<SubagentProfileCandidateCard>,
   inherited: InheritedRoute,
-  defaults: Partial<CandidateDefaults>,
+  defaults: Pick<AgentRouteCard, "context" | "writeIntent">,
 ): ReadonlyArray<string> =>
   Arr.map(candidates, (candidate, index) =>
-    Arr.join(
-      Arr.filter(
-        [
-          `  ${index + 1}. ${candidateRoute(candidate, inherited)}`,
-          candidate.context !== defaults.context && candidate.context,
-          candidate.writeIntent !== defaults.writeIntent && candidate.writeIntent,
-          candidate.status === "skipped" && `skipped: ${candidate.reason}`,
-        ],
-        Predicate.isString,
-      ),
-      " · ",
+    joinFacts(
+      `  ${index + 1}. ${candidateRoute(candidate, inherited)}`,
+      candidate.context !== defaults.context && candidate.context,
+      candidate.writeIntent !== defaults.writeIntent && candidate.writeIntent,
+      candidate.status === "skipped" && `skipped: ${candidate.reason}`,
     ),
   );
 
@@ -205,7 +192,7 @@ const profileFacts =
  * The context and write intent a custom agent's line states for its candidates: its own, else its
  * first candidate's, so candidates that share them don't each repeat them.
  */
-const agentCandidateDefaults = (agent: AgentRouteCard): Partial<CandidateDefaults> => {
+const agentCandidateDefaults = (agent: AgentRouteCard) => {
   const [first] = agent.candidates;
   const context = agent.context ?? first?.context;
   const writeIntent = agent.writeIntent ?? first?.writeIntent;
@@ -220,25 +207,16 @@ const agentFacts =
   (agent: AgentRouteCard): ReadonlyArray<string> => {
     const defaults = agentCandidateDefaults(agent);
     return [
-      `${agent.name}: profile ${agent.profile} · ${eligibleCount(agent.candidates)}${Arr.join(
-        Arr.map(
-          Arr.filter(
-            [
-              defaults.context,
-              defaults.writeIntent,
-              agent.effort && `effort ${agent.effort}`,
-              agent.isolation && `isolation ${agent.isolation}`,
-              agent.allowedToolCount !== undefined &&
-                countLabel(agent.allowedToolCount, "allowed tool"),
-              agent.deniedToolCount !== undefined &&
-                countLabel(agent.deniedToolCount, "denied tool"),
-            ],
-            Predicate.isString,
-          ),
-          (fact) => ` · ${fact}`,
-        ),
-        "",
-      )}`,
+      joinFacts(
+        `${agent.name}: profile ${agent.profile}`,
+        eligibleCount(agent.candidates),
+        defaults.context,
+        defaults.writeIntent,
+        agent.effort && `effort ${agent.effort}`,
+        agent.isolation && `isolation ${agent.isolation}`,
+        agent.allowedToolCount !== undefined && countLabel(agent.allowedToolCount, "allowed tool"),
+        agent.deniedToolCount !== undefined && countLabel(agent.deniedToolCount, "denied tool"),
+      ),
       ...candidateFacts(
         agent.candidates,
         inheritedRoute(details, agentDefaultEffort(agent, details)),

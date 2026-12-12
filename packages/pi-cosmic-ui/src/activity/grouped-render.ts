@@ -25,6 +25,7 @@ import {
   keyHintBarParts,
   keyHintRows,
   moveKeyHint,
+  type piSelectHintKeys,
   type FramedKeyHints,
 } from "../manager/key-labels.ts";
 import {
@@ -48,7 +49,7 @@ import {
   paneHeadingText,
   type ListDetailShell,
 } from "../manager/list-detail-shell.ts";
-import { activityActionHints, activityShortcuts, type ActivityActionHints } from "./action-keys.ts";
+import { activityActionHints, activityShortcuts, type ActivityActionKeys } from "./action-keys.ts";
 import {
   activityAttentionParts,
   activityCanFollow,
@@ -62,7 +63,7 @@ import { groupSummaryLabels, summarizeGroup } from "./group-summary.ts";
 import { groupedDetail, type ActivityDetailBlock } from "./grouped-detail.ts";
 import type { ActivityComponentOptions } from "./component.ts";
 import type { ActivityDetailRequest } from "./service.ts";
-import { activityPath, type ActivityAction, type ActivityRow } from "./model.ts";
+import { activityPath, type ActivityRow } from "./model.ts";
 import type { ActivityDetail } from "./protocol.ts";
 import { markdownTheme, paintFacts } from "../tool/presentation.ts";
 
@@ -99,13 +100,7 @@ function rowLines(
   ];
 }
 
-interface ActivityKeys {
-  readonly confirm: string;
-  /** The primary cancel key; any other configured cancel keys are aliases for expanded help. */
-  readonly cancel: string;
-  readonly cancelAliases: ReadonlyArray<string>;
-  readonly move: string;
-}
+type ActivityKeys = ReturnType<typeof piSelectHintKeys>;
 
 // A long action label gives way to `Confirm` so the decision keys always fit the border.
 function confirmationFooter(
@@ -124,46 +119,30 @@ function confirmationFooter(
 
 const JUMP_TO_INPUT = keyHint("w", "Next input");
 
-type ActivityFilterState = "none" | "typing" | "applied";
-
-interface ActivityBarView {
-  /** Whether the selected source's detail is followed now. */
-  readonly follow: boolean;
-  /** Whether the selected source can still produce output to follow. */
-  readonly canFollow: boolean;
-  /** A source is selected whose details can be refreshed and inspected. */
-  readonly selectable: boolean;
-  /** What Enter does in the list: inspect a source, or fold or unfold a section. */
-  readonly enter: "Inspect" | "Fold" | "Unfold" | undefined;
-  /** Something needs the user's input, so `w` leads to it from the default bar. */
-  readonly waiting: boolean;
-  readonly filter: ActivityFilterState;
-}
-
 /** The Activity bar; an empty list offers nothing to move through or inspect. */
 const navigationHints = (
-  listFocused: boolean,
-  empty: boolean,
-  actions: ActivityActionHints,
-  view: ActivityBarView,
+  { listFocused, row, state, urgent }: GroupedBodyContext,
   keys: ActivityKeys,
-  expanded: boolean,
   inner: number,
 ): FramedKeyHints => {
+  const { selected, filter, alternateHelp: expanded } = state;
+  const actions = activityActionHints(state.actions, selected?.type === "section");
+  const empty = !state.entries.length;
+  const selectable = row && !row.retained;
   const clear = keyHint(keys.cancel, "Clear");
-  if (listFocused && view.filter === "typing")
+  if (listFocused && filter?.typing)
     return framedKeyHints(
       ["Type to filter", !empty && moveKeyHint(keys.move), keyHint(keys.confirm, "Done")],
       [clear],
       inner,
     );
   const follow =
-    view.selectable && (view.canFollow || view.follow)
-      ? keyHint("f", view.follow ? "Unfollow" : "Follow")
+    selectable && (activityCanFollow(row) || state.follow)
+      ? keyHint("f", state.follow ? "Unfollow" : "Follow")
       : undefined;
-  const technical = view.selectable ? keyHint("t", "Technical") : undefined;
-  const refresh = view.selectable ? keyHint("r", "Refresh") : undefined;
-  const jump = view.waiting ? JUMP_TO_INPUT : undefined;
+  const technical = selectable ? keyHint("t", "Technical") : undefined;
+  const refresh = selectable ? keyHint("r", "Refresh") : undefined;
+  const jump = urgent.length ? JUMP_TO_INPUT : undefined;
   const paging = [
     keyHint("C-u/C-d", "Half-page"),
     keyHint("PgUp/PgDn", "Page"),
@@ -188,15 +167,16 @@ const navigationHints = (
       expanded,
       inner,
     );
-  const filter = (!empty || view.filter === "applied") && keyHint("/", "Filter");
+  const enter = selected?.type === "section" ? (selected.expanded ? "Fold" : "Unfold") : "Inspect";
+  const search = (!empty || Boolean(filter)) && keyHint("/", "Filter");
   const hints = empty
-    ? [filter]
+    ? [search]
     : [
         moveKeyHint(keys.move),
-        view.enter && keyHint(keys.confirm, view.enter),
+        selected && keyHint(keys.confirm, enter),
         actions.primary,
         follow,
-        filter,
+        search,
         jump,
       ];
   const more = empty
@@ -211,7 +191,7 @@ const navigationHints = (
         ...actions.section,
       ];
   // An applied filter is cleared before the next Esc closes.
-  if (view.filter === "applied") {
+  if (filter && !filter.typing) {
     const parts = keyHintBarParts({ hints, more: [...more, keyHint("q", "Close")] }, expanded);
     return framedKeyHints(parts.hints, [clear, ...parts.tail], inner);
   }
@@ -235,7 +215,6 @@ interface GroupedActivityState {
   readonly itemCount: number;
   readonly selected: GroupedActivityRow | undefined;
   readonly alternateHelp: boolean;
-  readonly actionPage: number;
   readonly loaded:
     | { readonly request: ActivityDetailRequest; readonly detail: ActivityDetail }
     | undefined;
@@ -247,7 +226,7 @@ interface GroupedActivityState {
   readonly technical: boolean;
   readonly detailPosition: DetailWindowPosition;
   /** The actions offered for the selection: a row's own, or its section's on a heading. */
-  readonly actions: ReadonlyArray<ActivityAction>;
+  readonly actions: ActivityActionKeys;
   /** The selected member's direct children, for its rollup. */
   readonly children: readonly ActivityRow[];
   readonly filter: ActivityFilterView | undefined;
@@ -506,16 +485,11 @@ function activityDetail(context: GroupedBodyContext, detailHeight: number, detai
     state.loaded?.request.key === row.key &&
     state.loaded.request.generation === row.generation;
   const blocks = groupedDetail({
-    selected: state.selected,
+    ...state,
     theme: options.theme,
     focused: !listFocused,
     now: options.now?.(),
     loaded: sameItem ? state.loaded?.detail : undefined,
-    loading: state.loading,
-    actionPage: state.actionPage,
-    technical: state.technical,
-    actions: state.actions,
-    children: state.children,
     ownership: row ? activityPath(context.rows, row.key) : [],
   });
   const showHeading = detailHeight > 1;
@@ -620,47 +594,17 @@ export function renderGroupedActivity(
     listFocused,
     interactive: state.confirmation === undefined,
   };
-  const actions = activityActionHints(
-    row?.retained ? [] : state.actions,
-    state.actionPage,
-    selected?.type === "section",
-  );
-  const enter =
-    selected?.type === "section"
-      ? selected.expanded
-        ? "Fold"
-        : "Unfold"
-      : selected
-        ? "Inspect"
-        : undefined;
-  // The border keeps the exit and the help toggle; other pairs wrap into rows above it.
   const footer = state.confirmation
     ? { border: confirmationFooter(state.confirmation, keys, inner), overflow: "" }
-    : navigationHints(
-        listFocused,
-        entries.length === 0,
-        actions,
-        {
-          follow: state.follow,
-          canFollow: row !== undefined && activityCanFollow(row),
-          selectable: row !== undefined && !row.retained,
-          enter,
-          waiting: urgent.length > 0,
-          filter: state.filter ? (state.filter.typing ? "typing" : "applied") : "none",
-        },
-        keys,
-        state.alternateHelp,
-        inner,
-      );
-  const bottom = footer.border;
-  const help = footer.overflow
-    ? keyHintRows(footer.overflow, inner, (line) => options.theme.fg("dim", line))
-    : [];
-  const textWidth = Math.max(1, inner - 2 * FRAME_GUTTER);
-  const panes = (
-    bodyHeight: number,
-    { listWidth, detailWidth }: { readonly listWidth: number; readonly detailWidth: number },
-  ): ReadonlyArray<string> => {
+    : navigationHints(context, keys, inner);
+  const help = keyHintRows(footer.overflow, inner, (line) => options.theme.fg("dim", line));
+  const columns =
+    arrangement === "columns"
+      ? wideListDetailGeometry(width, ACTIVITY_LIST_MIN_WIDTH, ACTIVITY_LIST_SHARE)
+      : undefined;
+  const listWidth = columns?.listWidth ?? inner;
+  const detailWidth = columns?.detailWidth ?? inner;
+  const panes = (bodyHeight: number): ReadonlyArray<string> => {
     const listHeight =
       arrangement === "stacked"
         ? Math.min(
@@ -677,10 +621,10 @@ export function renderGroupedActivity(
       ? activityDetail(
           context,
           arrangement === "stacked" ? Math.max(0, bodyHeight - listHeight - 1) : bodyHeight,
-          arrangement === "columns" ? Math.max(1, detailWidth - 2 * FRAME_GUTTER) : textWidth,
+          Math.max(1, detailWidth - 2 * FRAME_GUTTER),
         )
       : [];
-    const detail = framedGutter(detailRows, arrangement === "columns" ? detailWidth : inner);
+    const detail = framedGutter(detailRows, detailWidth);
     if (arrangement === "columns")
       return framedWideRows(frame, {
         left: list,
@@ -716,32 +660,17 @@ export function renderGroupedActivity(
         inner,
         "…",
       ),
-      bottom,
+      bottom: footer.border,
       body: (fullHeight) => {
-        // Wrapped or expanded hints take rows at the bottom so each stays readable at any width.
-        const geometry =
-          arrangement === "columns"
-            ? wideListDetailGeometry(width, ACTIVITY_LIST_MIN_WIDTH, ACTIVITY_LIST_SHARE)
-            : { listWidth: inner, detailWidth: Math.max(1, inner) };
-        const columns = arrangement === "columns" ? geometry : undefined;
-        const confirmation = state.confirmation;
+        const band = { height: fullHeight, inner, columns };
         // A confirmation keeps the panes in view above it, in a band over the border's keys.
-        return confirmation
+        return state.confirmation
           ? framedBodyWithPrompt(
               frame,
-              {
-                height: fullHeight,
-                inner,
-                prompt: options.theme.fg("warning", confirmation.text),
-                columns,
-              },
-              (bodyHeight) => panes(bodyHeight, geometry),
+              { ...band, prompt: options.theme.fg("warning", state.confirmation.text) },
+              panes,
             )
-          : framedBodyWithHints(
-              frame,
-              { height: fullHeight, inner, hints: help, columns },
-              (bodyHeight) => panes(bodyHeight, geometry),
-            );
+          : framedBodyWithHints(frame, { ...band, hints: help }, panes);
       },
     }),
     (line) => clipToWidth(line, width, ""),

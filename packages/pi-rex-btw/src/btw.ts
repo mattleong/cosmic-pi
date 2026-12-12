@@ -6,15 +6,13 @@ import * as Semaphore from "effect/Semaphore";
 import { childCommand, splitDirection, type ChildLaunch } from "./launch.ts";
 import { RexClient } from "./rex.ts";
 
-export interface RexBtwInput {
+type SessionLaunch = Pick<ChildLaunch, "shell" | "extensionPath" | "agentDirectory">;
+export interface RexBtwInput extends SessionLaunch {
   readonly cwd: string;
-  readonly extensionPath: string;
-  readonly agentDirectory: string | undefined;
-  readonly shell: string | undefined;
   readonly callerBlockId: string;
 }
 
-export type BtwRequest = Omit<ChildLaunch, "shell" | "extensionPath" | "agentDirectory">;
+export type BtwRequest = Omit<ChildLaunch, keyof SessionLaunch>;
 
 const makeRexBtw = Effect.fn("RexBtw.make")(function* (input: RexBtwInput) {
   const rex = yield* RexClient;
@@ -28,37 +26,36 @@ const makeRexBtw = Effect.fn("RexBtw.make")(function* (input: RexBtwInput) {
   ) {
     const anchor = { callerBlockId: input.callerBlockId, anchorBlockId };
     const columns = yield* rex.paneColumns(anchor);
+    const { shell, extensionPath, agentDirectory } = input;
     const blockId = yield* rex.split({
       ...anchor,
       direction: splitDirection(columns),
       cwd: input.cwd,
-      command: childCommand({
-        ...request,
-        shell: input.shell,
-        extensionPath: input.extensionPath,
-        agentDirectory: input.agentDirectory,
-      }),
+      command: childCommand({ ...request, shell, extensionPath, agentDirectory }),
     });
     panes.push(blockId);
     return blockId;
   });
 
-  const open = Effect.fn("RexBtw.open")(function* (request: BtwRequest) {
-    while (Arr.isArrayNonEmpty(panes)) {
-      const opened = yield* splitBeside(Arr.lastNonEmpty(panes), request).pipe(
-        Effect.catchIf(
-          (error) => error.reason === "anchorMissing",
-          () => Effect.void,
-        ),
-      );
-      if (opened !== undefined) return opened;
-      // Only a confirmed missing target proves Rex didn't already create a pane.
-      panes.pop();
-    }
-    return yield* splitBeside(input.callerBlockId, request);
-  });
+  const open = Effect.fn("RexBtw.open")(
+    function* (request: BtwRequest) {
+      while (Arr.isArrayNonEmpty(panes)) {
+        const opened = yield* splitBeside(Arr.lastNonEmpty(panes), request).pipe(
+          Effect.catchIf(
+            (error) => error.reason === "anchorMissing",
+            () => Effect.void,
+          ),
+        );
+        if (opened !== undefined) return opened;
+        // Only a confirmed missing target proves Rex didn't already create a pane.
+        panes.pop();
+      }
+      return yield* splitBeside(input.callerBlockId, request);
+    },
+    (effect) => gate.withPermit(effect),
+  );
 
-  return { open: (request: BtwRequest) => gate.withPermit(open(request)) };
+  return { open };
 });
 
 export class RexBtw extends Context.Service<RexBtw>()("pi-rex-btw/btw/RexBtw", {

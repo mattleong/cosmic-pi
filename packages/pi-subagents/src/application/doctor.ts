@@ -5,7 +5,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fn from "effect/Function";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
@@ -191,15 +190,16 @@ export const runSubagentDoctor = Effect.fn("SubagentDoctor.run")(function* (
           "warning",
           `profile set ${setName}; invalid fields (ignored, clamped, or set to their safest value): ${Arr.join(config.diagnostics, ", ")}`,
         ),
-    ...(config.startupProfileSetIssue === undefined
-      ? []
-      : [
-          check(
-            "Startup profile set",
-            "warning",
-            `--${STARTUP_PROFILE_SET_FLAG} ignored; ${config.startupProfileSetIssue}`,
-          ),
-        ]),
+  );
+  if (config.startupProfileSetIssue !== undefined)
+    checks.push(
+      check(
+        "Startup profile set",
+        "warning",
+        `--${STARTUP_PROFILE_SET_FLAG} ignored; ${config.startupProfileSetIssue}`,
+      ),
+    );
+  checks.push(
     input.projectTrusted
       ? check("Project settings", "ok", "trusted; project configuration applies")
       : check(
@@ -242,9 +242,8 @@ export const runSubagentDoctor = Effect.fn("SubagentDoctor.run")(function* (
   checks.push(...Arr.map(routes, (route) => routeOutcome(route, failures)));
   checks.push(...Arr.map(config.invalidAgents, (invalid) => invalidAgentCheck(invalid, config)));
 
-  const writable = yield* fileSystem.access(input.agentDirectory, { writable: true }).pipe(
-    Effect.as(true),
-    Effect.orElseSucceed(() => false),
+  const writable = yield* Effect.isSuccess(
+    fileSystem.access(input.agentDirectory, { writable: true }),
   );
   const agentDirectory = formatDisplayPath(input.agentDirectory, input.ctx.cwd);
   checks.push(
@@ -260,25 +259,19 @@ export const runSubagentDoctor = Effect.fn("SubagentDoctor.run")(function* (
   for (const event of WORKTREE_HOOK_EVENTS) {
     const hooks = config.hooks[event];
     const invalid = event === "WorktreeCreate" ? config.hooks.invalidWorktreeCreate : [];
-    checks.push(
-      invalid.length > 0
-        ? check(
-            `${event} hooks`,
-            "failed",
-            `invalid declarations (${Arr.join(invalid, ", ")}); worktree setup fails until they are fixed`,
-          )
-        : check(
-            `${event} hooks`,
-            "ok",
-            hooks.length === 0
-              ? "none"
-              : Fn.pipe(
-                  hooks,
-                  Arr.map((hook) => `${hook.scope}: ${describeWorktreeHook(hook)}`),
-                  Arr.join("; "),
-                ),
-          ),
-    );
+    const label = `${event} hooks`;
+    if (invalid.length > 0)
+      checks.push(
+        check(
+          label,
+          "failed",
+          `invalid declarations (${Arr.join(invalid, ", ")}); worktree setup fails until they are fixed`,
+        ),
+      );
+    else {
+      const descriptions = Arr.map(hooks, (hook) => `${hook.scope}: ${describeWorktreeHook(hook)}`);
+      checks.push(check(label, "ok", Arr.join(descriptions, "; ") || "none"));
+    }
   }
   checks.push(yield* worktreeIncludeCheck(input.ctx.cwd));
   checks.push(gitProbeCheck(yield* gitInstallationProbe, input.ctx.cwd));
@@ -388,25 +381,19 @@ const worktreeIncludeCheck = (cwd: string): Effect.Effect<DoctorCheck, never, Sa
  */
 export const gitProbeCheck = (probe: GitInstallationProbe, cwd: string): DoctorCheck => {
   const needed = `isolated writers need ${Arr.join(Arr.map(MINIMUM_GIT_VERSION, String), ".")} or later`;
-  return Match.value(probe).pipe(
-    Match.when({ kind: "missing" }, () =>
-      check("Git", "warning", `not found in /usr/bin or on PATH; ${needed}`),
-    ),
-    Match.when({ kind: "unversioned" }, ({ executable }) =>
-      check(
-        "Git",
-        "warning",
-        `${formatDisplayPath(executable, cwd)} didn't report its version; ${needed}`,
-      ),
-    ),
-    Match.when({ kind: "found" }, ({ installation }) => {
-      const at = `${installation.version} at ${formatDisplayPath(installation.executable, cwd)}`;
-      return gitVersionSupported(installation.version)
-        ? check("Git", "ok", at)
-        : check("Git", "warning", `${at}; ${needed}`);
-    }),
-    Match.exhaustive,
-  );
+  if (probe.kind === "missing")
+    return check("Git", "warning", `not found in /usr/bin or on PATH; ${needed}`);
+  if (probe.kind === "unversioned")
+    return check(
+      "Git",
+      "warning",
+      `${formatDisplayPath(probe.executable, cwd)} didn't report its version; ${needed}`,
+    );
+  const { version, executable } = probe.installation;
+  const at = `${version} at ${formatDisplayPath(executable, cwd)}`;
+  return gitVersionSupported(version)
+    ? check("Git", "ok", at)
+    : check("Git", "warning", `${at}; ${needed}`);
 };
 
 // Readiness runs the same preflight a launch does, bounded so a hung check can't stall the report.

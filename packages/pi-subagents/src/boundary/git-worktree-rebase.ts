@@ -167,7 +167,7 @@ const recoverWorker = Effect.fn("GitWorktreeRebase.recoverWorker")(function* (
         ? `The workspace record already names the rebuilt worker tree and couldn't be put back, so the rebuilt tree was kept and is active; the previous captured files are at ${capturedAt}.`
         : `The workspace record couldn't be read back, so the worker tree was left as rebuilt; the previous captured files are at ${capturedAt}. Discard the workspace if it can't be inspected.`,
     );
-  return yield* restoreWorker(
+  const restored = yield* restoreWorker(
     workspaceWorker(registry, record),
     captured,
     record.baseline,
@@ -176,17 +176,13 @@ const recoverWorker = Effect.fn("GitWorktreeRebase.recoverWorker")(function* (
     Effect.andThen(
       setWorkspaceRef(record.repository, record.handle.workspaceId, "baseline", record.baseline),
     ),
-    Effect.matchEffect({
-      onSuccess: () =>
-        Effect.fail(withOutcome(error, "The worker tree was restored from its captured files.")),
-      onFailure: () =>
-        Effect.fail(
-          withOutcome(
-            error,
-            `Restoring the worker tree failed; its captured files are at ${capturedAt}.`,
-          ),
-        ),
-    }),
+    Effect.isSuccess,
+  );
+  return yield* withOutcome(
+    error,
+    restored
+      ? "The worker tree was restored from its captured files."
+      : `Restoring the worker tree failed; its captured files are at ${capturedAt}.`,
   );
 });
 

@@ -114,6 +114,24 @@ const startServer = (
     return scope;
   });
 
+const runningServer = Effect.fnUntraced(function* (
+  overrides: Partial<IntercomInboundContract> = {},
+  token: string = TOKEN,
+) {
+  const socket = yield* socketPath;
+  const inbound = fakeInbound(overrides);
+  const scope = yield* startServer(socket, inbound, token);
+  return { socket, inbound, scope, target: { socket, token: TOKEN } };
+});
+
+const expectUnauthorized = Effect.fnUntraced(function* (target: IntercomTarget) {
+  const failure = yield* failureOf(deliverMessage(target, message));
+  expect(failure).toBeInstanceOf(IntercomClientError);
+  expect(failure).toMatchObject({ reason: "unauthorized" });
+  expect(yield* failureOf(describeSession(target))).toMatchObject({ reason: "unauthorized" });
+  expect(yield* failureOf(readLastMessage(target))).toMatchObject({ reason: "unauthorized" });
+});
+
 /** Leaves a socket file behind with nothing listening, as a killed process does. */
 const abandonSocket = (socket: string) =>
   runBoundedProcessNode({
@@ -187,10 +205,7 @@ const answers = (peer: RawPeer, id: number) =>
 layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport", (it) => {
   it.effect("serves describe, deliver, and read to a caller with the token", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
-      const inbound = fakeInbound();
-      yield* startServer(socket, inbound);
-      const target: IntercomTarget = { socket, token: TOKEN };
+      const { inbound, target } = yield* runningServer();
 
       expect(yield* describeSession(target)).toEqual({
         sessionId: "receiver",
@@ -210,16 +225,10 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
 
   it.effect("passes a recipient's refusal through to the caller", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
-      yield* startServer(
-        socket,
-        fakeInbound({
-          deliver: () => Effect.fail(IntercomRefused.make({ code: "session_unavailable" })),
-        }),
-      );
-
-      const failure = yield* failureOf(deliverMessage({ socket, token: TOKEN }, message));
-
+      const { target } = yield* runningServer({
+        deliver: () => Effect.fail(IntercomRefused.make({ code: "session_unavailable" })),
+      });
+      const failure = yield* failureOf(deliverMessage(target, message));
       expect(failure).toBeInstanceOf(IntercomRefused);
       expect(failure).toMatchObject({ code: "session_unavailable" });
     }),
@@ -227,17 +236,8 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
 
   it.effect("refuses a caller holding another runtime's token before any handler runs", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
-      const inbound = fakeInbound();
-      // The listener at this path is a different runtime than the record the caller read.
-      yield* startServer(socket, inbound, OTHER_TOKEN);
-      const stale: IntercomTarget = { socket, token: TOKEN };
-
-      const failure = yield* failureOf(deliverMessage(stale, message));
-      expect(failure).toBeInstanceOf(IntercomClientError);
-      expect(failure).toMatchObject({ reason: "unauthorized" });
-      expect(yield* failureOf(describeSession(stale))).toMatchObject({ reason: "unauthorized" });
-      expect(yield* failureOf(readLastMessage(stale))).toMatchObject({ reason: "unauthorized" });
+      const { inbound, target } = yield* runningServer({}, OTHER_TOKEN);
+      yield* expectUnauthorized(target);
       expect(inbound.delivered).toEqual([]);
     }),
   );
@@ -248,16 +248,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
       const rogue = yield* rogueListener(socket);
 
       // Its forged answers, including ones sent before any request, are rejected.
-      expect(yield* failureOf(deliverMessage({ socket, token: TOKEN }, message))).toMatchObject({
-        reason: "unauthorized",
-      });
-      expect(yield* failureOf(describeSession({ socket, token: TOKEN }))).toMatchObject({
-        reason: "unauthorized",
-      });
-      expect(yield* failureOf(readLastMessage({ socket, token: TOKEN }))).toMatchObject({
-        reason: "unauthorized",
-      });
-
+      yield* expectUnauthorized({ socket, token: TOKEN });
       const received = rogue.received();
       expect(received.length).toBeGreaterThan(0);
       for (const secret of [TOKEN, message.text, message.from.cwd, "Authenticate", "Deliver"])
@@ -267,10 +258,8 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
 
   it.effect("authenticates both ends without the token ever crossing the socket", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
+      const { socket, inbound } = yield* runningServer();
       const relayed = yield* socketPath;
-      const inbound = fakeInbound();
-      yield* startServer(socket, inbound);
       let sent = "";
       yield* relay(relayed, socket, (data) => {
         sent += data;
@@ -287,18 +276,14 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
   it.effect("restricts the bound socket to this user", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const socket = yield* socketPath;
-      yield* startServer(socket, fakeInbound());
-
+      const { socket } = yield* runningServer();
       expect((yield* fs.stat(socket)).mode & 0o777).toBe(0o600);
     }),
   );
 
   it.effect("closes a connection that requests anything before the handshake", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
-      const inbound = fakeInbound();
-      yield* startServer(socket, inbound);
+      const { socket, inbound } = yield* runningServer();
       const peer = yield* rawPeer(socket);
 
       peer.request(0, "Deliver", message);
@@ -310,9 +295,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
 
   it.effect("refuses a wrong proof and admits nothing more on that connection", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
-      const inbound = fakeInbound();
-      yield* startServer(socket, inbound);
+      const { socket, inbound } = yield* runningServer();
       const peer = yield* rawPeer(socket);
 
       expect(answerSucceeded(yield* handshake(peer, OTHER_TOKEN))).toEqual(Option.some(false));
@@ -325,8 +308,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
 
   it.effect("closes a connection with too many requests in flight", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
-      yield* startServer(socket, fakeInbound({ deliver: () => Effect.never }));
+      const { socket } = yield* runningServer({ deliver: () => Effect.never });
       const peer = yield* rawPeer(socket);
       yield* handshake(peer);
 
@@ -405,9 +387,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
 
   it.effect("never takes over a path another listener holds", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
-      yield* startServer(socket, fakeInbound());
-
+      const { socket } = yield* runningServer();
       const exit = yield* Effect.exit(startServer(socket, fakeInbound(), OTHER_TOKEN));
 
       expect(Exit.isFailure(exit)).toBe(true);
@@ -417,9 +397,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
 
   it.effect("closes a peer that sends an oversized frame and keeps serving others", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
-      yield* startServer(socket, fakeInbound());
-
+      const { socket } = yield* runningServer();
       const peer = yield* rawPeer(socket);
 
       peer.write(Fn.pipe("x", Str.repeat(MAX_FRAME_BYTES + 1)));
@@ -432,19 +410,13 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
   it.effect("closes the listener and removes its socket when the scope closes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const socket = yield* socketPath;
       const started = yield* Deferred.make<void>();
-      const scope = yield* startServer(
-        socket,
-        fakeInbound({
-          readLast: Effect.andThen(Deferred.succeed(started, undefined), Effect.never),
-        }),
-      );
+      const { socket, scope, target } = yield* runningServer({
+        readLast: Effect.andThen(Deferred.succeed(started, undefined), Effect.never),
+      });
       expect(yield* fs.exists(socket)).toBe(true);
       // A request still in flight doesn't hold the listener open.
-      const pending = yield* Effect.forkChild(
-        readLastMessage({ socket, token: TOKEN }, "10 seconds"),
-      );
+      const pending = yield* Effect.forkChild(readLastMessage(target, "10 seconds"));
       yield* Deferred.await(started);
 
       yield* Scope.close(scope, Exit.void).pipe(
@@ -461,21 +433,17 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
 
   it.effect("answers a request in flight with its refusal while the scope closes", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
-      const scope = yield* startServer(
-        socket,
-        fakeInbound({
-          // A runtime retired as disposal begins refuses what it no longer delivers.
-          deliver: () =>
-            Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Deferred.await(release)),
-              Effect.andThen(Effect.fail(IntercomRefused.make({ code: "session_unavailable" }))),
-            ),
-        }),
-      );
-      const pending = yield* Effect.forkChild(deliverMessage({ socket, token: TOKEN }, message));
+      const { scope, socket, target } = yield* runningServer({
+        // A runtime retired as disposal begins refuses what it no longer delivers.
+        deliver: () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(Effect.fail(IntercomRefused.make({ code: "session_unavailable" }))),
+          ),
+      });
+      const pending = yield* Effect.forkChild(deliverMessage(target, message));
       yield* Deferred.await(started);
 
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
@@ -497,12 +465,10 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
 
   it.effect("bounds each call by its deadline", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
-      yield* startServer(socket, fakeInbound({ describe: Effect.never }));
-
-      expect(
-        yield* failureOf(describeSession({ socket, token: TOKEN }, "100 millis")),
-      ).toMatchObject({ reason: "timeout" });
+      const { target } = yield* runningServer({ describe: Effect.never });
+      expect(yield* failureOf(describeSession(target, "100 millis"))).toMatchObject({
+        reason: "timeout",
+      });
     }),
   );
 
@@ -523,7 +489,6 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
 
   it.effect("carries the largest message and read text even when every character is escaped", () =>
     Effect.gen(function* () {
-      const socket = yield* socketPath;
       const largest: InboundMessage = {
         from: {
           sessionId: escaped(MAX_IDENTITY_CHARS),
@@ -534,14 +499,12 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
         text: escaped(MAX_MESSAGE_CHARS),
       };
       const longest = escaped(MAX_READ_BYTES);
-      const inbound = fakeInbound({
+      const { inbound, target } = yield* runningServer({
         readLast: Effect.succeed({ text: longest, truncated: false, state: "idle" }),
       });
-      yield* startServer(socket, inbound);
-
-      expect(yield* deliverMessage({ socket, token: TOKEN }, largest)).toBe("woken");
+      expect(yield* deliverMessage(target, largest)).toBe("woken");
       expect(inbound.delivered).toEqual([largest]);
-      expect((yield* readLastMessage({ socket, token: TOKEN })).text).toBe(longest);
+      expect((yield* readLastMessage(target)).text).toBe(longest);
     }),
   );
 

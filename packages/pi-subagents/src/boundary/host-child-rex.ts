@@ -29,7 +29,7 @@ import {
   type RexPromptQuery,
   type RexPromptDisposition,
 } from "./rex-prompt.mjs";
-import type { LocalPiContact } from "../backend/local-pi-protocol.ts";
+import { CorrelatedRpcCommand, type LocalPiContact } from "../backend/local-pi-protocol.ts";
 import { localPiChildIpcChannel, type LocalPiChildIpcChannel } from "./local-pi-ipc.ts";
 import {
   REX_FRAME,
@@ -47,30 +47,12 @@ import {
  * backend can't tell the two kinds of child apart, and everything above it is unchanged.
  */
 
-const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
-const CommandId = Schema.optional(Schema.String);
-const CommandSchema = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literals(["get_state", "get_session_stats", "clear_queue", "abort"]),
-    id: CommandId,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("prompt"),
-    id: CommandId,
-    message: Schema.String,
-    streamingBehavior: Schema.optional(Schema.Literal("steer")),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("get_entries"),
-    id: CommandId,
-    since: Schema.optional(Schema.String),
-  }),
-]);
-type Command = typeof CommandSchema.Type;
+const decodeJson = decodeUnknownOrUndefined(Schema.fromJsonString(Schema.Json));
+type Command = typeof CorrelatedRpcCommand.Type;
 type PromptCommand = Extract<Command, { readonly type: "prompt" }>;
-const decodeCommand = decodeUnknownOrUndefined(CommandSchema);
+const decodeCommand = decodeUnknownOrUndefined(CorrelatedRpcCommand);
 const decodeCommandHead = decodeUnknownOrUndefined(
-  Schema.Struct({ type: Schema.String, id: CommandId }),
+  Schema.Struct({ type: Schema.String, id: Schema.optional(Schema.String) }),
 );
 const decodeLink = decodeUnknownOrUndefined(
   Schema.Struct({ socket: Schema.String, token: Schema.String }),
@@ -132,7 +114,7 @@ const queryPrompt = (pi: ExtensionAPI, sessionId: string) =>
 
 /** A tool's arguments or result, which Pi types `any`: carried as it is, if it is a container. */
 const OpaqueSchema = Schema.declare(Predicate.isObjectOrArray);
-const opaque = Fn.flow(Schema.decodeUnknownOption(OpaqueSchema), Option.getOrUndefined);
+const opaque = decodeUnknownOrUndefined(OpaqueSchema);
 type Opaque = typeof OpaqueSchema.Type;
 
 type SessionMessage = MessageEndEvent["message"];
@@ -146,13 +128,9 @@ type ResponseData =
       readonly sessionId: string;
       readonly sessionFile?: string;
     }
-  | {
-      readonly tokens: Readonly<
-        Record<"input" | "output" | "cacheRead" | "cacheWrite" | "total", number>
-      >;
-      readonly cost: number;
+  | (ReturnType<typeof assistantUsageTotals> & {
       readonly contextUsage: { readonly percent: number | null };
-    }
+    })
   | { readonly disposition: RexPromptDisposition }
   | { readonly entries: SessionEntries; readonly leafId: string | null };
 
@@ -171,28 +149,23 @@ type SessionEvent =
       readonly message: SessionMessage;
       readonly assistantMessageEvent: { readonly type: string };
     }
-  | {
-      readonly type: "tool_execution_start";
-      readonly toolCallId: string;
-      readonly toolName: string;
-      readonly args: Opaque | undefined;
-      readonly parentToolCallId?: string;
-    }
-  | {
+  | (ToolFrame & { readonly type: "tool_execution_start"; readonly args: Opaque | undefined })
+  | (ToolFrame & {
       readonly type: "tool_execution_update";
-      readonly toolCallId: string;
-      readonly toolName: string;
       readonly partialResult: Opaque | undefined;
-      readonly parentToolCallId?: string;
-    }
-  | {
+    })
+  | (ToolFrame & {
       readonly type: "tool_execution_end";
-      readonly toolCallId: string;
-      readonly toolName: string;
       readonly result: Opaque | undefined;
       readonly isError: boolean;
       readonly durationMs?: number;
-    };
+    });
+
+interface ToolFrame {
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly parentToolCallId?: string;
+}
 
 type OutgoingFrame =
   | SessionEvent
@@ -493,7 +466,7 @@ export function openRexChildSession(
             closing ||
             previous !== link ||
             frame.kind !== REX_FRAME.accept ||
-            !decodeAccepted(Option.getOrUndefined(decodeJson(frame.body)))
+            !decodeAccepted(decodeJson(frame.body))
           ) {
             socket.destroy();
             return;
@@ -529,7 +502,7 @@ export function openRexChildSession(
   };
   const receiveFrame = (from: Link, kind: string, body: string): void => {
     if (from !== link || closing) return;
-    const value = Option.getOrUndefined(decodeJson(body));
+    const value = decodeJson(body);
     if (value === undefined) return;
     if (kind === REX_FRAME.rpc) {
       if (!from.parked) receiveCommand(from, value);

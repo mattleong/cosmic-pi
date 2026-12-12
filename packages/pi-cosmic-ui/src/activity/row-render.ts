@@ -2,7 +2,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Str from "effect/String";
 import { clipToWidth } from "../manager/chrome.ts";
 import { managerTone } from "../manager/style.ts";
@@ -115,15 +115,8 @@ const fitStatus = (
 
 type Paint = (tone: Tone, text: string) => string;
 
-interface RowMarkers {
-  readonly continuations: readonly boolean[];
-  readonly awaited: string;
-  /** The manager's fold marker, empty for a leaf; undefined in the widget, which never folds. */
-  readonly fold: string | undefined;
-  readonly omitted: string;
-}
-
-const rowMarkers = (row: ActivityRowVisual, interactive: boolean): RowMarkers => ({
+// Fold markers are absent in the widget; manager leaves use an empty one.
+const rowMarkers = (row: ActivityRowVisual, interactive: boolean) => ({
   continuations: interactive ? row.continuations : row.continuations.slice(1),
   awaited: row.awaited ? "◎ " : "",
   fold: interactive ? (row.children ? (row.expanded ? "▾" : "▸") : "") : undefined,
@@ -183,15 +176,6 @@ const quietName = (
 const nameWidth = (title: string, omitted: string, suffix: string): number =>
   visibleWidth(title) + visibleWidth(omitted) + (suffix ? visibleWidth(suffix) + 3 : 0);
 
-type NameFit =
-  | {
-      readonly lines: 1;
-      readonly title: string;
-      readonly suffix: string;
-      readonly activity: string;
-    }
-  | { readonly lines: 2; readonly title: string; readonly suffix: string };
-
 /**
  * Fits the title and its identity into `room`. Live activity gives way first, then the model's
  * qualifiers, then the profile, then the title shortens to its floor. Past that the manager moves
@@ -200,46 +184,30 @@ type NameFit =
  */
 const fitName = (
   layout: RowLayout,
+  suffixes: readonly string[],
   room: number,
   activityRoom: (used: number) => number,
-): NameFit => {
+) => {
   const { row, omitted, interactive } = layout;
-  const suffixes = rowSuffixes(row);
   const narrowest = suffixes.at(-1) ?? "";
   const fits = (suffix: string) => nameWidth(row.title, omitted, suffix) <= room;
   // Live activity outranks the model's qualifiers but not the profile.
   const withProfile = row.model && row.profile ? suffixes.slice(0, -1) : suffixes;
   if (row.activity) {
-    const busy = Arr.findFirst(
-      withProfile,
-      (suffix) =>
-        fits(suffix) &&
-        activityRoom(nameWidth(row.title, omitted, suffix)) >= MINIMUM_ACTIVITY_WIDTH,
-    );
-    if (Option.isSome(busy)) {
-      const used = nameWidth(row.title, omitted, busy.value);
-      return {
-        lines: 1,
-        title: row.title,
-        suffix: busy.value,
-        activity: clipToWidth(row.activity, activityRoom(used), "…"),
-      };
+    for (const suffix of withProfile) {
+      const used = nameWidth(row.title, omitted, suffix);
+      if (used > room || activityRoom(used) < MINIMUM_ACTIVITY_WIDTH) continue;
+      return { title: row.title, suffix, activity: clipToWidth(row.activity, activityRoom(used)) };
     }
   }
-  const whole = Arr.findFirst(suffixes, fits);
-  if (Option.isSome(whole))
-    return { lines: 1, title: row.title, suffix: whole.value, activity: "" };
+  const whole = findOrUndefined(suffixes, fits);
+  if (whole !== undefined) return { title: row.title, suffix: whole };
   const titleRoom = room - nameWidth("", omitted, narrowest);
   const floor = Math.min(TITLE_FLOOR, visibleWidth(row.title));
   if (titleRoom >= floor || (!interactive && titleRoom >= 2))
-    return {
-      lines: 1,
-      title: clipToWidth(row.title, titleRoom, "…"),
-      suffix: narrowest,
-      activity: "",
-    };
-  if (interactive) return { lines: 2, title: row.title, suffix: narrowest };
-  return { lines: 1, title: row.title, suffix: narrowest, activity: "" };
+    return { title: clipToWidth(row.title, titleRoom), suffix: narrowest };
+  // Only a manager row can move the identity to its own line.
+  return interactive ? undefined : { title: row.title, suffix: narrowest };
 };
 
 const minimumLeftWidth = (
@@ -277,7 +245,8 @@ export function renderActivityRowLines(
   const { continuations, awaited, fold, omitted } = rowMarkers(row, interactive);
   const layout: RowLayout = { row, interactive, paint, facts, focusedStyle, omitted };
   const markerWidth = visibleWidth(awaited);
-  const narrowest = rowSuffixes(row).at(-1) ?? "";
+  const suffixes = rowSuffixes(row);
+  const narrowest = suffixes.at(-1) ?? "";
   const fullGuide = treeGuide(continuations, Math.min(12, continuations.length), fold);
   const statusBudget = width - minimumLeftWidth(layout, fullGuide, awaited, narrowest) - 2;
   const status = fitStatus(row.status, row.statusSeparator ?? " · ", statusBudget);
@@ -293,12 +262,12 @@ export function renderActivityRowLines(
   const room = Math.max(0, leftWidth - prefixWidth);
   // Keep one space before the status column so the activity never runs into it.
   const activityRoom = (used: number) => room - used - 3 - Number(rightWidth !== undefined);
-  const fit = fitName(layout, room, activityRoom);
+  const fit = fitName(layout, suffixes, room, activityRoom);
   const statusText =
     rightWidth === undefined ? "" : paint(row.statusColor, clipToWidth(status, rightWidth, "…"));
   const withStatus = (left: string) =>
     rightWidth === undefined ? left : `${padTo(left, width - rightWidth)}${statusText}`;
-  if (fit.lines === 1) {
+  if (fit) {
     const activity = fit.activity ? facts("muted", ` · ${fit.activity}`) : "";
     const name = quietName(layout, fit.title, fit.suffix);
     return [withStatus(clipToWidth(`${prefix}${name}${activity}`, leftWidth, "…"))];
@@ -314,10 +283,9 @@ export function renderActivityRowLines(
     prefixWidth,
   );
   const identityRoom = Math.max(1, width - prefixWidth);
-  const identity = Option.getOrElse(
-    Arr.findFirst(rowSuffixes(row), (suffix) => visibleWidth(suffix) <= identityRoom),
-    () => clipToWidth(narrowest, identityRoom, "…"),
-  );
+  const identity =
+    findOrUndefined(suffixes, (suffix) => visibleWidth(suffix) <= identityRoom) ??
+    clipToWidth(narrowest, identityRoom);
   const quiet = focusedStyle ? focusedStyle(identity) : facts("muted", identity);
   return [withStatus(title), `${paint("dim", below)}${quiet}`];
 }

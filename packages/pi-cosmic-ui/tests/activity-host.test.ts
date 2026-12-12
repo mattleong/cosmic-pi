@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
@@ -8,18 +7,24 @@ import { deferredPromise, yieldUntil } from "pi-cosmic-core/testing";
 import { ACTIVITY_EVENT, ActivitySnapshotSchema, activityKey } from "../src/activity/protocol.ts";
 import { activityHostHarness as harness, activityItem as item } from "./support/activity.ts";
 
+const activeHost = (options?: Parameters<typeof harness>[0]) =>
+  Effect.gen(function* () {
+    const fixture = harness(options);
+    fixture.host.activate(fixture.ctx, yield* fixture.service());
+    return fixture;
+  });
+
 describe("activity host lifecycle", () => {
   it.effect("does not open a retired manager after its implementation finishes loading", () =>
     Effect.gen(function* () {
       const loaded = deferredPromise<typeof import("../src/activity/component.ts")>();
       let loading = false;
-      const fixture = harness({
+      const fixture = yield* activeHost({
         loadComponent: () => {
           loading = true;
           return loaded.promise;
         },
       });
-      fixture.host.activate(fixture.ctx, yield* fixture.service());
       const opening = yield* fixture.host.open(fixture.ctx).pipe(Effect.forkScoped);
       yield* yieldUntil(() => loading);
       fixture.host.deactivate();
@@ -37,13 +42,12 @@ describe("activity host lifecycle", () => {
   it.effect("releases failed manager loading so a subsequent invocation can open", () =>
     Effect.gen(function* () {
       let fail = true;
-      const fixture = harness({
+      const fixture = yield* activeHost({
         loadComponent: () =>
           fail
             ? Promise.reject(new Error("module unavailable"))
             : import("../src/activity/component.ts"),
       });
-      fixture.host.activate(fixture.ctx, yield* fixture.service());
       const failed = yield* fixture.host.open(fixture.ctx).pipe(Effect.result);
       expect(Result.isFailure(failed)).toBe(true);
       expect(fixture.surface.pendingMounts).toBe(0);
@@ -56,8 +60,7 @@ describe("activity host lifecycle", () => {
 
   it.effect("suppresses late action warnings after the host is replaced", () =>
     Effect.gen(function* () {
-      const fixture = harness();
-      fixture.host.activate(fixture.ctx, yield* fixture.service());
+      const fixture = yield* activeHost();
       const completion = deferredPromise();
       let invoked = false;
       const provider = fixture.register({
@@ -82,8 +85,7 @@ describe("activity host lifecycle", () => {
   );
   it.effect("reports current action failures and discards actions queued before retirement", () =>
     Effect.gen(function* () {
-      const fixture = harness();
-      fixture.host.activate(fixture.ctx, yield* fixture.service());
+      const fixture = yield* activeHost();
       let attempts = 0;
       const provider = fixture.register({
         snapshot: () => [{ ...item(), actions: [{ id: "stop", label: "Stop", handoff: false }] }],
@@ -109,8 +111,7 @@ describe("activity host lifecycle", () => {
   );
   it.effect("runs manager actions in place unless the producer hands off to its own UI", () =>
     Effect.gen(function* () {
-      const fixture = harness();
-      fixture.host.activate(fixture.ctx, yield* fixture.service());
+      const fixture = yield* activeHost();
       const invoked: string[] = [];
       const provider = fixture.register({
         snapshot: () => [
@@ -204,8 +205,7 @@ describe("activity host lifecycle", () => {
   );
   it.effect("redacts summary and action secrets before publishing to other extensions", () =>
     Effect.gen(function* () {
-      const fixture = harness();
-      fixture.host.activate(fixture.ctx, yield* fixture.service());
+      const fixture = yield* activeHost();
       const provider = fixture.register({
         snapshot: () => [
           {
@@ -219,24 +219,10 @@ describe("activity host lifecycle", () => {
         ],
       });
       yield* fixture.drain();
-      const decoded = yield* Schema.decodeUnknownEffect(
-        Schema.Array(Schema.Struct({ items: ActivitySnapshotSchema })),
-      )(fixture.envelopes());
-      // Absent fields join as empty lines, matching the native join this replaced.
-      const broadcast = Arr.join(
-        Arr.flatMap(decoded, (event) =>
-          Arr.flatMap(event.items, (activity) => [
-            activity.title,
-            activity.summary ?? "",
-            activity.detail ?? "",
-            ...Arr.flatMap(activity.actions ?? [], (action) => [
-              action.label,
-              action.confirmation ?? "",
-            ]),
-          ]),
-        ),
-        "\n",
-      );
+      const events = Schema.Array(Schema.Struct({ items: ActivitySnapshotSchema }));
+      const snapshots = yield* Schema.decodeUnknownEffect(events)(fixture.envelopes());
+      expect(snapshots.length).toBeGreaterThan(0);
+      const broadcast = yield* Schema.encodeEffect(Schema.fromJsonString(events))(snapshots);
       expect(broadcast).not.toContain("private-value");
       expect(broadcast).not.toContain("hunter2");
       expect(broadcast).not.toContain("do-not-leak");

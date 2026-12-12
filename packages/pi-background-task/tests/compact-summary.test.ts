@@ -34,18 +34,17 @@ type Snapshot = typeof snapshot & {
 const project = (
   details: NonNullable<Input["result"]>["details"],
   action: BackgroundTaskToolInput["action"] = "status",
-  phase: Input["phase"] = "settled",
-  isError = false,
   args: Partial<BackgroundTaskToolInput> = {},
+  phase: Input["phase"] = "settled",
 ) =>
   projectBackgroundTaskCompactSummary({
     phase,
     args: { ...args, action },
     result: { details },
-    isError,
+    isError: false,
   });
 const logs = (state = "running", fields: Cursors = {}, omitted?: "earlier" | "later") => ({
-  action: "logs",
+  action: "logs" as const,
   logs: { id: snapshot.id, state, ...cursors, ...fields },
   task: { command: snapshot.command },
   ...(omitted && {
@@ -62,7 +61,7 @@ const wait = (
   } = {},
   appliedWaitSeconds = 30,
 ) => ({
-  action: "wait",
+  action: "wait" as const,
   wait: { id: snapshot.id, snapshot: waitSnapshot, outcome, ...cursors, ...fields },
   appliedWaitSeconds,
 });
@@ -73,7 +72,7 @@ const find = (summary: Summary, code: string): CompactIssue | undefined =>
 describe("background task compact semantics", () => {
   it("bounds the call subject of a maximum-size command to the display limit", () => {
     const command = Fn.pipe("x", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxCommandBytes));
-    const summary = project({}, "start", "running", false, { command });
+    const summary = project({}, "start", { command }, "running");
     expect(summary?.subject?.length).toBeLessThanOrEqual(
       BACKGROUND_TASK_FIELD_BOUNDS.maxCommandDisplayChars,
     );
@@ -172,28 +171,25 @@ describe("background task compact semantics", () => {
       project(logs("timed_out"), "logs"),
       project(logs("running", { droppedBytes: 18_432, skipped: { bytes: 18_432 } }), "logs"),
       project(logs("running", { skipped: { bytes: 4_096, atLeast: true } }), "logs"),
-      project(wait("timeout", snapshot, { skipped: { bytes: 2_048 } }), "wait", "settled", false, {
+      project(wait("timeout", snapshot, { skipped: { bytes: 2_048 } }), "wait", {
         until: "output",
         contains: "ready in",
         afterCursor: 3,
       }),
-      project(wait("timeout", snapshot), "wait", "settled", false, {
+      project(wait("timeout", snapshot), "wait", {
         until: "output",
         contains: "ready in",
         waitSeconds: 120,
       }),
       project(wait("timeout", snapshot, {}, 0), "wait"),
-      project(wait("timeout", snapshot), "wait", "settled", false, {
+      project(wait("timeout", snapshot), "wait", {
         until: "output",
         contains: ["ready in", "error", "EADDRINUSE"],
       }),
-      project(
-        wait("completed", { ...snapshot, state: "exited", exitCode: 0 }),
-        "wait",
-        "settled",
-        false,
-        { until: "output", contains: ["ready", "listening"] },
-      ),
+      project(wait("completed", { ...snapshot, state: "exited", exitCode: 0 }), "wait", {
+        until: "output",
+        contains: ["ready", "listening"],
+      }),
       project(
         wait("completed", {
           ...snapshot,
@@ -223,46 +219,35 @@ describe("background task row outcomes", () => {
   const failed = { ...snapshot, state: "failed", exitCode: 1, endedAt: 2 };
 
   it.each([
-    ["a running task's status", { action: "status", snapshot }, "status", "returned"],
+    ["a running task's status", { action: "status", snapshot }, "returned"],
     // A start reports its admission, which stays true after the task finishes.
-    ["a started task", { action: "start", snapshot }, "start", "success"],
-    ["a start whose task already failed", { action: "start", snapshot: failed }, "start", "error"],
+    ["a started task", { action: "start", snapshot }, "success"],
+    ["a start whose task already failed", { action: "start", snapshot: failed }, "error"],
     // A status only looks, so it is neutral whatever state it finds.
-    ["a cleanly exited task", { action: "status", snapshot: exited }, "status", "returned"],
-    ["a stopped task's status", { action: "status", snapshot: stopped }, "status", "returned"],
-    ["a failed task's status", { action: "status", snapshot: failed }, "status", "returned"],
-    [
-      "a confirmed stop",
-      { action: "stop", snapshot: stopped, alreadyFinished: false },
-      "stop",
-      "success",
-    ],
+    ["a cleanly exited task", { action: "status", snapshot: exited }, "returned"],
+    ["a stopped task's status", { action: "status", snapshot: stopped }, "returned"],
+    ["a failed task's status", { action: "status", snapshot: failed }, "returned"],
+    ["a confirmed stop", { action: "stop", snapshot: stopped, alreadyFinished: false }, "success"],
     [
       "a stop of a finished task",
       { action: "stop", snapshot: failed, alreadyFinished: true },
-      "stop",
       "returned",
     ],
-    [
-      "a stop of every task",
-      { action: "stop_all", tasks: [stopped, stopped] },
-      "stop_all",
-      "success",
-    ],
-    ["a list of running tasks", { action: "list", tasks: [snapshot] }, "list", "returned"],
-    ["a list of finished tasks", { action: "list", tasks: [exited] }, "list", "success"],
-    ["an empty list", { action: "list", tasks: [] }, "list", "returned"],
+    ["a stop of every task", { action: "stop_all", tasks: [stopped, stopped] }, "success"],
+    ["a list of running tasks", { action: "list", tasks: [snapshot] }, "returned"],
+    ["a list of finished tasks", { action: "list", tasks: [exited] }, "success"],
+    ["an empty list", { action: "list", tasks: [] }, "returned"],
     // A listing returned fine; its counts and expanded issues report the failed task.
-    ["a list with a failure", { action: "list", tasks: [snapshot, failed] }, "list", "returned"],
-    ["matched output", wait("matched", snapshot, { matchCursor: 4 }), "wait", "success"],
-    ["a timed-out wait", wait("timeout", snapshot), "wait", "warning"],
-    ["a running task's logs", logs("running"), "logs", "returned"],
-    ["a finished task's logs", logs("exited"), "logs", "returned"],
-    ["a failed task's logs", logs("failed"), "logs", "returned"],
+    ["a list with a failure", { action: "list", tasks: [snapshot, failed] }, "returned"],
+    ["matched output", wait("matched", snapshot, { matchCursor: 4 }), "success"],
+    ["a timed-out wait", wait("timeout", snapshot), "warning"],
+    ["a running task's logs", logs("running"), "returned"],
+    ["a finished task's logs", logs("exited"), "returned"],
+    ["a failed task's logs", logs("failed"), "returned"],
     // A wait shows how the task it waited for ended.
-    ["a wait for a failed task", wait("completed", failed), "wait", "error"],
-  ] as const)("classifies %s", (_label, details, action, outcome) => {
-    expect(project(details, action)?.outcome).toBe(outcome);
+    ["a wait for a failed task", wait("completed", failed), "error"],
+  ] as const)("classifies %s", (_label, details, outcome) => {
+    expect(project(details, details.action)?.outcome).toBe(outcome);
   });
 
   it("warns about discarded output only when the read or wait missed some", () => {
@@ -278,16 +263,10 @@ describe("background task row outcomes", () => {
       ),
       project(logs("running", evicted), "logs"),
       project(wait("completed", { ...evicting, ...exited }, evicted), "wait"),
-      project(
-        wait("matched", evicting, { ...evicted, matchCursor: 90 }),
-        "wait",
-        "settled",
-        false,
-        {
-          until: "output",
-          contains: "ready",
-        },
-      ),
+      project(wait("matched", evicting, { ...evicted, matchCursor: 90 }), "wait", {
+        until: "output",
+        contains: "ready",
+      }),
       taskNoticeSummary({ ...evicting, state: "exited", exitCode: 0, endedAt: 2 }),
     ];
     // Routine eviction is at most expanded-only information, never a warning.
@@ -307,7 +286,7 @@ describe("background task row outcomes", () => {
     const read = project(logs("running", missed), "logs");
     expect(find(read, "task-0000000001:log-loss")?.severity).toBe("warning");
     expect(read?.outcome).toBe("warning");
-    const scan = project(wait("timeout", snapshot, missed), "wait", "settled", false, {
+    const scan = project(wait("timeout", snapshot, missed), "wait", {
       until: "output",
       contains: "ready",
       afterCursor: 3,
@@ -342,7 +321,7 @@ describe("background task row outcomes", () => {
   it("explains a capped wait only in expanded detail", () => {
     const issueFor = (waitSeconds: number) =>
       find(
-        project(wait("timeout", snapshot), "wait", "settled", false, {
+        project(wait("timeout", snapshot), "wait", {
           until: "exit",
           waitSeconds,
         }),
@@ -356,14 +335,12 @@ describe("background task row outcomes", () => {
   });
 });
 
-const widths = (alternatives: ReadonlyArray<string>) =>
-  Arr.map(alternatives, (entry) => entry.length);
 // Strictly narrower each time, widest first.
 const narrowsEachTime = (alternatives: ReadonlyArray<string>) =>
-  Arr.every(Arr.drop(widths(alternatives), 1), (width, index) => {
-    const wider = widths(alternatives)[index];
-    return wider !== undefined && width < wider;
-  });
+  Arr.every(
+    Arr.drop(alternatives, 1),
+    (text, index) => text.length < (alternatives[index]?.length ?? 0),
+  );
 
 describe("background task heading facts", () => {
   const failed = { ...snapshot, state: "failed", exitCode: 1, endedAt: 2 };
@@ -404,8 +381,6 @@ describe("background task heading facts", () => {
     const matched = project(
       wait("matched", snapshot, { matchCursor: 4, matchedText: "Local:" }),
       "wait",
-      "settled",
-      false,
       { until: "output", contains: ["error", "Local:"] },
     );
     const counters = matched?.counters ?? [];

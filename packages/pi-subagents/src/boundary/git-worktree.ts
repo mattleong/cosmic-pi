@@ -134,11 +134,6 @@ interface CreateWorkspaceInput {
 const withinTree = (tree: string, target: string) =>
   target === tree || Fn.pipe(target, Str.startsWith(`${tree}${path.sep}`));
 
-const settled = (target: WorkspaceSettledTarget) =>
-  target.processCleanupConfirmed
-    ? Effect.void
-    : Effect.fail(workspaceFailure("cleanup", "Process cleanup must be independently confirmed."));
-
 /** Serializes this process's workspace operations; WorktreeCreate hooks release it while they run. */
 type WorkspaceOperationGate = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
@@ -243,6 +238,12 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
       );
     return record;
   });
+  const settled = (target: WorkspaceSettledTarget) =>
+    target.processCleanupConfirmed
+      ? checked(target)
+      : Effect.fail(
+          workspaceFailure("cleanup", "Process cleanup must be independently confirmed."),
+        );
   // Only trees a workspace handed out run WorktreeRemove; create and prepare roll back their
   // own half-made trees silently.
   const removePreparation = (record: WorkspaceRecord, preparationId: string) =>
@@ -361,15 +362,15 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
       Effect.catchIf(
         (error) => !error.cleanupUnconfirmed,
         (error) =>
-          removeCreated.pipe(
-            Effect.matchEffect({
-              onSuccess: () =>
-                Effect.fail(withOutcome(error, "The partial workspace was removed.")),
-              onFailure: () =>
-                Effect.fail(
-                  withOutcome(error, `The partial workspace remains at ${homeDisplayPath(dir)}.`),
-                ),
-            }),
+          Effect.isSuccess(removeCreated).pipe(
+            Effect.flatMap((removed) =>
+              withOutcome(
+                error,
+                removed
+                  ? "The partial workspace was removed."
+                  : `The partial workspace remains at ${homeDisplayPath(dir)}.`,
+              ),
+            ),
           ),
       ),
       Effect.onInterrupt(() =>
@@ -436,8 +437,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
     return { record: next, revision: { ...frozen, diff } satisfies WorkspaceRevision };
   });
   const freeze = Effect.fn("GitWorkspaceEngine.freeze")(function* (target: WorkspaceSettledTarget) {
-    yield* settled(target);
-    const record = yield* checked(target);
+    const record = yield* settled(target);
     if (record.status !== "active")
       return yield* workspaceFailure(
         "freeze",
@@ -560,8 +560,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
   const integrate = Effect.fn("GitWorkspaceEngine.integrate")(function* (
     target: WorkspaceIntegrationTarget,
   ) {
-    yield* settled(target);
-    const record = yield* checked(target);
+    const record = yield* settled(target);
     const reviewed = yield* revision(record, target.revisionId);
     const preparation = record.preparation;
     if (
@@ -620,13 +619,12 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
     const treeRemovalFailed = target.retainTrees
       ? false
       : yield* removeWorkspaceTrees(registry, integrated, { beforeRemove }).pipe(
-          Effect.as(false),
-          Effect.catchTag("WorkspaceError", (error) =>
+          Effect.tapError((error) =>
             Effect.logWarning(`Integrated workspace trees remain on disk: ${error.message}`).pipe(
               Effect.annotateLogs("workspaceId", target.workspaceId),
-              Effect.as(true),
             ),
           ),
+          Effect.isFailure,
         );
     return {
       record: integrated,
@@ -637,8 +635,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
   }, locked);
 
   const revise = Effect.fn("GitWorkspaceEngine.revise")(function* (target: WorkspaceSettledTarget) {
-    yield* settled(target);
-    const record = yield* checked(target);
+    const record = yield* settled(target);
     if (!OPEN_WORKSPACE_STATUSES.has(record.status))
       return yield* workspaceFailure(
         "revise",
@@ -651,8 +648,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
   const discard = Effect.fn("GitWorkspaceEngine.discard")(function* (
     target: WorkspaceSettledTarget,
   ) {
-    yield* settled(target);
-    const record = yield* checked(target);
+    const record = yield* settled(target);
     // A stopped integration is undone first; until that succeeds the record stays mid-integration.
     if (record.status === "integrating") yield* rollbackIntegration(record, directory(record));
     yield* removeWorkspaceTrees(registry, record, { beforeRemove });
@@ -677,8 +673,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
       locked,
     });
   const rebase = Effect.fn("GitWorkspaceEngine.rebase")(function* (target: WorkspaceSettledTarget) {
-    yield* settled(target);
-    return yield* rebaseWorkspace(registry, yield* checked(target), beforeRemove);
+    return yield* rebaseWorkspace(registry, yield* settled(target), beforeRemove);
   }, locked);
   const collectGarbage = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
@@ -817,8 +812,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
   const inspectWorkerChanges = Effect.fn("GitWorkspaceEngine.inspectWorkerChanges")(function* (
     target: WorkspaceSettledTarget,
   ) {
-    yield* settled(target);
-    const record = yield* checked(target);
+    const record = yield* settled(target);
     if (!OPEN_WORKSPACE_STATUSES.has(record.status))
       return yield* workspaceFailure("inspect", "The worker tree is no longer available.");
     const { snapshot, changedPaths } = yield* workerChanges(record);
@@ -836,13 +830,12 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
   const currentRevision = (target: WorkspaceTarget) =>
     checked(target, false).pipe(Effect.flatMap(revisionWithDiff));
   const listRecords = listWorkspaceRecords(registry);
-  const listAll = listRecords.pipe(
-    Effect.flatMap(
-      (listing): Effect.Effect<WorkspaceListing, WorkspaceError, SafeFile> =>
-        endedOwners(listing.records).pipe(
-          Effect.map((ended) => (ended.length > 0 ? { ...listing, endedOwners: ended } : listing)),
-        ),
-    ),
+  const listAll: Effect.Effect<WorkspaceListing, WorkspaceError, SafeFile> = Effect.gen(
+    function* () {
+      const listing = yield* listRecords;
+      const ended = yield* endedOwners(listing.records);
+      return ended.length > 0 ? { ...listing, endedOwners: ended } : listing;
+    },
   );
   const list = (input: { readonly ownerId: string }) =>
     listRecords.pipe(

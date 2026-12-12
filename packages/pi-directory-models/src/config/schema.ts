@@ -28,14 +28,9 @@ const SavedPreferenceEssentialsSchema = DirectoryModelPreferenceSchema.mapFields
   Struct.omit(["thinkingLevel"]),
 );
 
-/** A saved preference whose thinking level, when absent or invalid, leaves Pi's level alone. */
-export interface SavedDirectoryModelPreference extends Omit<
-  DirectoryModelPreference,
-  "thinkingLevel"
-> {
-  readonly thinkingLevel: ThinkingLevel | undefined;
-  readonly invalidThinkingLevel: boolean;
-}
+export type SavedDirectoryModelPreference = Effect.Success<
+  ReturnType<typeof decodeSavedPreference>
+>;
 
 /** Fails only when an essential field is unusable; a bad thinking level is reported instead. */
 export const decodeSavedPreference = Effect.fn("DirectoryModelPreference.decodeSaved")(function* (
@@ -48,17 +43,14 @@ export const decodeSavedPreference = Effect.fn("DirectoryModelPreference.decodeS
     ...essentials,
     thinkingLevel,
     invalidThinkingLevel: saved !== undefined && saved !== null && thinkingLevel === undefined,
-  } satisfies SavedDirectoryModelPreference;
+  } as const;
 });
 
-/** The complete preference a saved document holds, if its thinking level is usable. */
-export function completeSavedPreference(
-  saved: SavedDirectoryModelPreference,
-): DirectoryModelPreference | undefined {
-  return saved.thinkingLevel === undefined
+/** Drop recovery metadata before comparing against a live preference. */
+export const completeSavedPreference = (saved: SavedDirectoryModelPreference) =>
+  saved.thinkingLevel === undefined
     ? undefined
     : directoryModelPreference(saved.cwd, saved.provider, saved.model, saved.thinkingLevel);
-}
 
 export function directoryModelPreference(
   cwd: string,

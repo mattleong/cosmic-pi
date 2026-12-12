@@ -1,6 +1,5 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import type { JsonObject } from "pi-cosmic-core/platform/json-document";
@@ -39,23 +38,16 @@ const shownPath = (identified: DirectoryIdentity) =>
   formatDisplayPath(identified.preferencePath, identified.canonicalCwd);
 
 // Choosing a model or thinking level rewrites the file, so that is every read warning's recovery.
-const readWarning = (reason: DirectoryModelStoreError["reason"], identified: DirectoryIdentity) =>
-  Match.value(reason).pipe(
-    Match.when(
-      "invalid",
-      () =>
-        `The saved model for this directory is invalid, so Pi kept its current model\nPick a model with /model to replace it, or fix ${shownPath(identified)}`,
-    ),
-    Match.when(
-      "foreign",
-      () =>
-        `The saved model file for this directory names another directory, so Pi kept its current model\nPick a model with /model to replace it, or check ${shownPath(identified)}`,
-    ),
-    Match.orElse(
-      () =>
-        `Couldn't read the saved model for this directory, so Pi kept its current model\nCheck that ${shownPath(identified)} is readable`,
-    ),
-  );
+const readWarning = (reason: DirectoryModelStoreError["reason"], identified: DirectoryIdentity) => {
+  const path = shownPath(identified);
+  const kept = "so Pi kept its current model";
+  const replace = "Pick a model with /model to replace it";
+  if (reason === "invalid")
+    return `The saved model for this directory is invalid, ${kept}\n${replace}, or fix ${path}`;
+  if (reason === "foreign")
+    return `The saved model file for this directory names another directory, ${kept}\n${replace}, or check ${path}`;
+  return `Couldn't read the saved model for this directory, ${kept}\nCheck that ${path} is readable`;
+};
 const THINKING_LEVEL_WARNING =
   "The thinking level saved for this directory is invalid, so Pi kept its current level\nPick one with /thinking to replace it";
 const IDENTIFY_WARNING =
@@ -103,38 +95,29 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
         effect.pipe(Effect.catch((error) => Effect.as(warnOnce(warning(error)), undefined)));
 
       const identity = Effect.gen(function* () {
-        if (cachedIdentity) return cachedIdentity;
-        const identified = yield* store.identify(input.cwd);
-        cachedIdentity = identified;
-        return identified;
+        return (cachedIdentity ??= yield* store.identify(input.cwd));
       });
+      const resolve = recovered(identity, () => IDENTIFY_WARNING);
 
-      // Another Pi process may have saved a different preference, so only a stored document that
-      // already holds this capture skips the locked write; an unreadable one is rewritten.
-      const write = (identified: DirectoryIdentity, preference: DirectoryModelPreference) =>
-        store.read(identified).pipe(
-          Effect.map((saved) => saved && completeSavedPreference(saved)),
-          Effect.orElseSucceed(() => undefined),
-          Effect.flatMap((stored) =>
-            stored && equivalentPreference(stored, preference)
-              ? Effect.void
-              : recovered(store.write(identified, preference), () => writeWarning(identified)),
-          ),
-        );
+      const currentPreference = (cwd: string, silent = false) => {
+        const model = captureContextModel(input.models);
+        if (!model) return Effect.undefined;
+        const live = preferenceFromSelectedModel(pi, cwd, model);
+        return silent
+          ? live.pipe(Effect.orElseSucceed(() => undefined))
+          : recovered(live, (e) => e.message);
+      };
 
-      const currentPreference = (canonicalCwd: string) =>
-        Effect.suspend(() => {
-          const selected = captureContextModel(input.models);
-          if (!selected) return Effect.undefined;
-          return recovered(
-            preferenceFromSelectedModel(pi, canonicalCwd, selected),
-            (error) => error.message,
-          );
-        });
+      const save = (
+        identified: DirectoryIdentity,
+        preference: DirectoryModelPreference,
+        condition?: { readonly ifUnchanged: JsonObject | undefined },
+      ) =>
+        recovered(store.write(identified, preference, condition), () => writeWarning(identified));
 
       const remember = gate.withPermit(
         Effect.gen(function* () {
-          const identified = yield* recovered(identity, () => IDENTIFY_WARNING);
+          const identified = yield* resolve;
           if (!identified) return;
           const preference = yield* currentPreference(identified.canonicalCwd);
           if (!preference) return;
@@ -142,14 +125,18 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
           // or replace a level that Pi clamped during restore.
           if (ignoredSelection && equivalentPreference(ignoredSelection, preference)) return;
           ignoredSelection = undefined;
-          yield* write(identified, preference);
+          // Another process may have changed the document. Only a matching read skips a write.
+          const saved = yield* store.read(identified).pipe(Effect.orElseSucceed(() => undefined));
+          const stored = saved && completeSavedPreference(saved);
+          if (!stored || !equivalentPreference(stored, preference))
+            yield* save(identified, preference);
         }),
       );
 
       const initialize = gate.withPermit(
         Effect.gen(function* () {
           if (!input.fresh || input.explicitPreference) return;
-          const identified = yield* recovered(identity, () => IDENTIFY_WARNING);
+          const identified = yield* resolve;
           if (!identified) return;
           const loaded = yield* store.read(identified).pipe(
             Effect.tapError((error) => warnOnce(readWarning(error.reason, identified))),
@@ -158,10 +145,7 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
           if (Option.isNone(loaded)) return;
           const loadedPreference = loaded.value;
           const seedOrRepair = (preference: DirectoryModelPreference) =>
-            recovered(
-              store.write(identified, preference, { ifUnchanged: loadedPreference?.document }),
-              () => writeWarning(identified),
-            );
+            save(identified, preference, { ifUnchanged: loadedPreference?.document });
           if (!loadedPreference) {
             const current = yield* currentPreference(identified.canonicalCwd);
             if (current) yield* seedOrRepair(current);
@@ -201,12 +185,7 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
       const forget = (identified: DirectoryIdentity, document: JsonObject) =>
         gate.withPermit(
           Effect.gen(function* () {
-            const model = captureContextModel(input.models);
-            const live = model
-              ? yield* preferenceFromSelectedModel(pi, identified.canonicalCwd, model).pipe(
-                  Effect.orElseSucceed(() => undefined),
-                )
-              : undefined;
+            const live = yield* currentPreference(identified.canonicalCwd, true);
             const removed = yield* store.forget(identified, document);
             if (removed) ignoredSelection = live;
             return removed;

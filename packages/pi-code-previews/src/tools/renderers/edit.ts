@@ -26,7 +26,7 @@ import {
   diffSkippedNote,
   formatDiffPreview,
 } from "./shared/diff-preview";
-import { resultDiffPreview, setResultDiffShown, unlessResultDiffShown } from "./shared/result-diff";
+import { resultDiffPreview, unlessResultDiffShown } from "./shared/result-diff";
 import { editDiffShowsOperations } from "./shared/edit-diff-coverage";
 import { renderPreviewError } from "./shared/result-prelude";
 import { previewHeadingText } from "../../preview/heading-wrap";
@@ -112,69 +112,50 @@ export function editPreviewRenderers(cwd: string): PreviewRenderers {
     },
 
     renderResult: (result, { expanded, isPartial }, theme, renderContext) => {
-      setResultDiffShown(renderContext.state, false);
-      renderContext.state.editSummaryLimit = undefined;
+      const { state } = renderContext;
+      state.codePreviewResultDiffShown = false;
+      state.editSummaryLimit = undefined;
       if (isPartial) return new Text(theme.fg("warning", "Editing…"), 0, 0);
 
-      const firstText = getTextContent(result.content);
       if (renderContext.isError) {
-        renderContext.state.editSummaryText = undefined;
-        return renderPreviewError(theme, expanded, firstText);
+        state.editSummaryText = undefined;
+        return renderPreviewError(theme, expanded, getTextContent(result.content));
       }
-
       const diff = getEditDiff(hostObject(result.details));
       if (!diff) {
-        renderContext.state.editSummaryText = theme.fg("muted", "no diff");
+        state.editSummaryText = theme.fg("muted", "no diff");
         return new Container();
       }
-
       const input = hostObject(renderContext.args);
-      const filePath = getPathArg(input);
       const summary = summarizeDiff(diff);
+      state.editSummaryText = formatEditSummary(summary, theme);
       const hidePreview = !expanded && !codePreviewSettings.editDiffPreview;
-      const limit = hidePreview
-        ? summary.totalLines
-        : diffPreviewLineLimit(
-            summary.totalLines,
-            expanded,
-            codePreviewSettings.editCollapsedLines,
-          );
-      renderContext.state.editSummaryText = formatEditSummary(summary, theme);
-      if (summary.totalLines > limit)
-        renderContext.state.editSummaryLimit =
-          diffSummarySeparator(theme) +
-          theme.fg("muted", `showing ${limit}/${summary.totalLines} diff lines`);
       if (hidePreview) {
         const callHint = renderContext.argsComplete && getEditPreviewOperations(input).length > 0;
         return callHint
           ? new Container()
           : renderHiddenPreviewExpandHint(renderContext, theme, "diff");
       }
-      // Expanded rows keep the proposal unless the applied diff shows every requested line.
-      setResultDiffShown(
-        renderContext.state,
-        !expanded || editDiffShowsOperations(diff, getEditPreviewOperations(input)),
+      const { totalLines } = summary;
+      const limit = diffPreviewLineLimit(
+        totalLines,
+        expanded,
+        codePreviewSettings.editCollapsedLines,
       );
-      const { invalidate } = renderContext;
-      const settings = codePreviewSettings;
-      const render = (active: boolean) =>
-        new FullWidthDiffText(
-          formatDiffPreview(diff, pathPreviewLanguage(filePath), theme, limit, {
-            totalLines: summary.totalLines,
-            invalidate,
-            highlight: active,
-          }),
-          theme,
-          { intensity: settings.diffIntensity, expanded },
-        );
+      if (totalLines > limit)
+        state.editSummaryLimit =
+          diffSummarySeparator(theme) +
+          theme.fg("muted", `showing ${limit}/${totalLines} diff lines`);
+      // Expanded rows keep the proposal unless the applied diff shows every requested line.
+      state.codePreviewResultDiffShown =
+        !expanded || editDiffShowsOperations(diff, getEditPreviewOperations(input));
       return resultDiffPreview(
         renderContext,
-        "edit",
-        expanded ? "expanded" : "collapsed",
-        [diff],
-        filePath,
+        getPathArg(input),
         theme,
-        render,
+        diff,
+        expanded ? "expanded" : "collapsed",
+        totalLines,
       );
     },
   };

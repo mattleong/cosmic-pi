@@ -75,92 +75,60 @@ function renderTabs(model: QuestionnaireRenderModel, width: number): string[] {
   return lines;
 }
 
-function renderProgress(model: QuestionnaireRenderModel, width: number): string[] {
-  const lines: string[] = [];
-  const total = model.state.request.questions.length;
-  const answered = Arr.filter(model.state.drafts, (draft) => draft.answer !== undefined).length;
-  const text =
-    model.state.currentTab === total
-      ? `${answered} of ${total} answered`
-      : `Question ${model.state.currentTab + 1} of ${total} · ${answered} of ${total} answered`;
-  appendWrapped(lines, " ", model.theme.fg("dim", text), width);
-  return lines;
-}
-
-/** Whose questions these are, when another agent's: the answers go to it, not to this session. */
-function renderAsker(model: QuestionnaireRenderModel, width: number): string[] {
-  const asker = model.state.request.askedBy;
-  const lines: string[] = [];
-  if (asker !== undefined)
-    appendWrapped(
-      lines,
-      " ",
-      `${model.theme.fg("text", askerLabel(asker))} ${model.theme.fg("dim", "asks")}`,
-      width,
-    );
-  return lines;
-}
-
 function renderHeading(model: QuestionnaireRenderModel, width: number): string[] {
-  const lines = renderAsker(model, width);
-  if (!isSingleQuestion(model.state))
-    return [...lines, ...renderTabs(model, width), ...renderProgress(model, width)];
-  const [question] = model.state.request.questions;
-  if (question)
-    appendWrapped(
-      lines,
-      " ",
-      model.theme.fg("accent", model.theme.bold(titleLabel(question.title))),
-      width,
-    );
+  const { state, theme } = model;
+  const { questions, askedBy } = state.request;
+  const lines: string[] = [];
+  const line = (text: string) => appendWrapped(lines, " ", text, width);
+  if (askedBy !== undefined)
+    line(`${theme.fg("text", askerLabel(askedBy))} ${theme.fg("dim", "asks")}`);
+  if (isSingleQuestion(state)) {
+    const [question] = questions;
+    if (question) line(theme.fg("accent", theme.bold(titleLabel(question.title))));
+  } else {
+    lines.push(...renderTabs(model, width));
+    const total = questions.length;
+    const answered = Arr.filter(state.drafts, (draft) => draft.answer !== undefined).length;
+    const position =
+      state.currentTab === total ? "" : `Question ${state.currentTab + 1} of ${total} · `;
+    line(theme.fg("dim", `${position}${answered} of ${total} answered`));
+  }
   return lines;
 }
-
-/** Every question prompt, and the note editor's heading in its place, reads the same way. */
-const promptText = (model: QuestionnaireRenderModel, text: string): string =>
-  model.theme.fg("text", text);
 
 function focusPrefix(model: QuestionnaireRenderModel, focused: boolean): string {
   return focused ? SELECTION_MARKER + model.theme.fg("accent", `${LIST_CURSOR} `) : "  ";
 }
 
-const choiceMarker = (question: AskUserQuestion, selected: boolean): string =>
-  selectionMarker(question.mode === "multiple" ? "multiple" : "single", selected);
-
 type AppendLine = (prefix: string, value: string, hang?: number) => void;
 
-function appendChoices(
+function renderQuestion(
   model: QuestionnaireRenderModel,
   question: AskUserQuestion,
   draft: QuestionDraft,
-  append: AppendLine,
-): void {
+  width: number,
+): string[] {
+  const { theme } = model;
+  const { cursor, answer } = draft;
+  const lines: string[] = [];
+  const append: AppendLine = (prefix, value, hang) =>
+    appendWrapped(lines, prefix, value, width, hang);
+  const option = (index: number, text: string, hang: number) => {
+    const focused = cursor === index;
+    append(focusPrefix(model, focused), theme.fg(focused ? "accent" : "text", text), hang);
+  };
+  append(" ", theme.fg("text", stripTerminalControls(question.prompt)));
+  lines.push("");
   const choices = question.mode === "text" ? [] : question.choices;
+  const mode = question.mode === "multiple" ? "multiple" : "single";
   Arr.forEach(choices, (choice, index) => {
-    const focused = draft.cursor === index;
-    const selected = draft.answer?.kind === "choices" && draft.answer.values.includes(choice.value);
-    const marker = `${choiceMarker(question, selected)} ${index + 1}. `;
-    append(
-      focusPrefix(model, focused),
-      model.theme.fg(
-        focused ? "accent" : "text",
-        `${marker}${stripTerminalControls(choice.label)}`,
-      ),
-      visibleWidth(marker),
-    );
-    append("      ", model.theme.fg("muted", stripTerminalControls(choice.description)));
+    const selected = answer?.kind === "choices" && answer.values.includes(choice.value);
+    const marker = `${selectionMarker(mode, selected)} ${index + 1}. `;
+    option(index, marker + stripTerminalControls(choice.label), visibleWidth(marker));
+    append("      ", theme.fg("muted", stripTerminalControls(choice.description)));
   });
-}
-
-function appendCustomRow(
-  model: QuestionnaireRenderModel,
-  question: AskUserQuestion,
-  draft: QuestionDraft,
-  append: AppendLine,
-): void {
-  const focused = draft.cursor === (question.mode === "text" ? 0 : question.choices.length);
-  const written = draft.answer?.kind === "custom" || draft.answer?.kind === "text";
-  const custom = written ? ` — ${clipToWidth(stripTerminalControls(draft.answer.text), 48)}` : "";
+  const written = answer && answer.kind !== "choices";
+  const custom = written ? ` — ${clipToWidth(stripTerminalControls(answer.text), 48)}` : "";
   const label =
     question.mode === "text"
       ? written
@@ -169,45 +137,16 @@ function appendCustomRow(
       : written
         ? "Edit custom answer"
         : "Write a custom answer";
-  append(
-    focusPrefix(model, focused),
-    model.theme.fg(focused ? "accent" : "text", `✎ ${label}${custom}`),
-    2,
-  );
-}
+  option(choices.length, `✎ ${label}${custom}`, 2);
 
-function appendContinueRow(
-  model: QuestionnaireRenderModel,
-  choiceCount: number,
-  draft: QuestionDraft,
-  append: AppendLine,
-): void {
-  const focused = draft.cursor === choiceCount + 1;
-  const selectedCount = draft.answer?.kind === "choices" ? draft.answer.values.length : 0;
-  const action = isSingleQuestion(model.state) ? "Submit" : "Continue";
-  const label =
-    draft.answer?.kind === "custom"
-      ? `${action} (custom answer)`
-      : `${action} (${selectedCount} selected)`;
-  const color = !draft.answer ? "dim" : focused ? "accent" : "success";
-  append(focusPrefix(model, focused), model.theme.fg(color, label));
-}
-
-function renderQuestion(
-  model: QuestionnaireRenderModel,
-  question: AskUserQuestion,
-  draft: QuestionDraft,
-  width: number,
-): string[] {
-  const lines: string[] = [];
-  const append: AppendLine = (prefix, value, hang) =>
-    appendWrapped(lines, prefix, value, width, hang);
-  append(" ", promptText(model, stripTerminalControls(question.prompt)));
-  lines.push("");
-  appendChoices(model, question, draft, append);
-  appendCustomRow(model, question, draft, append);
-  if (question.mode === "multiple")
-    appendContinueRow(model, question.choices.length, draft, append);
+  if (mode === "multiple") {
+    const focused = cursor === choices.length + 1;
+    const action = isSingleQuestion(model.state) ? "Submit" : "Continue";
+    const count = answer?.kind === "choices" ? answer.values.length : 0;
+    const value = answer?.kind === "custom" ? "custom answer" : `${count} selected`;
+    const color = !answer ? "dim" : focused ? "accent" : "success";
+    append(focusPrefix(model, focused), theme.fg(color, `${action} (${value})`));
+  }
   // An action row, as the suite writes them: its one key in brackets, then what it does.
   const note = draft.note
     ? `Edit note — ${clipToWidth(stripTerminalControls(draft.note), 48)}`
@@ -271,8 +210,8 @@ function renderInput(
   const note = input.kind === "note";
   append(
     " ",
-    promptText(
-      model,
+    model.theme.fg(
+      "text",
       note ? `Note for ${titleLabel(question.title)}` : stripTerminalControls(question.prompt),
     ),
   );
@@ -341,32 +280,6 @@ function renderQuestionPane(
   return lines;
 }
 
-type FocusedRow = "choice" | "custom" | "continue" | "text";
-
-function focusedRow(question: AskUserQuestion, draft: QuestionDraft | undefined): FocusedRow {
-  if (question.mode === "text") return "text";
-  const cursor = draft?.cursor ?? 0;
-  if (cursor < question.choices.length) return "choice";
-  return cursor === question.choices.length ? "custom" : "continue";
-}
-
-function enterVerb(
-  model: QuestionnaireRenderModel,
-  question: AskUserQuestion,
-  draft: QuestionDraft | undefined,
-): string | undefined {
-  const single = isSingleQuestion(model.state);
-  const written = draft?.answer?.kind === "custom" || draft?.answer?.kind === "text";
-  const row = focusedRow(question, draft);
-  // Multiple-choice rows toggle; Space is the advertised key and Enter an alias.
-  if (row === "choice") {
-    if (question.mode === "multiple") return undefined;
-    return single ? "Choose & Submit" : "Choose";
-  }
-  if (row === "continue") return single ? "Submit" : "Continue";
-  return written ? "Edit" : "Write";
-}
-
 interface HintSet {
   readonly hints: string[];
   readonly more: string[];
@@ -375,26 +288,31 @@ interface HintSet {
 function questionHints(model: QuestionnaireRenderModel, question: AskUserQuestion): HintSet {
   const draft = model.state.drafts[model.state.currentTab];
   const single = isSingleQuestion(model.state);
-  const toggles = question.mode === "multiple" && focusedRow(question, draft) === "choice";
-  const verb = enterVerb(model, question, draft);
   const choices = question.mode === "text" ? undefined : question.choices.length;
+  const cursor = draft?.cursor ?? 0;
+  const choice = choices !== undefined && cursor < choices;
+  const choose = question.mode === "multiple" ? "Toggle" : single ? "Choose & Submit" : "Choose";
+  const written = draft?.answer && draft.answer.kind !== "choices";
+  const verb = choice
+    ? choose
+    : choices !== undefined && cursor > choices
+      ? single
+        ? "Submit"
+        : "Continue"
+      : written
+        ? "Edit"
+        : "Write";
+  const toggles = choice && question.mode === "multiple";
   return {
     hints: [
       ...(choices === undefined ? [] : [moveKeyHint()]),
-      ...(toggles ? [keyHint("Space", "Toggle")] : []),
-      ...(verb ? [keyHint("Enter", verb)] : []),
+      keyHint(toggles ? "Space" : "Enter", verb),
     ],
     more: [
       ...(toggles ? [keyHint("Enter", "Toggle")] : []),
       ...(choices === undefined
         ? []
-        : [
-            keyHint(
-              keyRangeLabel(1, choices),
-              question.mode === "multiple" ? "Toggle" : single ? "Choose & Submit" : "Choose",
-            ),
-            keyHint("j/k", "Move"),
-          ]),
+        : [keyHint(keyRangeLabel(1, choices), choose), keyHint("j/k", "Move")]),
       keyHint("n", "Note"),
     ],
   };

@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Fn from "effect/Function";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -20,20 +21,12 @@ type HighlighterUseState = {
   reportDisposalFailure: (() => void) | undefined;
 };
 
-const highlighterUseStates = new WeakMap<ShikiHighlighter, HighlighterUseState>();
-
-function highlighterUseState(highlighter: ShikiHighlighter): HighlighterUseState {
-  const existing = highlighterUseStates.get(highlighter);
-  if (existing) return existing;
-  const created: HighlighterUseState = {
-    activeLoads: 0,
-    disposalRequested: false,
-    disposalAttempted: false,
-    reportDisposalFailure: undefined,
-  };
-  highlighterUseStates.set(highlighter, created);
-  return created;
-}
+const highlighterUseState = Fn.memoize<ShikiHighlighter, HighlighterUseState>(() => ({
+  activeLoads: 0,
+  disposalRequested: false,
+  disposalAttempted: false,
+  reportDisposalFailure: undefined,
+}));
 
 function disposeShikiHighlighterSafely(highlighter: ShikiHighlighter): boolean {
   try {

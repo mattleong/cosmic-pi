@@ -20,7 +20,6 @@ import { JsonDocumentError } from "pi-cosmic-core/platform/errors";
 import {
   flushSettingsCoordinator,
   type SettingsAdmission,
-  type SettingsCoordinator,
   withSettingsCoordinator,
 } from "./coordinator";
 import { defaultCodePreviewSettings } from "./defaults";
@@ -48,11 +47,6 @@ export type SettingsLoadProblem = {
 export type LoadSettingsOptions =
   | { readonly projectCwd?: string | undefined; readonly projectTrusted?: false | undefined }
   | { readonly projectCwd: string; readonly projectTrusted: true };
-
-type LoadedSettingsFile = {
-  readonly settings: CodePreviewSettings;
-  readonly problems: readonly SettingsLoadProblem[];
-};
 
 type SettingKey = keyof CodePreviewSettings;
 
@@ -88,12 +82,7 @@ export interface CodePreviewSettingsServiceContract {
 
 const decodeCommittedSettings = (settings: CodePreviewSettings, settingsPath: string) =>
   Schema.decodeEffect(CodePreviewSettingsSchema)(settings).pipe(
-    Effect.map(
-      (decoded): CodePreviewSettings => ({
-        ...decoded,
-        tools: [...decoded.tools],
-      }),
-    ),
+    Effect.map(cloneCodePreviewSettings),
     Effect.mapError(() =>
       JsonDocumentError.make({
         operation: "validate",
@@ -132,21 +121,6 @@ function settingsDocument(
   return document;
 }
 
-// A later admission may win the settings permit first; it then owns the keys it edited.
-const failIfSuperseded = (
-  coordinator: SettingsCoordinator,
-  editedKeys: readonly SettingKey[],
-): Effect.Effect<void, CodePreviewSettingsSuperseded> =>
-  Effect.suspend(() =>
-    coordinator.isSuperseded(editedKeys)
-      ? Effect.fail(
-          CodePreviewSettingsSuperseded.make({
-            message: "A newer change to the same setting was saved first",
-          }),
-        )
-      : Effect.void,
-  );
-
 function nestedCodePreviewSettings(document: JsonObject): JsonObject {
   const nested = document.codePreview;
   return isJsonObject(nested) ? nested : {};
@@ -179,39 +153,6 @@ export class CodePreviewSettingsService extends Context.Service<
           ),
         );
 
-      const resolveFile = Effect.fn("CodePreviewSettings.resolveFile")(function* (
-        read: Effect.Success<ReturnType<typeof readFile>>,
-        extract: (document: JsonObject) => JsonObject,
-        fallback: CodePreviewSettings,
-      ) {
-        const { settingsPath } = read;
-        if (!read.readable)
-          yield* Effect.logWarning(
-            "Failed to load Code Previews settings; ignoring that document.",
-          );
-        if (!read.document)
-          return {
-            settings: fallback,
-            problems: read.readable ? [] : [{ path: settingsPath }],
-          } satisfies LoadedSettingsFile;
-        const normalized = normalizeSettingsWithDiagnostics(extract(read.document), fallback);
-        if (normalized.diagnostics.length === 0)
-          return { settings: normalized.settings, problems: [] } satisfies LoadedSettingsFile;
-        const paths = Arr.map(normalized.diagnostics, (diagnostic) => diagnostic.path);
-        yield* Effect.logWarning(
-          `Ignored invalid Code Previews setting fields: ${Arr.join(paths, ", ")}.`,
-        );
-        const fields = Arr.flatMap(paths, (field) =>
-          Fn.pipe(field, Str.startsWith("settings."))
-            ? [Fn.pipe(field, Str.slice("settings.".length))]
-            : [],
-        );
-        return {
-          settings: normalized.settings,
-          problems: [fields.length > 0 ? { path: settingsPath, fields } : { path: settingsPath }],
-        } satisfies LoadedSettingsFile;
-      });
-
       const loadSaveContext = Effect.fn("CodePreviewSettings.loadSaveContext")(function* (
         options: LoadSettingsOptions,
       ) {
@@ -227,24 +168,44 @@ export class CodePreviewSettingsService extends Context.Service<
           },
           { concurrency: "unbounded" },
         );
-        const global = yield* resolveFile(
-          files.global,
-          nestedCodePreviewSettings,
-          defaultCodePreviewSettings,
-        );
-        const project =
+        const problems: SettingsLoadProblem[] = [];
+        const resolve = Effect.fn("CodePreviewSettings.resolveFile")(function* (
+          { settingsPath, readable, document }: Effect.Success<ReturnType<typeof readFile>>,
+          fallback: CodePreviewSettings,
+          extract: (file: JsonObject) => JsonObject = nestedCodePreviewSettings,
+        ) {
+          if (!readable) {
+            problems.push({ path: settingsPath });
+            yield* Effect.logWarning(
+              "Failed to load Code Previews settings; ignoring that document.",
+            );
+          }
+          if (!document) return fallback;
+          const { settings, diagnostics } = normalizeSettingsWithDiagnostics(
+            extract(document),
+            fallback,
+          );
+          if (diagnostics.length) {
+            const paths = Arr.map(diagnostics, (diagnostic) => diagnostic.path);
+            yield* Effect.logWarning(
+              `Ignored invalid Code Previews setting fields: ${Arr.join(paths, ", ")}.`,
+            );
+            const fields = Arr.flatMap(paths, (field) =>
+              Fn.pipe(field, Str.startsWith("settings."))
+                ? [Fn.pipe(field, Str.slice("settings.".length))]
+                : [],
+            );
+            problems.push({ path: settingsPath, ...(fields.length > 0 && { fields }) });
+          }
+          return settings;
+        });
+        const globalBaseline = yield* resolve(files.global, defaultCodePreviewSettings);
+        const baseline =
           files.project !== undefined
-            ? yield* resolveFile(files.project, nestedCodePreviewSettings, global.settings)
-            : undefined;
-        const baseline = project?.settings ?? global.settings;
-        const flat = yield* resolveFile(files.flat, Fn.identity, baseline);
-        const context: SettingsSaveContext = {
-          globalBaseline: global.settings,
-          baseline,
-          loaded: flat.settings,
-        };
-        const problems = [...global.problems, ...(project?.problems ?? []), ...flat.problems];
-        return { context, problems };
+            ? yield* resolve(files.project, globalBaseline)
+            : globalBaseline;
+        const loaded = yield* resolve(files.flat, baseline, Fn.identity);
+        return { context: { globalBaseline, baseline, loaded }, problems };
       });
 
       const commit = (context: SettingsSaveContext, publication: () => void) =>
@@ -253,73 +214,10 @@ export class CodePreviewSettingsService extends Context.Service<
           Effect.uninterruptible,
         );
 
-      const commitDocument = (
-        coordinator: SettingsCoordinator,
-        editedKeys: readonly SettingKey[],
-        next: SettingsSaveContext,
-        edit: (latest: JsonObject) => JsonObject,
-      ) =>
-        failIfSuperseded(coordinator, editedKeys).pipe(
-          Effect.andThen(
-            documents.modifyObject(flatSettingsPath, (latest) =>
-              // Editing and normalizing the document are pure and total.
-              Effect.sync(() => {
-                const document = edit(latest);
-                const committed = {
-                  ...next,
-                  loaded: normalizeSettingsWithDiagnostics(document, next.baseline).settings,
-                };
-                return {
-                  value: committed,
-                  document,
-                  write: !Equal.equals(document, latest),
-                  afterCommit: commit(committed, () =>
-                    coordinator.publishEdit(editedKeys, next.baseline, (baseline) =>
-                      setCodePreviewSettings(
-                        normalizeSettingsWithDiagnostics(document, baseline).settings,
-                      ),
-                    ),
-                  ),
-                } satisfies JsonDocumentModification<SettingsSaveContext>;
-              }).pipe(Effect.tap((change) => (change.write ? Effect.void : change.afterCommit))),
-            ),
-          ),
-        );
-
-      const saveState = Effect.fn("CodePreviewSettings.saveState")(function* (
-        settings: CodePreviewSettings,
-        context: SettingsSaveContext,
-        coordinator: SettingsCoordinator,
-        previous: CodePreviewSettings = context.loaded,
-        editedKeys?: readonly SettingKey[],
-      ) {
-        const loaded = yield* decodeCommittedSettings(settings, flatSettingsPath);
-        // Explicit assignments remain edits even while pending saves make the snapshot stale.
-        const keys =
-          editedKeys ??
-          Arr.filter(CODE_PREVIEW_SETTING_KEYS, (key) => !Equal.equals(loaded[key], previous[key]));
-        return yield* commitDocument(coordinator, keys, { ...context, loaded }, (latest) =>
-          settingsDocument(loaded, context, latest, keys),
-        );
-      });
-
-      const resetState = Effect.fn("CodePreviewSettings.resetState")(
-        (context: SettingsSaveContext, coordinator: SettingsCoordinator) =>
-          commitDocument(
-            coordinator,
-            CODE_PREVIEW_SETTING_KEYS,
-            { ...context, loaded: context.baseline },
-            withoutKnownSettings,
-          ),
-      );
-
       const modify = (
         admission: SettingsAdmission,
         options: SaveSettingsOptions,
-        write: (
-          current: SettingsSaveContext,
-          coordinator: SettingsCoordinator,
-        ) => Effect.Effect<unknown, SettingsWriteError>,
+        edit: { settings: CodePreviewSettings } | "reset",
       ) =>
         withSettingsCoordinator(admission, (coordinator) =>
           Effect.gen(function* () {
@@ -329,7 +227,45 @@ export class CodePreviewSettingsService extends Context.Service<
               current = freezeSnapshot(context);
               yield* Ref.set(state, current);
             }
-            yield* write(current, coordinator);
+            const previous = options.previous ?? current.loaded;
+            const loaded =
+              edit === "reset"
+                ? undefined
+                : yield* decodeCommittedSettings(edit.settings, flatSettingsPath);
+            // Explicit assignments remain edits even while pending saves make the snapshot stale.
+            const keys = loaded
+              ? (options.editedKeys ??
+                Arr.filter(
+                  CODE_PREVIEW_SETTING_KEYS,
+                  (key) => !Equal.equals(loaded[key], previous[key]),
+                ))
+              : CODE_PREVIEW_SETTING_KEYS;
+            // A later admission may win the settings permit first; it then owns the keys it edited.
+            if (coordinator.isSuperseded(keys))
+              return yield* CodePreviewSettingsSuperseded.make({
+                message: "A newer change to the same setting was saved first",
+              });
+            yield* documents.modifyObject(flatSettingsPath, (latest) =>
+              Effect.sync(() => {
+                const document = loaded
+                  ? settingsDocument(loaded, current, latest, keys)
+                  : withoutKnownSettings(latest);
+                const resolve = (baseline: CodePreviewSettings) =>
+                  normalizeSettingsWithDiagnostics(document, baseline).settings;
+                const committed = { ...current, loaded: resolve(current.baseline) };
+                return {
+                  value: committed,
+                  document,
+                  write: !Equal.equals(document, latest),
+                  afterCommit: commit(committed, () =>
+                    coordinator.publishEdit(keys, current.baseline, (baseline) =>
+                      setCodePreviewSettings(resolve(baseline)),
+                    ),
+                  ),
+                } satisfies JsonDocumentModification<SettingsSaveContext>;
+              }).pipe(Effect.tap((change) => (change.write ? Effect.void : change.afterCommit))),
+            );
+            return undefined;
           }),
         );
 
@@ -348,11 +284,8 @@ export class CodePreviewSettingsService extends Context.Service<
               Effect.map(({ context }) => cloneCodePreviewSettings(context.loaded)),
             ),
           ),
-        save: (settings, admission, options = {}) =>
-          modify(admission, options, (current, coordinator) =>
-            saveState(settings, current, coordinator, options.previous, options.editedKeys),
-          ),
-        reset: (admission, options = {}) => modify(admission, options, resetState),
+        save: (settings, admission, options = {}) => modify(admission, options, { settings }),
+        reset: (admission, options = {}) => modify(admission, options, "reset"),
         flush: flushSettingsCoordinator,
       });
     }),

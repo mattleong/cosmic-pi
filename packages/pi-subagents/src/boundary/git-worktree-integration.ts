@@ -90,25 +90,20 @@ const checkoutPaths = (root: string, scratch: string, tree: string, paths: Reado
   paths.length === 0
     ? Effect.void
     : withScratchIndex(scratch, (environment) =>
-        git(root, ["read-tree", tree], { environment }).pipe(
-          Effect.andThen(
-            Effect.forEach(
-              [
-                Arr.filter(paths, isAttributesFile),
-                Arr.filter(paths, (name) => !isAttributesFile(name)),
-              ],
-              (batch) =>
-                batch.length === 0
-                  ? Effect.void
-                  : git(root, ["checkout-index", "-f", "-z", "--stdin"], {
-                      environment,
-                      stdin: nulTerminated(batch),
-                      timeoutMillis: CHECKOUT_TIMEOUT_MILLIS,
-                    }),
-              { discard: true },
-            ),
-          ),
-        ),
+        Effect.gen(function* () {
+          yield* git(root, ["read-tree", tree], { environment });
+          const batches = Arr.partition(paths, (name) =>
+            isAttributesFile(name) ? Result.succeed(name) : Result.fail(name),
+          );
+          for (const batch of batches) {
+            if (batch.length === 0) continue;
+            yield* git(root, ["checkout-index", "-f", "-z", "--stdin"], {
+              environment,
+              stdin: nulTerminated(batch),
+              timeoutMillis: CHECKOUT_TIMEOUT_MILLIS,
+            });
+          }
+        }),
       );
 
 // Removes `paths`, then directories that left empty, as `git apply` would; the source root and
@@ -160,21 +155,25 @@ export const writeChanges = Effect.fn("GitWorktreeIntegration.writeChanges")(fun
 const differingFrom = (
   root: string,
   scratch: string,
-  entries: ReadonlyArray<{ readonly path: string; readonly mode: string; readonly object: string }>,
-) =>
-  entries.length === 0
-    ? Effect.succeed(new Set<string>())
-    : withScratchIndex(scratch, (environment) =>
-        git(root, ["update-index", "-z", "--index-info"], {
-          environment,
-          stdin: nulTerminated(
-            Arr.map(entries, (entry) => `${entry.mode} ${entry.object}\t${entry.path}`),
-          ),
-        }).pipe(
-          Effect.andThen(gitFields(root, ["ls-files", "--modified", "-z"], { environment })),
-          Effect.map((paths) => new Set(paths)),
-        ),
-      );
+  changes: ReadonlyArray<ChangedEntry>,
+  side: "from" | "to",
+) => {
+  const entries = Arr.flatMap(changes, (change) =>
+    change[side] === ABSENT_MODE
+      ? []
+      : [`${change[side]} ${change[`${side}Object`]}\t${change.path}`],
+  );
+  if (entries.length === 0) return Effect.succeed(new Set<string>());
+  return withScratchIndex(scratch, (environment) =>
+    git(root, ["update-index", "-z", "--index-info"], {
+      environment,
+      stdin: nulTerminated(entries),
+    }).pipe(
+      Effect.andThen(gitFields(root, ["ls-files", "--modified", "-z"], { environment })),
+      Effect.map((paths) => new Set(paths)),
+    ),
+  );
+};
 
 const rollbackRefused = (record: WorkspaceRecord, paths: ReadonlyArray<string>) => {
   const prepared = workspaceRef(record.handle.workspaceId, "prepared");
@@ -210,50 +209,23 @@ export const rollbackIntegration = Effect.fn("GitWorktreeIntegration.rollbackInt
     yield* checkDirectory(root);
     const changes = yield* changedEntries(record.repository, parentTree, preparedTree);
     yield* refuseLinkedAncestors(root, changes);
-    const unlikeParent = yield* differingFrom(
-      root,
-      scratch,
-      Arr.flatMap(changes, (change) =>
-        change.from === ABSENT_MODE
-          ? []
-          : [{ path: change.path, mode: change.from, object: change.fromObject }],
-      ),
-    );
-    const unlikePrepared = yield* differingFrom(
-      root,
-      scratch,
-      Arr.flatMap(changes, (change) =>
-        change.to === ABSENT_MODE
-          ? []
-          : [{ path: change.path, mode: change.to, object: change.toObject }],
-      ),
-    );
-    const found = new Set<string>();
-    for (const change of changes) if (yield* present(root, change.path)) found.add(change.path);
-    const holds = (name: string, mode: string, unlike: ReadonlySet<string>) =>
-      mode === ABSENT_MODE ? !found.has(name) : !unlike.has(name);
-    const refused = Arr.flatMap(changes, (change) =>
-      found.has(change.path) &&
-      !holds(change.path, change.from, unlikeParent) &&
-      !holds(change.path, change.to, unlikePrepared)
-        ? [change.path]
-        : [],
-    );
+    const unlikeParent = yield* differingFrom(root, scratch, changes, "from");
+    const unlikePrepared = yield* differingFrom(root, scratch, changes, "to");
+    const refused: string[] = [];
+    const remove: string[] = [];
+    const restore: string[] = [];
+    for (const change of changes) {
+      const { path: name, from, to } = change;
+      const exists = yield* present(root, name);
+      const differs = from === ABSENT_MODE ? exists : unlikeParent.has(name);
+      if (!differs) continue;
+      if (exists && (to === ABSENT_MODE || unlikePrepared.has(name))) refused.push(name);
+      else if (from === ABSENT_MODE) remove.push(name);
+      else restore.push(name);
+    }
     if (refused.length > 0) return yield* rollbackRefused(record, refused);
-    yield* removePaths(
-      record,
-      Arr.flatMap(changes, (change) =>
-        change.from === ABSENT_MODE && found.has(change.path) ? [change.path] : [],
-      ),
-    );
-    yield* checkoutPaths(
-      root,
-      scratch,
-      parentTree,
-      Arr.flatMap(changes, (change) =>
-        change.from !== ABSENT_MODE && unlikeParent.has(change.path) ? [change.path] : [],
-      ),
-    );
+    yield* removePaths(record, remove);
+    yield* checkoutPaths(root, scratch, parentTree, restore);
     return undefined;
   },
 );

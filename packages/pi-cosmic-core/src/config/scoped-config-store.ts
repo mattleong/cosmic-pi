@@ -5,11 +5,7 @@ import {
   type JsonObject,
   JsonDocumentStore,
 } from "../platform/json-document.ts";
-import {
-  configDocumentErrorFactory,
-  type ConfigDocumentErrorClass,
-  type ConfigDocumentErrorFactory,
-} from "./document-ops.ts";
+import { configDocumentErrorFactory, type ConfigDocumentErrorClass } from "./document-ops.ts";
 
 interface ScopedDocumentPaths {
   readonly project: string;
@@ -39,33 +35,13 @@ export interface ScopedConfigStoreOptions<File, Resolved extends ScopedConfigMet
   ) => Resolved;
 }
 
-export interface ScopedConfigStore<File, Resolved extends ScopedConfigMetadata, E> {
-  readonly errorFactory: ConfigDocumentErrorFactory<E>;
-  readonly configPaths: (
-    cwd: string,
-    agentDir: string,
-  ) => Effect.Effect<ScopedDocumentPaths, never, Path.Path>;
-  readonly readRawConfig: (path: string) => Effect.Effect<JsonObject, E, JsonDocumentStore>;
-  readonly readConfig: (path: string) => Effect.Effect<File | undefined, E, JsonDocumentStore>;
-  readonly modifyConfig: <A, AfterCommitR = never>(
-    path: string,
-    modify: (document: JsonObject) => JsonDocumentModification<A, AfterCommitR>,
-  ) => Effect.Effect<A, E, JsonDocumentStore | AfterCommitR>;
-  readonly resolveConfig: (
-    cwd: string,
-    agentDir: string,
-    projectTrusted?: boolean,
-  ) => Effect.Effect<Resolved, E, JsonDocumentStore | Path.Path>;
-  readonly resolveCommittedConfig: (
-    current: Resolved,
-    committed: JsonObject,
-    fallback: JsonObject | undefined,
-  ) => Resolved;
-}
+export type ScopedConfigStore<File, Resolved extends ScopedConfigMetadata, E> = ReturnType<
+  typeof makeScopedConfigStore<File, Resolved, E>
+>;
 
 export const makeScopedConfigStore = <File, Resolved extends ScopedConfigMetadata, E>(
   options: ScopedConfigStoreOptions<File, Resolved, E>,
-): ScopedConfigStore<File, Resolved, E> => {
+) => {
   const { decode, defaultDocument, resolve, spanPrefix } = options;
   const errorFactory = configDocumentErrorFactory(options.error, options.label);
 
@@ -84,7 +60,7 @@ export const makeScopedConfigStore = <File, Resolved extends ScopedConfigMetadat
     );
 
   const readRawConfig = Effect.fn(`${spanPrefix}.readRawConfig`)((path: string) =>
-    readObject(path).pipe(Effect.map((value) => value ?? {})),
+    readObject(path).pipe(Effect.map((value): JsonObject => value ?? {})),
   );
 
   const readConfig = Effect.fn(`${spanPrefix}.readConfig`)((path: string) =>
@@ -92,7 +68,7 @@ export const makeScopedConfigStore = <File, Resolved extends ScopedConfigMetadat
   );
 
   const modifyConfig = Effect.fn(`${spanPrefix}.modifyConfig`)(
-    <A, AfterCommitR>(
+    <A, AfterCommitR = never>(
       path: string,
       modify: (document: JsonObject) => JsonDocumentModification<A, AfterCommitR>,
     ) =>
@@ -203,7 +179,7 @@ export const makeScopedConfigStore = <File, Resolved extends ScopedConfigMetadat
     modifyConfig,
     resolveConfig,
     resolveCommittedConfig,
-  };
+  } as const;
 };
 
 export type PreferredScopeStore<Resolved extends ScopedConfigMetadata, E> = Pick<

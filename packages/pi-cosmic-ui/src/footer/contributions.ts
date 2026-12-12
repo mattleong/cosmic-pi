@@ -1,6 +1,7 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
+import * as Filter from "effect/Filter";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
@@ -42,22 +43,12 @@ const CONTRIBUTION_COLORS: ReadonlyMap<string, CosmicFooterColor> = new Map([
   ["metrics.cost", "syntaxNumber"],
 ]);
 
-const TONE_COLORS = {
-  normal: "text",
-  accent: "accent",
-  dim: "dim",
-  success: "success",
-  warning: "warning",
-  error: "error",
-} as const satisfies Record<NonNullable<CosmicFooterTextContribution["tone"]>, CosmicFooterColor>;
-
-function contributionColor(contribution: CosmicFooterTextContribution): CosmicFooterColor {
-  if (contribution.tone === "warning" || contribution.tone === "error") return contribution.tone;
-  if (contribution.color) return contribution.color;
-  const semanticColor = CONTRIBUTION_COLORS.get(contribution.id);
-  if (semanticColor) return semanticColor;
-  if (contribution.tone) return TONE_COLORS[contribution.tone];
-  return "accent";
+function contributionColor(entry: CosmicFooterTextContribution): CosmicFooterColor {
+  const { id, tone: style, color } = entry;
+  if (style === "warning" || style === "error") return style;
+  return (
+    color ?? CONTRIBUTION_COLORS.get(id) ?? (style === "normal" ? "text" : (style ?? "accent"))
+  );
 }
 
 /** Built-in counter metadata stays local to rendering, outside the producer protocol. */
@@ -189,24 +180,16 @@ export function styledContributionLine(
   );
 }
 
-function fitLine(
-  left: CosmicFooterTextContribution[],
-  right: CosmicFooterTextContribution[],
-  width: number,
+function fitSide(
+  entries: CosmicFooterTextContribution[],
+  room: number,
   compact: boolean,
-  rightCompact: boolean,
+  marker: string,
 ) {
-  const fittedRight = fitContributions(right, width, rightCompact);
-  const rightRaw = rawContributionLine(fittedRight, rightCompact);
-  const clippedRight = clipToWidth(rightRaw, width, "");
-  const rightWidth = visibleWidth(clippedRight);
-
-  const reservedGap = left.length > 0 && rightWidth > 0 ? 2 : 0;
-  const leftAvailable = Math.max(0, width - rightWidth - reservedGap);
-  const fittedLeft = fitContributions(left, leftAvailable, compact);
-  const leftRaw = rawContributionLine(fittedLeft, compact);
-  const clippedLeft = clipToWidth(leftRaw, leftAvailable, "…");
-  return { fittedRight, rightRaw, clippedRight, rightCompact, fittedLeft, leftRaw, clippedLeft };
+  const fitted = fitContributions(entries, room, compact);
+  const raw = rawContributionLine(fitted, compact);
+  const clipped = clipToWidth(raw, room, marker);
+  return { fitted, compact, raw, clipped, width: visibleWidth(clipped) };
 }
 
 export function renderContributionLine(
@@ -217,39 +200,36 @@ export function renderContributionLine(
   pullRequestUrl?: string,
 ): string {
   if (width <= 0) return "";
-  const visible = ranked(contributions);
-  const left = Arr.filter(visible, (entry) => entry.align !== "right");
-  const right = Arr.filter(visible, (entry) => entry.align === "right");
-
+  const [right, left] = Arr.partition(
+    ranked(contributions),
+    Filter.fromPredicate((entry) => entry.align === "right"),
+  );
+  const fit = (rightCompact: boolean) => {
+    const end = fitSide(right, width, rightCompact, "");
+    const gap = left.length && end.width ? 2 : 0;
+    const start = fitSide(left, Math.max(0, width - end.width - gap), compact, "…");
+    return { start, end };
+  };
   // Right-aligned details shorten to their compact text before left-side identity is dropped.
-  const full = fitLine(left, right, width, compact, compact);
-  const leftCut = full.fittedLeft.length < left.length || full.clippedLeft !== full.leftRaw;
-  const shortened = !compact && leftCut ? fitLine(left, right, width, compact, true) : undefined;
-  const fitted =
-    shortened && shortened.fittedLeft.length >= full.fittedLeft.length ? shortened : full;
-  const { fittedRight, rightRaw, clippedRight, fittedLeft, leftRaw, clippedLeft } = fitted;
-  const leftWidth = visibleWidth(clippedLeft);
-  const rightWidth = visibleWidth(clippedRight);
-
-  const styledLeft = styledContributionLine(
-    fittedLeft,
-    compact,
-    clippedLeft,
-    leftRaw,
-    theme,
-    pullRequestUrl,
-  );
-  const styledRight = styledContributionLine(
-    fittedRight,
-    fitted.rightCompact,
-    clippedRight,
-    rightRaw,
-    theme,
-    pullRequestUrl,
-  );
-  if (!clippedRight) return clipToWidth(styledLeft, width, "");
-  if (!clippedLeft) return clipToWidth(styledRight, width, "");
-
-  const padding = Fn.pipe(" ", Str.repeat(Math.max(1, width - leftWidth - rightWidth)));
-  return clipToWidth(`${styledLeft}${padding}${styledRight}`, width, "");
+  let { start, end } = fit(compact);
+  if (!compact && (start.fitted.length < left.length || start.clipped !== start.raw)) {
+    const shorter = fit(true);
+    if (shorter.start.fitted.length >= start.fitted.length) ({ start, end } = shorter);
+  }
+  const style = (side: ReturnType<typeof fitSide>) =>
+    styledContributionLine(
+      side.fitted,
+      side.compact,
+      side.clipped,
+      side.raw,
+      theme,
+      pullRequestUrl,
+    );
+  const first = style(start);
+  const last = style(end);
+  if (!end.clipped) return clipToWidth(first, width, "");
+  if (!start.clipped) return clipToWidth(last, width, "");
+  const padding = Fn.pipe(" ", Str.repeat(Math.max(1, width - start.width - end.width)));
+  const line = `${first}${padding}${last}`;
+  return clipToWidth(line, width, "");
 }

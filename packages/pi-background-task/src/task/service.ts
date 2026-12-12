@@ -82,6 +82,11 @@ export type BackgroundTaskFilter = "active" | "completed" | "all";
 /** Who asked for a stop. The agent's own stops tell it the outcome, so they send no notice. */
 export type StopRequester = "agent" | "user";
 
+type ReadResult<A> = Effect.Effect<
+  A,
+  BackgroundTaskNotFoundError | InvalidBackgroundCommandError | BackgroundCursorAheadError
+>;
+
 /**
  * Reads answer the agent: a finished state that `list`, `status`, `logs`, or `wait` reports, or that
  * the agent's `stop` finds, claims the task's exit notice, which is then never sent.
@@ -94,18 +99,8 @@ export interface BackgroundTaskServiceContract {
     filter?: BackgroundTaskFilter,
   ) => Effect.Effect<ReadonlyArray<BackgroundTaskStatus>>;
   readonly status: (id: string) => Effect.Effect<BackgroundTaskStatus, BackgroundTaskNotFoundError>;
-  readonly logs: (
-    request: ReadBackgroundLogs,
-  ) => Effect.Effect<
-    BackgroundTaskLogs,
-    BackgroundTaskNotFoundError | InvalidBackgroundCommandError | BackgroundCursorAheadError
-  >;
-  readonly wait: (
-    request: WaitForBackgroundTask,
-  ) => Effect.Effect<
-    BackgroundTaskStatusWait,
-    BackgroundTaskNotFoundError | InvalidBackgroundCommandError | BackgroundCursorAheadError
-  >;
+  readonly logs: (request: ReadBackgroundLogs) => ReadResult<BackgroundTaskLogs>;
+  readonly wait: (request: WaitForBackgroundTask) => ReadResult<BackgroundTaskStatusWait>;
   /** An explicit stop, by the user unless stated; repeating it while stopping escalates to force. */
   readonly stop: (
     id: string,
@@ -141,17 +136,15 @@ const checkCaller = Effect.flatMap(TaskCallerSignal, (signal) =>
 
 const SHUTDOWN_WARNING_CHARS = 500;
 
-const leaderExited = (record: TaskRecord) =>
-  Deferred.poll(record.handleReady).pipe(
-    Effect.flatMap((ready) =>
-      Option.isSome(ready)
-        ? ready.value.pipe(
-            Effect.flatMap((handle) => handle.leaderExited),
-            Effect.orElseSucceed(() => false),
-          )
-        : Effect.succeed(false),
-    ),
-  );
+const readyHandle = Effect.fnUntraced(function* (record: TaskRecord) {
+  const ready = yield* Deferred.poll(record.handleReady);
+  return Option.isSome(ready)
+    ? yield* Effect.orElseSucceed(ready.value, () => undefined)
+    : undefined;
+});
+
+const recent = (record: TaskRecord) =>
+  readRecordLogs(record, { tailLines: BACKGROUND_LOG_BOUNDS.recentOutputLines });
 
 const runtimeClosed = () =>
   BackgroundRuntimeClosedError.make({ message: "Background task runtime is closed." });
@@ -197,8 +190,9 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
   // registration wait for this lock with interruption masked, so that a claim and its handoff
   // can't be split; those waits stay brief only because every holder releases promptly.
   const withLock = Semaphore.withPermit(lock);
-  /** The task's record as the registry holds it now; callers that act on it hold the lock. */
-  const findRecord = (id: string): Effect.Effect<TaskRecord, BackgroundTaskNotFoundError> =>
+  const withCallerLock = <A>(read: () => A) =>
+    withLock(Effect.andThen(checkCaller, Effect.sync(read)));
+  const findRecord = (id: string) =>
     Effect.suspend(() => {
       const record = tasks.get(id);
       return record ? Effect.succeed(record) : Effect.fail(backgroundTaskNotFound(id));
@@ -208,24 +202,18 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
     invokeHostCallback(() => options.publish?.(registryProjection(tasks)), undefined),
   );
   const configure = (next: BackgroundTaskConfig, shell: HostShellSettings) =>
-    withLock(
-      checkCaller.pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            config = next;
-            hostShell = shell;
-            trimRetention(tasks, next.maxRetained);
-            for (const record of tasks.values()) {
-              if (!record.logs.evictOver(next.logBufferBytesPerTask)) continue;
-              record.snapshot = { ...record.snapshot, ...logFields(record.logs) };
-              wakeTaskRecord(record);
-            }
-            enforceRetainedLogBudget(tasks, next.totalLogBufferBytes);
-            publish();
-          }),
-        ),
-      ),
-    );
+    withCallerLock(() => {
+      config = next;
+      hostShell = shell;
+      trimRetention(tasks, next.maxRetained);
+      for (const record of tasks.values()) {
+        if (!record.logs.evictOver(next.logBufferBytesPerTask)) continue;
+        record.snapshot = { ...record.snapshot, ...logFields(record.logs) };
+        wakeTaskRecord(record);
+      }
+      enforceRetainedLogBudget(tasks, next.totalLogBufferBytes);
+      publish();
+    });
   // A notice waits for the reads in progress, which may report the finish to the agent instead.
   // Shutdown and replacement close admission first, so a retiring runtime sends none.
   const deliverDueNotice = (record: TaskRecord) => {
@@ -234,7 +222,7 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
     if (record.noticeClaimed || admissionsClosed || !options.notify) return;
     const notice: BackgroundTaskNotice = {
       task: record.snapshot,
-      recent: readRecordLogs(record, { tailLines: BACKGROUND_LOG_BOUNDS.recentOutputLines }),
+      recent: recent(record),
       // A clear or retention trim may have removed the task while reads were in progress.
       retained: tasks.get(record.snapshot.id) === record,
     };
@@ -250,27 +238,20 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
     publish();
   };
   /** Counts a read that may report the task's finish, for as long as the read runs. */
-  const trackReader = (record: TaskRecord, waits: boolean) =>
-    Effect.acquireRelease(
+  const trackReader = (record: TaskRecord, waits: boolean) => {
+    const update = (delta: 1 | -1) =>
       withLock(
         Effect.sync(() => {
-          record.readers += 1;
-          if (!waits) return;
-          record.awaiters += 1;
-          publish();
-        }),
-      ),
-      () =>
-        withLock(
-          Effect.sync(() => {
-            record.readers -= 1;
-            deliverDueNotice(record);
-            if (!waits) return;
-            record.awaiters -= 1;
+          record.readers += delta;
+          if (delta < 0) deliverDueNotice(record);
+          if (waits) {
+            record.awaiters += delta;
             publish();
-          }),
-        ),
-    );
+          }
+        }),
+      );
+    return Effect.acquireRelease(update(1), () => update(-1));
+  };
 
   const appendOutput = (
     record: TaskRecord,
@@ -329,7 +310,8 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
         const prepared = yield* withLock(
           Effect.gen(function* () {
             const record = yield* findRecord(id);
-            const exited = yield* leaderExited(record);
+            const ready = yield* readyHandle(record);
+            const exited = ready ? yield* ready.leaderExited : false;
             yield* checkCaller;
             const stopGraceMs = record.stopGraceMs ?? config.stopGraceMs;
             if (!isActiveTaskState(record.snapshot.state)) {
@@ -352,12 +334,8 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
             return { record, owner, joins, terminal: undefined, stopGraceMs };
           }),
         );
-        if (prepared.terminal)
-          return {
-            snapshot: prepared.terminal,
-            alreadyFinished: true,
-          } satisfies BackgroundTaskStopResult;
-
+        if (prepared.terminal) return { snapshot: prepared.terminal, alreadyFinished: true };
+        const { record, owner, joins, stopGraceMs } = prepared;
         let forced = false;
         const terminate = (handle: LocalProcessHandle, mode: "graceful" | "force") =>
           Effect.suspend(() => {
@@ -369,57 +347,48 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
             ),
           );
         const stopPhase = Effect.gen(function* () {
-          const handle = Option.getOrUndefined(
-            yield* Deferred.await(prepared.record.handleReady).pipe(
-              Effect.timeoutOption("5 seconds"),
-              Effect.catch(() => Effect.succeedNone),
-            ),
+          const handle = yield* Deferred.await(record.handleReady).pipe(
+            Effect.timeoutOption("5 seconds"),
+            Effect.catch(() => Effect.succeedNone),
           );
-          if (!handle || prepared.joins) return;
-          // The first stop owns the grace window. A repeated explicit stop escalates instead of
-          // waiting, as does an internal stop once no grace window remains.
-          if (force || !prepared.owner) yield* terminate(handle, "force");
+          if (Option.isNone(handle) || joins) return;
+          // Only the first stop owns the grace window; repeated explicit stops escalate.
+          if (force || !owner) yield* terminate(handle.value, "force");
           else {
-            yield* terminate(handle, "graceful");
-            const settled = yield* Deferred.await(prepared.record.completion).pipe(
-              Effect.timeoutOption(Duration.millis(prepared.stopGraceMs)),
+            yield* terminate(handle.value, "graceful");
+            const settled = yield* Deferred.await(record.completion).pipe(
+              Effect.timeoutOption(Duration.millis(stopGraceMs)),
             );
-            if (Option.isNone(settled)) yield* terminate(handle, "force");
+            if (Option.isNone(settled)) yield* terminate(handle.value, "force");
           }
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              if (prepared.owner) prepared.record.graceWindowOpen = false;
+              if (owner) record.graceWindowOpen = false;
             }),
           ),
         );
         yield* restore(stopPhase).pipe(
           Effect.onInterrupt(() =>
-            prepared.owner
-              ? Effect.gen(function* () {
-                  const ready = yield* Deferred.poll(prepared.record.handleReady);
-                  if (Option.isSome(ready))
-                    yield* ready.value.pipe(Effect.flatMap((handle) => handle.terminate("force")));
-                }).pipe(Effect.ignore)
+            owner
+              ? Effect.flatMap(readyHandle(record), (handle) =>
+                  handle ? Effect.ignore(handle.terminate("force")) : Effect.void,
+                )
               : Effect.void,
           ),
         );
 
         const finalWait = yield* restore(
-          Deferred.await(prepared.record.completion).pipe(
-            Effect.timeoutOption(Duration.millis(Math.max(5_000, prepared.stopGraceMs + 5_000))),
+          Deferred.await(record.completion).pipe(
+            Effect.timeoutOption(Duration.millis(Math.max(5_000, stopGraceMs + 5_000))),
           ),
         );
-        if (Option.isSome(finalWait))
-          return {
-            snapshot: finalWait.value,
-            alreadyFinished: false,
-          } satisfies BackgroundTaskStopResult;
+        if (Option.isSome(finalWait)) return { snapshot: finalWait.value, alreadyFinished: false };
         return yield* BackgroundTerminationError.make({
           id,
           message: forced
             ? "Background process did not confirm exit after forced termination."
-            : prepared.joins
+            : joins
               ? "Background process did not confirm exit after its stop grace period."
               : "Background process did not confirm exit; it had not finished starting.",
         });
@@ -589,21 +558,15 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
   });
 
   const list: BackgroundTaskServiceContract["list"] = (filter = "all") =>
-    withLock(
-      checkCaller.pipe(
-        Effect.andThen(
-          Effect.sync(() =>
-            sortTasksByActivity(
-              Arr.flatMap([...tasks.values()], (record) => {
-                const { snapshot } = record;
-                if (filter !== "all" && isActiveTaskState(snapshot.state) !== (filter === "active"))
-                  return [];
-                claimFinishedNotice(record);
-                return [snapshot];
-              }),
-            ),
-          ),
-        ),
+    withCallerLock(() =>
+      sortTasksByActivity(
+        Arr.flatMap([...tasks.values()], (record) => {
+          const { snapshot } = record;
+          if (filter !== "all" && isActiveTaskState(snapshot.state) !== (filter === "active"))
+            return [];
+          claimFinishedNotice(record);
+          return [snapshot];
+        }),
       ),
     );
 
@@ -633,9 +596,7 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
   ) {
     while (true) {
       const expired = (yield* monotonicMillis) >= deadline;
-      const poll = yield* withLock(
-        checkCaller.pipe(Effect.andThen(Effect.sync(() => inspect(expired)))),
-      );
+      const poll = yield* withCallerLock(() => inspect(expired));
       if (poll.done) return poll.value;
       const remainingMillis = Math.max(0, deadline - (yield* monotonicMillis));
       yield* poll.change.pipe(Effect.timeoutOption(Duration.millis(remainingMillis)));
@@ -741,9 +702,7 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
               matchedLine: match.line,
             }),
             appliedWaitSeconds,
-            recent: readRecordLogs(record, {
-              tailLines: BACKGROUND_LOG_BOUNDS.recentOutputLines,
-            }),
+            recent: recent(record),
           },
         };
       });
@@ -783,17 +742,11 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
       result && !result.alreadyFinished ? [result.snapshot] : [],
     );
   });
-  const clear = withLock(
-    checkCaller.pipe(
-      Effect.andThen(
-        Effect.sync(() => {
-          const removed = clearFinished(tasks);
-          if (removed > 0) publish();
-          return removed;
-        }),
-      ),
-    ),
-  );
+  const clear = withCallerLock(() => {
+    const removed = clearFinished(tasks);
+    if (removed > 0) publish();
+    return removed;
+  });
 
   const service: BackgroundTaskServiceContract = {
     start,

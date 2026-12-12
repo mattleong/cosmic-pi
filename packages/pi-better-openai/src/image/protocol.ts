@@ -12,13 +12,14 @@ import {
   type ImageModel,
 } from "./types.ts";
 
+const OptionalText = Schema.optional(Schema.NullOr(Schema.String));
 const ImageGenerationItemSchema = Schema.Struct({
   type: Schema.Literal("image_generation_call"),
-  id: Schema.optional(Schema.NullOr(Schema.String)),
-  status: Schema.optional(Schema.NullOr(Schema.String)),
-  revised_prompt: Schema.optional(Schema.NullOr(Schema.String)),
-  result: Schema.optional(Schema.NullOr(Schema.String)),
-  b64_json: Schema.optional(Schema.NullOr(Schema.String)),
+  id: OptionalText,
+  status: OptionalText,
+  revised_prompt: OptionalText,
+  result: OptionalText,
+  b64_json: OptionalText,
 });
 const OutputItemDoneSchema = Schema.Struct({
   type: Schema.Literal("response.output_item.done"),
@@ -30,20 +31,18 @@ const CompletedEventSchema = Schema.Struct({
 });
 const PartialEventSchema = Schema.Struct({
   type: Schema.optional(Schema.String),
-  partial_image_b64: Schema.optional(Schema.NullOr(Schema.String)),
-  b64_json: Schema.optional(Schema.NullOr(Schema.String)),
+  partial_image_b64: OptionalText,
+  b64_json: OptionalText,
 });
 const FailedEventSchema = Schema.Struct({
   type: Schema.Literal("response.failed"),
   response: Schema.Struct({
-    error: Schema.optional(
-      Schema.NullOr(Schema.Struct({ message: Schema.optional(Schema.NullOr(Schema.String)) })),
-    ),
+    error: Schema.optional(Schema.NullOr(Schema.Struct({ message: OptionalText }))),
   }),
 });
 const ProviderErrorEventSchema = Schema.Struct({
   type: Schema.Literal("error"),
-  message: Schema.optional(Schema.NullOr(Schema.String)),
+  message: OptionalText,
 });
 const IgnoredEventSchema = Schema.Struct({ type: Schema.String });
 const EventDiscriminantSchema = Schema.Struct({ type: Schema.optional(Schema.String) });

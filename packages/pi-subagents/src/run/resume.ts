@@ -21,6 +21,7 @@ import {
   SubagentProcessError,
 } from "./errors.ts";
 import {
+  runLock,
   isCleanupOwed,
   clearRunActivity,
   commitRunInitialization,
@@ -37,14 +38,13 @@ import {
   SUBAGENT_ROOT_RUN_ID,
   type SubagentRunView,
   type SubagentControlExpectation,
-  withUserGuidance,
 } from "./model.ts";
 import type { RunNotificationDelivery } from "./notification-delivery.ts";
 import type { RunProcessInitializer } from "./process-lifecycle.ts";
 import type { WriterPoolLookup, WriterPools } from "./writer-pool.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
 import type { RunSettlement } from "./settlement.ts";
-import { appendNoticeSessionEvent } from "./session-events.ts";
+import { userNotice } from "./session-events.ts";
 import { runSessionOwned } from "./session-owned.ts";
 import { isStopInProgress } from "./tree.ts";
 import type { RunWorkspaceControl } from "./workspace-control.ts";
@@ -138,6 +138,7 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
     sendPeerNotices,
     currentNesting,
   } = dependencies;
+  const locked = runLock(withLock);
 
   const waitForRunCleanup = Effect.fn("SubagentResume.waitForRunCleanup")(
     function* (id: string) {
@@ -191,23 +192,21 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
       if (claimed.needsRespawn) {
         const nextScope = yield* Scope.make();
         const nextCleanupSettlement = yield* Deferred.make<"confirmed" | "quarantined">();
-        const installed = yield* withLock(
-          Effect.gen(function* () {
-            if (
-              record.stoppedByParent ||
-              record.view.state !== "starting" ||
-              record.process !== undefined
-            )
-              return false;
-            const writerPool = record.canonicalWriterCwd
-              ? yield* writerPools.joinLocked(record.canonicalWriterCwd, record.view.id)
-              : undefined;
-            installRecordScope(record, nextScope, nextCleanupSettlement);
-            record.view = { ...record.view, cleanup: undefined };
-            record.writerPool = writerPool;
-            return true;
-          }),
-        );
+        const installed = yield* locked.gen(function* () {
+          if (
+            record.stoppedByParent ||
+            record.view.state !== "starting" ||
+            record.process !== undefined
+          )
+            return false;
+          const writerPool = record.canonicalWriterCwd
+            ? yield* writerPools.joinLocked(record.canonicalWriterCwd, record.view.id)
+            : undefined;
+          installRecordScope(record, nextScope, nextCleanupSettlement);
+          record.view = { ...record.view, cleanup: undefined };
+          record.writerPool = writerPool;
+          return true;
+        });
         if (!installed) {
           yield* Scope.close(nextScope, Exit.void);
           return yield* invalidRequest(
@@ -216,14 +215,12 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
           );
         }
         const state = yield* initializeProcess(record);
-        const committed = yield* withLock(
-          Effect.gen(function* () {
-            if (record.view.state !== "starting") return undefined;
-            const pendingSettlement = commitRunInitialization(record, state);
-            yield* publish;
-            return pendingSettlement;
-          }),
-        );
+        const committed = yield* locked.gen(function* () {
+          if (record.view.state !== "starting") return undefined;
+          const pendingSettlement = commitRunInitialization(record, state);
+          yield* publish;
+          return pendingSettlement;
+        });
         if (committed)
           return yield* settlePendingInitialization(record, committed).pipe(
             Effect.tap(() =>
@@ -231,35 +228,14 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
             ),
           );
       }
-      const issued = yield* assignment.submitPrompt(
-        claimed.record,
-        prompt,
-        "resume",
-        claimed.attemptToken,
-      );
-      const view = yield* withLock(
-        Effect.gen(function* () {
-          const resumed = claimed.record;
-          if (issued.state !== "running") return snapshotRun(resumed);
-          if (agentMessage) agentMessage.recordNoticeLocked(resumed, now);
-          else
-            // Only the user resumes a run without an agent message, so its parent is told.
-            resumed.view = withUserGuidance(
-              {
-                ...resumed.view,
-                sessionEvents: appendNoticeSessionEvent(
-                  resumed.view.sessionEvents,
-                  "parent",
-                  `Resume: ${prompt}`,
-                  now,
-                ),
-              },
-              prompt,
-            );
-          yield* publish;
-          return snapshotRun(resumed);
-        }),
-      );
+      const issued = yield* assignment.submitPrompt(record, prompt, "resume", claimed.attemptToken);
+      const view = yield* locked.gen(function* () {
+        if (issued.state !== "running") return snapshotRun(record);
+        if (agentMessage) agentMessage.recordNoticeLocked(record, now);
+        else record.view = userNotice(record.view, "Resume", prompt, now);
+        yield* publish;
+        return snapshotRun(record);
+      });
       if (view.state !== "running" && !isTerminalRunState(view.state))
         return yield* SubagentProcessError.make({
           operation: "resume",
@@ -270,25 +246,27 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
     },
     (effect, _id, claimed) =>
       Effect.tapError(effect, (error) =>
-        withLock(Effect.sync(() => completeRunInitialization(claimed.record))).pipe(
-          Effect.flatMap((pending) => {
-            if (
-              !Predicate.isTagged(error, "SubagentProcessError") ||
-              error.code !== "resume_outcome_uncertain"
-            )
-              return settlement
-                .failRun(claimed.record, errorText(error))
-                .pipe(Effect.andThen(closeRecordScope(claimed.record)));
-            return pending
-              ? settlePendingInitialization(claimed.record, pending)
-              : assignment.retainUncertainAssignment(
-                  claimed.record,
-                  claimed.attemptToken,
-                  errorText(error),
-                );
-          }),
-          Effect.asVoid,
-        ),
+        locked
+          .sync(() => completeRunInitialization(claimed.record))
+          .pipe(
+            Effect.flatMap((pending) => {
+              if (
+                !Predicate.isTagged(error, "SubagentProcessError") ||
+                error.code !== "resume_outcome_uncertain"
+              )
+                return settlement
+                  .failRun(claimed.record, errorText(error))
+                  .pipe(Effect.andThen(closeRecordScope(claimed.record)));
+              return pending
+                ? settlePendingInitialization(claimed.record, pending)
+                : assignment.retainUncertainAssignment(
+                    claimed.record,
+                    claimed.attemptToken,
+                    errorText(error),
+                  );
+            }),
+            Effect.asVoid,
+          ),
       ),
   );
 
@@ -323,100 +301,93 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
       ownerScope,
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const claimed = yield* withLock(
-          Effect.gen(function* () {
-            const selected = yield* requireRecord(id);
-            yield* requireControlExpectation(selected, expected);
+        const claimed = yield* locked.gen(function* () {
+          const selected = yield* requireRecord(id);
+          yield* requireControlExpectation(selected, expected);
+          if (
+            selected !== candidate.record ||
+            selected.assignment !== candidate.assignment ||
+            selected.process !== candidate.process ||
+            selected.launch.cwd !== candidate.cwd
+          )
+            return yield* invalidRequest(
+              "resume_state_invalid",
+              `Subagent ${id} changed while resume was being prepared.`,
+            );
+          const stateFailure = resumeStateError(selected);
+          if (stateFailure) return yield* stateFailure;
+          // An explicit stop of a subtree outranks agent messages until it finishes.
+          if (agentMessage && isStopInProgress(records, selected))
+            return yield* agentMessageRefusal(
+              "agent_unavailable",
+              withGuidanceClause(
+                `Agent ${id} is being stopped with its subtree`,
+                "send again once the stop finishes.",
+              ),
+            );
+          const needsRespawn = selected.process === undefined;
+          if (needsRespawn && !selected.launch.resumeToken)
+            return yield* invalidRequest(
+              "backend_resume_unavailable",
+              `Subagent ${selected.view.id} cannot resume because its backend did not provide continuation state. Start a new run instead.`,
+            );
+          // Ownership first: a revision successor in this workspace would otherwise surface as a
+          // transient writer conflict.
+          const invalidateWorkspace = yield* workspaces.invalidateForResume(selected);
+          if (selected.view.writeIntent === "writer") {
+            const canonicalCwd = selected.canonicalWriterCwd;
+            if (!canonicalCwd)
+              return yield* invalidRequest(
+                "writer_cwd_canonicalization_missing",
+                `Subagent ${id} has no canonical writer cwd ownership evidence.`,
+              );
             if (
-              selected !== candidate.record ||
-              selected.assignment !== candidate.assignment ||
-              selected.process !== candidate.process ||
-              selected.launch.cwd !== candidate.cwd
+              needsRespawn &&
+              (currentCwd?.filesystemIdentity !== canonicalCwd.filesystemIdentity ||
+                currentCwd.digest !== canonicalCwd.digest)
             )
               return yield* invalidRequest(
-                "resume_state_invalid",
-                `Subagent ${id} changed while resume was being prepared.`,
+                "writer_cwd_identity_changed",
+                `Subagent ${id} cannot resume because its writer directory identity changed.`,
               );
-            const stateFailure = resumeStateError(selected);
-            if (stateFailure) return yield* stateFailure;
-            // An explicit stop of a subtree outranks agent messages until it finishes.
-            if (agentMessage && isStopInProgress(records, selected))
-              return yield* agentMessageRefusal(
-                "agent_unavailable",
-                withGuidanceClause(
-                  `Agent ${id} is being stopped with its subtree`,
-                  "send again once the stop finishes.",
-                ),
-              );
-            const needsRespawn = selected.process === undefined;
-            if (needsRespawn && !selected.launch.resumeToken)
-              return yield* invalidRequest(
-                "backend_resume_unavailable",
-                `Subagent ${selected.view.id} cannot resume because its backend did not provide continuation state. Start a new run instead.`,
-              );
-            // Ownership first: a revision successor in this workspace would otherwise surface as a
-            // transient writer conflict.
-            const invalidateWorkspace = yield* workspaces.invalidateForResume(selected);
-            if (selected.view.writeIntent === "writer") {
-              const canonicalCwd = selected.canonicalWriterCwd;
-              if (!canonicalCwd)
-                return yield* invalidRequest(
-                  "writer_cwd_canonicalization_missing",
-                  `Subagent ${id} has no canonical writer cwd ownership evidence.`,
-                );
-              if (
-                needsRespawn &&
-                (currentCwd?.filesystemIdentity !== canonicalCwd.filesystemIdentity ||
-                  currentCwd.digest !== canonicalCwd.digest)
-              )
-                return yield* invalidRequest(
-                  "writer_cwd_identity_changed",
-                  `Subagent ${id} cannot resume because its writer directory identity changed.`,
-                );
-              const writerFailure = writerConflictError(
-                records,
-                writerPools,
-                canonicalCwd,
-                selected,
-              );
-              if (writerFailure) return yield* writerFailure;
-            }
-            if (needsRespawn) {
-              const parentRunId = selected.view.parentRunId ?? SUBAGENT_ROOT_RUN_ID;
-              const capacityFailure = capacityError(
-                records,
-                parentRunId,
-                yield* currentNesting,
-                selected,
-                {
-                  direct: workspaces.heldLaunchSlots(parentRunId),
-                  tree: workspaces.heldLaunchSlots(),
-                },
-              );
-              if (capacityFailure) return yield* capacityFailure;
-            }
-            const attemptToken = allocateAssignmentAttemptToken();
-            // An explicit resume supersedes an earlier stop or failure of this run.
-            selected.stoppedByParent = false;
-            selected.backendFailure = undefined;
-            selected.pauseRequested = false;
-            selected.pauseOutcome = undefined;
-            clearRunActivity(selected);
-            selected.notificationGeneration += 1;
-            delivery.discardQuestionLocked(selected.view.id);
-            selected.replyPendingRequestId = undefined;
-            selected.initialization = needsRespawn
-              ? { settled: yield* Deferred.make<void>() }
-              : undefined;
-            beginNextAssignmentLocked(selected, attemptToken, now, {
-              question: undefined,
-              currentTool: undefined,
-            });
-            invalidateWorkspace();
-            yield* publish;
-            return { record: selected, needsRespawn, attemptToken };
-          }),
-        );
+            const writerFailure = writerConflictError(records, writerPools, canonicalCwd, selected);
+            if (writerFailure) return yield* writerFailure;
+          }
+          if (needsRespawn) {
+            const parentRunId = selected.view.parentRunId ?? SUBAGENT_ROOT_RUN_ID;
+            const capacityFailure = capacityError(
+              records,
+              parentRunId,
+              yield* currentNesting,
+              selected,
+              {
+                direct: workspaces.heldLaunchSlots(parentRunId),
+                tree: workspaces.heldLaunchSlots(),
+              },
+            );
+            if (capacityFailure) return yield* capacityFailure;
+          }
+          const attemptToken = allocateAssignmentAttemptToken();
+          // An explicit resume supersedes an earlier stop or failure of this run.
+          selected.stoppedByParent = false;
+          selected.backendFailure = undefined;
+          selected.pauseRequested = false;
+          selected.pauseOutcome = undefined;
+          clearRunActivity(selected);
+          selected.notificationGeneration += 1;
+          delivery.discardQuestionLocked(selected.view.id);
+          selected.replyPendingRequestId = undefined;
+          selected.initialization = needsRespawn
+            ? { settled: yield* Deferred.make<void>() }
+            : undefined;
+          beginNextAssignmentLocked(selected, attemptToken, now, {
+            question: undefined,
+            currentTool: undefined,
+          });
+          invalidateWorkspace();
+          yield* publish;
+          return { record: selected, needsRespawn, attemptToken };
+        });
         return { now, claimed };
       }),
       ({ now, claimed }) => commitResume(id, claimed, prompt, now, agentMessage),

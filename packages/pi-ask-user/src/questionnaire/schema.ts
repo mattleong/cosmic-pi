@@ -8,22 +8,13 @@ export const MAX_KEY_LENGTH = 32;
 export const MAX_CUSTOM_ANSWER_LENGTH = 4_000;
 export const MAX_NOTE_LENGTH = 2_000;
 
+const requiredText = (maxLength: number, description: string) =>
+  Type.String({ minLength: 1, maxLength, description });
+
 const AskUserChoiceSchema = Type.Object({
-  value: Type.String({
-    minLength: 1,
-    maxLength: 64,
-    description: "Returned when this choice is selected; unique within the question.",
-  }),
-  label: Type.String({
-    minLength: 1,
-    maxLength: 60,
-    description: "Short label, ideally 1-5 words.",
-  }),
-  description: Type.String({
-    minLength: 1,
-    maxLength: 400,
-    description: "Explains the choice and its trade-offs.",
-  }),
+  value: requiredText(64, "Returned when this choice is selected; unique within the question."),
+  label: requiredText(60, "Short label, ideally 1-5 words."),
+  description: requiredText(400, "Explains the choice and its trade-offs."),
   preview: Type.Optional(
     Type.String({
       maxLength: 4_000,
@@ -34,21 +25,9 @@ const AskUserChoiceSchema = Type.Object({
 });
 
 const questionFields = {
-  key: Type.String({
-    minLength: 1,
-    maxLength: MAX_KEY_LENGTH,
-    description: "Stable ID that labels this question's answer.",
-  }),
-  title: Type.String({
-    minLength: 1,
-    maxLength: MAX_TITLE_LENGTH,
-    description: "Tab title, ideally 1-2 words.",
-  }),
-  prompt: Type.String({
-    minLength: 1,
-    maxLength: 500,
-    description: "The complete question shown to the user.",
-  }),
+  key: requiredText(MAX_KEY_LENGTH, "Stable ID that labels this question's answer."),
+  title: requiredText(MAX_TITLE_LENGTH, "Tab title, ideally 1-2 words."),
+  prompt: requiredText(500, "The complete question shown to the user."),
 };
 
 const choices = Type.Array(AskUserChoiceSchema, {
@@ -113,18 +92,16 @@ export const AskUserToolParameters = Type.Object({
 export const MAX_WORK_DESCRIPTION_LENGTH = 500;
 
 // Nonblank text is checked at admission: providers such as llama.cpp reject `pattern`.
-const WorkDescription = Type.String({ minLength: 1, maxLength: MAX_WORK_DESCRIPTION_LENGTH });
-
 export const AskUserAsyncParameters = Type.Object({
   ...AskUserParameters.properties,
-  independentWork: Type.String({
-    ...WorkDescription,
-    description: "Specific work you can safely do without these answers.",
-  }),
-  blockedWork: Type.String({
-    ...WorkDescription,
-    description: "Specific decisions or work that must wait for these answers.",
-  }),
+  independentWork: requiredText(
+    MAX_WORK_DESCRIPTION_LENGTH,
+    "Specific work you can safely do without these answers.",
+  ),
+  blockedWork: requiredText(
+    MAX_WORK_DESCRIPTION_LENGTH,
+    "Specific decisions or work that must wait for these answers.",
+  ),
 });
 
 export const AskUserAsyncToolParameters = Type.Object({
@@ -137,12 +114,10 @@ export const ASYNC_CONTROL_ACTIONS = ["status", "await", "cancel"] as const;
 export const AskUserAsyncControlParameters = Type.Object({
   action: Type.Enum(ASYNC_CONTROL_ACTIONS),
   requestId: Type.Optional(
-    Type.String({
-      minLength: 1,
-      maxLength: 100,
-      description:
-        "Required for await and cancel; omit with status to list every retained request without answers.",
-    }),
+    requiredText(
+      100,
+      "Required for await and cancel; omit with status to list every retained request without answers.",
+    ),
   ),
 });
 

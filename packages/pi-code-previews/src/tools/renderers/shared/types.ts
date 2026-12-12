@@ -56,6 +56,8 @@ export interface CodePreviewRenderers<TArgs, TDetails, TState> {
   readonly renderResult?: RenderResult<TArgs, TDetails, TState>;
 }
 
+export type PreviewContext = ToolRenderContext<RendererState, unknown>;
+
 export type PreviewRenderers = Required<
   Pick<CodePreviewRenderers<unknown, unknown, RendererState>, "renderCall" | "renderResult">
 >;

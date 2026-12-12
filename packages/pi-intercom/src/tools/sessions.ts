@@ -22,7 +22,6 @@ import {
   MAX_CWD_CHARS,
   MAX_IDENTITY_CHARS,
   MAX_MESSAGE_CHARS,
-  type Description,
   type InboundMessage,
   type IntercomRefused,
 } from "../transport/protocol.ts";
@@ -87,10 +86,7 @@ const clientRefusalCode = (error: IntercomClientError): ToolRefusalCode =>
     ? "session_unresponsive"
     : "session_unreachable";
 
-interface Described {
-  readonly target: SessionRecord;
-  readonly result: Result.Result<Description, IntercomClientError | IntercomRefused>;
-}
+type Described = Effect.Success<ReturnType<typeof describeLive>>[number];
 
 /**
  * How much a failed `Describe` shows about its session: a refusal proves the token, and taking the
@@ -174,20 +170,16 @@ export const listSessions = Effect.fn("IntercomTools.list")(function* () {
   for (const { target, result } of described)
     if (Result.isSuccess(result))
       counts.set(target.sessionId, (counts.get(target.sessionId) ?? 0) + 1);
-  const sessions: Array<ListedSession> = [];
-  for (const { target, result } of described) {
-    if (Result.isFailure(result)) {
-      sessions.push(
-        Object.assign(viewOf(target), { state: silentState(result.failure), duplicate: false }),
-      );
-      continue;
-    }
-    const { name, cwd, state } = result.success;
-    const view = viewOf({ sessionId: target.sessionId, cwd, ...(name !== undefined && { name }) });
-    sessions.push(
-      Object.assign(view, { state, duplicate: (counts.get(target.sessionId) ?? 0) > 1 }),
-    );
-  }
+  const sessions = Arr.map(described, ({ target, result }): ListedSession => {
+    if (Result.isFailure(result))
+      return { ...viewOf(target), state: silentState(result.failure), duplicate: false };
+    const { sessionId } = target;
+    return {
+      ...viewOf({ ...result.success, sessionId }),
+      state: result.success.state,
+      duplicate: (counts.get(sessionId) ?? 0) > 1,
+    };
+  });
   sessions.sort(byName);
   return {
     ...contractEnvelope,
@@ -239,29 +231,21 @@ const deliverTo = Effect.fn("IntercomTools.deliverTo")(function* (
 ) {
   const record = yield* resolveNamed(to, onResolved);
   const session = viewOf(record);
-  const delivered = yield* deliverMessage(record, message).pipe(Effect.result);
+  const delivered = yield* Effect.result(deliverMessage(record, message));
+  const base = { ...contractEnvelope, tool: SESSION_TOOL.send } as const;
   if (Result.isSuccess(delivered))
     return {
-      ...contractEnvelope,
-      tool: SESSION_TOOL.send,
+      ...base,
       outcome: "delivered",
       session,
       disposition: delivered.success,
     } satisfies SessionSendDetails;
   const failure = delivered.failure;
-  if (
-    Predicate.isTagged(failure, "IntercomClientError") &&
-    (failure.reason === "timeout" ||
-      failure.reason === "disconnected" ||
-      failure.reason === "protocol")
-  )
-    return {
-      ...contractEnvelope,
-      tool: SESSION_TOOL.send,
-      outcome: "uncertain",
-      session,
-      reason: failure.reason,
-    } satisfies SessionSendDetails;
+  if (Predicate.isTagged(failure, "IntercomClientError")) {
+    const { reason } = failure;
+    if (reason === "timeout" || reason === "disconnected" || reason === "protocol")
+      return { ...base, outcome: "uncertain", session, reason } satisfies SessionSendDetails;
+  }
   // Only a request that certainly went unhandled can name an owner that was already gone.
   return yield* unanswered(record, failure);
 });

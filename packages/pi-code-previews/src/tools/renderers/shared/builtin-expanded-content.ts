@@ -29,10 +29,7 @@ import {
 } from "./output-notice";
 import { renderGrepOutputLines } from "../../grep-render";
 import { createPathListRenderer } from "../../path-list-render";
-import { FullWidthDiffText } from "../../../diff/full-width-text";
-import { createSimpleDiff } from "../../../diff/structured";
-import { summarizeDiff } from "../../../diff/summary";
-import { formatDiffPreview } from "./diff-preview";
+import { lastDraw } from "../../../preview/last-draw";
 import { expandedSection } from "../../../preview/expanded-section";
 import { expandedFields, type ExpandedField } from "../../../preview/expanded-body";
 import {
@@ -50,8 +47,8 @@ import {
   captureCodePreviewSessionCapability,
   type CodePreviewSessionCapability,
 } from "../../../application/capability";
-import type { PreviewRenderers, RendererState, ToolRenderContext } from "./types";
-import { writeBeforeSnapshot, writeDiffPlan } from "./write-result";
+import type { PreviewContext, PreviewRenderers, RendererState } from "./types";
+import { writeDiffPlan } from "./write-result";
 import { editDiffShowsOperations, writeDiffShowsContent } from "./edit-diff-coverage";
 import { withoutReportedShellStatus } from "../../builtin-failure-shell";
 import { PATH_LIST_EMPTY_OUTPUT } from "../../builtin-result-detail";
@@ -74,60 +71,43 @@ export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string): P
       if (tool === "bash" && Predicate.isString(command))
         container.addChild(commandBody(command, theme, context.state, context.invalidate));
       const highlight = !argumentsStreaming(context);
-      const content = ownField(input, "content");
-      if (tool === "write" && Predicate.isString(content))
-        container.addChild(
-          unlessCallShownByResult(
-            context.state,
-            expandedSection(
-              theme,
-              undefined,
-              source(content, path, theme, context.invalidate, { highlight }),
-            ),
-          ),
-        );
       const requested = new Container();
-      for (const { oldText, newText } of operations)
-        for (const [label, text] of [
-          ["Old text", oldText],
-          ["New text", newText],
-        ] as const)
-          requested.addChild(
-            expandedSection(
-              theme,
-              label,
-              text === ""
-                ? new Text(theme.fg("muted", "empty"), 0, 0)
-                : source(text, path, theme, context.invalidate, { highlight }),
-            ),
-          );
-      if (operations.length) container.addChild(unlessCallShownByResult(context.state, requested));
+      const add = (text: string, label?: string) => {
+        const body =
+          label && text === ""
+            ? new Text(theme.fg("muted", "empty"), 0, 0)
+            : source(text, path, theme, context.invalidate, { highlight });
+        requested.addChild(expandedSection(theme, label, body));
+      };
+      const content = ownField(input, "content");
+      if (tool === "write" && Predicate.isString(content)) add(content);
+      for (const { oldText, newText } of operations) {
+        add(oldText, "Old text");
+        add(newText, "New text");
+      }
+      if (requested.children.length)
+        container.addChild(unlessCallShownByResult(context.state, requested));
       return container;
     },
     renderResult(result, _options, theme, context) {
       context.state[CALL_SHOWN_BY_RESULT] = false;
-      if (tool === "edit") context.state[CALL_SHOWN_BY_RESULT] = editDiffShown(result, context);
       if (context.isError) {
         const text = getTextContent(result.content);
-        // The issue and its detail state Pi's rejection; only arguments the call doesn't show remain.
+        // Rejections and shell exits are already issues. Keep unshown arguments and output.
         const received = receivedArguments(text);
-        if (received !== undefined)
-          return received && !hasArguments(hostObject(context.args))
-            ? expandedSection(
-                theme,
-                "Received arguments",
-                new Text(theme.fg("error", escapeControlChars(received)), 0, 0),
-              )
-            : new Container();
-        // The issue already states a shell's exit status, as the preview style does.
+        if (received !== undefined && hasArguments(hostObject(context.args)))
+          return new Container();
+        const label =
+          received !== undefined ? "Received arguments" : tool === "bash" ? "Output" : "Error";
         const shown =
-          tool === "bash"
+          received ??
+          (tool === "bash"
             ? Str.trimEnd(Arr.join(withoutReportedShellStatus(Str.split(text, "\n")), "\n"))
-            : text;
+            : text);
         return shown
           ? expandedSection(
               theme,
-              tool === "bash" ? "Output" : "Error",
+              label,
               new Text(theme.fg("error", escapeControlChars(shown)), 0, 0),
             )
           : new Container();
@@ -168,7 +148,7 @@ function withPreviewLimit(
   body: Component,
   result: AgentToolResult<unknown>,
   theme: Theme,
-  context: Pick<ToolRenderContext<RendererState, unknown>, "args" | "state">,
+  context: PreviewContext,
 ): Component {
   if (tool !== "grep" && tool !== "find" && tool !== "ls") return body;
   const stated = limitReachedLine(tool, hostObject(result.details), hostObject(context.args));
@@ -206,12 +186,10 @@ function builtinResultBody(
   result: AgentToolResult<unknown>,
   output: string,
   theme: Theme,
-  context: Pick<
-    ToolRenderContext<RendererState, unknown>,
-    "args" | "state" | "toolCallId" | "invalidate"
-  >,
+  context: PreviewContext,
   grepOwner: CodePreviewSessionCapability | undefined,
 ): Component {
+  const { invalidate } = context;
   const input = hostObject(context.args);
   const path = getPathArg(input);
   if (tool === "read") {
@@ -226,17 +204,24 @@ function builtinResultBody(
       "readExpandedContent",
       [content, path, firstLine],
       theme,
-      (active) =>
-        source(content, path, theme, context.invalidate, { firstLine, highlight: active }),
+      (active) => source(content, path, theme, invalidate, { firstLine, highlight: active }),
     );
   }
   if (tool === "edit") {
     const diff = getEditDiff(hostObject(result.details));
-    return diff ? expandedDiff(context, diff, path, theme) : new Container();
+    context.state[CALL_SHOWN_BY_RESULT] =
+      diff !== undefined && editDiffShowsOperations(diff, getEditPreviewOperations(input));
+    return diff ? resultDiffPreview(context, path, theme, diff, "content") : new Container();
   }
-  if (tool === "write") return writeResultBody(result, theme, context, input, path);
+  if (tool === "write") {
+    const plan = writeDiffPlan(context, hostObject(result.details));
+    if (plan.kind === "skipped" && plan.measured)
+      return new Text(theme.fg("muted", escapeControlChars(plan.reason)), 0, 0);
+    if (plan.kind !== "diff") return new Container();
+    context.state[CALL_SHOWN_BY_RESULT] = writeDiffShowsContent(plan.previous, plan.content);
+    return resultDiffPreview(context, path, theme, plan, "content");
+  }
   if (tool === "grep") {
-    const { invalidate } = context;
     const highlight = !shouldSkipHighlight(output);
     return deferredBody(
       context,
@@ -267,7 +252,7 @@ function builtinResultBody(
 }
 
 function deferredBody(
-  context: Pick<ToolRenderContext<RendererState, unknown>, "state" | "invalidate">,
+  context: PreviewContext,
   owner: CodePreviewSessionCapability | undefined,
   slot: string,
   dependencies: readonly unknown[],
@@ -290,46 +275,12 @@ function deferredBody(
   );
 }
 
-function writeResultBody(
-  result: AgentToolResult<unknown>,
-  theme: Theme,
-  context: Pick<ToolRenderContext<RendererState, unknown>, "state" | "toolCallId" | "invalidate">,
-  input: HostObject | undefined,
-  path: string,
-): Component {
-  const content = ownField(input, "content");
-  const plan = writeDiffPlan(
-    writeBeforeSnapshot(context.state, context.toolCallId, hostObject(result.details)),
-    Predicate.isString(content) ? content : undefined,
-  );
-  const body = new Container();
-  if (plan.kind === "skipped" && plan.measured)
-    body.addChild(new Text(theme.fg("muted", escapeControlChars(plan.reason)), 0, 0));
-  if (plan.kind === "diff") {
-    context.state[CALL_SHOWN_BY_RESULT] = writeDiffShowsContent(plan.previous, plan.content);
-    body.addChild(expandedDiff(context, plan, path, theme));
-  }
-  return body;
-}
-
 // Pi's confirmations restate the success the heading shows; any other result text stays visible.
 const EDIT_SUCCESS = /^Successfully replaced (?:\d+ block\(s\)|text) in [^\n]+\.$/u;
 const WRITE_SUCCESS = /^Successfully wrote (?:\d+ bytes )?to [^\n]+$/u;
 
 // Set by the result slot when its diff shows every line of the call's content.
 const CALL_SHOWN_BY_RESULT = "codePreviewCallShownByResult";
-
-function editDiffShown(
-  result: AgentToolResult<unknown>,
-  context: Pick<ToolRenderContext<RendererState, unknown>, "args" | "isError">,
-): boolean {
-  if (context.isError) return false;
-  const diff = getEditDiff(hostObject(result.details));
-  return (
-    diff !== undefined &&
-    editDiffShowsOperations(diff, getEditPreviewOperations(hostObject(context.args)))
-  );
-}
 
 /** Call content, unless the result's diff already shows every line of it. */
 function unlessCallShownByResult(state: RendererState, content: Component): Component {
@@ -372,40 +323,26 @@ function optionFields(
   fields: readonly OptionField[],
   state: RendererState,
 ): Component {
-  let drawn:
-    | {
-        readonly targets: boolean;
-        readonly own: boolean;
-        readonly counter: string | undefined;
-        readonly body: Component;
-      }
-    | undefined;
+  const cache = lastDraw((targets: boolean, own: boolean, counter: string | undefined) =>
+    expandedFields(
+      theme,
+      Arr.filter(
+        fields,
+        (field) =>
+          (targets || !field.target) &&
+          !(own && field.previewHeading) &&
+          (field.counter === undefined || field.counter !== counter),
+      ),
+    ),
+  );
   return {
     render(width) {
-      const targets = !headingShowedSubject(state);
       const own = headingIsOwnCall(state);
-      const counter = own ? undefined : headingCounter(state);
-      if (drawn?.targets !== targets || drawn.own !== own || drawn.counter !== counter)
-        drawn = {
-          targets,
-          own,
-          counter,
-          body: expandedFields(
-            theme,
-            Arr.filter(
-              fields,
-              (field) =>
-                (targets || !field.target) &&
-                !(own && field.previewHeading) &&
-                (field.counter === undefined || field.counter !== counter),
-            ),
-          ),
-        };
-      return drawn.body.render(width);
+      return cache
+        .render(!headingShowedSubject(state), own, own ? undefined : headingCounter(state))
+        .render(width);
     },
-    invalidate: () => {
-      drawn = undefined;
-    },
+    invalidate: cache.invalidate,
   };
 }
 
@@ -420,14 +357,15 @@ function builtinOptionFields(
   if (tool === "write") shown.add("content");
   if (tool === "read") shown.add("offset").add("limit");
   if (tool === "edit" && completeEdits) shown.add("edits").add("oldText").add("newText");
-  const target = new Set([
-    "path",
-    "file_path",
-    ...(tool === "grep" || tool === "find" ? ["pattern"] : []),
-  ]);
+  const listing = tool === "grep" || tool === "find" || tool === "ls";
   return Arr.flatMap(Rec.toEntries(args ?? {}), ([key, value]): OptionField[] => {
     if (shown.has(key) || value === undefined || value === false || value === null) return [];
-    const isTarget = target.has(key) && Predicate.isString(value);
+    const target =
+      key === "path" ||
+      key === "file_path" ||
+      (key === "pattern" && (tool === "grep" || tool === "find"));
+    const limit = listing && key === "limit";
+    const glob = tool === "grep" && key === "glob" && stringArg(args, "glob") !== "";
     const text =
       value === true
         ? "yes"
@@ -438,35 +376,12 @@ function builtinOptionFields(
       {
         label: fieldLabel(key),
         lines: [text],
-        target: isTarget,
-        previewHeading: previewHeadingStates(tool, key, args),
-        counter: limitCounter(tool, key, Predicate.isNumber(value) ? value : undefined),
+        target: target && Predicate.isString(value),
+        previewHeading: glob || (limit && Boolean(numericArg(args, "limit"))),
+        counter: limit && Predicate.isNumber(value) ? `limit reached: ${value}` : undefined,
       },
     ];
   });
-}
-
-/** The counter a listing's compact heading shows when the limit this option set was reached. */
-function limitCounter(
-  tool: BuiltinCompactTool,
-  key: string,
-  value: number | undefined,
-): string | undefined {
-  if (key !== "limit" || value === undefined) return undefined;
-  return tool === "grep" || tool === "find" || tool === "ls"
-    ? `limit reached: ${value}`
-    : undefined;
-}
-
-/** Whether the tool's own preview heading states an option, as grep's glob and a listing's limit. */
-function previewHeadingStates(
-  tool: BuiltinCompactTool,
-  key: string,
-  args: HostObject | undefined,
-): boolean {
-  if (tool !== "grep" && tool !== "find" && tool !== "ls") return false;
-  if (key === "glob") return tool === "grep" && stringArg(args, "glob") !== "";
-  return key === "limit" && Boolean(numericArg(args, "limit"));
 }
 
 /**
@@ -556,38 +471,6 @@ function source(
     emptyLabel: "",
     skipHighlightLabel: "Syntax highlighting skipped for large content",
   });
-}
-
-function expandedDiff(
-  context: Pick<ToolRenderContext<RendererState, unknown>, "state" | "invalidate">,
-  change: string | { readonly previous: string; readonly content: string },
-  path: string,
-  theme: Theme,
-): Component {
-  const { invalidate } = context;
-  const { diffIntensity } = codePreviewSettings;
-  const edit = Predicate.isString(change);
-  return resultDiffPreview(
-    context,
-    edit ? "edit" : "write",
-    "content",
-    edit ? [change] : [change.previous, change.content],
-    path,
-    theme,
-    (active) => {
-      const diff = edit ? change : createSimpleDiff(change.previous, change.content);
-      const { totalLines } = summarizeDiff(diff);
-      return new FullWidthDiffText(
-        formatDiffPreview(diff, pathPreviewLanguage(path), theme, totalLines, {
-          totalLines,
-          invalidate,
-          highlight: active,
-        }),
-        theme,
-        { expanded: true, intensity: diffIntensity },
-      );
-    },
-  );
 }
 
 const RESULT_LABELS = {

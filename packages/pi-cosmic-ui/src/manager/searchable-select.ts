@@ -74,49 +74,8 @@ export interface SearchableSelectPageChoice<A> {
   readonly group?: string | undefined;
 }
 
-/** A row of the visible list: a group heading, or the choice at `index` of the filtered list. */
-type ListRow<A> =
-  | { readonly kind: "heading"; readonly group: string }
-  | {
-      readonly kind: "choice";
-      readonly index: number;
-      readonly choice: SearchableSelectPageChoice<A>;
-    };
-
-/** Ungrouped choices first, then each group together, in the order the groups first appear. */
-const groupChoices = <A>(
-  choices: ReadonlyArray<SearchableSelectPageChoice<A>>,
-  order: ReadonlyMap<string, number>,
-): ReadonlyArray<SearchableSelectPageChoice<A>> =>
-  order.size === 0
-    ? choices
-    : // The sort is stable, so the choices of one group keep their order.
-      Arr.sortWith(
-        choices,
-        (choice) => (choice.group === undefined ? -1 : (order.get(choice.group) ?? 0)),
-        Order.Number,
-      );
-
-const groupOrder = <A>(
-  choices: ReadonlyArray<SearchableSelectPageChoice<A>>,
-): ReadonlyMap<string, number> => {
-  const order = new Map<string, number>();
-  for (const { group } of choices)
-    if (group !== undefined && !order.has(group)) order.set(group, order.size);
-  return order;
-};
-
-const choiceRows = <A>(choices: ReadonlyArray<SearchableSelectPageChoice<A>>): ListRow<A>[] => {
-  const rows: ListRow<A>[] = [];
-  let group: string | undefined;
-  for (const [index, choice] of choices.entries()) {
-    if (choice.group !== undefined && choice.group !== group)
-      rows.push({ kind: "heading", group: choice.group });
-    group = choice.group;
-    rows.push({ kind: "choice", index, choice });
-  }
-  return rows;
-};
+/** A group title or an index in the filtered choices. Only indices can be selected. */
+type ListRow = string | number;
 
 export interface SearchableSelectHostOptions {
   readonly getHeight: () => number;
@@ -166,10 +125,10 @@ interface SearchableSelectSearchState {
 export class SearchableSelectPage<A> implements Component, Focusable {
   private readonly input = new Input();
   private readonly options: SearchableSelectPageOptions<A>;
-  private readonly groups: ReadonlyMap<string, number>;
+  private readonly groups = new Map<string, number>();
   private query: string;
   private filtered: ReadonlyArray<SearchableSelectPageChoice<A>>;
-  private rows: ReadonlyArray<ListRow<A>> = [];
+  private rows: ListRow[] = [];
   private selectedIndex = 0;
   private listHeight: number;
   private feedback: string | undefined;
@@ -181,12 +140,14 @@ export class SearchableSelectPage<A> implements Component, Focusable {
 
   constructor(options: SearchableSelectPageOptions<A>) {
     this.options = options;
-    this.groups = groupOrder(options.choices);
+    for (const { group } of options.choices)
+      if (group !== undefined && !this.groups.has(group)) this.groups.set(group, this.groups.size);
     this.query = options.initialQuery ?? "";
     this.filtered = options.choices;
-    this.listHeight = this.resolveListHeight();
+    const height = options.getHeight();
+    this.listHeight = Math.max(1, height < 10 ? height - 3 : height - 10);
     this.searchMode = options.initialSearchMode ?? Boolean(options.initialQuery);
-    this.selectedIdentity = options.current ?? groupChoices(options.choices, this.groups)[0]?.value;
+    this.selectedIdentity = options.current ?? this.grouped(options.choices)[0]?.value;
     if (this.query) this.input.setValue(this.query);
     this.refilter();
     this.input.focused = false;
@@ -209,25 +170,26 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     this.input.focused = value && this.searchMode;
   }
 
-  private resolveListHeight(): number {
-    const height = this.options.getHeight();
-    return Math.max(1, height < 10 ? height - 3 : height - 10);
-  }
-
-  private resizeList(height: number): void {
-    this.listHeight = Math.max(1, height);
-  }
-
-  private selectedChoice(): SearchableSelectPageChoice<A> | undefined {
-    return this.filtered[this.selectedIndex];
+  // Stable sorting keeps fuzzy rank within each group; ungrouped choices always come first.
+  private grouped(choices: readonly SearchableSelectPageChoice<A>[]) {
+    return this.groups.size === 0
+      ? choices
+      : Arr.sortWith(
+          choices,
+          ({ group }) => (group === undefined ? -1 : (this.groups.get(group) ?? 0)),
+          Order.Number,
+        );
   }
 
   private refilter(): void {
-    this.filtered = groupChoices(
+    this.filtered = this.grouped(
       fuzzyFilter([...this.options.choices], this.query, (choice) => choice.searchText),
-      this.groups,
     );
-    this.rows = choiceRows(this.filtered);
+    this.rows = [];
+    for (const [index, { group }] of this.filtered.entries()) {
+      if (group !== undefined && group !== this.filtered[index - 1]?.group) this.rows.push(group);
+      this.rows.push(index);
+    }
     const preferred = this.selectedIdentity
       ? Arr.findFirstIndex(this.filtered, (choice) => choice.value === this.selectedIdentity)
       : Option.none();
@@ -275,92 +237,50 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     return `${NO_CURSOR}${styled}${description ? theme.fg("muted", description) : ""}`;
   }
 
-  private renderHeading(group: string, width: number): string {
-    const theme = this.options.theme;
-    return theme.fg("muted", theme.bold(clipToWidth(stripTerminalControls(group), width, "…")));
-  }
-
-  /**
-   * The rows `height` lines can show around the selection. A group whose heading scrolled away
-   * keeps it on the first line, in place of the row beneath it, unless that row is the selection.
-   */
-  private windowRows(height: number): ReadonlyArray<ListRow<A>> {
-    const rows = this.rows;
-    const selected = Option.getOrElse(
-      Arr.findFirstIndex(rows, (row) => row.kind === "choice" && row.index === this.selectedIndex),
-      () => 0,
-    );
-    const start = listWindowStart(rows.length, selected, height);
-    const shown = rows.slice(start, start + height);
+  /** Keep the section heading where its first visible row would be, unless that row is selected. */
+  private windowRows(height: number) {
+    const selected = Math.max(0, this.rows.indexOf(this.selectedIndex));
+    const start = listWindowStart(this.rows.length, selected, height);
+    const shown = this.rows.slice(start, start + height);
     const [first, second] = shown;
     if (
       start > 0 &&
-      height > 1 &&
       selected !== start &&
-      first?.kind === "choice" &&
-      first.choice.group !== undefined &&
-      second?.kind === "choice" &&
-      second.choice.group === first.choice.group
-    )
-      return [{ kind: "heading", group: first.choice.group }, ...shown.slice(1)];
+      Predicate.isNumber(first) &&
+      Predicate.isNumber(second)
+    ) {
+      const group = this.filtered[first]?.group;
+      if (group !== undefined && group === this.filtered[second]?.group) shown[0] = group;
+    }
     return shown;
   }
 
-  /** The visible rows, with `n of N` choices in the last row when the list scrolls. */
   private renderList(width: number): string[] {
-    const theme = this.options.theme;
+    const { theme, emptyText = "No matching options" } = this.options;
     const total = this.filtered.length;
-    if (total === 0)
-      return [
-        theme.fg(
-          "warning",
-          clipToWidth(`  ${this.options.emptyText ?? "No matching options"}`, width, "…"),
-        ),
-      ];
+    if (!total) return [theme.fg("warning", clipToWidth(`  ${emptyText}`, width))];
     const scrolls = this.rows.length > this.listHeight && this.listHeight > 1;
-    const capacity = scrolls ? this.listHeight - 1 : this.listHeight;
-    const rows = Arr.map(this.windowRows(capacity), (row) =>
-      row.kind === "heading"
-        ? this.renderHeading(row.group, width)
-        : this.renderRow(row.choice, row.index === this.selectedIndex, width),
-    );
-    return scrolls
-      ? [
-          ...rows,
-          theme.fg("dim", clipToWidth(`  ${this.selectedIndex + 1} of ${total}`, width, "…")),
-        ]
-      : rows;
+    const lines = Arr.map(this.windowRows(this.listHeight - Number(scrolls)), (row) => {
+      if (Predicate.isString(row))
+        return theme.fg("muted", theme.bold(clipToWidth(stripTerminalControls(row), width)));
+      const choice = this.filtered[row];
+      return choice ? this.renderRow(choice, row === this.selectedIndex, width) : "";
+    });
+    if (scrolls)
+      lines.push(theme.fg("dim", clipToWidth(`  ${this.selectedIndex + 1} of ${total}`, width)));
+    return lines;
   }
-  private handleSelectAction(action: string): void {
-    switch (action) {
-      case "cancel":
-        if (this.searchMode && this.options.cancelBehavior !== "close") this.clearSearchAndExit();
-        else this.options.cancel();
-        break;
-      case "quit":
-      case "back":
-        this.options.cancel();
-        break;
-      case "confirm":
-      case "forward": {
-        const choice = this.selectedChoice();
-        if (!choice)
-          this.feedback = `${this.options.emptyText ?? "No matching options"}; change the search or go back.`;
-        else if (choice.enabled === false)
-          this.feedback =
-            choice.disabledReason ?? `${choice.item.label || choice.value} is unavailable.`;
-        else {
-          this.selectedIdentity = choice.value;
-          this.options.select(choice.payload);
-        }
-        break;
-      }
-      case "search":
-        this.setSearchMode(true);
-        break;
-      case "help":
-        this.alternateHelp = !this.alternateHelp;
-        break;
+
+  private choose(): void {
+    const choice = this.filtered[this.selectedIndex];
+    if (!choice)
+      this.feedback = `${this.options.emptyText ?? "No matching options"}; change the search or go back.`;
+    else if (choice.enabled === false)
+      this.feedback =
+        choice.disabledReason ?? `${choice.item.label || choice.value} is unavailable.`;
+    else {
+      this.selectedIdentity = choice.value;
+      this.options.select(choice.payload);
     }
   }
 
@@ -369,25 +289,9 @@ export class SearchableSelectPage<A> implements Component, Focusable {
       mode: this.searchMode ? "search" : "navigation",
       matchesKeybinding: this.options.matchesKeybinding,
     });
-    if (Predicate.isTagged(resolution, "Action")) {
-      if (isListMotion(resolution.action)) {
-        if (this.filtered.length > 0) {
-          this.selectedIndex = nextListMotionIndex(
-            resolution.action,
-            this.selectedIndex,
-            this.filtered.length,
-            pageSteps(this.listHeight - 1),
-            true,
-          );
-          this.selectedIdentity = this.selectedChoice()?.value ?? this.selectedIdentity;
-        }
-        this.feedback = undefined;
-      } else this.handleSelectAction(resolution.action);
-      this.options.requestRender();
-      return;
-    }
-
-    if (this.searchMode) {
+    const action = Predicate.isTagged(resolution, "Action") ? resolution.action : undefined;
+    if (!action) {
+      if (!this.searchMode) return;
       this.input.handleInput(data);
       const next = this.input.getValue();
       if (next !== this.query) {
@@ -395,16 +299,30 @@ export class SearchableSelectPage<A> implements Component, Focusable {
         this.feedback = undefined;
         this.refilter();
       }
-      this.options.requestRender();
-    }
-  }
-
-  private clearSearchAndExit(): void {
-    this.setSearchMode(false);
-    if (!this.query) return;
-    this.query = "";
-    this.input.setValue("");
-    this.refilter();
+    } else if (isListMotion(action)) {
+      if (this.filtered.length) {
+        this.selectedIndex = nextListMotionIndex(
+          action,
+          this.selectedIndex,
+          this.filtered.length,
+          pageSteps(this.listHeight - 1),
+          true,
+        );
+        this.selectedIdentity = this.filtered[this.selectedIndex]?.value ?? this.selectedIdentity;
+      }
+      this.feedback = undefined;
+    } else if (action === "cancel" && this.searchMode && this.options.cancelBehavior !== "close") {
+      this.setSearchMode(false);
+      if (this.query) {
+        this.query = "";
+        this.input.setValue("");
+        this.refilter();
+      }
+    } else if (action === "cancel" || action === "quit" || action === "back") this.options.cancel();
+    else if (action === "confirm" || action === "forward") this.choose();
+    else if (action === "help") this.alternateHelp = !this.alternateHelp;
+    else if (action === "search") this.setSearchMode(true);
+    this.options.requestRender();
   }
 
   private setSearchMode(active: boolean): void {
@@ -464,40 +382,6 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     );
   }
 
-  // The query is set off by color alone; the highlight stays on the row Enter would select.
-  private inputLines(width: number): string[] {
-    return Arr.map(this.input.render(Math.max(1, width)), (line) =>
-      this.options.theme.fg("accent", line),
-    );
-  }
-
-  private compactBody(
-    bodyHeight: number,
-    width: number,
-    activeNotice: string | undefined,
-  ): string[] {
-    const theme = this.options.theme;
-    const noticeLine = activeNotice
-      ? theme.fg("warning", clipToWidth(activeNotice, width, "…"))
-      : undefined;
-    const inputLine = this.searchMode ? this.inputLines(width)[0] : undefined;
-    if (bodyHeight === 1) {
-      const single = inputLine ?? noticeLine;
-      if (single) return [single];
-      this.resizeList(1);
-      return this.renderList(width).slice(0, 1);
-    }
-    if (bodyHeight <= 1) return [];
-    const compactHeader = [
-      ...(inputLine ? [inputLine] : []),
-      ...(noticeLine ? [noticeLine] : []),
-      ...(bodyHeight > 3 ? [theme.fg("accent", theme.bold(this.options.title))] : []),
-    ].slice(0, bodyHeight - 1);
-    const listRows = Math.max(1, bodyHeight - compactHeader.length);
-    this.resizeList(listRows);
-    return [...compactHeader, ...this.renderList(width).slice(0, listRows)];
-  }
-
   // A short title and subtitle share one line when both fit it whole.
   private headingLines(width: number): string[] {
     const theme = this.options.theme;
@@ -512,21 +396,6 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     return [titleLine, theme.fg("dim", clipToWidth(subtitle, width, "…"))];
   }
 
-  private fullBody(bodyHeight: number, width: number, activeNotice: string | undefined): string[] {
-    const theme = this.options.theme;
-    const noticeLines = activeNotice
-      ? Arr.map(firstLines(wrapTextWithAnsi(activeNotice, Math.max(1, width)), 2, width), (line) =>
-          theme.fg("warning", line),
-        )
-      : [];
-    // The footer carries the search keys; the body shows only the query.
-    const searchLines = this.searchMode ? this.inputLines(width) : [];
-    const header = [...this.headingLines(width), ...noticeLines, ...searchLines, ""];
-    const desiredListHeight = Math.max(1, bodyHeight - header.length);
-    this.resizeList(desiredListHeight);
-    return [...header, ...this.renderList(width).slice(0, desiredListHeight)];
-  }
-
   /**
    * The page without a frame: heading, notice, query, and list for a pane `width` columns wide
    * (its text width, inside any gutters) and `height` rows tall. Short panes drop the subtitle and
@@ -536,10 +405,33 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     const safeWidth = Math.max(0, Math.floor(width));
     const safeHeight = Math.max(0, Math.floor(height));
     if (safeWidth === 0 || safeHeight === 0) return [];
-    const activeNotice = this.feedback ?? this.options.notice;
-    return safeHeight < COMPACT_BELOW
-      ? this.compactBody(safeHeight, safeWidth, activeNotice)
-      : this.fullBody(safeHeight, safeWidth, activeNotice);
+    const { theme, title } = this.options;
+    const notice = this.feedback ?? this.options.notice;
+    const compact = safeHeight < COMPACT_BELOW;
+    const notices = notice
+      ? Arr.map(
+          compact
+            ? [clipToWidth(notice, safeWidth)]
+            : firstLines(wrapTextWithAnsi(notice, safeWidth), 2, safeWidth),
+          (line) => theme.fg("warning", line),
+        )
+      : [];
+    const search = this.searchMode
+      ? Arr.map(this.input.render(safeWidth), (line) => theme.fg("accent", line))
+      : [];
+    const header: string[] = [];
+    if (compact) {
+      if (safeHeight === 1) {
+        const single = search[0] ?? notices[0];
+        if (single) return [single];
+      } else {
+        if (search[0]) header.push(search[0]);
+        if (notices[0] && header.length < safeHeight - 1) header.push(notices[0]);
+        if (safeHeight > 3) header.push(theme.fg("accent", theme.bold(title)));
+      }
+    } else header.push(...this.headingLines(safeWidth), ...notices, ...search, "");
+    this.listHeight = Math.max(1, safeHeight - header.length);
+    return [...header, ...this.renderList(safeWidth).slice(0, this.listHeight)];
   }
 
   render(width: number): string[] {

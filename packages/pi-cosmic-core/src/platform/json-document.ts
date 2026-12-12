@@ -4,7 +4,6 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
@@ -83,15 +82,17 @@ const makeJsonDocumentStore = Effect.gen(function* () {
     fs.exists(path).pipe(failAs("exists", path, "Unable to inspect JSON document path.")),
   );
 
-  const readDocument = Effect.fnUntraced(function* (readPath: string, path: string) {
-    const source = yield* fs.readFileString(readPath).pipe(
-      Effect.catchReason(
-        "PlatformError",
-        "NotFound",
-        () => Effect.undefined,
-        () => Effect.fail(documentError("read", path, "Unable to read JSON document.")),
-      ),
+  const allowMissing = (operation: string, path: string, message: string) =>
+    Effect.catch((error: PlatformError.PlatformError) =>
+      Predicate.isTagged(error.reason, "NotFound")
+        ? Effect.undefined
+        : Effect.fail(documentError(operation, path, message)),
     );
+
+  const readDocument = Effect.fnUntraced(function* (readPath: string, path: string) {
+    const source = yield* fs
+      .readFileString(readPath)
+      .pipe(allowMissing("read", path, "Unable to read JSON document."));
     if (source === undefined) return undefined;
     return yield* Schema.decodeEffect(JsonObjectFromString)(source).pipe(
       failAs("decode", path, "JSON document must contain an object."),
@@ -102,24 +103,15 @@ const makeJsonDocumentStore = Effect.gen(function* () {
     readDocument(path, path),
   );
 
-  const resolveFailure = (path: string) =>
-    documentError("resolve", path, "Unable to resolve the JSON document location.");
+  const resolveMessage = "Unable to resolve the JSON document location.";
 
   /** The real path of `directory`, through its nearest existing ancestor when it is missing. */
   const canonicalDirectory = Effect.fnUntraced(function* (directory: string, path: string) {
     const missing: Array<string> = [];
     let current = directory;
     for (;;) {
-      const real = yield* fs.realPath(current).pipe(
-        Effect.asSome,
-        Effect.catchReason(
-          "PlatformError",
-          "NotFound",
-          () => Effect.succeedNone,
-          () => Effect.fail(resolveFailure(path)),
-        ),
-      );
-      if (Option.isSome(real)) return pathService.join(real.value, ...Arr.reverse(missing));
+      const real = yield* fs.realPath(current).pipe(allowMissing("resolve", path, resolveMessage));
+      if (real !== undefined) return pathService.join(real, ...Arr.reverse(missing));
       const parent = pathService.dirname(current);
       if (parent === current) return directory;
       missing.push(pathService.basename(current));
@@ -137,16 +129,19 @@ const makeJsonDocumentStore = Effect.gen(function* () {
     for (let hop = 0; ; hop++) {
       const directory = yield* canonicalDirectory(pathService.dirname(target), path);
       target = pathService.join(directory, pathService.basename(target));
-      const link = yield* fs.readLink(target).pipe(
-        Effect.asSome,
-        Effect.catch((error) =>
-          isNotSymlink(error) ? Effect.succeedNone : Effect.fail(resolveFailure(path)),
-        ),
-      );
-      if (Option.isNone(link)) return target;
+      const link = yield* fs
+        .readLink(target)
+        .pipe(
+          Effect.catch((error) =>
+            isNotSymlink(error)
+              ? Effect.undefined
+              : Effect.fail(documentError("resolve", path, resolveMessage)),
+          ),
+        );
+      if (link === undefined) return target;
       if (hop === MAX_SYMLINK_HOPS)
         return yield* documentError("resolve", path, "JSON document symlinks form a loop.");
-      target = pathService.resolve(directory, link.value);
+      target = pathService.resolve(directory, link);
     }
   });
 
@@ -282,13 +277,8 @@ const makeJsonDocumentStore = Effect.gen(function* () {
 
   const modifyObject: JsonDocumentStoreContract["modifyObject"] = Effect.fn(
     "JsonDocumentStore.modifyObject",
-  )(function* <A, E, R, AfterCommitR = never>(
-    path: string,
-    modify: (
-      document: JsonObject,
-    ) => Effect.Effect<JsonDocumentModification<A, AfterCommitR>, E, R>,
-  ) {
-    return yield* withDocumentLock(path, (target) =>
+  )((path, modify) =>
+    withDocumentLock(path, (target) =>
       Effect.gen(function* () {
         const current = (yield* readDocument(target, path)) ?? {};
         const modification = yield* modify(current);
@@ -296,8 +286,8 @@ const makeJsonDocumentStore = Effect.gen(function* () {
           yield* writeObjectUnlocked(target, path, modification.document, modification.afterCommit);
         return modification.value;
       }),
-    );
-  });
+    ),
+  );
 
   return {
     exists,

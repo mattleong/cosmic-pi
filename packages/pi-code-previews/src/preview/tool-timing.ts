@@ -4,6 +4,7 @@ import { synchronousNow } from "pi-cosmic-core/platform/native-clock";
 import { formatDuration, formatElapsed } from "pi-cosmic-core/display";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import * as Predicate from "effect/Predicate";
+import * as Fn from "effect/Function";
 import * as Arr from "effect/Array";
 import { captureCodePreviewSessionCapability } from "../application/capability";
 import type { CompactAnimationScheduler } from "../tools/compact-summary";
@@ -53,7 +54,11 @@ interface TimingState {
   readonly handles: TimingHandles;
 }
 
-const timingHandles = new WeakMap<object, TimingHandles>();
+const timingHandles = Fn.memoize<object, TimingHandles>(() => ({
+  cancel: undefined,
+  cadence: undefined,
+  resultComponent: undefined,
+}));
 
 export const TIMING_VISIBLE_MS = 1_000;
 
@@ -189,13 +194,7 @@ export function getCodePreviewAnimationFrame(context: { readonly state: unknown 
 
 function timingState(context: { readonly state: unknown }): TimingState | undefined {
   const host = context.state;
-  if (!Predicate.isObject(host)) return undefined;
-  let handles = timingHandles.get(host);
-  if (!handles) {
-    handles = { cancel: undefined, cadence: undefined, resultComponent: undefined };
-    timingHandles.set(host, handles);
-  }
-  return { host, handles };
+  return Predicate.isObject(host) ? { host, handles: timingHandles(host) } : undefined;
 }
 
 export function withLastComponent<TContext extends ToolTimingRenderContext>(

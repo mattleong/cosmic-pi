@@ -26,28 +26,30 @@ import {
 } from "../questionnaire/schema.ts";
 import { titleLabel } from "./layout.ts";
 
-const note = { note: Schema.optional(Schema.String) };
+const questions = <S extends Schema.Top>(item: S) =>
+  Schema.Array(item).check(Schema.isMaxLength(MAX_QUESTIONS));
+const choices = <S extends Schema.Top>(item: S) =>
+  Schema.Array(item).check(Schema.isMaxLength(MAX_CHOICES));
+const answerFields = { key: Schema.String, note: Schema.optional(Schema.String) };
 
 export const answerOutcome = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("cancelled") }),
   Schema.Struct({
     outcome: Schema.Literal("submitted"),
-    answers: Schema.Array(
+    answers: questions(
       Schema.Union([
         Schema.Struct({
-          key: Schema.String,
+          ...answerFields,
           kind: Schema.Literal("choices"),
-          labels: Schema.Array(Schema.String).check(Schema.isMaxLength(MAX_CHOICES)),
-          ...note,
+          labels: choices(Schema.String),
         }),
         Schema.Struct({
-          key: Schema.String,
+          ...answerFields,
           kind: Schema.Literals(["custom", "text"]),
           text: Schema.String,
-          ...note,
         }),
       ]),
-    ).check(Schema.isMaxLength(MAX_QUESTIONS)),
+    ),
   }),
 ]);
 export type ReplayedOutcome = typeof answerOutcome.Type;
@@ -130,9 +132,9 @@ export const isStatusList = Fn.flow(
 
 export const decodeCallQuestions = decodeUnknownOrUndefined(
   Schema.Struct({
-    questions: Schema.Array(
+    questions: questions(
       Schema.Struct({ title: Schema.String, key: Schema.optional(Schema.String) }),
-    ).check(Schema.isMaxLength(MAX_QUESTIONS)),
+    ),
   }),
 );
 
@@ -149,55 +151,48 @@ export const callTitles = Fn.flow(decodeCallQuestions, (decoded) =>
 );
 
 const decodeTitles = decodeUnknownOrUndefined(
-  Schema.Array(
+  questions(
     Schema.Struct({
       key: Schema.String.check(Schema.isMaxLength(MAX_KEY_LENGTH)),
       title: Schema.String.check(Schema.isMaxLength(MAX_TITLE_LENGTH)),
     }),
-  ).check(Schema.isMaxLength(MAX_QUESTIONS)),
+  ),
 );
 
 /** Stored async question titles as one heading subject, or undefined when they don't decode. */
 export const storedTitlesLabel = Fn.flow(decodeTitles, (titles) => titlesLabel(titles ?? []));
 
 /** Question titles by answer key from stored async details; none when they don't decode. */
-export const titlesOf = Fn.flow(
-  decodeTitles,
-  (titles): ReadonlyMap<string, string> =>
-    new Map(Arr.map(titles ?? [], ({ key, title }) => [key, title] as const)),
-);
-
-export const titlesByKey = Fn.flow(
-  decodeCallQuestions,
-  (decoded): ReadonlyMap<string, string> =>
-    new Map(
-      Arr.filterMap(decoded?.questions ?? [], (question) =>
-        question.key === undefined
-          ? Result.failVoid
-          : Result.succeed([question.key, question.title] as const),
-      ),
+const titleMap = (
+  titles: ReadonlyArray<{ readonly key?: string | undefined; readonly title: string }> = [],
+): ReadonlyMap<string, string> =>
+  new Map(
+    Arr.filterMap(titles, ({ key, title }) =>
+      key === undefined ? Result.failVoid : Result.succeed([key, title] as const),
     ),
-);
+  );
+export const titlesOf = Fn.flow(decodeTitles, titleMap);
+export const titlesByKey = Fn.flow(decodeCallQuestions, (decoded) => titleMap(decoded?.questions));
 
 /** What a questionnaire call asked, for its readable expanded request. */
 const decodeRequestView = decodeUnknownOrUndefined(
   Schema.Struct({
-    questions: Schema.Array(
+    questions: questions(
       Schema.Struct({
         title: Schema.String,
         prompt: Schema.String,
         mode: Schema.optional(Schema.Literals(["single", "multiple", "text"])),
         choices: Schema.optional(
-          Schema.Array(
+          choices(
             Schema.Struct({
               label: Schema.String,
               description: Schema.optional(Schema.String),
               preview: Schema.optional(Schema.String),
             }),
-          ).check(Schema.isMaxLength(MAX_CHOICES)),
+          ),
         ),
       }),
-    ).check(Schema.isMaxLength(MAX_QUESTIONS)),
+    ),
     askedBy: Schema.optional(Schema.String),
     independentWork: Schema.optional(Schema.String),
     blockedWork: Schema.optional(Schema.String),
@@ -209,15 +204,11 @@ export type RequestView = NonNullable<ReturnType<typeof decodeRequestView>>;
 const ArgumentFields = Schema.Record(Schema.String, Schema.Unknown);
 
 /** A call's arguments, read as an async control, a questionnaire, or plain fields. */
-export interface RequestArguments {
-  readonly fields: typeof ArgumentFields.Type;
-  readonly control: ReturnType<typeof decodeAsyncControl>;
-  readonly request: RequestView | undefined;
-}
+export type RequestArguments = NonNullable<ReturnType<typeof requestArguments>>;
 
 export const requestArguments = Fn.flow(
   decodeUnknownOrUndefined(ArgumentFields),
-  (fields): RequestArguments | undefined =>
+  (fields) =>
     fields && {
       fields,
       control: decodeAsyncControl(fields),
@@ -227,18 +218,13 @@ export const requestArguments = Fn.flow(
 
 export const decodeCompactChoices = decodeUnknownOrUndefined(
   Schema.Struct({
-    questions: Schema.Array(
+    questions: questions(
       Schema.Struct({
         key: Schema.String,
         title: Schema.String,
-        // Text questions have no choices.
-        choices: Schema.optional(
-          Schema.Array(Schema.Struct({ label: Schema.String })).check(
-            Schema.isMaxLength(MAX_CHOICES),
-          ),
-        ),
+        choices: Schema.optional(choices(Schema.Struct({ label: Schema.String }))),
       }),
-    ).check(Schema.isMaxLength(MAX_QUESTIONS)),
+    ),
   }),
 );
 const textPart = decodeUnknownOrUndefined(
@@ -263,13 +249,8 @@ export const contentText = Fn.flow(replayContent, (decoded) =>
 );
 
 /** `waiting` is on screen; `hidden` is open but hidden until the user resumes it. */
-export type QuestionnaireState =
-  | "waiting"
-  | "hidden"
-  | "queued"
-  | "answered"
-  | "cancelled"
-  | "failed";
+const STATE_ORDER = ["failed", "waiting", "hidden", "queued", "answered", "cancelled"] as const;
+export type QuestionnaireState = (typeof STATE_ORDER)[number];
 
 /** Waiting, hidden, and queued questionnaires still need the user's answers. */
 export const isPendingState = (state: QuestionnaireState): boolean =>
@@ -277,55 +258,34 @@ export const isPendingState = (state: QuestionnaireState): boolean =>
 
 type StateRow = Pick<ReplayedSnapshot, "status" | "delivery" | "presentation" | "outcome">;
 
-function pendingState(row: StateRow): QuestionnaireState | undefined {
-  if (row.outcome || row.delivery !== "pending" || row.presentation === "settled") return undefined;
-  return row.presentation === "queued" || row.presentation === "hidden"
-    ? row.presentation
-    : "waiting";
-}
-
-function finishedState(
-  row: StateRow,
-  status: "submitted" | "cancelled",
-): QuestionnaireState | undefined {
-  if (row.outcome && row.outcome.outcome !== status) return undefined;
-  if (row.outcome?.outcome === "submitted" && row.outcome.answers.length === 0) return undefined;
-  return status === "submitted" ? "answered" : "cancelled";
-}
-
 export function questionnaireState(row: StateRow): QuestionnaireState | undefined {
-  switch (row.status) {
+  const { status, presentation, outcome } = row;
+  switch (status) {
     case "pending":
-      return pendingState(row);
+      if (outcome || row.delivery !== "pending" || presentation === "settled") return undefined;
+      return presentation === "queued" || presentation === "hidden" ? presentation : "waiting";
     case "failed":
-      return row.outcome ? undefined : "failed";
+      return outcome ? undefined : "failed";
     case "submitted":
     case "cancelled":
-      return finishedState(row, row.status);
+      if (outcome && outcome.outcome !== status) return undefined;
+      if (outcome?.outcome === "submitted" && outcome.answers.length === 0) return undefined;
+      return status === "submitted" ? "answered" : "cancelled";
   }
   return undefined;
 }
 
-// One name for each state, for one questionnaire or several: a narrow row shortens the subject,
-// never the state.
-const STATE_WORDS = {
-  waiting: (count) => (count === 1 ? "needs your input" : "need your input"),
-  hidden: () => "hidden",
-  queued: () => "queued",
-  answered: () => "answered",
-  cancelled: () => "cancelled",
-  failed: () => "failed",
-} as const satisfies Readonly<Record<QuestionnaireState, (count: number) => string>>;
-const STATE_ORDER: readonly QuestionnaireState[] = [
-  "failed",
-  "waiting",
-  "hidden",
-  "queued",
-  "answered",
-  "cancelled",
-];
+/** Classify all rows or none: a malformed row must not shift the state of another. */
+export function questionnaireStates(rows: readonly ReplayedSnapshot[] | undefined) {
+  if (!rows) return undefined;
+  const states = Arr.map(rows, questionnaireState);
+  return Arr.every(states, Predicate.isNotUndefined) ? states : undefined;
+}
 
-export const stateWords = (state: QuestionnaireState): readonly string[] => [STATE_WORDS[state](1)];
+const stateWord = (state: QuestionnaireState, count: number): string =>
+  state !== "waiting" ? state : count === 1 ? "needs your input" : "need your input";
+
+export const stateWords = (state: QuestionnaireState): readonly string[] => [stateWord(state, 1)];
 
 /**
  * Alternatives, widest first: every state's count, then the most pressing state among them all
@@ -342,7 +302,7 @@ export function stateCounts(
     const count = Arr.filter(states, (entry) => entry === state).length;
     return count === 0
       ? Result.failVoid
-      : Result.succeed([count, STATE_WORDS[state](count)] as const);
+      : Result.succeed([count, stateWord(state, count)] as const);
   });
   const wording = joinInline(Arr.map(counted, ([count, word]) => `${count} ${word}`));
   const [first, ...others] = counted;

@@ -1,4 +1,8 @@
-import type { AgentToolResult, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
+import type {
+  AgentToolResult,
+  Theme,
+  ToolRenderResultOptions,
+} from "@earendil-works/pi-coding-agent";
 import { Container, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
@@ -131,14 +135,7 @@ const TOOL_STATUS = {
   done: { glyph: SUITE_STATUS_GLYPHS.succeeded, color: "success", text: "dim" },
   failed: { glyph: SUITE_STATUS_GLYPHS.failed, color: "error", text: "toolOutput" },
   pending: { glyph: SUITE_STATUS_GLYPHS.neutral, color: "accent", text: "muted" },
-} as const satisfies Record<
-  ToolUse["outcome"],
-  {
-    readonly glyph: string;
-    readonly color: ThemeColor;
-    readonly text: ThemeColor;
-  }
->;
+} as const;
 
 /** The calls a message made, one per row as `✗ bash pnpm test`, wrapping beneath the call. */
 const toolRows = (tools: ReadonlyArray<ToolUse>, theme: Theme): Component =>
@@ -217,9 +214,9 @@ export const parentResultBody = (
   options: { readonly expanded: boolean; readonly compact: boolean },
 ): Component => {
   const details = decodeParentToolDetails(result);
-  if (details === undefined)
-    return options.expanded ? fallbackText(result, theme) : new Container();
-  if (isReadFailure(details) || !options.expanded) return new Container();
+  if (!options.expanded) return new Container();
+  if (!details) return fallbackText(result, theme);
+  if (isReadFailure(details)) return new Container();
   return conversationBody(
     details,
     theme,
@@ -265,7 +262,7 @@ export const renderParentCall = (
 
 export const renderParentResult = (
   result: AgentToolResult<unknown>,
-  options: { readonly expanded: boolean; readonly isPartial: boolean },
+  options: ToolRenderResultOptions,
   theme: Theme,
   context: { readonly state: ParentRenderState },
 ): Component => {

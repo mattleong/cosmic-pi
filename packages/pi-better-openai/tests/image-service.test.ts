@@ -75,6 +75,33 @@ function imageServiceLayer(
   );
 }
 
+const configured = (defaultModel: string) =>
+  makeResolvedConfig({
+    image: { ...DEFAULT_IMAGE_CONFIG, defaultModel, defaultSave: "project" },
+  });
+
+/** Pause each request independently on admission, then release both together. */
+const concurrentRequests = Effect.gen(function* () {
+  const first = yield* Deferred.make<void>();
+  const second = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  let admitted = 0;
+  const pause = Effect.gen(function* () {
+    yield* Deferred.succeed(admitted++ === 0 ? first : second, undefined);
+    yield* Deferred.await(release);
+  });
+  const start = Effect.fnUntraced(function* (prompt: "first" | "second") {
+    const service = yield* OpenAIImageService;
+    const stages: ImageStage[] = [];
+    const fiber = yield* service
+      .generate({ prompt }, (stage) => stages.push(stage))
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.await(prompt === "first" ? first : second);
+    return { prompt, stages, result: Fiber.join(fiber) };
+  });
+  return { pause, start, release: Deferred.succeed(release, undefined) };
+});
+
 describe("OpenAIImageService", () => {
   it.effect("reports only stages reached by each request, without saving a rejected image", () =>
     Effect.gen(function* () {
@@ -258,29 +285,20 @@ describe("OpenAIImageService", () => {
   it.effect("concurrent requests retain their admitted workspace and configuration", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const firstCwd = yield* fs
-        .makeTempDirectoryScoped({ prefix: "pi-openai-first-" })
-        .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
-      const secondCwd = yield* fs
-        .makeTempDirectoryScoped({ prefix: "pi-openai-second-" })
-        .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+      const workspace = (name: string) =>
+        fs
+          .makeTempDirectoryScoped({ prefix: `pi-openai-${name}-` })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+      const firstCwd = yield* workspace("first");
+      const secondCwd = yield* workspace("second");
       const context = MutableRef.make({
         ...testContext({ token: registryToken, model: () => unrelatedModel }),
         cwd: firstCwd,
       });
-      let config = makeResolvedConfig({
-        image: { ...DEFAULT_IMAGE_CONFIG, defaultModel: "first-model", defaultSave: "project" },
-      });
-      const firstStarted = yield* Deferred.make<void>();
-      const secondStarted = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      let admitted = 0;
+      let config = configured("first-model");
+      const gate = yield* concurrentRequests;
       const http = streamingHttpTestLayer(() =>
-        Effect.gen(function* () {
-          yield* Deferred.succeed(admitted++ === 0 ? firstStarted : secondStarted, undefined);
-          yield* Deferred.await(release);
-          return streamingHttpResponse(200, responseBody);
-        }),
+        gate.pause.pipe(Effect.map(() => streamingHttpResponse(200, responseBody))),
       );
       const image = OpenAIImageService.layer({ context, config: () => config }).pipe(
         Layer.provide(
@@ -294,37 +312,27 @@ describe("OpenAIImageService", () => {
         Layer.provide(Layer.mergeAll(nodePlatformLayer, http, AgentDirectory.layer("/agent"))),
       );
       yield* Effect.gen(function* () {
-        const service = yield* OpenAIImageService;
-        const firstStages: ImageStage[] = [];
-        const secondStages: ImageStage[] = [];
-        const first = yield* service
-          .generate({ prompt: "first" }, (stage) => firstStages.push(stage))
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(firstStarted);
+        const first = yield* gate.start("first");
         MutableRef.set(context, { ...MutableRef.get(context), cwd: secondCwd });
-        config = makeResolvedConfig({
-          image: { ...DEFAULT_IMAGE_CONFIG, defaultModel: "second-model", defaultSave: "project" },
-        });
-        const second = yield* service
-          .generate({ prompt: "second" }, (stage) => secondStages.push(stage))
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(secondStarted);
-        expect(firstStages).toEqual(["generating"]);
-        expect(secondStages).toEqual(["generating"]);
-        yield* Deferred.succeed(release, undefined);
-        const firstResult = yield* Fiber.join(first);
-        const secondResult = yield* Fiber.join(second);
-        expect(firstStages).toEqual(["generating", "validating", "saving"]);
-        expect(secondStages).toEqual(["generating", "validating", "saving"]);
-        expect(firstResult).toMatchObject({ prompt: "first", model: "first-model" });
-        expect(secondResult).toMatchObject({ prompt: "second", model: "second-model" });
-        expect(
-          firstResult.savedPath && Fn.pipe(firstResult.savedPath, Str.startsWith(`${firstCwd}/`)),
-        ).toBe(true);
-        expect(
-          secondResult.savedPath &&
-            Fn.pipe(secondResult.savedPath, Str.startsWith(`${secondCwd}/`)),
-        ).toBe(true);
+        config = configured("second-model");
+        const second = yield* gate.start("second");
+        expect(first.stages).toEqual(["generating"]);
+        expect(second.stages).toEqual(["generating"]);
+        yield* gate.release;
+        for (const [request, cwd] of [
+          [first, firstCwd],
+          [second, secondCwd],
+        ] as const) {
+          const result = yield* request.result;
+          expect(request.stages).toEqual(["generating", "validating", "saving"]);
+          expect(result).toMatchObject({
+            prompt: request.prompt,
+            model: `${request.prompt}-model`,
+          });
+          expect(result.savedPath && Fn.pipe(result.savedPath, Str.startsWith(`${cwd}/`))).toBe(
+            true,
+          );
+        }
       }).pipe(provideBuiltLayer(image));
     }).pipe(provideBuiltLayer(nodePlatformLayer)),
   );
@@ -332,16 +340,8 @@ describe("OpenAIImageService", () => {
   it.effect("concurrent requests capture each admitted active Codex model", () =>
     Effect.gen(function* () {
       let selected = testModel("first-codex-model", "openai-codex");
-      const firstStarted = yield* Deferred.make<void>();
-      const secondStarted = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      let admitted = 0;
-      const body = Stream.fromEffect(
-        Effect.gen(function* () {
-          yield* Deferred.succeed(admitted++ === 0 ? firstStarted : secondStarted, undefined);
-          yield* Deferred.await(release);
-        }),
-      ).pipe(Stream.drain, Stream.concat(responseBody));
+      const gate = yield* concurrentRequests;
+      const body = Stream.fromEffect(gate.pause).pipe(Stream.drain, Stream.concat(responseBody));
       const image = imageServiceLayer({
         context: testContext({ token: registryToken, model: () => selected }),
         config: makeResolvedConfig({
@@ -350,23 +350,13 @@ describe("OpenAIImageService", () => {
         body,
       });
       yield* Effect.gen(function* () {
-        const service = yield* OpenAIImageService;
-        const first = yield* service
-          .generate({ prompt: "first" })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(firstStarted);
+        const first = yield* gate.start("first");
         selected = testModel("second-codex-model", "openai-codex");
-        const second = yield* service
-          .generate({ prompt: "second" })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(secondStarted);
+        const second = yield* gate.start("second");
         selected = testModel("later-codex-model", "openai-codex");
-        yield* Deferred.succeed(release, undefined);
-        expect(yield* Fiber.join(first)).toMatchObject({
-          prompt: "first",
-          model: "first-codex-model",
-        });
-        expect(yield* Fiber.join(second)).toMatchObject({
+        yield* gate.release;
+        expect(yield* first.result).toMatchObject({ prompt: "first", model: "first-codex-model" });
+        expect(yield* second.result).toMatchObject({
           prompt: "second",
           model: "second-codex-model",
         });

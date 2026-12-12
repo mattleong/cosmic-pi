@@ -5,7 +5,6 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Match from "effect/Match";
 import * as MutableRef from "effect/MutableRef";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
@@ -73,8 +72,7 @@ const hostHasUi = (ctx: ExtensionContext): boolean => invokeHostCallback(() => c
 
 type RefreshValue = Data.TaggedEnum<{
   Skipped: Record<never, never>;
-  Disabled: { readonly notify: boolean };
-  Hidden: { readonly notify: boolean };
+  Hidden: { readonly notify: boolean; readonly statusText: string };
   Fetched: {
     readonly outcome: UsageFetchOutcome;
     readonly notify: boolean;
@@ -161,44 +159,49 @@ export const makeUsageRefreshController = Effect.fn("UsageRefreshController.make
     if (notify)
       yield* notifyUser(latest.statusText, latest.error === undefined ? "info" : "warning");
   });
-  const installHidden = (statusText: string, notify: boolean) =>
-    installState(
-      (current) => ({
-        ...initialProjection(),
-        config: current.config,
-        authPath: current.authPath,
-        statusText,
-      }),
-      notify,
-    );
-  const installUnavailable = (
-    { message, accountId, transientTokenDigest }: UsageFailure,
+  const fetchedState = (
+    current: UsageState,
+    outcome: UsageFetchOutcome,
     fetchedAt: number,
-    notify: boolean,
-  ) =>
-    installState((current) => {
-      const modelKey = hostModelKey(MutableRef.get(context));
-      const retain =
-        transientTokenDigest !== undefined &&
-        current.tokenDigest === transientTokenDigest &&
-        current.accountId !== undefined &&
-        current.accountId === accountId &&
-        current.modelKey === modelKey &&
-        options.backgroundEnabled?.() !== false;
+  ): UsageState => {
+    const modelKey = hostModelKey(MutableRef.get(context));
+    const reading = { ...current, eligible: true, modelKey, lastFetchAt: fetchedAt };
+    if (UsageFetchOutcome.$is("Success")(outcome)) {
+      const { snapshot, tokenDigest, accountId } = outcome;
       return {
-        ...current,
-        eligible: true,
-        modelKey,
-        snapshot: retain ? current.snapshot : undefined,
-        updatedAt: retain ? current.updatedAt : undefined,
-        tokenDigest: retain ? current.tokenDigest : undefined,
-        error: message,
-        statusText: `Usage unavailable: ${failureMessage(message, "unknown error")}`,
-        lastFetchAt: fetchedAt,
-        authFound: accountId !== undefined,
+        ...reading,
+        snapshot: options.backgroundEnabled?.() === false ? undefined : snapshot,
+        tokenDigest,
+        statusText: formatUsageDetails(snapshot, fetchedAt),
+        error: undefined,
+        updatedAt: fetchedAt,
         accountId,
+        authFound: true,
       };
-    }, notify);
+    }
+    const { message, accountId, transientTokenDigest }: UsageFailure = UsageFetchOutcome.$is(
+      "Missing",
+    )(outcome)
+      ? { message: "Sign in with /login openai-codex" }
+      : outcome;
+    const retain =
+      transientTokenDigest !== undefined &&
+      current.tokenDigest === transientTokenDigest &&
+      current.accountId !== undefined &&
+      current.accountId === accountId &&
+      current.modelKey === modelKey &&
+      options.backgroundEnabled?.() !== false;
+    return {
+      ...reading,
+      snapshot: retain ? current.snapshot : undefined,
+      updatedAt: retain ? current.updatedAt : undefined,
+      tokenDigest: retain ? current.tokenDigest : undefined,
+      error: message,
+      statusText: `Usage unavailable: ${failureMessage(message, "unknown error")}`,
+      authFound: accountId !== undefined,
+      accountId,
+    };
+  };
 
   const key = Effect.gen(function* () {
     const ctx = MutableRef.get(context);
@@ -229,8 +232,9 @@ export const makeUsageRefreshController = Effect.fn("UsageRefreshController.make
         return RefreshValue.Skipped();
       const now = yield* Clock.currentTimeMillis;
       if (!notify && options.backgroundEnabled?.() === false)
-        return RefreshValue.Disabled({ notify });
-      if (!isOpenAISubscriptionModel(ctx, cfg)) return RefreshValue.Hidden({ notify });
+        return RefreshValue.Hidden({ notify, statusText: "Usage is hidden in Cosmic UI" });
+      if (!isOpenAISubscriptionModel(ctx, cfg))
+        return RefreshValue.Hidden({ notify, statusText: HIDDEN_USAGE_STATUS_TEXT });
       if (
         !request.force &&
         !request.notify &&
@@ -241,46 +245,29 @@ export const makeUsageRefreshController = Effect.fn("UsageRefreshController.make
       const outcome = yield* options.fetchOutcome(ctx);
       return RefreshValue.Fetched({ outcome, notify, fetchedAt: now });
     }),
-    commit: (value) =>
-      Match.valueTags(value, {
-        Skipped: () => Effect.void,
-        Disabled: ({ notify }) => installHidden("Usage is hidden in Cosmic UI", notify),
-        Hidden: ({ notify }) => installHidden(HIDDEN_USAGE_STATUS_TEXT, notify),
-        Fetched: ({ outcome, notify, fetchedAt }) =>
-          Match.valueTags(outcome, {
-            Missing: () =>
-              Effect.logWarning(`${LOG_LABEL} usage recovery: credentials_missing.`).pipe(
-                Effect.andThen(
-                  installUnavailable(
-                    { message: "Sign in with /login openai-codex" },
-                    fetchedAt,
-                    notify,
-                  ),
-                ),
-              ),
-            Failure: (failure) =>
-              Effect.logWarning(`${LOG_LABEL} usage recovery: refresh_failed.`).pipe(
-                Effect.andThen(installUnavailable(failure, fetchedAt, notify)),
-              ),
-            Success: ({ snapshot, accountId, tokenDigest }) =>
-              installState(
-                (current) => ({
-                  ...current,
-                  eligible: true,
-                  modelKey: hostModelKey(MutableRef.get(context)),
-                  snapshot: options.backgroundEnabled?.() === false ? undefined : snapshot,
-                  tokenDigest,
-                  statusText: formatUsageDetails(snapshot, fetchedAt),
-                  error: undefined,
-                  updatedAt: fetchedAt,
-                  lastFetchAt: fetchedAt,
-                  accountId,
-                  authFound: true,
-                }),
-                notify,
-              ),
+    commit: Effect.fnUntraced(function* (value) {
+      if (RefreshValue.$is("Skipped")(value)) return;
+      if (RefreshValue.$is("Hidden")(value)) {
+        yield* installState(
+          (current) => ({
+            ...initialProjection(),
+            config: current.config,
+            authPath: current.authPath,
+            statusText: value.statusText,
           }),
-      }),
+          value.notify,
+        );
+        return;
+      }
+      const { outcome, notify, fetchedAt } = value;
+      if (!UsageFetchOutcome.$is("Success")(outcome)) {
+        const reason = UsageFetchOutcome.$is("Missing")(outcome)
+          ? "credentials_missing"
+          : "refresh_failed";
+        yield* Effect.logWarning(`${LOG_LABEL} usage recovery: ${reason}.`);
+      }
+      yield* installState((current) => fetchedState(current, outcome, fetchedAt), notify);
+    }),
     spanName: `${SPAN_PREFIX}.refresh`,
   });
   const refresh = (request: RefreshRequest = {}) =>

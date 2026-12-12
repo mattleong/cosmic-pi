@@ -131,6 +131,17 @@ describe("shared settings surface", () => {
   });
 });
 
+const textPanel = (lines: string[], done = () => {}, height?: number) =>
+  new TextPanelComponent({
+    title: "Panel",
+    theme: plainTheme,
+    lines,
+    done,
+    maxHeight: height === undefined ? undefined : () => height,
+  });
+const bodyOf = (line: string) =>
+  Arr.map(textPanel([line]).render(57), (row) => Str.trim(Fn.pipe(row, Str.replace(/│/gu, ""))));
+
 describe("text panel", () => {
   it("returns to the settings list when closed from a settings row", () => {
     const { press, text } = surfaceFor([
@@ -156,11 +167,10 @@ describe("text panel", () => {
   });
 
   const lines = Array.from({ length: 30 }, (_, index) => `Line ${index + 1}`);
-
   it("closes only on exit keys, never on any key", () => {
     for (const key of [ESC, "q", "\u0003"]) {
       const done = vi.fn();
-      const panel = new TextPanelComponent({ title: "Panel", theme: plainTheme, lines, done });
+      const panel = textPanel(lines, done);
       for (const other of ["x", " ", "\r", "j"]) panel.handleInput(other);
       expect(done).not.toHaveBeenCalled();
       panel.handleInput(key);
@@ -169,13 +179,7 @@ describe("text panel", () => {
   });
 
   it("scrolls to reveal every line when the panel is shorter than its content", () => {
-    const panel = new TextPanelComponent({
-      title: "Panel",
-      theme: plainTheme,
-      lines,
-      done: () => undefined,
-      maxHeight: () => 8,
-    });
+    const panel = textPanel(lines, undefined, 8);
     const shown = () => Arr.join(panel.render(40), "\n");
     expect(panel.render(40)).toHaveLength(8);
     expect(shown()).not.toContain("Line 30");
@@ -187,12 +191,7 @@ describe("text panel", () => {
   });
 
   it("breaks an over-long path after a slash instead of inside a name", () => {
-    const panel = new TextPanelComponent({
-      title: "Panel",
-      theme: plainTheme,
-      lines: ["    /Users/someone/.pi/agent/code-previews.json"],
-      done: () => undefined,
-    });
+    const panel = textPanel(["    /Users/someone/.pi/agent/code-previews.json"]);
     const shown = Arr.join(panel.render(40), "\n");
     expect(shown).toContain("code-previews.json");
     expect(shown).toContain("/agent/");
@@ -200,15 +199,7 @@ describe("text panel", () => {
 
   it("starts a wide hyphenated name beside its label and breaks it after a hyphen", () => {
     const name = "billing-and-invoicing-migration-review-follow-up-for-the-legacy-ledger-export-v2";
-    const panel = new TextPanelComponent({
-      title: "Panel",
-      theme: plainTheme,
-      lines: [`✗ Agent ${name}: disabled`],
-      done: () => undefined,
-    });
-    const body = Arr.map(panel.render(57), (line) =>
-      Str.trim(Fn.pipe(line, Str.replace(/│/gu, ""))),
-    );
+    const body = bodyOf(`✗ Agent ${name}: disabled`);
     const first = Option.getOrThrow(Arr.findFirst(body, Str.startsWith("✗ Agent")));
     expect(first).not.toBe("✗ Agent");
     const parts = Arr.filter(body, (line) => /[a-z]-/u.test(line));
@@ -217,28 +208,14 @@ describe("text panel", () => {
   });
 
   it("breaks a row of facts between whole facts before it breaks between words", () => {
-    const panel = new TextPanelComponent({
-      title: "Panel",
-      theme: plainTheme,
-      lines: ["  Collapsed tool calls: compact · changes apply after /reload"],
-      done: () => undefined,
-    });
-    const body = Arr.map(panel.render(57), (line) =>
-      Str.trim(Fn.pipe(line, Str.replace(/│/gu, ""))),
-    );
+    const body = bodyOf("  Collapsed tool calls: compact · changes apply after /reload");
     expect(body).toContain("Collapsed tool calls: compact");
     expect(body).toContain("· changes apply after /reload");
   });
 
   it("wraps long lines instead of clipping them", () => {
     const words = Array.from({ length: 20 }, (_, index) => `word${index}`);
-    const panel = new TextPanelComponent({
-      title: "Panel",
-      theme: plainTheme,
-      lines: [Arr.join(words, " ")],
-      done: () => undefined,
-    });
-    const rendered = panel.render(30);
+    const rendered = textPanel([Arr.join(words, " ")]).render(30);
     for (const line of rendered) expect(visibleWidth(line)).toBeLessThanOrEqual(30);
     const shown = Arr.join(rendered, " ");
     for (const word of words) expect(shown).toContain(word);

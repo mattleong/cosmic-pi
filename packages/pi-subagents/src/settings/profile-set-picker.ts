@@ -2,13 +2,9 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import { paneSize, type DashboardPaneHost } from "./ui/two-pane-frame.ts";
 import { matchesKey, type Component, type Focusable } from "@earendil-works/pi-tui";
-import {
-  decodeFullScreenPrintable,
-  pageSteps,
-  type FullScreenAction,
-} from "pi-cosmic-ui/manager/keymap";
+import { decodeFullScreenPrintable, pageSteps } from "pi-cosmic-ui/manager/keymap";
 import { listDetailMotionFromAction } from "pi-cosmic-ui/manager/list-detail";
 import { ListDetailShell } from "pi-cosmic-ui/manager/list-detail-shell";
 import type { SubagentConfigScope } from "../config/store.ts";
@@ -33,7 +29,6 @@ import { selectChoice } from "./ui/profile-workspace-selectors.ts";
 import { withoutNavigationKeys } from "./ui/profile-workspace-keys.ts";
 import {
   SearchableSelectPage,
-  type SearchableSelectHostOptions,
   type SearchableSelectPageChoice,
   type SearchableSelectPageOptions,
 } from "pi-cosmic-ui/manager/searchable-select";
@@ -48,19 +43,9 @@ export type ProfileSetPickerAction =
   | { readonly action: "delete"; readonly target: PersistentProfileSetRef }
   | { readonly action: "save-session" };
 
-interface ProfileSetPickerOptions
-  extends
-    Pick<
-      SearchableSelectHostOptions,
-      "getHeight" | "requestRender" | "matchesKeybinding" | "keybindingLabel"
-    >,
-    ProfileEditorModels {
-  readonly theme: Theme;
-  /** The whole surface's height, which with the width decides how panes are arranged. */
-  readonly getFrameHeight?: (() => number) | undefined;
+interface ProfileSetPickerOptions extends DashboardPaneHost, ProfileEditorModels {
   readonly inspection: ProfileSettingsInspection;
   readonly projectTrusted: boolean;
-  /** The parent's model and reasoning, which inherited candidates run with. */
   readonly close: (action: ProfileSetPickerAction | undefined) => void;
 }
 
@@ -199,10 +184,6 @@ export class ProfileSetPickerComponent implements Component, Focusable {
     this.menu = undefined;
   }
 
-  private get keymap() {
-    return this.shell.keymap;
-  }
-
   /** Entries the filter keeps, notes included, in display order. */
   private entries(): ReadonlyArray<ProfileSetPickerEntry> {
     const query = Fn.pipe(this.query, Str.trim, Str.toLocaleLowerCase());
@@ -235,11 +216,14 @@ export class ProfileSetPickerComponent implements Component, Focusable {
     if (this.shell.select(index, this.ids()).changed) this.previewAtTop = true;
   }
 
-  /** Selects the default set, or the first set, with the list focused. */
-  private reset(): void {
-    this.select(initialProfileSetPickerIndex(this.selectable()));
+  /** A search starts at the first set. Leaving it returns to the default. */
+  private reset(searching = false): void {
+    this.searching = searching;
+    this.query = "";
+    this.select(searching ? 0 : initialProfileSetPickerIndex(this.selectable()));
     if (this.shell.state.pane === "detail")
       this.shell.applyMotion("back", { rowCount: 0, hasSelection: false });
+    if (searching) this.message = undefined;
   }
 
   private renderSoon(): void {
@@ -271,7 +255,7 @@ export class ProfileSetPickerComponent implements Component, Focusable {
       return;
     }
     this.message = undefined;
-    this.keymap.resetChord();
+    this.shell.keymap.resetChord();
     this.menu = savedSetMenuPage(entry, {
       ...this.options,
       select: (action) => {
@@ -287,26 +271,34 @@ export class ProfileSetPickerComponent implements Component, Focusable {
     this.renderSoon();
   }
 
-  private moveSearchSelection(action: FullScreenAction): boolean {
-    if (!isListMotion(action)) return false;
-    this.select(
-      nextListMotionIndex(
-        action,
-        this.shell.state.selected,
-        this.selectable().length,
-        pageSteps(this.options.getHeight() - 8),
-      ),
-    );
-    return true;
-  }
-
-  private handleSearchAction(action: FullScreenAction): void {
-    if (this.moveSearchSelection(action)) return;
-    if (action === "cancel") {
-      this.searching = false;
-      this.query = "";
-      this.reset();
-    } else if (action === "confirm") {
+  private search(data: string): void {
+    const result = this.shell.keymap.resolve(data, {
+      mode: "search",
+      matchesKeybinding: this.options.matchesKeybinding,
+    });
+    if (!Predicate.isTagged(result, "Action")) {
+      if (data === "\u007f" || data === "\b") this.query = Fn.pipe(this.query, Str.slice(0, -1));
+      else {
+        const printable = decodeFullScreenPrintable(data);
+        if (!printable || printable === "/") return;
+        this.query += printable;
+      }
+      this.select(0);
+      this.message = undefined;
+      return;
+    }
+    const { action } = result;
+    if (isListMotion(action))
+      this.select(
+        nextListMotionIndex(
+          action,
+          this.shell.state.selected,
+          this.selectable().length,
+          pageSteps(this.options.getHeight() - 8),
+        ),
+      );
+    else if (action === "cancel") this.reset();
+    else if (action === "confirm") {
       const selected = this.selected();
       if (!selected) {
         this.message = { kind: "info", text: "No saved sets match this search." };
@@ -319,50 +311,27 @@ export class ProfileSetPickerComponent implements Component, Focusable {
     }
   }
 
-  private handleSearchInput(data: string): void {
-    const resolution = this.keymap.resolve(data, {
-      mode: "search",
-      matchesKeybinding: this.options.matchesKeybinding,
-    });
-    if (Predicate.isTagged(resolution, "Action")) {
-      this.handleSearchAction(resolution.action);
-    } else if (data === "\u007f" || data === "\b") {
-      this.query = Fn.pipe(this.query, Str.slice(0, -1));
-      this.select(0);
-      this.message = undefined;
-    } else {
-      const printable = decodeFullScreenPrintable(data);
-      if (printable && printable !== "/") {
-        this.query += printable;
-        this.select(0);
-        this.message = undefined;
-      }
+  handleInput(data: string): void {
+    if (this.disposed) return;
+    if (this.menu) {
+      if (!matchesKey(data, "right")) this.menu.handleInput(data);
+      return;
     }
-    this.renderSoon();
-  }
-
-  private startSearch(): void {
-    this.searching = true;
-    this.query = "";
-    this.select(0);
-    if (this.shell.state.pane === "detail")
-      this.shell.applyMotion("back", { rowCount: 0, hasSelection: false });
-    this.message = undefined;
-    this.renderSoon();
-  }
-
-  private handleNavigationInput(data: string): void {
-    const resolution = this.keymap.resolve(data, {
+    if (this.searching) {
+      this.search(data);
+      return this.renderSoon();
+    }
+    const resolution = this.shell.keymap.resolve(data, {
       mode: "navigation",
       matchesKeybinding: this.options.matchesKeybinding,
       reservedKeys: PROFILE_SET_SHORTCUTS,
     });
     if (!resolution) return;
     if (Predicate.isTagged(resolution, "Shortcut")) {
-      if (resolution.key === "u") this.activate("use-current");
-      else if (resolution.key === "a") this.openActions();
-      else this.startSearch();
-      return;
+      if (resolution.key === "u") return this.activate("use-current");
+      if (resolution.key === "a") return this.openActions();
+      this.reset(true);
+      return this.renderSoon();
     }
     const { action } = resolution;
     if (action === "confirm") this.activate("edit");
@@ -385,16 +354,6 @@ export class ProfileSetPickerComponent implements Component, Focusable {
       }
     }
     this.renderSoon();
-  }
-
-  handleInput(data: string): void {
-    if (this.disposed) return;
-    if (this.menu) {
-      if (!matchesKey(data, "right")) this.menu.handleInput(data);
-      return;
-    }
-    if (this.searching) this.handleSearchInput(data);
-    else this.handleNavigationInput(data);
   }
 
   render(width: number): string[] {
@@ -421,13 +380,7 @@ export class ProfileSetPickerComponent implements Component, Focusable {
         menu: this.menu,
         prompt,
       },
-      {
-        theme: this.options.theme,
-        width,
-        height: this.options.getHeight(),
-        frameHeight: this.options.getFrameHeight?.() ?? this.options.getHeight(),
-        keybindingLabel: this.options.keybindingLabel,
-      },
+      paneSize(this.options, width),
     );
   }
 

@@ -3,13 +3,13 @@ import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
+import { runLock } from "./internal.ts";
 import { isHighSurrogate, isLowSurrogate } from "pi-cosmic-core/text";
 import { revisionSummary } from "../workspace/diffstat.ts";
 import type {
   WorkspacePreparation,
   WorkspaceRevision,
   WorkspaceRevisionMetadata,
-  WorkspaceSettledTarget,
 } from "../workspace/model.ts";
 import type { WorkspaceServiceContract } from "../workspace/service.ts";
 import { invalidRequest as invalid, type SubagentError, withGuidance } from "./errors.ts";
@@ -75,10 +75,12 @@ const pageEnd = (text: string, offset: number) => {
   return end - 1;
 };
 
-const engineRecord = (service: WorkspaceServiceContract, { handle }: WorkspaceBinding) =>
-  service
-    .inspect({ workspaceId: handle.workspaceId, ownerId: handle.ownerId })
-    .pipe(Effect.mapError(mapWorkspaceError));
+const targetOf = ({ handle: { workspaceId, ownerId } }: WorkspaceBinding) => ({
+  workspaceId,
+  ownerId,
+});
+const engineRecord = (service: WorkspaceServiceContract, binding: WorkspaceBinding) =>
+  service.inspect(targetOf(binding)).pipe(Effect.mapError(mapWorkspaceError));
 
 const staleRevision = () =>
   invalid(
@@ -86,9 +88,9 @@ const staleRevision = () =>
     "The proposal changed since that revision; review it again.\nThe requested revision is no longer the proposal's current revision.",
   );
 
-const engineRevision = (service: WorkspaceServiceContract, { handle }: WorkspaceBinding) =>
+const engineRevision = (service: WorkspaceServiceContract, binding: WorkspaceBinding) =>
   service
-    .revision({ workspaceId: handle.workspaceId, ownerId: handle.ownerId })
+    .revision(targetOf(binding))
     .pipe(
       Effect.mapError(mapWorkspaceError),
       Effect.filterOrFail(Predicate.isNotUndefined, staleRevision),
@@ -118,6 +120,7 @@ export function workspaceReviewOperations(
   publish: Effect.Effect<void>,
 ) {
   const { records, withLock, state, requireBinding, requireEngine, operations } = context;
+  const locked = runLock(withLock);
   const { worktreeCreate, excludeTrees } = context;
   const checkout = integrationTarget(context);
   /** Marks the binding busy for `use`, so resume, revise, and other operations refuse it. */
@@ -127,34 +130,22 @@ export function workspaceReviewOperations(
     use: (held: HeldBinding) => Effect.Effect<A, SubagentError>,
   ): Effect.Effect<A, SubagentError> =>
     Effect.acquireUseRelease(
-      withLock(
-        requireBinding(workspaceId, caller).pipe(
-          Effect.flatMap((binding) =>
-            Effect.suspend(() => {
-              const held = holdBindingLocked(state.bindings, binding);
-              return held ? Effect.succeed(held) : Effect.fail(workspaceBusyError());
-            }),
-          ),
-        ),
-      ),
+      locked.gen(function* () {
+        const binding = yield* requireBinding(workspaceId, caller);
+        const held = holdBindingLocked(state.bindings, binding);
+        if (!held) return yield* workspaceBusyError();
+        return held;
+      }),
       use,
-      (held) => withLock(Effect.sync(() => releaseBindingLocked(held))),
+      (held) => locked.sync(() => releaseBindingLocked(held)),
     );
-  const operate = <A>(
-    workspaceId: string,
-    caller: string,
-    use: (held: HeldBinding) => Effect.Effect<A, SubagentError>,
-  ): Effect.Effect<A, SubagentError> => operations.withPermits(1)(hold(workspaceId, caller, use));
+  const operate: typeof hold = (...args) => operations.withPermits(1)(hold(...args));
   const reviewedRevision = Effect.fn("SubagentWorkspace.reviewedRevision")(function* (
     service: WorkspaceServiceContract,
     binding: WorkspaceBinding,
     revisionId: string | undefined,
   ): Effect.fn.Return<WorkspaceRevision, SubagentError> {
-    const target: WorkspaceSettledTarget = {
-      workspaceId: binding.handle.workspaceId,
-      ownerId: binding.handle.ownerId,
-      processCleanupConfirmed: true,
-    };
+    const target = { ...targetOf(binding), processCleanupConfirmed: true as const };
     if (revisionKnowledge(binding)?.kind === "reopened") {
       if (revisionId) return yield* staleRevision();
       yield* service.revise(target).pipe(Effect.mapError(mapWorkspaceError));
@@ -178,45 +169,26 @@ export function workspaceReviewOperations(
   ): Effect.fn.Return<WorkspaceRevision, SubagentError> {
     const reopened = revisionKnowledge(binding)?.kind === "reopened" && !revisionId;
     const revision = yield* reviewedRevision(service, binding, revisionId);
-    yield* withLock(
-      heldLocked.pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            if (reopened) updateKnowledge(binding, () => ({ kind: "unreviewed" }));
-          }),
-        ),
-      ),
-    );
+    yield* locked.gen(function* () {
+      yield* heldLocked;
+      if (reopened) updateKnowledge(binding, () => ({ kind: "unreviewed" }));
+    });
     return revision;
   });
   /**
    * Prepares the revision. The preparation isn't integrable until the caller records it, after
-   * `provisionHeld` runs its WorktreeCreate hooks when it is for testing.
+   * its WorktreeCreate hooks have run when it is for testing.
    */
   const prepareHeld = Effect.fn("SubagentWorkspace.prepareHeld")(function* (
     service: WorkspaceServiceContract,
     { binding }: HeldBinding,
     revisionId: string,
   ): Effect.fn.Return<WorkspacePreparation, SubagentError> {
-    yield* withLock(Effect.sync(() => updateKnowledge(binding, withoutPreparation)));
+    yield* locked.sync(() => updateKnowledge(binding, withoutPreparation));
     return yield* service
-      .prepare({
-        workspaceId: binding.handle.workspaceId,
-        ownerId: binding.handle.ownerId,
-        revisionId,
-      })
+      .prepare({ ...targetOf(binding), revisionId })
       .pipe(Effect.mapError(mapWorkspaceError));
   });
-  /** Runs the WorktreeCreate hooks in a held binding's prepared tree. */
-  const provisionHeld = (
-    service: WorkspaceServiceContract,
-    { binding }: HeldBinding,
-    preparation: WorkspacePreparation,
-  ): Effect.Effect<void, SubagentError> =>
-    runWorktreeCreateHooks(service, worktreeCreate, binding.handle, {
-      preparationId: preparation.preparationId,
-      runId: binding.record?.view.id,
-    });
   /** Records a held binding's preparation under the run lock. */
   const markPrepared = (
     { binding, heldLocked }: HeldBinding,
@@ -224,9 +196,7 @@ export function workspaceReviewOperations(
     origin: "prepare" | "apply",
   ) =>
     heldLocked.pipe(
-      Effect.andThen(
-        Effect.sync(() => updateKnowledge(binding, withPreparation(preparation, origin))),
-      ),
+      Effect.map(() => updateKnowledge(binding, withPreparation(preparation, origin))),
     );
   /**
    * Like integration, destructive cleanup keeps admission out of the workspace's trees from the
@@ -267,13 +237,11 @@ export function workspaceReviewOperations(
             integrating ? checkout.holdTarget(workspaceId, artifact.handle, discard) : discard,
           ).pipe(
             Effect.andThen(
-              withLock(
-                Effect.suspend(() => {
-                  settleBinding(binding, { phase: "finished", outcome });
-                  recordWorkspaceOutcomeLocked(binding, { status: outcome });
-                  return publish;
-                }),
-              ),
+              locked.gen(function* () {
+                settleBinding(binding, { phase: "finished", outcome });
+                recordWorkspaceOutcomeLocked(binding, { status: outcome });
+                yield* publish;
+              }),
             ),
           ),
         ),
@@ -297,25 +265,20 @@ export function workspaceReviewOperations(
         const current = yield* settledRevision(service, held, options.revisionId);
         const text = revisionReviewText(current);
         const { diff: _diff, ...revision } = current;
-        return yield* withLock(
-          Effect.gen(function* () {
-            yield* heldLocked;
-            if (offset > text.length)
-              return yield* invalid(
-                "workspace_diff_bounds",
-                "Review offset exceeds this revision.",
-              );
-            const nextOffset = pageEnd(text, offset);
-            updateKnowledge(binding, (knowledge) => reviewed(knowledge, revision.revisionId));
-            return {
-              ...revision,
-              text: Fn.pipe(text, Str.slice(offset, nextOffset)),
-              offset,
-              totalChars: text.length,
-              ...(nextOffset < text.length && { nextOffset }),
-            };
-          }),
-        );
+        return yield* locked.gen(function* () {
+          yield* heldLocked;
+          if (offset > text.length)
+            return yield* invalid("workspace_diff_bounds", "Review offset exceeds this revision.");
+          const nextOffset = pageEnd(text, offset);
+          updateKnowledge(binding, (knowledge) => reviewed(knowledge, revision.revisionId));
+          return {
+            ...revision,
+            text: Fn.pipe(text, Str.slice(offset, nextOffset)),
+            offset,
+            totalChars: text.length,
+            ...(nextOffset < text.length && { nextOffset }),
+          };
+        });
       }),
     );
   });
@@ -329,13 +292,14 @@ export function workspaceReviewOperations(
       Effect.gen(function* () {
         const { binding } = held;
         const { revision } = yield* engineRecord(service, binding);
-        const reopened = yield* withLock(
-          Effect.sync(() => revisionKnowledge(binding)?.kind === "reopened"),
-        );
+        const reopened = yield* locked.sync(() => revisionKnowledge(binding)?.kind === "reopened");
         if (reopened || revision?.revisionId !== revisionId) return yield* staleRevision();
         // The careful path leaves testing to the parent in the prepared tree.
         const preparation = yield* prepareHeld(service, held, revisionId);
-        yield* provisionHeld(service, held, preparation);
+        yield* runWorktreeCreateHooks(service, worktreeCreate, binding.handle, {
+          preparationId: preparation.preparationId,
+          runId: binding.record?.view.id,
+        });
         yield* withLock(markPrepared(held, preparation, "prepare"));
         return { ...preparation, leftOutPaths: revision.uncapturedPaths ?? [] };
       }),

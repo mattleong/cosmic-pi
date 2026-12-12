@@ -133,11 +133,6 @@ const LIVE_CHILD_BRIDGE_BOUNDARIES: SubagentChildBridgeBoundaries = {
 };
 const encodeQuestionnaireOutcome = Schema.encodeSync(QuestionnaireOutcomeSchema);
 
-interface ProxyCallOptions {
-  readonly onInterruption?: (() => void) | undefined;
-  readonly backstop?: ProxyWaitBackstop | undefined;
-}
-
 const parentContactUnavailable = () => new Error("Parent contact is unavailable for this session.");
 
 interface ChildSessionInput {
@@ -190,9 +185,6 @@ export function registerSubagentChildBridge(
     pending.rejectAll("The parent subagent supervisor disconnected.");
     pendingProxy.rejectAll("The root subagent coordinator disconnected.");
   };
-  const sendCancel = (type: "proxy_cancel" | "contact_cancel", requestId: string) =>
-    ipc.sendContact({ channel: "pi-subagents", type, requestId }).pipe(Effect.ignore);
-
   const deactivate = (input: ChildSessionInput | undefined): void => {
     receipts.deactivate();
     if (input) {
@@ -207,6 +199,20 @@ export function registerSubagentChildBridge(
   const isSessionCurrent = (input: ChildSessionInput): boolean => currentSession === input;
   const isActivationCurrent = (input: ChildSessionInput, token: number): boolean =>
     isSessionCurrent(input) && input.token === token && slot.isCurrent(token);
+  const cancelRequest =
+    (
+      input: ChildSessionInput,
+      token: number,
+      type: "proxy_cancel" | "contact_cancel",
+      requestId: string,
+    ) =>
+    () => {
+      if (isActivationCurrent(input, token))
+        slot.fork(
+          ipc.sendContact({ channel: "pi-subagents", type, requestId }).pipe(Effect.ignore),
+        );
+    };
+
   const forkContact = (input: ChildSessionInput, contact: LocalPiContact): void => {
     if (isSessionCurrent(input)) slot.fork(ipc.sendContact(contact).pipe(Effect.ignore));
   };
@@ -271,9 +277,9 @@ export function registerSubagentChildBridge(
     token: number,
     encoded: SubagentProxyRequest,
     signal: AbortSignal | undefined,
-    options: ProxyCallOptions = {},
+    onInterruption?: () => void,
+    backstop?: ProxyWaitBackstop,
   ): Promise<AgentToolResult<unknown>> => {
-    const { onInterruption, backstop } = options;
     if (!isActivationCurrent(input, token))
       return Promise.reject(new Error("Subagent proxy is unavailable for this session."));
     const requestId = `proxy-${process.pid}-${nextRequest++}`;
@@ -281,41 +287,32 @@ export function registerSubagentChildBridge(
     const request = isAgentToolName(encoded.tool)
       ? encoded
       : withSubagentProxyParent(encoded, input.captureParentContext());
-    return slot
-      .run(
-        observeAwaitInterruption(
-          withProxyWaitBackstop(
-            pendingProxy.await(
-              requestId,
-              ipc.sendContact({
-                channel: "pi-subagents",
-                type: "proxy_request",
-                requestId,
-                tool: request.tool,
-                argumentsJson: request.argumentsJson,
-              }),
-              () => {
-                if (isActivationCurrent(input, token))
-                  slot.fork(sendCancel("proxy_cancel", requestId));
-              },
-            ),
-            backstop,
-          ),
-          onInterruption,
-        ),
-        signal,
+    const reply = pendingProxy.await(
+      requestId,
+      ipc.sendContact({
+        channel: "pi-subagents",
+        type: "proxy_request",
+        requestId,
+        tool: request.tool,
+        argumentsJson: request.argumentsJson,
+      }),
+      cancelRequest(input, token, "proxy_cancel", requestId),
+    );
+    const guarded = observeAwaitInterruption(
+      withProxyWaitBackstop(reply, backstop),
+      onInterruption,
+    );
+    return slot.run(guarded, signal).then((result) => {
+      if (!isActivationCurrent(input, token))
+        throw new Error("Subagent proxy is unavailable for this session.");
+      if (
+        result.structuredContent !== undefined &&
+        (!isSubagentContractTool(encoded.tool) ||
+          decodeSubagentContract(encoded.tool)(result.structuredContent) === undefined)
       )
-      .then((result) => {
-        if (!isActivationCurrent(input, token))
-          throw new Error("Subagent proxy is unavailable for this session.");
-        if (
-          result.structuredContent !== undefined &&
-          (!isSubagentContractTool(encoded.tool) ||
-            decodeSubagentContract(encoded.tool)(result.structuredContent) === undefined)
-        )
-          throw new Error("Subagent proxy returned a mismatched orchestration result.");
-        return result;
-      });
+        throw new Error("Subagent proxy returned a mismatched orchestration result.");
+      return result;
+    });
   };
 
   const registerContactParent = (
@@ -351,10 +348,7 @@ export function registerSubagentChildBridge(
                   .await(
                     requestId,
                     send,
-                    () => {
-                      if (isActivationCurrent(input, token))
-                        slot.fork(sendCancel("contact_cancel", requestId));
-                    },
+                    cancelRequest(input, token, "contact_cancel", requestId),
                     false,
                   )
                   .pipe(Effect.map((reply) => `${PARENT_REPLY_PREFIX}${clipToolReply(reply)}`))
@@ -423,10 +417,14 @@ export function registerSubagentChildBridge(
         onInterruption?: () => void,
         backstop?: ProxyWaitBackstop,
       ) =>
-        proxyCall(input, token, encodeSubagentProxyInput(toolInput), signal, {
+        proxyCall(
+          input,
+          token,
+          encodeSubagentProxyInput(toolInput),
+          signal,
           onInterruption,
           backstop,
-        });
+        );
       const scheduleAnimation: CompactAnimationScheduler = (interval, tick) =>
         isActivationCurrent(input, token) ? scheduler.schedule(interval, tick) : undefined;
       const owner = receipts.activate();

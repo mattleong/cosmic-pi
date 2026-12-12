@@ -12,7 +12,6 @@ import { SubagentConfigStore } from "../config/store.ts";
 import {
   conflict,
   restoredSessionProfileSnapshot,
-  sessionProfileSeed,
   sessionProfileSnapshot,
   patchSessionDelegationSnapshot,
   patchSessionNestingSnapshot,
@@ -31,24 +30,20 @@ import {
   type SessionProfileSnapshot,
 } from "./session-overrides.ts";
 
+type SessionEdit<Patch> = (
+  patch: Patch,
+) => Effect.Effect<SessionProfileSnapshot, SessionProfileEditError | ProjectionError>;
+
 export interface SubagentProfileServiceContract {
   readonly capture: Effect.Effect<SessionProfileSnapshot>;
   readonly withSnapshotAtRevision: <A, E, R>(
     expectedRevision: number,
     operation: (snapshot: SessionProfileSnapshot) => Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | SessionProfileConflictError, R>;
-  readonly patchSessionProfile: (
-    patch: SessionProfilePatch,
-  ) => Effect.Effect<SessionProfileSnapshot, SessionProfileEditError | ProjectionError>;
-  readonly replaceSessionProfiles: (
-    patch: SessionProfileSetPatch,
-  ) => Effect.Effect<SessionProfileSnapshot, SessionProfileEditError | ProjectionError>;
-  readonly patchSessionNesting: (
-    patch: SessionNestingPatch,
-  ) => Effect.Effect<SessionProfileSnapshot, SessionProfileEditError | ProjectionError>;
-  readonly patchSessionDelegation: (
-    patch: SessionDelegationPatch,
-  ) => Effect.Effect<SessionProfileSnapshot, SessionProfileEditError | ProjectionError>;
+  readonly patchSessionProfile: SessionEdit<SessionProfilePatch>;
+  readonly replaceSessionProfiles: SessionEdit<SessionProfileSetPatch>;
+  readonly patchSessionNesting: SessionEdit<SessionNestingPatch>;
+  readonly patchSessionDelegation: SessionEdit<SessionDelegationPatch>;
   /**
    * Records a saved writer workspace default in the session's base configuration, which /tree
    * keeps, without changing current session's revision.
@@ -150,10 +145,7 @@ const subagentProfileService = Effect.fn("SubagentProfileService.make")(function
     recordWriterWorkspaceMode: (mode) =>
       commit((current) =>
         Effect.succeed(
-          sessionProfileSnapshot(
-            { ...current.baseConfig, writerWorkspaceMode: mode },
-            sessionProfileSeed(current),
-          ),
+          sessionProfileSnapshot({ ...current.baseConfig, writerWorkspaceMode: mode }, current),
         ),
       ).pipe(Effect.asVoid),
   });

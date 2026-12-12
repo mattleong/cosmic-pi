@@ -1,7 +1,7 @@
 import {
   DELEGATION,
-  DELEGATION_DESCRIPTION,
-  DELEGATION_LABEL,
+  SCOPED_SETTINGS,
+  SCOPED_SETTING_IDS,
   INHERIT,
   isNestingField,
   NESTING_FIELDS,
@@ -19,7 +19,6 @@ import {
   type SubagentSettingValues,
 } from "./subagent-settings-options.ts";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import type { SettingItem } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
@@ -55,7 +54,6 @@ import {
   DEFAULT_MAX_ACTIVE_RUNS,
   DEFAULT_SUBAGENT_NESTING_POLICY,
   WRITER_WORKSPACE_MODES,
-  type DelegationMode,
   type SubagentNestingOverrides,
 } from "../config/schema.ts";
 import type { WriterWorkspaceInspection } from "../run/workspace-control.ts";
@@ -86,24 +84,20 @@ const settingScope = (scope: string | undefined): ProfileSettingsScope =>
 const editableScopes = (trusted: boolean): readonly ProfileSettingsScope[] =>
   trusted ? ["session", "global", "project"] : ["session", "global"];
 
-const scopeNesting = (
+const scopeConfig = (inspection: ProfileSettingsInspection, scope: ProfileSettingsScope) =>
+  scope === "session" ? inspection.session : inspection[scope]?.file;
+
+type ScopedId = keyof typeof SCOPED_SETTINGS;
+const rowId = (id: string, scope: string | undefined) =>
+  id === WORKSPACE || id === SESSION_HOST ? id : `${settingScope(scope)}:${id}`;
+
+const ownValue = (
   inspection: ProfileSettingsInspection,
   scope: ProfileSettingsScope,
-): SubagentNestingOverrides | undefined =>
-  scope === "session" ? inspection.session.nesting : inspection[scope]?.file.nesting;
-
-const scopeDelegation = (
-  inspection: ProfileSettingsInspection,
-  scope: ProfileSettingsScope,
-): DelegationMode | undefined =>
-  scope === "session" ? inspection.session.delegation : inspection[scope]?.file.delegation;
-
-const ownNestingValue = (
-  own: SubagentNestingOverrides | undefined,
-  field: NestingField,
-): string => {
-  const value = own?.[field];
-  return value === undefined ? INHERIT : String(value);
+  id: ScopedId,
+) => {
+  const own = scopeConfig(inspection, scope);
+  return String((id === DELEGATION ? own?.delegation : own?.nesting?.[id]) ?? INHERIT);
 };
 
 /**
@@ -140,11 +134,6 @@ const saveFailure =
       `Couldn't ${what}: ${failureMessage(error instanceof Error ? error.message : "", "unknown error")}`,
     );
 
-const SCOPED_SETTING_IDS: ReadonlyArray<typeof DELEGATION | NestingField> = [
-  DELEGATION,
-  ...NESTING_FIELD_IDS,
-];
-
 /** `inherit (12)` and other inherited labels mean `inherit` when chosen. */
 const inheritChoice = (value: string): string => (isInheritedSettingValue(value) ? INHERIT : value);
 
@@ -159,58 +148,31 @@ const INHERITED_FROM = {
 const defaultLimit = (id: NestingField): string =>
   String(DEFAULT_SUBAGENT_NESTING_POLICY[id] ?? DEFAULT_MAX_ACTIVE_RUNS);
 
-/** The value a scope inherits for one setting when it declares none of its own. */
-const inheritedValue = (
+/** Status uses saved values. In the picker, Project follows Global's live choices. */
+const scopedValue = (
   inspection: ProfileSettingsInspection,
   scope: ProfileSettingsScope,
-  id: typeof DELEGATION | NestingField,
-): string => {
-  const global = scope === "project" ? inspection.global.file : undefined;
-  const base = scope === "session" ? inspection.session.baseConfig : global;
-  if (id === DELEGATION) return base?.delegation ?? DEFAULT_DELEGATION_MODE;
-  const limit = base?.nesting?.[id];
-  return limit === undefined ? defaultLimit(id) : String(limit);
-};
-
-const SCOPED_SETTING_LABELS = {
-  [DELEGATION]: DELEGATION_LABEL,
-  ...Rec.map(NESTING_FIELDS, (field) => field.label),
-} as const satisfies Record<typeof DELEGATION | NestingField, string>;
-
-/** A scope's own value for one setting, or `inherit`. */
-const ownValue = (
-  inspection: ProfileSettingsInspection,
-  scope: ProfileSettingsScope,
-  id: typeof DELEGATION | NestingField,
-): string =>
-  id === DELEGATION
-    ? (scopeDelegation(inspection, scope) ?? INHERIT)
-    : ownNestingValue(scopeNesting(inspection, scope), id);
-
-/**
- * One scoped setting as a row of its scope's group, which already names the scope: `own` is the
- * scope's value or `inherit`, and `inherited` the value it takes then.
- */
-const scopedSettingItem = (
-  scope: ProfileSettingsScope,
-  id: typeof DELEGATION | NestingField,
-  own: string,
-  inherited: string,
-): SettingItem => {
-  const reloadNote = scope === "session" ? "" : " Changes apply after /reload.";
+  id: ScopedId,
+  choices?: ReadonlyMap<string, string>,
+) => {
+  const chosen = (from: ProfileSettingsScope) =>
+    choices?.get(rowId(id, from)) ?? ownValue(inspection, from, id);
+  const base = scope === "session" ? inspection.session.baseConfig : undefined;
+  const global = scope === "project" ? chosen("global") : INHERIT;
+  const inherited =
+    global !== INHERIT
+      ? global
+      : id === DELEGATION
+        ? (base?.delegation ?? DEFAULT_DELEGATION_MODE)
+        : String(base?.nesting?.[id] ?? defaultLimit(id));
+  const own = chosen(scope);
   const inheritedLabel = settingInherited(inherited);
-  const currentValue = own === INHERIT ? inheritedLabel : own;
   return {
-    id: `${scope}:${id}`,
-    label: SCOPED_SETTING_LABELS[id],
-    description: `${id === DELEGATION ? DELEGATION_DESCRIPTION : NESTING_FIELDS[id].description} Inherit uses ${INHERITED_FROM[scope]}.${reloadNote}`,
-    currentValue,
-    values: inheritChoiceValues(
-      inheritedLabel,
-      id === DELEGATION ? DELEGATION_MODES : NESTING_FIELDS[id].presets,
-      currentValue,
-    ),
-  };
+    id,
+    inheritedLabel,
+    currentValue: own === INHERIT ? inheritedLabel : own,
+    applied: own === INHERIT ? inherited : own,
+  } as const;
 };
 
 const SCOPE_GROUP_DESCRIPTIONS = {
@@ -226,26 +188,46 @@ const SCOPED_SETTING_SUMMARIES = {
   maxDirectChildren: (value) => `${value} children`,
   maxDepth: (value) => `depth ${value}`,
   maxActiveRuns: (value) => `${value} active`,
-} as const satisfies Record<typeof DELEGATION | NestingField, (value: string) => string>;
+} satisfies Record<ScopedId, (value: string) => string>;
 
-const isDefaultLimit = (id: typeof DELEGATION | NestingField, value: string): boolean =>
-  id !== DELEGATION && value === defaultLimit(id);
-
-/**
- * A scope's group value: the values its settings apply, set there or inherited, such as
- * `encouraged · depth 2`. The delegation mode always shows; limits at their defaults are left to
- * the group's rows, so the line fits a narrow row.
- */
-const scopeGroupSummary = (
-  values: ReadonlyArray<readonly [typeof DELEGATION | NestingField, string]>,
-): string =>
-  joinInline(
-    Arr.filterMap(values, ([id, applied]) =>
-      isDefaultLimit(id, applied)
-        ? Result.failVoid
-        : Result.succeed(SCOPED_SETTING_SUMMARIES[id](applied)),
-    ),
-  );
+/** Rows and summary derive on demand, including rollback after a failed optimistic save. */
+const scopeGroup = (
+  inspection: ProfileSettingsInspection,
+  scope: ProfileSettingsScope,
+  choices: ReadonlyMap<string, string>,
+): SettingsSurfaceItem => {
+  const values = () =>
+    Arr.map(SCOPED_SETTING_IDS, (id) => scopedValue(inspection, scope, id, choices));
+  const reloadNote = scope === "session" ? "" : " Changes apply after /reload.";
+  // Keep the group narrow: show delegation and only non-default limits.
+  const summary = () =>
+    joinInline(
+      Arr.flatMap(values(), ({ id, applied }) =>
+        id !== DELEGATION && applied === defaultLimit(id)
+          ? []
+          : [SCOPED_SETTING_SUMMARIES[id](applied)],
+      ),
+    );
+  return {
+    id: `group:${scope}`,
+    label: SCOPE_LABELS[scope],
+    kind: "group",
+    description: SCOPE_GROUP_DESCRIPTIONS[scope],
+    currentValue: summary(),
+    summary,
+    children: () =>
+      Arr.map(values(), ({ id, currentValue, inheritedLabel }) => {
+        const { label, description, presets } = SCOPED_SETTINGS[id];
+        return {
+          id: rowId(id, scope),
+          label,
+          description: `${description} Inherit uses ${INHERITED_FROM[scope]}.${reloadNote}`,
+          currentValue,
+          values: inheritChoiceValues(inheritedLabel, presets, currentValue),
+        };
+      }),
+  };
+};
 
 /** A saved writer workspace as its row shows it: by its label. */
 const shownWorkspace = (value: string): string => {
@@ -358,199 +340,6 @@ function subagentSettingsCommand(
         .then(() => succeeded, saveFailure("change where subagent sessions run"));
     });
 
-  const applyNesting = (
-    ctx: ExtensionCommandContext,
-    field: NestingField,
-    value: string,
-    scope: ProfileSettingsScope,
-  ): Promise<SettingsResult> => {
-    const limit = value === INHERIT ? undefined : parseLimit(field, value);
-    if (value !== INHERIT && limit === undefined) {
-      const { minimum, maximum } = NESTING_FIELDS[field];
-      return Promise.resolve(
-        failed(`${field} must be a whole number from ${minimum} to ${maximum}, or inherit`),
-      );
-    }
-    return saveToScope(
-      ctx,
-      scope,
-      "save the nesting limits",
-      (inspection) => {
-        const next = withNestingField(scopeNesting(inspection, scope), field, limit);
-        return next ? { nesting: next } : {};
-      },
-      { session: actions.patchSessionNesting, saved: actions.patchNesting },
-    );
-  };
-
-  const applyDelegation = (
-    ctx: ExtensionCommandContext,
-    value: string,
-    scope: ProfileSettingsScope,
-  ): Promise<SettingsResult> => {
-    if (value !== INHERIT && !isDelegationMode(value))
-      return Promise.resolve(
-        failed(`${DELEGATION} must be ${Arr.join(DELEGATION_MODES, ", ")}, or ${INHERIT}`),
-      );
-    return saveToScope(
-      ctx,
-      scope,
-      "save the delegation mode",
-      () => (value === INHERIT ? {} : { delegation: value }),
-      { session: actions.patchSessionDelegation, saved: actions.patchDelegation },
-    );
-  };
-
-  const statusText = (ctx: ExtensionCommandContext): Promise<string> => {
-    if (!actions.isAvailable()) return Promise.reject(new Error("Subagents are not active"));
-    const trusted = isProjectTrusted(ctx);
-    return Promise.all([actions.inspectWriterWorkspace(), actions.inspectProfiles(trusted)]).then(
-      ([workspace, inspection]) => {
-        const effective = inspection.session.effectiveConfig;
-        const inEffect = inEffectValues(workspace, inspection, actions.sessionHost());
-        const row = (id: typeof DELEGATION | NestingField, value: string) => ({
-          id,
-          label: SCOPED_SETTING_LABELS[id],
-          value,
-        });
-        const hooks = effective.hooks;
-        return settingsStatusText({
-          title: "Subagents settings",
-          sections: [
-            {
-              title: "In effect",
-              rows: [
-                { id: WORKSPACE, label: WORKSPACE_LABEL, value: inEffect[WORKSPACE] },
-                { id: SESSION_HOST, label: SESSION_HOST_LABEL, value: inEffect[SESSION_HOST] },
-                ...Arr.map(SCOPED_SETTING_IDS, (id) => row(id, inEffect[id])),
-              ],
-            },
-            ...Arr.map(editableScopes(trusted), (scope) => ({
-              title: SCOPE_LABELS[scope],
-              rows: Arr.map(SCOPED_SETTING_IDS, (id) => {
-                const own = ownValue(inspection, scope, id);
-                return row(
-                  id,
-                  own === INHERIT ? settingInherited(inheritedValue(inspection, scope, id)) : own,
-                );
-              }),
-            })),
-          ],
-          notes: [
-            `Worktree hooks: ${hooks.WorktreeCreate.length} on create and ${hooks.WorktreeRemove.length} on remove; changes apply after /reload.`,
-            ...Arr.filter([unresolvedSummary(workspace)], Predicate.isString),
-          ],
-        });
-      },
-    );
-  };
-
-  // What each row shows, kept current through the picker's saves: a scope's own value or
-  // `inherit`, and the writer workspace by its label. Inherited labels derive from it live.
-  const committed = new Map<string, string>();
-  let opened: ProfileSettingsInspection | undefined;
-  const rowId = (id: string, scope: string | undefined) =>
-    id === WORKSPACE || id === SESSION_HOST ? id : `${settingScope(scope)}:${id}`;
-
-  /** The value a scope inherits now: the project follows global's value as last saved. */
-  const liveInherited = (
-    inspection: ProfileSettingsInspection,
-    scope: ProfileSettingsScope,
-    id: typeof DELEGATION | NestingField,
-  ): string => {
-    const global = scope === "project" ? committed.get(rowId(id, "global")) : undefined;
-    if (global === undefined) return inheritedValue(inspection, scope, id);
-    return global === INHERIT ? inheritedValue(inspection, "global", id) : global;
-  };
-
-  /** A scope's own value as last chosen, or `inherit`. */
-  const chosenValue = (
-    inspection: ProfileSettingsInspection,
-    scope: ProfileSettingsScope,
-    id: typeof DELEGATION | NestingField,
-  ): string => committed.get(rowId(id, scope)) ?? ownValue(inspection, scope, id);
-
-  const scopedRow = (
-    inspection: ProfileSettingsInspection,
-    scope: ProfileSettingsScope,
-    id: typeof DELEGATION | NestingField,
-  ): SettingItem =>
-    scopedSettingItem(
-      scope,
-      id,
-      chosenValue(inspection, scope, id),
-      liveInherited(inspection, scope, id),
-    );
-
-  const shownRowValue = (id: string, scope: string | undefined): string | undefined => {
-    if (id === WORKSPACE || id === SESSION_HOST) return committed.get(id);
-    if (opened === undefined || (id !== DELEGATION && !isNestingField(id))) return undefined;
-    const from = settingScope(scope);
-    const value = chosenValue(opened, from, id);
-    return value === INHERIT ? settingInherited(liveInherited(opened, from, id)) : value;
-  };
-
-  const open = (ctx: ExtensionCommandContext, session: SettingsSession<SubagentSettingValues>) => {
-    if (!actions.isAvailable()) return Promise.resolve(OwnedSurfaceOutcome.Blocked());
-    const trusted = isProjectTrusted(ctx);
-    return Promise.all([actions.inspectWriterWorkspace(), actions.inspectProfiles(trusted)]).then(
-      ([workspace, inspection]) => {
-        const scopes = editableScopes(trusted);
-        const unresolved = unresolvedSummary(workspace);
-        opened = inspection;
-        committed.clear();
-        committed.set(WORKSPACE, WRITER_WORKSPACE_LABELS[workspace.mode]);
-        committed.set(SESSION_HOST, actions.sessionHost());
-        for (const scope of scopes)
-          for (const id of SCOPED_SETTING_IDS)
-            committed.set(rowId(id, scope), ownValue(inspection, scope, id));
-        const items: SettingItem[] = [
-          {
-            id: WORKSPACE,
-            label: WORKSPACE_LABEL,
-            description: `${WORKSPACE_DESCRIPTION}${unresolved ? ` ${unresolved}` : ""}`,
-            currentValue: WRITER_WORKSPACE_LABELS[workspace.mode],
-            values: Arr.map(WRITER_WORKSPACE_MODES, (mode) => WRITER_WORKSPACE_LABELS[mode]),
-          },
-        ];
-        const sessionHost: SettingItem = {
-          id: SESSION_HOST,
-          label: SESSION_HOST_LABEL,
-          description: SESSION_HOST_DESCRIPTION,
-          currentValue: actions.sessionHost(),
-          values: [...SESSION_HOSTS],
-        };
-        // Each scope is one group row, so the list reads by scope instead of repeating it. Its
-        // rows and summary derive on demand, so a global save shows in the project's inherited
-        // values at once.
-        const groups = Arr.map(scopes, (scope): SettingsSurfaceItem => {
-          const children = () =>
-            Arr.map(SCOPED_SETTING_IDS, (id) => scopedRow(inspection, scope, id));
-          const summary = () =>
-            scopeGroupSummary(
-              Arr.map(SCOPED_SETTING_IDS, (id) => {
-                const value = chosenValue(inspection, scope, id);
-                return [
-                  id,
-                  value === INHERIT ? liveInherited(inspection, scope, id) : value,
-                ] as const;
-              }),
-            );
-          return {
-            id: `group:${scope}`,
-            label: SCOPE_LABELS[scope],
-            kind: "group",
-            description: SCOPE_GROUP_DESCRIPTIONS[scope],
-            currentValue: summary(),
-            children,
-            summary,
-          };
-        });
-        return session.picker([...items, ...groups, sessionHost]);
-      },
-    );
-  };
-
   const apply = (
     ctx: ExtensionCommandContext,
     id: string,
@@ -560,9 +349,115 @@ function subagentSettingsCommand(
     const value = inheritChoice(chosen);
     if (id === WORKSPACE) return applyWorkspace(value);
     if (id === SESSION_HOST) return applySessionHost(value);
-    if (id === DELEGATION) return applyDelegation(ctx, value, scope);
+    const reject = (rule: string) => Promise.resolve(failed(`${id} must be ${rule}`));
+    if (id === DELEGATION) {
+      if (value !== INHERIT && !isDelegationMode(value))
+        return reject(`${Arr.join(DELEGATION_MODES, ", ")}, or ${INHERIT}`);
+      return saveToScope(
+        ctx,
+        scope,
+        "save the delegation mode",
+        () => (value === INHERIT ? {} : { delegation: value }),
+        { session: actions.patchSessionDelegation, saved: actions.patchDelegation },
+      );
+    }
     if (!isNestingField(id)) return Promise.resolve(failed(`Unknown setting: ${id}`));
-    return applyNesting(ctx, id, value, scope);
+    const limit = value === INHERIT ? undefined : parseLimit(id, value);
+    if (value !== INHERIT && limit === undefined) {
+      const { minimum, maximum } = NESTING_FIELDS[id];
+      return reject(`a whole number from ${minimum} to ${maximum}, or inherit`);
+    }
+    return saveToScope(
+      ctx,
+      scope,
+      "save the nesting limits",
+      (inspection) => {
+        const nesting = withNestingField(scopeConfig(inspection, scope)?.nesting, id, limit);
+        return nesting ? { nesting } : {};
+      },
+      { session: actions.patchSessionNesting, saved: actions.patchNesting },
+    );
+  };
+
+  const inspect = (trusted: boolean) =>
+    Promise.all([actions.inspectWriterWorkspace(), actions.inspectProfiles(trusted)]);
+
+  const statusText = (ctx: ExtensionCommandContext): Promise<string> => {
+    if (!actions.isAvailable()) return Promise.reject(new Error("Subagents are not active"));
+    const trusted = isProjectTrusted(ctx);
+    return inspect(trusted).then(([workspace, inspection]) => {
+      const effective = inspection.session.effectiveConfig;
+      const inEffect = inEffectValues(workspace, inspection, actions.sessionHost());
+      const hooks = effective.hooks;
+      return settingsStatusText({
+        title: "Subagents settings",
+        sections: [
+          {
+            title: "In effect",
+            rows: Arr.map(SUBAGENT_SETTING_DESCRIPTORS, ({ id, label }) => ({
+              id,
+              label,
+              value: inEffect[id],
+            })),
+          },
+          ...Arr.map(editableScopes(trusted), (scope) => ({
+            title: SCOPE_LABELS[scope],
+            rows: Arr.map(SCOPED_SETTING_IDS, (id) => ({
+              id,
+              label: SCOPED_SETTINGS[id].label,
+              value: scopedValue(inspection, scope, id).currentValue,
+            })),
+          })),
+        ],
+        notes: [
+          `Worktree hooks: ${hooks.WorktreeCreate.length} on create and ${hooks.WorktreeRemove.length} on remove; changes apply after /reload.`,
+          ...Arr.filter([unresolvedSummary(workspace)], Predicate.isString),
+        ],
+      });
+    });
+  };
+
+  // What each row shows, kept current through the picker's saves: a scope's own value or
+  // `inherit`, and the writer workspace by its label. Inherited labels derive from it live.
+  const committed = new Map<string, string>();
+  let opened: ProfileSettingsInspection | undefined;
+  const shownRowValue = (id: string, scope: string | undefined): string | undefined => {
+    if (id === WORKSPACE || id === SESSION_HOST) return committed.get(id);
+    if (!opened || (id !== DELEGATION && !isNestingField(id))) return undefined;
+    return scopedValue(opened, settingScope(scope), id, committed).currentValue;
+  };
+
+  const open = (ctx: ExtensionCommandContext, session: SettingsSession<SubagentSettingValues>) => {
+    if (!actions.isAvailable()) return Promise.resolve(OwnedSurfaceOutcome.Blocked());
+    const trusted = isProjectTrusted(ctx);
+    return inspect(trusted).then(([workspace, inspection]) => {
+      const scopes = editableScopes(trusted);
+      const unresolved = unresolvedSummary(workspace);
+      opened = inspection;
+      committed.clear();
+      committed.set(WORKSPACE, WRITER_WORKSPACE_LABELS[workspace.mode]);
+      committed.set(SESSION_HOST, actions.sessionHost());
+      for (const scope of scopes)
+        for (const id of SCOPED_SETTING_IDS)
+          committed.set(rowId(id, scope), ownValue(inspection, scope, id));
+      return session.picker([
+        {
+          id: WORKSPACE,
+          label: WORKSPACE_LABEL,
+          description: `${WORKSPACE_DESCRIPTION}${unresolved ? ` ${unresolved}` : ""}`,
+          currentValue: WRITER_WORKSPACE_LABELS[workspace.mode],
+          values: Arr.map(WRITER_WORKSPACE_MODES, (mode) => WRITER_WORKSPACE_LABELS[mode]),
+        },
+        ...Arr.map(scopes, (scope) => scopeGroup(inspection, scope, committed)),
+        {
+          id: SESSION_HOST,
+          label: SESSION_HOST_LABEL,
+          description: SESSION_HOST_DESCRIPTION,
+          currentValue: actions.sessionHost(),
+          values: [...SESSION_HOSTS],
+        },
+      ]);
+    });
   };
 
   // Help lists each setting's value in effect; the shared shell reads it synchronously, so it is
@@ -570,10 +465,7 @@ function subagentSettingsCommand(
   let helpValues: SubagentSettingValues | undefined;
   const loadHelpValues = (ctx: ExtensionCommandContext): Promise<void> =>
     actions.isAvailable()
-      ? Promise.all([
-          actions.inspectWriterWorkspace(),
-          actions.inspectProfiles(isProjectTrusted(ctx)),
-        ]).then(
+      ? inspect(isProjectTrusted(ctx)).then(
           ([workspace, inspection]) => {
             helpValues = inEffectValues(workspace, inspection, actions.sessionHost());
             return undefined;

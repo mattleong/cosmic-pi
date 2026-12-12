@@ -31,9 +31,12 @@ import {
   taskWait,
 } from "./support/task-service-double.ts";
 
+const id = "task-0000000001";
+const logs = { action: "logs", id } as const;
+const waitForOutput = { action: "wait", id, until: "output" } as const;
+
 const bufferService = (buffer: LogBuffer): Partial<BackgroundTaskServiceContract> => ({
-  logs: (request) =>
-    Effect.succeed(taskLogs(readLogBuffer("task-0000000001", buffer, "running", request))),
+  logs: (request) => Effect.succeed(taskLogs(readLogBuffer(id, buffer, "running", request))),
 });
 
 // A logs result's text after its header and notice lines, exactly as returned.
@@ -67,10 +70,7 @@ describe("shared background task command", () => {
       const pages: string[] = [];
       let cursor = 0;
       for (let page = 0; page < 20; page++) {
-        const result = yield* executeLogs(
-          { action: "logs", id: "task-0000000001", afterCursor: cursor },
-          service,
-        );
+        const result = yield* executeLogs({ ...logs, afterCursor: cursor }, service);
         expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(DEFAULT_MAX_BYTES);
         const next = result.details.logs.nextCursor;
         expect(Str.split(result.text, "\n")[0]).toContain(`cursor=${next} `);
@@ -89,10 +89,7 @@ describe("shared background task command", () => {
       expect(pages.length).toBeGreaterThan(1);
       expect(Arr.join(pages, "")).toBe(`${Arr.join(lines, "\n")}\n`);
 
-      const { contract } = yield* executeWith(
-        { action: "logs", id: "task-0000000001", afterCursor: 0 },
-        service,
-      );
+      const { contract } = yield* executeWith({ ...logs, afterCursor: 0 }, service);
       expect(contract).toMatchObject({
         output: `${Arr.join(lines, "\n")}\n`,
         truncated: false,
@@ -110,10 +107,7 @@ describe("shared background task command", () => {
       const outputs: string[] = [];
       let cursor = 0;
       for (let page = 0; page < 5 && cursor < buffer.latestCursor; page++) {
-        const { contract } = yield* executeLogs(
-          { action: "logs", id: "task-0000000001", afterCursor: cursor },
-          service,
-        );
+        const { contract } = yield* executeLogs({ ...logs, afterCursor: cursor }, service);
         expect(Buffer.byteLength(contract.output)).toBeLessThanOrEqual(
           MAX_CONTRACT_LOG_OUTPUT_BYTES,
         );
@@ -131,10 +125,7 @@ describe("shared background task command", () => {
       const buffer = new LogBuffer();
       const lines = Array.from({ length: 300 }, (_, index) => `line ${index + 1}`);
       buffer.append("stdout", `${Arr.join(lines, "\n")}\n`, 0, 1 << 20);
-      const result = yield* executeLogs(
-        { action: "logs", id: "task-0000000001" },
-        bufferService(buffer),
-      );
+      const result = yield* executeLogs(logs, bufferService(buffer));
       const [header, notice] = Str.split(result.text, "\n");
       expect(header).toBe(
         `[task-0000000001 state=running cursor=${buffer.latestCursor} earliest=0]`,
@@ -154,10 +145,7 @@ describe("shared background task command", () => {
         truncated: true,
       });
 
-      const all = yield* executeWith(
-        { action: "logs", id: "task-0000000001", afterCursor: 0 },
-        bufferService(buffer),
-      );
+      const all = yield* executeWith({ ...logs, afterCursor: 0 }, bufferService(buffer));
       expect(all.details).not.toHaveProperty("truncation");
       expect(all.contract).toMatchObject({
         output: `${Arr.join(lines, "\n")}\n`,
@@ -171,11 +159,7 @@ describe("shared background task command", () => {
       const buffer = new LogBuffer();
       for (let index = 0; index < 8; index++)
         buffer.append("stdout", `${Fn.pipe(String(index), Str.repeat(3_000))}\n`, index, 4 * 3_097);
-      const result = yield* executeLogs(
-        { action: "logs", id: "task-0000000001", afterCursor: 0 },
-        bufferService(buffer),
-        8_000,
-      );
+      const result = yield* executeLogs({ ...logs, afterCursor: 0 }, bufferService(buffer), 8_000);
       expect(result.details).toMatchObject({
         logs: { nextCursor: 6, earliestAvailableCursor: 4, droppedBytes: 4 * 3_001 },
         truncation: { omitted: "later", omittedBytes: 2 * 3_001, resumeAfterCursor: 6 },
@@ -203,7 +187,7 @@ describe("shared background task command", () => {
       const service = bufferService(buffer);
       const read = (window: { readonly afterCursor?: number; readonly tailLines?: number }) =>
         Effect.gen(function* () {
-          const args = { action: "logs", id: "task-0000000001", ...window } as const;
+          const args = { ...logs, ...window } as const;
           const result = yield* executeLogs(args, service);
           return { ...result, issues: summarize(args, result)?.issues ?? [] };
         });
@@ -244,8 +228,7 @@ describe("shared background task command", () => {
           .append("stdout", `${Fn.pipe("x", Str.repeat(2_999))}\n`, index, 1 << 22);
       }
       const service = bufferService(buffer);
-      const read = (afterCursor: number) =>
-        executeLogs({ action: "logs", id: "task-0000000001", afterCursor }, service);
+      const read = (afterCursor: number) => executeLogs({ ...logs, afterCursor }, service);
 
       const textPages: number[] = [];
       for (let cursor = 0; cursor < buffer.latestCursor; ) {
@@ -274,7 +257,7 @@ describe("shared background task command", () => {
       for (let index = 0; index <= 5_000; index++)
         buffer.append("stdout", "abc\n", index, BACKGROUND_LOG_BOUNDS.eventOverheadBytes + 4);
       const { contract, text } = yield* executeLogs(
-        { action: "logs", id: "task-0000000001", afterCursor: 1 },
+        { ...logs, afterCursor: 1 },
         bufferService(buffer),
       );
       expect(contract.skippedBytesIsLowerBound).toBe(true);
@@ -285,7 +268,7 @@ describe("shared background task command", () => {
 
   it.effect("tells a wait's missed output apart from output its task evicted earlier", () =>
     Effect.gen(function* () {
-      const task = taskStatus({ id: "task-0000000001", state: "running", droppedLogBytes: 9_000 });
+      const task = taskStatus({ id, state: "running", droppedLogBytes: 9_000 });
       const wait = (fields: Parameters<typeof taskWait>[2]) =>
         executeWith(
           { action: "wait", id: task.id, until: "output", contains: "ready", afterCursor: 3 },
@@ -318,10 +301,7 @@ describe("shared background task command", () => {
       const service = bufferService(buffer);
       const expected =
         "building \n[stderr] warn: a\n[stderr] warn: b\n[stderr] Error: boom\ndone\n";
-      const result = yield* executeLogs(
-        { action: "logs", id: "task-0000000001", afterCursor: 0 },
-        service,
-      );
+      const result = yield* executeLogs({ ...logs, afterCursor: 0 }, service);
       expect(logBody(result.text, result.details)).toBe(expected);
       expect(result.contract).toMatchObject({ output: expected });
       expect(backgroundLogLines(result.text, result.details)).toEqual(
@@ -333,12 +313,8 @@ describe("shared background task command", () => {
   it.effect("cuts only an event larger than a whole result, and says so", () =>
     Effect.gen(function* () {
       const text = Fn.pipe("y", Str.repeat(2_000));
-      const slice = taskLogSlice("task-0000000001", "running", [{ stream: "stdout", text }]);
-      const result = yield* executeLogs(
-        { action: "logs", id: "task-0000000001" },
-        { logs: () => Effect.succeed(slice) },
-        700,
-      );
+      const slice = taskLogSlice(id, "running", [{ stream: "stdout", text }]);
+      const result = yield* executeLogs(logs, { logs: () => Effect.succeed(slice) }, 700);
       expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(700);
       const shown = logBody(result.text, result.details);
       expect(result.details.truncation?.cutBytes).toBe(text.length - Buffer.byteLength(shown));
@@ -446,12 +422,12 @@ const recordingService = () => {
       requests.push(...args);
       return Effect.succeed(value);
     };
-  const running = taskStatus({ id: "task-0000000001", state: "running" });
+  const running = taskStatus({ id, state: "running" });
   const service: Partial<BackgroundTaskServiceContract> = {
     start: record("start", running),
     list: record("list", [running]),
     status: record("status", running),
-    logs: record("logs", taskLogSlice("task-0000000001", "running", [])),
+    logs: record("logs", taskLogSlice(id, "running", [])),
     wait: record("wait", taskWait(running, "timeout")),
     stop: record("stop", taskStop({ ...running, state: "stopped" as const, endedAt: 2 })),
     stopAll: record("stopAll", [running]),
@@ -467,22 +443,16 @@ describe("background task action parameters", () => {
   it.effect("rejects fields the action does not use before touching any task", () =>
     Effect.gen(function* () {
       const rejected: ReadonlyArray<readonly [BackgroundTaskToolInput, ReadonlyArray<string>]> = [
-        [{ action: "stop_all", id: "task-0000000001" }, ["id"]],
-        [{ action: "clear", id: "task-0000000001" }, ["id"]],
+        [{ action: "stop_all", id }, ["id"]],
+        [{ action: "clear", id }, ["id"]],
         [{ action: "clear", force: true }, ["force"]],
-        [
-          { action: "wait", id: "task-0000000001", until: "exit", timeoutSeconds: 600 },
-          ["timeoutSeconds"],
-        ],
-        [
-          { action: "logs", id: "task-0000000001", until: "output", contains: "ready" },
-          ["until", "contains"],
-        ],
-        [{ action: "list", state: "active", id: "task-0000000001" }, ["id"]],
-        [{ action: "status", id: "task-0000000001", force: true }, ["force"]],
+        [{ action: "wait", id, until: "exit", timeoutSeconds: 600 }, ["timeoutSeconds"]],
+        [{ ...logs, until: "output", contains: "ready" }, ["until", "contains"]],
+        [{ action: "list", state: "active", id }, ["id"]],
+        [{ action: "status", id, force: true }, ["force"]],
         [{ action: "start", command: "pnpm dev", waitSeconds: 5 }, ["waitSeconds"]],
-        [{ action: "status", id: "task-0000000001", notify: "exit" }, ["notify"]],
-        [{ action: "logs", id: "task-0000000001", afterCursor: 3, tailLines: 20 }, ["afterCursor"]],
+        [{ action: "status", id, notify: "exit" }, ["notify"]],
+        [{ ...logs, afterCursor: 3, tailLines: 20 }, ["afterCursor"]],
       ];
       for (const [input, fields] of rejected) {
         const { calls, service } = recordingService();
@@ -500,19 +470,17 @@ describe("background task action parameters", () => {
         { action: "start", command: "pnpm dev", cwd: ".", name: "dev", timeoutSeconds: 60 },
         { action: "start", command: "pnpm test", notify: "failure" },
         { action: "list", state: "completed" },
-        { action: "status", id: "task-0000000001" },
-        { action: "logs", id: "task-0000000001", afterCursor: 2, waitSeconds: 5 },
-        { action: "logs", id: "task-0000000001", tailLines: 20 },
+        { action: "status", id },
+        { ...logs, afterCursor: 2, waitSeconds: 5 },
+        { ...logs, tailLines: 20 },
         {
-          action: "wait",
-          id: "task-0000000001",
-          until: "output",
+          ...waitForOutput,
           contains: "ready",
           afterCursor: 2,
         },
-        { action: "wait", id: "task-0000000001", until: "output", contains: ["ready", "failed"] },
-        { action: "wait", id: "task-0000000001", until: "exit", waitSeconds: 10 },
-        { action: "stop", id: "task-0000000001", force: true },
+        { ...waitForOutput, contains: ["ready", "failed"] },
+        { action: "wait", id, until: "exit", waitSeconds: 10 },
+        { action: "stop", id, force: true },
         { action: "stop_all", force: true },
         { action: "clear" },
       ];
@@ -539,31 +507,27 @@ describe("background task argument leniency", () => {
         [
           {
             action: "wait",
-            id: "task-0000000001",
+            id,
             until: "exit",
             contains: "",
             afterCursor: 0,
             cwd: "",
           },
-          [{ id: "task-0000000001", until: "exit" }],
+          [{ id, until: "exit" }],
         ],
+        [{ action: "wait", id, until: "exit", contains: [" ", ""] }, [{ id, until: "exit" }]],
         [
-          { action: "wait", id: "task-0000000001", until: "exit", contains: [" ", ""] },
-          [{ id: "task-0000000001", until: "exit" }],
-        ],
-        [
-          { action: "wait", id: "task-0000000001", until: "output", contains: ["ready", ""] },
-          [{ id: "task-0000000001", until: "output", contains: ["ready"] }],
+          { ...waitForOutput, contains: ["ready", ""] },
+          [{ id, until: "output", contains: ["ready"] }],
         ],
         [
           {
-            action: "logs",
-            id: "task-0000000001",
+            ...logs,
             afterCursor: 3,
             tailLines: 0,
             timeoutSeconds: 0,
           },
-          [{ id: "task-0000000001", afterCursor: 3 }],
+          [{ id, afterCursor: 3 }],
         ],
       ];
       for (const [input, expected] of lenient) {
@@ -594,16 +558,14 @@ describe("background task argument leniency", () => {
     for (const contains of [" ", "\n"])
       expect(
         prepareBackgroundTaskArguments({
-          action: "wait",
-          id: "task-0000000001",
-          until: "output",
+          ...waitForOutput,
           contains,
         }),
-      ).toEqual({ action: "wait", id: "task-0000000001", until: "output", contains });
+      ).toEqual({ ...waitForOutput, contains });
   });
 
   it("accepts contains as one text or a few alternatives", () => {
-    const wait = { action: "wait", id: "task-0000000001", until: "output" } as const;
+    const wait = waitForOutput;
     for (const contains of ["ready", ["ready", " ", "failed"]])
       expect(prepareBackgroundTaskArguments({ ...wait, contains })).toEqual({ ...wait, contains });
     expect(() =>
@@ -618,12 +580,12 @@ describe("background task argument leniency", () => {
 describe("background task results", () => {
   it.effect("reports the applied wait limit and whether the setting capped it", () =>
     Effect.gen(function* () {
-      const running = taskStatus({ id: "task-0000000001", state: "running" });
+      const running = taskStatus({ id, state: "running" });
       const waitFor = (waitSeconds: number | undefined, appliedWaitSeconds: number) =>
         executeWith(
           {
             action: "wait",
-            id: "task-0000000001",
+            id,
             until: "exit",
             ...(waitSeconds !== undefined && { waitSeconds }),
           },
@@ -649,7 +611,7 @@ describe("background task results", () => {
       const elapsed = 4 * 60_000 + 12_000;
       yield* TestClock.setTime(startedAt + elapsed);
       const running = taskStatus({
-        id: "task-0000000001",
+        id,
         state: "running",
         startedAt,
         timeoutSeconds: 300,
@@ -708,7 +670,7 @@ describe("background task results", () => {
 
   it.effect("reports what an output wait found with the task's recent output", () =>
     Effect.gen(function* () {
-      const running = taskStatus({ id: "task-0000000001", state: "running", logCursor: 2 });
+      const running = taskStatus({ id, state: "running", logCursor: 2 });
       const requests: Array<Parameters<BackgroundTaskServiceContract["wait"]>[0]> = [];
       const found = {
         matchCursor: 1,
@@ -744,7 +706,7 @@ describe("background task results", () => {
   it.effect("says when an output wait ended because its task finished first", () =>
     Effect.gen(function* () {
       const failed = taskStatus({
-        id: "task-0000000001",
+        id,
         state: "failed",
         endedAt: 2,
         exitCode: 1,
@@ -772,7 +734,7 @@ describe("background task results", () => {
     Effect.gen(function* () {
       // A task can finish after a status read but before its stop lands; only the stop knows.
       const finished = taskStatus({
-        id: "task-0000000001",
+        id,
         state: "exited",
         endedAt: 2,
         exitCode: 0,
@@ -780,7 +742,7 @@ describe("background task results", () => {
       const running = taskStatus({ id: "task-0000000002", state: "running" });
       const stopped = { ...running, state: "stopped" as const, endedAt: 3, signal: "SIGTERM" };
       const noop = yield* executeWith(
-        { action: "stop", id: "task-0000000001" },
+        { action: "stop", id },
         { stop: () => Effect.succeed(taskStop(finished, true)) },
       );
       const real = yield* executeWith(
@@ -796,7 +758,7 @@ describe("background task results", () => {
       });
       expect(real.contract).toMatchObject({ action: "stop", alreadyFinished: false });
       expect(Str.split(noop.text, " ")[0]).not.toBe(Str.split(real.text, " ")[0]);
-      expect(summarize({ action: "stop", id: "task-0000000001" }, noop)?.outcome).toBe("returned");
+      expect(summarize({ action: "stop", id }, noop)?.outcome).toBe("returned");
       expect(summarize({ action: "stop", id: "task-0000000002" }, real)?.outcome).toBe("success");
     }),
   );
@@ -806,7 +768,7 @@ describe("background task results", () => {
       const submitted: string[] = [];
       const start: BackgroundTaskServiceContract["start"] = (request) => {
         submitted.push(request.command);
-        return Effect.succeed(taskStatus({ id: "task-0000000001", state: "running", ...request }));
+        return Effect.succeed(taskStatus({ id, state: "running", ...request }));
       };
       const command = "printf '<%s>\\n' 'trailing'\\ ";
       const result = yield* executeWith({ action: "start", command, name: "  echo  " }, { start });

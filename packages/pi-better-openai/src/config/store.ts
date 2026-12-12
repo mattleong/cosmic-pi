@@ -189,45 +189,37 @@ export class OpenAIConfigService extends Context.Service<OpenAIConfigService>()(
         readConfigDocument: provide(
           Ref.get(state).pipe(Effect.flatMap((config) => readRawConfig(config.configPath))),
         ),
-        observe: (consumer: ConfigConsumer) =>
-          Effect.addFinalizer(() =>
-            Ref.get(consumers).pipe(
-              Effect.flatMap((current) =>
-                current.includes(consumer)
-                  ? changes.withPermit(
-                      Ref.update(consumers, (entries) =>
-                        entries.filter((entry) => entry !== consumer),
-                      ),
-                    )
-                  : Effect.void,
-              ),
-            ),
-          ).pipe(
-            Effect.andThen(
-              changes.withPermit(
-                Effect.gen(function* () {
-                  const config = yield* Ref.get(state);
-                  yield* consumer.commit({ previous: config, config, reason: "load" });
-                  yield* Ref.update(consumers, (current) => [...current, consumer]);
-                }),
-              ),
-            ),
-          ),
-        updateSetting: (id: string, value: string) =>
-          provide(
-            prepareSettingUpdate(id, value).pipe(
-              Effect.flatMap((update) =>
-                changes.withPermit(
-                  load.pipe(Effect.flatMap((fresh) => modify(fresh, update, "setting"))),
-                ),
-              ),
-              Effect.flatMap(({ change, listeners }) =>
-                Effect.forEach(listeners, (consumer) => consumer.settled?.(change) ?? Effect.void, {
-                  discard: true,
-                }),
-              ),
-            ),
-          ),
+        observe: Effect.fnUntraced(function* (consumer: ConfigConsumer) {
+          yield* Effect.addFinalizer(() =>
+            Effect.gen(function* () {
+              if ((yield* Ref.get(consumers)).includes(consumer)) {
+                yield* changes.withPermit(
+                  Ref.update(consumers, (entries) => entries.filter((entry) => entry !== consumer)),
+                );
+              }
+            }),
+          );
+          yield* changes.withPermit(
+            Effect.gen(function* () {
+              const config = yield* Ref.get(state);
+              yield* consumer.commit({ previous: config, config, reason: "load" });
+              yield* Ref.update(consumers, (current) => [...current, consumer]);
+            }),
+          );
+        }),
+        updateSetting: Effect.fnUntraced(function* (id: string, value: string) {
+          const update = yield* prepareSettingUpdate(id, value);
+          const { change, listeners } = yield* changes.withPermit(
+            load.pipe(Effect.flatMap((fresh) => modify(fresh, update, "setting"))),
+          );
+          yield* Effect.forEach(
+            listeners,
+            (consumer) => consumer.settled?.(change) ?? Effect.void,
+            {
+              discard: true,
+            },
+          );
+        }, provide),
         persistFast: (desiredActive: OpenAIFastMode, afterCommit: Effect.Effect<void>) =>
           provide(
             changes.withPermit(

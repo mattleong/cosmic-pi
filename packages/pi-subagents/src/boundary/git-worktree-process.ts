@@ -88,12 +88,7 @@ const gitSubcommand = (args: ReadonlyArray<string>) => {
 
 /** Paths as `-z --stdin` input: each one ends with NUL. */
 export const nulTerminated = (lines: ReadonlyArray<string>) =>
-  new TextEncoder().encode(
-    Arr.join(
-      Arr.map(lines, (line) => `${line}\0`),
-      "",
-    ),
-  );
+  new TextEncoder().encode(lines.length === 0 ? "" : `${Arr.join(lines, "\0")}\0`);
 
 export type GitResult = BoundedProcessResult;
 
@@ -140,17 +135,14 @@ const gitEnvironment = (options: GitOptions | undefined) => ({
  * unconfirmed, so its artifacts are kept for recovery.
  */
 export const gitRunFailure = (error: BoundedProcessError) =>
-  error.operation === "spawn"
-    ? WorkspaceError.make({
-        operation: "git",
-        message: "Git couldn't be started.",
-        cleanupUnconfirmed: false,
-      })
-    : WorkspaceError.make({
-        operation: "git",
-        message: "Git couldn't be run; no automatic retry is safe.",
-        cleanupUnconfirmed: true,
-      });
+  WorkspaceError.make({
+    operation: "git",
+    message:
+      error.operation === "spawn"
+        ? "Git couldn't be started."
+        : "Git couldn't be run; no automatic retry is safe.",
+    cleanupUnconfirmed: error.operation !== "spawn",
+  });
 
 /** Runs Git and returns its result whatever its exit status; fails only when Git can't run. */
 export const gitResult = (cwd: string, args: ReadonlyArray<string>, options?: GitOptions) =>
@@ -268,29 +260,15 @@ export const gitFields = (cwd: string, args: ReadonlyArray<string>, options?: Gi
 
 // As a bare repository, so a command that would touch a working tree fails instead of treating
 // the Git directory as one.
-const inRepository = (repository: string, args: ReadonlyArray<string>) => [
-  "-c",
-  "core.bare=true",
-  `--git-dir=${repository}`,
-  ...args,
-];
+const inRepository =
+  <A>(run: (...parameters: Parameters<typeof git>) => A) =>
+  (repository: string, args: ReadonlyArray<string>, options?: GitOptions) =>
+    run(repository, ["-c", "core.bare=true", `--git-dir=${repository}`, ...args], options);
 
 /** Runs Git on the repository's common directory alone, never on a working tree. */
-export const repositoryGit = (
-  repository: string,
-  args: ReadonlyArray<string>,
-  options?: GitOptions,
-) => git(repository, inRepository(repository, args), options);
-export const repositoryGitResult = (
-  repository: string,
-  args: ReadonlyArray<string>,
-  options?: GitOptions,
-) => gitResult(repository, inRepository(repository, args), options);
-export const repositoryGitFields = (
-  repository: string,
-  args: ReadonlyArray<string>,
-  options?: GitOptions,
-) => gitFields(repository, inRepository(repository, args), options);
+export const repositoryGit = inRepository(git);
+export const repositoryGitResult = inRepository(gitResult);
+export const repositoryGitFields = inRepository(gitFields);
 
 export const isSharedOrForeign = (stat: { readonly mode: number; readonly uid: number }) =>
   (stat.mode & 0o077) !== 0 || (process.getuid !== undefined && stat.uid !== process.getuid());

@@ -12,7 +12,7 @@ import {
   toolArgumentPreparer,
   type ToolFieldAliases,
 } from "pi-cosmic-core/tool-arguments";
-import { Type, type Static } from "typebox";
+import { Type, type Static, type TProperties, type TObject } from "typebox";
 import { WRITER_WORKSPACE_MODES } from "../config/schema.ts";
 import { SUBAGENT_CONTEXT_MODES } from "../domain/routing.ts";
 import { MAX_CUSTOM_AGENT_NAME_CHARS, type CustomAgent } from "../profiles/agents.ts";
@@ -63,7 +63,11 @@ export const SUBAGENT_FIELD_ALIASES: ToolFieldAliases = {
   writerWorkspaceMode: "isolation",
 };
 
-const strictObjectOptions = { additionalProperties: false } as const;
+const strictObject = <Fields extends TProperties>(fields: Fields, description?: string) =>
+  Type.Object(fields, {
+    additionalProperties: false,
+    ...(description !== undefined && { description }),
+  });
 // Nonblank text is enforced by argument preparation: providers such as llama.cpp reject `pattern`.
 const nonblank = (maxLength: number) => ({ minLength: 1, maxLength }) as const;
 const nonblankString = (maxLength: number, description?: string) =>
@@ -81,7 +85,7 @@ const PROFILE_PARAMETER_DESCRIPTION = Arr.join(
   " ",
 );
 
-const ModelOverrideParameters = Type.Object(
+const ModelOverrideParameters = strictObject(
   {
     model: nonblankString(
       MAX_PROFILE_MODEL_SELECTOR_CHARS,
@@ -93,11 +97,7 @@ const ModelOverrideParameters = Type.Object(
       }),
     ),
   },
-  {
-    ...strictObjectOptions,
-    description:
-      "Run this launch on exactly this model instead of the profile's route, only when the user asks for a specific model or a failed run names its next candidate. No fallback: an unavailable model fails the launch. The profile still sets role and write intent.",
-  },
+  "Run this launch on exactly this model instead of the profile's route, only when the user asks for a specific model or a failed run names its next candidate. No fallback: an unavailable model fails the launch. The profile still sets role and write intent.",
 );
 
 // Nested children don't know the root's agents, so their schema accepts any name and the root
@@ -164,21 +164,18 @@ const startSpecFields = (agent: ReturnType<typeof nestedAgentParameter>) => ({
 });
 
 const StartSpecFields = startSpecFields(nestedAgentParameter());
-const StartSpecParameters = Type.Object(StartSpecFields, strictObjectOptions);
-const StartSpecWithoutAgentParameters = Type.Object(
-  { ...StartSpecBaseFields, ...StartSpecOptionFields },
-  strictObjectOptions,
-);
+const StartSpecParameters = strictObject(StartSpecFields);
+const StartSpecWithoutAgentParameters = strictObject({
+  ...StartSpecBaseFields,
+  ...StartSpecOptionFields,
+});
 // A model override is for a model the user asks for, and only the root talks to the user. Only
 // the root starts worktree writers, so a nested writer always shares its parent's directory.
-const NestedStartSpecParameters = Type.Object(
-  {
-    ...StartSpecBaseFields,
-    profile: Type.Optional(ProfileParameter),
-    agent: Type.Optional(nestedAgentParameter()),
-  },
-  strictObjectOptions,
-);
+const NestedStartSpecParameters = strictObject({
+  ...StartSpecBaseFields,
+  profile: Type.Optional(ProfileParameter),
+  agent: Type.Optional(nestedAgentParameter()),
+});
 
 const runIdsParameters = (maxItems: number) =>
   Type.Array(RunIdParameter, { description: "Target run IDs.", minItems: 1, maxItems });
@@ -188,35 +185,22 @@ const MessageParameters = nonblankString(
   "Nonblank feedback for the writer's next pass.",
 );
 
-const ModelsParameters = Type.Object(
-  {
-    profile: Type.Optional(
-      Type.Enum(PROFILE_IDS, {
-        description: "Optional profile to show; omit for every profile.",
-      }),
-    ),
-  },
-  strictObjectOptions,
-);
+const ModelsParameters = strictObject({
+  profile: Type.Optional(
+    Type.Enum(PROFILE_IDS, {
+      description: "Optional profile to show; omit for every profile.",
+    }),
+  ),
+});
 
-const startParameters = <
-  Spec extends
-    | typeof StartSpecParameters
-    | typeof StartSpecWithoutAgentParameters
-    | typeof NestedStartSpecParameters,
->(
-  spec: Spec,
-) =>
-  Type.Object(
-    {
-      agents: Type.Array(spec, {
-        description: "Independent subagents to launch, up to your direct-child limit.",
-        minItems: 1,
-        maxItems: MAX_START_BATCH,
-      }),
-    },
-    strictObjectOptions,
-  );
+const startParameters = <Spec extends TObject>(spec: Spec) =>
+  strictObject({
+    agents: Type.Array(spec, {
+      description: "Independent subagents to launch, up to your direct-child limit.",
+      minItems: 1,
+      maxItems: MAX_START_BATCH,
+    }),
+  });
 
 const StartParameters = startParameters(StartSpecParameters);
 const StartWithoutAgentParameters = startParameters(StartSpecWithoutAgentParameters);
@@ -235,41 +219,32 @@ export const startToolParameters = (
 ): StartToolParameters => {
   if (agents === undefined) return NESTED_START_PARAMETERS;
   if (agents.length === 0) return StartWithoutAgentParameters;
-  return startParameters(
-    Type.Object(
-      startSpecFields(
-        Type.Unsafe<string>({
-          type: "string",
-          enum: Arr.map(agents, (agent) => agent.name),
-          description: agentParameterDescription(agents),
-        }),
-      ),
-      strictObjectOptions,
-    ),
-  );
+  const configured = Type.Unsafe<string>({
+    type: "string",
+    enum: Arr.map(agents, (agent) => agent.name),
+    description: agentParameterDescription(agents),
+  });
+  return startParameters(strictObject(startSpecFields(configured)));
 };
 
 export const MAX_AWAIT_TIMEOUT_SECONDS = 3_600;
 export const DEFAULT_AWAIT_UNTIL: AwaitUntil = "all_finished";
 
-const AwaitParameters = Type.Object(
-  {
-    runIds: runIdsParameters(MAX_TARGET_RUNS),
-    until: Type.Optional(
-      Type.Enum(AWAIT_UNTIL, {
-        description:
-          "Return when all selected runs are finished (the default), or when any selected run is finished. Finished includes completed, failed, and stopped.",
-      }),
-    ),
-    // Out-of-range waits are clamped by the tool rather than rejected before it runs.
-    timeoutSeconds: Type.Optional(
-      Type.Number({
-        description: `Stop waiting after this many whole seconds, from 1 to ${formatCount(MAX_AWAIT_TIMEOUT_SECONDS)} (other values are clamped), and return the latest observation. Subagents keep running.`,
-      }),
-    ),
-  },
-  strictObjectOptions,
-);
+const AwaitParameters = strictObject({
+  runIds: runIdsParameters(MAX_TARGET_RUNS),
+  until: Type.Optional(
+    Type.Enum(AWAIT_UNTIL, {
+      description:
+        "Return when all selected runs are finished (the default), or when any selected run is finished. Finished includes completed, failed, and stopped.",
+    }),
+  ),
+  // Out-of-range waits are clamped by the tool rather than rejected before it runs.
+  timeoutSeconds: Type.Optional(
+    Type.Number({
+      description: `Stop waiting after this many whole seconds, from 1 to ${formatCount(MAX_AWAIT_TIMEOUT_SECONDS)} (other values are clamped), and return the latest observation. Subagents keep running.`,
+    }),
+  ),
+});
 
 type AwaitArgs = Static<typeof AwaitParameters>;
 
@@ -284,16 +259,13 @@ export const awaitTimeoutSeconds = (args: Pick<AwaitArgs, "timeoutSeconds">): nu
 
 export const LIFECYCLE_ACTIONS = ["interrupt", "stop"] as const;
 
-const LifecycleParameters = Type.Object(
-  {
-    action: Type.Enum(LIFECYCLE_ACTIONS, {
-      description:
-        "interrupt pauses a running run whose backend supports it; stop works on any active run.",
-    }),
-    runIds: runIdsParameters(MAX_LIFECYCLE_TARGET_RUNS),
-  },
-  strictObjectOptions,
-);
+const LifecycleParameters = strictObject({
+  action: Type.Enum(LIFECYCLE_ACTIONS, {
+    description:
+      "interrupt pauses a running run whose backend supports it; stop works on any active run.",
+  }),
+  runIds: runIdsParameters(MAX_LIFECYCLE_TARGET_RUNS),
+});
 
 export const WORKSPACE_ACTIONS = [
   "list",
@@ -304,31 +276,28 @@ export const WORKSPACE_ACTIONS = [
   "revise",
 ] as const;
 
-export const WorkspaceParameters = Type.Object(
-  {
-    action: Type.Enum(WORKSPACE_ACTIONS, {
+export const WorkspaceParameters = strictObject({
+  action: Type.Enum(WORKSPACE_ACTIONS, {
+    description:
+      "Every action but list needs workspaceId. prepare needs revisionId; revise needs message.",
+  }),
+  workspaceId: Type.Optional(RunIdParameter),
+  revisionId: Type.Optional(RunIdParameter),
+  rebase: Type.Optional(
+    Type.Boolean({
       description:
-        "Every action but list needs workspaceId. prepare needs revisionId; revise needs message.",
+        "revise only: rebuild the writer's tree from your current files first; the writer resolves any conflicts.",
     }),
-    workspaceId: Type.Optional(RunIdParameter),
-    revisionId: Type.Optional(RunIdParameter),
-    rebase: Type.Optional(
-      Type.Boolean({
-        description:
-          "revise only: rebuild the writer's tree from your current files first; the writer resolves any conflicts.",
-      }),
-    ),
-    offset: Type.Optional(
-      Type.Integer({
-        minimum: 0,
-        maximum: Number.MAX_SAFE_INTEGER,
-        description: "review paging offset, from the previous page.",
-      }),
-    ),
-    message: Type.Optional(MessageParameters),
-  },
-  strictObjectOptions,
-);
+  ),
+  offset: Type.Optional(
+    Type.Integer({
+      minimum: 0,
+      maximum: Number.MAX_SAFE_INTEGER,
+      description: "review paging offset, from the previous page.",
+    }),
+  ),
+  message: Type.Optional(MessageParameters),
+});
 
 export type SubagentWorkspaceInput = Static<typeof WorkspaceParameters>;
 
@@ -421,37 +390,31 @@ const AgentIdParameter = Type.String({
   ...nonblank(MAX_PROTOCOL_ID_CHARS),
 });
 
-const AgentReadParameters = Type.Object(
-  {
-    agentIds: Type.Optional(
-      Type.Array(AgentIdParameter, {
-        description: "Agents to read. Omit to list every agent in this session.",
-        minItems: 1,
-        maxItems: MAX_AGENT_TARGETS,
-      }),
-    ),
-    verbose: Type.Optional(
-      Type.Boolean({
-        description:
-          "Add route selection, context, process, cwd, and timing details to each named run's status card.",
-      }),
-    ),
-  },
-  strictObjectOptions,
-);
+const AgentReadParameters = strictObject({
+  agentIds: Type.Optional(
+    Type.Array(AgentIdParameter, {
+      description: "Agents to read. Omit to list every agent in this session.",
+      minItems: 1,
+      maxItems: MAX_AGENT_TARGETS,
+    }),
+  ),
+  verbose: Type.Optional(
+    Type.Boolean({
+      description:
+        "Add route selection, context, process, cwd, and timing details to each named run's status card.",
+    }),
+  ),
+});
 
-const AgentSendParameters = Type.Object(
-  {
-    to: AgentIdParameter,
-    // Only a resume takes this bound; the service bounds guidance and answers by
-    // MAX_AGENT_MESSAGE_CHARS once it knows how the message reaches its target.
-    message: nonblankString(
-      MAX_RESUME_MESSAGE_CHARS,
-      "Self-contained message; the recipient sees who sent it.",
-    ),
-  },
-  strictObjectOptions,
-);
+const AgentSendParameters = strictObject({
+  to: AgentIdParameter,
+  // Only a resume takes this bound; the service bounds guidance and answers by
+  // MAX_AGENT_MESSAGE_CHARS once it knows how the message reaches its target.
+  message: nonblankString(
+    MAX_RESUME_MESSAGE_CHARS,
+    "Self-contained message; the recipient sees who sent it.",
+  ),
+});
 
 export const AGENT_TOOL_SCHEMAS = {
   [AGENT_TOOL_NAME.read]: AgentReadParameters,

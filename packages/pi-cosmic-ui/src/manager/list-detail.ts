@@ -6,6 +6,7 @@ import { type FullScreenAction, type PageSteps } from "./keymap.ts";
 import {
   isListMotion,
   isMovementMotion,
+  nextListMotionIndex,
   movementOffset,
   type ListMotion,
 } from "./list-navigation.ts";
@@ -68,104 +69,47 @@ type ListDetailMotionResult = Data.TaggedEnum<{
 }>;
 const ListDetailMotionResult = Data.taggedEnum<ListDetailMotionResult>();
 
-type MotionFlags = Partial<{
-  resetChord: boolean;
-  scrolledDetail: boolean;
-  movedSelection: boolean;
-}>;
-
-const motionUpdate = (
-  state: ListDetailMotionState,
-  next: Partial<ListDetailMotionState>,
-  flags?: MotionFlags,
-): ListDetailMotionResult =>
-  ListDetailMotionResult.Update({
-    state: { ...state, ...next },
-    resetChord: flags?.resetChord ?? false,
-    scrolledDetail: flags?.scrolledDetail ?? false,
-    movedSelection: flags?.movedSelection ?? false,
-  });
-
-const scrollDetail = (
-  state: ListDetailMotionState,
-  context: ListDetailMotionContext,
-  delta: number,
-): ListDetailMotionResult =>
-  motionUpdate(
-    state,
-    { detailScroll: Math.max(0, Math.min(context.detailMaxScroll, state.detailScroll + delta)) },
-    { scrolledDetail: true },
-  );
-
-const selectRow = (
-  state: ListDetailMotionState,
-  context: ListDetailMotionContext,
-  index: number,
-): ListDetailMotionResult =>
-  motionUpdate(
-    state,
-    { selected: clampListIndex(index, context.rowCount) },
-    { movedSelection: true },
-  );
-
-const leaveDetail = (
-  state: ListDetailMotionState,
-  motion: "cancel" | "back",
-  browsingDetail: boolean,
-): ListDetailMotionResult =>
-  browsingDetail
-    ? motionUpdate(state, { pane: "list", details: false, detailScroll: 0 }, { resetChord: true })
-    : motion === "cancel"
-      ? ListDetailMotionResult.Close()
-      : ListDetailMotionResult.Ignored();
-
-const enterDetail = (
-  state: ListDetailMotionState,
-  context: ListDetailMotionContext,
-): ListDetailMotionResult =>
-  context.hasSelection
-    ? motionUpdate(
-        state,
-        { pane: "detail", details: context.arrangement === "single" ? true : state.details },
-        { resetChord: true },
-      )
-    : ListDetailMotionResult.Ignored();
-
-type NamedMotion = Exclude<ListDetailMotion, Parameters<typeof movementOffset>[0]>;
-type NamedMotionHandler = (
-  state: ListDetailMotionState,
-  context: ListDetailMotionContext,
-  browsingDetail: boolean,
-) => ListDetailMotionResult;
-
-const NAMED_MOTIONS = {
-  cancel: (state, _context, browsingDetail) => leaveDetail(state, "cancel", browsingDetail),
-  back: (state, _context, browsingDetail) => leaveDetail(state, "back", browsingDetail),
-  quit: () => ListDetailMotionResult.Close(),
-  forward: (state, context) => enterDetail(state, context),
-  first: (state, context, browsingDetail) =>
-    browsingDetail
-      ? scrollDetail(state, context, context.detailMaxScroll)
-      : selectRow(state, context, 0),
-  last: (state, context, browsingDetail) =>
-    browsingDetail
-      ? scrollDetail(state, context, -context.detailMaxScroll)
-      : selectRow(state, context, context.rowCount - 1),
-} satisfies Record<NamedMotion, NamedMotionHandler>;
-
 export const listDetailMotion = (
   state: ListDetailMotionState,
   motion: ListDetailMotion,
   context: ListDetailMotionContext,
 ): ListDetailMotionResult => {
-  const browsingDetail =
-    state.pane === "detail" || (context.arrangement === "single" && state.details);
-  if (isMovementMotion(motion)) {
-    return browsingDetail
-      ? scrollDetail(state, context, -movementOffset(motion, context.detailSteps))
-      : selectRow(state, context, state.selected + movementOffset(motion, context.listSteps));
+  const update = (
+    next: Partial<ListDetailMotionState>,
+    flag: "resetChord" | "scrolledDetail" | "movedSelection",
+  ) =>
+    ListDetailMotionResult.Update({
+      state: { ...state, ...next },
+      resetChord: flag === "resetChord",
+      scrolledDetail: flag === "scrolledDetail",
+      movedSelection: flag === "movedSelection",
+    });
+  const { arrangement, detailMaxScroll, detailSteps, rowCount, listSteps } = context;
+  const browsing = state.pane === "detail" || (arrangement === "single" && state.details);
+  if (motion === "quit") return ListDetailMotionResult.Close();
+  if (motion === "cancel" || motion === "back") {
+    if (browsing) return update({ pane: "list", details: false, detailScroll: 0 }, "resetChord");
+    return motion === "cancel" ? ListDetailMotionResult.Close() : ListDetailMotionResult.Ignored();
   }
-  return NAMED_MOTIONS[motion](state, context, browsingDetail);
+  if (motion === "forward")
+    return context.hasSelection
+      ? update({ pane: "detail", details: arrangement === "single" || state.details }, "resetChord")
+      : ListDetailMotionResult.Ignored();
+  if (!browsing)
+    return update(
+      { selected: nextListMotionIndex(motion, state.selected, rowCount, listSteps) },
+      "movedSelection",
+    );
+  // Detail scroll is measured from the bottom, opposite the list's direction.
+  const offset = isMovementMotion(motion)
+    ? movementOffset(motion, detailSteps)
+    : motion === "first"
+      ? -detailMaxScroll
+      : detailMaxScroll;
+  return update(
+    { detailScroll: Math.max(0, Math.min(detailMaxScroll, state.detailScroll - offset)) },
+    "scrolledDetail",
+  );
 };
 
 interface DetailWindow {

@@ -1,20 +1,16 @@
 import * as Predicate from "effect/Predicate";
 
-import { createWriteToolDefinition, type Theme } from "@earendil-works/pi-coding-agent";
+import { createWriteToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import {
   captureCodePreviewSessionCapability,
   hasCodePreviewSessionCapability,
 } from "../../application/capability";
-import { FullWidthDiffText } from "../../diff/full-width-text";
-import { createSimpleDiff } from "../../diff/structured";
-import { describeDiffContract, diffSummarySeparator, summarizeDiff } from "../../diff/summary";
 import { renderDisplayPath } from "../../paths/display";
 import { metadata } from "../../preview/format";
 import { countContentLines } from "../../preview/line-counts";
 import { hiddenPreviewExpandHintForShell } from "../../preview/bordered-tool-call";
 import { codePreviewSettings } from "../../config/state";
-import type { CodePreviewSettings } from "../../config/schema";
 import { hostObject, ownField } from "../../shared/untrusted-value";
 import { escapeControlChars } from "../../shared/terminal-text";
 import { detectPreviewLanguage } from "../../syntax/language";
@@ -27,21 +23,15 @@ import { previewCacheKey } from "./shared/preview-cache-key";
 import {
   argumentsStreaming,
   headingLanguageFact,
-  pathPreviewLanguage,
   renderContentPreview,
 } from "./shared/preview-text";
-import {
-  diffCounts,
-  diffPreviewLineLimit,
-  diffSkippedNote,
-  formatDiffPreview,
-} from "./shared/diff-preview";
-import { resultDiffPreview, setResultDiffShown, unlessResultDiffShown } from "./shared/result-diff";
+import { diffSkippedNote } from "./shared/diff-preview";
+import { resultDiffPreview, unlessResultDiffShown } from "./shared/result-diff";
 import { writeDiffShowsContent } from "./shared/edit-diff-coverage";
 import { renderPreviewError } from "./shared/result-prelude";
 import { previewHeadingText } from "../../preview/heading-wrap";
 import type { PreviewRenderers } from "./shared/types";
-import { writeBeforeSnapshot, writeDiffPlan } from "./shared/write-result";
+import { writeDiffPlan } from "./shared/write-result";
 import { countLabel, formatBytes } from "pi-cosmic-core/display";
 import { previewIssuesSlot } from "../../preview/preview-issues";
 
@@ -115,20 +105,12 @@ export function writePreviewRenderers(cwd: string): PreviewRenderers {
     },
 
     renderResult: (result, { expanded }, theme, renderContext) => {
-      const { state, invalidate } = renderContext;
-      setResultDiffShown(state, false);
-      const firstText = getTextContent(result.content);
-      if (renderContext.isError) return renderPreviewError(theme, expanded, firstText);
-
-      const input = hostObject(renderContext.args);
-      const path = getPathArg(input);
-      const before = writeBeforeSnapshot(
-        state,
-        renderContext.toolCallId,
-        hostObject(result.details),
-      );
-      const nextContent = ownField(input, "content");
-      const plan = writeDiffPlan(before, Predicate.isString(nextContent) ? nextContent : undefined);
+      const { state } = renderContext;
+      state.codePreviewResultDiffShown = false;
+      if (renderContext.isError)
+        return renderPreviewError(theme, expanded, getTextContent(result.content));
+      const path = getPathArg(hostObject(renderContext.args));
+      const plan = writeDiffPlan(renderContext, hostObject(result.details));
       if (plan.kind === "skipped")
         return plan.measured
           ? new Text(theme.fg("muted", `diff skipped: ${escapeControlChars(plan.reason)}`), 0, 0)
@@ -137,56 +119,16 @@ export function writePreviewRenderers(cwd: string): PreviewRenderers {
       if (plan.kind === "unchanged") return new Text(theme.fg("muted", "no changes"), 0, 0);
       if (!expanded && !codePreviewSettings.writeContentPreview) return new Container();
       if (plan.kind === "guarded") return new Text(diffSkippedNote(theme, plan.guard), 0, 0);
-      const { previous, content } = plan;
       // Expanded rows keep the written content unless the diff shows every line of it.
-      setResultDiffShown(state, !expanded || writeDiffShowsContent(previous, content));
-      const settings = codePreviewSettings;
-      const render = (active: boolean) =>
-        renderWriteDiffPreview(
-          previous,
-          content,
-          path,
-          expanded,
-          theme,
-          settings,
-          active,
-          invalidate,
-        );
+      state.codePreviewResultDiffShown =
+        !expanded || writeDiffShowsContent(plan.previous, plan.content);
       return resultDiffPreview(
         renderContext,
-        "write",
-        expanded ? "expanded" : "collapsed",
-        [previous, content],
         path,
         theme,
-        render,
+        plan,
+        expanded ? "expanded" : "collapsed",
       );
     },
   };
-}
-
-function renderWriteDiffPreview(
-  before: string,
-  content: string,
-  path: string,
-  expanded: boolean,
-  theme: Theme,
-  settings: CodePreviewSettings,
-  active: boolean,
-  invalidate?: () => void,
-): FullWidthDiffText {
-  const diff = createSimpleDiff(before, content);
-  const summary = summarizeDiff(diff);
-  const limit = diffPreviewLineLimit(summary.totalLines, expanded, settings.writeCollapsedLines);
-  const header = `${theme.fg("muted", describeDiffContract(summary))}${diffSummarySeparator(theme)}${diffCounts(theme, summary)}\n`;
-  const preview = formatDiffPreview(diff, pathPreviewLanguage(path, content), theme, limit, {
-    totalLines: summary.totalLines,
-    invalidate,
-    highlight: active,
-  });
-  return new FullWidthDiffText(header + preview, theme, {
-    intensity: settings.diffIntensity,
-    expanded,
-    collapsedRows: settings.writeCollapsedLines + 1, // The summary precedes the diff.
-  });
 }

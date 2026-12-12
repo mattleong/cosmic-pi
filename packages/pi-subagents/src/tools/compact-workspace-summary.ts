@@ -86,87 +86,39 @@ function workspaceCounters(details: WorkspaceToolDetails): string[] {
 export const workspaceReceiptLine = (details: WorkspaceToolDetails): string | undefined =>
   workspaceCounters(details)[0];
 
-function validListCounts(details: WorkspaceToolDetails): boolean {
+/** Additional relationships required to present a successfully decoded receipt. */
+function validReceipt(details: WorkspaceToolDetails): boolean {
+  const { operation, workspaceId, revisionId, preparationId, testing, changedPathCount } = details;
+  const { workspaceCount, listedCount, adoptableCount, unavailableCount } = details;
+  const { offset, totalChars, nextOffset } = details;
+  if (workspaceCount !== undefined && listedCount !== undefined && listedCount > workspaceCount)
+    return false;
   if (
-    details.workspaceCount !== undefined &&
-    details.listedCount !== undefined &&
-    details.listedCount > details.workspaceCount
+    adoptableCount !== undefined &&
+    (workspaceCount === undefined || adoptableCount > workspaceCount)
   )
     return false;
   if (
-    details.adoptableCount !== undefined &&
-    (details.workspaceCount === undefined || details.adoptableCount > details.workspaceCount)
+    unavailableCount !== undefined &&
+    (operation !== "list" || workspaceCount === undefined || unavailableCount > workspaceCount)
   )
     return false;
+  if (nextOffset !== undefined && nextOffset <= (offset ?? 0)) return false;
+
+  if (operation === "list") return true;
+  if (!workspaceId) return false;
+  if (operation === "discard" || operation === "revise") return true;
+  if (!revisionId) return false;
+  if (operation === "review")
+    return offset !== undefined && totalChars !== undefined && (nextOffset ?? offset) <= totalChars;
   return (
-    details.unavailableCount === undefined ||
-    (details.operation === "list" &&
-      details.workspaceCount !== undefined &&
-      details.unavailableCount <= details.workspaceCount)
+    preparationId !== undefined &&
+    (operation === "prepare" || (changedPathCount !== undefined && testing !== undefined))
   );
-}
-
-function validPagination(details: WorkspaceToolDetails): boolean {
-  if (!validListCounts(details)) return false;
-  if (details.nextOffset !== undefined && details.nextOffset <= (details.offset ?? 0)) return false;
-  if (details.operation !== "review") return true;
-  return (
-    details.offset !== undefined &&
-    details.totalChars !== undefined &&
-    details.offset <= details.totalChars &&
-    (details.nextOffset === undefined || details.nextOffset <= details.totalChars)
-  );
-}
-
-type WorkspaceOperationReceipt = WorkspaceToolDetails &
-  (
-    | { readonly operation: "list" }
-    | { readonly operation: "discard" | "revise"; readonly workspaceId: string }
-    | {
-        readonly operation: "review";
-        readonly workspaceId: string;
-        readonly revisionId: string;
-      }
-    | {
-        readonly operation: "prepare";
-        readonly workspaceId: string;
-        readonly revisionId: string;
-        readonly preparationId: string;
-      }
-    | {
-        readonly operation: "apply";
-        readonly workspaceId: string;
-        readonly revisionId: string;
-        readonly preparationId: string;
-        readonly changedPathCount: number;
-        readonly testing: NonNullable<WorkspaceToolDetails["testing"]>;
-      }
-  );
-
-type WorkspaceApplyReceipt = Extract<WorkspaceOperationReceipt, { readonly operation: "apply" }>;
-
-type WorkspaceReviewReceipt = Extract<WorkspaceOperationReceipt, { readonly operation: "review" }>;
-
-function hasOperationReceipt(details: WorkspaceToolDetails): details is WorkspaceOperationReceipt {
-  if (details.operation === "list") return true;
-  if (!details.workspaceId) return false;
-  if (["review", "prepare", "apply"].includes(details.operation) && !details.revisionId)
-    return false;
-  if (
-    details.operation === "apply" &&
-    (details.changedPathCount === undefined || details.testing === undefined)
-  )
-    return false;
-  return !["prepare", "apply"].includes(details.operation) || details.preparationId !== undefined;
 }
 
 const asWarnings = (details: WorkspaceToolDetails): CompactIssue[] =>
-  Arr.map(details.warnings ?? [], (warning) => ({
-    severity: "warning",
-    code: warning.code,
-    message: warning.message,
-    detail: warning.detail,
-  }));
+  Arr.map(details.warnings ?? [], (warning) => ({ severity: "warning", ...warning }));
 
 const step = (code: string, message: string, detail: string): CompactIssue => ({
   severity: "info",
@@ -199,7 +151,7 @@ function listIssues(details: WorkspaceToolDetails): CompactIssue[] {
   return issues;
 }
 
-function reviewIssues(details: WorkspaceReviewReceipt): CompactIssue[] {
+function reviewIssues(details: WorkspaceToolDetails): CompactIssue[] {
   return details.nextOffset === undefined
     ? []
     : [
@@ -211,8 +163,8 @@ function reviewIssues(details: WorkspaceReviewReceipt): CompactIssue[] {
       ];
 }
 
-function testingStep(details: WorkspaceApplyReceipt): CompactIssue {
-  switch (details.testing) {
+function testingStep(testing: NonNullable<WorkspaceToolDetails["testing"]>): CompactIssue {
+  switch (testing) {
     case "parent-tested":
       return step(
         "applied-parent-tested",
@@ -226,7 +178,7 @@ function testingStep(details: WorkspaceApplyReceipt): CompactIssue {
         "It was prepared and applied in one step, without running tests.",
       );
   }
-  return Fn.absurd(details.testing);
+  return Fn.absurd(testing);
 }
 
 function reviseIssues(details: WorkspaceToolDetails): CompactIssue[] {
@@ -254,7 +206,7 @@ function reviseIssues(details: WorkspaceToolDetails): CompactIssue[] {
   ];
 }
 
-function operationIssues(details: WorkspaceOperationReceipt): CompactIssue[] {
+function operationIssues(details: WorkspaceToolDetails): CompactIssue[] {
   switch (details.operation) {
     case "list":
       return listIssues(details);
@@ -272,11 +224,11 @@ function operationIssues(details: WorkspaceOperationReceipt): CompactIssue[] {
     case "revise":
       return reviseIssues(details);
     case "apply":
-      return [...asWarnings(details), testingStep(details)];
+      return details.testing ? [...asWarnings(details), testingStep(details.testing)] : [];
     case "discard":
       return [];
   }
-  return Fn.absurd(details);
+  return Fn.absurd(details.operation);
 }
 
 export const decodeWorkspaceToolDetails = decodeUnknownOrUndefined(WorkspaceToolDetailsSchema);
@@ -286,12 +238,7 @@ export function compactWorkspaceSummary(
   operation: string,
 ): CompactSummary | undefined {
   const details = decodeWorkspaceToolDetails(result.details);
-  if (
-    details?.operation !== operation ||
-    !hasOperationReceipt(details) ||
-    !validPagination(details)
-  )
-    return undefined;
+  if (details?.operation !== operation || !validReceipt(details)) return undefined;
   const counters = workspaceCounters(details);
   const issues = operationIssues(details);
   return {

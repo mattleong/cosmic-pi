@@ -1,17 +1,16 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { countLabel, formatRelativeAge } from "pi-cosmic-core/display";
 import { sanitizeDiagnosticContent, sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { joinInline } from "../manager/chrome.ts";
 import type { ListDetailField } from "../manager/list-detail-shell.ts";
 import { managerTone } from "../manager/style.ts";
-import { activityActionKeys, isSectionAction } from "./action-keys.ts";
+import { type ActivityActionKeys, isSectionAction } from "./action-keys.ts";
 import { activityStatus } from "./attention.ts";
 import type { GroupedActivityRow } from "./grouped-tree.ts";
 import { summarizeGroup, workStateLabels, type GroupSummary } from "./group-summary.ts";
-import { isFinished, type ActivityAction, type ActivityRow } from "./model.ts";
+import { isFinished, type ActivityRow } from "./model.ts";
 import type { ActivityDetail, ActivityDetailField } from "./protocol.ts";
 import { activityAgentIdentity, activityElapsed, activityMark, activitySpan } from "./row-line.ts";
 
@@ -52,10 +51,9 @@ interface GroupedDetailOptions {
   readonly loaded: ActivityDetail | undefined;
   /** Whether a lazy load for this item is still outstanding. */
   readonly loading: boolean;
-  readonly actionPage: number;
   readonly technical: boolean;
   /** The actions offered here: a row's own, or the section actions on a section heading. */
-  readonly actions: ReadonlyArray<ActivityAction>;
+  readonly actions: ActivityActionKeys;
   /** A member's direct children in tree order, for its rollup. */
   readonly children: readonly ActivityRow[];
   /** The selected member's owners from the root down, ending with the member itself. */
@@ -70,11 +68,14 @@ const heading = (theme: DetailTheme, value: string, focused: boolean): string =>
 export function groupedDetail(options: GroupedDetailOptions): readonly ActivityDetailBlock[] {
   const { selected, theme } = options;
   if (!selected) return [text(theme.fg("dim", "Select an item"))];
-  if (selected.type === "member") return sourceDetail(options, selected);
+  const onHeading = selected.type === "section";
+  const blocks = onHeading
+    ? [{ kind: "fields" as const, fields: sectionFields(selected.summary) }]
+    : sourceDetail(options, selected);
   return [
     text(heading(theme, Arr.join(selected.breadcrumbs, " › "), options.focused)),
-    { kind: "fields", fields: sectionFields(selected.summary) },
-    ...actionBlocks(theme, options.actions, options.actionPage, true),
+    ...blocks,
+    ...actionBlocks(theme, options.actions, onHeading),
   ];
 }
 
@@ -206,26 +207,21 @@ function sourceDetail(
   // A provider's lead section often opens with the same cause as the row summary, and live
   // progress is already in the loaded output.
   const live = row.status === "running" || row.status === "pending" || row.status === "stopping";
-  const summary = Option.getOrUndefined(
-    Option.filter(
-      Option.fromUndefinedOr(distinctSummary(row)),
-      (shown) =>
-        !(live && options.loaded) &&
-        !Arr.some(
-          loaded?.sections ?? [],
-          (section) => Str.trim(Str.split(section.body, "\n")[0] ?? "") === shown,
-        ),
-    ),
-  );
+  const summary = live && options.loaded ? undefined : distinctSummary(row);
+  const showSummary =
+    summary &&
+    !Arr.some(
+      loaded?.sections ?? [],
+      (section) => Str.trim(Str.split(section.body, "\n")[0] ?? "") === summary,
+    );
   const body: ActivityDetailBlock[] = loaded
     ? [...providerSections(theme, loaded, options.focused)]
     : options.loading
       ? [text(theme.fg("dim", "Loading output…"))]
       : [];
   return [
-    text(heading(theme, Arr.join(entry.breadcrumbs, " › "), options.focused)),
     { kind: "facts", text: statusLine(options, row) },
-    ...(summary ? [text(summary)] : []),
+    ...(showSummary ? [text(summary)] : []),
     ...childRollup(options),
     ...(body.length ? [spacer, ...body] : []),
     ...(row.omittedChildren
@@ -241,7 +237,6 @@ function sourceDetail(
           },
         ]
       : []),
-    ...actionBlocks(theme, row.retained ? [] : options.actions, options.actionPage, false),
   ];
 }
 
@@ -251,11 +246,9 @@ function sourceDetail(
  */
 function actionBlocks(
   theme: DetailTheme,
-  actions: ReadonlyArray<ActivityAction>,
-  page: number,
+  keys: ActivityActionKeys,
   onHeading: boolean,
 ): readonly ActivityDetailBlock[] {
-  const keys = activityActionKeys(actions, page);
   const shown = onHeading
     ? keys.shown
     : Arr.filter(keys.shown, ({ action }) => !isSectionAction(action));

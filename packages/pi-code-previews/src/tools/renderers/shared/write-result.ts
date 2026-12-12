@@ -1,16 +1,16 @@
 import * as Predicate from "effect/Predicate";
-import { ownField, type HostObject } from "../../../shared/untrusted-value";
+import { hostObject, ownField, type HostObject } from "../../../shared/untrusted-value";
 import {
   getWriteDiffGuard,
   getWriteDiffSkipReason,
   hasWriteDiffSizeEvidence,
 } from "../../../write/diff";
 import { getCodePreviewBeforeWrite } from "../../../write/preview-execution";
-import type { RendererState } from "./types";
+import type { PreviewContext, RendererState } from "./types";
 
 const BEFORE_SNAPSHOT = "codePreviewWriteBeforeSnapshot";
 
-export function writeBeforeSnapshot(
+function writeBeforeSnapshot(
   state: RendererState,
   toolCallId: string | undefined,
   details: HostObject | undefined,
@@ -30,10 +30,12 @@ type WriteDiffPlan =
   | { readonly kind: "diff"; readonly previous: string; readonly content: string };
 
 export function writeDiffPlan(
-  before: HostObject | undefined,
-  content: string | undefined,
+  { state, toolCallId, args }: PreviewContext,
+  details: HostObject | undefined,
 ): WriteDiffPlan {
-  if (content === undefined) return { kind: "unknown" };
+  const before = writeBeforeSnapshot(state, toolCallId, details);
+  const content = ownField(hostObject(args), "content");
+  if (!Predicate.isString(content)) return { kind: "unknown" };
   const reason = getWriteDiffSkipReason(before, content);
   if (reason !== undefined)
     return { kind: "skipped", reason, measured: hasWriteDiffSizeEvidence(before) };

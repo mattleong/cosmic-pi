@@ -1,6 +1,5 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import * as Effect from "effect/Effect";
-import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import { clipText } from "pi-cosmic-core/display";
@@ -28,26 +27,24 @@ const runCommand = Effect.fn("DirectoryModels.command")(function* (
   const notify = (message: string, level: "info" | "warning" = "info") => {
     if (isCurrent()) notifyAtHostBoundary(ctx, message, level);
   };
+  const warn = (message: string) => notify(message, "warning");
   const service = yield* DirectoryModelPreferenceService;
   const inspection = yield* Effect.result(service.inspect);
   if (Result.isFailure(inspection))
-    return notify(
-      "Couldn't resolve this directory\nCheck that it still exists, then try again",
-      "warning",
-    );
+    return warn("Couldn't resolve this directory\nCheck that it still exists, then try again");
   const { identified, saved, model, thinking } = inspection.success;
   const directory = display(formatDisplayPath(identified.canonicalCwd, ""));
   const file = display(formatDisplayPath(identified.preferencePath, identified.canonicalCwd));
   const current = `Current: ${model ? display(`${model.provider}/${model.id}`) : "no model available"} · thinking ${thinking ?? "unavailable"}`;
   if (Result.isFailure(saved)) {
-    const problem = Match.value(saved.failure.reason).pipe(
-      Match.when("foreign", () => "belongs to another directory"),
-      Match.when("invalid", () => "is invalid"),
-      Match.orElse(() => "couldn't be read"),
-    );
-    return notify(
+    const problem = {
+      invalid: "is invalid",
+      foreign: "belongs to another directory",
+      unreadable: "couldn't be read",
+      unwritable: "couldn't be read",
+    }[saved.failure.reason];
+    return warn(
       `Saved model file ${problem}\nDirectory: ${directory}\n${current}\nCheck the file:\n  ${file}`,
-      "warning",
     );
   }
   const preference = saved.success;
@@ -57,15 +54,11 @@ const runCommand = Effect.fn("DirectoryModels.command")(function* (
   if (action === "status") {
     const report = `Directory: ${directory}\nSaved: ${label}\n${current}`;
     if (preference?.invalidThinkingLevel)
-      return notify(
-        `Saved thinking level is invalid\n${report}\nUse /thinking to replace it`,
-        "warning",
-      );
+      return warn(`Saved thinking level is invalid\n${report}\nUse /thinking to replace it`);
     return notify(report);
   }
   if (!preference) return notify(`No model saved for ${directory}`);
-  if (!ctx.hasUI)
-    return notify("Run /directory-models forget in an interactive session to confirm", "warning");
+  if (!ctx.hasUI) return warn("Run /directory-models forget in an interactive session to confirm");
   const confirmed = yield* Effect.tryPromise((signal) => {
     if (!isCurrent()) return Promise.resolve(false);
     return ctx.ui.confirm(
@@ -75,16 +68,12 @@ const runCommand = Effect.fn("DirectoryModels.command")(function* (
     );
   }).pipe(Effect.result);
   if (Result.isFailure(confirmed))
-    return notify("Couldn't confirm removal\nTry /directory-models forget again", "warning");
+    return warn("Couldn't confirm removal\nTry /directory-models forget again");
   if (!confirmed.success || !isCurrent()) return undefined;
   const removal = yield* Effect.result(service.forget(identified, preference.document));
   if (Result.isFailure(removal))
-    return notify(
-      `Couldn't remove the saved model\nCheck file permissions and links:\n  ${file}`,
-      "warning",
-    );
-  if (!removal.success)
-    return notify(`The saved model changed. Nothing was removed\n${retry}`, "warning");
+    return warn(`Couldn't remove the saved model\nCheck file permissions and links:\n  ${file}`);
+  if (!removal.success) return warn(`The saved model changed. Nothing was removed\n${retry}`);
   return notify(`Forgot the saved model for ${directory}\nThe current session is unchanged`);
 });
 

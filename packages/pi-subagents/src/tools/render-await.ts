@@ -18,7 +18,7 @@ import type { CompactChild, CompactStatus, CompactSummary } from "pi-code-previe
 import type { SubagentRunCard, SubagentStartAwaitCardDetails } from "./details-schema.ts";
 import { composeToolComponent as renderComponent } from "pi-cosmic-ui/tool";
 import { runTiming } from "./render-run-rows.ts";
-import { isTextFragment } from "./text-fragments.ts";
+import { isTextFragment, joinFacts } from "./text-fragments.ts";
 
 interface AwaitProgressRun {
   readonly id: string;
@@ -64,7 +64,7 @@ const stateCounts = (
   });
 
 /** The states whose counts a compact await heading shows beside how many finished. */
-const HEADING_COUNTED_STATES: ReadonlyArray<AwaitProgressRun["state"]> = ["failed", "stopped"];
+const HEADING_COUNTED_STATES = ["failed", "stopped"] as const;
 
 /** What a row's heading drew above an await body. */
 export interface AwaitHeading {
@@ -99,23 +99,17 @@ export const formatAwaitCounters = (
 ): string => {
   const targets = Arr.filter(cards, (card) => awaitedRunIds.has(card.id));
   const first = settled ? firstFinishedRun(targets, until) : undefined;
-  const done = Arr.filter(targets, (run) => run.state === "completed");
+  const done = Arr.countBy(targets, (run) => run.state === "completed");
   const usage = aggregateUsage(cards);
   const descendantCount = cards.length - targets.length;
   const single = awaitedRunIds.size === 1 && targets.length === 1;
-  const counted = Arr.filter(
-    [...ACTIVE_STATES, "failed", "stopped"] as const,
-    (state) => !(heading.counted && Arr.contains(HEADING_COUNTED_STATES, state)),
-  );
-  return Arr.join(
-    [
-      ...(first ? [firstFinishedSummary(first)] : []),
-      ...(single || heading.counted ? [] : [`${done.length}/${awaitedRunIds.size} finished`]),
-      ...(single && (settled || heading.compact) ? [] : stateCounts(targets, counted)),
-      ...(usage && withUsage ? [usage] : []),
-      ...(descendantCount > 0 ? [countLabel(descendantCount, "descendant")] : []),
-    ],
-    " · ",
+  const counted = heading.counted ? ACTIVE_STATES : [...ACTIVE_STATES, ...HEADING_COUNTED_STATES];
+  return joinFacts(
+    first && firstFinishedSummary(first),
+    !single && !heading.counted && `${done}/${awaitedRunIds.size} finished`,
+    ...(single && (settled || heading.compact) ? [] : stateCounts(targets, counted)),
+    withUsage && usage,
+    descendantCount > 0 && countLabel(descendantCount, "descendant"),
   );
 };
 
@@ -141,17 +135,14 @@ export const formatAwaitSummary = (
   const finished = Arr.countBy(runs, (run) => isTerminalRunState(run.state));
   const first = firstFinishedRun(runs, until);
   const descendantCount = allRuns.length - runs.length;
-  return Arr.join(
-    [
-      until === "all_finished" ? "Waiting for subagents" : "Waiting for first subagent",
-      ...(awaitedIds.size > 0 ? [`${finished}/${awaitedIds.size}`] : []),
-      ...(first ? [firstFinishedSummary(first)] : []),
-      ...stateCounts(runs, [...ACTIVE_STATES, "failed"]),
-      ...(usage ? [usage] : []),
-      `◎${countLabel(awaitedIds.size, "target")}`,
-      ...(descendantCount > 0 ? [countLabel(descendantCount, "descendant")] : []),
-    ],
-    " · ",
+  return joinFacts(
+    until === "all_finished" ? "Waiting for subagents" : "Waiting for first subagent",
+    awaitedIds.size > 0 && `${finished}/${awaitedIds.size}`,
+    first && firstFinishedSummary(first),
+    ...stateCounts(runs, [...ACTIVE_STATES, "failed"]),
+    usage,
+    `◎${countLabel(awaitedIds.size, "target")}`,
+    descendantCount > 0 && countLabel(descendantCount, "descendant"),
   );
 };
 
@@ -166,13 +157,7 @@ export const formatAwaitProgress = (
     [
       formatAwaitSummary(runs, until, contextRuns),
       ...Arr.map(projectRunCardTree(allRuns), (row) => {
-        const status = sanitizeTerminalLine(
-          Fn.pipe(
-            [row.run.currentTool, runTiming(row.run)],
-            Arr.filter(isTextFragment),
-            Arr.join(" · "),
-          ),
-        );
+        const status = sanitizeTerminalLine(joinFacts(row.run.currentTool, runTiming(row.run)));
         return `${runTreeBranch(row)}${awaitedIds.has(row.run.id) ? "◎ " : ""}${runStateGlyph(row.run.state)} ${sanitizeTerminalLine(row.run.name)} (${sanitizeTerminalLine(row.run.id)})${status ? ` · ${status}` : ""}`;
       }),
     ],

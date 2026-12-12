@@ -161,42 +161,17 @@ interface ArchivedFile {
   readonly modified: number;
 }
 
-const sessionDirectories = (root: string): Effect.Effect<ReadonlyArray<string>> =>
-  attempt(() => fs.readdir(root, { withFileTypes: true })).pipe(
-    Effect.map(
-      Option.match({
-        onNone: Arr.empty,
-        onSome: (entries) =>
-          Arr.flatMap(entries, (entry) =>
-            entry.isDirectory() ? [path.join(root, entry.name)] : [],
-          ),
-      }),
-    ),
-  );
-
-const archivedFiles = (directory: string): Effect.Effect<ReadonlyArray<ArchivedFile>> =>
-  attempt(() => fs.readdir(directory)).pipe(
-    Effect.flatMap((names) =>
-      Effect.forEach(
-        Option.getOrElse(names, () => []),
-        (name) => {
-          const file = path.join(directory, name);
-          return attempt(() => fs.stat(file)).pipe(
-            Effect.map(
-              Option.map(
-                (stat): ArchivedFile => ({
-                  file,
-                  size: stat.size,
-                  modified: stat.mtimeMs,
-                }),
-              ),
-            ),
-          );
-        },
-      ),
-    ),
-    Effect.map((files) => Arr.flatMap(files, Option.toArray)),
-  );
+const archivedFiles = Effect.fnUntraced(function* (directory: string) {
+  const names = yield* attempt(() => fs.readdir(directory));
+  const files: ArchivedFile[] = [];
+  for (const name of Option.getOrElse(names, () => [])) {
+    const file = path.join(directory, name);
+    const stat = yield* attempt(() => fs.stat(file));
+    if (Option.isSome(stat))
+      files.push({ file, size: stat.value.size, modified: stat.value.mtimeMs });
+  }
+  return files;
+});
 
 /**
  * Removes reports older than a week, then the oldest reports beyond the size cap, then session
@@ -206,7 +181,13 @@ export const pruneReportArchive = Effect.fn("ReportArchive.pruneReportArchive")(
   agentDirectory: string,
 ): Effect.fn.Return<void> {
   const now = yield* Clock.currentTimeMillis;
-  const directories = yield* sessionDirectories(reportArchiveRoot(agentDirectory));
+  const root = reportArchiveRoot(agentDirectory);
+  const entries = yield* attempt(() => fs.readdir(root, { withFileTypes: true }));
+  const directories = Option.isSome(entries)
+    ? Arr.flatMap(entries.value, (entry) =>
+        entry.isDirectory() ? [path.join(root, entry.name)] : [],
+      )
+    : [];
   const files = (yield* Effect.forEach(directories, archivedFiles)).flat();
   const expired = Arr.filter(files, (file) => now - file.modified > PRIVATE_STATE_RETENTION_MILLIS);
   const unexpired = Arr.filter(

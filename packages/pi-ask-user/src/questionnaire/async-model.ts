@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
-import type { AskUserOutcome } from "./model.ts";
+import { QuestionnaireOutcomeSchema } from "./protocol.ts";
+import { MAX_WORK_DESCRIPTION_LENGTH } from "./schema.ts";
 
 export const MAX_RETAINED_REQUESTS = 16;
 
@@ -21,23 +22,28 @@ export const AsyncDeliverySchema = Schema.Literals([
 ]);
 export const PendingPresentationSchema = Schema.Literals(["open", "hidden", "queued"]);
 
-/** A question's title by its answer key, for display only. */
-interface AsyncQuestionTitle {
-  readonly key: string;
-  readonly title: string;
-}
+const text = (maximum: number) =>
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum));
+const RequestId = text(100);
+const WorkDescription = text(MAX_WORK_DESCRIPTION_LENGTH).check(Schema.isPattern(/\S/));
 
-export interface AsyncQuestionnaireSnapshot {
-  readonly requestId: string;
-  readonly deliveryId: string;
-  readonly status: typeof AsyncStatusSchema.Type;
-  readonly presentation?: typeof AsyncPresentationSchema.Type;
-  readonly independentWork: string;
-  readonly blockedWork: string;
-  readonly delivery: typeof AsyncDeliverySchema.Type;
-  readonly outcome?: AskUserOutcome;
+export const AsyncSnapshotSchema = Schema.Struct({
+  requestId: RequestId,
+  deliveryId: text(120),
+  status: AsyncStatusSchema,
+  presentation: Schema.optionalKey(AsyncPresentationSchema),
+  independentWork: WorkDescription,
+  blockedWork: WorkDescription,
+  delivery: AsyncDeliverySchema.annotate({
+    description: "sent means the host call returned, not model acknowledgement.",
+  }),
+  outcome: Schema.optionalKey(QuestionnaireOutcomeSchema),
+});
+
+type SnapshotFields = typeof AsyncSnapshotSchema.Type;
+export interface AsyncQuestionnaireSnapshot extends SnapshotFields {
   /** Titles that label answers in renderers; never part of model text or structured results. */
-  readonly titles?: ReadonlyArray<AsyncQuestionTitle>;
+  readonly titles?: ReadonlyArray<{ readonly key: string; readonly title: string }>;
 }
 
 /** Where a pending questionnaire stands for the user: on screen, hidden, or queued behind others. */

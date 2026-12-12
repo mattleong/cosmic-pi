@@ -35,7 +35,7 @@ import {
 import { startDetails } from "./details.ts";
 import type { SubagentNestingPolicy } from "../config/schema.ts";
 import { startedRunWarning, type StartSlotUse } from "./format.ts";
-import { projectModelOverride } from "./details-projection.ts";
+import { optionalFields, projectModelOverride } from "./details-projection.ts";
 import type { SubagentStartEntry } from "./details-schema.ts";
 import type {
   SubagentStartFailure,
@@ -59,7 +59,7 @@ interface StartBatchInput {
   readonly slotUse?: ((nesting: SubagentNestingPolicy) => Effect.Effect<StartSlotUse>) | undefined;
 }
 
-interface StartBatchResult {
+export interface StartBatchResult {
   readonly runs: ReadonlyArray<SubagentRunView>;
   readonly startFailures: ReadonlyArray<SubagentStartFailure>;
   readonly startEntries: ReadonlyArray<SubagentStartEntry>;
@@ -121,7 +121,7 @@ const startEntriesFor = (
   outcomes: ReadonlyMap<number, SubagentStartOutcome>,
 ): ReadonlyArray<SubagentStartEntry> =>
   Arr.map(specs, (spec, index): SubagentStartEntry => {
-    const agent = spec.agent === undefined ? undefined : Str.trim(spec.agent);
+    const agent = Str.trim(spec.agent ?? "");
     const base = {
       index,
       name: entryName(spec, index),
@@ -132,33 +132,33 @@ const startEntriesFor = (
     } as const;
     const outcome = outcomes.get(index);
     if (!outcome) return { ...base, status: "pending", routeStatus: "resolving" };
-    if ("run" in outcome)
+    if ("run" in outcome) {
+      const { run } = outcome;
+      const { writerWorkspaceMode, workspaceId, sourceCwd } = run;
       return {
         ...base,
-        profile: outcome.run.profile ?? base.profile,
-        status: "started" as const,
-        routeStatus: "selected" as const,
-        ...routeFields(outcome.run, {
-          candidateIndex: outcome.run.selection.candidateIndex,
-          warning: startedRunWarning(outcome.run),
+        profile: run.profile ?? base.profile,
+        status: "started",
+        routeStatus: "selected",
+        ...routeFields(run, {
+          candidateIndex: run.selection.candidateIndex,
+          warning: startedRunWarning(run),
         }),
-        runId: outcome.run.id,
-        cwd: outcome.run.cwd,
-        ...(outcome.run.writerWorkspaceMode !== undefined && {
-          writerWorkspaceMode: outcome.run.writerWorkspaceMode,
-        }),
-        ...(outcome.run.workspaceId !== undefined && { workspaceId: outcome.run.workspaceId }),
-        ...(outcome.run.sourceCwd !== undefined && { sourceCwd: outcome.run.sourceCwd }),
+        runId: run.id,
+        cwd: run.cwd,
+        ...optionalFields({ writerWorkspaceMode, workspaceId, sourceCwd }),
       };
-    if (outcome.resolvedRoute)
-      return {
-        ...base,
-        profile: outcome.resolvedRoute.profile,
-        status: "failed" as const,
-        routeStatus: "selected" as const,
-        ...routeFields(outcome.resolvedRoute, outcome.resolvedRoute),
-      };
-    return { ...base, status: "failed" as const, routeStatus: "unavailable" as const };
+    }
+    const route = outcome.resolvedRoute;
+    return route
+      ? {
+          ...base,
+          profile: route.profile,
+          status: "failed",
+          routeStatus: "selected",
+          ...routeFields(route, route),
+        }
+      : { ...base, status: "failed", routeStatus: "unavailable" };
   });
 
 const failureFor = (
@@ -167,13 +167,13 @@ const failureFor = (
   error: SubagentError,
   resolvedRoute?: SubagentStartResolvedRoute,
 ): SubagentStartOutcome => {
-  const name = spec.name === undefined ? undefined : Str.trim(spec.name);
+  const name = Str.trim(spec.name ?? "");
   const admittedRun = getFailedStartRecovery(error);
   return {
     index,
     failure: {
       index,
-      ...(name !== undefined && name.length > 0 && { name }),
+      ...(name && { name }),
       message: error.message,
       ...(error.userMessage !== undefined && { userMessage: error.userMessage }),
       code: subagentErrorCode(error),
@@ -235,7 +235,7 @@ export const executeStartBatch = Effect.fn("SubagentTools.start")(function* (
           content: [{ type: "text", text: summary }],
           details: startDetails({
             startEntries: startEntriesFor(specs, partialOutcomes),
-            ...(failures.length > 0 && { startFailures: failures }),
+            startFailures: failures,
           }),
         }),
       );

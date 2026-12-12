@@ -27,7 +27,7 @@ import { BTW_COMMAND, type ParentReference } from "../launch.ts";
 import { isBtwChild, launchedParent } from "../parent-reference.ts";
 import { PARENT_TOOL } from "./contract.ts";
 import { ParentTranscript } from "./reader.ts";
-import { registerParentConversationTool } from "./tool.ts";
+import { registerParentConversationTool, type ParentToolRunner } from "./tool.ts";
 
 /** One line telling the user what the side pane is, short enough for a phone-width pane. */
 export const ORIENTATION = {
@@ -36,7 +36,6 @@ export const ORIENTATION = {
 } as const;
 
 interface ParentRuntimeInput {
-  readonly ctx: ExtensionContext;
   readonly parent: ParentReference;
   readonly cwd: string;
   readonly projectTrusted: boolean;
@@ -90,22 +89,18 @@ export function registerParentConversation(
         loadSettings(input.cwd, input.projectTrusted, signal),
       ),
     onActivated: (input, token) => {
-      registerParentConversationTool(
-        pi,
-        input.parent,
-        {
-          run: (effect, signal) =>
-            slot.isCurrent(token)
-              ? slot.run(effect, signal)
-              : Promise.reject(
-                  PiSessionRuntimeError.make({
-                    operation: "run",
-                    message: "This side session can no longer read its parent",
-                  }),
-                ),
-        },
-        replay.shell,
-      );
+      const runner: ParentToolRunner = {
+        run: (effect, signal) =>
+          slot.isCurrent(token)
+            ? slot.run(effect, signal)
+            : Promise.reject(
+                PiSessionRuntimeError.make({
+                  operation: "run",
+                  message: "This side session can no longer read its parent",
+                }),
+              ),
+      };
+      registerParentConversationTool(pi, input.parent, runner, replay.shell);
       replay.publish();
     },
   });
@@ -117,7 +112,7 @@ export function registerParentConversation(
     if (parent === undefined || !Predicate.isTagged(host, "Captured") || host.aborted)
       return slot.shutdown();
     return slot
-      .start({ ctx, parent, cwd: host.cwd, projectTrusted: isProjectTrusted(ctx) }, host.signal)
+      .start({ parent, cwd: host.cwd, projectTrusted: isProjectTrusted(ctx) }, host.signal)
       .then(() => undefined);
   };
 

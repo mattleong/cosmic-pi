@@ -12,6 +12,7 @@ import * as Predicate from "effect/Predicate";
 import type * as Path from "effect/Path";
 import * as Str from "effect/String";
 import {
+  expandedBody,
   expandedSection,
   getTextContent,
   previewHeadingText,
@@ -101,10 +102,7 @@ const headingSubtitle = (
   resultSubject: string | undefined,
 ): string => {
   if (!args.action) return "";
-  const subject =
-    resultSubject === undefined || resultSubject === ""
-      ? backgroundTaskCallSubject(args)
-      : resultSubject;
+  const subject = resultSubject?.length ? resultSubject : backgroundTaskCallSubject(args);
   return Arr.join(
     Arr.filter([backgroundTaskActionLabel(args.action), subject], Str.isNonEmpty),
     " ",
@@ -119,9 +117,6 @@ const pendingStartCommand = (args: Partial<BackgroundTaskToolInput>): string | u
   return Str.trim(command) === "" ? undefined : command;
 };
 
-const resultText = (content: Parameters<typeof getTextContent>[0]): string =>
-  sanitizeTerminalText(getTextContent(content));
-
 const OUTPUT_SCHEMA = toPiToolOutputSchema(BackgroundTaskContractSchema);
 
 const CONTRACT_UNAVAILABLE =
@@ -130,31 +125,22 @@ const CONTRACT_UNAVAILABLE =
 type BackgroundTaskResultDetails = BackgroundTaskToolDetails | BackgroundTaskFailureDetails;
 
 const backgroundTaskToolResult = (
-  result: BackgroundTaskContractResult,
+  result: BackgroundTaskContractResult | BackgroundTaskFailureResult,
 ): AgentToolResult<BackgroundTaskResultDetails> => {
-  const structuredContent = encodeBackgroundTaskContract(result.contract);
-  return structuredContent === undefined
-    ? {
-        content: [{ type: "text", text: `${CONTRACT_UNAVAILABLE}\n${result.text}` }],
-        details: result.details,
-        isError: true,
-      }
-    : {
-        content: [{ type: "text", text: result.text }],
-        details: result.details,
-        structuredContent,
-      };
+  // An expected failure keeps the error text; an encoding error keeps the action's receipt.
+  const { details } = result;
+  const structuredContent =
+    "contract" in result ? encodeBackgroundTaskContract(result.contract) : undefined;
+  const text =
+    "contract" in result && structuredContent === undefined
+      ? `${CONTRACT_UNAVAILABLE}\n${result.text}`
+      : result.text;
+  return {
+    content: [{ type: "text", text }],
+    details,
+    ...(structuredContent === undefined ? { isError: true } : { structuredContent }),
+  };
 };
-
-// An expected failure keeps the text a thrown error gave the model, with display facts beside it.
-const failedToolResult = ({
-  text,
-  details,
-}: BackgroundTaskFailureResult): AgentToolResult<BackgroundTaskResultDetails> => ({
-  content: [{ type: "text", text }],
-  details,
-  isError: true,
-});
 
 const previewInput = (
   result: AgentToolResult<unknown>,
@@ -166,7 +152,7 @@ const previewInput = (
     Option.filter((decoded) => decoded.action === args.action),
   ),
   failure: isError ? decodeBackgroundTaskFailure(result.details) : Option.none(),
-  text: resultText(result.content),
+  text: sanitizeTerminalText(getTextContent(result.content)),
   args,
   expanded,
   isError,
@@ -204,8 +190,10 @@ export function registerBackgroundTaskTool(
     execute(_toolCallId, input, signal, _onUpdate, ctx) {
       return runner.run(
         executeBackgroundTaskCommand(input, ctx.cwd).pipe(
-          Effect.map(backgroundTaskToolResult),
-          Effect.catch(Fn.flow(backgroundTaskFailure, failedToolResult, Effect.succeed)),
+          Effect.match({
+            onSuccess: backgroundTaskToolResult,
+            onFailure: Fn.flow(backgroundTaskFailure, backgroundTaskToolResult),
+          }),
         ),
         signal,
       );
@@ -218,29 +206,24 @@ export function registerBackgroundTaskTool(
           theme,
         ),
       );
-      const running = composeToolComponent((width) =>
-        width >= 1 && executionStarted && isPartial && state.backgroundTaskSubject === undefined
-          ? [toolRunningLine(theme)]
-          : [],
-      );
-      // Until a start reports, a collapsed row whose heading names the task shows its command,
-      // as the started row will.
       const { expanded } = context;
-      const command = composeToolComponent((width) => {
-        const pending = pendingStartCommand(args);
-        return width >= 1 && isPartial && !expanded && pending !== undefined
-          ? [clipToWidth(theme.fg("dim", pending), width)]
-          : [];
+      const progress = composeToolComponent((width) => {
+        if (width < 1 || !isPartial) return [];
+        const lines: string[] = [];
+        if (executionStarted && state.backgroundTaskSubject === undefined)
+          lines.push(toolRunningLine(theme));
+        // Until a named start reports, show its command beneath the collapsed heading.
+        const command = expanded ? undefined : pendingStartCommand(args);
+        if (command !== undefined) lines.push(clipToWidth(theme.fg("dim", command), width));
+        return lines;
       });
-      // Issues follow the heading, so an expanded preview row reuses only the heading above them.
-      const body = new Container();
-      body.addChild(heading);
-      body.addChild(previewIssuesSlot(context));
-      body.addChild(running);
-      body.addChild(command);
-      // This body's own heading reports nothing to the shell, so the command always appears.
-      if (expanded) body.addChild(renderBackgroundTaskRequest(args, theme, !isPartial));
-      return body;
+      // This preview heading reports nothing to the shell, so expansion always shows the command.
+      return expandedBody(
+        heading,
+        previewIssuesSlot(context),
+        progress,
+        expanded ? renderBackgroundTaskRequest(args, theme, !isPartial) : undefined,
+      );
     },
     renderResult(result, { isPartial, expanded }, theme, context) {
       if (isPartial) return new Container();

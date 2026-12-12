@@ -344,120 +344,95 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
     Effect.forkScoped,
   );
 
+  const prompt = Effect.fnUntraced(function* (message: string, kind: "start" | "steer") {
+    const steer = kind === "steer";
+    const { data } = yield* rpc({
+      type: "prompt",
+      message,
+      ...(steer && { streamingBehavior: "steer" }),
+    });
+    const { disposition } = yield* decodeRpcPromptData(data).pipe(
+      Effect.mapError(() =>
+        steer
+          ? processError(
+              "deliver guidance to",
+              "guidance_outcome_uncertain",
+              withGuidance(
+                "Subagent returned an unreadable guidance disposition; the guidance may already have applied.",
+                "Inspect the run with agent_read before retrying.",
+              ),
+            )
+          : processError(
+              "start",
+              "prompt_outcome_uncertain",
+              withGuidanceClause(
+                "Subagent did not confirm task admission.\nThe task may already have started",
+                "inspect the run with agent_read before retrying.",
+              ),
+            ),
+      ),
+    );
+    if (disposition === "handled")
+      return yield* steer
+        ? processError(
+            "deliver guidance to",
+            "guidance_not_delivered",
+            "Subagent handled the guidance before it reached the model, for example as a slash command; nothing was queued.",
+          )
+        : processError(
+            "start",
+            "prompt_not_delivered",
+            "A hook or slash command took the task before the model saw it.\nAn input hook or slash command handled the prompt, so the subagent never started on it.",
+          );
+    // Guidance queues into a working child but starts a new turn in one that has settled.
+    if (steer && disposition === "started") restartTurn();
+    return undefined;
+  });
+
   const controls = {
-    initialize: rpc({ type: "get_state" }, STARTUP_RPC_TIMEOUT).pipe(
-      Effect.flatMap((response) =>
-        decodeRpcStateData(response.data).pipe(
-          Effect.mapError(() => protocolError("Subagent returned invalid startup state.")),
-        ),
-      ),
-      Effect.tap(() =>
-        withUsageControl(
-          reconcileUsage.pipe(
-            Effect.andThen(requireUsageBaseline),
-            Effect.andThen(
-              Effect.sync(() => {
-                usageReady = true;
-              }),
-            ),
-          ),
-        ),
-      ),
-      Effect.map((state) => {
-        const model = rpcStateModelId(state.model);
-        return {
-          ...(model && { model }),
-          effort: state.thinkingLevel,
-          sessionId: state.sessionId,
-          ...(state.sessionFile && {
-            sessionFile: state.sessionFile,
-            resumeToken: localPiResumeToken(state.sessionFile),
-          }),
-        };
-      }),
-    ),
-    start: (message: string, nextAssignmentEpoch: number) =>
-      requireUsageBaseline.pipe(
-        Effect.andThen(
-          Effect.suspend(() => {
-            const previousAssignmentEpoch = assignmentEpoch;
-            const previousTerminal = latestTerminal;
-            assignmentEpoch = nextAssignmentEpoch;
-            latestTerminal = undefined;
-            return rpc({ type: "prompt", message }).pipe(
-              Effect.flatMap((response) =>
-                decodeRpcPromptData(response.data).pipe(
-                  Effect.mapError(() =>
-                    processError(
-                      "start",
-                      "prompt_outcome_uncertain",
-                      withGuidanceClause(
-                        "Subagent did not confirm task admission.\nThe task may already have started",
-                        "inspect the run with agent_read before retrying.",
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Effect.flatMap(({ disposition }) =>
-                disposition === "handled"
-                  ? Effect.fail(
-                      processError(
-                        "start",
-                        "prompt_not_delivered",
-                        "A hook or slash command took the task before the model saw it.\nAn input hook or slash command handled the prompt, so the subagent never started on it.",
-                      ),
-                    )
-                  : Effect.void,
-              ),
-              Effect.tapError((error) =>
-                Effect.sync(() => {
-                  const outcomeUncertain =
-                    Predicate.isTagged(error, "SubagentProcessError") && isOutcomeUncertain(error);
-                  if (!outcomeUncertain && assignmentEpoch === nextAssignmentEpoch) {
-                    assignmentEpoch = previousAssignmentEpoch;
-                    latestTerminal = previousTerminal;
-                  }
-                }),
-              ),
-              Effect.asVoid,
-            );
+    initialize: Effect.gen(function* () {
+      const { data } = yield* rpc({ type: "get_state" }, STARTUP_RPC_TIMEOUT);
+      const state = yield* decodeRpcStateData(data).pipe(
+        Effect.mapError(() => protocolError("Subagent returned invalid startup state.")),
+      );
+      yield* withUsageControl(
+        Effect.gen(function* () {
+          yield* reconcileUsage;
+          yield* requireUsageBaseline;
+          usageReady = true;
+        }),
+      );
+      const model = rpcStateModelId(state.model);
+      return {
+        ...(model && { model }),
+        effort: state.thinkingLevel,
+        sessionId: state.sessionId,
+        ...(state.sessionFile && {
+          sessionFile: state.sessionFile,
+          resumeToken: localPiResumeToken(state.sessionFile),
+        }),
+      };
+    }),
+    start: Effect.fnUntraced(function* (message: string, nextAssignmentEpoch: number) {
+      yield* requireUsageBaseline;
+      const previousAssignmentEpoch = assignmentEpoch;
+      const previousTerminal = latestTerminal;
+      assignmentEpoch = nextAssignmentEpoch;
+      latestTerminal = undefined;
+      yield* prompt(message, "start").pipe(
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            const uncertain =
+              Predicate.isTagged(error, "SubagentProcessError") && isOutcomeUncertain(error);
+            if (!uncertain && assignmentEpoch === nextAssignmentEpoch) {
+              assignmentEpoch = previousAssignmentEpoch;
+              latestTerminal = previousTerminal;
+            }
           }),
         ),
-      ),
-    // A steering prompt queues into a working child and starts a turn in one that has settled, so
-    // guidance sent while the run finishes is never left in a queue with no run to consume it.
-    steer: (message: string) =>
-      withTurnControl(
-        rpc({ type: "prompt", message, streamingBehavior: "steer" }).pipe(
-          Effect.flatMap((response) =>
-            decodeRpcPromptData(response.data).pipe(
-              Effect.mapError(() =>
-                processError(
-                  "deliver guidance to",
-                  "guidance_outcome_uncertain",
-                  withGuidance(
-                    "Subagent returned an unreadable guidance disposition; the guidance may already have applied.",
-                    "Inspect the run with agent_read before retrying.",
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Effect.flatMap(({ disposition }) => {
-            if (disposition === "handled")
-              return Effect.fail(
-                processError(
-                  "deliver guidance to",
-                  "guidance_not_delivered",
-                  "Subagent handled the guidance before it reached the model, for example as a slash command; nothing was queued.",
-                ),
-              );
-            if (disposition === "started") restartTurn();
-            return Effect.void;
-          }),
-        ),
-      ),
+      );
+    }),
+    steer: (message: string) => withTurnControl(prompt(message, "steer")),
     interrupt: withTurnControl(
       Effect.gen(function* () {
         yield* ipcAck(
