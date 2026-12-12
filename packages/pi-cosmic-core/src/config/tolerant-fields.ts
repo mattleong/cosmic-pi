@@ -26,10 +26,7 @@ interface TolerantFieldResult<Fields extends TolerantFieldSchemas> {
   readonly diagnostics: readonly TolerantFieldDiagnostic[];
 }
 
-export const decodeTolerantFields = <const Fields extends TolerantFieldSchemas>(
-  fields: Fields,
-  options: TolerantFieldOptions = {},
-) =>
+export const decodeTolerantFields = <const Fields extends TolerantFieldSchemas>(fields: Fields, options: TolerantFieldOptions = {}) =>
   Fn.flow(
     Fn.identity<unknown>,
     Schema.decodeUnknownOption(JsonRecordSchema),
@@ -44,21 +41,13 @@ const collectTolerantFields = <Fields extends TolerantFieldSchemas>(
   const raw = Option.isSome(root) ? root.value : {};
   const prefix = options.path ? `${options.path}.` : "";
   const value: TolerantFieldValues<Fields> = {};
-  const diagnostics: TolerantFieldDiagnostic[] = Option.isNone(root)
-    ? [{ path: options.path ?? "$", issue: "invalid" }]
-    : [];
+  const diagnostics: TolerantFieldDiagnostic[] = Option.isNone(root) ? [{ path: options.path ?? "$", issue: "invalid" }] : [];
 
   for (const [key, schema] of Rec.toEntries(fields)) {
     if (!Rec.has<string, Schema.MutableJson>(raw, key)) continue;
     const decoded = Schema.decodeOption(schema)(raw[key]);
     if (Option.isNone(decoded)) diagnostics.push({ path: `${prefix}${key}`, issue: "invalid" });
-    else
-      Object.defineProperty(value, key, {
-        value: decoded.value,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
+    else Object.defineProperty(value, key, { value: decoded.value, enumerable: true, configurable: true, writable: true });
   }
 
   const maxDiagnostics = Math.max(0, Math.floor(options.maxDiagnostics ?? 32));

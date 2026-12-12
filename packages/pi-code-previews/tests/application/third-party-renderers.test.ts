@@ -25,10 +25,7 @@ const info = (name = "web_search"): ToolInfo => ({
     path: "/agent/npm/node_modules/pi-web-access/dist/index.js",
   },
 });
-const downstream: ToolRenderers = {
-  renderCall: () => new Text("ORIGINAL CALL", 0, 0),
-  renderResult: () => new Text("ORIGINAL OUTPUT", 0, 0),
-};
+const downstream: ToolRenderers = { renderCall: () => new Text("ORIGINAL CALL", 0, 0), renderResult: () => new Text("ORIGINAL OUTPUT", 0, 0) };
 const setup = (tools: () => ToolInfo[], ready = true) =>
   presentationResolver(
     {
@@ -47,18 +44,8 @@ const setup = (tools: () => ToolInfo[], ready = true) =>
   );
 
 it("admits supported npm identities without executing, enabling, or reading private definition fields", () => {
-  for (const source of [
-    "npm:pi-web-access",
-    "npm:pi-web-access@0.36.0",
-    "npm:pi-web-access@latest",
-  ]) {
-    for (const name of [
-      "web_enable",
-      "web_search",
-      "source_check",
-      "fetch_content",
-      "get_search_content",
-    ]) {
+  for (const source of ["npm:pi-web-access", "npm:pi-web-access@0.36.0", "npm:pi-web-access@latest"]) {
+    for (const name of ["web_enable", "web_search", "source_check", "fetch_content", "get_search_content"]) {
       const tool = info(name);
       tool.sourceInfo.source = source;
       const { owner, resolver } = setup(() => [tool]);
@@ -99,31 +86,19 @@ it("foreign, missing, duplicate, lookalike, renamed, and unsupported sources fal
     { ...base.sourceInfo, source: "local" },
     { ...base.sourceInfo, source: "builtin" },
     { ...base.sourceInfo, origin: "top-level" as const },
-    {
-      source: base.sourceInfo.source,
-      origin: base.sourceInfo.origin,
-      scope: base.sourceInfo.scope,
-      path: base.sourceInfo.path,
-    },
+    { source: base.sourceInfo.source, origin: base.sourceInfo.origin, scope: base.sourceInfo.scope, path: base.sourceInfo.path },
     { ...base.sourceInfo, path: "/agent/npm/node_modules/pi-web-access-extra/dist/index.js" },
     { ...base.sourceInfo, path: `${baseDir}/dist/other.js` },
     { ...base.sourceInfo, path: `${baseDir}/dist/../dist/index.js` },
   ];
   for (const ready of [true, false]) {
-    for (const tools of [
-      [],
-      [base, base],
-      ...Arr.map(sources, (sourceInfo) => [{ ...base, sourceInfo }]),
-    ]) {
+    for (const tools of [[], [base, base], ...Arr.map(sources, (sourceInfo) => [{ ...base, sourceInfo }])]) {
       const { owner, resolver } = setup(() => tools, ready);
       assert.equal(resolver("web_search", () => downstream)?.renderCall, downstream.renderCall);
       owner.retire();
     }
     const { owner, resolver } = setup(() => [info("renamed_search")], ready);
-    assert.equal(
-      resolver("renamed_search", () => downstream)?.renderResult,
-      downstream.renderResult,
-    );
+    assert.equal(resolver("renamed_search", () => downstream)?.renderResult, downstream.renderResult);
     owner.retire();
   }
 });
@@ -144,21 +119,10 @@ it("verified cold replay adopts compact/off while retaining exact input, output,
     },
   );
   assert.match(Arr.join(row.render(100), "\n"), /ORIGINAL OUTPUT/);
-  setCodePreviewSettings({
-    ...defaultCodePreviewSettings,
-    toolCallCollapsedStyle: "compact",
-    toolCallBackground: "off",
-    toolCallTiming: false,
-  });
+  setCodePreviewSettings({ ...defaultCodePreviewSettings, toolCallCollapsedStyle: "compact", toolCallBackground: "off", toolCallTiming: false });
   owner.publish("/project", new Set(), scheduler);
   const expanded = drawToolRow(row, true, 100);
-  for (const marker of [
-    "QUERY_TAIL",
-    "example.test",
-    "RECOVERY_TAIL",
-    "ORIGINAL CALL",
-    "ORIGINAL OUTPUT",
-  ])
+  for (const marker of ["QUERY_TAIL", "example.test", "RECOVERY_TAIL", "ORIGINAL CALL", "ORIGINAL OUTPUT"])
     assert.ok(Fn.pipe(expanded, Str.includes(marker)), marker);
   owner.retire();
 });

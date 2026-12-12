@@ -4,84 +4,35 @@ import * as Option from "effect/Option";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
-import {
-  PROFILE_IDS,
-  type ProfileId,
-  type ProfileCandidate,
-  type ProfileRouteSource,
-} from "../../profiles/model.ts";
+import { PROFILE_IDS, type ProfileRouteSource } from "../../profiles/model.ts";
 import type { SubagentConfigScope } from "../../config/store.ts";
-import {
-  resolvedSet,
-  SCOPE_LABELS,
-  type ProfileSettingsInspection,
-  type PersistentProfileSetRef,
-} from "../profile-route-editor.ts";
+import { resolvedSet, SCOPE_LABELS, type ProfileSettingsInspection, type PersistentProfileSetRef } from "../profile-route-editor.ts";
 import { countLabel } from "pi-cosmic-core/display";
 import { joinInline } from "pi-cosmic-ui/manager";
 
-interface ProfileSetPreviewProfile {
-  readonly id: ProfileId;
-  readonly source: ProfileRouteSource;
-  readonly status: "configured" | "disabled" | "invalid";
-  readonly candidates: ReadonlyArray<ProfileCandidate>;
+type SavedEntry = ReturnType<typeof savedEntry>;
+interface LibraryEntry {
+  readonly key: string;
+  readonly scope: SubagentConfigScope;
+  readonly label: string;
+  readonly description: string;
 }
-
 export type ProfileSetPickerEntry =
-  | {
-      readonly kind: "set";
-      readonly key: string;
-      readonly scope: SubagentConfigScope;
-      readonly ref: PersistentProfileSetRef;
-      readonly scopeDefault: boolean;
-      /** The set the current session is based on. */
-      readonly inUse: boolean;
-      readonly invalid: boolean;
-      readonly repairable: boolean;
-      readonly preview: ReadonlyArray<ProfileSetPreviewProfile>;
-      readonly label: string;
-      readonly description: string;
-    }
-  | {
-      readonly kind: "invalid-default";
-      readonly key: string;
-      readonly scope: SubagentConfigScope;
-      readonly scopeDefault: true;
-      readonly label: string;
-      readonly description: string;
-    }
-  | {
-      readonly kind: "scope-note";
-      readonly key: "project:locked" | "project:empty" | "global:empty";
-      readonly scope: SubagentConfigScope;
-      readonly label: string;
-      readonly description: string;
-    };
+  | SavedEntry
+  | (LibraryEntry & ({ readonly kind: "invalid-default"; readonly scopeDefault: true } | { readonly kind: "scope-note" }));
 
 /** Where a profile a set doesn't declare comes from, such as `built-in` or `from Global`. */
 export const profileSourceLabel = (source: ProfileRouteSource): string => {
   const scope = Fn.pipe(source, Str.replace("-invalid", ""));
-  return scope === "builtin"
-    ? "built-in"
-    : scope === "global" || scope === "project"
-      ? `from ${SCOPE_LABELS[scope]}`
-      : `from ${scope}`;
+  return scope === "builtin" ? "built-in" : scope === "global" || scope === "project" ? `from ${SCOPE_LABELS[scope]}` : `from ${scope}`;
 };
 
 /** Whether a set of `scope` declares the profile itself, validly or not. */
-export const ownSource = (scope: SubagentConfigScope, source: ProfileRouteSource): boolean =>
-  source === scope || source === `${scope}-invalid`;
+export const ownSource = (scope: SubagentConfigScope, source: ProfileRouteSource): boolean => source === scope || source === `${scope}-invalid`;
 
 /** What a set holds: `all built-in`, `2 profiles set here, rest built-in`, or `all profiles set`. */
-const setContents = (
-  scope: SubagentConfigScope,
-  sources: ReadonlyArray<ProfileRouteSource>,
-): string => {
-  const inherited = Arr.dedupe(
-    Arr.filterMap(sources, (source) =>
-      ownSource(scope, source) ? Result.failVoid : Result.succeed(profileSourceLabel(source)),
-    ),
-  );
+const setContents = (scope: SubagentConfigScope, sources: ReadonlyArray<ProfileRouteSource>): string => {
+  const inherited = Arr.dedupe(Arr.filterMap(sources, (source) => (ownSource(scope, source) ? Result.failVoid : Result.succeed(profileSourceLabel(source)))));
   const own = Arr.filter(sources, (source) => ownSource(scope, source)).length;
   const rest = inherited.length === 1 ? (inherited[0] ?? "inherited") : "inherited";
   if (own === 0) return `all ${rest}`;
@@ -89,10 +40,49 @@ const setContents = (
   return `${countLabel(own, "profile")} set here, rest ${rest}`;
 };
 
-const scopeEntries = (
-  inspection: ProfileSettingsInspection,
-  scope: SubagentConfigScope,
-): ReadonlyArray<ProfileSetPickerEntry> => {
+const savedEntry = (inspection: ProfileSettingsInspection, scope: SubagentConfigScope, name: string) => {
+  const { profileSources, profiles, invalidProfiles, status, origin: ref } = resolvedSet(inspection, { scope, name });
+  const scopeDefault = inspection[scope]?.file.defaultProfileSet === name;
+  const origin = inspection.session.baseline.origin;
+  const inUse = origin.scope === scope && origin.name === name;
+  const repairable = status === "invalid-routes";
+  const preview = Arr.map(PROFILE_IDS, (id) => {
+    const { candidates } = profiles[id];
+    return {
+      id,
+      source: profileSources[id],
+      status: invalidProfiles.includes(id) ? "invalid" : candidates.length ? "configured" : "disabled",
+      candidates,
+    } as const;
+  });
+  const description = joinInline([
+    scopeDefault && "default for new sessions",
+    inUse && "in use",
+    status === "resolved"
+      ? setContents(
+          scope,
+          Arr.map(preview, (item) => item.source),
+        )
+      : repairable
+        ? `${countLabel(invalidProfiles.length, "invalid profile")}, fix before use`
+        : "invalid structure, delete and create a new set",
+  ]);
+  return {
+    kind: "set",
+    key: `${scope}:${name}`,
+    scope,
+    ref,
+    scopeDefault,
+    inUse,
+    invalid: status !== "resolved",
+    repairable,
+    preview,
+    label: name,
+    description,
+  } as const;
+};
+
+const scopeEntries = (inspection: ProfileSettingsInspection, scope: SubagentConfigScope): ReadonlyArray<ProfileSetPickerEntry> => {
   const decoded = inspection[scope];
   if (!decoded) return [];
   const names = new Set([
@@ -100,61 +90,8 @@ const scopeEntries = (
     ...decoded.invalidProfileSets,
     ...(decoded.file.defaultProfileSet ? [decoded.file.defaultProfileSet] : []),
   ]);
-  const sets = Fn.pipe(
-    Arr.sort([...names], (left: string, right: string) => Fn.pipe(left, Str.localeCompare(right))),
-    Arr.map((name): ProfileSetPickerEntry => {
-      const profileSet = decoded.file.profileSets?.[name];
-      const resolved = resolvedSet(inspection, { scope, name });
-      const structurallyInvalid =
-        resolved.status === "structurally-invalid" || resolved.status === "missing";
-      const invalid = resolved.status !== "resolved";
-      const repairable = invalid && !structurallyInvalid;
-      const invalidProfileCount = resolved.invalidProfiles.length;
-      const scopeDefault = decoded.file.defaultProfileSet === name;
-      const origin = inspection.session.baseline.origin;
-      const inUse = origin.scope === scope && origin.name === name;
-      const status = joinInline([
-        scopeDefault && "default for new sessions",
-        inUse && "in use",
-        invalid
-          ? repairable
-            ? `${countLabel(invalidProfileCount, "invalid profile")}, fix before use`
-            : "invalid structure, delete and create a new set"
-          : profileSet
-            ? setContents(
-                scope,
-                Arr.map(PROFILE_IDS, (id) => resolved.profileSources[id]),
-              )
-            : undefined,
-      ]);
-      return {
-        kind: "set",
-        key: `${scope}:${name}`,
-        scope,
-        ref: { scope, name },
-        scopeDefault,
-        inUse,
-        invalid,
-        repairable,
-        preview: Arr.map(PROFILE_IDS, (id) => {
-          const source = resolved.profileSources[id];
-          const candidates = resolved.profiles[id].candidates;
-          return {
-            id,
-            source,
-            status: resolved.invalidProfiles.includes(id)
-              ? "invalid"
-              : candidates.length === 0
-                ? "disabled"
-                : "configured",
-            candidates,
-          };
-        }),
-        label: name,
-        description: status,
-      };
-    }),
-  );
+  const sorted = Arr.sort([...names], (left: string, right: string) => Fn.pipe(left, Str.localeCompare(right)));
+  const sets = Arr.map(sorted, (name) => savedEntry(inspection, scope, name));
   return decoded.invalidDefaultProfileSet && decoded.file.defaultProfileSet === undefined
     ? [
         {
@@ -170,47 +107,36 @@ const scopeEntries = (
     : sets;
 };
 
-const emptyScopeNote = (scope: SubagentConfigScope): ProfileSetPickerEntry => ({
-  kind: "scope-note",
-  key: `${scope}:empty`,
-  scope,
-  label: `No ${Str.toLowerCase(SCOPE_LABELS[scope])} sets saved`,
-  description: "Save the current session here to add one",
-});
-
-export const profileSetPickerEntries = (
-  inspection: ProfileSettingsInspection,
-  projectTrusted: boolean,
-): ReadonlyArray<ProfileSetPickerEntry> => {
-  const project = projectTrusted ? scopeEntries(inspection, "project") : [];
-  const global = scopeEntries(inspection, "global");
-  return [
-    ...(!projectTrusted
-      ? [
+export const profileSetPickerEntries = (inspection: ProfileSettingsInspection, projectTrusted: boolean): ReadonlyArray<ProfileSetPickerEntry> =>
+  Arr.flatMap(["project", "global"] as const, (scope): ReadonlyArray<ProfileSetPickerEntry> => {
+    if (scope === "project" && !projectTrusted)
+      return [
+        {
+          kind: "scope-note",
+          key: "project:locked",
+          scope,
+          label: "Project sets unavailable",
+          description: "Trust this project to view or edit its saved profile sets",
+        },
+      ];
+    const sets = scopeEntries(inspection, scope);
+    return sets.length
+      ? sets
+      : [
           {
             kind: "scope-note",
-            key: "project:locked",
-            scope: "project",
-            label: "Project sets unavailable",
-            description: "Trust this project to view or edit its saved profile sets",
-          } as const,
-        ]
-      : project.length === 0
-        ? [emptyScopeNote("project")]
-        : project),
-    ...(global.length === 0 ? [emptyScopeNote("global")] : global),
-  ];
-};
+            key: `${scope}:empty`,
+            scope,
+            label: `No ${Str.toLowerCase(SCOPE_LABELS[scope])} sets saved`,
+            description: "Save the current session here to add one",
+          },
+        ];
+  });
 
 /** A saved set, or a repair row for an invalid default: the entries a reader can select. */
-export type SelectableProfileSetEntry = Exclude<
-  ProfileSetPickerEntry,
-  { readonly kind: "scope-note" }
->;
+export type SelectableProfileSetEntry = Exclude<ProfileSetPickerEntry, { readonly kind: "scope-note" }>;
 
-export const isSelectableProfileSetEntry = (
-  entry: ProfileSetPickerEntry,
-): entry is SelectableProfileSetEntry => entry.kind !== "scope-note";
+export const isSelectableProfileSetEntry = (entry: ProfileSetPickerEntry): entry is SelectableProfileSetEntry => entry.kind !== "scope-note";
 
 /** The default set, else the first, among selectable `entries`. */
 export const initialProfileSetPickerIndex = (entries: ReadonlyArray<SelectableProfileSetEntry>) =>
@@ -219,5 +145,4 @@ export const initialProfileSetPickerIndex = (entries: ReadonlyArray<SelectablePr
     () => 0,
   );
 
-export const qualifiedProfileSetLabel = (ref: PersistentProfileSetRef): string =>
-  `${SCOPE_LABELS[ref.scope]}/${ref.name}`;
+export const qualifiedProfileSetLabel = (ref: PersistentProfileSetRef): string => `${SCOPE_LABELS[ref.scope]}/${ref.name}`;

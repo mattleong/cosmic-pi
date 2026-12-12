@@ -12,10 +12,7 @@ interface ActivationPath {
   readonly activeTools: () => ReadonlyArray<string>;
 }
 
-export const describeActivationLifecycle = (
-  label: string,
-  makePath: (loadSettings?: LoadSettings) => ActivationPath,
-) =>
+export const describeActivationLifecycle = (label: string, makePath: (loadSettings?: LoadSettings) => ActivationPath) =>
   describe(`${label} activation lifecycle`, () => {
     effectTest("retires compact animation ownership on replacement and shutdown", function* () {
       const registration = vi.spyOn(subagentTools, "registerSubagentTools");

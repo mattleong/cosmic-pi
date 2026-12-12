@@ -35,9 +35,7 @@ describe("real process cleanup", () => {
       // loaded CI runners.
       const host = yield* spawnIpcChild(hostScript, [], { timeout: "40 seconds" });
       yield* host.wait("ready");
-      const announced = findOrUndefined(Arr.filter(host.messages, Predicate.isString), (message) =>
-        Fn.pipe(message, Str.startsWith("group:")),
-      );
+      const announced = findOrUndefined(Arr.filter(host.messages, Predicate.isString), (message) => Fn.pipe(message, Str.startsWith("group:")));
       const pid = Number(announced && Fn.pipe(announced, Str.slice("group:".length)));
       expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
       yield* killGroupsAfterward([pid]);
@@ -58,21 +56,13 @@ describe("real process cleanup", () => {
       const service = yield* BackgroundTaskService;
       // Each task reports SIGTERM and keeps running, so only the forced stop ends it.
       const tasks = yield* Effect.forEach(Array.from({ length: taskCount }), () =>
-        service.start({
-          command: "trap 'echo term' TERM; echo ready; while :; do sleep 1; done",
-          cwd: ".",
-        }),
+        service.start({ command: "trap 'echo term' TERM; echo ready; while :; do sleep 1; done", cwd: "." }),
       );
       const pids = Arr.flatMapNullishOr(tasks, (task) => task.pid);
       expect(pids).toHaveLength(tasks.length);
       yield* killGroupsAfterward(pids);
       for (const task of tasks) {
-        const ready = yield* service.wait({
-          id: task.id,
-          until: "output",
-          contains: ["ready"],
-          waitSeconds: 30,
-        });
+        const ready = yield* service.wait({ id: task.id, until: "output", contains: ["ready"], waitSeconds: 30 });
         expect(ready.outcome).toBe("matched");
       }
 
@@ -99,9 +89,7 @@ describe("real process cleanup", () => {
       const endedAt = Arr.map(stopped, (task) => task.endedAt);
       expect(Arr.every(termedAt, Predicate.isNumber)).toBe(true);
       expect(Arr.every(endedAt, Predicate.isNumber)).toBe(true);
-      expect(Math.max(...Arr.filter(termedAt, Predicate.isNumber))).toBeLessThan(
-        Math.min(...Arr.filter(endedAt, Predicate.isNumber)),
-      );
+      expect(Math.max(...Arr.filter(termedAt, Predicate.isNumber))).toBeLessThan(Math.min(...Arr.filter(endedAt, Predicate.isNumber)));
       for (const pid of pids) expect(yield* groupGone(pid)).toBe(true);
     }).pipe(Effect.scoped, provideBuiltLayer(layer));
   });

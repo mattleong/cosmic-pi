@@ -4,24 +4,11 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Str from "effect/String";
 import { formatDuration } from "pi-cosmic-core/display";
-import {
-  decodeSettingUpdate,
-  oneOfRule,
-  type SettingsOptionDescriptor,
-} from "pi-cosmic-core/settings-completion";
+import { decodeSettingUpdate, oneOfRule, type SettingsOptionDescriptor } from "pi-cosmic-core/settings-completion";
 import type { ResolvedConfig } from "./schema.ts";
-import {
-  IMAGE_OUTPUT_FORMATS,
-  IMAGE_SAVE_MODES,
-  ImageOutputFormatSchema,
-  ImageSaveModeSchema,
-} from "./schema.ts";
+import { IMAGE_OUTPUT_FORMATS, IMAGE_SAVE_MODES, ImageOutputFormatSchema, ImageSaveModeSchema } from "./schema.ts";
 
-const NonBlankStringSchema = Schema.String.check(
-  Schema.makeFilter((value: string) => Str.trim(value).length > 0, {
-    identifier: "NonBlankSettingString",
-  }),
-);
+const NonBlankStringSchema = Schema.String.check(Schema.makeFilter((value: string) => Str.trim(value).length > 0, { identifier: "NonBlankSettingString" }));
 
 const ON_OFF_VALUES = ["on", "off"] as const;
 const ON_OFF_RULE = "must be on or off";
@@ -30,22 +17,13 @@ export const formatOnOff = (value: boolean): string => (value ? "on" : "off");
 
 /** `on`/`off`, also accepting `true`/`false` and any letter case. */
 const OnOffSchema = Schema.String.check(Schema.isPattern(/^\s*(?:on|off|true|false)\s*$/iu)).pipe(
-  Schema.decodeTo(
-    Schema.Boolean,
-    SchemaTransformation.transform({
-      decode: (value) => /^\s*(?:on|true)\s*$/iu.test(value),
-      encode: formatOnOff,
-    }),
-  ),
+  Schema.decodeTo(Schema.Boolean, SchemaTransformation.transform({ decode: (value) => /^\s*(?:on|true)\s*$/iu.test(value), encode: formatOnOff })),
 );
 
 export const FAST_MODE_VALUES = [...ON_OFF_VALUES, "ultrafast"] as const;
 export const FastModeSettingSchema = Schema.Union([
   OnOffSchema,
-  Schema.Trim.pipe(
-    Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase()),
-    Schema.decodeTo(Schema.Literal("ultrafast")),
-  ),
+  Schema.Trim.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase()), Schema.decodeTo(Schema.Literal("ultrafast"))),
 ]);
 
 const DURATION_UNITS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
@@ -53,24 +31,14 @@ const DURATION_PATTERN = /^\s*(?:\d+(?:\.\d+)?\s*(?:ms|s|m|h)?\s*)+$/u;
 const DURATION_PART = /(\d+(?:\.\d+)?)\s*(ms|s|m|h)?/gu;
 
 const durationMilliseconds = (value: string): number =>
-  Arr.reduce(
-    Array.from(Fn.pipe(value, Str.matchAll(DURATION_PART))),
-    0,
-    (total, [, amount = "0", unit]) => {
-      const scale = unit === "s" || unit === "m" || unit === "h" ? DURATION_UNITS[unit] : 1;
-      return total + Number(amount) * scale;
-    },
-  );
+  Arr.reduce(Array.from(Fn.pipe(value, Str.matchAll(DURATION_PART))), 0, (total, [, amount = "0", unit]) => {
+    const scale = unit === "s" || unit === "m" || unit === "h" ? DURATION_UNITS[unit] : 1;
+    return total + Number(amount) * scale;
+  });
 
 /** A duration such as `30s`, `1m 30s`, or a bare number of milliseconds. */
 const DurationMillisecondsSchema = Schema.String.check(Schema.isPattern(DURATION_PATTERN)).pipe(
-  Schema.decodeTo(
-    Schema.Finite,
-    SchemaTransformation.transform({
-      decode: durationMilliseconds,
-      encode: (value) => formatDuration(value),
-    }),
-  ),
+  Schema.decodeTo(Schema.Finite, SchemaTransformation.transform({ decode: durationMilliseconds, encode: (value) => formatDuration(value) })),
 );
 
 const ON_OFF = { values: ON_OFF_VALUES, decoder: OnOffSchema, rule: ON_OFF_RULE } as const;
@@ -92,8 +60,7 @@ export const COMPACTION_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor<R
     label: "OpenAI compaction",
     currentValue: (cfg) => formatOnOff(cfg.compaction.enabled),
     ...ON_OFF,
-    description:
-      "Use OpenAI native compaction when Pi triggers compaction for OpenAI Responses models.",
+    description: "Use OpenAI native compaction when Pi triggers compaction for OpenAI Responses models.",
   },
 ];
 export const USAGE_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor<ResolvedConfig>[] = [
@@ -165,14 +132,10 @@ const IMAGE_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor<ResolvedConfi
     rule: DURATION_RULE,
   },
 ];
-export const imageSettingDescriptors = (
-  modelIds: readonly string[],
-): readonly SettingsOptionDescriptor<ResolvedConfig>[] =>
+export const imageSettingDescriptors = (modelIds: readonly string[]): readonly SettingsOptionDescriptor<ResolvedConfig>[] =>
   modelIds.length === 0
     ? IMAGE_SETTING_DESCRIPTORS
-    : Arr.map(IMAGE_SETTING_DESCRIPTORS, (descriptor) =>
-        descriptor.id === "image.defaultModel" ? { ...descriptor, values: modelIds } : descriptor,
-      );
+    : Arr.map(IMAGE_SETTING_DESCRIPTORS, (descriptor) => (descriptor.id === "image.defaultModel" ? { ...descriptor, values: modelIds } : descriptor));
 export const SETTINGS_OPTION_DESCRIPTORS: readonly SettingsOptionDescriptor<ResolvedConfig>[] = [
   ...FAST_SETTING_DESCRIPTORS,
   ...COMPACTION_SETTING_DESCRIPTORS,

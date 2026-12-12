@@ -37,14 +37,9 @@ export const DEFAULT_FOOTER_ORDER = [
   "extensions",
 ] as const;
 
-export const DEFAULT_CONFIG = {
-  footer: {
-    enabled: true,
-    density: "auto",
-    order: DEFAULT_FOOTER_ORDER,
-    hidden: [],
-  },
-} satisfies { readonly footer: FooterConfig };
+export const DEFAULT_CONFIG = { footer: { enabled: true, density: "auto", order: DEFAULT_FOOTER_ORDER, hidden: [] } } satisfies {
+  readonly footer: FooterConfig;
+};
 
 export const defaultResolvedCosmicUiConfig = (): ResolvedCosmicUiConfig => ({
   configPath: "",
@@ -52,9 +47,5 @@ export const defaultResolvedCosmicUiConfig = (): ResolvedCosmicUiConfig => ({
   globalConfigPath: "",
   projectConfigExists: false,
   globalConfigExists: false,
-  footer: {
-    ...DEFAULT_CONFIG.footer,
-    order: [...DEFAULT_CONFIG.footer.order],
-    hidden: [...DEFAULT_CONFIG.footer.hidden],
-  },
+  footer: { ...DEFAULT_CONFIG.footer, order: [...DEFAULT_CONFIG.footer.order], hidden: [...DEFAULT_CONFIG.footer.hidden] },
 });

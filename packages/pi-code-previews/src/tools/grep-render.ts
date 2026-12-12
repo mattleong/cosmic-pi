@@ -9,27 +9,13 @@ import { escapeControlChars, injectVisibleRanges } from "../shared/terminal-text
 import { renderHighlightedText } from "../syntax/render";
 import { pathPreviewLanguage } from "./renderers/shared/preview-text";
 
-type ParsedGrepOutputLine = {
-  path: string;
-  lineNumber: string;
-  code: string;
-  kind: "match" | "context";
-};
+type ParsedGrepOutputLine = { path: string; lineNumber: string; code: string; kind: "match" | "context" };
 
-export function renderGrepOutputLines(
-  output: string,
-  theme: Theme,
-  args: HostObject | undefined,
-  invalidate?: () => void,
-  syntaxHighlight = true,
-): string[] {
+export function renderGrepOutputLines(output: string, theme: Theme, args: HostObject | undefined, invalidate?: () => void, syntaxHighlight = true): string[] {
   const pattern = ownField(args, "pattern");
   const search =
     Predicate.isString(pattern) && pattern && ownField(args, "literal") === true
-      ? new RegExp(
-          Fn.pipe(pattern, Str.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")),
-          ownField(args, "ignoreCase") === true ? "giu" : "g",
-        )
+      ? new RegExp(Fn.pipe(pattern, Str.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")), ownField(args, "ignoreCase") === true ? "giu" : "g")
       : undefined;
   const rendered: string[] = [];
   let currentPath = "";
@@ -75,15 +61,11 @@ function renderGrepParsedLine(
 ): string {
   const code = expandPreviewTabs(parsed.code);
   const match = parsed.kind === "match";
-  let highlighted =
-    renderHighlightedText(code, lang, theme, invalidate)[0] ?? theme.fg("toolOutput", code);
+  let highlighted = renderHighlightedText(code, lang, theme, invalidate)[0] ?? theme.fg("toolOutput", code);
   const matchRanges =
     match && search
       ? // @effect-diagnostics-next-line preferEffectString:off -- Str.matchAll types matches as RegExpMatchArray, dropping the guaranteed index.
-        Array.from(code.matchAll(search), (found): [number, number] => [
-          found.index,
-          found.index + found[0].length,
-        ])
+        Array.from(code.matchAll(search), (found): [number, number] => [found.index, found.index + found[0].length])
       : [];
   if (matchRanges.length > 0)
     highlighted = injectVisibleRanges(highlighted, matchRanges, {
@@ -91,10 +73,7 @@ function renderGrepParsedLine(
       close: invokeHostCallback(() => theme.getBgAnsi("toolSuccessBg"), "") || "\x1b[49m",
       reopenAfterSgr: (sequence) => sequence === "\x1b[39m",
     });
-  const lineNumber = theme.fg(
-    match ? "accent" : "dim",
-    Fn.pipe(parsed.lineNumber, Str.padStart(4)),
-  );
+  const lineNumber = theme.fg(match ? "accent" : "dim", Fn.pipe(parsed.lineNumber, Str.padStart(4)));
   const marker = match ? theme.fg("warning", "│") : theme.fg("dim", "┆");
   return `${theme.fg("dim", "  ")}${lineNumber} ${marker} ${highlighted}`;
 }

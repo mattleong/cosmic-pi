@@ -1,10 +1,5 @@
 import { type KeyId, matchesKey } from "@earendil-works/pi-tui";
-import {
-  keybindingsFixture,
-  plainTheme,
-  terminalFixture,
-  tuiFixture,
-} from "pi-cosmic-core/testing";
+import { keybindingsFixture, plainTheme, terminalFixture, tuiFixture } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
 import type { AskUserOutcome } from "../../src/questionnaire/model.ts";
 import type { AskUserRequest } from "../../src/questionnaire/schema.ts";
@@ -46,20 +41,8 @@ export const makeDialog = (
 ) => {
   const done = vi.fn<(outcome: AskUserOutcome) => void>();
   const collapse = vi.fn();
-  const tui = tuiFixture({
-    requestRender: vi.fn(),
-    terminal: terminalFixture({ rows: 60, columns: 120 }),
-  });
-  const dialog = new AskUserDialog({
-    tui,
-    getHeight: () => height,
-    theme: plainTheme,
-    keybindings,
-    request,
-    done,
-    editExternally,
-    collapse,
-  });
+  const tui = tuiFixture({ requestRender: vi.fn(), terminal: terminalFixture({ rows: 60, columns: 120 }) });
+  const dialog = new AskUserDialog({ tui, getHeight: () => height, theme: plainTheme, keybindings, request, done, editExternally, collapse });
   return { dialog, done, collapse };
 };
 

@@ -23,10 +23,7 @@ const MAX_ACTIVITY_FACT_CHARS = 512;
 
 const ToolArgumentsSchema = Schema.Record(Schema.String, Schema.Unknown);
 type ToolArguments = typeof ToolArgumentsSchema.Type;
-const decodeToolArguments = Fn.flow(
-  Schema.decodeUnknownOption(ToolArgumentsSchema),
-  Option.getOrUndefined,
-);
+const decodeToolArguments = Fn.flow(Schema.decodeUnknownOption(ToolArgumentsSchema), Option.getOrUndefined);
 
 const stringField = (value: ToolArguments | undefined, key: string): string | undefined => {
   const field = value?.[key];
@@ -34,14 +31,10 @@ const stringField = (value: ToolArguments | undefined, key: string): string | un
 };
 
 /** Drops surrounding blank lines and trailing spaces but keeps the first line's indentation. */
-const trimOutput = (text: string): string =>
-  Fn.pipe(text, Str.replace(/^(?:[^\S\n]*\n)+/u, ""), Str.trimEnd);
+const trimOutput = (text: string): string => Fn.pipe(text, Str.replace(/^(?:[^\S\n]*\n)+/u, ""), Str.trimEnd);
 
 // `agent_await` names the runs it waits on, so a live row can say who it is waiting for.
-const awaitedRunIds = (
-  toolName: string,
-  input: ToolArguments | undefined,
-): ReadonlyArray<string> | undefined => {
+const awaitedRunIds = (toolName: string, input: ToolArguments | undefined): ReadonlyArray<string> | undefined => {
   const runIds = input?.runIds;
   if (toolName !== SUBAGENT_TOOL_NAME.await || !Arr.isArray(runIds)) return undefined;
   const ids = Fn.pipe(
@@ -54,17 +47,12 @@ const awaitedRunIds = (
 };
 
 const boundedActivity = (activity: SubagentToolActivity): SubagentToolActivity => {
-  const text =
-    activity.text && Str.trim(sanitizeOutputText(activity.text, MAX_ACTIVITY_TEXT_CHARS));
+  const text = activity.text && Str.trim(sanitizeOutputText(activity.text, MAX_ACTIVITY_TEXT_CHARS));
   const facts = Arr.map((activity.facts ?? []).slice(0, MAX_ACTIVITY_FACTS), (fact) => ({
     label: sanitizeDiagnosticText(fact.label, 80),
     value: sanitizeDiagnosticText(fact.value, MAX_ACTIVITY_FACT_CHARS),
   }));
-  return {
-    summary: sanitizeDiagnosticText(activity.summary, MAX_ACTIVITY_SUMMARY_CHARS),
-    ...(text && { text }),
-    ...(facts.length > 0 && { facts }),
-  };
+  return { summary: sanitizeDiagnosticText(activity.summary, MAX_ACTIVITY_SUMMARY_CHARS), ...(text && { text }), ...(facts.length > 0 && { facts }) };
 };
 
 const eventBytes = new WeakMap<SubagentSessionEvent, number>();
@@ -78,8 +66,7 @@ const bytes = (event: SubagentSessionEvent): number => {
 };
 
 const toolTarget = (toolName: string, input: ToolArguments | undefined): string | undefined => {
-  const path =
-    stringField(input, "path") ?? stringField(input, "file_path") ?? stringField(input, "cwd");
+  const path = stringField(input, "path") ?? stringField(input, "file_path") ?? stringField(input, "cwd");
   const fallbackTarget = () =>
     path ??
     stringField(input, "query") ??
@@ -97,42 +84,25 @@ const toolTarget = (toolName: string, input: ToolArguments | undefined): string 
       return path;
     case "grep": {
       const pattern = stringField(input, "pattern");
-      return Arr.join(
-        Arr.filter([pattern ? `/${pattern}/` : undefined, path], Predicate.isNotUndefined),
-        " · ",
-      );
+      return Arr.join(Arr.filter([pattern ? `/${pattern}/` : undefined, path], Predicate.isNotUndefined), " · ");
     }
     case "find":
     case "glob":
-      return Arr.join(
-        Arr.filter([stringField(input, "pattern"), path], Predicate.isNotUndefined),
-        " · ",
-      );
+      return Arr.join(Arr.filter([stringField(input, "pattern"), path], Predicate.isNotUndefined), " · ");
     case "agent_contact_parent":
-      return Arr.join(
-        Arr.filter(
-          [stringField(input, "kind"), stringField(input, "message")],
-          Predicate.isNotUndefined,
-        ),
-        ": ",
-      );
+      return Arr.join(Arr.filter([stringField(input, "kind"), stringField(input, "message")], Predicate.isNotUndefined), ": ");
     default:
       return fallbackTarget();
   }
 };
 
-function appendSessionEvent(
-  current: ReadonlyArray<SubagentSessionEvent>,
-  event: SubagentSessionEvent,
-): ReadonlyArray<SubagentSessionEvent> {
+function appendSessionEvent(current: ReadonlyArray<SubagentSessionEvent>, event: SubagentSessionEvent): ReadonlyArray<SubagentSessionEvent> {
   if (bytes(event) > MAX_SESSION_BYTES) return current;
   return fitSessionEvents([...current, event].slice(-MAX_SESSION_EVENTS));
 }
 
 // Keeps the newest events that fit the byte budget.
-function fitSessionEvents(
-  next: ReadonlyArray<SubagentSessionEvent>,
-): ReadonlyArray<SubagentSessionEvent> {
+function fitSessionEvents(next: ReadonlyArray<SubagentSessionEvent>): ReadonlyArray<SubagentSessionEvent> {
   let retainedBytes = 0;
   let start = next.length;
   while (start > 0) {
@@ -152,9 +122,7 @@ export function appendAssistantSessionEvent(
   createdAt: number,
 ): ReadonlyArray<SubagentSessionEvent> {
   const sanitized = Str.trim(sanitizeOutputText(text, MAX_ASSISTANT_TEXT_CHARS));
-  return sanitized
-    ? appendSessionEvent(current, { type: "assistant", text: sanitized, createdAt })
-    : current;
+  return sanitized ? appendSessionEvent(current, { type: "assistant", text: sanitized, createdAt }) : current;
 }
 
 export function appendNoticeSessionEvent(
@@ -163,32 +131,19 @@ export function appendNoticeSessionEvent(
   text: string,
   createdAt: number,
 ): ReadonlyArray<SubagentSessionEvent> {
-  return appendSessionEvent(current, {
-    type: "notice",
-    kind,
-    text: sanitizeDiagnosticText(text, MAX_NOTICE_CHARS),
-    createdAt,
-  });
+  return appendSessionEvent(current, { type: "notice", kind, text: sanitizeDiagnosticText(text, MAX_NOTICE_CHARS), createdAt });
 }
 
-/** Direct user input is a parent notice, not a counted agent message. A resume has
- * already set its activity time on admission, possibly before newer process events. */
-export const userNotice = (
-  view: StoredRunView,
-  kind: "Reply" | "Guidance" | "Resume",
-  text: string,
-  now: number,
-) =>
+/**
+ * Direct user input is a parent notice, not a counted agent message. A resume has already set its activity time on admission, possibly before newer process
+ * events.
+ */
+export const userNotice = (view: StoredRunView, kind: "Reply" | "Guidance" | "Resume", text: string, now: number) =>
   withUserGuidance(
     {
       ...view,
       lastActivityAt: kind === "Resume" ? view.lastActivityAt : now,
-      sessionEvents: appendNoticeSessionEvent(
-        view.sessionEvents,
-        "parent",
-        `${kind}: ${text}`,
-        now,
-      ),
+      sessionEvents: appendNoticeSessionEvent(view.sessionEvents, "parent", `${kind}: ${text}`, now),
     },
     text,
   );
@@ -213,12 +168,7 @@ export function appendMessageSessionEvent(
 
 export function startToolSessionEvent(
   current: ReadonlyArray<SubagentSessionEvent>,
-  input: {
-    readonly toolCallId: string;
-    readonly toolName: string;
-    readonly args: unknown;
-    readonly startedAt: number;
-  },
+  input: { readonly toolCallId: string; readonly toolName: string; readonly args: unknown; readonly startedAt: number },
 ): ReadonlyArray<SubagentSessionEvent> {
   const args = decodeToolArguments(input.args);
   const summary = toolTarget(input.toolName, args);
@@ -247,14 +197,9 @@ export function finishToolSessionEvent(
   },
 ): ReadonlyArray<SubagentSessionEvent> {
   const toolCallId = sanitizeDiagnosticText(input.toolCallId, MAX_PROTOCOL_ID_CHARS);
-  const outputPreview =
-    input.outputPreview &&
-    trimOutput(sanitizeOutputText(input.outputPreview, MAX_TOOL_PREVIEW_CHARS));
+  const outputPreview = input.outputPreview && trimOutput(sanitizeOutputText(input.outputPreview, MAX_TOOL_PREVIEW_CHARS));
   const activity = input.activity && boundedActivity(input.activity);
-  const index = Arr.findLastIndex(
-    current,
-    (event) => event.type === "tool" && event.toolCallId === toolCallId,
-  );
+  const index = Arr.findLastIndex(current, (event) => event.type === "tool" && event.toolCallId === toolCallId);
   const finished = {
     state: input.isError ? ("failed" as const) : ("completed" as const),
     endedAt: input.endedAt,
@@ -269,22 +214,14 @@ export function finishToolSessionEvent(
       startedAt: input.endedAt,
       ...finished,
     });
-  return fitSessionEvents(
-    Arr.map(current, (event, eventIndex) =>
-      eventIndex === index.value && event.type === "tool" ? { ...event, ...finished } : event,
-    ),
-  );
+  return fitSessionEvents(Arr.map(current, (event, eventIndex) => (eventIndex === index.value && event.type === "tool" ? { ...event, ...finished } : event)));
 }
 
 // Tool calls still open when an assignment stops never finish; closing them keeps an interrupted
 // call from looking like a live one after the run resumes.
-export const closeOpenToolSessionEvents = (
-  current: ReadonlyArray<SubagentSessionEvent>,
-): ReadonlyArray<SubagentSessionEvent> =>
+export const closeOpenToolSessionEvents = (current: ReadonlyArray<SubagentSessionEvent>): ReadonlyArray<SubagentSessionEvent> =>
   Arr.some(current, (event) => event.type === "tool" && event.state === "running")
     ? Arr.map(current, (event) =>
-        event.type === "tool" && event.state === "running"
-          ? { ...event, state: "failed" as const, endedAt: event.startedAt }
-          : event,
+        event.type === "tool" && event.state === "running" ? { ...event, state: "failed" as const, endedAt: event.startedAt } : event,
       )
     : current;

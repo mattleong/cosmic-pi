@@ -10,10 +10,7 @@ import { nonEmptyText } from "../../shared/helpers";
 import { hostContainer, type HostContainer } from "../../shared/untrusted-value";
 
 const Text = Schema.String.check(Schema.isMaxLength(8192));
-const Count = Schema.Int.check(
-  Schema.isGreaterThanOrEqualTo(0),
-  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
-);
+const Count = Schema.Natural;
 const Texts = Schema.Array(Text).check(Schema.isMaxLength(32));
 const Field = Schema.Union([Text, Schema.Finite, Schema.Boolean, Schema.Null, Texts]);
 const Arguments = Schema.Struct({
@@ -57,8 +54,7 @@ const decodeDetails = decodeUnknownOrUndefined(Details);
 
 function arraySnapshot(value: readonly unknown[]): unknown[] | undefined {
   const length: unknown = Object.getOwnPropertyDescriptor(value, "length")?.value;
-  if (!Predicate.isNumber(length) || !Number.isSafeInteger(length) || length < 0 || length > 256)
-    return undefined;
+  if (!Predicate.isNumber(length) || !Number.isSafeInteger(length) || length < 0 || length > 256) return undefined;
   const copied: unknown[] = [];
   for (let index = 0; index < length; index++) {
     const entry = Object.getOwnPropertyDescriptor(value, String(index));
@@ -69,10 +65,7 @@ function arraySnapshot(value: readonly unknown[]): unknown[] | undefined {
   return copied;
 }
 
-function snapshot<Key extends string>(
-  value: HostContainer | undefined,
-  fields: readonly Key[],
-): Partial<Record<Key, typeof Field.Type>> | undefined {
+function snapshot<Key extends string>(value: HostContainer | undefined, fields: readonly Key[]): Partial<Record<Key, typeof Field.Type>> | undefined {
   if (!Predicate.isObject(value) || Arr.isArray(value)) return undefined;
   const input: Partial<Record<Key, typeof Field.Type>> = {};
   for (const key of fields) {
@@ -96,18 +89,8 @@ export function webAccessSubject(name: WebAccessTool, args: HostContainer | unde
     if (!fields) return "";
     if (name === "web_enable") return "enable";
     if (name === "source_check") return fields.claim ?? "";
-    if (name === "web_search")
-      return (
-        nonEmptyText(fields.queries && Arr.join(fields.queries, "; ")) ??
-        nonEmptyText(fields.query) ??
-        ""
-      );
-    return (
-      nonEmptyText(fields.urls && Arr.join(fields.urls, "; ")) ??
-      nonEmptyText(fields.url) ??
-      nonEmptyText(fields.query) ??
-      "stored result"
-    );
+    if (name === "web_search") return nonEmptyText(fields.queries && Arr.join(fields.queries, "; ")) ?? nonEmptyText(fields.query) ?? "";
+    return nonEmptyText(fields.urls && Arr.join(fields.urls, "; ")) ?? nonEmptyText(fields.url) ?? nonEmptyText(fields.query) ?? "stored result";
   }, "");
 }
 
@@ -126,66 +109,47 @@ interface WebAccessEvidence {
   readonly researchErrors: number;
 }
 
-function descriptorErrors(
-  descriptor: PropertyDescriptor | undefined,
-  field: "error" | "fetch_error",
-  optional: boolean,
-): number | undefined {
-  if (!descriptor) return 0;
-  if (!("value" in descriptor)) return undefined;
-  if (descriptor.value === undefined) return 0;
-  if (!Arr.isArray(descriptor.value)) return undefined;
-  const array = arraySnapshot(descriptor.value);
-  if (!array) return undefined;
+function artifactResearchErrors(value: HostContainer | undefined): number | undefined {
+  if (!Predicate.isObject(value)) return undefined;
+  const artifact = Object.getOwnPropertyDescriptor(value, "artifact");
+  if (artifact && !("value" in artifact)) return undefined;
+  if (artifact?.value === undefined) return 0;
+  const data = hostContainer(artifact.value);
+  if (!Predicate.isObject(data) || Arr.isArray(data)) return undefined;
   let count = 0;
-  for (const entry of array) {
-    const record = snapshot(hostContainer(entry), [field]);
-    if (!record) return undefined;
-    if (record[field] === undefined && optional) continue;
-    const error = decodeText(record[field]);
-    if (error === undefined) return undefined;
-    if (Str.trim(error)) count++;
+  for (const [key, field] of [
+    ["errors", "error"],
+    ["sources", "fetch_error"],
+  ] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(data, key);
+    if (descriptor && !("value" in descriptor)) return undefined;
+    if (descriptor?.value === undefined) continue;
+    const items = Arr.isArray(descriptor.value) && arraySnapshot(descriptor.value);
+    if (!items) return undefined;
+    for (const entry of items) {
+      const record = snapshot(hostContainer(entry), [field]);
+      if (!record) return undefined;
+      if (field === "fetch_error" && record[field] === undefined) continue;
+      const error = decodeText(record[field]);
+      if (error === undefined) return undefined;
+      if (Str.trim(error)) count++;
+    }
   }
   return count;
 }
 
-function researchErrors(value: HostContainer | undefined): number | undefined {
-  if (!Predicate.isObject(value) || Arr.isArray(value)) return undefined;
-  const errors = descriptorErrors(Object.getOwnPropertyDescriptor(value, "errors"), "error", false);
-  if (errors === undefined) return undefined;
-  const sources = descriptorErrors(
-    Object.getOwnPropertyDescriptor(value, "sources"),
-    "fetch_error",
-    true,
-  );
-  return sources === undefined ? undefined : errors + sources;
-}
-
-const exceeds = (part: number | undefined, whole: number | undefined): boolean =>
-  part !== undefined && (whole === undefined || part > whole);
+const exceeds = (part: number | undefined, whole: number | undefined): boolean => part !== undefined && (whole === undefined || part > whole);
 
 function inconsistentCounts(details: WebAccessDetails): boolean {
   return (
     exceeds(details.successfulQueries, details.queryCount) ||
     exceeds(details.successful, details.urlCount) ||
     exceeds(details.returnedMatches, details.matchCount) ||
-    (details.returnedChars !== undefined &&
-      details.contentLength !== undefined &&
-      (details.offset ?? 0) + details.returnedChars > details.contentLength)
+    (details.returnedChars !== undefined && details.contentLength !== undefined && (details.offset ?? 0) + details.returnedChars > details.contentLength)
   );
 }
 
-function artifactResearchErrors(value: HostContainer | undefined): number | undefined {
-  if (!Predicate.isObject(value)) return undefined;
-  const artifact = Object.getOwnPropertyDescriptor(value, "artifact");
-  if (artifact && !("value" in artifact)) return undefined;
-  return artifact?.value === undefined ? 0 : researchErrors(hostContainer(artifact.value));
-}
-
-export function webAccessEvidence(
-  name: WebAccessTool,
-  value: HostContainer | undefined,
-): WebAccessEvidence | undefined {
+export function webAccessEvidence(name: WebAccessTool, value: HostContainer | undefined): WebAccessEvidence | undefined {
   return invokeHostCallback(() => {
     const input = snapshot(value, Rec.keys(Details.fields));
     const details = input && decodeDetails(input);

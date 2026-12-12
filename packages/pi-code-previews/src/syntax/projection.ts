@@ -1,19 +1,9 @@
 import type { ShikiHighlighter } from "../boundary/shiki";
 import { ownedProjectionSlot, type ProjectionOwnership } from "../shared/projection-ownership";
 
-type ShikiProjectionStatus = Readonly<{
-  initialized: boolean;
-  loadedLanguages: number;
-  pendingLanguages: number;
-  statusVersion: number;
-}>;
+type ShikiProjectionStatus = Readonly<{ initialized: boolean; loadedLanguages: number; pendingLanguages: number; statusVersion: number }>;
 
-export type ShikiStatus = ShikiProjectionStatus &
-  Readonly<{
-    cacheSize: number;
-    cacheLimit: number;
-    maxHighlightChars: number;
-  }>;
+export type ShikiStatus = ShikiProjectionStatus & Readonly<{ cacheSize: number; cacheLimit: number; maxHighlightChars: number }>;
 
 export type CodePreviewSyntaxSnapshot = Readonly<{
   theme: string | undefined;
@@ -24,20 +14,11 @@ export type CodePreviewSyntaxSnapshot = Readonly<{
   status: ShikiProjectionStatus;
 }>;
 
-type SyntaxRequests = Readonly<{
-  initialize: (theme: string, invalidate?: () => void) => void;
-  language: (language: string, invalidate?: () => void) => void;
-}>;
+type SyntaxRequests = Readonly<{ initialize: (theme: string, invalidate?: () => void) => void; language: (language: string, invalidate?: () => void) => void }>;
 
-const slot = ownedProjectionSlot<{
-  snapshot: CodePreviewSyntaxSnapshot;
-  requests: SyntaxRequests;
-}>();
+const slot = ownedProjectionSlot<{ snapshot: CodePreviewSyntaxSnapshot; requests: SyntaxRequests }>();
 
-export function publishSyntaxProjection(
-  owner: ProjectionOwnership,
-  snapshot: CodePreviewSyntaxSnapshot,
-): void {
+export function publishSyntaxProjection(owner: ProjectionOwnership, snapshot: CodePreviewSyntaxSnapshot): void {
   slot.write(owner, { snapshot });
 }
 

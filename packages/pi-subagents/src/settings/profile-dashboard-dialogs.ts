@@ -1,5 +1,4 @@
 import * as Arr from "effect/Array";
-import * as Predicate from "effect/Predicate";
 import { Input, Key, matchesKey, wrapTextWithAnsi, type Focusable } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { FullScreenKeymap } from "pi-cosmic-ui/manager/keymap";
@@ -8,19 +7,10 @@ import { normalizeProfileSetName } from "../config/schema.ts";
 import type { ProfileSetSaveDestination } from "./profile-set-actions.ts";
 import { withoutNavigationKeys } from "./ui/profile-workspace-keys.ts";
 import type { SearchableSelectHostOptions } from "pi-cosmic-ui/manager/searchable-select";
-import {
-  configuredKeyLabels,
-  exitKeyHint,
-  joinKeyHints,
-  keyHint,
-  TEXT_INPUT_KEY_LABELS,
-} from "pi-cosmic-ui/manager/key-labels";
+import { configuredKeyLabels, exitKeyHint, joinKeyHints, keyHint, TEXT_INPUT_KEY_LABELS } from "pi-cosmic-ui/manager/key-labels";
 import type { DashboardPrompt } from "./ui/profile-dashboard-render.ts";
 
-type DialogOptions = Pick<
-  SearchableSelectHostOptions,
-  "requestRender" | "matchesKeybinding" | "keybindingLabel"
-> & {
+type DialogOptions = Pick<SearchableSelectHostOptions, "requestRender" | "matchesKeybinding" | "keybindingLabel"> & {
   readonly theme: Theme;
   readonly title: string;
   readonly body?: string;
@@ -29,11 +19,7 @@ type DialogOptions = Pick<
   readonly verb: string;
 } & (
     | { readonly kind: "confirm"; readonly close: (confirmed: true | undefined) => void }
-    | {
-        readonly kind: "name";
-        readonly destination?: undefined;
-        readonly close: (name: string | undefined) => void;
-      }
+    | { readonly kind: "name"; readonly destination?: undefined; readonly close: (name: string | undefined) => void }
     | {
         readonly kind: "name";
         readonly destination: { readonly projectTrusted: boolean };
@@ -42,8 +28,8 @@ type DialogOptions = Pick<
   );
 
 /**
- * A decision the dashboard keeps beside the pane it concerns: a confirmation, or a name with an
- * optional destination. `prompt` draws it for the pane's prompt band, and the pane stays in view.
+ * A decision the dashboard keeps beside the pane it concerns: a confirmation, or a name with an optional destination. `prompt` draws it for the pane's prompt
+ * band, and the pane stays in view.
  */
 export class ProfileDashboardDialog implements Focusable {
   private readonly input = new Input();
@@ -54,12 +40,8 @@ export class ProfileDashboardDialog implements Focusable {
   private scope: ProfileSetSaveDestination["scope"];
   private readonly options: DialogOptions;
   constructor(options: DialogOptions) {
-    this.options = {
-      ...options,
-      matchesKeybinding: withoutNavigationKeys(options.matchesKeybinding),
-    };
-    this.scope =
-      options.kind === "name" && options.destination?.projectTrusted ? "project" : "global";
+    this.options = { ...options, matchesKeybinding: withoutNavigationKeys(options.matchesKeybinding) };
+    this.scope = options.kind === "name" && options.destination?.projectTrusted ? "project" : "global";
     this.input.setValue(options.initial ?? "");
   }
   get focused(): boolean {
@@ -71,15 +53,8 @@ export class ProfileDashboardDialog implements Focusable {
   }
   handleInput(data: string): void {
     if (this.disposed) return;
-    const resolution = this.keymap.resolve(data, {
-      mode: this.options.kind === "name" ? "text-input" : "confirmation",
-      matchesKeybinding: this.options.matchesKeybinding,
-    });
-    const action = Predicate.isTagged(resolution, "Action") ? resolution.action : undefined;
-    if (action === "cancel") {
-      this.options.close(undefined);
-      return;
-    }
+    const action = this.keymap.action(data, this.options.kind === "name" ? "text-input" : "confirmation", this.options.matchesKeybinding);
+    if (action === "cancel") return this.options.close(undefined);
     if (action === "confirm") this.submit();
     else if (this.options.kind === "name") {
       if (!this.toggleDestination(data)) this.input.handleInput(data);
@@ -93,8 +68,7 @@ export class ProfileDashboardDialog implements Focusable {
       return;
     }
     const name = normalizeProfileSetName(this.input.getValue());
-    if (!name)
-      this.message = "Use 1 to 64 characters, starting and ending with a letter or number.";
+    if (!name) this.message = "Use 1 to 64 characters, starting and ending with a letter or number.";
     else if (this.options.destination) this.options.close({ scope: this.scope, name });
     else this.options.close(name);
   }
@@ -107,12 +81,9 @@ export class ProfileDashboardDialog implements Focusable {
   /** Both destinations as single-select rows, so `↑↓ Destination` has something to move. */
   private destinationRows(projectTrusted: boolean): ReadonlyArray<string> {
     const { theme } = this.options;
-    const row = (scope: ProfileSetSaveDestination["scope"], label: string) =>
-      `${selectionMarker("single", this.scope === scope)} ${label}`;
+    const row = (scope: ProfileSetSaveDestination["scope"], label: string) => `${selectionMarker("single", this.scope === scope)} ${label}`;
     return [
-      projectTrusted
-        ? row("project", "Project · for this project")
-        : theme.fg("dim", row("project", "Project · trust this project to save here")),
+      projectTrusted ? row("project", "Project · for this project") : theme.fg("dim", row("project", "Project · trust this project to save here")),
       row("global", "Global · for all projects"),
     ];
   }
@@ -123,24 +94,14 @@ export class ProfileDashboardDialog implements Focusable {
     // A name dialog types into its input, so a configured key that types text never labels a hint.
     const keys = configuredKeyLabels(this.options.keybindingLabel, TEXT_INPUT_KEY_LABELS);
     const destination = kind === "name" ? this.options.destination : undefined;
-    const title = theme.fg(
-      kind === "confirm" ? "warning" : "accent",
-      theme.bold(this.options.title),
-    );
-    const body = this.options.body
-      ? [theme.fg(kind === "confirm" ? "warning" : "muted", this.options.body)]
-      : [];
-    const wrap = (lines: ReadonlyArray<string>) =>
-      Arr.flatMap(lines, (line) => wrapTextWithAnsi(line, Math.max(1, width)));
+    const title = theme.fg(kind === "confirm" ? "warning" : "accent", theme.bold(this.options.title));
+    const body = this.options.body ? [theme.fg(kind === "confirm" ? "warning" : "muted", this.options.body)] : [];
+    const wrap = (lines: ReadonlyArray<string>) => Arr.flatMap(lines, (line) => wrapTextWithAnsi(line, Math.max(1, width)));
     // The input keeps its one row whole; everything else wraps to the band.
     const lines = [
       ...wrap([title]),
       ...(kind === "name" ? this.input.render(Math.max(1, width)) : []),
-      ...wrap([
-        ...(destination ? this.destinationRows(destination.projectTrusted) : []),
-        ...body,
-        ...(this.message ? [theme.fg("error", this.message)] : []),
-      ]),
+      ...wrap([...(destination ? this.destinationRows(destination.projectTrusted) : []), ...body, ...(this.message ? [theme.fg("error", this.message)] : [])]),
     ];
     return {
       text: lines,

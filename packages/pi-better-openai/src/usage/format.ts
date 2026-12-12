@@ -33,16 +33,11 @@ const RateLimitBucketSchema = Schema.Struct({
   primary_window: Schema.optional(Schema.NullOr(UsageWindowSchema)),
   secondary_window: Schema.optional(Schema.NullOr(UsageWindowSchema)),
 });
-const CodexUsageSchema = Schema.Struct({
-  rate_limit: Schema.optional(Schema.NullOr(RateLimitBucketSchema)),
-});
+const CodexUsageSchema = Schema.Struct({ rate_limit: Schema.optional(Schema.NullOr(RateLimitBucketSchema)) });
 type CodexUsageResponse = typeof CodexUsageSchema.Type;
 type UsageWindow = typeof UsageWindowSchema.Type;
 
-export class CodexUsageError extends Schema.TaggedError<
-  CodexUsageError,
-  { readonly brand: unique symbol }
->()("CodexUsageError", {
+export class CodexUsageError extends Schema.TaggedError<CodexUsageError, { readonly brand: unique symbol }>()("CodexUsageError", {
   operation: Schema.Literals(["decode", "request", "rejected"]),
   message: Schema.String,
 }) {}
@@ -55,13 +50,7 @@ function resetSeconds(window: UsageWindow | null | undefined, now: number): numb
   if (resetAfter !== null) return resetAfter;
 
   const resetAtValue = window?.reset_at;
-  if (
-    !Predicate.isNumber(resetAtValue) ||
-    !Number.isFinite(resetAtValue) ||
-    resetAtValue < 0 ||
-    !Number.isFinite(now)
-  )
-    return null;
+  if (!Predicate.isNumber(resetAtValue) || !Number.isFinite(resetAtValue) || resetAtValue < 0 || !Number.isFinite(now)) return null;
 
   const resetAt = resetAtValue > 100_000_000_000 ? resetAtValue / 1000 : resetAtValue;
   return boundedResetSeconds(Math.max(0, resetAt - now / 1000));
@@ -92,9 +81,7 @@ function resetMoment(resetInSeconds: number | null, capturedAt: number, now: num
   const seconds = resetInSeconds - (now - capturedAt) / 1000;
   if (!Number.isFinite(seconds) || !Number.isFinite(now)) return undefined;
   const reset = DateTime.make(now + seconds * 1000);
-  return Option.isSome(reset)
-    ? { countdown: formatResetCountdown(seconds), at: formatClockTime(reset.value, now) }
-    : undefined;
+  return Option.isSome(reset) ? { countdown: formatResetCountdown(seconds), at: formatClockTime(reset.value, now) } : undefined;
 }
 
 function usedToLeftPercent(value: number | null | undefined): number | null {
@@ -104,16 +91,11 @@ function usedToLeftPercent(value: number | null | undefined): number | null {
 /** A diagnostic timestamp in the local short form, always with its date: `Nov 3, 10:59 PM`. */
 export function formatTimestampOrNever(value: number | undefined): string {
   if (value === undefined) return "never";
-  return Option.match(DateTime.make(value), {
-    onNone: () => "unknown",
-    onSome: (at) => formatClockTime(at),
-  });
+  return Option.match(DateTime.make(value), { onNone: () => "unknown", onSome: (at) => formatClockTime(at) });
 }
 
 function formatPercent(value: number | null): string {
-  return Predicate.isNumber(value) && Number.isFinite(value)
-    ? `${Math.round(clampPercent(value))}%`
-    : "--";
+  return Predicate.isNumber(value) && Number.isFinite(value) ? `${Math.round(clampPercent(value))}%` : "--";
 }
 
 const windows = [
@@ -137,15 +119,10 @@ const usageWindows = (snapshot: UsageSnapshot, now: number) =>
   });
 
 /**
- * The footer text Cosmic UI parses: `Usage: 5h: 50% | 7d: 90% | 7d ↺ 6d 1h - Nov 9, 10:59 PM`.
- * ` | ` separates protocol segments only; people see Cosmic UI's rendering or
- * {@link formatUsageStatus}.
+ * The footer text Cosmic UI parses: `Usage: 5h: 50% | 7d: 90% | 7d ↺ 6d 1h - Nov 9, 10:59 PM`. ` | ` separates protocol segments only; people see Cosmic UI's
+ * rendering or {@link formatUsageStatus}.
  */
-export function formatUsageSnapshot(
-  snapshot: UsageSnapshot,
-  options: { readonly showResetTimes: boolean },
-  now: number,
-): string {
+export function formatUsageSnapshot(snapshot: UsageSnapshot, options: { readonly showResetTimes: boolean }, now: number): string {
   const visible = Arr.filter(usageWindows(snapshot, now), (window) => window.reported);
   const segments = Arr.map(visible, ({ label, percent }) => `${label}: ${percent}`);
   if (options.showResetTimes) {
@@ -158,10 +135,7 @@ export function formatUsageSnapshot(
   return `Usage: ${Arr.join(segments, " | ") || "--"}`;
 }
 
-/**
- * The one-line status Pi shows when Cosmic UI's footer is inactive:
- * `OpenAI 5h 50% left · 7d 90% left · 7d resets Nov 9, 10:59 PM`.
- */
+/** The one-line status Pi shows when Cosmic UI's footer is inactive: `OpenAI 5h 50% left · 7d 90% left · 7d resets Nov 9, 10:59 PM`. */
 export function formatUsageStatus(
   snapshot: UsageSnapshot,
   options: { readonly showResetTimes: boolean },
@@ -181,8 +155,8 @@ export function formatUsageStatus(
 }
 
 /**
- * What `/openai usage` shows: when usage was read, then each window and its local reset time, the
- * same absolute form the footer uses. Lines stay short so a narrow pane doesn't wrap them.
+ * What `/openai usage` shows: when usage was read, then each window and its local reset time, the same absolute form the footer uses. Lines stay short so a
+ * narrow pane doesn't wrap them.
  */
 export function formatUsageDetails(snapshot: UsageSnapshot, now: number): string {
   const details = Arr.map(usageWindows(snapshot, now), ({ name, percent, hasReading, reset }) => {
@@ -191,48 +165,31 @@ export function formatUsageDetails(snapshot: UsageSnapshot, now: number): string
     const moment = reset();
     return `${heading}${percent} left${moment ? ` · resets ${moment.at}` : ""}`;
   });
-  return Arr.join(
-    [
-      `OpenAI subscription usage · updated ${formatClockTime(DateTime.makeUnsafe(now), now)}`,
-      ...details,
-    ],
-    "\n",
-  );
+  return Arr.join([`OpenAI subscription usage · updated ${formatClockTime(DateTime.makeUnsafe(now), now)}`, ...details], "\n");
 }
 
-export const requestCodexUsageWithCredentials = Effect.fn("CodexUsage.requestWithCredentials")(
-  function* (credentials: CodexCredentials) {
-    const http = yield* JsonHttpClient;
-    const response = yield* http
-      .request({
-        url: USAGE_URL,
-        headers: {
-          accept: "*/*",
-          authorization: `Bearer ${Redacted.value(credentials.accessToken)}`,
-          "chatgpt-account-id": credentials.accountId,
-        },
-        responseSchema: CodexUsageSchema,
-      })
-      .pipe(
-        Effect.mapError((error) => {
-          const malformed = error.operation === "decode";
-          return CodexUsageError.make({
-            operation: malformed ? "decode" : "request",
-            message: malformed
-              ? "OpenAI returned an unreadable usage response"
-              : "Usage request failed",
-          });
-        }),
-      );
-    if (Predicate.isTagged(response, "Rejected"))
-      return yield* CodexUsageError.make({
-        operation:
-          response.status === 408 || response.status === 429 || response.status >= 500
-            ? "request"
-            : "rejected",
-        message: `Usage request failed with status ${response.status}`,
-      });
-    const now = yield* Clock.currentTimeMillis;
-    return parseUsageSnapshot(response.body, now);
-  },
-);
+export const requestCodexUsageWithCredentials = Effect.fn("CodexUsage.requestWithCredentials")(function* (credentials: CodexCredentials) {
+  const http = yield* JsonHttpClient;
+  const response = yield* http
+    .request({
+      url: USAGE_URL,
+      headers: { accept: "*/*", authorization: `Bearer ${Redacted.value(credentials.accessToken)}`, "chatgpt-account-id": credentials.accountId },
+      responseSchema: CodexUsageSchema,
+    })
+    .pipe(
+      Effect.mapError((error) => {
+        const malformed = error.operation === "decode";
+        return CodexUsageError.make({
+          operation: malformed ? "decode" : "request",
+          message: malformed ? "OpenAI returned an unreadable usage response" : "Usage request failed",
+        });
+      }),
+    );
+  if (Predicate.isTagged(response, "Rejected"))
+    return yield* CodexUsageError.make({
+      operation: response.status === 408 || response.status === 429 || response.status >= 500 ? "request" : "rejected",
+      message: `Usage request failed with status ${response.status}`,
+    });
+  const now = yield* Clock.currentTimeMillis;
+  return parseUsageSnapshot(response.body, now);
+});

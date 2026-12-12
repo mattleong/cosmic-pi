@@ -12,12 +12,9 @@ import type { GroupedActivityRow } from "./grouped-tree.ts";
 import { summarizeGroup, workStateLabels, type GroupSummary } from "./group-summary.ts";
 import { isFinished, type ActivityRow } from "./model.ts";
 import type { ActivityDetail, ActivityDetailField } from "./protocol.ts";
-import { activityAgentIdentity, activityElapsed, activityMark, activitySpan } from "./row-line.ts";
+import { activityAgentIdentity, activityElapsed, activityMark, activitySpan, distinctSummary } from "./row-line.ts";
 
-/**
- * Detail content before wrapping: verbatim text, agent-authored Markdown, or a muted line of
- * `·`-joined facts that wraps only between whole facts.
- */
+/** Detail content before wrapping: verbatim text, agent-authored Markdown, or a muted line of `·`-joined facts that wraps only between whole facts. */
 export type ActivityDetailBlock =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "fields"; readonly fields: ReadonlyArray<ListDetailField> }
@@ -29,14 +26,10 @@ export type ActivityDetailBlock =
 const text = (value: string): ActivityDetailBlock => ({ kind: "text", text: value });
 const spacer = text("");
 
-const technicalIdentity = (value: string): string =>
-  sanitizeDiagnosticContent(sanitizeTerminalLine(value));
+const technicalIdentity = (value: string): string => sanitizeDiagnosticContent(sanitizeTerminalLine(value));
 
 const sectionFields = (summary: GroupSummary): ListDetailField[] => [
-  {
-    label: "Status",
-    value: joinInline([countLabel(summary.items, "item"), ...workStateLabels(summary)]),
-  },
+  { label: "Status", value: joinInline([countLabel(summary.items, "item"), ...workStateLabels(summary)]) },
   ...(summary.awaited ? [{ label: "Progress", value: `${summary.awaited} awaited` }] : []),
 ];
 
@@ -61,31 +54,20 @@ interface GroupedDetailOptions {
 }
 
 const heading = (theme: DetailTheme, value: string, focused: boolean): string =>
-  focused
-    ? theme.fg("accent", theme.bold(value))
-    : theme.fg(managerTone.identity, theme.bold(value));
+  focused ? theme.fg("accent", theme.bold(value)) : theme.fg(managerTone.identity, theme.bold(value));
 
 export function groupedDetail(options: GroupedDetailOptions): readonly ActivityDetailBlock[] {
   const { selected, theme } = options;
   if (!selected) return [text(theme.fg("dim", "Select an item"))];
   const onHeading = selected.type === "section";
-  const blocks = onHeading
-    ? [{ kind: "fields" as const, fields: sectionFields(selected.summary) }]
-    : sourceDetail(options, selected);
-  return [
-    text(heading(theme, Arr.join(selected.breadcrumbs, " › "), options.focused)),
-    ...blocks,
-    ...actionBlocks(theme, options.actions, onHeading),
-  ];
+  const blocks = onHeading ? [{ kind: "fields" as const, fields: sectionFields(selected.summary) }] : sourceDetail(options, selected);
+  return [text(heading(theme, Arr.join(selected.breadcrumbs, " › "), options.focused)), ...blocks, ...actionBlocks(theme, options.actions, onHeading)];
 }
 
 /** Children shown by name in a parent's rollup before the rest are counted. */
 const ROLLUP_CHILDREN = 6;
 
-/**
- * A parent's children at a glance: their states counted, then one line each with its glyph,
- * title, and latest summary, the rest counted on an `… n more` line.
- */
+/** A parent's children at a glance: their states counted, then one line each with its glyph, title, and latest summary, the rest counted on an `… n more` line. */
 const childRollup = (options: GroupedDetailOptions): readonly ActivityDetailBlock[] => {
   const { children, theme } = options;
   if (!children.length) return [];
@@ -94,27 +76,14 @@ const childRollup = (options: GroupedDetailOptions): readonly ActivityDetailBloc
   const childLine = (row: ActivityRow): ActivityDetailBlock => {
     const mark = activityMark(row, options.now);
     const summary = distinctSummary(row);
-    return {
-      kind: "line",
-      text: `${theme.fg(mark.color, mark.glyph)} ${row.title}${summary ? theme.fg("muted", ` · ${summary}`) : ""}`,
-    };
+    return { kind: "line", text: `${theme.fg(mark.color, mark.glyph)} ${row.title}${summary ? theme.fg("muted", ` · ${summary}`) : ""}` };
   };
-  return [
-    spacer,
-    { kind: "facts", text: joinInline(workStateLabels(summarizeGroup(children))) },
-    ...Arr.map(named, childLine),
-    ...(rest.length
-      ? [
-          {
-            kind: "line" as const,
-            text: theme.fg(
-              "dim",
-              joinInline([`… ${rest.length} more`, ...workStateLabels(summarizeGroup(rest))]),
-            ),
-          },
-        ]
-      : []),
-  ];
+  const blocks: ActivityDetailBlock[] = [spacer, { kind: "facts", text: joinInline(workStateLabels(summarizeGroup(children))) }, ...Arr.map(named, childLine)];
+  if (rest.length) {
+    const more = joinInline([`… ${rest.length} more`, ...workStateLabels(summarizeGroup(rest))]);
+    blocks.push({ kind: "line", text: theme.fg("dim", more) });
+  }
+  return blocks;
 };
 
 const ageLabel = (row: ActivityRow, now: number | undefined): string => {
@@ -127,80 +96,39 @@ const ageLabel = (row: ActivityRow, now: number | undefined): string => {
 
 const statusLine = (options: GroupedDetailOptions, row: ActivityRow): string => {
   const status = activityStatus(row);
-  return joinInline([
-    row.kind === "agent" ? activityAgentIdentity(row) : undefined,
-    status,
-    activityElapsed(row, options.now),
-    ageLabel(row, options.now),
-  ]);
-};
-
-// A summary that only restates the status adds nothing beside it.
-const distinctSummary = (row: ActivityRow): string | undefined => {
-  const summary = row.summary === undefined ? "" : Str.trim(row.summary);
-  return summary && Str.toLowerCase(summary) !== Str.toLowerCase(activityStatus(row))
-    ? summary
-    : undefined;
+  return joinInline([row.kind === "agent" ? activityAgentIdentity(row) : undefined, status, activityElapsed(row, options.now), ageLabel(row, options.now)]);
 };
 
 // An inspected item shows each section's fuller body where it has one.
-const providerSections = (
-  theme: DetailTheme,
-  detail: ActivityDetail,
-  inspected: boolean,
-): readonly ActivityDetailBlock[] =>
+const providerSections = (theme: DetailTheme, detail: ActivityDetail, inspected: boolean): readonly ActivityDetailBlock[] =>
   Arr.flatMap(detail.sections, (section, index) => {
     const body = (inspected ? section.expandedBody : undefined) ?? section.body;
     return [
       ...(index > 0 ? [spacer] : []),
       ...(section.title ? [text(theme.fg("muted", theme.bold(section.title)))] : []),
-      section.format === "markdown" || section.format === "facts"
-        ? { kind: section.format, text: body }
-        : text(body),
+      section.format === "markdown" || section.format === "facts" ? { kind: section.format, text: body } : text(body),
     ];
   });
 
-const technicalFields = (
-  row: ActivityRow,
-  ownership: readonly ActivityRow[],
-  provided: ReadonlyArray<ActivityDetailField>,
-): ListDetailField[] => {
+const technicalFields = (row: ActivityRow, ownership: readonly ActivityRow[], provided: ReadonlyArray<ActivityDetailField>): ListDetailField[] => {
   const labels = new Set(Arr.map(provided, (field) => Str.toLowerCase(field.label)));
   // A field the provider already supplied is stated once, in its words.
-  const shell = Arr.filter(
-    shellTechnicalFields(row, ownership),
-    (field) => !labels.has(Str.toLowerCase(field.label)),
-  );
-  return [...Arr.map(provided, (field) => ({ label: field.label, value: field.value })), ...shell];
+  const shell: ListDetailField[] = [
+    { label: "Source", value: `${technicalIdentity(row.providerId)} / ${technicalIdentity(row.id)}`, tone: managerTone.identity },
+    { label: "Revision", value: `${technicalIdentity(row.revision)} · generation ${row.generation}` },
+  ];
+  if (ownership.length > 1)
+    shell.push({
+      label: "Ownership",
+      value: Arr.join(
+        Arr.map(ownership, (item) => item.title),
+        " › ",
+      ),
+    });
+  return [...provided, ...Arr.filter(shell, (field) => !labels.has(Str.toLowerCase(field.label)))];
 };
 
-const shellTechnicalFields = (
-  row: ActivityRow,
-  ownership: readonly ActivityRow[],
-): ListDetailField[] => [
-  {
-    label: "Source",
-    value: `${technicalIdentity(row.providerId)} / ${technicalIdentity(row.id)}`,
-    tone: managerTone.identity,
-  },
-  { label: "Revision", value: `${technicalIdentity(row.revision)} · generation ${row.generation}` },
-  ...(ownership.length > 1
-    ? [
-        {
-          label: "Ownership",
-          value: Arr.join(
-            Arr.map(ownership, (item) => item.title),
-            " › ",
-          ),
-        },
-      ]
-    : []),
-];
-
-function sourceDetail(
-  options: GroupedDetailOptions,
-  entry: Extract<GroupedActivityRow, { readonly type: "member" }>,
-): readonly ActivityDetailBlock[] {
+function sourceDetail(options: GroupedDetailOptions, entry: Extract<GroupedActivityRow, { readonly type: "member" }>): readonly ActivityDetailBlock[] {
   const { theme } = options;
   const { row } = entry;
   const loaded = options.loaded ?? (row.detail ? { sections: [{ body: row.detail }] } : undefined);
@@ -208,50 +136,31 @@ function sourceDetail(
   // progress is already in the loaded output.
   const live = row.status === "running" || row.status === "pending" || row.status === "stopping";
   const summary = live && options.loaded ? undefined : distinctSummary(row);
-  const showSummary =
-    summary &&
-    !Arr.some(
-      loaded?.sections ?? [],
-      (section) => Str.trim(Str.split(section.body, "\n")[0] ?? "") === summary,
-    );
+  const showSummary = summary && !Arr.some(loaded?.sections ?? [], (section) => Str.trim(Str.split(section.body, "\n")[0] ?? "") === summary);
   const body: ActivityDetailBlock[] = loaded
     ? [...providerSections(theme, loaded, options.focused)]
     : options.loading
       ? [text(theme.fg("dim", "Loading output…"))]
       : [];
-  return [
-    { kind: "facts", text: statusLine(options, row) },
-    ...(showSummary ? [text(summary)] : []),
-    ...childRollup(options),
-    ...(body.length ? [spacer, ...body] : []),
-    ...(row.omittedChildren
-      ? [spacer, text(theme.fg("dim", `${row.omittedChildren}+ earlier finished items hidden`))]
-      : []),
-    ...(options.technical
-      ? [
-          spacer,
-          text(theme.fg("muted", theme.bold("Technical"))),
-          {
-            kind: "fields" as const,
-            fields: technicalFields(row, options.ownership, loaded?.technical ?? []),
-          },
-        ]
-      : []),
-  ];
+  const blocks: ActivityDetailBlock[] = [{ kind: "facts", text: statusLine(options, row) }];
+  if (showSummary) blocks.push(text(summary));
+  blocks.push(...childRollup(options));
+  if (body.length) blocks.push(spacer, ...body);
+  if (row.omittedChildren) blocks.push(spacer, text(theme.fg("dim", `${row.omittedChildren}+ earlier finished items hidden`)));
+  if (options.technical)
+    blocks.push(spacer, text(theme.fg("muted", theme.bold("Technical"))), {
+      kind: "fields",
+      fields: technicalFields(row, options.ownership, loaded?.technical ?? []),
+    });
+  return blocks;
 }
 
 /**
- * The actions offered here, each with the one key that runs it. A row leaves out its section's
- * actions, which its section heading offers; their keys still work from the row.
+ * The actions offered here, each with the one key that runs it. A row leaves out its section's actions, which its section heading offers; their keys still work
+ * from the row.
  */
-function actionBlocks(
-  theme: DetailTheme,
-  keys: ActivityActionKeys,
-  onHeading: boolean,
-): readonly ActivityDetailBlock[] {
-  const shown = onHeading
-    ? keys.shown
-    : Arr.filter(keys.shown, ({ action }) => !isSectionAction(action));
+function actionBlocks(theme: DetailTheme, keys: ActivityActionKeys, onHeading: boolean): readonly ActivityDetailBlock[] {
+  const shown = onHeading ? keys.shown : Arr.filter(keys.shown, ({ action }) => !isSectionAction(action));
   if (!shown.length) return [];
   return [
     spacer,
@@ -260,8 +169,6 @@ function actionBlocks(
       // Each action shows the one key that runs it, the same key the hint bar names.
       ({ key, action }) => text(`${theme.fg("dim", `[${key}]`)} ${action.label}`),
     ),
-    ...(keys.pages > 1
-      ? [text(theme.fg("dim", `[a] More actions · page ${keys.page + 1} of ${keys.pages}`))]
-      : []),
+    ...(keys.pages > 1 ? [text(theme.fg("dim", `[a] More actions · page ${keys.page + 1} of ${keys.pages}`))] : []),
   ];
 }

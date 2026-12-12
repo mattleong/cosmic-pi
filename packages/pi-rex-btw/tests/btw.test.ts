@@ -25,9 +25,7 @@ const fakeRex = (columns = 120) => {
   let next = 0;
   const contract: RexClientContract = {
     paneColumns: (anchor) =>
-      state.closed.has(anchor.anchorBlockId)
-        ? Effect.fail(RexBtwError.make({ reason: "anchorMissing", message: "gone" }))
-        : Effect.succeed(columns),
+      state.closed.has(anchor.anchorBlockId) ? Effect.fail(RexBtwError.make({ reason: "anchorMissing", message: "gone" })) : Effect.succeed(columns),
     split: (input) => {
       if (state.splitFailure) {
         const failure = state.splitFailure;
@@ -43,13 +41,9 @@ const fakeRex = (columns = 120) => {
 };
 
 const btwLayer = (rex: Layer.Layer<RexClient>) =>
-  RexBtw.layer({
-    cwd: "/projects/demo",
-    extensionPath: "/extensions/pi-rex-btw/",
-    agentDirectory: undefined,
-    shell: "/bin/zsh",
-    callerBlockId: CALLER,
-  }).pipe(Layer.provide(rex));
+  RexBtw.layer({ cwd: "/projects/demo", extensionPath: "/extensions/pi-rex-btw/", agentDirectory: undefined, shell: "/bin/zsh", callerBlockId: CALLER }).pipe(
+    Layer.provide(rex),
+  );
 
 describe("BTW pane placement", () => {
   it.effect("splits the caller first, then stacks beside the newest BTW pane", () => {
@@ -58,10 +52,7 @@ describe("BTW pane placement", () => {
       const btw = yield* RexBtw;
       expect(yield* btw.open(REQUEST)).toBe("block:btw-1");
       expect(yield* btw.open(REQUEST)).toBe("block:btw-2");
-      expect(Arr.map(rex.state.splits, (split) => split.anchorBlockId)).toEqual([
-        CALLER,
-        "block:btw-1",
-      ]);
+      expect(Arr.map(rex.state.splits, (split) => split.anchorBlockId)).toEqual([CALLER, "block:btw-1"]);
       expect(rex.state.splits[0]?.cwd).toBe("/projects/demo");
     }).pipe(Effect.provide(btwLayer(rex.layer)));
   });
@@ -78,13 +69,7 @@ describe("BTW pane placement", () => {
       rex.state.splitFailure = RexBtwError.make({ reason: "anchorMissing", message: "gone" });
       const fourth = yield* btw.open(REQUEST);
       yield* btw.open(REQUEST);
-      expect(Arr.map(rex.state.splits, (split) => split.anchorBlockId)).toEqual([
-        CALLER,
-        first,
-        second,
-        first,
-        fourth,
-      ]);
+      expect(Arr.map(rex.state.splits, (split) => split.anchorBlockId)).toEqual([CALLER, first, second, first, fourth]);
     }).pipe(Effect.provide(btwLayer(rex.layer)));
   });
 
@@ -96,11 +81,7 @@ describe("BTW pane placement", () => {
       rex.state.closed.add("block:btw-1");
       expect(yield* btw.open(REQUEST)).toBe("block:btw-2");
       expect(yield* btw.open(REQUEST)).toBe("block:btw-3");
-      expect(Arr.map(rex.state.splits, (split) => split.anchorBlockId)).toEqual([
-        CALLER,
-        CALLER,
-        "block:btw-2",
-      ]);
+      expect(Arr.map(rex.state.splits, (split) => split.anchorBlockId)).toEqual([CALLER, CALLER, "block:btw-2"]);
     }).pipe(Effect.provide(btwLayer(rex.layer)));
   });
 
@@ -113,11 +94,7 @@ describe("BTW pane placement", () => {
       rex.state.splitFailure = RexBtwError.make({ reason: "uncertain", message: "maybe" });
       expect((yield* Effect.flip(btw.open(REQUEST))).reason).toBe("uncertain");
       yield* btw.open(REQUEST);
-      expect(Arr.map(rex.state.splits, (split) => split.anchorBlockId)).toEqual([
-        CALLER,
-        "block:btw-1",
-        second,
-      ]);
+      expect(Arr.map(rex.state.splits, (split) => split.anchorBlockId)).toEqual([CALLER, "block:btw-1", second]);
     }).pipe(Effect.provide(btwLayer(rex.layer)));
   });
 

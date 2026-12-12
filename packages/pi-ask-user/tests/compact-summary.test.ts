@@ -4,21 +4,13 @@ import * as Str from "effect/String";
 import { describe, expect, it } from "vitest";
 import type { CompactSummaryProvider } from "pi-code-previews";
 import { issueMessageStyleProblems, renderContextFixture } from "pi-code-previews/testing";
-import {
-  askUserCompactSummaryFor,
-  asyncAskUserCompactSummaryFor,
-} from "../src/ui/compact-summary.ts";
+import { askUserCompactSummaryFor, asyncAskUserCompactSummaryFor } from "../src/ui/compact-summary.ts";
 import { hostile } from "./support/questionnaire.ts";
 
 const askUserCompactSummary = askUserCompactSummaryFor("compact");
 const asyncAskUserCompactSummary = asyncAskUserCompactSummaryFor("compact");
 
-const submitted = {
-  outcome: "submitted",
-  answers: [
-    { key: "library", kind: "custom", text: "Keep the current library", note: "No upgrade" },
-  ],
-};
+const submitted = { outcome: "submitted", answers: [{ key: "library", kind: "custom", text: "Keep the current library", note: "No upgrade" }] };
 const cancelled = { outcome: "cancelled", answers: [] };
 const row = (overrides = {}) => ({
   requestId: "request-1",
@@ -32,26 +24,14 @@ type SummaryInput = Parameters<CompactSummaryProvider>[0];
 function summarize(
   provider: CompactSummaryProvider,
   details: NonNullable<SummaryInput["result"]>["details"],
-  {
-    isError = false,
-    args = {},
-    phase = "settled",
-  }: Partial<Pick<SummaryInput, "args" | "phase"> & { isError: boolean }> = {},
+  { isError = false, args = {}, phase = "settled" }: Partial<Pick<SummaryInput, "args" | "phase"> & { isError: boolean }> = {},
 ) {
-  return provider({
-    phase,
-    args,
-    result: phase === "settled" ? { content: [], details } : undefined,
-    context: renderContextFixture({ isError }),
-  });
+  return provider({ phase, args, result: phase === "settled" ? { content: [], details } : undefined, context: renderContextFixture({ isError }) });
 }
 
 /** A call still running, with any progress it reported. */
-const live = (
-  provider: CompactSummaryProvider,
-  args: SummaryInput["args"],
-  result?: SummaryInput["result"],
-) => provider({ phase: "running", args, result, context: renderContextFixture({}) });
+const live = (provider: CompactSummaryProvider, args: SummaryInput["args"], result?: SummaryInput["result"]) =>
+  provider({ phase: "running", args, result, context: renderContextFixture({}) });
 
 /** The progress a live call reports about where its questions stand. */
 const progress = (questionnaire: string) => ({ content: [], details: { questionnaire } });
@@ -64,30 +44,19 @@ const pairedAnswers = (label: string) => ({
   ],
 });
 
-const answer = (text: string, note?: string) => ({
-  outcome: "submitted",
-  answers: [{ key: "library", kind: "custom", text, ...(note && { note }) }],
-});
-const lone = (label: string) => ({
-  outcome: "submitted",
-  answers: [{ key: "store", kind: "choices", labels: [label] }],
-});
+const answer = (text: string, note?: string) => ({ outcome: "submitted", answers: [{ key: "library", kind: "custom", text, ...(note && { note }) }] });
+const lone = (label: string) => ({ outcome: "submitted", answers: [{ key: "store", kind: "choices", labels: [label] }] });
 
 describe("questionnaire compact outcome projection", () => {
-  it.each([false, true])(
-    "never interprets cancellation as approval or replaces its detail (Pi error flag: %s)",
-    (isError) => {
-      for (const summary of [
-        summarize(askUserCompactSummary, cancelled, { isError }),
-        summarize(asyncAskUserCompactSummary, row({ status: "cancelled", outcome: cancelled }), {
-          isError,
-        }),
-      ]) {
-        expect(summary?.outcome).toBe("cancelled");
-        expect(summary?.issues ?? []).toEqual([]);
-      }
-    },
-  );
+  it.each([false, true])("never interprets cancellation as approval or replaces its detail (Pi error flag: %s)", (isError) => {
+    for (const summary of [
+      summarize(askUserCompactSummary, cancelled, { isError }),
+      summarize(asyncAskUserCompactSummary, row({ status: "cancelled", outcome: cancelled }), { isError }),
+    ]) {
+      expect(summary?.outcome).toBe("cancelled");
+      expect(summary?.issues ?? []).toEqual([]);
+    }
+  });
   it("carries a lone short answer in its heading and counts the rest", () => {
     const short = summarize(askUserCompactSummary, answer("Keep it"));
     expect(short?.counters).toEqual(["Keep it"]);
@@ -105,31 +74,20 @@ describe("questionnaire compact outcome projection", () => {
     }
   });
   it("names a lone choice in the heading only when the call actually offered it", () => {
-    const args = {
-      questions: [
-        { key: "store", title: "Store", choices: [{ label: "SQLite" }, { label: "Postgres" }] },
-      ],
-    };
-    expect(summarize(askUserCompactSummary, lone("SQLite"), { args })?.counters).toEqual([
-      "SQLite",
-    ]);
+    const args = { questions: [{ key: "store", title: "Store", choices: [{ label: "SQLite" }, { label: "Postgres" }] }] };
+    expect(summarize(askUserCompactSummary, lone("SQLite"), { args })?.counters).toEqual(["SQLite"]);
     const forged = summarize(askUserCompactSummary, lone("Drop the database"), { args });
     expect(Arr.join(forged?.counters ?? [], " ")).not.toContain("Drop the database");
   });
   it("names what a compact row's expansion reveals once answered", () => {
     const args = { questions: [{ key: "library", title: "Library", prompt: "Which?" }] };
-    const short = {
-      outcome: "submitted",
-      answers: [{ key: "library", kind: "text", text: "Intl" }],
-    };
+    const short = { outcome: "submitted", answers: [{ key: "library", kind: "text", text: "Intl" }] };
     // The heading shows the answer, so expanding reveals the questions; otherwise the answers.
     expect(summarize(askUserCompactSummary, short, { args })?.expandLabel).toBe("questions");
     expect(summarize(askUserCompactSummary, submitted, { args })?.expandLabel).toBe("answers");
     const awaited = { args: { action: "await", requestId: "request-1" } };
     expect(summarize(asyncAskUserCompactSummary, row(), awaited)?.expandLabel).toBe("answers");
-    expect(
-      summarize(asyncAskUserCompactSummary, row({ outcome: short }), awaited)?.expandLabel,
-    ).toBe("details");
+    expect(summarize(asyncAskUserCompactSummary, row({ outcome: short }), awaited)?.expandLabel).toBe("details");
   });
   it("classifies failed questionnaires as errors that say no answer was recorded", () => {
     const broken = row({ status: "failed", outcome: undefined, delivery: "none" });
@@ -138,8 +96,7 @@ describe("questionnaire compact outcome projection", () => {
       expect(summary?.outcome).toBe("error");
       expect(summary?.issues).toEqual([expect.objectContaining({ severity: "error" })]);
       // The row's ✗ already says it failed; the issue says what that left undone.
-      for (const issue of summary?.issues ?? [])
-        expect(issueMessageStyleProblems(issue.message, { severity: issue.severity })).toEqual([]);
+      for (const issue of summary?.issues ?? []) expect(issueMessageStyleProblems(issue.message, { severity: issue.severity })).toEqual([]);
     }
     // A status only looks: a failure it finds is a fact in its neutral heading, not a problem line.
     for (const [details, args] of [
@@ -157,36 +114,19 @@ describe("questionnaire compact outcome projection", () => {
     const failed = row({ status: "failed", outcome: undefined, delivery: "none" });
     const status = { action: "status" };
     expect(summarize(asyncAskUserCompactSummary, pending)?.outcome).toBe("attention");
-    expect(
-      summarize(asyncAskUserCompactSummary, { requests: [row(), pending] }, { args: status })
-        ?.outcome,
-    ).toBe("attention");
+    expect(summarize(asyncAskUserCompactSummary, { requests: [row(), pending] }, { args: status })?.outcome).toBe("attention");
     // A status that finds one waiting on the user asks for it, whatever else it finds.
-    expect(
-      summarize(asyncAskUserCompactSummary, { requests: [pending, failed] }, { args: status })
-        ?.outcome,
-    ).toBe("attention");
+    expect(summarize(asyncAskUserCompactSummary, { requests: [pending, failed] }, { args: status })?.outcome).toBe("attention");
     expect(summarize(asyncAskUserCompactSummary, failed)?.outcome).toBe("error");
     expect(summarize(asyncAskUserCompactSummary, row())?.outcome).toBe("success");
   });
   it("marks a questionnaire queued behind others as queued, not as needing the user", () => {
-    const queued = row({
-      status: "pending",
-      outcome: undefined,
-      delivery: "pending",
-      presentation: "queued",
-    });
+    const queued = row({ status: "pending", outcome: undefined, delivery: "pending", presentation: "queued" });
     const open = row({ status: "pending", outcome: undefined, delivery: "pending" });
     const status = { action: "status" };
     expect(summarize(asyncAskUserCompactSummary, queued)?.outcome).toBe("queued");
-    expect(
-      summarize(asyncAskUserCompactSummary, { requests: [queued, row()] }, { args: status })
-        ?.outcome,
-    ).toBe("queued");
-    expect(
-      summarize(asyncAskUserCompactSummary, { requests: [queued, open] }, { args: status })
-        ?.outcome,
-    ).toBe("attention");
+    expect(summarize(asyncAskUserCompactSummary, { requests: [queued, row()] }, { args: status })?.outcome).toBe("queued");
+    expect(summarize(asyncAskUserCompactSummary, { requests: [queued, open] }, { args: status })?.outcome).toBe("attention");
   });
   it("waits on the user only once a call's questions are on screen", () => {
     const args = { questions: [{ key: "library", title: "Library", prompt: "Which?" }] };
@@ -202,27 +142,20 @@ describe("questionnaire compact outcome projection", () => {
     const hidden = live(asyncAskUserCompactSummary, awaiting, progress("hidden"));
     expect(hidden?.queued).toBeUndefined();
     // A hidden questionnaire says, even collapsed, that the user can bring it back.
-    expect(hidden?.issues).toEqual([
-      expect.objectContaining({ severity: "attention", code: "questionnaire-hidden" }),
-    ]);
+    expect(hidden?.issues).toEqual([expect.objectContaining({ severity: "attention", code: "questionnaire-hidden" })]);
     expect(live(asyncAskUserCompactSummary, args)?.waiting).toBeUndefined();
   });
   it("tells the user how to resume hidden questionnaires in a status list", () => {
     const pending = { status: "pending", outcome: undefined, delivery: "pending" } as const;
     const hidden = row({ ...pending, presentation: "hidden" });
     const queued = row({ ...pending, requestId: "request-2", presentation: "queued" });
-    const summary = summarize(
-      asyncAskUserCompactSummary,
-      { requests: [hidden, queued] },
-      { args: { action: "status" } },
-    );
+    const summary = summarize(asyncAskUserCompactSummary, { requests: [hidden, queued] }, { args: { action: "status" } });
     expect(summary?.outcome).toBe("attention");
     expect(Arr.map(summary?.issues ?? [], (issue) => [issue.severity, issue.code])).toEqual([
       ["attention", "questionnaire-hidden"],
       ["info", "questionnaire-queued"],
     ]);
-    for (const issue of summary?.issues ?? [])
-      expect(issueMessageStyleProblems(issue.message)).toEqual([]);
+    for (const issue of summary?.issues ?? []) expect(issueMessageStyleProblems(issue.message)).toEqual([]);
   });
   it("names a control call's questions by their stored titles, else only by its action", () => {
     const args = { action: "await", requestId: "request-1" };
@@ -264,17 +197,13 @@ describe("questionnaire compact outcome projection", () => {
     const list = { args: { action: "status" } };
     // An open questionnaire's heading says it needs input, so it carries no issue saying so again.
     expect(summarize(asyncAskUserCompactSummary, pending)?.issues).toBeUndefined();
-    expect(
-      summarize(asyncAskUserCompactSummary, { requests: [pending] }, list)?.issues,
-    ).toBeUndefined();
+    expect(summarize(asyncAskUserCompactSummary, { requests: [pending] }, list)?.issues).toBeUndefined();
     const summaries = [
       summarize(asyncAskUserCompactSummary, { requests: [pending, queued] }, list),
       summarize(asyncAskUserCompactSummary, queued),
       summarize(asyncAskUserCompactSummary, { requests: [queued, { ...queued }] }, list),
       summarize(asyncAskUserCompactSummary, failed),
-      summarize(asyncAskUserCompactSummary, {
-        requests: [failed, { ...failed, requestId: "request-2" }],
-      }),
+      summarize(asyncAskUserCompactSummary, { requests: [failed, { ...failed, requestId: "request-2" }] }),
       summarize(asyncAskUserCompactSummary, broken),
     ];
     const messages = Arr.map(
@@ -283,12 +212,6 @@ describe("questionnaire compact outcome projection", () => {
     );
     expect(messages.length).toBe(summaries.length);
     for (const message of messages)
-      expect({
-        message,
-        problems: issueMessageStyleProblems(message, { forbidden: ["request-1"] }),
-      }).toEqual({
-        message,
-        problems: [],
-      });
+      expect({ message, problems: issueMessageStyleProblems(message, { forbidden: ["request-1"] }) }).toEqual({ message, problems: [] });
   });
 });

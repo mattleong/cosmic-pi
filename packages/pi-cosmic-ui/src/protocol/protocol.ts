@@ -81,18 +81,9 @@ const Version = Schema.Literal(COSMIC_UI_PROTOCOL_VERSION);
 const NonEmpty = Schema.String.check(Schema.isNonEmpty());
 // An invalid optional field falls back to its default so one bad optional hint does not
 // withdraw the whole contribution.
-const optionalOrDefault = <S extends Schema.Top>(schema: S) =>
-  Schema.optional(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
-const HostQueryData = Schema.Struct({
-  version: Version,
-  respond: ForeignCallable<[state: CosmicUiHostState]>(),
-});
-const HostStateData = Schema.Struct({
-  version: Version,
-  active: Schema.Boolean,
-  ready: Schema.Boolean,
-  hidden: Schema.Array(Schema.String),
-});
+const optionalOrDefault = <S extends Schema.Top>(schema: S) => Schema.optional(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
+const HostQueryData = Schema.Struct({ version: Version, respond: ForeignCallable<[state: CosmicUiHostState]>() });
+const HostStateData = Schema.Struct({ version: Version, active: Schema.Boolean, ready: Schema.Boolean, hidden: Schema.Array(Schema.String) });
 const placementFields = {
   id: NonEmpty,
   region: Region,
@@ -110,20 +101,9 @@ const TextContributionData = Schema.Struct({
   color: optionalOrDefault(Schema.Literals(COSMIC_FOOTER_COLOR_TOKENS)),
   decorates: optionalOrDefault(NonEmpty),
 });
-const StatusContributionData = Schema.Struct({
-  kind: Schema.Literal("status"),
-  ...placementFields,
-});
-const UpsertData = Schema.Struct({
-  version: Version,
-  owner: NonEmpty,
-  contribution: Schema.Union([TextContributionData, StatusContributionData]),
-});
-const RemoveData = Schema.Struct({
-  version: Version,
-  owner: NonEmpty,
-  id: Schema.optional(NonEmpty),
-});
+const StatusContributionData = Schema.Struct({ kind: Schema.Literal("status"), ...placementFields });
+const UpsertData = Schema.Struct({ version: Version, owner: NonEmpty, contribution: Schema.Union([TextContributionData, StatusContributionData]) });
+const RemoveData = Schema.Struct({ version: Version, owner: NonEmpty, id: Schema.optional(NonEmpty) });
 
 export type CosmicFooterTextContribution = Types.Mutable<typeof TextContributionData.Type>;
 export type CosmicFooterStatusContribution = Types.Mutable<typeof StatusContributionData.Type>;
@@ -135,49 +115,32 @@ export type CosmicUiHostState = Omit<CosmicUiHostStateEvent, "version">;
 
 const canonicalContributions = new WeakSet<CosmicFooterContribution>();
 
-export const detachCosmicFooterContribution = (
-  contribution: CosmicFooterContribution,
-): CosmicFooterContribution => {
+export const detachCosmicFooterContribution = (contribution: CosmicFooterContribution): CosmicFooterContribution => {
   if (canonicalContributions.has(contribution)) return contribution;
   const detached = Object.freeze({ ...contribution });
   canonicalContributions.add(detached);
   return detached;
 };
 
-const detachHostState = ({ active, ready, hidden }: CosmicUiHostState) => ({
-  active,
-  ready,
-  hidden: Object.freeze([...hidden]),
-});
+const detachHostState = ({ active, ready, hidden }: CosmicUiHostState) => ({ active, ready, hidden: Object.freeze([...hidden]) });
 
 const hostQuery = (query: typeof HostQueryData.Type | undefined): CosmicUiHostQuery | undefined => {
   if (!query) return undefined;
   const respond = query.respond;
   return Object.freeze({
     version: query.version,
-    respond: (state: CosmicUiHostState) =>
-      invokeBestEffort(() => respond.call(query, Object.freeze(detachHostState(state)))),
+    respond: (state: CosmicUiHostState) => invokeBestEffort(() => respond.call(query, Object.freeze(detachHostState(state)))),
   });
 };
 
-export const normalizeCosmicUiHostQuery = Fn.flow(
-  decodeUnknownOrUndefined(HostQueryData),
-  hostQuery,
-);
+export const normalizeCosmicUiHostQuery = Fn.flow(decodeUnknownOrUndefined(HostQueryData), hostQuery);
 
-const hostStateEvent = (
-  event: typeof HostStateData.Type | undefined,
-): CosmicUiHostStateEvent | undefined =>
+const hostStateEvent = (event: typeof HostStateData.Type | undefined): CosmicUiHostStateEvent | undefined =>
   event && Object.freeze({ version: event.version, ...detachHostState(event) });
 
-export const normalizeCosmicUiHostStateEvent = Fn.flow(
-  decodeUnknownOrUndefined(HostStateData),
-  hostStateEvent,
-);
+export const normalizeCosmicUiHostStateEvent = Fn.flow(decodeUnknownOrUndefined(HostStateData), hostStateEvent);
 
-const footerUpsertEvent = (
-  event: typeof UpsertData.Type | undefined,
-): CosmicFooterUpsertEvent | undefined => {
+const footerUpsertEvent = (event: typeof UpsertData.Type | undefined): CosmicFooterUpsertEvent | undefined => {
   if (!event) return undefined;
   let contribution = event.contribution;
   if (contribution.kind === "text") {
@@ -192,27 +155,15 @@ const footerUpsertEvent = (
       ...(sanitizedLabel !== "" && { label: sanitizedLabel }),
     };
   }
-  return Object.freeze({
-    version: event.version,
-    owner: event.owner,
-    contribution: detachCosmicFooterContribution(contribution),
-  });
+  return Object.freeze({ version: event.version, owner: event.owner, contribution: detachCosmicFooterContribution(contribution) });
 };
 
-export const normalizeCosmicFooterUpsertEvent = Fn.flow(
-  decodeUnknownOrUndefined(UpsertData),
-  footerUpsertEvent,
-);
+export const normalizeCosmicFooterUpsertEvent = Fn.flow(decodeUnknownOrUndefined(UpsertData), footerUpsertEvent);
 
-const footerRemoveEvent = (
-  event: typeof RemoveData.Type | undefined,
-): CosmicFooterRemoveEvent | undefined => {
+const footerRemoveEvent = (event: typeof RemoveData.Type | undefined): CosmicFooterRemoveEvent | undefined => {
   if (!event) return undefined;
   const { version, owner, id } = event;
   return Object.freeze({ version, owner, ...(id !== undefined && { id }) });
 };
 
-export const normalizeCosmicFooterRemoveEvent = Fn.flow(
-  decodeUnknownOrUndefined(RemoveData),
-  footerRemoveEvent,
-);
+export const normalizeCosmicFooterRemoveEvent = Fn.flow(decodeUnknownOrUndefined(RemoveData), footerRemoveEvent);

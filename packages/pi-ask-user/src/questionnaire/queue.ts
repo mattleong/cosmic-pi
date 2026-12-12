@@ -7,20 +7,14 @@ import { AskUserAsyncError, AskUserRuntimeClosedError } from "./errors.ts";
 export const MAX_PENDING_QUESTIONNAIRES = 16;
 export interface QuestionnaireTicket {
   readonly immediate: boolean;
-  readonly run: <A, E>(
-    effect: Effect.Effect<A, E>,
-  ) => Effect.Effect<A, E | AskUserRuntimeClosedError>;
+  readonly run: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, E | AskUserRuntimeClosedError>;
   readonly close: Effect.Effect<void>;
 }
 
 export const acquireQuestionnaireQueue = Effect.gen(function* () {
   const parent = yield* Effect.scope;
   const scope = yield* Scope.fork(parent, "sequential");
-  const state = yield* Ref.make<{
-    readonly pending: number;
-    readonly tail: Deferred.Deferred<void> | undefined;
-    readonly closed: boolean;
-  }>({
+  const state = yield* Ref.make<{ readonly pending: number; readonly tail: Deferred.Deferred<void> | undefined; readonly closed: boolean }>({
     pending: 0,
     tail: undefined,
     closed: false,
@@ -46,18 +40,13 @@ export const acquireQuestionnaireQueue = Effect.gen(function* () {
     if (!admitted)
       return yield* AskUserAsyncError.make({
         reason: "busy",
-        message:
-          "The session questionnaire queue is full. Await or cancel an existing request before asking again.",
+        message: "The session questionnaire queue is full. Await or cancel an existing request before asking again.",
       });
     const released = yield* Ref.make(false);
     const previous = admitted.previous ? Deferred.await(admitted.previous) : Effect.void;
-    const ready = admitted.previous
-      ? Effect.raceFirst(previous, Deferred.await(closing))
-      : Effect.void;
+    const ready = admitted.previous ? Effect.raceFirst(previous, Deferred.await(closing)) : Effect.void;
     const drain = previous.pipe(
-      Effect.andThen(
-        Ref.update(state, (current) => ({ ...current, pending: current.pending - 1 })),
-      ),
+      Effect.andThen(Ref.update(state, (current) => ({ ...current, pending: current.pending - 1 }))),
       Effect.andThen(Deferred.succeed(done, undefined)),
       Effect.asVoid,
     );
@@ -76,13 +65,7 @@ export const acquireQuestionnaireQueue = Effect.gen(function* () {
           Effect.andThen(Deferred.isDone(closing)),
           Effect.flatMap(
             (closed): Effect.Effect<A, E | AskUserRuntimeClosedError> =>
-              closed
-                ? Effect.fail(
-                    AskUserRuntimeClosedError.make({
-                      message: "The questionnaire session closed before this questionnaire opened.",
-                    }),
-                  )
-                : effect,
+              closed ? Effect.fail(AskUserRuntimeClosedError.make({ message: "The questionnaire session closed before this questionnaire opened." })) : effect,
           ),
         ),
       close,

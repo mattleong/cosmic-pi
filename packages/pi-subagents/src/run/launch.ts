@@ -4,66 +4,24 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
-import * as Scope from "effect/Scope";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
-import type { BackendDriver, BackendStartupState } from "../backend/model.ts";
+import type { BackendDriver } from "../backend/model.ts";
 import { skippedCandidateRoute, type SkippedProfileCandidate } from "../profiles/model.ts";
 import { DEFAULT_SUBAGENT_NESTING_POLICY } from "../config/schema.ts";
 import { canonicalizeWriterCwd, capacityError, writerConflictError } from "./admission.ts";
-import {
-  holdStartFailureLocked,
-  releaseUnlessStartFailedLocked,
-  type StartFailureHold,
-} from "./completion.ts";
+import { holdStartFailureLocked, releaseUnlessStartFailedLocked, type StartFailureHold } from "./completion.ts";
 import { peerNoticeText } from "./coordination.ts";
 import { taskPrompt } from "./tool-policy.ts";
-import {
-  failureFields,
-  invalidRequest,
-  processError,
-  subagentErrorCode,
-  type SubagentError,
-  SubagentHistoryCapacityError,
-  SubagentRuntimeClosedError,
-  withGuidanceClause,
-} from "./errors.ts";
-import {
-  candidateFallbackFailure,
-  candidateStartupFailureLocked,
-  exhaustRouteLocked,
-  retargetRunLocked,
-  stopFallbackLocked,
-  type FallbackStop,
-} from "./candidate-fallback.ts";
-import {
-  runLock,
-  commitRunInitialization,
-  completeRunInitialization,
-  isStopClaimedRunRecord,
-  snapshotRun,
-  type RunContext,
-  type RunRecord,
-} from "./internal.ts";
+import * as Errors from "./errors.ts";
+import * as Routing from "./candidate-fallback.ts";
+import * as State from "./internal.ts";
 import { MAX_RETAINED_RUNS } from "./limits.ts";
 import { samePiModel } from "./model-catalog.ts";
-import {
-  failedRunNextCandidate,
-  isActiveRunState,
-  isTerminalRunState,
-  onStartCandidate,
-  selectedRouteCandidate,
-  SUBAGENT_ROOT_RUN_ID,
-  type FailedStartRecovery,
-  type RouteFallback,
-  type StartSubagentRequest,
-  type SubagentNextCandidate,
-  type SubagentRunView,
-} from "./model.ts";
+import * as Runs from "./model.ts";
 import type { RunAssignment } from "./assignment.ts";
 import type { identityAllocators } from "./identity.ts";
 import type { RunNotificationDelivery } from "./notification-delivery.ts";
@@ -75,62 +33,38 @@ import type { RunSettlement } from "./settlement.ts";
 import { MAX_ERROR_CHARS, sanitizeDiagnosticText, sanitizeName } from "./state.ts";
 import { foldRunWarnings, foldUserRunWarnings } from "./warnings.ts";
 import type { RunWorkspaceControl } from "./workspace-control.ts";
-import {
-  backendLaunchRequest,
-  childDepth,
-  initialRunView,
-  isEvictionEligible,
-  readOnlyParentWriterAdmissionError,
-  scriptOriginForStart,
-  scriptedWriterAdmissionError,
-  validateStartRequest,
-  type LaunchPlan,
-} from "./launch-records.ts";
+import * as Records from "./launch-records.ts";
 
-const failedStartRecoveries = new WeakMap<SubagentError, FailedStartRecovery>();
+const failedStartRecoveries = new WeakMap<Errors.SubagentError, Runs.FailedStartRecovery>();
 
-export const getFailedStartRecovery = (error: SubagentError): FailedStartRecovery | undefined =>
-  failedStartRecoveries.get(error);
+export const getFailedStartRecovery = (error: Errors.SubagentError): Runs.FailedStartRecovery | undefined => failedStartRecoveries.get(error);
 
 /** The candidate a failed start's admitted run last tried, which a fallback may have changed. */
-type FailedStartRoute = Pick<SubagentRunView, "model" | "effort" | "openaiFastMode" | "selection">;
+type FailedStartRoute = Pick<Runs.SubagentRunView, "model" | "effort" | "openaiFastMode" | "selection">;
 
-const failedStartRoutes = new WeakMap<SubagentError, FailedStartRoute>();
+const failedStartRoutes = new WeakMap<Errors.SubagentError, FailedStartRoute>();
 
-export const getFailedStartRoute = (error: SubagentError): FailedStartRoute | undefined =>
-  failedStartRoutes.get(error);
+export const getFailedStartRoute = (error: Errors.SubagentError): FailedStartRoute | undefined => failedStartRoutes.get(error);
 
 // A run's error says what failed, never a rendered cause, whose stack frames and dependency paths
 // would reach its card, previews, and failure file. A defect keeps its message's first line.
-const startFailureMessage = (cause: Cause.Cause<SubagentError>): string =>
+const startFailureMessage = (cause: Cause.Cause<Errors.SubagentError>): string =>
   Option.match(Cause.findErrorOption(cause), {
     onSome: (error) => error.message,
     onNone: () => {
       const defect = Result.getOrUndefined(Cause.findDefect(cause));
-      const line = firstLineMessage(
-        Predicate.hasProperty(defect, "message") && Predicate.isString(defect.message)
-          ? defect.message
-          : "",
-        "",
-      );
-      return line
-        ? `Subagent startup failed unexpectedly: ${line}.`
-        : "Subagent startup failed unexpectedly.";
+      const line = firstLineMessage(Predicate.hasProperty(defect, "message") && Predicate.isString(defect.message) ? defect.message : "", "");
+      return line ? `Subagent startup failed unexpectedly: ${line}.` : "Subagent startup failed unexpectedly.";
     },
   });
 
 interface RunLaunchDependencies extends Pick<
-  RunContext,
-  | "writerLeases"
-  | "withLock"
-  | "publish"
-  | "allocateAssignmentAttemptToken"
-  | "sendPeerNotices"
-  | "sessionUsage"
+  State.RunContext,
+  "writerLeases" | "withLock" | "publish" | "allocateAssignmentAttemptToken" | "sendPeerNotices" | "sessionUsage"
 > {
   readonly writerPools: WriterPoolLookup & Pick<WriterPools, "joinLocked">;
   readonly driver: BackendDriver;
-  readonly records: Map<string, RunRecord>;
+  readonly records: Map<string, State.RunRecord>;
   readonly delivery: RunNotificationDelivery;
   readonly isClosed: () => boolean;
   readonly allocateRunIdentity: ReturnType<typeof identityAllocators>["allocateRunIdentity"];
@@ -141,10 +75,7 @@ interface RunLaunchDependencies extends Pick<
   readonly workspaces: Pick<RunWorkspaceControl, "bind" | "heldLaunchSlots">;
 }
 
-const runtimeClosedError = () =>
-  SubagentRuntimeClosedError.make({
-    message: "The subagent session runtime is closed.",
-  });
+const runtimeClosedError = () => Errors.SubagentRuntimeClosedError.make({ message: "The subagent session runtime is closed." });
 
 export function launchOperations(dependencies: RunLaunchDependencies) {
   const {
@@ -166,37 +97,25 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
     workspaces,
     sessionUsage,
   } = dependencies;
-  const locked = runLock(withLock);
+  const locked = State.runLock(withLock);
 
-  const parentLocked = Effect.fn("SubagentLaunch.parentLocked")(function* (
-    request: StartSubagentRequest,
-    scriptedRoot: boolean,
-  ) {
+  const parentLocked = Effect.fn("SubagentLaunch.parentLocked")(function* (request: Runs.StartSubagentRequest, scriptedRoot: boolean) {
     // Script-origin subtrees and read-only runs start only read-only subagents.
     if (request.writeIntent === "writer") {
-      if (scriptOriginForStart(records, request, scriptedRoot))
-        return yield* scriptedWriterAdmissionError();
-      const caller =
-        request.parentRunId === undefined ? undefined : records.get(request.parentRunId);
-      if (caller && caller.view.writeIntent !== "writer")
-        return yield* readOnlyParentWriterAdmissionError();
+      if (Records.scriptOriginForStart(records, request, scriptedRoot)) return yield* Records.scriptedWriterAdmissionError();
+      const caller = request.parentRunId === undefined ? undefined : records.get(request.parentRunId);
+      if (caller && caller.view.writeIntent !== "writer") return yield* Records.readOnlyParentWriterAdmissionError();
     }
-    const parentRunId = request.parentRunId ?? SUBAGENT_ROOT_RUN_ID;
+    const parentRunId = request.parentRunId ?? Runs.SUBAGENT_ROOT_RUN_ID;
     const { maxDepth } = request.nestingPolicy ?? DEFAULT_SUBAGENT_NESTING_POLICY;
-    const parent = parentRunId === SUBAGENT_ROOT_RUN_ID ? undefined : records.get(parentRunId);
-    if (parentRunId !== SUBAGENT_ROOT_RUN_ID && !parent)
-      return yield* invalidRequest(
-        "parent_run_not_found",
-        `Subagent parent ${parentRunId} is no longer registered.`,
-      );
-    if (parent && (parent.stoppedByParent || !isActiveRunState(parent.view.state)))
-      return yield* invalidRequest(
-        "parent_run_disconnected",
-        `Subagent parent ${parentRunId} is not connected and cannot spawn a child.`,
-      );
+    const parent = parentRunId === Runs.SUBAGENT_ROOT_RUN_ID ? undefined : records.get(parentRunId);
+    if (parentRunId !== Runs.SUBAGENT_ROOT_RUN_ID && !parent)
+      return yield* Errors.invalidRequest("parent_run_not_found", `Subagent parent ${parentRunId} is no longer registered.`);
+    if (parent && (parent.stoppedByParent || !Runs.isActiveRunState(parent.view.state)))
+      return yield* Errors.invalidRequest("parent_run_disconnected", `Subagent parent ${parentRunId} is not connected and cannot spawn a child.`);
     const parentDepth = parent?.view.depth ?? 0;
     if (parentDepth >= maxDepth)
-      return yield* invalidRequest(
+      return yield* Errors.invalidRequest(
         "nesting_depth_limit",
         `Subagent nesting depth reached (${maxDepth}); ${parentRunId} cannot spawn another Pi run node.`,
       );
@@ -205,37 +124,29 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
 
   // Writers check what admission will refuse before canonicalizing a cwd or acquiring a
   // workspace; admission repeats every check under the same lock.
-  const validate = (request: StartSubagentRequest, scriptedRoot = false) =>
-    validateStartRequest(request).pipe(
-      Effect.tap(() =>
-        request.writeIntent === "writer"
-          ? withLock(parentLocked(request, scriptedRoot).pipe(Effect.asVoid))
-          : Effect.void,
-      ),
+  const validate = (request: Runs.StartSubagentRequest, scriptedRoot = false) =>
+    Records.validateStartRequest(request).pipe(
+      Effect.tap(() => (request.writeIntent === "writer" ? withLock(parentLocked(request, scriptedRoot).pipe(Effect.asVoid)) : Effect.void)),
     );
 
   const start = (
-    request: StartSubagentRequest,
+    request: Runs.StartSubagentRequest,
     scriptedRoot = false,
     hold?: StartFailureHold,
-  ): Effect.Effect<SubagentRunView, SubagentError> =>
+  ): Effect.Effect<Runs.SubagentRunView, Errors.SubagentError> =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         yield* validate(request, scriptedRoot);
-        const parentRunId = request.parentRunId ?? SUBAGENT_ROOT_RUN_ID;
+        const parentRunId = request.parentRunId ?? Runs.SUBAGENT_ROOT_RUN_ID;
         const nestingPolicy = request.nestingPolicy ?? DEFAULT_SUBAGENT_NESTING_POLICY;
-        const canonicalWriterCwd =
-          request.writeIntent === "writer"
-            ? yield* restore(canonicalizeWriterCwd(writerLeases, request.cwd))
-            : undefined;
+        const canonicalWriterCwd = request.writeIntent === "writer" ? yield* restore(canonicalizeWriterCwd(writerLeases, request.cwd)) : undefined;
         if (
           request.workspace &&
           (request.workspace.writerCwd === undefined ||
-            canonicalWriterCwd?.filesystemIdentity !==
-              request.workspace.writerCwd.filesystemIdentity ||
+            canonicalWriterCwd?.filesystemIdentity !== request.workspace.writerCwd.filesystemIdentity ||
             canonicalWriterCwd.digest !== request.workspace.writerCwd.digest)
         )
-          return yield* invalidRequest(
+          return yield* Errors.invalidRequest(
             "writer_cwd_identity_changed",
             "The workspace writer directory no longer matches its original lease identity; startup was denied.",
           );
@@ -243,74 +154,49 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         yield* restore(driver.preflight(request.model));
         const requestedName = sanitizeName(request.name ?? "");
         const now = yield* Clock.currentTimeMillis;
-        const clearEvictionClaim = (candidate: RunRecord) =>
+        const clearEvictionClaim = (candidate: State.RunRecord) =>
           locked.sync(() => {
             if (records.get(candidate.view.id) === candidate) candidate.evictionClaim = undefined;
           });
 
-        const checkAdmissionLocked = Effect.fn("SubagentLaunch.checkAdmissionLocked")(function* (
-          ownReservation?: RunRecord,
-        ) {
+        const checkAdmissionLocked = Effect.fn("SubagentLaunch.checkAdmissionLocked")(function* (ownReservation?: State.RunRecord) {
           const parent = yield* parentLocked(request, scriptedRoot);
           const failure =
-            capacityError(records, parentRunId, nestingPolicy, ownReservation, {
-              direct: workspaces.heldLaunchSlots(parentRunId, request),
-              tree: workspaces.heldLaunchSlots(undefined, request),
-            }) ??
-            (canonicalWriterCwd &&
-              writerConflictError(records, writerPools, canonicalWriterCwd, ownReservation));
+            capacityError(records, parentRunId, nestingPolicy, ownReservation, workspaces.heldLaunchSlots(parentRunId, request)) ??
+            (canonicalWriterCwd && writerConflictError(records, writerPools, canonicalWriterCwd, ownReservation));
           if (failure) return yield* failure;
           return parent;
         });
 
-        const admitLocked = Effect.fn("SubagentLaunch.admitLocked")(function* (
-          evicted: RunRecord | undefined,
-          parent: RunRecord | undefined,
-        ) {
+        const admitLocked = Effect.fn("SubagentLaunch.admitLocked")(function* (evicted: State.RunRecord | undefined, parent: State.RunRecord | undefined) {
           if (evicted) {
             evicted.evictionClaim = undefined;
             retireRunUsageLocked(sessionUsage, evicted);
             records.delete(evicted.view.id);
             delivery.discardQuestionLocked(evicted.view.id);
           }
-          const scope = yield* Scope.make();
-          const initializationSettled = yield* Deferred.make<void>();
-          const cleanupSettlement = yield* Deferred.make<"confirmed" | "quarantined">();
-          const { id, name } = allocateRunIdentity(requestedName, (candidate) =>
-            records.has(candidate),
-          );
+          const { id, name } = allocateRunIdentity(requestedName, (candidate) => records.has(candidate));
           const attemptToken = allocateAssignmentAttemptToken();
-          const writerPool = canonicalWriterCwd
-            ? yield* writerPools.joinLocked(canonicalWriterCwd, id)
-            : undefined;
-          const plan: LaunchPlan = { request, parentRunId, cwd, depth: childDepth(parent) };
-          const record: RunRecord = {
-            scriptOrigin: scriptOriginForStart(records, request, scriptedRoot),
-            view: initialRunView(plan, id, now),
-            scope,
+          const writerPool = canonicalWriterCwd ? yield* writerPools.joinLocked(canonicalWriterCwd, id) : undefined;
+          const plan: Records.LaunchPlan = { request, parentRunId, cwd, depth: Records.childDepth(parent) };
+          const record: State.RunRecord = {
+            scriptOrigin: Records.scriptOriginForStart(records, request, scriptedRoot),
+            view: Records.initialRunView(plan, id, now),
+            ...State.freshScope(),
             driver,
-            launch: backendLaunchRequest(plan, { id, name }),
+            launch: Records.backendLaunchRequest(plan, { id, name }),
             activeTools: new Map(),
-            cleanupSettlement,
-            cleanupDisposition: "none",
             pauseRequested: false,
             stoppedByParent: false,
             runStateReclaimState: "pending",
             ...(canonicalWriterCwd && { canonicalWriterCwd, writerPool }),
-            initialization: { settled: initializationSettled },
+            initialization: { settled: Deferred.makeUnsafe<void>() },
             notificationGeneration: 0,
             completionGeneration: 0,
             warningSlots: {},
             completionGenerations: new Map(),
             completionClaims: new Map(),
-            assignment: {
-              epoch: 1,
-              phase: "preparing",
-              attemptToken,
-              startedObserved: false,
-              outcomeUncertain: false,
-              pendingRunSettled: false,
-            },
+            assignment: { epoch: 1, phase: "preparing", attemptToken, startedObserved: false, outcomeUncertain: false, pendingRunSettled: false },
             nextAssignmentEpoch: 2,
           };
           records.set(id, record);
@@ -321,24 +207,16 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         const attempt = yield* locked.gen(function* () {
           if (isClosed()) return yield* runtimeClosedError();
           const parent = yield* checkAdmissionLocked();
-          const history = Arr.filter([...records.values()], (record) =>
-            isTerminalRunState(record.view.state),
-          );
+          const history = Arr.filter([...records.values()], (record) => Runs.isTerminalRunState(record.view.state));
           const candidate =
             history.length < MAX_RETAINED_RUNS
               ? undefined
               : Arr.sort(
                   Arr.filter(
                     history,
-                    (record) =>
-                      isEvictionEligible(records, record) &&
-                      record.evictionClaim === undefined &&
-                      record.runStateReclaimState !== "running",
+                    (record) => Records.isEvictionEligible(records, record) && record.evictionClaim === undefined && record.runStateReclaimState !== "running",
                   ),
-                  Order.mapInput(
-                    Order.Number,
-                    (record: RunRecord) => record.view.endedAt ?? record.view.startedAt,
-                  ),
+                  Order.mapInput(Order.Number, (record: State.RunRecord) => record.view.endedAt ?? record.view.startedAt),
                 )[0];
           if (candidate && candidate.runStateReclaimState !== "reclaimed") {
             candidate.evictionClaim = { parentRunId };
@@ -347,20 +225,20 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           }
           return { record: yield* admitLocked(candidate, parent) };
         });
-        const admitReclaimed = (candidate: RunRecord): Effect.Effect<RunRecord, SubagentError> =>
+        const admitReclaimed = (candidate: State.RunRecord): Effect.Effect<State.RunRecord, Errors.SubagentError> =>
           locked.gen(function* () {
             if (isClosed()) return yield* runtimeClosedError();
             const stillOwned =
               records.get(candidate.view.id) === candidate &&
               candidate.evictionClaim !== undefined &&
               candidate.runStateReclaimState === "reclaimed" &&
-              isEvictionEligible(records, candidate);
+              Records.isEvictionEligible(records, candidate);
             if (!stillOwned)
-              return yield* SubagentHistoryCapacityError.make({
+              return yield* Errors.SubagentHistoryCapacityError.make({
                 limit: MAX_RETAINED_RUNS,
                 code: "history_outbox_capacity",
-                ...failureFields(
-                  withGuidanceClause(
+                ...Errors.failureFields(
+                  Errors.withGuidanceClause(
                     "Subagent history eviction ownership changed before admission completed",
                     "retry the start after inspecting current run state.",
                   ),
@@ -374,79 +252,43 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
             Effect.andThen(admitReclaimed(attempt.candidate)),
             Effect.onError((cause) =>
               cleanup
-                .retainCleanupQuarantine(
-                  attempt.candidate,
-                  attempt.candidate.scope,
-                  cleanupFailureDiagnostic("backend-scope", cause),
-                )
+                .retainCleanupQuarantine(attempt.candidate, attempt.candidate.scope, cleanupFailureDiagnostic("backend-scope", cause))
                 .pipe(Effect.andThen(clearEvictionClaim(attempt.candidate))),
             ),
           ));
         const peerNotice = peerNoticeText(records, reserved.view.id);
-        const startCancelled = () =>
-          invalidRequest(
-            "start_cancelled",
-            `Subagent ${reserved.view.id} was stopped during startup.`,
-          );
-        const initialize = Effect.fn("SubagentLaunch.initialize")(function* (
-          candidate: StartSubagentRequest,
-        ) {
+        const startCancelled = () => Errors.invalidRequest("start_cancelled", `Subagent ${reserved.view.id} was stopped during startup.`);
+        const initialize = Effect.fn("SubagentLaunch.initialize")(function* (candidate: Runs.StartSubagentRequest) {
           const state = yield* initializeProcess(reserved);
           yield* Effect.yieldNow;
           if (state.model !== undefined && !samePiModel(state.model, candidate.model))
-            return yield* invalidRequest(
-              "pi_model_mismatch",
-              `Pi selected model ${state.model} instead of required model ${candidate.model}.`,
-            );
+            return yield* Errors.invalidRequest("pi_model_mismatch", `Pi selected model ${state.model} instead of required model ${candidate.model}.`);
           if (candidate.effortWasExplicit && state.effort !== candidate.effort)
-            return yield* invalidRequest(
+            return yield* Errors.invalidRequest(
               "pi_effort_unsupported",
               `Model ${candidate.model} does not support requested effort ${candidate.effort}; effective level was ${state.effort}.`,
             );
-          return yield* activate(state, candidate);
-        });
-        const activate = Effect.fn("SubagentLaunch.activate")(function* (
-          state: BackendStartupState,
-          candidate: StartSubagentRequest,
-        ) {
           const startedAt = yield* Clock.currentTimeMillis;
-          const activated = yield* locked.gen(function* () {
-            if (isStopClaimedRunRecord(reserved)) return undefined;
-            const pendingSettlement = commitRunInitialization(reserved, state);
+          const pending = yield* locked.gen(function* () {
+            if (State.isStopClaimedRunRecord(reserved)) return yield* startCancelled();
+            const pendingSettlement = State.commitRunInitialization(reserved, state);
             reserved.view = { ...reserved.view, lastActivityAt: startedAt };
             yield* publish;
-            return {
-              view: snapshotRun(reserved),
-              pendingSettlement,
-            };
+            return pendingSettlement;
           });
-          if (!activated) return yield* startCancelled();
-          if (activated.pendingSettlement) {
-            const pending = activated.pendingSettlement;
+          if (pending) {
             if (pending.state === "failed")
-              return yield* processError(
-                "start",
-                "start_failed_before_prompt",
-                pending.error ?? "Subagent failed during startup.",
-              );
+              return yield* Errors.processError("start", "start_failed_before_prompt", pending.error ?? "Subagent failed during startup.");
             return yield* settle(reserved, pending.state, pending.error);
           }
           const attemptToken = yield* locked.gen(function* () {
             if (reserved.assignment.phase !== "preparing" || reserved.view.state !== "starting")
-              return yield* invalidRequest(
-                "start_cancelled",
-                `Subagent ${reserved.view.id} changed state before its task could be issued.`,
-              );
+              return yield* Errors.invalidRequest("start_cancelled", `Subagent ${reserved.view.id} changed state before its task could be issued.`);
             // The task is issued from here on, so no other candidate may take the run.
             reserved.assignment.phase = "issuing";
             return reserved.assignment.attemptToken;
           });
-          const issued = yield* submitPrompt(
-            reserved,
-            taskPrompt(candidate, peerNotice),
-            "start",
-            attemptToken,
-          );
+          const issued = yield* submitPrompt(reserved, taskPrompt(candidate, peerNotice), "start", attemptToken);
           yield* sendPeerNotices;
           return issued;
         });
@@ -455,70 +297,44 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         const tried: SkippedProfileCandidate[] = [];
         // Once the launch moved past a candidate or stopped trying, its final failure names every
         // one it tried and why it stopped; an attempt's own failure is the last of them.
-        const failedStart = (error: SubagentError, fromAttempt: boolean, stop?: FallbackStop) =>
-          Effect.fail(
-            tried.length > (fromAttempt ? 1 : 0) || stop
-              ? candidateFallbackFailure(error, tried, stop)
-              : error,
-          );
+        const failedStart = (error: Errors.SubagentError, fromAttempt: boolean, stop?: Routing.FallbackStop) =>
+          Effect.fail(tried.length > (fromAttempt ? 1 : 0) || stop ? Routing.candidateFallbackFailure(error, tried, stop) : error);
         // A stop, runtime shutdown, or issued task ends the chain before each step.
         const preparingLocked = Effect.fn("SubagentLaunch.preparingLocked")(function* () {
           if (isClosed()) return yield* runtimeClosedError();
-          if (
-            reserved.stoppedByParent ||
-            reserved.view.state !== "starting" ||
-            reserved.assignment.phase !== "preparing"
-          )
-            return yield* startCancelled();
+          if (reserved.stoppedByParent || reserved.view.state !== "starting" || reserved.assignment.phase !== "preparing") return yield* startCancelled();
           return undefined;
         });
-        const stillPreparing = withLock(preparingLocked()).pipe(
-          Effect.catch((error) => failedStart(error, false)),
-        );
+        const stillPreparing = withLock(preparingLocked()).pipe(Effect.catch((error) => failedStart(error, false)));
         /** Ends the chain with the attempt's failure, naming why and recording it on the run. */
         const stopFallback = Effect.fn("SubagentLaunch.stopFallback")(function* (
-          lastError: SubagentError,
-          stop: FallbackStop,
+          lastError: Errors.SubagentError,
+          stop: Routing.FallbackStop,
           hint: {
             readonly skippedCandidates?: ReadonlyArray<SkippedProfileCandidate> | undefined;
-            readonly nextCandidate: SubagentNextCandidate | "keep";
+            readonly nextCandidate: Runs.SubagentNextCandidate | "keep";
           },
         ) {
           const stoppedAt = yield* Clock.currentTimeMillis;
           yield* locked.gen(function* () {
-            stopFallbackLocked(reserved, { stop, failed: tried, ...hint, now: stoppedAt });
+            Routing.stopFallbackLocked(reserved, { stop, failed: tried, ...hint, now: stoppedAt });
             yield* publish;
           });
           return yield* failedStart(lastError, true, stop);
         });
-        const stopWithCause = (lastError: SubagentError, failure: SubagentError) =>
-          stopFallback(
-            lastError,
-            { code: subagentErrorCode(failure), reason: failure.message },
-            { nextCandidate: "keep" },
-          );
-        const startOn = (
-          candidate: StartSubagentRequest,
-        ): Effect.Effect<SubagentRunView, SubagentError> =>
-          restore(initialize(candidate)).pipe(
-            Effect.catch((error) => fallBackFrom(candidate, error)),
-          );
-        const fallBackFrom = Effect.fn("SubagentLaunch.fallBackFrom")(function* (
-          candidate: StartSubagentRequest,
-          error: SubagentError,
-        ) {
-          const { failure, fallBack } = yield* locked.sync(() =>
-            candidateStartupFailureLocked(reserved, candidate, error),
-          );
+        const stopWithCause = (lastError: Errors.SubagentError, failure: Errors.SubagentError) =>
+          stopFallback(lastError, { code: Errors.subagentErrorCode(failure), reason: failure.message }, { nextCandidate: "keep" });
+        const startOn = (candidate: Runs.StartSubagentRequest): Effect.Effect<Runs.SubagentRunView, Errors.SubagentError> =>
+          restore(initialize(candidate)).pipe(Effect.catch((error) => fallBackFrom(candidate, error)));
+        const fallBackFrom = Effect.fn("SubagentLaunch.fallBackFrom")(function* (candidate: Runs.StartSubagentRequest, error: Errors.SubagentError) {
+          const { failure, fallBack } = yield* locked.sync(() => Routing.candidateStartupFailureLocked(reserved, candidate, error));
           tried.push(failure);
           const routeFallback = candidate.routeFallback;
           if (!fallBack || !routeFallback) return yield* failedStart(error, true);
           // The failed candidate's processes are gone before another candidate takes the run,
           // which keeps its writer-pool membership so a writer's lease never lapses.
           yield* cleanup.closeCandidateScope(reserved);
-          const handedOver = yield* locked.sync(
-            () => reserved.writerPoolHandover === reserved.scope,
-          );
+          const handedOver = yield* locked.sync(() => reserved.writerPoolHandover === reserved.scope);
           if (!handedOver) return yield* failedStart(error, true);
           // So is its private state, which the next candidate's backend may not know how to reclaim.
           const reclaimed = yield* cleanup.reclaimCandidateRunState(reserved).pipe(Effect.result);
@@ -526,28 +342,23 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           return yield* moveOn(candidate, failure, routeFallback, error);
         });
         const moveOn = Effect.fn("SubagentLaunch.moveOn")(function* (
-          from: StartSubagentRequest,
+          from: Runs.StartSubagentRequest,
           failed: SkippedProfileCandidate,
-          routeFallback: RouteFallback,
-          lastError: SubagentError,
-        ): Effect.fn.Return<SubagentRunView, SubagentError> {
+          routeFallback: Runs.RouteFallback,
+          lastError: Errors.SubagentError,
+        ): Effect.fn.Return<Runs.SubagentRunView, Errors.SubagentError> {
           yield* stillPreparing;
-          const step = yield* restore(
-            routeFallback({
-              selection: from.selection ?? reserved.view.selection,
-              failed,
-            }),
-          ).pipe(Effect.result);
+          const step = yield* restore(routeFallback({ selection: from.selection ?? reserved.view.selection, failed })).pipe(Effect.result);
           if (Result.isFailure(step)) return yield* stopWithCause(lastError, step.failure);
           const { skippedCandidates, next: candidate } = step.success;
           if (!candidate) {
             yield* locked.gen(function* () {
-              exhaustRouteLocked(reserved, skippedCandidates);
+              Routing.exhaustRouteLocked(reserved, skippedCandidates);
               yield* publish;
             });
             return yield* failedStart(lastError, true);
           }
-          const next = onStartCandidate(from, candidate);
+          const next = Runs.onStartCandidate(from, candidate);
           // Admission and workspace ownership hold for the launch's write intent only.
           if (next.writeIntent !== request.writeIntent)
             return yield* stopFallback(
@@ -557,54 +368,32 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
                 reason: `The next candidate, ${next.model}, runs ${next.writeIntent}, but this run was admitted ${request.writeIntent}.`,
               },
               // That candidate is still the route's next one for a new run.
-              {
-                skippedCandidates,
-                nextCandidate: selectedRouteCandidate(candidate.routeContinuation),
-              },
+              { skippedCandidates, nextCandidate: Runs.selectedRouteCandidate(candidate.routeContinuation) },
             );
           yield* stillPreparing;
           const prepared = yield* restore(driver.preflight(next.model)).pipe(Effect.result);
           if (Result.isFailure(prepared)) {
             const skipped: SkippedProfileCandidate = {
-              ...(candidate.selection.candidateIndex !== undefined && {
-                candidateIndex: candidate.selection.candidateIndex,
-              }),
+              ...(candidate.selection.candidateIndex !== undefined && { candidateIndex: candidate.selection.candidateIndex }),
               candidate: skippedCandidateRoute(next),
-              code: subagentErrorCode(prepared.failure),
+              code: Errors.subagentErrorCode(prepared.failure),
               reason: prepared.failure.message,
             };
             // Like a planning skip, a candidate that fails preflight here passes to the one after it.
             return yield* moveOn(next, skipped, routeFallback, lastError);
           }
-          const retarget = yield* Effect.all({
-            scope: Scope.make(),
-            cleanupSettlement: Deferred.make<"confirmed" | "quarantined">(),
-            settled: Deferred.make<void>(),
-            now: Clock.currentTimeMillis,
-          });
-          const installed = yield* locked
+          const retargetedAt = yield* Clock.currentTimeMillis;
+          yield* locked
             .gen(function* () {
               yield* preparingLocked();
               // Another close of the failed candidate's scope ended its handover.
               if (reserved.writerPoolHandover !== reserved.scope) return yield* startCancelled();
               const parent = yield* checkAdmissionLocked(reserved);
-              retargetRunLocked(reserved, {
-                plan: { request: next, parentRunId, cwd, depth: childDepth(parent) },
-                driver,
-                scope: retarget.scope,
-                cleanupSettlement: retarget.cleanupSettlement,
-                initialization: { settled: retarget.settled },
-                failed: tried,
-                now: retarget.now,
-              });
+              Routing.retargetRunLocked(reserved, { request: next, parentRunId, cwd, depth: Records.childDepth(parent) }, tried, retargetedAt);
               yield* publish;
               return undefined;
             })
-            .pipe(Effect.result);
-          if (Result.isFailure(installed)) {
-            yield* Scope.close(retarget.scope, Exit.void);
-            return yield* failedStart(installed.failure, false);
-          }
+            .pipe(Effect.catch((failure) => failedStart(failure, false)));
           return yield* startOn(next);
         });
 
@@ -615,25 +404,17 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
               // The caller gets this failure as its start result, so a hold keeps its outcome
               // from also reaching a notice or an await.
               const heldGeneration = yield* locked.sync(() => {
-                completeRunInitialization(reserved);
-                return hold && !interruptedOnly
-                  ? holdStartFailureLocked(hold, reserved)
-                  : undefined;
+                State.completeRunInitialization(reserved);
+                return hold && !interruptedOnly ? holdStartFailureLocked(hold, reserved) : undefined;
               });
               yield* cleanup.markCleanupPending(reserved);
               if (!reserved.stoppedByParent) {
                 if (interruptedOnly) yield* settle(reserved, "stopped");
-                else
-                  yield* settle(
-                    reserved,
-                    "failed",
-                    sanitizeDiagnosticText(startFailureMessage(cause), MAX_ERROR_CHARS),
-                  );
+                else yield* settle(reserved, "failed", sanitizeDiagnosticText(startFailureMessage(cause), MAX_ERROR_CHARS));
               }
               if (hold && heldGeneration !== undefined)
                 yield* locked.sync(() => {
-                  if (releaseUnlessStartFailedLocked(hold, reserved, heldGeneration))
-                    delivery.wakeCompletionLocked();
+                  if (releaseUnlessStartFailedLocked(hold, reserved, heldGeneration)) delivery.wakeCompletionLocked();
                 });
               yield* cleanup.closeRecordScope(reserved);
             }),
@@ -641,7 +422,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           // The start result carries what the run's notice would, since its hold may replace it.
           Effect.tapError((error) =>
             locked.sync(() => {
-              const nextCandidate = failedRunNextCandidate(reserved.view);
+              const nextCandidate = Runs.failedRunNextCandidate(reserved.view);
               const failureFile = reserved.view.errorArchive;
               const warning = foldRunWarnings(reserved.warningSlots);
               const userWarning = foldUserRunWarnings(reserved.warningSlots);
@@ -649,15 +430,10 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
               failedStartRoutes.set(error, { model, effort, openaiFastMode, selection });
               failedStartRecoveries.set(error, {
                 runId: reserved.view.id,
-                cleanupDisposition:
-                  reserved.cleanupDisposition === "none" ? "pending" : reserved.cleanupDisposition,
+                cleanupDisposition: reserved.cleanupDisposition === "none" ? "pending" : reserved.cleanupDisposition,
                 ...(nextCandidate && { nextCandidate }),
                 ...(failureFile && { failureFile }),
-                ...(warning &&
-                  warning !== reserved.view.error && {
-                    warning,
-                    ...(userWarning !== warning && userWarning && { userWarning }),
-                  }),
+                ...(warning && warning !== reserved.view.error && { warning, ...(userWarning !== warning && userWarning && { userWarning }) }),
               });
             }),
           ),
@@ -665,8 +441,5 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
       }),
     );
 
-  return {
-    validate,
-    start,
-  };
+  return { validate, start };
 }

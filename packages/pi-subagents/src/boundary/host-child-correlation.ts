@@ -28,8 +28,7 @@ export const parentCorrelations = <A>() => {
           send.pipe(
             Effect.tapError((error) =>
               Effect.sync(() => {
-                if (!cancelUnsent && error.code === "transport_not_sent")
-                  deleteExact(requestId, waiter);
+                if (!cancelUnsent && error.code === "transport_not_sent") deleteExact(requestId, waiter);
               }),
             ),
             Effect.andThen(Deferred.await(waiter)),
@@ -47,8 +46,7 @@ export const parentCorrelations = <A>() => {
       return true;
     },
     rejectAll: (message: string): void => {
-      for (const waiter of waiters.values())
-        Deferred.doneUnsafe(waiter, Effect.fail(ParentContactError.make({ message })));
+      for (const waiter of waiters.values()) Deferred.doneUnsafe(waiter, Effect.fail(ParentContactError.make({ message })));
       waiters.clear();
     },
   };
@@ -56,5 +54,4 @@ export const parentCorrelations = <A>() => {
 
 const isParentContactError = Schema.is(ParentContactError);
 
-export const parentContactRejection = <E>(error: E): Error | E =>
-  isParentContactError(error) ? new Error(error.message) : error;
+export const parentContactRejection = <E>(error: E): Error | E => (isParentContactError(error) ? new Error(error.message) : error);

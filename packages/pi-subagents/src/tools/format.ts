@@ -11,66 +11,27 @@ import {
 } from "pi-cosmic-core/security";
 import { safeTextPrefix } from "pi-cosmic-core/text";
 import { synchronousNow } from "pi-cosmic-core/platform/native-clock";
-import {
-  countLabel,
-  clipText,
-  formatCost,
-  formatCount,
-  formatTokens,
-} from "pi-cosmic-core/display";
-import {
-  failedRunNextCandidate,
-  isActiveRunState,
-  isTerminalRunState,
-  isParentActionRequiredRun,
-  type SubagentNextCandidate,
-  type SubagentRunState,
-  type SubagentRunView,
-  type SubagentUsage,
-  type SubagentWorkspaceOutcome,
-} from "../run/model.ts";
-import {
-  MAX_CONTACT_TEXT_CHARS,
-  MAX_OUTCOME_FILE_PATH_CHARS,
-  MAX_TOOL_OUTPUT_CHARS,
-} from "../run/limits.ts";
+import { countLabel, clipText, formatCost, formatCount, formatTokens } from "pi-cosmic-core/display";
+import * as Runs from "../run/model.ts";
+import { MAX_CONTACT_TEXT_CHARS, MAX_OUTCOME_FILE_PATH_CHARS, MAX_TOOL_OUTPUT_CHARS } from "../run/limits.ts";
 import { clipWithMarker, failureFileText, MAX_ERROR_CHARS } from "../run/state.ts";
 import { runStall, runStallLabel, type RunStall } from "../run/stall.ts";
 import { distinctRunWarnings } from "../run/warnings.ts";
 import { aggregateUsage } from "../ui/metrics.ts";
-import {
-  formatRunRoute,
-  formatSessionActivity,
-  formatSessionAge,
-  projectRunRoutePresentation,
-} from "../ui/run-presentation.ts";
+import { formatRunRoute, formatSessionActivity, formatSessionAge, projectRunRoutePresentation } from "../ui/run-presentation.ts";
 import { runStateLabel } from "../ui/run-state.ts";
 import type { SubagentActionFailure, SubagentStartFailure } from "./model.ts";
-import {
-  actionFailureDisposition,
-  routeFailureRecovery,
-  unconfirmedActionRecovery,
-  type ActionFailureDisposition,
-} from "./outcome.ts";
+import { actionFailureDisposition, routeFailureRecovery, unconfirmedActionRecovery, type ActionFailureDisposition } from "./outcome.ts";
 import { joinFacts, joinLines } from "./text-fragments.ts";
 
 export const boundToolOutput = (text: string): string =>
-  clipWithMarker(
-    text,
-    MAX_TOOL_OUTPUT_CHARS,
-    "\n… [tool output truncated; narrow the request or query individual run IDs for the omitted content]",
-  );
+  clipWithMarker(text, MAX_TOOL_OUTPUT_CHARS, "\n… [tool output truncated; narrow the request or query individual run IDs for the omitted content]");
 
-const boundedLine = (value: string, maximum: number): string =>
-  clipWithMarker(sanitizeTerminalLine(value), maximum, "… [truncated]");
+const boundedLine = (value: string, maximum: number): string => clipWithMarker(sanitizeTerminalLine(value), maximum, "… [truncated]");
 
-const runTarget = (run: AttentionRun): string =>
-  `${sanitizeTerminalLine(run.name)} (${sanitizeTerminalLine(run.id)})`;
+const runTarget = (run: AttentionRun): string => `${sanitizeTerminalLine(run.name)} (${sanitizeTerminalLine(run.id)})`;
 
-type ProposalDiffStat = Pick<
-  Extract<SubagentWorkspaceOutcome, { readonly status: "proposal" }>,
-  "changedFileCount" | "diffStat"
->;
+type ProposalDiffStat = Pick<Extract<Runs.SubagentWorkspaceOutcome, { readonly status: "proposal" }>, "changedFileCount" | "diffStat">;
 
 /** A proposal's changed-file count with its line totals when known, such as `3 files, +12 −4`. */
 const proposalChangeSummary = (outcome: ProposalDiffStat): string =>
@@ -82,11 +43,7 @@ export const proposalDiffStatLines = (outcome: ProposalDiffStat): ReadonlyArray<
   if (!stat || stat.files.length === 0) return [];
   const unlisted = outcome.changedFileCount - stat.files.length;
   return [
-    ...Arr.map(
-      stat.files,
-      (file) =>
-        `${file.binary ? "binary" : `+${file.addedLines} −${file.deletedLines}`} ${sanitizeTerminalLine(file.path)}`,
-    ),
+    ...Arr.map(stat.files, (file) => `${file.binary ? "binary" : `+${file.addedLines} −${file.deletedLines}`} ${sanitizeTerminalLine(file.path)}`),
     ...(unlisted > 0 ? [`and ${countLabel(unlisted, "more file")}`] : []),
   ];
 };
@@ -98,22 +55,14 @@ const RESOLVED_WORKSPACE_LABELS = {
 } as const;
 
 /** The short outcome of a finished worktree writer's workspace, such as `proposal: 3 files, +12 −4`. */
-export const workspaceOutcomeLabel = (outcome: SubagentWorkspaceOutcome): string => {
+export const workspaceOutcomeLabel = (outcome: Runs.SubagentWorkspaceOutcome): string => {
   if (outcome.status !== "proposal") return RESOLVED_WORKSPACE_LABELS[outcome.status];
-  const uncaptured = outcome.uncapturedFileCount
-    ? ` (+${outcome.uncapturedFileCount} uncaptured)`
-    : "";
+  const uncaptured = outcome.uncapturedFileCount ? ` (+${outcome.uncapturedFileCount} uncaptured)` : "";
   return `proposal: ${proposalChangeSummary(outcome)}${uncaptured}`;
 };
 
-/**
- * The one statement of what to do with a worktree writer's proposal, such as
- * `proposal: 3 files, +12 −4 · agent_worktree apply workspaceId=ws-1`.
- */
-export const proposalGuidance = (
-  workspaceId: string,
-  outcome: SubagentWorkspaceOutcome | undefined,
-): string =>
+/** The one statement of what to do with a worktree writer's proposal, such as `proposal: 3 files, +12 −4 · agent_worktree apply workspaceId=ws-1`. */
+export const proposalGuidance = (workspaceId: string, outcome: Runs.SubagentWorkspaceOutcome | undefined): string =>
   outcome !== undefined && outcome.status !== "proposal"
     ? workspaceOutcomeLabel(outcome)
     : `${outcome ? workspaceOutcomeLabel(outcome) : "proposal"} · agent_worktree apply workspaceId=${sanitizeTerminalLine(workspaceId)}`;
@@ -129,9 +78,7 @@ const ordinaryPauseRecovery = (run: AttentionRun): ReadonlyArray<string> => {
 };
 
 /** Quarantine evidence only; confirmed or still-settling cleanup needs no mention. */
-export const cleanupEvidenceText = (
-  run: Pick<AttentionRun, "cleanup" | "writerCleanupQuarantined">,
-): string => {
+export const cleanupEvidenceText = (run: Pick<AttentionRun, "cleanup" | "writerCleanupQuarantined">): string => {
   const cleanup = run.cleanup?.disposition === "quarantined" ? run.cleanup : undefined;
   const diagnostic = cleanup?.diagnostic;
   return joinLines(
@@ -139,8 +86,7 @@ export const cleanupEvidenceText = (
     diagnostic &&
       joinFacts(
         diagnostic.phase,
-        diagnostic.code !== undefined &&
-          sanitizeDiagnosticContent(diagnostic.code, { maximumLength: 80 }),
+        diagnostic.code !== undefined && sanitizeDiagnosticContent(diagnostic.code, { maximumLength: 80 }),
         sanitizeDiagnosticContent(diagnostic.message, { maximumLength: 1_024 }),
       ),
     run.writerCleanupQuarantined === true && "Writer pool is quarantined by unconfirmed cleanup",
@@ -167,7 +113,7 @@ export const cleanupRecoveryText = (run: AttentionRun): ReadonlyArray<string> =>
 };
 
 export const attentionRecoveryText = (runs: ReadonlyArray<AttentionRun>): string => {
-  const attention = Arr.filter(runs, isParentActionRequiredRun);
+  const attention = Arr.filter(runs, Runs.isParentActionRequiredRun);
   if (attention.length === 0) return "";
   return Arr.join(
     [
@@ -191,22 +137,18 @@ export const attentionRecoveryText = (runs: ReadonlyArray<AttentionRun>): string
 /** Bounds each status card field other than its recovery text. */
 const MAX_CARD_FIELD_CHARS = 512;
 /**
- * Bounds a status card's fields other than its recovery text, together, so the card's header,
- * whole question, failure, and warnings plus these fields fit one tool result.
+ * Bounds a status card's fields other than its recovery text, together, so the card's header, whole question, failure, and warnings plus these fields fit one
+ * tool result.
  */
 const MAX_CARD_DETAIL_CHARS = 4_096;
 
 const statusField = (label: string, value: string, maximum = MAX_CARD_FIELD_CHARS): string =>
   `  ${Fn.pipe(label, Str.padEnd(10))} ${clipText(sanitizeTerminalLine(value), maximum)}`;
 
-const optionalStatusField = (
-  label: string,
-  value: string | undefined,
-  maximum?: number,
-): string | undefined => (value ? statusField(label, value, maximum) : undefined);
+const optionalStatusField = (label: string, value: string | undefined, maximum?: number) => (value ? statusField(label, value, maximum) : undefined);
 
 /** A running run's stall sign at `now` as facts, such as `bash running for 7m`. */
-export const runStallFact = (run: SubagentRunView, now: number): string | undefined => {
+export const runStallFact = (run: Runs.SubagentRunView, now: number): string | undefined => {
   const stall = runStall(run, now);
   return stall && sanitizeTerminalLine(runStallLabel(stall));
 };
@@ -219,11 +161,9 @@ const STALL_SIGN_CAVEATS = {
 } as const satisfies Record<RunStall["kind"], string>;
 
 /** A running run's stall sign at `now` with its caveat, such as `bash running for 7m; long …`. */
-export const runStallSign = (run: SubagentRunView, now: number): string | undefined => {
+export const runStallSign = (run: Runs.SubagentRunView, now: number): string | undefined => {
   const stall = runStall(run, now);
-  return (
-    stall && `${sanitizeTerminalLine(runStallLabel(stall))}; ${STALL_SIGN_CAVEATS[stall.kind]}`
-  );
+  return stall && `${sanitizeTerminalLine(runStallLabel(stall))}; ${STALL_SIGN_CAVEATS[stall.kind]}`;
 };
 
 /** Options for status cards. */
@@ -239,21 +179,16 @@ export interface RunFormatOptions {
 }
 
 /** Tokens a run used, then what they cost when that is known and not zero, as on a plan. */
-const usageFacts = ({ totalTokens, cost }: SubagentUsage): ReadonlyArray<string> => [
+const usageFacts = ({ totalTokens, cost }: Runs.SubagentUsage): ReadonlyArray<string> => [
   ...(totalTokens > 0 ? [`${formatTokens(totalTokens)} tokens`] : []),
   ...(cost !== undefined && cost > 0 ? [formatCost(cost)] : []),
 ];
 
 /**
- * A run's state with its run time, then its usage, as a block's leading facts:
- * `running 6m 12s · 41k tokens`, `finished in 6m 12s · 52k tokens`. `elapsed` is the time so far
- * while the run is active and its whole run time once it ended; without it the state stands alone.
+ * A run's state with its run time, then its usage, as a block's leading facts: `running 6m 12s · 41k tokens`, `finished in 6m 12s · 52k tokens`. `elapsed` is
+ * the time so far while the run is active and its whole run time once it ended; without it the state stands alone.
  */
-export const runResourceFacts = (
-  state: SubagentRunState,
-  elapsed: number | undefined,
-  usage: SubagentUsage | undefined,
-): ReadonlyArray<string> => {
+export const runResourceFacts = (state: Runs.SubagentRunState, elapsed: number | undefined, usage: Runs.SubagentUsage | undefined): ReadonlyArray<string> => {
   const label = runStateLabel(state);
   const time = elapsed === undefined ? "" : formatSessionAge(elapsed, 0);
   const spent = usage === undefined ? [] : usageFacts(usage);
@@ -261,7 +196,7 @@ export const runResourceFacts = (
     ? [label]
     : state === "completed"
       ? [`${label} in ${time}`]
-      : isTerminalRunState(state)
+      : Runs.isTerminalRunState(state)
         ? [`${label} after ${time}`]
         : state === "running"
           ? [`${label} ${time}`]
@@ -270,24 +205,15 @@ export const runResourceFacts = (
 };
 
 /** {@link runResourceFacts} from a run's projected view; an active run's time needs `now`. */
-export const runViewResourceFacts = (
-  run: SubagentRunView,
-  now: number | undefined,
-): ReadonlyArray<string> => {
-  const end = isTerminalRunState(run.state) ? run.endedAt : now;
-  return runResourceFacts(
-    run.state,
-    end === undefined ? undefined : end - run.startedAt,
-    run.usage,
-  );
+export const runViewResourceFacts = (run: Runs.SubagentRunView, now: number | undefined): ReadonlyArray<string> => {
+  const end = Runs.isTerminalRunState(run.state) ? run.endedAt : now;
+  return runResourceFacts(run.state, end === undefined ? undefined : end - run.startedAt, run.usage);
 };
 
-export const runProfileLabel = (run: Pick<SubagentRunView, "agent" | "profile">): string =>
-  run.agent
-    ? `${sanitizeTerminalLine(run.agent)} (${sanitizeTerminalLine(run.profile ?? "unknown")})`
-    : sanitizeTerminalLine(run.profile ?? "unknown");
+export const runProfileLabel = (run: Pick<Runs.SubagentRunView, "agent" | "profile">): string =>
+  run.agent ? `${sanitizeTerminalLine(run.agent)} (${sanitizeTerminalLine(run.profile ?? "unknown")})` : sanitizeTerminalLine(run.profile ?? "unknown");
 
-const runWorkspaceLabel = (run: SubagentRunView): string | undefined =>
+const runWorkspaceLabel = (run: Runs.SubagentRunView): string | undefined =>
   run.writerWorkspaceMode === "worktree" && run.workspaceId
     ? `worktree ${sanitizeTerminalLine(run.workspaceId)}`
     : run.writeIntent === "writer"
@@ -295,7 +221,7 @@ const runWorkspaceLabel = (run: SubagentRunView): string | undefined =>
       : undefined;
 
 /** A started run names a forked context; a status card instead gives the run state and tree. */
-const formatRunHeader = (run: SubagentRunView, started = false): string =>
+const formatRunHeader = (run: Runs.SubagentRunView, started = false): string =>
   joinFacts(
     `${sanitizeTerminalLine(run.id)} ${sanitizeTerminalLine(run.name)}`,
     !started && runStateLabel(run.state),
@@ -308,79 +234,53 @@ const formatRunHeader = (run: SubagentRunView, started = false): string =>
   );
 
 /** A route candidate as `model:effort`, without a default effort. */
-const candidateLabel = ({ model, effort }: Exclude<SubagentNextCandidate, "none">) =>
+const candidateLabel = ({ model, effort }: Exclude<Runs.SubagentNextCandidate, "none">) =>
   sanitizeTerminalLine(`${model}${effort === "default" ? "" : `:${effort}`}`);
 
-/**
- * Where a failed run's frozen route goes next, such as
- * `openai/gpt-5.5:high; start a new run with that model`.
- */
-export const nextCandidateText = (next: SubagentNextCandidate): string =>
-  next === "none"
-    ? "none; its route has no further candidates"
-    : `${candidateLabel(next)}; start a new run with that model`;
-
-const nextCandidateField = (run: SubagentRunView): string | undefined => {
-  const next = run.state === "failed" ? failedRunNextCandidate(run) : undefined;
-  return next && statusField("Candidate", nextCandidateText(next));
-};
+/** Where a failed run's frozen route goes next, such as `openai/gpt-5.5:high; start a new run with that model`. */
+export const nextCandidateText = (next: Runs.SubagentNextCandidate): string =>
+  next === "none" ? "none; its route has no further candidates" : `${candidateLabel(next)}; start a new run with that model`;
 
 /** The parent and what to do next. */
-const actionFields = (run: SubagentRunView): ReadonlyArray<string | undefined> => [
-  optionalStatusField("Parent", run.parentRunId),
-  nextCandidateField(run),
-  run.workspaceId && (run.workspaceOutcome || isTerminalRunState(run.state))
-    ? statusField("Workspace", proposalGuidance(run.workspaceId, run.workspaceOutcome))
-    : undefined,
-];
+const actionFields = (run: Runs.SubagentRunView) => {
+  const next = run.state === "failed" ? Runs.failedRunNextCandidate(run) : undefined;
+  return [
+    optionalStatusField("Parent", run.parentRunId),
+    next && statusField("Candidate", nextCandidateText(next)),
+    run.workspaceId && (run.workspaceOutcome || Runs.isTerminalRunState(run.state))
+      ? statusField("Workspace", proposalGuidance(run.workspaceId, run.workspaceOutcome))
+      : undefined,
+  ];
+};
 
-const stallField = (run: SubagentRunView, now: number | undefined): string | undefined => {
+const stallField = (run: Runs.SubagentRunView, now: number | undefined) => {
   const sign = now === undefined ? undefined : runStallSign(run, now);
   return sign && statusField("Stall sign", `${sign}. Message it with agent_send to check.`);
 };
 
 /** Diagnostics every card shows when present, after its actions. */
-const compactStatusFields = (
-  run: SubagentRunView,
-  options: RunFormatOptions,
-): ReadonlyArray<string | undefined> => [
+const compactStatusFields = (run: Runs.SubagentRunView, options: RunFormatOptions): ReadonlyArray<string | undefined> => [
   // The proposal's files follow its Workspace action line.
-  ...(run.workspaceId && run.workspaceOutcome?.status === "proposal"
-    ? Arr.map(proposalDiffStatLines(run.workspaceOutcome), (line) => `    ${line}`)
-    : []),
+  ...(run.workspaceId && run.workspaceOutcome?.status === "proposal" ? Arr.map(proposalDiffStatLines(run.workspaceOutcome), (line) => `    ${line}`) : []),
   // A worktree writer's cwd is its private copy of the parent's.
-  options.verbose || (run.sourceCwd ?? run.cwd) === options.parentCwd
-    ? undefined
-    : statusField("Cwd", run.cwd),
+  options.verbose || (run.sourceCwd ?? run.cwd) === options.parentCwd ? undefined : statusField("Cwd", run.cwd),
   optionalStatusField("Route warning", run.selection.warning),
   cleanupEvidenceText(run) || undefined,
-  isActiveRunState(run.state) ? optionalStatusField("Current tool", run.currentTool) : undefined,
-  isActiveRunState(run.state) ? optionalStatusField("Progress", run.progress) : undefined,
+  Runs.isActiveRunState(run.state) ? optionalStatusField("Current tool", run.currentTool) : undefined,
+  Runs.isActiveRunState(run.state) ? optionalStatusField("Progress", run.progress) : undefined,
   stallField(run, options.now),
 ];
 
-const verboseStatusFields = (
-  run: SubagentRunView,
-  now: number,
-): ReadonlyArray<string | undefined> => {
+const verboseStatusFields = (run: Runs.SubagentRunView, now: number): ReadonlyArray<string | undefined> => {
   return [
     run.depth === undefined
       ? undefined
-      : statusField(
-          "Tree",
-          `depth ${run.depth} · ${run.directChildCount ?? 0} direct · ${run.descendantCount ?? 0} descendants`,
-        ),
+      : statusField("Tree", `depth ${run.depth} · ${run.directChildCount ?? 0} direct · ${run.descendantCount ?? 0} descendants`),
     statusField("Route", formatRunRoute(run)),
-    statusField(
-      "Selection",
-      `${run.selection.source}${run.selection.candidateIndex === undefined ? "" : ` candidate ${run.selection.candidateIndex + 1}`}`,
-    ),
+    statusField("Selection", `${run.selection.source}${run.selection.candidateIndex === undefined ? "" : ` candidate ${run.selection.candidateIndex + 1}`}`),
     optionalStatusField("Route source", run.selection.routeSource),
     run.modelOverride
-      ? statusField(
-          "Model override",
-          `${run.modelOverride.model}:${run.modelOverride.effort ?? "profile default"}; no fallback candidate`,
-        )
+      ? statusField("Model override", `${run.modelOverride.model}:${run.modelOverride.effort ?? "profile default"}; no fallback candidate`)
       : undefined,
     statusField("Reason", run.selection.reason),
     ...Arr.map(run.selection.skippedCandidates, (candidate) =>
@@ -404,14 +304,10 @@ const verboseStatusFields = (
 /** A question's indentation stays within this; a question with more lines folds into one. */
 const MAX_QUESTION_INDENT_CHARS = 2_048;
 
-/**
- * Indents every line of a child's question, so none can pass for a card field, an action line, or
- * the instructions that follow it.
- */
+/** Indents every line of a child's question, so none can pass for a card field, an action line, or the instructions that follow it. */
 export const indentQuestionLines = (question: string, indent: string): string => {
   const lines = Str.split(question, /[\n\u2028\u2029]/u);
-  if (lines.length * indent.length > MAX_QUESTION_INDENT_CHARS)
-    return `${indent}${Arr.join(lines, " ")}`;
+  if (lines.length * indent.length > MAX_QUESTION_INDENT_CHARS) return `${indent}${Arr.join(lines, " ")}`;
   return Fn.pipe(
     lines,
     Arr.map((line) => (line ? `${indent}${line}` : line)),
@@ -420,15 +316,13 @@ export const indentQuestionLines = (question: string, indent: string): string =>
 };
 
 /**
- * A run's full status card, the detail surface that `agent_read` shows: everything multi-run
- * blocks leave out. Its recovery text (the whole pending question, failure, and both retained
- * warnings) leads, and the bounded remaining fields follow, so one run's card always fits a tool
- * result whole. The report follows separately.
+ * A run's full status card, the detail surface that `agent_read` shows: everything multi-run blocks leave out. Its recovery text (the whole pending question,
+ * failure, and both retained warnings) leads, and the bounded remaining fields follow, so one run's card always fits a tool result whole. The report follows
+ * separately.
  *
- * That bound relies on a question and a failure never being present together: settlement clears
- * the question, and a new assignment clears the failure.
+ * That bound relies on a question and a failure never being present together: settlement clears the question, and a new assignment clears the failure.
  */
-export const formatRunCard = (run: SubagentRunView, options: RunFormatOptions = {}): string => {
+export const formatRunCard = (run: Runs.SubagentRunView, options: RunFormatOptions = {}): string => {
   const details = Fn.pipe(
     [
       options.readerIsParent ? attentionRecoveryText([run]) || undefined : undefined,
@@ -443,9 +337,7 @@ export const formatRunCard = (run: SubagentRunView, options: RunFormatOptions = 
   const warnings = distinctRunWarnings(run);
   return joinLines(
     clipText(formatRunHeader(run), MAX_CARD_FIELD_CHARS),
-    question
-      ? `  Needs reply:\n${indentQuestionLines(clipText(question, MAX_CONTACT_TEXT_CHARS), "    ")}`
-      : undefined,
+    question ? `  Needs reply:\n${indentQuestionLines(clipText(question, MAX_CONTACT_TEXT_CHARS), "    ")}` : undefined,
     optionalStatusField("Failure", run.error, MAX_ERROR_CHARS),
     optionalStatusField("Warning", warnings.child, MAX_CONTACT_TEXT_CHARS),
     optionalStatusField("System warning", warnings.system, MAX_ERROR_CHARS),
@@ -468,10 +360,7 @@ export const failedStartRecoveryAction = (recovery: FailedStartRecovery): string
       : `Review the failure with agent_read ${runId}, then start a new run with its route's next candidate, ${candidateLabel(recovery.nextCandidate)}.`;
 };
 
-/**
- * A run's warning on one redacted line of at most `maximum` characters, cut with a pointer to the
- * whole one in the `agent_read` of the run `id` names.
- */
+/** A run's warning on one redacted line of at most `maximum` characters, cut with a pointer to the whole one in the `agent_read` of the run `id` names. */
 export const warningLine = (id: string, warning: string, maximum: number): string => {
   const label = "Warning: ";
   const pointer = ` … (cut; agent_read ${id} has the full warning)`;
@@ -489,10 +378,8 @@ const MAX_START_NOTE_CHARS = 160;
 /** A saved failure's path and size. */
 const MAX_START_FILE_LINE_CHARS = MAX_OUTCOME_FILE_PATH_CHARS + 112;
 /**
- * Each launch of a start batch is a few bounded lines: a started run and its route warning, or a
- * failed launch and its recovery: the admitted run, its saved failure, its warning, and the next
- * step. A failure with a saved file shows only its start, as a notice does. So a full batch
- * always fits the tool output.
+ * Each launch of a start batch is a few bounded lines: a started run and its route warning, or a failed launch and its recovery: the admitted run, its saved
+ * failure, its warning, and the next step. A failure with a saved file shows only its start, as a notice does. So a full batch always fits the tool output.
  */
 export const MAX_START_ENTRY_CHARS = Math.max(
   MAX_START_FAILURE_LINE_CHARS + 2 * MAX_START_NOTE_CHARS + MAX_START_LINE_CHARS + 3,
@@ -508,45 +395,26 @@ const formatStartFailure = (failure: SubagentStartFailure): string => {
   const code = failure.code ? ` [${sanitizeTerminalLine(failure.code)}]` : "";
   const recovery = failure.admittedRun;
   const file = recovery?.failureFile;
-  const routeRecovery = recovery ? undefined : routeFailureRecovery(failure.code);
-  return Fn.pipe(
-    [
-      startLine(
-        `  #${failure.index + 1}${target}${code}: ${sanitizeTerminalLine(failure.message)}`,
-        file ? MAX_START_LINE_CHARS : MAX_START_FAILURE_LINE_CHARS,
-      ),
-      recovery
-        ? startLine(`    ${formatFailedStartRecovery(recovery)}`, MAX_START_NOTE_CHARS)
-        : undefined,
-      file ? startLine(`    ${failureFileText(file)}`, MAX_START_FILE_LINE_CHARS) : undefined,
-      recovery?.warning
-        ? `    ${startLine(warningLine(sanitizeTerminalLine(recovery.runId), recovery.warning, MAX_START_NOTE_CHARS - 4), MAX_START_NOTE_CHARS - 4)}`
-        : undefined,
-      recovery ? startLine(`    Next: ${failedStartRecoveryAction(recovery)}`) : undefined,
-      routeRecovery ? startLine(`    Next: ${routeRecovery}`) : undefined,
-    ],
-    Arr.filter(Predicate.isNotUndefined),
-    Arr.join("\n"),
+  const next = recovery ? failedStartRecoveryAction(recovery) : routeFailureRecovery(failure.code);
+  return joinLines(
+    startLine(`  #${failure.index + 1}${target}${code}: ${sanitizeTerminalLine(failure.message)}`, file ? MAX_START_LINE_CHARS : MAX_START_FAILURE_LINE_CHARS),
+    recovery && startLine(`    ${formatFailedStartRecovery(recovery)}`, MAX_START_NOTE_CHARS),
+    file && startLine(`    ${failureFileText(file)}`, MAX_START_FILE_LINE_CHARS),
+    recovery?.warning &&
+      `    ${startLine(warningLine(sanitizeTerminalLine(recovery.runId), recovery.warning, MAX_START_NOTE_CHARS - 4), MAX_START_NOTE_CHARS - 4)}`,
+    next && startLine(`    Next: ${next}`),
   );
 };
 
 /** A started run's launch warnings: its route's, then a system one such as a candidate fallback. */
-export const startedRunWarning = (
-  run: Pick<SubagentRunView, "selection" | "systemWarning">,
-): string | undefined => {
-  const warning = Arr.join(
-    Arr.filter([run.selection.warning ?? "", run.systemWarning ?? ""], Str.isNonEmpty),
-    " ",
-  );
+export const startedRunWarning = (run: Pick<Runs.SubagentRunView, "selection" | "systemWarning">): string | undefined => {
+  const warning = Arr.join(Arr.filter([run.selection.warning ?? "", run.systemWarning ?? ""], Str.isNonEmpty), " ");
   return warning || undefined;
 };
 
-const formatStartedEntry = (run: SubagentRunView): string => {
+const formatStartedEntry = (run: Runs.SubagentRunView): string => {
   const warning = startedRunWarning(run);
-  return joinLines(
-    startLine(formatRunHeader(run, true)),
-    warning && startLine(`  Warning: ${sanitizeTerminalLine(warning)}`),
-  );
+  return joinLines(startLine(formatRunHeader(run, true)), warning && startLine(`  Warning: ${sanitizeTerminalLine(warning)}`));
 };
 
 /** The slots a start's caller and the whole tree hold once the batch is admitted. */
@@ -560,20 +428,14 @@ const formatSlotUse = ({ direct, tree }: StartSlotUse): string =>
   `Slots: ${formatCount(direct.used)}/${formatCount(direct.limit)} direct · ${formatCount(tree.used)}/${formatCount(tree.limit)} tree`;
 
 /**
- * One bounded entry per launch, so every launch of a full batch is listed, then the caller's and
- * the tree's slot use, so the caller can plan more starts before a capacity refusal.
+ * One bounded entry per launch, so every launch of a full batch is listed, then the caller's and the tree's slot use, so the caller can plan more starts before
+ * a capacity refusal.
  */
-export const formatStartResult = (
-  runs: ReadonlyArray<SubagentRunView>,
-  failures: ReadonlyArray<SubagentStartFailure>,
-  slots?: StartSlotUse,
-): string =>
+export const formatStartResult = (runs: ReadonlyArray<Runs.SubagentRunView>, failures: ReadonlyArray<SubagentStartFailure>, slots?: StartSlotUse): string =>
   Arr.join(
     [
       ...Arr.map(runs, formatStartedEntry),
-      ...(failures.length === 0
-        ? []
-        : [`Failed starts (${failures.length})`, ...Arr.map(failures, formatStartFailure)]),
+      ...(failures.length === 0 ? [] : [`Failed starts (${failures.length})`, ...Arr.map(failures, formatStartFailure)]),
       ...(slots ? [formatSlotUse(slots)] : []),
     ],
     "\n",
@@ -584,10 +446,7 @@ export const MAX_ACTION_FAILURE_LINE_CHARS = 400;
 
 const actionFailureLine = (failure: SubagentActionFailure): string => {
   const code = failure.code ? ` [${sanitizeTerminalLine(failure.code)}]` : "";
-  return clipText(
-    `  ${sanitizeTerminalLine(failure.id)}${code}: ${sanitizeTerminalLine(failure.message)}`,
-    MAX_ACTION_FAILURE_LINE_CHARS,
-  );
+  return clipText(`  ${sanitizeTerminalLine(failure.id)}${code}: ${sanitizeTerminalLine(failure.message)}`, MAX_ACTION_FAILURE_LINE_CHARS);
 };
 
 const ACTION_FAILURE_SECTIONS = [
@@ -599,18 +458,9 @@ export const formatActionFailures = (failures: ReadonlyArray<SubagentActionFailu
   Fn.pipe(
     ACTION_FAILURE_SECTIONS,
     Arr.flatMap(([disposition, title, guidance]) => {
-      const entries = Arr.filter(
-        failures,
-        (failure) => actionFailureDisposition(failure) === disposition,
-      );
+      const entries = Arr.filter(failures, (failure) => actionFailureDisposition(failure) === disposition);
       if (entries.length === 0) return [];
-      return [
-        joinLines(
-          `${title} (${entries.length})`,
-          ...Arr.map(entries, actionFailureLine),
-          guidance && `  ${guidance}`,
-        ),
-      ];
+      return [joinLines(`${title} (${entries.length})`, ...Arr.map(entries, actionFailureLine), guidance && `  ${guidance}`)];
     }),
     Arr.join("\n\n"),
   );

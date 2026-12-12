@@ -35,17 +35,9 @@ type BenchCase = {
 
 type BenchLayer = "render/plain" | "render/highlight" | "word-ranges";
 
-type BenchResult = SharedBenchResult & {
-  layer: BenchLayer;
-  name: string;
-};
+type BenchResult = SharedBenchResult & { layer: BenchLayer; name: string };
 
-type LargeScenario = {
-  name: string;
-  baseCase: string;
-  pairCounts: number[];
-  makePair: (index: number) => { before: string; after: string };
-};
+type LargeScenario = { name: string; baseCase: string; pairCounts: number[]; makePair: (index: number) => { before: string; after: string } };
 
 const MODES: DiffWordEmphasis[] = ["off", "smart", "all"];
 const VERBOSE = isEnabled("BENCH_VERBOSE");
@@ -63,35 +55,17 @@ try {
   const results: BenchResult[] = [];
   for (const benchCase of cases) {
     for (const mode of MODES) {
-      setCodePreviewSettings({
-        ...codePreviewSettings,
-        wordEmphasis: mode,
-        syntaxHighlighting: false,
-      });
+      setCodePreviewSettings({ ...codePreviewSettings, wordEmphasis: mode, syntaxHighlighting: false });
       results.push(
         runBench(benchCase.name, "render/plain", mode, () => {
-          sink += renderSyntaxHighlightedDiff(
-            benchCase.diff,
-            undefined,
-            benchTheme(),
-            benchCase.limit,
-          ).length;
+          sink += renderSyntaxHighlightedDiff(benchCase.diff, undefined, benchTheme(), benchCase.limit).length;
         }),
       );
 
-      setCodePreviewSettings({
-        ...codePreviewSettings,
-        wordEmphasis: mode,
-        syntaxHighlighting: true,
-      });
+      setCodePreviewSettings({ ...codePreviewSettings, wordEmphasis: mode, syntaxHighlighting: true });
       results.push(
         runBench(benchCase.name, "render/highlight", mode, () => {
-          sink += renderSyntaxHighlightedDiff(
-            benchCase.diff,
-            benchCase.lang,
-            benchTheme(),
-            benchCase.limit,
-          ).length;
+          sink += renderSyntaxHighlightedDiff(benchCase.diff, benchCase.lang, benchTheme(), benchCase.limit).length;
         }),
       );
     }
@@ -114,8 +88,7 @@ try {
   if (LARGE_ACTUAL) printActualLargeDiffTimings(largeScenarios);
   if (VERBOSE) printResults(results);
   else benchLog("Set BENCH_VERBOSE=1 to print the full raw benchmark table.");
-  if (!LARGE_ACTUAL)
-    benchLog("Set BENCH_LARGE_ACTUAL=1 to run one-shot actual large diff renders.");
+  if (!LARGE_ACTUAL) benchLog("Set BENCH_LARGE_ACTUAL=1 to run one-shot actual large diff renders.");
   if (sink === Number.MIN_SAFE_INTEGER) benchLog("sink", sink);
 } finally {
   setCodePreviewSettings(previousSettings);
@@ -157,27 +130,12 @@ function printSummary(results: BenchResult[], benchCases: BenchCase[]): void {
   benchLog("");
 }
 
-function printLargeDiffEstimates(
-  results: BenchResult[],
-  benchCases: BenchCase[],
-  scenarios: LargeScenario[],
-): void {
+function printLargeDiffEstimates(results: BenchResult[], benchCases: BenchCase[], scenarios: LargeScenario[]): void {
   const rows = Arr.map(scenarios, (scenario) => {
-    const sourceCase = findOrUndefined(
-      benchCases,
-      (benchCase) => benchCase.name === scenario.baseCase,
-    );
+    const sourceCase = findOrUndefined(benchCases, (benchCase) => benchCase.name === scenario.baseCase);
     const smartRanges = findResult(results, scenario.baseCase, "word-ranges", "smart");
-    const msPerPair =
-      smartRanges && sourceCase
-        ? smartRanges.meanMs / Math.max(1, sourceCase.rangePairs.length)
-        : 0;
-    const estimates = Rec.fromEntries(
-      Arr.map(scenario.pairCounts, (pairCount) => [
-        `${pairCount} pairs`,
-        formatDuration(msPerPair * pairCount),
-      ]),
-    );
+    const msPerPair = smartRanges && sourceCase ? smartRanges.meanMs / Math.max(1, sourceCase.rangePairs.length) : 0;
+    const estimates = Rec.fromEntries(Arr.map(scenario.pairCounts, (pairCount) => [`${pairCount} pairs`, formatDuration(msPerPair * pairCount)]));
     return {
       scenario: scenario.name,
       "chars/pair": sourceCase ? maxPairChars(sourceCase.rangePairs) : "?",
@@ -198,36 +156,14 @@ function printActualLargeDiffTimings(scenarios: LargeScenario[]): void {
   const rows: Array<Record<string, string | number>> = [];
   for (const scenario of scenarios) {
     for (const pairCount of scenario.pairCounts) {
-      const benchCase = largeCase(
-        `${scenario.name} (${pairCount} pairs)`,
-        pairCount,
-        scenario.makePair,
-      );
-      setCodePreviewSettings({
-        ...codePreviewSettings,
-        wordEmphasis: "off",
-        syntaxHighlighting: false,
-      });
+      const benchCase = largeCase(`${scenario.name} (${pairCount} pairs)`, pairCount, scenario.makePair);
+      setCodePreviewSettings({ ...codePreviewSettings, wordEmphasis: "off", syntaxHighlighting: false });
       const off = timeOnce(() => {
-        sink += renderSyntaxHighlightedDiff(
-          benchCase.diff,
-          undefined,
-          benchTheme(),
-          benchCase.limit,
-        ).length;
+        sink += renderSyntaxHighlightedDiff(benchCase.diff, undefined, benchTheme(), benchCase.limit).length;
       });
-      setCodePreviewSettings({
-        ...codePreviewSettings,
-        wordEmphasis: "smart",
-        syntaxHighlighting: false,
-      });
+      setCodePreviewSettings({ ...codePreviewSettings, wordEmphasis: "smart", syntaxHighlighting: false });
       const smart = timeOnce(() => {
-        sink += renderSyntaxHighlightedDiff(
-          benchCase.diff,
-          undefined,
-          benchTheme(),
-          benchCase.limit,
-        ).length;
+        sink += renderSyntaxHighlightedDiff(benchCase.diff, undefined, benchTheme(), benchCase.limit).length;
       });
       rows.push({
         scenario: scenario.name,
@@ -244,16 +180,8 @@ function printActualLargeDiffTimings(scenarios: LargeScenario[]): void {
   benchLog("");
 }
 
-function findResult(
-  results: BenchResult[],
-  caseName: string,
-  layer: BenchResult["layer"],
-  mode: string,
-): BenchResult | undefined {
-  return findOrUndefined(
-    results,
-    (result) => result.caseName === caseName && result.layer === layer && result.mode === mode,
-  );
+function findResult(results: BenchResult[], caseName: string, layer: BenchResult["layer"], mode: string): BenchResult | undefined {
+  return findOrUndefined(results, (result) => result.caseName === caseName && result.layer === layer && result.mode === mode);
 }
 
 function maxPairChars(pairs: Array<{ before: string; after: string }>): number {
@@ -283,42 +211,19 @@ function makeCases(): BenchCase[] {
   const mediumShared = Arr.join(numberedLines("token", 180), " ");
   const longShared = Arr.join(numberedLines("shared", 600), " ");
   const unrelatedPair = unrelatedTokenPair(0, 420);
-  const beforeMulti = Array.from(
-    { length: 12 },
-    (_, index) =>
-      `- ${index + 1} const value${index} = source.${index % 2 ? "oldName" : "oldValue"};`,
-  );
-  const afterMulti = Array.from(
-    { length: 12 },
-    (_, index) =>
-      `+ ${index + 1} const value${index} = target.${index % 2 ? "newName" : "newValue"};`,
-  );
+  const beforeMulti = Array.from({ length: 12 }, (_, index) => `- ${index + 1} const value${index} = source.${index % 2 ? "oldName" : "oldValue"};`);
+  const afterMulti = Array.from({ length: 12 }, (_, index) => `+ ${index + 1} const value${index} = target.${index % 2 ? "newName" : "newValue"};`);
 
   return [
-    pairCase(
-      "small rename",
-      "typescript",
-      "const oldValue = line.trim();",
-      "const newValue = safeLine.trim();",
-    ),
-    pairCase(
-      "wrapper syntax",
-      "typescript",
-      "  .map((item) => item.title)",
-      "  (item) => item.title",
-    ),
+    pairCase("small rename", "typescript", "const oldValue = line.trim();", "const newValue = safeLine.trim();"),
+    pairCase("wrapper syntax", "typescript", "  .map((item) => item.title)", "  (item) => item.title"),
     pairCase(
       "long appended markdown",
       "markdown",
       "You can also put code-preview defaults in `.pi/settings.json` globally or per project:",
       "You can also put code-preview defaults in `.pi/settings.json` globally or per project. Project settings override global settings, and the package settings file overrides both:",
     ),
-    pairCase(
-      "medium shared tokens",
-      "typescript",
-      `${mediumShared} oldValue ${mediumShared}`,
-      `${mediumShared} newValue ${mediumShared}`,
-    ),
+    pairCase("medium shared tokens", "typescript", `${mediumShared} oldValue ${mediumShared}`, `${mediumShared} newValue ${mediumShared}`),
     pairCase("unrelated token-heavy", "typescript", unrelatedPair.before, unrelatedPair.after),
     {
       name: "multi-line replacements",
@@ -338,64 +243,29 @@ function makeCases(): BenchCase[] {
       })),
       limit: beforeMulti.length + afterMulti.length,
     },
-    pairCase(
-      "very long shared tokens",
-      "typescript",
-      `${longShared} oldValue ${longShared}`,
-      `${longShared} newValue ${longShared}`,
-    ),
+    pairCase("very long shared tokens", "typescript", `${longShared} oldValue ${longShared}`, `${longShared} newValue ${longShared}`),
   ];
 }
 
 function makeLargeScenarios(): LargeScenario[] {
   return [
-    {
-      name: "unrelated token-heavy",
-      baseCase: "unrelated token-heavy",
-      pairCounts: [10, 50, 100, 500],
-      makePair: (index) => unrelatedTokenPair(index, 420),
-    },
-    {
-      name: "code-like replacements",
-      baseCase: "multi-line replacements",
-      pairCounts: [100, 500, 1000],
-      makePair: codeLikePair,
-    },
-    {
-      name: "very long shared tokens",
-      baseCase: "very long shared tokens",
-      pairCounts: [10, 50, 100],
-      makePair: veryLongSharedPair,
-    },
+    { name: "unrelated token-heavy", baseCase: "unrelated token-heavy", pairCounts: [10, 50, 100, 500], makePair: (index) => unrelatedTokenPair(index, 420) },
+    { name: "code-like replacements", baseCase: "multi-line replacements", pairCounts: [100, 500, 1000], makePair: codeLikePair },
+    { name: "very long shared tokens", baseCase: "very long shared tokens", pairCounts: [10, 50, 100], makePair: veryLongSharedPair },
   ];
 }
 
 function pairCase(name: string, lang: string, before: string, after: string): BenchCase {
-  return {
-    name,
-    lang,
-    diff: `- 1 ${before}\n+ 1 ${after}`,
-    before,
-    after,
-    rangePairs: [{ before, after }],
-    limit: 2,
-  };
+  return { name, lang, diff: `- 1 ${before}\n+ 1 ${after}`, before, after, rangePairs: [{ before, after }], limit: 2 };
 }
 
-function largeCase(
-  name: string,
-  count: number,
-  makePair: (index: number) => { before: string; after: string },
-): BenchCase {
+function largeCase(name: string, count: number, makePair: (index: number) => { before: string; after: string }): BenchCase {
   const pairs = Array.from({ length: count }, (_, index) => makePair(index));
   return {
     name,
     lang: "typescript",
     diff: Arr.join(
-      [
-        ...Arr.map(pairs, (pair, index) => `- ${index + 1} ${pair.before}`),
-        ...Arr.map(pairs, (pair, index) => `+ ${index + 1} ${pair.after}`),
-      ],
+      [...Arr.map(pairs, (pair, index) => `- ${index + 1} ${pair.before}`), ...Arr.map(pairs, (pair, index) => `+ ${index + 1} ${pair.after}`)],
       "\n",
     ),
     before: Arr.join(
@@ -412,10 +282,7 @@ function largeCase(
 }
 
 function unrelatedTokenPair(index: number, tokenCount: number) {
-  return {
-    before: Arr.join(numberedLines(`before${index}_`, tokenCount), " "),
-    after: Arr.join(numberedLines(`after${index}_`, tokenCount), " "),
-  };
+  return { before: Arr.join(numberedLines(`before${index}_`, tokenCount), " "), after: Arr.join(numberedLines(`after${index}_`, tokenCount), " ") };
 }
 
 function codeLikePair(index: number) {
@@ -427,8 +294,5 @@ function codeLikePair(index: number) {
 
 function veryLongSharedPair(index: number) {
   const shared = Arr.join(numberedLines(`shared${index}_`, 600), " ");
-  return {
-    before: `${shared} oldValue ${shared}`,
-    after: `${shared} newValue ${shared}`,
-  };
+  return { before: `${shared} oldValue ${shared}`, after: `${shared} newValue ${shared}` };
 }

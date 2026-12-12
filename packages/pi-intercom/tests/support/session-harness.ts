@@ -1,9 +1,4 @@
-import type {
-  AgentToolResult,
-  ExtensionAPI,
-  ExtensionContext,
-  SessionEntry,
-} from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { expect } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -36,9 +31,7 @@ export const assistantEntry = (text: string): SessionEntry => ({
 });
 
 export const failureOf = <A, E>(effect: Effect.Effect<A, E>) =>
-  Effect.map(Effect.result(effect), (result) =>
-    Result.isFailure(result) ? result.failure : undefined,
-  );
+  Effect.map(Effect.result(effect), (result) => (Result.isFailure(result) ? result.failure : undefined));
 
 export const onlyRecord = <A, E, R>(records: Effect.Effect<ReadonlyArray<A>, E, R>) =>
   Effect.gen(function* () {
@@ -47,10 +40,7 @@ export const onlyRecord = <A, E, R>(records: Effect.Effect<ReadonlyArray<A>, E, 
     return yield* Effect.fromNullishOr(all[0]);
   });
 
-/**
- * A registry record of a live owner whose socket nobody answers, or `socket` when given, in the
- * registry of the sessions sharing `where.base`.
- */
+/** A registry record of a live owner whose socket nobody answers, or `socket` when given, in the registry of the sessions sharing `where.base`. */
 export const writeForeignRecord = (
   where: { readonly base: string; readonly sessions: string },
   sessionId: string,
@@ -72,9 +62,7 @@ export const writeForeignRecord = (
       token: options.token ?? synchronousRandomHex(32),
     });
     const source = yield* Schema.encodeEffect(SessionRecordFromJson)(record);
-    yield* fs.writeFileString(paths.join(where.sessions, `${instance}.json`), source, {
-      mode: 0o600,
-    });
+    yield* fs.writeFileString(paths.join(where.sessions, `${instance}.json`), source, { mode: 0o600 });
   });
 
 /** A listener at `socket` that takes connections and never answers them. */
@@ -141,9 +129,7 @@ export const harness = (options: HarnessOptions = {}) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const paths = yield* Path.Path;
-    const shared =
-      options.shared ??
-      (yield* sharedAgentDirectory(options.longAgentDirectory ? { long: true } : {}));
+    const shared = options.shared ?? (yield* sharedAgentDirectory(options.longAgentDirectory ? { long: true } : {}));
     const { base, agentDirectory, sessions, fallbackRoot } = shared;
     yield* Effect.sync(() => {
       vi.stubEnv("PI_CODING_AGENT_DIR", agentDirectory);
@@ -161,29 +147,17 @@ export const harness = (options: HarnessOptions = {}) =>
       cwd: base,
       mode: options.mode ?? "tui",
       isIdle: () => idle,
-      sessionManager: {
-        getSessionId: () => sessionId,
-        getSessionName: () => sessionName,
-        getBranch: () => [...branch],
-      },
+      sessionManager: { getSessionId: () => sessionId, getSessionName: () => sessionName, getBranch: () => [...branch] },
       ui: { notify },
     });
-    registerIntercomApplication(host.pi, {
-      fallbackSocketRoot: fallbackRoot,
-      loadSettings: () => Promise.resolve(),
-    });
+    registerIntercomApplication(host.pi, { fallbackSocketRoot: fallbackRoot, loadSettings: () => Promise.resolve() });
     yield* Effect.addFinalizer(() => Effect.promise(() => host.emit("session_shutdown", ctx)));
 
     const records = Effect.gen(function* () {
-      const files = yield* fs
-        .readDirectory(sessions)
-        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
+      const files = yield* fs.readDirectory(sessions).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
       return yield* Effect.forEach(
         Arr.filter(files, (file) => Fn.pipe(file, Str.endsWith(".json"))),
-        (file) =>
-          Effect.flatMap(fs.readFileString(paths.join(sessions, file)), (source) =>
-            Schema.decodeEffect(SessionRecordFromJson)(source),
-          ),
+        (file) => Effect.flatMap(fs.readFileString(paths.join(sessions, file)), (source) => Schema.decodeEffect(SessionRecordFromJson)(source)),
       );
     });
 
@@ -193,10 +167,7 @@ export const harness = (options: HarnessOptions = {}) =>
       return definition;
     };
     const callTool = (name: string, args: SessionToolArgs) =>
-      Effect.promise(
-        (): Promise<AgentToolResult<unknown>> =>
-          tool(name).execute("call-1", args, undefined, undefined, ctx),
-      );
+      Effect.promise((): Promise<AgentToolResult<unknown>> => tool(name).execute("call-1", args, undefined, undefined, ctx));
     const command = (args: string) =>
       Effect.gen(function* () {
         const registered = yield* Effect.fromNullishOr(host.commands.get("intercom"));
@@ -224,21 +195,14 @@ export const harness = (options: HarnessOptions = {}) =>
       setBranch: (next: ReadonlyArray<SessionEntry>) => {
         branch = next;
       },
-      start: () =>
-        Effect.promise(() =>
-          host.emit("session_start", ctx, { type: "session_start", reason: "startup" }),
-        ),
+      start: () => Effect.promise(() => host.emit("session_start", ctx, { type: "session_start", reason: "startup" })),
       rename: (name: string | undefined) => {
         sessionName = name;
-        return Effect.promise(() =>
-          host.emit("session_info_changed", ctx, { type: "session_info_changed", name }),
-        );
+        return Effect.promise(() => host.emit("session_info_changed", ctx, { type: "session_info_changed", name }));
       },
       replace: (nextSessionId: string) => {
         sessionId = nextSessionId;
-        return Effect.promise(() =>
-          host.emit("session_start", ctx, { type: "session_start", reason: "new" }),
-        );
+        return Effect.promise(() => host.emit("session_start", ctx, { type: "session_start", reason: "new" }));
       },
       shutdown: () => Effect.promise(() => host.emit("session_shutdown", ctx)),
     };
@@ -248,15 +212,10 @@ export const harness = (options: HarnessOptions = {}) =>
 export type SessionRuntimeServices = Layer.Success<ReturnType<typeof intercomLayer>>;
 
 /**
- * One session runtime built directly from its layer in the `shared` registry, with real delivery
- * into a recorded host, so a test can run tool operations against its context. Its startup sweep
- * may still be running.
+ * One session runtime built directly from its layer in the `shared` registry, with real delivery into a recorded host, so a test can run tool operations
+ * against its context. Its startup sweep may still be running.
  */
-export const startSessionRuntime = (
-  session: IntercomSessionInput,
-  replyText: string,
-  shared: SharedAgentDirectory,
-) =>
+export const startSessionRuntime = (session: IntercomSessionInput, replyText: string, shared: SharedAgentDirectory) =>
   Effect.gen(function* () {
     yield* Effect.sync(() => vi.stubEnv("PI_CODING_AGENT_DIR", shared.agentDirectory));
     const sendMessage = vi.fn<ExtensionAPI["sendMessage"]>();
@@ -264,11 +223,7 @@ export const startSessionRuntime = (
     const delivery = registerIntercomDelivery(host.pi, { isIdle: () => true, later: () => {} });
     const ctx = extensionContextFixture({
       cwd: session.cwd,
-      sessionManager: {
-        getSessionId: () => session.sessionId,
-        getSessionName: () => session.name,
-        getBranch: () => [assistantEntry(replyText)],
-      },
+      sessionManager: { getSessionId: () => session.sessionId, getSessionName: () => session.name, getBranch: () => [assistantEntry(replyText)] },
     });
     const context = yield* Layer.build(
       intercomLayer(
@@ -283,12 +238,6 @@ export const startSessionRuntime = (
     return { context, delivery, sendMessage, record: yield* record, swept, close };
   });
 
-/**
- * A session runtime as `startSessionRuntime` builds it, once its startup sweep has ended, so the
- * sweep never meets records a test writes afterwards.
- */
-export const sessionRuntime = (
-  session: IntercomSessionInput,
-  replyText: string,
-  shared: SharedAgentDirectory,
-) => Effect.tap(startSessionRuntime(session, replyText, shared), ({ swept }) => swept);
+/** A session runtime as `startSessionRuntime` builds it, once its startup sweep has ended, so the sweep never meets records a test writes afterwards. */
+export const sessionRuntime = (session: IntercomSessionInput, replyText: string, shared: SharedAgentDirectory) =>
+  Effect.tap(startSessionRuntime(session, replyText, shared), ({ swept }) => swept);

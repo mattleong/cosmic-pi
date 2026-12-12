@@ -4,29 +4,14 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 import { getTextContent } from "pi-code-previews";
-import {
-  applyPresentationSettings,
-  captureRegistrations,
-  createToolPresentationHarness,
-} from "pi-code-previews/testing";
+import { applyPresentationSettings, captureRegistrations, createToolPresentationHarness } from "pi-code-previews/testing";
 import { stripAnsi } from "pi-cosmic-core";
 import { keybindingHintsFixture, extensionApiFixture, plainTheme } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
-import {
-  registerSubagentMessageRenderers,
-  renderAgentMessageEntry,
-  renderSubagentMessage,
-} from "../src/application/messages.ts";
+import { registerSubagentMessageRenderers, renderAgentMessageEntry, renderSubagentMessage } from "../src/application/messages.ts";
 import { AGENT_MESSAGE_TYPE, agentMessageDetails } from "../src/boundary/host-agent-messages.ts";
 import { hostNotifier } from "../src/boundary/host-notifier.ts";
-import {
-  agentMessageContent,
-  MAIN_AGENT_ID,
-  runListEntry,
-  runSender,
-  startingTargetRefusal,
-  type AgentReadout,
-} from "../src/run/agent-messaging.ts";
+import { agentMessageContent, MAIN_AGENT_ID, runListEntry, runSender, startingTargetRefusal, type AgentReadout } from "../src/run/agent-messaging.ts";
 import { SubagentService } from "../src/run/service.ts";
 import { codedFailure, isSubagentError } from "../src/run/errors.ts";
 import { scriptedWriterAdmissionError } from "../src/run/launch-records.ts";
@@ -64,27 +49,15 @@ const writer = view({
   finalText: report,
   workspaceOutcome: { status: "proposal", changedFileCount: 2 },
 });
-const asking = view({
-  id: "agent-8",
-  name: "schema-check",
-  state: "waiting_for_parent",
-  question: { requestId: "q-1", message: question },
-});
+const asking = view({ id: "agent-8", name: "schema-check", state: "waiting_for_parent", question: { requestId: "q-1", message: question } });
 const paused = view({ id: "agent-9", name: "auth-review", state: "paused" });
 
 type SentMessage = Parameters<ExtensionAPI["sendMessage"]>[0];
 
 const renderMessage = (message: SentMessage, expanded: boolean): string => {
-  expect(
-    captureRegistrations(registerSubagentMessageRenderers).messageRenderers.has(message.customType),
-  ).toBe(true);
-  const renderer =
-    message.customType === AGENT_MESSAGE_TYPE ? renderAgentMessageEntry : renderSubagentMessage;
-  const component = renderer(
-    { ...message, role: "custom", timestamp: 0, display: true },
-    { ...keybindingHintsFixture, expanded, outputPad: 0 },
-    plainTheme,
-  );
+  expect(captureRegistrations(registerSubagentMessageRenderers).messageRenderers.has(message.customType)).toBe(true);
+  const renderer = message.customType === AGENT_MESSAGE_TYPE ? renderAgentMessageEntry : renderSubagentMessage;
+  const component = renderer({ ...message, role: "custom", timestamp: 0, display: true }, { ...keybindingHintsFixture, expanded, outputPad: 0 }, plainTheme);
   return stripAnsi(Arr.join(component?.render(100) ?? [], "\n"));
 };
 
@@ -118,14 +91,7 @@ const notices = (): ReadonlyArray<SentMessage> => {
       },
     ],
   });
-  notify({
-    type: "question",
-    id: asking.id,
-    name: asking.name,
-    requestId: "q-1",
-    generation: 1,
-    message: question,
-  });
+  notify({ type: "question", id: asking.id, name: asking.name, requestId: "q-1", generation: 1, message: question });
   return Arr.map(sendMessage.mock.calls, ([message]) => message);
 };
 
@@ -140,10 +106,7 @@ describe("conversation surfaces", () => {
         const text = renderMessage(message, expanded);
         expect(text).not.toMatch(AGENT_PROCEDURES);
         // A collapsed compact message is its heading and problem lines; preview keeps the words.
-        if (expanded || style === "preview")
-          expect(text).toContain(
-            message.customType === "pi-subagents-question" ? question : "docs/auth.md:42",
-          );
+        if (expanded || style === "preview") expect(text).toContain(message.customType === "pi-subagents-question" ? question : "docs/auth.md:42");
       }
       expect(JSON.stringify(message)).toBe(before);
     }
@@ -153,10 +116,7 @@ describe("conversation surfaces", () => {
     restore = applyPresentationSettings({ toolCallCollapsedStyle: "preview" });
     const [completion] = notices();
     if (completion === undefined) throw new Error("No completion notice was sent.");
-    const historical = {
-      ...completion,
-      details: { version: 1, kind: "completed", total: 2, failed: 1, warnings: 0 },
-    };
+    const historical = { ...completion, details: { version: 1, kind: "completed", total: 2, failed: 1, warnings: 0 } };
     expect(renderMessage(historical, false)).not.toContain("docs/auth.md:42");
     expect(renderMessage(historical, true)).toContain("docs/auth.md:42");
   });
@@ -165,14 +125,7 @@ describe("conversation surfaces", () => {
     restore = applyPresentationSettings({ toolCallCollapsedStyle: "preview" });
     const words = "The fixtures moved.\nI kept re-exports.";
     const content = agentMessageContent(runSender(asking), words);
-    const details = agentMessageDetails({
-      messageId: "message-1",
-      from: asking.id,
-      fromName: asking.name,
-      to: "main",
-      content,
-      text: words,
-    });
+    const details = agentMessageDetails({ messageId: "message-1", from: asking.id, fromName: asking.name, to: "main", content, text: words });
     expect(details).toMatchObject({ text: words });
     const message = { customType: AGENT_MESSAGE_TYPE, content, display: true, details };
     for (const expanded of [false, true]) {
@@ -188,11 +141,10 @@ describe("conversation surfaces", () => {
 });
 
 /**
- * Compact style's collapsed rule: a message is its heading, then one line per error, warning, or
- * pending question, and everything else waits for expansion, which shows each fact once.
+ * Compact style's collapsed rule: a message is its heading, then one line per error, warning, or pending question, and everything else waits for expansion,
+ * which shows each fact once.
  */
-const compact = () =>
-  applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false });
+const compact = () => applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false });
 
 describe("collapsed compact messages", () => {
   it("keep a report behind expansion and raise a failed run as its problem line", () => {
@@ -211,9 +163,7 @@ describe("collapsed compact messages", () => {
     restore = compact();
     const [, pending] = notices();
     if (pending === undefined) throw new Error("No question notice was sent.");
-    expect(problemLines(renderMessage(pending, false))).toContainEqual(
-      expect.stringContaining(question),
-    );
+    expect(problemLines(renderMessage(pending, false))).toContainEqual(expect.stringContaining(question));
     expect(occurrences(renderMessage(pending, true), question)).toBe(1);
   });
 
@@ -223,14 +173,7 @@ describe("collapsed compact messages", () => {
     const message: SentMessage = {
       customType: AGENT_MESSAGE_TYPE,
       content,
-      details: agentMessageDetails({
-        messageId: "message-1",
-        from: asking.id,
-        fromName: asking.name,
-        to: "main",
-        content,
-        text: "MESSAGE_SENTINEL",
-      }),
+      details: agentMessageDetails({ messageId: "message-1", from: asking.id, fromName: asking.name, to: "main", content, text: "MESSAGE_SENTINEL" }),
       display: true,
     };
     expect(renderMessage(message, false)).not.toContain("MESSAGE_SENTINEL");
@@ -239,10 +182,7 @@ describe("collapsed compact messages", () => {
 });
 
 const toolNamed = (name: string) =>
-  captureSubagentTools(subagentServiceDouble({}), {
-    environment: { cwd: "/project", projectTrusted: false },
-    startUiTicker: () => () => undefined,
-  }).get(name)!;
+  captureSubagentTools(subagentServiceDouble({}), { environment: { cwd: "/project", projectTrusted: false }, startUiTicker: () => () => undefined }).get(name)!;
 
 const readout = (run: SubagentRunView, text: string): AgentReadout => ({
   kind: "run",
@@ -262,22 +202,9 @@ const executed = (input: AgentToolInput) =>
     Effect.provideService(
       SubagentService,
       subagentServiceDouble({
-        agentList: () =>
-          Effect.succeed({
-            agents: Arr.map([writer, asking, paused], (run) => runListEntry(run, MAIN_AGENT_ID)),
-          }),
-        agentRead: () =>
-          Effect.succeed({
-            agents: [readout(asking, "Which seed file?"), readout(paused, "Halfway there.")],
-            missingIds: ["agent-gone"],
-          }),
-        agentSend: (_caller, to) =>
-          Effect.succeed({
-            messageId: "message-1",
-            to,
-            name: asking.name,
-            disposition: "answered",
-          }),
+        agentList: () => Effect.succeed({ agents: Arr.map([writer, asking, paused], (run) => runListEntry(run, MAIN_AGENT_ID)) }),
+        agentRead: () => Effect.succeed({ agents: [readout(asking, "Which seed file?"), readout(paused, "Halfway there.")], missingIds: ["agent-gone"] }),
+        agentSend: (_caller, to) => Effect.succeed({ messageId: "message-1", to, name: asking.name, disposition: "answered" }),
       }),
     ),
   );
@@ -294,11 +221,7 @@ describe("tool results", () => {
       for (const input of inputs) {
         const result = yield* executed(input);
         const before = structuredClone(result);
-        const frames = createToolPresentationHarness(toolNamed(input.tool), { width: 120 }).cycle(
-          input.args,
-          result,
-          { states: [false, true] },
-        );
+        const frames = createToolPresentationHarness(toolNamed(input.tool), { width: 120 }).cycle(input.args, result, { states: [false, true] });
         for (const { expanded, text } of frames) {
           const plain = stripAnsi(text);
           expect(plain, input.tool).not.toMatch(AGENT_PROCEDURES);
@@ -306,8 +229,7 @@ describe("tool results", () => {
           const reads = input.tool === "agent_read" && input.args.agentIds !== undefined;
           if (reads) expect(plain).toContain(asking.question?.message);
           if (reads && (style === "preview" || expanded)) expect(plain).toContain("Halfway there.");
-          if (input.tool === "agent_send" && style === "preview")
-            expect(plain).toContain(asking.name);
+          if (input.tool === "agent_send" && style === "preview") expect(plain).toContain(asking.name);
         }
         expect(result).toEqual(before);
       }
@@ -318,17 +240,11 @@ describe("tool results", () => {
     restore = applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallTiming: false });
     const result = {
       content: [{ type: "text" as const, text: 'Answer with agent_send({ to: "agent-8" })' }],
-      details: awaitDetails({
-        runs: [writer, asking, paused],
-        awaitUntil: "all_finished",
-        attentionRequired: true,
-      }),
+      details: awaitDetails({ runs: [writer, asking, paused], awaitUntil: "all_finished", attentionRequired: true }),
     };
-    const frames = createToolPresentationHarness(toolNamed("agent_await"), { width: 120 }).cycle(
-      { runIds: [writer.id, asking.id, paused.id] },
-      result,
-      { states: [false, true] },
-    );
+    const frames = createToolPresentationHarness(toolNamed("agent_await"), { width: 120 }).cycle({ runIds: [writer.id, asking.id, paused.id] }, result, {
+      states: [false, true],
+    });
     for (const { expanded, text } of frames) {
       const plain = stripAnsi(text);
       expect(plain).not.toMatch(AGENT_PROCEDURES);
@@ -346,15 +262,7 @@ describe("tool results", () => {
           version: 1,
           action: "agent_read",
           view: "read",
-          agents: [
-            {
-              id: asking.id,
-              name: asking.name,
-              state: asking.state,
-              textStatus: "text",
-              truncated: false,
-            },
-          ],
+          agents: [{ id: asking.id, name: asking.name, state: asking.state, textStatus: "text", truncated: false }],
           missingIds: [],
         },
       },
@@ -365,21 +273,10 @@ describe("tool results", () => {
 });
 
 /** Procedures a failure's model copy may add, which its user copy leaves out. */
-const FAILURE_PROCEDURES =
-  /(?:with|call|from) agent_\w+|agent_\w+\(|\b[Rr]etry\b|Remedy:|main agent can start/u;
+const FAILURE_PROCEDURES = /(?:with|call|from) agent_\w+|agent_\w+\(|\b[Rr]etry\b|Remedy:|main agent can start/u;
 
-const provider = settledFailureMessage({
-  stopReason: "error",
-  errorMessage: "429 Too Many Requests: rate limit exceeded",
-  text: "Migrated two tables.",
-});
-const failedRun = view({
-  id: "agent-5",
-  name: "migration-review",
-  state: "failed",
-  error: provider.message,
-  userError: provider.userMessage,
-});
+const provider = settledFailureMessage({ stopReason: "error", errorMessage: "429 Too Many Requests: rate limit exceeded", text: "Migrated two tables." });
+const failedRun = view({ id: "agent-5", name: "migration-review", state: "failed", error: provider.message, userError: provider.userMessage });
 
 describe("failures", () => {
   it("keep the model's text while their user copy leaves the procedure out", () => {
@@ -403,8 +300,7 @@ describe("failures", () => {
       expect(failure.userMessage, failure.message).toBeDefined();
       expect(failure.userMessage).not.toMatch(procedure);
       // The details of a rejected call carry the user copy, without the code the text leads with.
-      if (isSubagentError(failure))
-        expect(toolFailureDetails(codedFailure(failure))?.message).toBe(failure.userMessage);
+      if (isSubagentError(failure)) expect(toolFailureDetails(codedFailure(failure))?.message).toBe(failure.userMessage);
     }
   });
 
@@ -413,10 +309,7 @@ describe("failures", () => {
     const shown = "429 Too Many Requests: rate limit exceeded";
     const awaited = createToolPresentationHarness(toolNamed("agent_await"), { width: 120 }).cycle(
       { runIds: [failedRun.id] },
-      {
-        content: [{ type: "text", text: provider.message }],
-        details: awaitDetails({ runs: [failedRun], awaitUntil: "all_finished" }),
-      },
+      { content: [{ type: "text", text: provider.message }], details: awaitDetails({ runs: [failedRun], awaitUntil: "all_finished" }) },
       { states: [false, true] },
     );
     for (const { expanded, text } of awaited) {
@@ -431,28 +324,17 @@ describe("failures", () => {
   it.effect.each(STYLES)("read a failed run's failure once, without procedures (%s)", (style) =>
     Effect.gen(function* () {
       restore = applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallTiming: false });
-      const result = yield* executeAgentActionEffect(
-        { tool: "agent_read", args: { agentIds: [failedRun.id] } },
-        { kind: "main" },
-      ).pipe(
+      const result = yield* executeAgentActionEffect({ tool: "agent_read", args: { agentIds: [failedRun.id] } }, { kind: "main" }).pipe(
         Effect.provideService(
           SubagentService,
           subagentServiceDouble({
-            agentRead: () =>
-              Effect.succeed({
-                agents: [{ ...readout(failedRun, provider.message), source: "error" as const }],
-                missingIds: [],
-              }),
+            agentRead: () => Effect.succeed({ agents: [{ ...readout(failedRun, provider.message), source: "error" as const }], missingIds: [] }),
           }),
         ),
       );
       // The model still reads the procedure.
       expect(getTextContent(result.content)).toContain("explicit retry");
-      const frames = createToolPresentationHarness(toolNamed("agent_read"), { width: 120 }).cycle(
-        { agentIds: [failedRun.id] },
-        result,
-        { states: [true] },
-      );
+      const frames = createToolPresentationHarness(toolNamed("agent_read"), { width: 120 }).cycle({ agentIds: [failedRun.id] }, result, { states: [true] });
       for (const { text } of frames) {
         const plain = stripAnsi(text);
         expect(plain).not.toMatch(FAILURE_PROCEDURES);
@@ -466,16 +348,7 @@ describe("failures", () => {
     const sendMessage = vi.fn<ExtensionAPI["sendMessage"]>();
     hostNotifier(extensionApiFixture({ sendMessage }))({
       type: "completed",
-      runs: [
-        {
-          id: failedRun.id,
-          name: failedRun.name,
-          generation: 1,
-          outcome: "failed",
-          error: provider.message,
-          userError: provider.userMessage,
-        },
-      ],
+      runs: [{ id: failedRun.id, name: failedRun.name, generation: 1, outcome: "failed", error: provider.message, userError: provider.userMessage }],
     });
     const message = sendMessage.mock.calls[0]?.[0];
     if (message === undefined) throw new Error("No completion notice was sent.");
@@ -489,34 +362,26 @@ describe("failures", () => {
     }
   });
 
-  it.each(STYLES)(
-    "show a rejected worktree call's failure once, without its remedy (%s)",
-    (style) => {
-      restore = applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallTiming: false });
-      const refusal = mapWorkspaceError(
-        WorkspaceError.make({
-          operation: "rebase",
-          code: "workspace_rebase_refused",
-          message: "The previous changes can't be reapplied to the parent's current files.",
-          detail: 'Unmergeable: "src/db/legacy.ts"',
-          remedy: "revise without rebase, or apply the proposal and start a new writer.",
-        }),
-      );
-      const frames = createToolPresentationHarness(toolNamed("agent_worktree"), {
-        width: 120,
-      }).cycle(
-        { action: "revise", workspaceId: "ws-1", message: "Try again.", rebase: true },
-        {
-          content: [{ type: "text", text: codedFailure(refusal).message }],
-          details: toolFailureDetails(codedFailure(refusal)),
-        },
-        { states: [false, true], overrides: () => ({ isError: true, isPartial: false }) },
-      );
-      for (const { expanded, text } of frames) {
-        const plain = stripAnsi(text);
-        expect(plain).not.toMatch(FAILURE_PROCEDURES);
-        if (expanded) expect(occurrences(plain, "src/db/legacy.ts")).toBe(1);
-      }
-    },
-  );
+  it.each(STYLES)("show a rejected worktree call's failure once, without its remedy (%s)", (style) => {
+    restore = applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallTiming: false });
+    const refusal = mapWorkspaceError(
+      WorkspaceError.make({
+        operation: "rebase",
+        code: "workspace_rebase_refused",
+        message: "The previous changes can't be reapplied to the parent's current files.",
+        detail: 'Unmergeable: "src/db/legacy.ts"',
+        remedy: "revise without rebase, or apply the proposal and start a new writer.",
+      }),
+    );
+    const frames = createToolPresentationHarness(toolNamed("agent_worktree"), { width: 120 }).cycle(
+      { action: "revise", workspaceId: "ws-1", message: "Try again.", rebase: true },
+      { content: [{ type: "text", text: codedFailure(refusal).message }], details: toolFailureDetails(codedFailure(refusal)) },
+      { states: [false, true], overrides: () => ({ isError: true, isPartial: false }) },
+    );
+    for (const { expanded, text } of frames) {
+      const plain = stripAnsi(text);
+      expect(plain).not.toMatch(FAILURE_PROCEDURES);
+      if (expanded) expect(occurrences(plain, "src/db/legacy.ts")).toBe(1);
+    }
+  });
 });

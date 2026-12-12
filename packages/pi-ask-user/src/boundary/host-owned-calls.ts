@@ -6,55 +6,34 @@ import { ForeignCallable } from "pi-cosmic-core/schema/foreign-callable";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { makeSessionCapabilityProtocol } from "pi-cosmic-core/session-capability";
 import { AskUserService } from "../questionnaire/service.ts";
-import {
-  AskUserRuntimeClosedError,
-  AskUserValidationError,
-  type AskUserAsyncError,
-  type AskUserHostError,
-} from "../questionnaire/errors.ts";
+import { AskUserRuntimeClosedError, AskUserValidationError, type AskUserAsyncError, type AskUserHostError } from "../questionnaire/errors.ts";
 import { MAX_PENDING_QUESTIONNAIRES } from "../questionnaire/queue.ts";
-import {
-  QUESTIONNAIRE_CAPABILITY_QUERY,
-  QuestionnaireOwnerSchema,
-  decodeQuestionnaireRequest,
-  type AskUserOutcome,
-  type AskUserRequest,
-  type QuestionnaireEvents,
-  type QuestionnaireOwner,
-} from "../questionnaire/protocol.ts";
+import * as Protocol from "../questionnaire/protocol.ts";
 
 // Only an explicit decision in this dialog (including Esc) is a receipt, never a forced close.
-export const RecordPaneDecision = Context.Reference<(decision: AskUserOutcome) => void>(
-  "pi-ask-user/RecordPaneDecision",
-  { defaultValue: () => () => undefined },
-);
+export const RecordPaneDecision = Context.Reference<(decision: Protocol.AskUserOutcome) => void>("pi-ask-user/RecordPaneDecision", {
+  defaultValue: () => () => undefined,
+});
 
 interface QuestionnaireCapabilityOptions {
-  readonly events: QuestionnaireEvents;
+  readonly events: Protocol.QuestionnaireEvents;
   readonly sessionId: string;
   readonly generation: string;
   readonly isCurrent: () => boolean;
   readonly run: (
-    effect: Effect.Effect<
-      AskUserOutcome,
-      AskUserValidationError | AskUserHostError | AskUserAsyncError | AskUserRuntimeClosedError,
-      AskUserService
-    >,
+    effect: Effect.Effect<Protocol.AskUserOutcome, AskUserValidationError | AskUserHostError | AskUserAsyncError | AskUserRuntimeClosedError, AskUserService>,
     signal: AbortSignal,
-  ) => Promise<AskUserOutcome>;
+  ) => Promise<Protocol.AskUserOutcome>;
 }
 const queries = makeSessionCapabilityProtocol({ version: 1 });
 const UNAVAILABLE = "The questionnaire capability is unavailable or its owner is already active.";
 const INVALID_OWNER = "Invalid questionnaire owner.";
-const decodeOwner = decodeUnknownOrUndefined(QuestionnaireOwnerSchema);
+const decodeOwner = decodeUnknownOrUndefined(Protocol.QuestionnaireOwnerSchema);
 const isShownCallback = Schema.is(ForeignCallable<[]>());
 const invalid = (message: string) => Promise.reject(AskUserValidationError.make({ message }));
-const ownerKey = (owner: QuestionnaireOwner) =>
-  JSON.stringify([owner.runId, owner.assignmentEpoch, owner.requestId]);
+const ownerKey = (owner: Protocol.QuestionnaireOwner) => JSON.stringify([owner.runId, owner.assignmentEpoch, owner.requestId]);
 
-export function registerQuestionnaireCapability(
-  options: QuestionnaireCapabilityOptions,
-): () => void {
+export function registerQuestionnaireCapability(options: QuestionnaireCapabilityOptions): () => void {
   let live = true;
   const calls = new Map<string, { readonly abort: () => void; readonly settled: Promise<void> }>();
   const current = () => invokeHostCallback(() => live && options.isCurrent(), false);
@@ -63,21 +42,15 @@ export function registerQuestionnaireCapability(
     version: 1,
     sessionId: options.sessionId,
     generation: options.generation,
-    ask: (
-      input: AskUserRequest,
-      rawOwner: QuestionnaireOwner,
-      signal: AbortSignal,
-      shown?: () => void,
-    ): Promise<AskUserOutcome> => {
+    ask: (input: Protocol.AskUserRequest, rawOwner: Protocol.QuestionnaireOwner, signal: AbortSignal, shown?: () => void): Promise<Protocol.AskUserOutcome> => {
       const owner = decodeOwner(rawOwner);
       if (!owner) return invalid(INVALID_OWNER);
-      const request = decodeQuestionnaireRequest(input);
+      const request = Protocol.decodeQuestionnaireRequest(input);
       if (!request) return invalid("Invalid structured questionnaire request.");
       const key = ownerKey(owner);
-      if (!current() || calls.has(key) || calls.size >= MAX_PENDING_QUESTIONNAIRES)
-        return Promise.reject(unavailable());
+      if (!current() || calls.has(key) || calls.size >= MAX_PENDING_QUESTIONNAIRES) return Promise.reject(unavailable());
       const controller = new AbortController();
-      let running: Promise<AskUserOutcome> | undefined;
+      let running: Promise<Protocol.AskUserOutcome> | undefined;
       const settled = Promise.resolve()
         .then(() => running)
         .then(
@@ -98,12 +71,8 @@ export function registerQuestionnaireCapability(
           return Promise.reject(unavailable());
         }
         // The caller's callback: admitted only as callable, and a throw can't reach the service.
-        const reportShown = Effect.suspend(() =>
-          isShownCallback(shown) && !linked.aborted
-            ? Effect.ignore(Effect.try(() => shown()))
-            : Effect.void,
-        );
-        let decision: AskUserOutcome | undefined;
+        const reportShown = Effect.suspend(() => (isShownCallback(shown) && !linked.aborted ? Effect.ignore(Effect.try(() => shown())) : Effect.void));
+        let decision: Protocol.AskUserOutcome | undefined;
         const ownsCall = () => calls.get(key) === call && !controller.signal.aborted && current();
         const ask = AskUserService.use((service) => service.ask(request, reportShown)).pipe(
           Effect.provideService(RecordPaneDecision, (answer) => {
@@ -127,7 +96,7 @@ export function registerQuestionnaireCapability(
         return Promise.reject(unavailable());
       }
     },
-    cancel: (rawOwner: QuestionnaireOwner): Promise<void> => {
+    cancel: (rawOwner: Protocol.QuestionnaireOwner): Promise<void> => {
       const owner = decodeOwner(rawOwner);
       if (!owner) return invalid(INVALID_OWNER);
       const call = calls.get(ownerKey(owner));
@@ -136,7 +105,7 @@ export function registerQuestionnaireCapability(
       return call.settled;
     },
   });
-  const unsubscribe = options.events.on(QUESTIONNAIRE_CAPABILITY_QUERY, (input) => {
+  const unsubscribe = options.events.on(Protocol.QUESTIONNAIRE_CAPABILITY_QUERY, (input) => {
     const query = queries.normalizeQuery(input);
     if (query && current() && query.sessionId === options.sessionId) query.respond(capability);
   });

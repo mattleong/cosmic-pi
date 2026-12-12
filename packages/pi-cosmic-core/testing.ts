@@ -20,30 +20,14 @@ export {
   type ExtensionContextOverrides,
   type ExtensionHostContext,
 } from "./src/testing/host.ts";
-export {
-  modelFixture,
-  modelRegistryFixture,
-  type HostModel,
-  type HostModelRegistry,
-} from "./src/testing/model.ts";
+export { modelFixture, modelRegistryFixture, type HostModel, type HostModelRegistry } from "./src/testing/model.ts";
 export { sessionMessageEntryFixture } from "./src/testing/session.ts";
 export { failingTheme, plainTheme } from "./src/testing/theme.ts";
-export {
-  footerDataFixture,
-  keybindingsFixture,
-  terminalFixture,
-  tuiFixture,
-  type HostTui,
-} from "./src/testing/tui.ts";
+export { footerDataFixture, keybindingsFixture, terminalFixture, tuiFixture, type HostTui } from "./src/testing/tui.ts";
 export { deferredPromise } from "./src/testing/deferred.ts";
 export { keybindingHintsFixture, piKeybindingsFixture } from "./src/testing/pi-keybindings.ts";
 export { recordingExtensionHost, type RecordedHandlers } from "./src/testing/extension-host.ts";
-export {
-  agentBeforeSettleEventFixture,
-  type DefaultedEventName,
-  type ExtensionEventName,
-  type ExtensionEventNamed,
-} from "./src/testing/extension-events.ts";
+export { agentBeforeSettleEventFixture, type DefaultedEventName, type ExtensionEventName, type ExtensionEventNamed } from "./src/testing/extension-events.ts";
 export { spawnIpcChild, temporaryDirectory } from "./src/testing/ipc-child.ts";
 export { pollUntil, yieldUntil } from "./src/testing/polling.ts";
 export { reusedProcessIdentity } from "./src/testing/process.ts";

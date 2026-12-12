@@ -34,28 +34,18 @@ export type SessionSubmitKind = "reply" | "send" | "resume";
 export const sessionSubmitKind = (run: SubagentRunView): SessionSubmitKind =>
   run.state === "waiting_for_parent" ? "reply" : isResumableRunState(run.state) ? "resume" : "send";
 
-const SUBMIT_VERBS = {
-  reply: "Reply",
-  send: "Send",
-  resume: "Resume",
-} as const satisfies Record<SessionSubmitKind, string>;
+const SUBMIT_VERBS = { reply: "Reply", send: "Send", resume: "Resume" } as const satisfies Record<SessionSubmitKind, string>;
 
 /**
- * What the editor's border says while the run is busy, as Pi's own working row does: nothing once
- * the run is idle, when its glyph in the header says how it ended.
+ * What the editor's border says while the run is busy, as Pi's own working row does: nothing once the run is idle, when its glyph in the header says how it
+ * ended.
  */
-export const sessionWorkingStatus = (
-  run: SubagentRunView,
-  now: number,
-): { readonly glyph: string; readonly text: string } | undefined => {
+export const sessionWorkingStatus = (run: SubagentRunView, now: number): { readonly glyph: string; readonly text: string } | undefined => {
   switch (run.state) {
     case "starting":
     case "running":
     case "stopping":
-      return {
-        glyph: runStateGlyph(run.state, spinnerFrameAt(now)),
-        text: `Working · ${formatElapsed(Math.max(0, now - run.startedAt))}`,
-      };
+      return { glyph: runStateGlyph(run.state, spinnerFrameAt(now)), text: `Working · ${formatElapsed(Math.max(0, now - run.startedAt))}` };
     case "waiting_for_parent":
       return { glyph: runStateGlyph(run.state), text: "Waiting for reply" };
     case "paused":
@@ -76,8 +66,7 @@ class SessionEditor extends Editor {
     const status = this.workingStatus;
     const statusWidth = status === undefined ? 0 : visibleWidth(status);
     // Pi's own border keeps its scroll marker; the status gives way to it and to a narrow row.
-    if (status === undefined || hiddenLineCount > 0 || width < statusWidth + 5)
-      return super.renderTopBorder(width, hiddenLineCount);
+    if (status === undefined || hiddenLineCount > 0 || width < statusWidth + 5) return super.renderTopBorder(width, hiddenLineCount);
     const rule = Fn.pipe("─", Str.repeat(width - statusWidth - 4));
     return `${this.borderColor("── ")}${status}${this.borderColor(` ${rule}`)}`;
   }
@@ -105,9 +94,7 @@ const VIEWPORT_KEYS = [
   ["tui.altScreen.halfPageDown", "halfDown"],
   ["tui.altScreen.lineUp", "lineUp"],
   ["tui.altScreen.lineDown", "lineDown"],
-] as const satisfies ReadonlyArray<
-  readonly [Parameters<KeybindingsManager["matches"]>[1], ViewportMotion]
->;
+] as const satisfies ReadonlyArray<readonly [Parameters<KeybindingsManager["matches"]>[1], ViewportMotion]>;
 
 export interface SessionViewOptions {
   readonly tui: TUI;
@@ -124,9 +111,8 @@ export interface SessionViewOptions {
 }
 
 /**
- * A subagent's session as a screen, laid out like Pi's own: a header naming the run, its
- * transcript, queued messages, an editor whose border carries the working status, and a footer. It owns only input, scroll, and layout state; the
- * conversation and every action belong to the run's owner.
+ * A subagent's session as a screen, laid out like Pi's own: a header naming the run, its transcript, queued messages, an editor whose border carries the
+ * working status, and a footer. It owns only input, scroll, and layout state; the conversation and every action belong to the run's owner.
  */
 export class SubagentSessionView implements Component, Focusable {
   private readonly options: SessionViewOptions;
@@ -154,10 +140,7 @@ export class SubagentSessionView implements Component, Focusable {
       // question at once, and a resume starts the next turn with it.
       // Before the first snapshot there's no history to compare against. Don't count a matching
       // prompt already in the child's file when the screen opened.
-      const withdraw =
-        sessionSubmitKind(run) === "send"
-          ? options.transcript.queueSteering(text, this.loaded ? 0 : options.getNow())
-          : undefined;
+      const withdraw = sessionSubmitKind(run) === "send" ? options.transcript.queueSteering(text, this.loaded ? 0 : options.getNow()) : undefined;
       options.onSubmit(text, run, () => {
         // A late failure must not put a cleared message in the editor a second time.
         if (withdraw && !withdraw()) return;
@@ -201,8 +184,7 @@ export class SubagentSessionView implements Component, Focusable {
 
   handleInput(data: string): void {
     const { keybindings, transcript } = this.options;
-    const matches = (id: Parameters<KeybindingsManager["matches"]>[1]) =>
-      invokeHostCallback(() => keybindings.matches(data, id), false);
+    const matches = (id: Parameters<KeybindingsManager["matches"]>[1]) => invokeHostCallback(() => keybindings.matches(data, id), false);
     const run = this.options.getRun();
     if (matches("app.interrupt")) {
       if (run && canInterruptRun(run)) this.options.onInterrupt(run);
@@ -242,14 +224,7 @@ export class SubagentSessionView implements Component, Focusable {
   private scroll(motion: ViewportMotion): void {
     const page = Math.max(1, this.bodyHeight - 1);
     const half = Math.max(1, Math.floor(this.bodyHeight / 2));
-    const lines = {
-      pageUp: -page,
-      pageDown: page,
-      halfUp: -half,
-      halfDown: half,
-      lineUp: -1,
-      lineDown: 1,
-    } as const satisfies Record<ViewportMotion, number>;
+    const lines = { pageUp: -page, pageDown: page, halfUp: -half, halfDown: half, lineUp: -1, lineDown: 1 } as const satisfies Record<ViewportMotion, number>;
     this.scrollBy(lines[motion]);
   }
 
@@ -270,17 +245,12 @@ export class SubagentSessionView implements Component, Focusable {
     const now = this.options.getNow();
     const pad = (line: string) => padListDetailRow(line, width);
     const working = run && this.loaded ? sessionWorkingStatus(run, now) : undefined;
-    this.editor.workingStatus =
-      working &&
-      `${theme.fg(run ? runStateColor(run.state) : "accent", working.glyph)} ${theme.fg("muted", working.text)}`;
+    this.editor.workingStatus = working && `${theme.fg(run ? runStateColor(run.state) : "accent", working.glyph)} ${theme.fg("muted", working.text)}`;
     const editor = this.editor.render(width);
     // Pi's editor has its own minimum viewport. Even in a smaller pane, never hide the cursor
     // behind chrome or a transcript row: Enter submits the entire draft.
     if (editor.length > height) {
-      const cursor = Option.getOrElse(
-        Arr.findFirstIndex(editor, Str.includes(CURSOR_MARKER)),
-        () => editor.length - 2,
-      );
+      const cursor = Option.getOrElse(Arr.findFirstIndex(editor, Str.includes(CURSOR_MARKER)), () => editor.length - 2);
       const start = Math.max(0, cursor - height + 1);
       return editor.slice(start, start + height);
     }
@@ -307,10 +277,7 @@ export class SubagentSessionView implements Component, Focusable {
     const top = this.top ?? bottom;
     const body = Arr.map(lines.slice(top, top + this.bodyHeight), pad);
     const below = lines.length - top - body.length;
-    const marker =
-      showMarker && below > 0
-        ? [pad(clipToWidth(` ${theme.fg("muted", `↓ ${below} more below`)}`, width))]
-        : [];
+    const marker = showMarker && below > 0 ? [pad(clipToWidth(` ${theme.fg("muted", `↓ ${below} more below`)}`, width))] : [];
     // `Arr.makeBy` never returns an empty array, so a full body asks for no fill at all.
     const missing = room - marker.length - body.length;
     const fill = missing > 0 ? Arr.makeBy(missing, () => pad("")) : [];
@@ -324,18 +291,12 @@ export class SubagentSessionView implements Component, Focusable {
     const glyph = theme.fg(runStateColor(run.state), runStateGlyph(run.state, spinnerFrameAt(now)));
     const reason = run.state === "failed" ? Str.split(userRunText(run).error ?? "", "\n")[0] : "";
     const identity = ` ${glyph} ${theme.bold(sanitizeTerminalLine(run.name))}${theme.fg("dim", " · ")}${formatRunRouteLine(run, theme)}${
-      reason
-        ? theme.fg("dim", " · ") +
-          theme.fg("error", sanitizeDiagnosticContent(reason, { maximumLength: 200 }))
-        : ""
+      reason ? theme.fg("dim", " · ") + theme.fg("error", sanitizeDiagnosticContent(reason, { maximumLength: 200 })) : ""
     }`;
     const hints = this.hintBar(run);
     const gap = width - visibleWidth(identity) - visibleWidth(hints) - 1;
     if (gap >= 2) return [`${identity}${Fn.pipe(" ", Str.repeat(gap))}${theme.fg("dim", hints)}`];
-    return [
-      clipToWidth(identity, width),
-      ...keyHintRows(hints, width, (row) => theme.fg("dim", row)),
-    ];
+    return [clipToWidth(identity, width), ...keyHintRows(hints, width, (row) => theme.fg("dim", row))];
   }
 
   /** Messages still in the run's queue, as Pi lists its own above the editor. */
@@ -343,45 +304,24 @@ export class SubagentSessionView implements Component, Focusable {
     const { theme } = this.options;
     const queued = this.options.transcript.pendingSteering.slice(-MAX_QUEUED_ROWS);
     if (queued.length === 0) return [];
-    return [
-      "",
-      ...Arr.map(queued, (text) =>
-        clipToWidth(
-          ` ${theme.fg("dim", `Steering: ${sanitizeTerminalLine(Str.split(text, "\n")[0] ?? "")}`)}`,
-          width,
-        ),
-      ),
-    ];
+    return ["", ...Arr.map(queued, (text) => clipToWidth(` ${theme.fg("dim", `Steering: ${sanitizeTerminalLine(Str.split(text, "\n")[0] ?? "")}`)}`, width))];
   }
 
   /** What Pi would show as a notice: a delivery problem, a missing run, or a pending load. */
   private noticeRows(run: SubagentRunView | undefined, width: number): string[] {
     const { theme } = this.options;
-    const row = (tone: "warning" | "muted", text: string) =>
-      clipToWidth(` ${theme.fg(tone, text)}`, width);
+    const row = (tone: "warning" | "muted", text: string) => clipToWidth(` ${theme.fg(tone, text)}`, width);
     const restore = this.clearedSteering.length
-      ? invokeHostCallback(
-          () => formatKeyIds(this.options.keybindings.getKeys("app.message.dequeue").slice(0, 1)),
-          "",
-        )
+      ? invokeHostCallback(() => formatKeyIds(this.options.keybindings.getKeys("app.message.dequeue").slice(0, 1)), "")
       : "";
     return [
       ...(this.notice ? [row("warning", this.notice)] : []),
       ...(this.clearedSteering.length
-        ? keyHintRows(
-            joinKeyHints([
-              restore && keyHint(restore, "Restore to draft"),
-              "Queue cleared, delivery unknown",
-            ]),
-            width,
-            (line) => theme.fg("warning", line),
+        ? keyHintRows(joinKeyHints([restore && keyHint(restore, "Restore to draft"), "Queue cleared, delivery unknown"]), width, (line) =>
+            theme.fg("warning", line),
           )
         : []),
-      ...(!run
-        ? [row("muted", "This subagent is gone")]
-        : !this.loaded
-          ? [row("muted", "Loading conversation…")]
-          : []),
+      ...(!run ? [row("muted", "This subagent is gone")] : !this.loaded ? [row("muted", "Loading conversation…")] : []),
     ];
   }
 
@@ -414,9 +354,7 @@ export class SubagentSessionView implements Component, Focusable {
     const submit = sessionSubmitKind(run);
     return joinKeyHints([
       submit !== "send" && keyHint("Enter", SUBMIT_VERBS[submit]),
-      canInterruptRun(run)
-        ? keyHint(key("app.exit", "C-d"), "Back")
-        : keyHint(key("app.interrupt", "Esc"), "Back"),
+      canInterruptRun(run) ? keyHint(key("app.exit", "C-d"), "Back") : keyHint(key("app.interrupt", "Esc"), "Back"),
     ]);
   }
 }

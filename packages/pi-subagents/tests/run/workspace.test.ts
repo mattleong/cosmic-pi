@@ -29,8 +29,7 @@ import {
 import { stringContaining } from "../support/matchers.ts";
 import * as Str from "effect/String";
 
-const sharedWriter = (overrides: Partial<StartSubagentRequest> = {}) =>
-  repoWriter({ writerWorkspaceModeOverride: "shared-checkout", ...overrides });
+const sharedWriter = (overrides: Partial<StartSubagentRequest> = {}) => repoWriter({ writerWorkspaceModeOverride: "shared-checkout", ...overrides });
 
 describe("writer workspace orchestration", () => {
   it.effect("refuses admission when the acquired writer directory is replaced", () => {
@@ -40,22 +39,15 @@ describe("writer workspace orchestration", () => {
       replaced = true;
     });
     return withService(f.layer, function* (service) {
-      expect(yield* service.start(repoWriter()).pipe(Effect.flip)).toMatchObject({
-        code: "writer_cwd_identity_changed",
-      });
+      expect(yield* service.start(repoWriter()).pipe(Effect.flip)).toMatchObject({ code: "writer_cwd_identity_changed" });
       expect(yield* runViews(service)).toEqual([]);
     });
   });
   it.effect("never launches a writer whose WorktreeCreate hook failed", () => {
     const f = fixture({ worktreeCreate: [{ command: ["setup"] }] });
-    f.hooks.createHookFailure = WorkspaceError.make({
-      operation: "hook",
-      message: "WorktreeCreate hook `setup` timed out after 600s.",
-    });
+    f.hooks.createHookFailure = WorkspaceError.make({ operation: "hook", message: "WorktreeCreate hook `setup` timed out after 600s." });
     return withService(f.layer, function* (service) {
-      expect(yield* service.start(repoWriter()).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_hook_failed",
-      });
+      expect(yield* service.start(repoWriter()).pipe(Effect.flip)).toMatchObject({ code: "workspace_hook_failed" });
       expect(yield* runViews(service)).toEqual([]);
       expect(f.children.controls).toHaveLength(0);
       expect(f.statuses()).toEqual(["discarded"]);
@@ -83,32 +75,21 @@ describe("writer workspace orchestration", () => {
       const worker = path.join(temporary, "worker");
       yield* Effect.promise(() => fs.mkdir(path.join(root, "packages/b"), { recursive: true }));
       yield* Effect.promise(() => fs.mkdir(worker));
-      const leases = yield* WriterLeaseService.pipe(
-        Effect.provide(WriterLeaseService.layer({ agentDirectory: temporary })),
-      );
+      const leases = yield* WriterLeaseService.pipe(Effect.provide(WriterLeaseService.layer({ agentDirectory: temporary })));
       const cwd = yield* leases.canonicalize(root);
       const wrapped = Layer.succeed(WriterLeaseService, {
         ...leases,
-        canonicalize: (directory) =>
-          leases.canonicalize(Fn.pipe(directory, Str.startsWith("/private/")) ? worker : directory),
+        canonicalize: (directory) => leases.canonicalize(Fn.pipe(directory, Str.startsWith("/private/")) ? worker : directory),
         acquire: (input) =>
           leases
             .acquire(input)
-            .pipe(
-              Effect.tap(() =>
-                input.cwd.digest === cwd.digest
-                  ? Effect.withFiber((fiber) => Effect.sync(() => fiber.interruptUnsafe()))
-                  : Effect.void,
-              ),
-            ),
+            .pipe(Effect.tap(() => (input.cwd.digest === cwd.digest ? Effect.withFiber((fiber) => Effect.sync(() => fiber.interruptUnsafe())) : Effect.void))),
       });
       const f = fixture({ sourceCwd: root, writerLeases: wrapped });
       yield* withService(f.layer, function* (service) {
         const id = (yield* stoppedWriter(service, { cwd: root })).workspaceId!;
         const tested = yield* reviewAndPrepare(service, id);
-        const integrating = yield* service
-          .workspaceApply(id, { revisionId: tested.revisionId })
-          .pipe(Effect.forkChild);
+        const integrating = yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.forkChild);
         expect(Exit.isFailure(yield* Fiber.await(integrating))).toBe(true);
         expect(f.entries.get(id)?.status).toBe("prepared");
         const replacement = yield* leases.acquire({ cwd, runId: "replacement" });
@@ -119,15 +100,11 @@ describe("writer workspace orchestration", () => {
   it.effect("refuses script-origin writers before workspace creation or reservations", () => {
     const f = fixture();
     return withService(f.layer, function* (service) {
-      expect(yield* service.startScriptSessionOwned(repoWriter()).pipe(Effect.flip)).toMatchObject({
+      expect(yield* service.startScriptSessionOwned(repoWriter()).pipe(Effect.flip)).toMatchObject({ code: "scripted_subtree_writer_not_supported" });
+      const reader = yield* service.startScriptSessionOwned(request({ cwd: "/repo" }));
+      expect(yield* service.startSessionOwnedFrom(reader.id, request({ writeIntent: "writer" })).pipe(Effect.flip)).toMatchObject({
         code: "scripted_subtree_writer_not_supported",
       });
-      const reader = yield* service.startScriptSessionOwned(request({ cwd: "/repo" }));
-      expect(
-        yield* service
-          .startSessionOwnedFrom(reader.id, request({ writeIntent: "writer" }))
-          .pipe(Effect.flip),
-      ).toMatchObject({ code: "scripted_subtree_writer_not_supported" });
       expect(f.entries.size).toBe(0);
       expect(f.acquired).toEqual([]);
       expect(f.canonicalized).toEqual([]);
@@ -139,10 +116,7 @@ describe("writer workspace orchestration", () => {
     const f = fixture();
     return withService(f.layer, function* (service) {
       const parent = yield* service.start(repoWriter());
-      const child = yield* service.startSessionOwnedFrom(
-        parent.id,
-        request({ cwd: "/wrong-source", writeIntent: "read-only" }),
-      );
+      const child = yield* service.startSessionOwnedFrom(parent.id, request({ cwd: "/wrong-source", writeIntent: "read-only" }));
       expect(child.cwd).toBe(parent.cwd);
       expect(child.workspaceId).toBeUndefined();
       expect(f.children.controls[1]?.launch.cwd).toBe(parent.cwd);
@@ -187,76 +161,58 @@ describe("writer workspace orchestration", () => {
       const id = writer.workspaceId!;
       const tested = yield* reviewAndPrepare(service, id);
       yield* service.workspaceApply(id, { revisionId: tested.revisionId });
-      expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_finished",
-      });
-      expect(
-        yield* service.workspaceRevise(id, "One more change.").pipe(Effect.flip),
-      ).toMatchObject({ code: "workspace_finished" });
+      expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({ code: "workspace_finished" });
+      expect(yield* service.workspaceRevise(id, "One more change.").pipe(Effect.flip)).toMatchObject({ code: "workspace_finished" });
       expect(f.children.controls).toHaveLength(1);
       yield* service.workspaceDiscard(id);
       expect(f.entries.get(id)?.status).toBe("discarded");
     });
   });
 
-  it.effect(
-    "lets only discard follow a stopped integration, releasing the checkout's lease",
-    () => {
-      const f = fixture();
-      f.hooks.integrateStops = true;
-      return withService(f.layer, function* (service) {
-        const writer = yield* completedWriter(service, f);
-        const id = writer.workspaceId!;
-        const tested = yield* reviewAndPrepare(service, id);
-        yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.flip);
-        expect(f.entries.get(id)?.status).toBe("integrating");
-        expect(f.released).toContain("/repo");
-        expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({
-          code: "workspace_finished",
-        });
-        expect(
-          yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.flip),
-        ).toMatchObject({ code: "workspace_finished" });
-        // Only this workspace is stuck: other worktree writers still start.
-        expect((yield* stoppedWriter(service)).workspaceId).toBeDefined();
-        yield* service.workspaceDiscard(id);
-        expect(f.entries.get(id)?.status).toBe("discarded");
-      });
-    },
-  );
+  it.effect("lets only discard follow a stopped integration, releasing the checkout's lease", () => {
+    const f = fixture();
+    f.hooks.integrateStops = true;
+    return withService(f.layer, function* (service) {
+      const writer = yield* completedWriter(service, f);
+      const id = writer.workspaceId!;
+      const tested = yield* reviewAndPrepare(service, id);
+      yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.flip);
+      expect(f.entries.get(id)?.status).toBe("integrating");
+      expect(f.released).toContain("/repo");
+      expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({ code: "workspace_finished" });
+      expect(yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.flip)).toMatchObject({ code: "workspace_finished" });
+      // Only this workspace is stuck: other worktree writers still start.
+      expect((yield* stoppedWriter(service)).workspaceId).toBeDefined();
+      yield* service.workspaceDiscard(id);
+      expect(f.entries.get(id)?.status).toBe("discarded");
+    });
+  });
 
-  it.effect(
-    "rolls a stopped integration back only while no shared-checkout writer edits the checkout",
-    () => {
-      // Directories whose writer-pool lease another session's shared-checkout writer holds.
-      const held = new Set<string>();
-      const f = fixture({ writerLeases: leasesWith(heldElsewhere((cwd) => held.has(cwd))) });
-      f.hooks.integrateStops = true;
-      return withService(f.layer, function* (service) {
-        const id = (yield* stoppedWriter(service)).workspaceId!;
-        const tested = yield* reviewAndPrepare(service, id);
-        yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.flip);
-        expect(f.entries.get(id)?.status).toBe("integrating");
+  it.effect("rolls a stopped integration back only while no shared-checkout writer edits the checkout", () => {
+    // Directories whose writer-pool lease another session's shared-checkout writer holds.
+    const held = new Set<string>();
+    const f = fixture({ writerLeases: leasesWith(heldElsewhere((cwd) => held.has(cwd))) });
+    f.hooks.integrateStops = true;
+    return withService(f.layer, function* (service) {
+      const id = (yield* stoppedWriter(service)).workspaceId!;
+      const tested = yield* reviewAndPrepare(service, id);
+      yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.flip);
+      expect(f.entries.get(id)?.status).toBe("integrating");
 
-        const writer = yield* service.start(sharedWriter({ cwd: "/repo/packages/a" }));
-        expect(yield* service.workspaceDiscard(id).pipe(Effect.flip)).toMatchObject({
-          code: "workspace_target_busy",
-        });
-        yield* service.stop(writer.id);
-        held.add("/repo");
-        expect(yield* service.workspaceDiscard(id).pipe(Effect.flip)).toMatchObject({
-          code: "workspace_target_busy",
-        });
-        expect(f.entries.get(id)?.status).toBe("integrating");
-        expect(f.rollbacks).toEqual([]);
+      const writer = yield* service.start(sharedWriter({ cwd: "/repo/packages/a" }));
+      expect(yield* service.workspaceDiscard(id).pipe(Effect.flip)).toMatchObject({ code: "workspace_target_busy" });
+      yield* service.stop(writer.id);
+      held.add("/repo");
+      expect(yield* service.workspaceDiscard(id).pipe(Effect.flip)).toMatchObject({ code: "workspace_target_busy" });
+      expect(f.entries.get(id)?.status).toBe("integrating");
+      expect(f.rollbacks).toEqual([]);
 
-        held.delete("/repo");
-        yield* service.workspaceDiscard(id);
-        expect(f.rollbacks).toEqual([id]);
-        expect(f.entries.get(id)?.status).toBe("discarded");
-      });
-    },
-  );
+      held.delete("/repo");
+      yield* service.workspaceDiscard(id);
+      expect(f.rollbacks).toEqual([id]);
+      expect(f.entries.get(id)?.status).toBe("discarded");
+    });
+  });
 
   it.effect("pages a review without splitting a character", () => {
     const f = fixture();
@@ -267,10 +223,7 @@ describe("writer workspace orchestration", () => {
     return withService(f.layer, function* (service) {
       const id = (yield* stoppedWriter(service)).workspaceId!;
       const first = yield* service.workspaceReview(id);
-      const second = yield* service.workspaceReview(id, {
-        revisionId: first.revisionId,
-        offset: first.nextOffset!,
-      });
+      const second = yield* service.workspaceReview(id, { revisionId: first.revisionId, offset: first.nextOffset! });
       // A lone surrogate at either edge of a page would be half a character.
       expect(first.text).not.toMatch(/[\uD800-\uDBFF]$/u);
       expect(second.text).not.toMatch(/^[\uDC00-\uDFFF]/u);
@@ -288,12 +241,8 @@ describe("writer workspace orchestration", () => {
       const outcome = yield* service.workspaceApply(id, { revisionId: tested.revisionId });
       expect(f.entries.get(id)?.status).toBe("integrated");
       expect(outcome).toMatchObject({ testing: "parent-tested", leaseReleaseUnconfirmed: true });
-      expect(yield* service.start(repoWriter()).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_integration_quarantined",
-      });
-      expect(yield* service.workspaceApply(other).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_integration_quarantined",
-      });
+      expect(yield* service.start(repoWriter()).pipe(Effect.flip)).toMatchObject({ code: "workspace_integration_quarantined" });
+      expect(yield* service.workspaceApply(other).pipe(Effect.flip)).toMatchObject({ code: "workspace_integration_quarantined" });
     });
   });
 
@@ -301,23 +250,13 @@ describe("writer workspace orchestration", () => {
     const f = fixture();
     return withService(f.layer, function* (service) {
       const parent = yield* service.start(repoWriter());
-      const child = yield* service.startSessionOwnedFrom(
-        parent.id,
-        request({ cwd: parent.cwd, writeIntent: "writer" }),
-      );
+      const child = yield* service.startSessionOwnedFrom(parent.id, request({ cwd: parent.cwd, writeIntent: "writer" }));
       expect(child).toMatchObject({ cwd: parent.cwd, writerWorkspaceMode: "shared-checkout" });
       expect(child.workspaceId).toBeUndefined();
       // A custom agent that asks for a worktree must come from the root.
       expect(
         yield* service
-          .startSessionOwnedFrom(
-            parent.id,
-            request({
-              cwd: parent.cwd,
-              writeIntent: "writer",
-              writerWorkspaceModeOverride: "worktree",
-            }),
-          )
+          .startSessionOwnedFrom(parent.id, request({ cwd: parent.cwd, writeIntent: "writer", writerWorkspaceModeOverride: "worktree" }))
           .pipe(Effect.flip),
       ).toMatchObject({ code: "workspace_nested_writer_unsupported" });
       expect([...f.entries.keys()]).toEqual([parent.workspaceId]);
@@ -331,15 +270,11 @@ describe("writer workspace orchestration", () => {
       expect(readOnly.cwd).toBe("/repo");
       expect(readOnly.workspaceId).toBeUndefined();
       expect(f.entries.size).toBe(0);
-      const failure = yield* service
-        .setWriterWorkspaceMode("shared-checkout", Effect.fail("save failed"))
-        .pipe(Effect.flip);
+      const failure = yield* service.setWriterWorkspaceMode("shared-checkout", Effect.fail("save failed")).pipe(Effect.flip);
       expect(failure).toBe("save failed");
       expect((yield* service.inspectWriterWorkspace).mode).toBe("worktree");
       const save = yield* pauseAt;
-      const saving = yield* service
-        .setWriterWorkspaceMode("shared-checkout", save.pause)
-        .pipe(Effect.forkChild);
+      const saving = yield* service.setWriterWorkspaceMode("shared-checkout", save.pause).pipe(Effect.forkChild);
       yield* Deferred.await(save.entered);
       const starting = yield* service.start(repoWriter()).pipe(Effect.forkChild);
       yield* Deferred.succeed(save.release, undefined);
@@ -348,10 +283,7 @@ describe("writer workspace orchestration", () => {
       expect(writer.cwd).toBe("/repo");
       expect(writer.writerWorkspaceMode).toBe("shared-checkout");
       yield* service.setWriterWorkspaceMode("worktree", Effect.void);
-      expect(yield* runView(service, writer.id)).toMatchObject({
-        cwd: "/repo",
-        writerWorkspaceMode: "shared-checkout",
-      });
+      expect(yield* runView(service, writer.id)).toMatchObject({ cwd: "/repo", writerWorkspaceMode: "shared-checkout" });
     });
   });
 
@@ -359,9 +291,7 @@ describe("writer workspace orchestration", () => {
     const f = fixture();
     return withService(f.layer, function* (service) {
       yield* service.setWriterWorkspaceMode("shared-checkout", Effect.void);
-      const isolated = yield* service.start(
-        repoWriter({ writerWorkspaceModeOverride: "worktree" }),
-      );
+      const isolated = yield* service.start(repoWriter({ writerWorkspaceModeOverride: "worktree" }));
       const shared = yield* service.start(repoWriter());
       expect(isolated).toMatchObject({ writerWorkspaceMode: "worktree" });
       expect(isolated.workspaceId).toBeDefined();
@@ -386,13 +316,7 @@ describe("writer workspace orchestration", () => {
   it.effect("ignores isolation for read-only launches", () => {
     const f = fixture();
     return withService(f.layer, function* (service) {
-      const reader = yield* service.start(
-        request({
-          cwd: "/repo",
-          writeIntent: "read-only",
-          writerWorkspaceModeOverride: "worktree",
-        }),
-      );
+      const reader = yield* service.start(request({ cwd: "/repo", writeIntent: "read-only", writerWorkspaceModeOverride: "worktree" }));
       expect(reader.cwd).toBe("/repo");
       expect(reader.workspaceId).toBeUndefined();
       expect(reader.writerWorkspaceMode).toBeUndefined();
@@ -416,9 +340,7 @@ describe("writer workspace orchestration", () => {
       const reserved = yield* pauseAt;
       gate.cwd = "/repo/packages/a";
       gate.pause = reserved.pause;
-      const launching = yield* service
-        .start(sharedWriter({ cwd: "/repo/packages/a" }))
-        .pipe(Effect.forkChild);
+      const launching = yield* service.start(sharedWriter({ cwd: "/repo/packages/a" })).pipe(Effect.forkChild);
       yield* Deferred.await(reserved.entered);
       expect(yield* integrate.pipe(Effect.flip)).toMatchObject({ code: "workspace_target_busy" });
       yield* Deferred.succeed(reserved.release, undefined);

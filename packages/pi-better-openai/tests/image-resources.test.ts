@@ -27,18 +27,12 @@ describe("OpenAI image resources", () => {
       const { fs, path, root, directory } = yield* tempImages;
       const output = imageOutput({ fs, path, sharp: pngSharp });
       const content = bytes("owned-image-bytes");
-      const persist = output
-        .persistImage(directory, root, content, "png", "provider/id")
-        .pipe(Random.withSeed("collision-seed"));
+      const persist = output.persistImage(directory, root, content, "png", "provider/id").pipe(Random.withSeed("collision-seed"));
 
       const destination = yield* persist;
       expect(yield* fs.exists(destination)).toBe(true);
       expect(Array.from(yield* fs.readFile(destination))).toEqual(Array.from(content));
-      expect(
-        Arr.filter(yield* fs.readDirectory(directory), (name) =>
-          Fn.pipe(name, Str.endsWith(".tmp")),
-        ),
-      ).toEqual([]);
+      expect(Arr.filter(yield* fs.readDirectory(directory), (name) => Fn.pipe(name, Str.endsWith(".tmp")))).toEqual([]);
 
       const collision = yield* output
         .persistImage(directory, root, bytes("replacement"), "png", "provider/id")
@@ -70,23 +64,38 @@ describe("OpenAI image resources", () => {
       });
       const output = imageOutput({ fs: hostileFs, path, sharp: pngSharp });
 
-      const failure = yield* output
-        .persistImage(directory, root, bytes("owned-image-bytes"), "png", "provider/id")
-        .pipe(Effect.flip);
+      const failure = yield* output.persistImage(directory, root, bytes("owned-image-bytes"), "png", "provider/id").pipe(Effect.flip);
 
       expect(failure).toBeInstanceOf(OpenAIImageError);
       expect(failure).toMatchObject({ operation: "save" });
       const publishedDestination = destination;
       if (!publishedDestination) return yield* Effect.die("destination was not published");
-      expect(Array.from(yield* realFs.readFile(publishedDestination))).toEqual(
-        Array.from(foreignBytes),
-      );
-      expect(
-        Arr.filter(yield* realFs.readDirectory(directory), (name) =>
-          Fn.pipe(name, Str.endsWith(".tmp")),
-        ),
-      ).toEqual([]);
+      expect(Array.from(yield* realFs.readFile(publishedDestination))).toEqual(Array.from(foreignBytes));
+      expect(Arr.filter(yield* realFs.readDirectory(directory), (name) => Fn.pipe(name, Str.endsWith(".tmp")))).toEqual([]);
       return undefined;
+    }).pipe(provideBuiltLayer(nodePlatformLayer)),
+  );
+
+  it.effect("cancellation while closing a written image prevents publication", () =>
+    Effect.gen(function* () {
+      const { fs, path, root, directory } = yield* tempImages;
+      const closing = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const delayed = {
+        ...fs,
+        open: (...args: Parameters<typeof fs.open>) =>
+          fs
+            .open(...args)
+            .pipe(Effect.tap(() => Effect.addFinalizer(() => Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(release)))))),
+      } satisfies FileSystem.FileSystem;
+      const output = imageOutput({ fs: delayed, path, sharp: pngSharp });
+      const fiber = yield* output.persistImage(directory, root, bytes("image"), "png", "id").pipe(Effect.forkScoped);
+      yield* Deferred.await(closing);
+      const interruption = yield* Fiber.interrupt(fiber).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(interruption);
+      expect(yield* fs.readDirectory(directory)).toEqual([]);
     }).pipe(provideBuiltLayer(nodePlatformLayer)),
   );
 
@@ -96,28 +105,27 @@ describe("OpenAI image resources", () => {
       const writeStarted = yield* Deferred.make<void>();
       const hostileFs: typeof realFs = Object.assign({}, realFs, {
         open: (...args: Parameters<typeof realFs.open>) =>
-          realFs.open(...args).pipe(
-            Effect.map(
-              (file) =>
-                ({
-                  [FileSystem.FileTypeId]: file[FileSystem.FileTypeId],
-                  stat: file.stat,
-                  seek: file.seek,
-                  sync: file.sync,
-                  read: file.read,
-                  readAlloc: file.readAlloc,
-                  truncate: file.truncate,
-                  write: file.write,
-                  writeAll: (_content: Uint8Array) =>
-                    Deferred.succeed(writeStarted, undefined).pipe(Effect.andThen(Effect.never)),
-                }) satisfies FileSystem.File,
+          realFs
+            .open(...args)
+            .pipe(
+              Effect.map(
+                (file) =>
+                  ({
+                    [FileSystem.FileTypeId]: file[FileSystem.FileTypeId],
+                    stat: file.stat,
+                    seek: file.seek,
+                    sync: file.sync,
+                    read: file.read,
+                    readAlloc: file.readAlloc,
+                    truncate: file.truncate,
+                    write: file.write,
+                    writeAll: (_content: Uint8Array) => Deferred.succeed(writeStarted, undefined).pipe(Effect.andThen(Effect.never)),
+                  }) satisfies FileSystem.File,
+              ),
             ),
-          ),
       });
       const output = imageOutput({ fs: hostileFs, path, sharp: pngSharp });
-      const fiber = yield* output
-        .persistImage(directory, root, bytes("owned-image-bytes"), "png", "provider/id")
-        .pipe(Effect.forkScoped);
+      const fiber = yield* output.persistImage(directory, root, bytes("owned-image-bytes"), "png", "provider/id").pipe(Effect.forkScoped);
 
       yield* Deferred.await(writeStarted);
       yield* Fiber.interrupt(fiber);

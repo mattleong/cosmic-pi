@@ -9,11 +9,7 @@ import * as Str from "effect/String";
 import type { JsonObject, JsonValue } from "pi-cosmic-core";
 import { toolArgumentPreparer } from "pi-cosmic-core/tool-arguments";
 import type { Static } from "typebox";
-import {
-  IMAGE_OUTPUT_FORMATS,
-  IMAGE_SAVE_MODES,
-  ImageOutputFormatSchema,
-} from "../config/schema.ts";
+import { IMAGE_OUTPUT_FORMATS, IMAGE_SAVE_MODES, ImageOutputFormatSchema } from "../config/schema.ts";
 
 export const IMAGE_MODELS = ["gpt-image-2.5-sunburst", "gpt-image-2.5-flare"] as const;
 export const ImageModelSchema = Schema.Literals(IMAGE_MODELS);
@@ -34,11 +30,7 @@ const PROMPT_MAX_LENGTH = 32_768;
 const PATH_MAX_LENGTH = 4_096;
 const MODEL_MAX_LENGTH = 256;
 // Nonblank text is checked by argument preparation: providers such as llama.cpp reject `pattern`.
-const boundedJsonString = (maximum: number) => ({
-  type: "string" as const,
-  minLength: 1,
-  maxLength: maximum,
-});
+const boundedJsonString = (maximum: number) => ({ type: "string" as const, minLength: 1, maxLength: maximum });
 export const TOOL_PARAMS = {
   type: "object",
   properties: {
@@ -47,22 +39,16 @@ export const TOOL_PARAMS = {
       description:
         "When the user gives the prompt, pass their wording unchanged unless they ask you to refine it: the image model expands prompts itself, and rewording changes the request. When you originate the image, write the prompt.",
     },
-    action: {
-      type: "string",
-      enum: IMAGE_ACTIONS,
-      description: "auto (default) lets the image model choose between generate and edit.",
-    },
+    action: { type: "string", enum: IMAGE_ACTIONS, description: "auto (default) lets the image model choose between generate and edit." },
     images: {
       type: "array",
       maxItems: MAX_IMAGE_INPUTS,
       items: boundedJsonString(PATH_MAX_LENGTH),
-      description:
-        "Workspace image files to edit or reference; to edit an earlier result, pass the savedPath of a save=project result.",
+      description: "Workspace image files to edit or reference; to edit an earlier result, pass the savedPath of a save=project result.",
     },
     model: {
       ...boundedJsonString(MODEL_MAX_LENGTH),
-      description:
-        "Mainline Codex model override, for example openai-codex/gpt-6.1-sol. Use imageModel to select the hosted image model.",
+      description: "Mainline Codex model override, for example openai-codex/gpt-6.1-sol. Use imageModel to select the hosted image model.",
     },
     imageModel: {
       type: "string",
@@ -79,8 +65,7 @@ export const TOOL_PARAMS = {
     },
     saveDir: {
       ...boundedJsonString(PATH_MAX_LENGTH),
-      description:
-        "Directory for save=custom, relative to the workspace or ~/; defaults to PI_IMAGE_SAVE_DIR.",
+      description: "Directory for save=custom, relative to the workspace or ~/; defaults to PI_IMAGE_SAVE_DIR.",
     },
   },
   required: ["prompt"],
@@ -88,11 +73,8 @@ export const TOOL_PARAMS = {
 } as const;
 export type ToolParams = Static<typeof TOOL_PARAMS>;
 
-const decodeArgumentsObject = Schema.decodeUnknownOption(
-  Schema.Record(Schema.String, Schema.MutableJson),
-);
-const isBlankEntry = (entry: JsonValue) =>
-  entry === null || (Predicate.isString(entry) && Str.trim(entry).length === 0);
+const decodeArgumentsObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.MutableJson));
+const isBlankEntry = (entry: JsonValue) => entry === null || (Predicate.isString(entry) && Str.trim(entry).length === 0);
 
 // Blank entries in `images` name no file, so they are dropped like blank optional fields.
 const withoutBlankImages = ({ images, ...rest }: JsonObject): JsonObject => {
@@ -102,8 +84,8 @@ const withoutBlankImages = ({ images, ...rest }: JsonObject): JsonObject => {
 };
 
 /**
- * Pi `prepareArguments` hook for openai_image: drops null and blank optional fields and blank
- * image paths, then validates with errors that name the offending field.
+ * Pi `prepareArguments` hook for openai_image: drops null and blank optional fields and blank image paths, then validates with errors that name the offending
+ * field.
  */
 export const prepareImageArguments = Fn.flow(
   decodeArgumentsObject,
@@ -112,10 +94,7 @@ export const prepareImageArguments = Fn.flow(
   Option.getOrUndefined,
   toolArgumentPreparer("openai_image", TOOL_PARAMS),
 );
-export type ImageInput = {
-  readonly data: string;
-  readonly mimeType: string;
-};
+export type ImageInput = { readonly data: string; readonly mimeType: string };
 export const CodexImageDetailsSchema = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
@@ -133,10 +112,7 @@ export const CodexImageDetailsSchema = Schema.Struct({
 export type CodexImageDetails = typeof CodexImageDetailsSchema.Type;
 export type CodexImageResult = CodexImageDetails & { readonly data: string };
 
-export type ExtractedImageResult = Omit<
-  CodexImageResult,
-  "prompt" | "mimeType" | "savedPath" | "model" | "imageModel" | "action" | "outputFormat"
->;
+export type ExtractedImageResult = Omit<CodexImageResult, "prompt" | "mimeType" | "savedPath" | "model" | "imageModel" | "action" | "outputFormat">;
 
 const OpenAIImageOperationSchema = Schema.Literals([
   "auth",
@@ -153,25 +129,17 @@ const OpenAIImageOperationSchema = Schema.Literals([
 ]);
 type OpenAIImageOperation = typeof OpenAIImageOperationSchema.Type;
 
-export class OpenAIImageError extends Schema.TaggedError<
-  OpenAIImageError,
-  { readonly brand: unique symbol }
->()("OpenAIImageError", {
+export class OpenAIImageError extends Schema.TaggedError<OpenAIImageError, { readonly brand: unique symbol }>()("OpenAIImageError", {
   operation: OpenAIImageOperationSchema,
   message: Schema.String,
 }) {}
-export const fail = (operation: OpenAIImageOperation, message: string) =>
-  OpenAIImageError.make({ operation, message });
+export const fail = (operation: OpenAIImageOperation, message: string) => OpenAIImageError.make({ operation, message });
 
 /** How every failure of the OpenAI request itself begins, so presentation can find its cause. */
 export const GENERATION_FAILED = "Image generation failed";
 /** A failure of the request to OpenAI, with its cause: the provider's words where it gave any. */
-export const generationFailure = (operation: OpenAIImageOperation, cause: string) =>
-  fail(operation, `${GENERATION_FAILED}: ${cause}`);
-export const failWith = (operation: OpenAIImageOperation, message: string) => () =>
-  fail(operation, message);
+export const generationFailure = (operation: OpenAIImageOperation, cause: string) => fail(operation, `${GENERATION_FAILED}: ${cause}`);
+export const failWith = (operation: OpenAIImageOperation, message: string) => () => fail(operation, message);
 
 /** Eight random lowercase hex digits, for provider-id fallbacks and file nonces. */
-export const randomHex8 = Effect.map(Random.nextIntBetween(0, 0xffff_ffff), (value) =>
-  Fn.pipe(value.toString(16), Str.padStart(8, "0")),
-);
+export const randomHex8 = Effect.map(Random.nextIntBetween(0, 0xffff_ffff), (value) => Fn.pipe(value.toString(16), Str.padStart(8, "0")));

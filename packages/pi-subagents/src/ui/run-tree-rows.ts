@@ -20,11 +20,7 @@ interface RunTreeWalkRow<Node extends RunTreeNode> extends RunTreeRow<Node> {
 
 const NO_COLLAPSE: ReadonlySet<string> = new Set();
 
-const addChild = <Node extends RunTreeNode>(
-  children: Map<string, Node[]>,
-  parentRunId: string,
-  run: Node,
-): void => {
+const addChild = <Node extends RunTreeNode>(children: Map<string, Node[]>, parentRunId: string, run: Node): void => {
   const siblings = children.get(parentRunId);
   if (siblings) siblings.push(run);
   else children.set(parentRunId, [run]);
@@ -37,32 +33,18 @@ const walkRunTree = <Node extends RunTreeNode>(
   collapsedRunIds: ReadonlySet<string>,
   visit: (row: RunTreeWalkRow<Node>) => void,
 ): void => {
-  const descend = (
-    run: Node,
-    isLastSibling: boolean,
-    ancestorContinues: ReadonlyArray<boolean>,
-    hidden: boolean,
-  ): void => {
+  const descend = (run: Node, isLastSibling: boolean, ancestorContinues: ReadonlyArray<boolean>, hidden: boolean): void => {
     if (visited.has(run.id)) return;
     visited.add(run.id);
     const descendants = children.get(run.id) ?? [];
     visit({ run, isLastSibling, ancestorContinues, hasChildren: descendants.length > 0, hidden });
     const hideChildren = hidden || collapsedRunIds.has(run.id);
-    Arr.forEach(descendants, (child, index) =>
-      descend(
-        child,
-        index === descendants.length - 1,
-        [...ancestorContinues, !isLastSibling],
-        hideChildren,
-      ),
-    );
+    Arr.forEach(descendants, (child, index) => descend(child, index === descendants.length - 1, [...ancestorContinues, !isLastSibling], hideChildren));
   };
   Arr.forEach(roots, (run, index) => descend(run, index === roots.length - 1, [], false));
 };
 
-export const projectRunCardTree = <Node extends RunTreeNode>(
-  runs: ReadonlyArray<Node>,
-): ReadonlyArray<RunTreeRow<Node>> => {
+export const projectRunCardTree = <Node extends RunTreeNode>(runs: ReadonlyArray<Node>): ReadonlyArray<RunTreeRow<Node>> => {
   const byId = new Map<string, Node>();
   for (const run of runs) if (!byId.has(run.id)) byId.set(run.id, run);
   const uniqueRuns = [...byId.values()];
@@ -80,8 +62,7 @@ export const projectRunCardTree = <Node extends RunTreeNode>(
     rows.push({ run, isLastSibling, ancestorContinues });
   };
   walkRunTree(roots, children, visited, NO_COLLAPSE, collect);
-  for (const run of uniqueRuns)
-    if (!visited.has(run.id)) walkRunTree([run], children, visited, NO_COLLAPSE, collect);
+  for (const run of uniqueRuns) if (!visited.has(run.id)) walkRunTree([run], children, visited, NO_COLLAPSE, collect);
   return rows;
 };
 
@@ -109,8 +90,7 @@ export const projectFleetTree = <Node extends RunTreeNode = SubagentRunView>(
   const roots = children.get(visibilityRootId) ?? [];
   walkRunTree(roots, children, visited, collapsedRunIds, ({ hidden, ...row }) => {
     scopedRuns.push(row.run);
-    if (!hidden)
-      rows.push({ ...row, expanded: row.hasChildren && !collapsedRunIds.has(row.run.id) });
+    if (!hidden) rows.push({ ...row, expanded: row.hasChildren && !collapsedRunIds.has(row.run.id) });
   });
   return { runs: scopedRuns, rows };
 };

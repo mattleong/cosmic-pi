@@ -3,8 +3,8 @@ import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import type { OpenAIConfigError } from "../config/store.ts";
 
 /**
- * A settings file that couldn't be read or written, in words: the file as settings show paths, and
- * what to check. The store's own message never reaches the notice.
+ * A settings file that couldn't be read or written, in words: the file as settings show paths, and what to check. The store's own message never reaches the
+ * notice.
  */
 export const saveFailureMessage = (error: OpenAIConfigError, cwd: string): string => {
   const shown = sanitizeTerminalLine(formatDisplayPath(error.path, cwd));

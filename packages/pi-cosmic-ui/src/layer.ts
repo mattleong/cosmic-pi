@@ -33,15 +33,7 @@ export interface CosmicUiApplicationLayerOptions {
 }
 
 export const cosmicUiApplicationLayer = (
-  {
-    ctx,
-    context,
-    cwd,
-    initialTotals,
-    readUsageTotals,
-    projectTrusted,
-    publicationOwner,
-  }: CosmicUiSessionInput,
+  { ctx, context, cwd, initialTotals, readUsageTotals, projectTrusted, publicationOwner }: CosmicUiSessionInput,
   options: CosmicUiApplicationLayerOptions,
 ) => {
   const platform = Layer.merge(nodeFilePlatformLayer, AgentDirectory.layerFromHost(getAgentDir));
@@ -55,21 +47,9 @@ export const cosmicUiApplicationLayer = (
     onChange: options.requestRender,
     onUsageChange: options.invalidateContextUsage,
     canPublish: () => MutableRef.get(publicationOwner),
-  }).pipe(
-    Layer.provide(
-      Layer.merge(
-        CosmicUiConfigStore.layer.pipe(Layer.provide(platform)),
-        RepositoryProbe.layer.pipe(Layer.provide(PiExec.layer)),
-      ),
-    ),
-  );
+  }).pipe(Layer.provide(Layer.merge(CosmicUiConfigStore.layer.pipe(Layer.provide(platform)), RepositoryProbe.layer.pipe(Layer.provide(PiExec.layer)))));
   // Headless sessions retain preferences, but acquire no Activity host binding or clock.
-  return Layer.merge(
-    service,
-    ActivityService.layer(
-      ctx.mode === "tui" ? options.activityHost.serviceOptions() : { publish: () => undefined },
-    ),
-  );
+  return Layer.merge(service, ActivityService.layer(ctx.mode === "tui" ? options.activityHost.serviceOptions() : { publish: () => undefined }));
 };
 
 type CosmicUiApplicationLayer = ReturnType<typeof cosmicUiApplicationLayer>;

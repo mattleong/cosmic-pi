@@ -6,11 +6,7 @@ import { formatCount } from "pi-cosmic-core/display";
 
 const strictObjectOptions = { additionalProperties: false } as const;
 
-const SessionId = Type.String({
-  minLength: 1,
-  maxLength: MAX_IDENTITY_CHARS,
-  description: "The recipient's sessionId from session_list.",
-});
+const SessionId = Type.String({ minLength: 1, maxLength: MAX_IDENTITY_CHARS, description: "The recipient's sessionId from session_list." });
 
 export const SessionListParameters = Type.Object({});
 
@@ -43,18 +39,5 @@ const SESSION_FIELD_ALIASES: ToolFieldAliases = {
 };
 
 /** Pi `prepareArguments` hook for one session tool: dropped placeholders and precise errors. */
-const sessionArgumentPreparer = <P extends TObject>(name: SessionToolName, parameters: P) =>
+export const sessionArgumentPreparer = <P extends TObject>(name: SessionToolName, parameters: P) =>
   toolArgumentPreparer(name, parameters, { aliases: SESSION_FIELD_ALIASES });
-
-export const prepareSessionListArguments = sessionArgumentPreparer(
-  "session_list",
-  SessionListParameters,
-);
-export const prepareSessionSendArguments = sessionArgumentPreparer(
-  "session_send",
-  SessionSendParameters,
-);
-export const prepareSessionReadArguments = sessionArgumentPreparer(
-  "session_read",
-  SessionReadParameters,
-);

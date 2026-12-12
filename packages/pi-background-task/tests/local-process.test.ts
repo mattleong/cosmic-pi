@@ -31,19 +31,12 @@ import { BACKGROUND_TASK_FIELD_BOUNDS } from "../src/task/bounds.ts";
 vi.setConfig({ testTimeout: 60_000 });
 const processTimeout = "20 seconds";
 
-const withLocalProcess = <A, E>(
-  effect: Effect.Effect<A, E, LocalProcess | Scope.Scope>,
-  shell: HostShellSettings = {},
-) => effect.pipe(Effect.scoped, provideBuiltLayer(LocalProcess.layerFor(shell)));
+const withLocalProcess = <A, E>(effect: Effect.Effect<A, E, LocalProcess | Scope.Scope>, shell: HostShellSettings = {}) =>
+  effect.pipe(Effect.scoped, provideBuiltLayer(LocalProcess.layerFor(shell)));
 const spawnProcess = (command: string, overrides: Partial<LocalProcessRequest> = {}) =>
-  LocalProcess.use((processes) =>
-    processes.spawn({ command, cwd: ".", ingressBufferBytes: 64 * 1024, ...overrides }),
-  );
+  LocalProcess.use((processes) => processes.spawn({ command, cwd: ".", ingressBufferBytes: 64 * 1024, ...overrides }));
 const collectUntilExit = (handle: LocalProcessHandle) =>
-  Effect.all(
-    { events: handle.output.pipe(Stream.runCollect), exit: handle.awaitExit },
-    { concurrency: "unbounded" },
-  );
+  Effect.all({ events: handle.output.pipe(Stream.runCollect), exit: handle.awaitExit }, { concurrency: "unbounded" });
 
 const outputText = (events: Iterable<LocalProcessOutput>) =>
   Arr.join(
@@ -52,12 +45,7 @@ const outputText = (events: Iterable<LocalProcessOutput>) =>
   );
 
 const firstOutput = (handle: LocalProcessHandle) =>
-  handle.output.pipe(
-    Stream.take(1),
-    Stream.runCollect,
-    Effect.timeout(processTimeout),
-    Effect.map(outputText),
-  );
+  handle.output.pipe(Stream.take(1), Stream.runCollect, Effect.timeout(processTimeout), Effect.map(outputText));
 
 const processAlive = (pid: number) => signalProcess(pid, 0) === "present";
 
@@ -84,9 +72,7 @@ describe("local process boundary", () => {
       PI_SESSION_FILE: "/private/session.jsonl",
       PI_SESSION_ID: "private",
     };
-    expect(makeBackgroundProcessEnvironment({ PATH: "/bin", ...blocked })).toEqual({
-      PATH: "/bin",
-    });
+    expect(makeBackgroundProcessEnvironment({ PATH: "/bin", ...blocked })).toEqual({ PATH: "/bin" });
 
     const lowerCase = {
       bash_env: "bash",
@@ -100,32 +86,21 @@ describe("local process boundary", () => {
   });
 
   it("puts Pi's tool directory on PATH once", () => {
-    expect(makeBackgroundProcessEnvironment({ PATH: "/usr/bin:/bin" }, "/agent/bin")).toEqual({
-      PATH: "/agent/bin:/usr/bin:/bin",
-    });
-    expect(makeBackgroundProcessEnvironment({ PATH: "/bin:/agent/bin" }, "/agent/bin")).toEqual({
-      PATH: "/bin:/agent/bin",
-    });
+    expect(makeBackgroundProcessEnvironment({ PATH: "/usr/bin:/bin" }, "/agent/bin")).toEqual({ PATH: "/agent/bin:/usr/bin:/bin" });
+    expect(makeBackgroundProcessEnvironment({ PATH: "/bin:/agent/bin" }, "/agent/bin")).toEqual({ PATH: "/bin:/agent/bin" });
     expect(makeBackgroundProcessEnvironment({}, "/agent/bin")).toEqual({ PATH: "/agent/bin" });
   });
 
   it("passes color settings through without requesting color", () => {
-    expect(makeBackgroundProcessEnvironment({ PATH: "/bin" }, "/agent/bin")).not.toHaveProperty(
-      "FORCE_COLOR",
-    );
+    expect(makeBackgroundProcessEnvironment({ PATH: "/bin" }, "/agent/bin")).not.toHaveProperty("FORCE_COLOR");
     for (const color of [{ FORCE_COLOR: "0" }, { FORCE_COLOR: "3" }, { NO_COLOR: "1" }])
-      expect(makeBackgroundProcessEnvironment({ PATH: "/bin", ...color })).toEqual({
-        PATH: "/bin",
-        ...color,
-      });
+      expect(makeBackgroundProcessEnvironment({ PATH: "/bin", ...color })).toEqual({ PATH: "/bin", ...color });
   });
 
   it.live("runs commands in bash when no shell is configured", () =>
     withLocalProcess(
       Effect.gen(function* () {
-        const result = yield* collectUntilExit(
-          yield* spawnProcess("[[ 1 == 1 ]] && echo {1..3} && [[ ! -o posix ]] && echo bash"),
-        );
+        const result = yield* collectUntilExit(yield* spawnProcess("[[ 1 == 1 ]] && echo {1..3} && [[ ! -o posix ]] && echo bash"));
         expect(result.exit.exitCode).toBe(0);
         expect(outputText(result.events)).toBe("1 2 3\nbash\n");
       }),
@@ -134,20 +109,11 @@ describe("local process boundary", () => {
 
   it.live("runs Pi's shell with Pi's command prefix", () =>
     Effect.gen(function* () {
-      const prefixed = yield* withLocalProcess(
-        Effect.flatMap(spawnProcess('echo "$greeting"'), collectUntilExit),
-        { commandPrefix: "greeting=hello" },
-      );
+      const prefixed = yield* withLocalProcess(Effect.flatMap(spawnProcess('echo "$greeting"'), collectUntilExit), { commandPrefix: "greeting=hello" });
       expect(outputText(prefixed.events)).toBe("hello\n");
 
       const shell = yield* echoingShell;
-      const custom = yield* withLocalProcess(
-        Effect.flatMap(spawnProcess("build"), collectUntilExit),
-        {
-          shellPath: shell,
-          commandPrefix: "setup",
-        },
-      );
+      const custom = yield* withLocalProcess(Effect.flatMap(spawnProcess("build"), collectUntilExit), { shellPath: shell, commandPrefix: "setup" });
       expect(outputText(custom.events)).toBe("ran:setup\nbuild");
     }).pipe(Effect.scoped),
   );
@@ -155,10 +121,10 @@ describe("local process boundary", () => {
   it.live("lets the package shellPath replace Pi's shell and command prefix", () =>
     Effect.gen(function* () {
       const shell = yield* echoingShell;
-      const result = yield* withLocalProcess(
-        Effect.flatMap(spawnProcess("build", { shellPath: shell }), collectUntilExit),
-        { shellPath: "/bin/bash", commandPrefix: "exit 9" },
-      );
+      const result = yield* withLocalProcess(Effect.flatMap(spawnProcess("build", { shellPath: shell }), collectUntilExit), {
+        shellPath: "/bin/bash",
+        commandPrefix: "exit 9",
+      });
       expect(result.exit.exitCode).toBe(0);
       expect(outputText(result.events)).toBe("ran:build");
     }).pipe(Effect.scoped),
@@ -166,25 +132,15 @@ describe("local process boundary", () => {
 
   it.live("finds the package shellPath as Node's shell option does", () =>
     Effect.gen(function* () {
-      const bare = yield* withLocalProcess(
-        Effect.flatMap(spawnProcess('echo "$0"', { shellPath: "sh" }), collectUntilExit),
-        { commandPrefix: "exit 9" },
-      );
+      const bare = yield* withLocalProcess(Effect.flatMap(spawnProcess('echo "$0"', { shellPath: "sh" }), collectUntilExit), { commandPrefix: "exit 9" });
       expect(bare.exit.exitCode).toBe(0);
       expect(outputText(bare.events)).toBe("sh\n");
 
       const shell = yield* echoingShell;
-      const relative = yield* withLocalProcess(
-        Effect.flatMap(
-          spawnProcess("build", { shellPath: "./shell", cwd: nodePath.dirname(shell) }),
-          collectUntilExit,
-        ),
-      );
+      const relative = yield* withLocalProcess(Effect.flatMap(spawnProcess("build", { shellPath: "./shell", cwd: nodePath.dirname(shell) }), collectUntilExit));
       expect(outputText(relative.events)).toBe("ran:build");
 
-      const missing = yield* withLocalProcess(
-        spawnProcess("true", { shellPath: "no-such-shell-for-tasks" }).pipe(Effect.flip),
-      );
+      const missing = yield* withLocalProcess(spawnProcess("true", { shellPath: "no-such-shell-for-tasks" }).pipe(Effect.flip));
       expect(missing.message).toContain("no-such-shell-for-tasks");
     }).pipe(Effect.scoped),
   );
@@ -193,9 +149,7 @@ describe("local process boundary", () => {
     withLocalProcess(
       Effect.gen(function* () {
         // The task ignores SIGTERM, so only the end of its input lets it exit before a forced stop.
-        const handle = yield* spawnProcess(
-          "trap '' TERM; printf ready; cat >/dev/null; printf ' input ended'",
-        );
+        const handle = yield* spawnProcess("trap '' TERM; printf ready; cat >/dev/null; printf ' input ended'");
         expect(yield* firstOutput(handle)).toBe("ready");
         yield* handle.terminate("graceful");
         const rest = yield* collectUntilExit(handle).pipe(Effect.timeout(processTimeout));
@@ -209,9 +163,7 @@ describe("local process boundary", () => {
     withLocalProcess(
       Effect.gen(function* () {
         // Like esbuild --watch, this exits as soon as its input ends.
-        const handle = yield* spawnProcess(
-          `node -e "process.stdin.on('end', () => process.exit(3)); process.stdin.resume(); process.stdout.write('ready')"`,
-        );
+        const handle = yield* spawnProcess(`node -e "process.stdin.on('end', () => process.exit(3)); process.stdin.resume(); process.stdout.write('ready')"`);
         expect(yield* firstOutput(handle)).toBe("ready");
         const early = yield* handle.awaitExit.pipe(Effect.timeoutOption("300 millis"));
         expect(Option.isNone(early)).toBe(true);
@@ -225,9 +177,7 @@ describe("local process boundary", () => {
   it.live("captures stdout, stderr, and exit", () =>
     withLocalProcess(
       Effect.gen(function* () {
-        const handle = yield* spawnProcess(
-          `node -e "process.stdout.write('out'); process.stderr.write('err')"`,
-        );
+        const handle = yield* spawnProcess(`node -e "process.stdout.write('out'); process.stderr.write('err')"`);
         const result = yield* collectUntilExit(handle);
         expect(result.exit.exitCode).toBe(0);
         const output = Arr.join(
@@ -249,9 +199,7 @@ describe("local process boundary", () => {
         const lineBytes = utf8ByteLength(line);
         const lines = Math.floor((BACKGROUND_TASK_FIELD_BOUNDS.maxCommandBytes - 64) / lineBytes);
         const command = `cat <<'EOF' | wc -c\n${Fn.pipe(line, Str.repeat(lines))}EOF\n`;
-        expect(utf8ByteLength(command)).toBeLessThanOrEqual(
-          BACKGROUND_TASK_FIELD_BOUNDS.maxCommandBytes,
-        );
+        expect(utf8ByteLength(command)).toBeLessThanOrEqual(BACKGROUND_TASK_FIELD_BOUNDS.maxCommandBytes);
         const result = yield* collectUntilExit(yield* spawnProcess(command));
         expect(result.exit.exitCode).toBe(0);
         expect(Number(Str.trim(outputText(result.events)))).toBe(lines * lineBytes);
@@ -262,11 +210,7 @@ describe("local process boundary", () => {
   it.live("redacts the command when its shell cannot start", () =>
     withLocalProcess(
       Effect.gen(function* () {
-        const result = yield* Effect.result(
-          spawnProcess("echo api_key=FAKE_SECRET_123", {
-            shellPath: "/definitely/missing/pi-background-shell",
-          }),
-        );
+        const result = yield* Effect.result(spawnProcess("echo api_key=FAKE_SECRET_123", { shellPath: "/definitely/missing/pi-background-shell" }));
         expect(Result.isFailure(result)).toBe(true);
         if (Result.isFailure(result)) {
           expect(result.failure.reason).toBe("spawn");
@@ -282,10 +226,7 @@ describe("local process boundary", () => {
       Effect.gen(function* () {
         const producedBytes = 2_000;
         const ingressBufferBytes = 1_024;
-        const handle = yield* spawnProcess(
-          `node -e "process.stdout.write('A'.repeat(${producedBytes}))"`,
-          { ingressBufferBytes },
-        );
+        const handle = yield* spawnProcess(`node -e "process.stdout.write('A'.repeat(${producedBytes}))"`, { ingressBufferBytes });
         const result = yield* collectUntilExit(handle);
         expect(result.exit.exitCode).toBe(0);
         const deliveredBytes = Arr.reduce(
@@ -328,21 +269,19 @@ describe("local process boundary", () => {
     }),
   );
 
-  it.live(
-    "a graceful stop keeps the group's grace window after a compound command's leader exits",
-    () =>
-      withLocalProcess(
-        Effect.gen(function* () {
-          const handle = yield* spawnProcess(
-            `node -e "process.on('SIGTERM', () => setTimeout(() => { process.stdout.write('cleaned'); process.exit(0) }, 200)); process.stdout.write('ready'); setInterval(() => {}, 1000)"; true`,
-          );
-          expect(yield* firstOutput(handle)).toBe("ready");
-          yield* handle.terminate("graceful");
-          const result = yield* collectUntilExit(handle).pipe(Effect.timeout(processTimeout));
-          expect(result.exit).toEqual({ exitCode: null, signal: "SIGTERM" });
-          expect(outputText(result.events)).toContain("cleaned");
-        }),
-      ),
+  it.live("a graceful stop keeps the group's grace window after a compound command's leader exits", () =>
+    withLocalProcess(
+      Effect.gen(function* () {
+        const handle = yield* spawnProcess(
+          `node -e "process.on('SIGTERM', () => setTimeout(() => { process.stdout.write('cleaned'); process.exit(0) }, 200)); process.stdout.write('ready'); setInterval(() => {}, 1000)"; true`,
+        );
+        expect(yield* firstOutput(handle)).toBe("ready");
+        yield* handle.terminate("graceful");
+        const result = yield* collectUntilExit(handle).pipe(Effect.timeout(processTimeout));
+        expect(result.exit).toEqual({ exitCode: null, signal: "SIGTERM" });
+        expect(outputText(result.events)).toContain("cleaned");
+      }),
+    ),
   );
 
   it.live("force ends a graceful stop's group grace window and kills lingering descendants", () =>
@@ -375,16 +314,11 @@ describe("local process boundary", () => {
   it.live("counts queued output as dropped when its delivery is abandoned", () =>
     withLocalProcess(
       Effect.gen(function* () {
-        const handle = yield* spawnProcess(
-          `node -e "process.stdout.write('A'.repeat(1000)); setTimeout(() => {}, 200)"`,
-        );
+        const handle = yield* spawnProcess(`node -e "process.stdout.write('A'.repeat(1000)); setTimeout(() => {}, 200)"`);
         yield* handle.awaitExit;
         yield* handle.abandonOutput;
         expect(handle.droppedOutputBytes()).toBe(1000);
-        const delivered = yield* handle.output.pipe(
-          Stream.runCollect,
-          Effect.timeout(processTimeout),
-        );
+        const delivered = yield* handle.output.pipe(Stream.runCollect, Effect.timeout(processTimeout));
         expect([...delivered]).toEqual([]);
       }),
     ),
@@ -394,15 +328,11 @@ describe("local process boundary", () => {
     withLocalProcess(
       Effect.gen(function* () {
         // Separate streams guarantee two events, both queued before the reader's first pull.
-        const handle = yield* spawnProcess(
-          `node -e "process.stdout.write('A'.repeat(100)); process.stderr.write('B'.repeat(200)); setTimeout(() => {}, 200)"`,
-        );
+        const handle = yield* spawnProcess(`node -e "process.stdout.write('A'.repeat(100)); process.stderr.write('B'.repeat(200)); setTimeout(() => {}, 200)"`);
         yield* handle.awaitExit;
         const received = yield* Deferred.make<LocalProcessOutput>();
         const reader = yield* handle.output.pipe(
-          Stream.runForEach((event) =>
-            Deferred.succeed(received, event).pipe(Effect.andThen(Effect.never)),
-          ),
+          Stream.runForEach((event) => Deferred.succeed(received, event).pipe(Effect.andThen(Effect.never))),
           Effect.forkScoped({ startImmediately: true }),
         );
         const first = yield* Deferred.await(received).pipe(Effect.timeout(processTimeout));
@@ -419,10 +349,7 @@ describe("local process boundary", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const marker = path.join(
-          yield* fs.makeTempDirectoryScoped({ prefix: "bg-abandon-" }),
-          "abandoned",
-        );
+        const marker = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "bg-abandon-" }), "abandoned");
         // The command writes only once the marker exists, after the test abandons delivery.
         const handle = yield* spawnProcess(
           `node -e "const fs = require('node:fs'); const poll = setInterval(() => { if (!fs.existsSync(process.argv[1])) return; clearInterval(poll); process.stdout.write('C'.repeat(150)); }, 10)" '${marker}'`,

@@ -2,11 +2,7 @@ import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import {
-  captureHostSignal,
-  isProjectTrusted,
-  notifyAtHostBoundary,
-} from "pi-cosmic-core/host-session";
+import { captureHostSignal, isProjectTrusted, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { clipText } from "pi-cosmic-core/display";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { type ExtensionSubcommand } from "pi-cosmic-core/host-command";
@@ -19,18 +15,10 @@ import {
   type SettingsCommandOwner,
 } from "pi-cosmic-ui/boundary/host-settings-command";
 import { OwnedSurfaceOutcome } from "pi-cosmic-ui/boundary/host-surface";
-import {
-  captureCodePreviewSessionCapability,
-  hasCodePreviewSessionCapability,
-  rejectInactiveCodePreviewSession,
-} from "../application/capability";
+import { captureCodePreviewSessionCapability, hasCodePreviewSessionCapability, rejectInactiveCodePreviewSession } from "../application/capability";
 import { CODE_PREVIEW_SETTING_KEYS, type CodePreviewSettings } from "../config/schema";
 import { codePreviewSettings } from "../config/state";
-import {
-  formatSettingsSaveError,
-  getSettingsPath,
-  type LoadSettingsOptions,
-} from "../config/store";
+import { formatSettingsSaveError, getSettingsPath, type LoadSettingsOptions } from "../config/store";
 import { formatSettingValue, updateSetting } from "../config/values";
 import { SETTING_ITEM_DEFINITIONS, type SettingItemDefinition } from "./ui/registry";
 
@@ -43,13 +31,9 @@ const SCRIPTED_SETTINGS = Arr.flatMap(CODE_PREVIEW_SETTING_KEYS, (id) => {
 // A rejected value is quoted only as far as a notice can show it.
 const REJECTED_VALUE_COLUMNS = 24;
 
-const config = (): CodePreviewSettings | undefined =>
-  hasCodePreviewSessionCapability() ? codePreviewSettings : undefined;
+const config = (): CodePreviewSettings | undefined => (hasCodePreviewSessionCapability() ? codePreviewSettings : undefined);
 
-const loadOptions = (ctx: ExtensionCommandContext): LoadSettingsOptions => ({
-  projectCwd: ctx.cwd,
-  projectTrusted: isProjectTrusted(ctx),
-});
+const loadOptions = (ctx: ExtensionCommandContext): LoadSettingsOptions => ({ projectCwd: ctx.cwd, projectTrusted: isProjectTrusted(ctx) });
 
 const captureAuthority = (): (() => boolean) => {
   const captured = captureCodePreviewSessionCapability();
@@ -58,19 +42,11 @@ const captureAuthority = (): (() => boolean) => {
 
 type LoadSettingsPanel = () => Promise<typeof import("./panel")>;
 
-export function codePreviewSettingsSubcommand(
-  loadPanel: LoadSettingsPanel = () => import("./panel"),
-): ExtensionSubcommand {
-  return withInvocationAuthority(captureAuthority, (isCurrent, owner) =>
-    codePreviewSettingsCommand(isCurrent, owner, loadPanel),
-  );
+export function codePreviewSettingsSubcommand(loadPanel: LoadSettingsPanel = () => import("./panel")): ExtensionSubcommand {
+  return withInvocationAuthority(captureAuthority, (isCurrent, owner) => codePreviewSettingsCommand(isCurrent, owner, loadPanel));
 }
 
-function codePreviewSettingsCommand(
-  isCurrent: () => boolean,
-  owner: SettingsCommandOwner,
-  loadPanel: LoadSettingsPanel,
-): ExtensionSubcommand {
+function codePreviewSettingsCommand(isCurrent: () => boolean, owner: SettingsCommandOwner, loadPanel: LoadSettingsPanel): ExtensionSubcommand {
   // Each invocation owns its captured signal, including the shared command's late notifications.
   // The live context getter may expose another turn's signal after the panel import settles.
   let operationSignal: AbortSignal | undefined;
@@ -99,13 +75,7 @@ function codePreviewSettingsCommand(
       return settingsStatusText({
         title: "Code Previews settings",
         sections: [
-          {
-            rows: Arr.map(SCRIPTED_SETTINGS, (setting) => ({
-              id: setting.id,
-              label: setting.label,
-              value: formatSettingValue(current, setting.id),
-            })),
-          },
+          { rows: Arr.map(SCRIPTED_SETTINGS, (setting) => ({ id: setting.id, label: setting.label, value: formatSettingValue(current, setting.id) })) },
         ],
         notes: [`Settings file: ${formatDisplayPath(getSettingsPath(), ctx.cwd)}`],
       });
@@ -117,23 +87,12 @@ function codePreviewSettingsCommand(
       const previous = codePreviewSettings;
       const updated = updateSetting(previous, id, value);
       if (!setting || formatSettingValue(updated, setting.id) !== value)
-        return Promise.resolve(
-          Result.fail({
-            message: `${id} ${setting?.rule ?? `can't be set to ${clipText(value, REJECTED_VALUE_COLUMNS)}`}`,
-          }),
-        );
+        return Promise.resolve(Result.fail({ message: `${id} ${setting?.rule ?? `can't be set to ${clipText(value, REJECTED_VALUE_COLUMNS)}`}` }));
       const options = loadOptions(ctx);
       return loadPanel()
         .then((panel) => {
           if (!operationIsCurrent()) return rejectInactiveCodePreviewSession("settings");
-          return panel.persistSettingsChange(
-            updated,
-            previous,
-            options,
-            undefined,
-            operationIsCurrent,
-            [setting.id],
-          );
+          return panel.persistSettingsChange(updated, previous, options, undefined, operationIsCurrent, [setting.id]);
         })
         .then(
           () => Result.succeed(undefined),
@@ -142,11 +101,9 @@ function codePreviewSettingsCommand(
     },
     open: (ctx, session) => {
       const captured = captureHostSignal(ctx);
-      if (!Predicate.isTagged(captured, "Captured"))
-        return Promise.resolve(OwnedSurfaceOutcome.Blocked());
+      if (!Predicate.isTagged(captured, "Captured")) return Promise.resolve(OwnedSurfaceOutcome.Blocked());
       operationSignal = captured.signal;
-      if (!operationIsCurrent() || !session.config())
-        return Promise.resolve(OwnedSurfaceOutcome.Blocked());
+      if (!operationIsCurrent() || !session.config()) return Promise.resolve(OwnedSurfaceOutcome.Blocked());
       const options = loadOptions(ctx);
       return loadPanel()
         .then(({ createCodePreviewSettingsModel }) => {

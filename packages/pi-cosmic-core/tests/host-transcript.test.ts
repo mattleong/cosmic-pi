@@ -4,11 +4,9 @@ import { describe, expect, it } from "@effect/vitest";
 import { latestAssistantText } from "../src/host-transcript.ts";
 import { sessionMessageEntryFixture } from "../src/testing/session.ts";
 
-const assistant = (...args: Parameters<typeof fauxAssistantMessage>): SessionEntry =>
-  sessionMessageEntryFixture(fauxAssistantMessage(...args));
+const assistant = (...args: Parameters<typeof fauxAssistantMessage>): SessionEntry => sessionMessageEntryFixture(fauxAssistantMessage(...args));
 
-const user = (text: string): SessionEntry =>
-  sessionMessageEntryFixture({ role: "user", content: [{ type: "text", text }], timestamp: 0 });
+const user = (text: string): SessionEntry => sessionMessageEntryFixture({ role: "user", content: [{ type: "text", text }], timestamp: 0 });
 
 describe("latest assistant text", () => {
   it("joins the text parts of the latest assistant message on the branch", () => {
@@ -18,10 +16,7 @@ describe("latest assistant text", () => {
       { type: "text", text: "Second part." },
     ]);
     const branch = [assistant("Older reply."), latest, user("Hi")];
-    expect(latestAssistantText(branch, 1024)).toEqual({
-      text: "First part. Second part.",
-      truncated: false,
-    });
+    expect(latestAssistantText(branch, 1024)).toEqual({ text: "First part. Second part.", truncated: false });
   });
 
   it("skips an aborted message without content", () => {

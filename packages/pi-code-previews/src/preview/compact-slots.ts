@@ -8,16 +8,9 @@ import { withLastComponent } from "./tool-timing";
 
 export type CompactSlot = "call" | "result";
 
-export class CompactSlotDrawFailure extends Schema.TaggedError<
-  CompactSlotDrawFailure,
-  { readonly brand: unique symbol }
->()("CompactSlotDrawFailure", {}) {}
+export class CompactSlotDrawFailure extends Schema.TaggedError<CompactSlotDrawFailure, { readonly brand: unique symbol }>()("CompactSlotDrawFailure", {}) {}
 
-type Entry = {
-  component: Component | undefined;
-  body: Component | undefined;
-  failed: boolean;
-};
+type Entry = { component: Component | undefined; body: Component | undefined; failed: boolean };
 
 export class CompactSlots<TArgs, TDetails, TState> {
   private readonly entries = new Map<string, Entry>();
@@ -30,10 +23,7 @@ export class CompactSlots<TArgs, TDetails, TState> {
     return entry;
   }
 
-  update(
-    context: ToolRenderContext<TState, TArgs>,
-    result: AgentToolResult<TDetails> | undefined,
-  ): void {
+  update(context: ToolRenderContext<TState, TArgs>, result: AgentToolResult<TDetails> | undefined): void {
     const inputs = [
       context.args,
       result?.content,

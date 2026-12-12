@@ -12,14 +12,10 @@ export interface CodePreviewSchedulerServiceContract {
   readonly schedule: (interval: number, task: () => void) => () => void;
 }
 
-const invokeCodePreviewCallback = (task: () => void): Effect.Effect<void> =>
-  Effect.sync(() => invokeHostCallback(task, undefined));
+const invokeCodePreviewCallback = (task: () => void): Effect.Effect<void> => Effect.sync(() => invokeHostCallback(task, undefined));
 
 export const previewScheduleEffect = (interval: number, task: () => void) =>
-  invokeCodePreviewCallback(task).pipe(
-    Effect.schedule(Schedule.fixed(Duration.millis(interval))),
-    Effect.asVoid,
-  );
+  invokeCodePreviewCallback(task).pipe(Effect.schedule(Schedule.fixed(Duration.millis(interval))), Effect.asVoid);
 
 const makeScheduler = Effect.gen(function* () {
   const run = yield* FiberSet.makeRuntime();
@@ -31,15 +27,13 @@ const makeScheduler = Effect.gen(function* () {
     return () => fiber.interruptUnsafe();
   };
   return CodePreviewSchedulerService.of({
-    defer: (task) =>
-      start(takeTurn(Effect.yieldNow.pipe(Effect.andThen(invokeCodePreviewCallback(task))))),
+    defer: (task) => start(takeTurn(Effect.yieldNow.pipe(Effect.andThen(invokeCodePreviewCallback(task))))),
     schedule: (interval, task) => start(previewScheduleEffect(interval, task)),
   });
 });
 
-export class CodePreviewSchedulerService extends Context.Service<
-  CodePreviewSchedulerService,
-  CodePreviewSchedulerServiceContract
->()("pi-code-previews/application/scheduler/CodePreviewSchedulerService") {
+export class CodePreviewSchedulerService extends Context.Service<CodePreviewSchedulerService, CodePreviewSchedulerServiceContract>()(
+  "pi-code-previews/application/scheduler/CodePreviewSchedulerService",
+) {
   static readonly layer = Layer.effect(this, makeScheduler);
 }

@@ -1,9 +1,4 @@
-import type {
-  ExtensionContext,
-  ExtensionUIContext,
-  KeybindingsManager,
-  Theme,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, ExtensionUIContext, KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import type { Component, Focusable, OverlayHandle, TUI } from "@earendil-works/pi-tui";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -37,11 +32,7 @@ export interface OwnedSurfaceOptions<A> {
   readonly onControl?: (close: () => void) => void;
 }
 
-export type OwnedSurfaceOutcome<A> = Data.TaggedEnum<{
-  Settled: { readonly value: A };
-  Blocked: Record<never, never>;
-  Failed: { readonly cause: unknown };
-}>;
+export type OwnedSurfaceOutcome<A> = Data.TaggedEnum<{ Settled: { readonly value: A }; Blocked: Record<never, never>; Failed: { readonly cause: unknown } }>;
 
 interface OwnedSurfaceOutcomeDefinition extends Data.TaggedEnum.WithGenerics<1> {
   readonly taggedEnum: OwnedSurfaceOutcome<this["A"]>;
@@ -49,20 +40,15 @@ interface OwnedSurfaceOutcomeDefinition extends Data.TaggedEnum.WithGenerics<1> 
 
 export const OwnedSurfaceOutcome = Data.taggedEnum<OwnedSurfaceOutcomeDefinition>();
 
-export class OwnedSurfaceError extends Schema.TaggedError<
-  OwnedSurfaceError,
-  { readonly brand: unique symbol }
->()("OwnedSurfaceError", { reason: Schema.Literals(["blocked", "failed"]) }) {}
+export class OwnedSurfaceError extends Schema.TaggedError<OwnedSurfaceError, { readonly brand: unique symbol }>()("OwnedSurfaceError", {
+  reason: Schema.Literals(["blocked", "failed"]),
+}) {}
 
-export const hasCustomSurface = (ctx: {
-  readonly mode: ExtensionContext["mode"];
-  readonly ui: { readonly custom: unknown };
-}): boolean =>
+export const hasCustomSurface = (ctx: { readonly mode: ExtensionContext["mode"]; readonly ui: { readonly custom: unknown } }): boolean =>
   invokeHostCallback(() => ctx.mode === "tui" && Predicate.isFunction(ctx.ui.custom), false);
 
 const inert = (): OwnedSurfaceComponent => ({ render: () => [], invalidate() {} });
-const attempt = (callback: (() => void) | undefined) =>
-  invokeHostCallback(() => callback?.(), undefined);
+const attempt = (callback: (() => void) | undefined) => invokeHostCallback(() => callback?.(), undefined);
 
 function mountOwnedSurface<A>(
   ctx: { readonly ui: ExtensionUIContext },
@@ -131,12 +117,7 @@ function mountOwnedSurface<A>(
     requested ??= { value };
     tryDone();
   };
-  const factory = (
-    tui: TUI,
-    theme: Theme,
-    keybindings: KeybindingsManager,
-    done: (value: A) => void,
-  ) => {
+  const factory = (tui: TUI, theme: Theme, keybindings: KeybindingsManager, done: (value: A) => void) => {
     if (factoryInvoked) {
       close();
       return inert();
@@ -174,15 +155,7 @@ function mountOwnedSurface<A>(
       Match.value(placement).pipe(
         Match.when("inline", () => undefined),
         Match.when("overlay", () => ({ overlay: true, onHandle })),
-        Match.orElse(() => ({
-          overlay: true,
-          overlayOptions: viewport?.overlayOptions ?? {
-            anchor: "top-left",
-            width: 1,
-            maxHeight: 0,
-          },
-          onHandle,
-        })),
+        Match.orElse(() => ({ overlay: true, overlayOptions: viewport?.overlayOptions ?? { anchor: "top-left", width: 1, maxHeight: 0 }, onHandle })),
       ),
     );
     void Promise.resolve(opened).then(
@@ -195,10 +168,7 @@ function mountOwnedSurface<A>(
   return close;
 }
 
-export const openOwnedSurface = <A>(
-  ctx: { readonly ui: ExtensionUIContext },
-  options: OwnedSurfaceOptions<A>,
-): Effect.Effect<A, OwnedSurfaceError> =>
+export const openOwnedSurface = <A>(ctx: { readonly ui: ExtensionUIContext }, options: OwnedSurfaceOptions<A>): Effect.Effect<A, OwnedSurfaceError> =>
   Effect.callback<A, OwnedSurfaceError>((resume) => {
     const close = mountOwnedSurface(ctx, options, (outcome) =>
       resume(
@@ -212,23 +182,15 @@ export const openOwnedSurface = <A>(
     return Effect.sync(close);
   });
 
-export const openOwnedSurfacePromise = <A>(
-  ctx: { readonly ui: ExtensionUIContext },
-  options: OwnedSurfaceOptions<A>,
-): Promise<OwnedSurfaceOutcome<A>> =>
+export const openOwnedSurfacePromise = <A>(ctx: { readonly ui: ExtensionUIContext }, options: OwnedSurfaceOptions<A>): Promise<OwnedSurfaceOutcome<A>> =>
   Effect.runPromise(
     Effect.callback<OwnedSurfaceOutcome<A>>((resume) => {
       mountOwnedSurface(ctx, options, (outcome) => resume(Effect.succeed(outcome)));
     }),
   );
 
-export const openCommandSurface = (
-  ctx: { readonly ui: ExtensionUIContext },
-  options: Omit<OwnedSurfaceOptions<undefined>, "closedValue">,
-): Promise<void> =>
-  openOwnedSurfacePromise<undefined>(ctx, { ...options, closedValue: undefined }).then(
-    (outcome) => {
-      if (OwnedSurfaceOutcome.$is("Failed")(outcome)) throw outcome.cause;
-      return undefined;
-    },
-  );
+export const openCommandSurface = (ctx: { readonly ui: ExtensionUIContext }, options: Omit<OwnedSurfaceOptions<undefined>, "closedValue">): Promise<void> =>
+  openOwnedSurfacePromise<undefined>(ctx, { ...options, closedValue: undefined }).then((outcome) => {
+    if (OwnedSurfaceOutcome.$is("Failed")(outcome)) throw outcome.cause;
+    return undefined;
+  });

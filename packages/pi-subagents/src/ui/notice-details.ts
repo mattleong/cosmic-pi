@@ -49,15 +49,9 @@ const PeerNoticeDetailsSchema = Schema.Struct({
   kind: Schema.Literal("peers"),
   /** The receiving run's own role, such as `read-only`. */
   ownership: Schema.optionalKey(Name),
-  peers: Schema.Array(
-    Schema.Struct({
-      id: AgentIdSchema,
-      name: Name,
-      ownership: Name,
-      state: Name,
-      task: Schema.optionalKey(Fact),
-    }),
-  ).check(Schema.isMaxLength(MAX_NOTICE_PEERS)),
+  peers: Schema.Array(Schema.Struct({ id: AgentIdSchema, name: Name, ownership: Name, state: Name, task: Schema.optionalKey(Fact) })).check(
+    Schema.isMaxLength(MAX_NOTICE_PEERS),
+  ),
   total: Count,
 });
 export type PeerNoticeDetails = typeof PeerNoticeDetailsSchema.Type;
@@ -95,28 +89,17 @@ export const NoticeDetailsSchema = Schema.Union([
 ]);
 export type NoticeDetails = typeof NoticeDetailsSchema.Type;
 
-/**
- * A display name, one line and bounded only for safety: run names are shorter, so a heading gets
- * the whole name and cuts it to its width itself.
- */
-export const displayName = (name: string): string =>
-  clipText(sanitizeTerminalLine(name), MAX_NOTICE_NAME_CHARS);
+/** A display name, one line and bounded only for safety: run names are shorter, so a heading gets the whole name and cuts it to its width itself. */
+export const displayName = (name: string): string => clipText(sanitizeTerminalLine(name), MAX_NOTICE_NAME_CHARS);
 
 /** A display name, falling back to "subagent" when nothing printable remains. */
 export const noticeName = (name: string): string => displayName(name) || "subagent";
 
 /** A short display fact or note, one line and bounded. */
-export const noticeFact = (fact: string): string =>
-  clipText(sanitizeTerminalLine(fact), MAX_NOTICE_FACT_CHARS);
+export const noticeFact = (fact: string): string => clipText(sanitizeTerminalLine(fact), MAX_NOTICE_FACT_CHARS);
 
-/**
- * A bounded display copy of words an agent wrote, keeping its line breaks. Undefined for blank
- * text; `cut` when the copy is shorter than the words.
- */
-export const noticeText = (
-  text: string | undefined,
-  limit = MAX_NOTICE_TEXT_CHARS,
-): { readonly text: string; readonly cut: boolean } | undefined => {
+/** A bounded display copy of words an agent wrote, keeping its line breaks. Undefined for blank text; `cut` when the copy is shorter than the words. */
+export const noticeText = (text: string | undefined, limit = MAX_NOTICE_TEXT_CHARS): { readonly text: string; readonly cut: boolean } | undefined => {
   const cleaned = Str.trim(stripTerminalControls(text ?? ""));
   if (!cleaned) return undefined;
   const bounded = clipText(cleaned, Math.min(limit, MAX_NOTICE_TEXT_CHARS));

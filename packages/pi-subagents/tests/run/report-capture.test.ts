@@ -6,26 +6,14 @@ import type { CompletionGenerationRecord } from "../../src/run/internal.ts";
 import { MAX_UNRESOLVED_REPORT_GENERATIONS } from "../../src/run/limits.ts";
 import { boundOutputText, MAX_FINAL_TEXT_CHARS } from "../../src/run/state.ts";
 import { view } from "../fixtures/run-view.ts";
-import {
-  findings,
-  makeRunContext,
-  makeTestSettlement,
-  runningAssignment,
-  runRecordFixture,
-  quietDelivery,
-  testSettlement,
-} from "./fixtures/run-context.ts";
+import { findings, makeRunContext, makeTestSettlement, runningAssignment, runRecordFixture, quietDelivery, testSettlement } from "./fixtures/run-context.ts";
 import * as Arr from "effect/Array";
 
 describe("report capture", () => {
   it.effect("keeps no full copy of a late message that arrives after a pause", () =>
     Effect.gen(function* () {
       const settlement = yield* makeTestSettlement();
-      const record = yield* runRecordFixture({
-        view: view({ state: "paused" }),
-        assignment: runningAssignment(1),
-        pausedAssignmentEpoch: 1,
-      });
+      const record = yield* runRecordFixture({ view: view({ state: "paused" }), assignment: runningAssignment(1), pausedAssignmentEpoch: 1 });
       const handleEvent = backendEventHandler({
         settlement,
         allocateQuestionId: () => "question-test",
@@ -34,12 +22,7 @@ describe("report capture", () => {
       });
       const { text, originalSize } = boundOutputText(findings(110_000));
 
-      yield* handleEvent(record, {
-        type: "assistant_message",
-        assignmentEpoch: 1,
-        text,
-        ...(originalSize && { originalSize }),
-      });
+      yield* handleEvent(record, { type: "assistant_message", assignmentEpoch: 1, text, ...(originalSize && { originalSize }) });
 
       expect(record.latestAssistantFullText).toBeUndefined();
       expect(record.latestAssistantText?.length).toBeLessThanOrEqual(MAX_FINAL_TEXT_CHARS);
@@ -57,12 +40,7 @@ describe("report capture", () => {
           save: (entry) =>
             Effect.sync(() => {
               archived.push(entry);
-              return {
-                path: `/archive/${entry.generation}.md`,
-                chars: entry.text.length,
-                lines: 1,
-                complete: true,
-              };
+              return { path: `/archive/${entry.generation}.md`, chars: entry.text.length, lines: 1, complete: true };
             }),
           discard: () => Effect.void,
         },
@@ -82,9 +60,7 @@ describe("report capture", () => {
 
       const admitted = yield* settle(new Map());
       expect(admitted.view.state).toBe("completed");
-      expect(Arr.map(archived, (entry) => entry.generation)).toEqual([
-        admitted.completionGeneration,
-      ]);
+      expect(Arr.map(archived, (entry) => entry.generation)).toEqual([admitted.completionGeneration]);
       expect(admitted.view.reportArchive).toBeDefined();
       expect(admitted.latestAssistantFullText).toBeUndefined();
 

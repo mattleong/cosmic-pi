@@ -3,11 +3,7 @@ import type { ToolInfo, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { stripAnsi } from "pi-cosmic-core";
 import { beforeEach, test } from "vitest";
-import {
-  animationSchedulerProbe,
-  applyPresentationSettings,
-  createToolPresentationHarness,
-} from "../../testing";
+import { animationSchedulerProbe, applyPresentationSettings, createToolPresentationHarness } from "../../testing";
 import { createNativeMcpRenderers } from "../../src/tools/native-mcp-render";
 import type { CodePreviewRendererPresentation } from "../../src/application/renderer-contract";
 import { applyRowStyle } from "../support/render";
@@ -17,9 +13,7 @@ import * as Str from "effect/String";
 
 const name = "mcp__team_docs__find_page";
 const metadata = (): Pick<ToolInfo, "namespace"> => ({ namespace: { name: "mcp__team_docs" } });
-const session = (
-  scheduleAnimation = animationSchedulerProbe().schedule,
-): CodePreviewRendererPresentation => ({
+const session = (scheduleAnimation = animationSchedulerProbe().schedule): CodePreviewRendererPresentation => ({
   cwd: "/project",
   scheduleAnimation,
   selfShell: true,
@@ -32,9 +26,7 @@ const native: ToolRenderers = {
     const body = new Container();
     body.addChild(new Text("NATIVE_LABEL", 0, 0));
     body.addChild(new Text("NATIVE_EXTRA_CALL_CONTENT", 0, 0));
-    body.addChild(
-      new Text(context.expanded ? "NATIVE_EXPANDED_CALL_CONTENT" : "NATIVE_PENDING_CONTENT", 0, 0),
-    );
+    body.addChild(new Text(context.expanded ? "NATIVE_EXPANDED_CALL_CONTENT" : "NATIVE_PENDING_CONTENT", 0, 0));
     body.addChild(new Text(JSON.stringify(args), 0, 0));
     return body;
   },
@@ -55,12 +47,7 @@ test("native call failure still preserves exact expanded input", () => {
   );
   const h = createToolPresentationHarness(renderers);
   h.call({ query: "EXACT_INPUT_AFTER_NATIVE_FAILURE" }, { expanded: true });
-  assert.ok(
-    Fn.pipe(
-      stripAnsi(Arr.join(h.render(200), "\n")),
-      Str.includes("EXACT_INPUT_AFTER_NATIVE_FAILURE"),
-    ),
-  );
+  assert.ok(Fn.pipe(stripAnsi(Arr.join(h.render(200), "\n")), Str.includes("EXACT_INPUT_AFTER_NATIVE_FAILURE")));
 });
 
 test("renderer-only downstream never needs labels, schemas or execution fields", () => {
@@ -86,9 +73,7 @@ test("renderer-only downstream never needs labels, schemas or execution fields",
     },
   );
   applyRowStyle("preview");
-  const h = createToolPresentationHarness(
-    createNativeMcpRenderers(name, metadata(), downstream, session()),
-  );
+  const h = createToolPresentationHarness(createNativeMcpRenderers(name, metadata(), downstream, session()));
   h.call({});
   assert.ok(Fn.pipe(stripAnsi(Arr.join(h.render(100), "\n")), Str.includes("FOREIGN_WINNER")));
 });
@@ -98,25 +83,16 @@ test("retired scheduling admission never borrows the replacement owner", () => {
   const origin = animationSchedulerProbe();
   const replacement = animationSchedulerProbe();
   let live = true;
-  const ownedSchedule: CodePreviewRendererPresentation["scheduleAnimation"] = (interval, tick) =>
-    live ? origin.schedule(interval, tick) : undefined;
+  const ownedSchedule: CodePreviewRendererPresentation["scheduleAnimation"] = (interval, tick) => (live ? origin.schedule(interval, tick) : undefined);
   const renderers = createNativeMcpRenderers(name, metadata(), native, session(ownedSchedule));
-  const update = {
-    content: [{ type: "text" as const, text: "Indexing" }],
-    details: { server: "team-docs", tool: "find.page" },
-  };
+  const update = { content: [{ type: "text" as const, text: "Indexing" }], details: { server: "team-docs", tool: "find.page" } };
   const liveOrigin = createToolPresentationHarness(renderers);
   liveOrigin.call({}, { executionStarted: true });
   liveOrigin.result(update, { isPartial: true });
   liveOrigin.render(100);
   assert.ok(origin.scheduled > 0);
   live = false;
-  const replacementRenderers = createNativeMcpRenderers(
-    name,
-    metadata(),
-    native,
-    session(replacement.schedule),
-  );
+  const replacementRenderers = createNativeMcpRenderers(name, metadata(), native, session(replacement.schedule));
   const liveReplacement = createToolPresentationHarness(replacementRenderers);
   liveReplacement.call({}, { executionStarted: true });
   liveReplacement.result(update, { isPartial: true });

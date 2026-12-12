@@ -16,10 +16,7 @@ import { findOrUndefined } from "../array.ts";
 const validators = new WeakMap<object, Validator>();
 
 /** Check without coercion; retain the host's parameter inference for builders and literal schemas. */
-export const checkToolArguments = <S extends object>(
-  parameters: S,
-  value: unknown,
-): value is Static<S> => {
+export const checkToolArguments = <S extends object>(parameters: S, value: unknown): value is Static<S> => {
   let validator = validators.get(parameters);
   if (!validator) {
     validator = compile(parameters, { formats, unresolvedRefs: "reject" });
@@ -34,53 +31,38 @@ const MAX_ECHO_STRING_CHARS = 80;
 const MAX_REPORTED_VALUE_CHARS = 60;
 
 const decodeSerializedSchema = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
-const decodeArgumentsObject = Schema.decodeUnknownOption(
-  Schema.Record(Schema.String, Schema.MutableJson),
-);
+const decodeArgumentsObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.MutableJson));
 const decodeJson = Schema.decodeUnknownOption(Schema.MutableJson);
 
-const isJsonArray = (value: Schema.Json | undefined): value is Schema.JsonArray =>
-  Arr.isArray(value);
-const isJsonRecord = (value: Schema.Json | undefined): value is Schema.JsonObject =>
-  Predicate.isObject(value);
+const isJsonArray = (value: Schema.Json | undefined): value is Schema.JsonArray => Arr.isArray(value);
+const isJsonRecord = (value: Schema.Json | undefined): value is Schema.JsonObject => Predicate.isObject(value);
 
 /**
- * Dotted property paths, such as `contains` or `agents.name`, whose whitespace-only text is
- * meaningful and kept. Array items take their array's path. Empty strings are still dropped.
+ * Dotted property paths, such as `contains` or `agents.name`, whose whitespace-only text is meaningful and kept. Array items take their array's path. Empty
+ * strings are still dropped.
  */
 export type ToolWhitespaceFields = ReadonlyArray<string>;
 
 const fieldPath = (parent: string, key: string): string => (parent ? `${parent}.${key}` : key);
 
-const isBlank = (value: JsonValue, keepsWhitespace: boolean): boolean =>
-  Predicate.isString(value) && (keepsWhitespace ? value : Str.trim(value)).length === 0;
+const isBlank = (value: JsonValue, keepsWhitespace: boolean): boolean => Predicate.isString(value) && (keepsWhitespace ? value : Str.trim(value)).length === 0;
 
 // Keep null when a standalone property schema cannot be compiled.
-const compileSchema = Option.liftThrowable((schema: Schema.JsonObject) =>
-  compile(schema, { formats }),
-);
+const compileSchema = Option.liftThrowable((schema: Schema.JsonObject) => compile(schema, { formats }));
 
-/**
- * Like Pi's coercion, a null is dropped only when the property schema rejects it
- * and is not a `$ref`, so a nullable field keeps its explicit null.
- */
+/** Like Pi's coercion, a null is dropped only when the property schema rejects it and is not a `$ref`, so a nullable field keeps its explicit null. */
 const rejectsNull = (schema: Schema.JsonObject): boolean =>
-  !Predicate.isString(schema.$ref) &&
-  Option.exists(compileSchema(schema), (validator) => !validator.check(null));
+  !Predicate.isString(schema.$ref) && Option.exists(compileSchema(schema), (validator) => !validator.check(null));
 
 /**
- * Builds a pure normalizer of decoded tool arguments for a pi-schema or JSON Schema parameter
- * schema. It returns a copy without the declared optional properties whose value is empty or only
- * whitespace, unless `keepWhitespace` names them, or null where the property schema rejects null,
- * through nested object properties and array items, so models that send placeholders get the
- * defaults. Required and undeclared properties stay for validation to report. The result is still
- * unvalidated; `toolArgumentPreparer` applies it before validating.
+ * Builds a pure normalizer of decoded tool arguments for a pi-schema or JSON Schema parameter schema. It returns a copy without the declared optional
+ * properties whose value is empty or only whitespace, unless `keepWhitespace` names them, or null where the property schema rejects null, through nested object
+ * properties and array items, so models that send placeholders get the defaults. Required and undeclared properties stay for validation to report. The result
+ * is still unvalidated; `toolArgumentPreparer` applies it before validating.
  */
-export const omitBlankOptionalArguments = (
-  parameters: TSchema,
-  keepWhitespace: ToolWhitespaceFields = [],
-): ((args: JsonObject) => JsonObject) => {
-  const schema = decodeSerializedSchema(JSON.stringify(parameters));
+export const omitBlankOptionalArguments = (parameters: TSchema, keepWhitespace: ToolWhitespaceFields = []): ((args: JsonObject) => JsonObject) =>
+  normalizeArguments(decodeSerializedSchema(JSON.stringify(parameters)), keepWhitespace);
+const normalizeArguments = (schema: Schema.Json, keepWhitespace: ToolWhitespaceFields) => {
   const nullRejections = new WeakMap<Schema.JsonObject, boolean>();
   const omitted = (value: JsonValue, property: Schema.JsonObject, path: string) => {
     if (value !== null) return isBlank(value, keepWhitespace.includes(path));
@@ -100,40 +82,24 @@ export const omitBlankOptionalArguments = (
     const required = Arr.isArray(node.required) ? node.required : [];
     return Rec.fromEntries(
       Arr.flatMap(Rec.toEntries(value), ([key, item]) => {
-        const property = Rec.has<string, Schema.Json>(properties, key)
-          ? properties[key]
-          : undefined;
+        const property = Rec.has<string, Schema.Json>(properties, key) ? properties[key] : undefined;
         const child = fieldPath(path, key);
-        if (isJsonRecord(property) && !required.includes(key) && omitted(item, property, child))
-          return [];
+        if (isJsonRecord(property) && !required.includes(key) && omitted(item, property, child)) return [];
         return [[key, visit(item, property, child)] as const];
       }),
     );
   };
-  return (args) => (isJsonRecord(schema) ? visitObject(args, schema, "") : { ...args });
+  return (args: JsonObject) => (isJsonRecord(schema) ? visitObject(args, schema, "") : { ...args });
 };
 
-/**
- * Location of the first string that is empty or only whitespace, such as `agents[0].task`.
- * Fields that `keepWhitespace` names count as blank only when empty.
- */
-export const blankStringPath = (
-  value: Schema.Json,
-  keepWhitespace: ToolWhitespaceFields = [],
-): string | undefined => {
+/** Location of the first string that is empty or only whitespace, such as `agents[0].task`. Fields that `keepWhitespace` names count as blank only when empty. */
+export const blankStringPath = (value: Schema.Json, keepWhitespace: ToolWhitespaceFields = []): string | undefined => {
   const visit = (item: Schema.Json, path: string, field: string): string | undefined => {
-    if (Predicate.isString(item))
-      return isBlank(item, keepWhitespace.includes(field)) ? path || "value" : undefined;
-    if (isJsonArray(item)) {
-      for (const [index, child] of item.entries()) {
-        const blank = visit(child, `${path}[${index}]`, field);
-        if (blank !== undefined) return blank;
-      }
-    } else if (isJsonRecord(item)) {
-      for (const [key, child] of Rec.toEntries(item)) {
-        const blank = visit(child, fieldPath(path, key), fieldPath(field, key));
-        if (blank !== undefined) return blank;
-      }
+    if (Predicate.isString(item)) return isBlank(item, keepWhitespace.includes(field)) ? path || "value" : undefined;
+    if (!isJsonArray(item) && !isJsonRecord(item)) return undefined;
+    for (const [key, child] of isJsonArray(item) ? item.entries() : Rec.toEntries(item)) {
+      const blank = Predicate.isNumber(key) ? visit(child, `${path}[${key}]`, field) : visit(child, fieldPath(path, key), fieldPath(field, key));
+      if (blank !== undefined) return blank;
     }
     return undefined;
   };
@@ -162,36 +128,24 @@ const displayPath = (pointer: string, root: string): string =>
     return label === root ? segment : `${label}.${segment}`;
   });
 
-const reportedValue = (value: Schema.Json | undefined): string =>
-  value === undefined ? "nothing" : clipText(JSON.stringify(value), MAX_REPORTED_VALUE_CHARS);
+const reportedValue = (value: Schema.Json | undefined): string => (value === undefined ? "nothing" : clipText(JSON.stringify(value), MAX_REPORTED_VALUE_CHARS));
 
-const acceptedFields = (schema: Schema.Json | undefined): ReadonlyArray<string> => {
-  const properties = isJsonRecord(schema) ? schema.properties : undefined;
-  return isJsonRecord(properties) ? Rec.keys<string, Schema.Json>(properties) : [];
-};
+const propertiesOf = (schema: Schema.Json | undefined) => (isJsonRecord(schema) && isJsonRecord(schema.properties) ? schema.properties : undefined);
+const acceptedFields = (schema: Schema.Json | undefined) => Rec.keys<string, Schema.Json>(propertiesOf(schema) ?? {});
 
 /** Field names that models trained on other harnesses send, mapped to this tool's field. */
 export type ToolFieldAliases = Readonly<Record<string, string>>;
 
 /**
- * The accepted field an unknown key most likely meant: an alias, the camelCase spelling, or its
- * singular or plural form, such as `task` for `prompt` given `{ prompt: "task" }`.
+ * The accepted field an unknown key most likely meant: an alias, the camelCase spelling, or its singular or plural form, such as `task` for `prompt` given `{
+ * prompt: "task" }`.
  */
-export const replacementField = (
-  key: string,
-  accepted: ReadonlyArray<string>,
-  aliases: ToolFieldAliases = {},
-): string | undefined => {
+export const replacementField = (key: string, accepted: ReadonlyArray<string>, aliases: ToolFieldAliases = {}): string | undefined => {
   // @effect-diagnostics-next-line preferEffectString:off -- Str.replace takes no replacer callback
   const camel = key.replace(/_([a-z])/gu, (_match, letter: string) => Str.toUpperCase(letter));
   const alias = findOrUndefined([key, camel], (name) => Rec.has(aliases, name));
   return findOrUndefined(
-    [
-      alias === undefined ? undefined : aliases[alias],
-      camel,
-      `${camel}s`,
-      Fn.pipe(camel, Str.replace(/s$/u, "")),
-    ],
+    [alias === undefined ? undefined : aliases[alias], camel, `${camel}s`, Fn.pipe(camel, Str.replace(/s$/u, ""))],
     (candidate) => candidate !== undefined && candidate !== key && accepted.includes(candidate),
   );
 };
@@ -203,89 +157,49 @@ interface IssueContext {
 }
 
 const enumValues = (schema: Schema.Json | undefined): ReadonlyArray<Schema.Json> | undefined =>
-  !isJsonRecord(schema)
-    ? undefined
-    : isJsonArray(schema.enum)
-      ? schema.enum
-      : schema.const !== undefined
-        ? [schema.const]
-        : undefined;
+  !isJsonRecord(schema) ? undefined : isJsonArray(schema.enum) ? schema.enum : schema.const !== undefined ? [schema.const] : undefined;
 
 /**
- * Only diagnostics use this projection. Select common enum/const discriminants before asking
- * pi-schema for errors, so a stray field cannot make its closest-branch heuristic blame a
- * different mode. Validation and coercion always use the original schema.
+ * Only diagnostics use this projection. Select common enum/const discriminants before asking pi-schema for errors, so a stray field cannot make its
+ * closest-branch heuristic blame a different mode. Validation and coercion always use the original schema.
  */
 const diagnosticSchema = (schema: Schema.Json, value: Schema.Json | undefined): Schema.Json => {
   if (!isJsonRecord(schema)) return schema;
-  const fields = Rec.fromEntries(Rec.toEntries(schema));
-  const items = schema.items;
-  if (isJsonArray(schema.anyOf) && isJsonRecord(value)) {
-    const branches = schema.anyOf;
-    const keys = acceptedFields(branches[0]);
-    for (const key of keys) {
-      const tags = Arr.map(branches, (branch) =>
-        isJsonRecord(branch) && isJsonRecord(branch.properties)
-          ? enumValues(branch.properties[key])
-          : undefined,
-      );
-      if (!Arr.every(tags, (tag) => tag !== undefined) || value[key] === undefined) continue;
+  const result = Rec.fromEntries(Rec.toEntries(schema));
+  const { items, anyOf, properties } = schema;
+  if (isJsonArray(anyOf) && isJsonRecord(value)) {
+    const branches = anyOf;
+    for (const key of acceptedFields(branches[0])) {
       const tagValue = value[key];
-      const selected = Arr.filter(
-        branches,
-        (_, index) => tagValue !== undefined && tags[index]?.includes(tagValue) === true,
-      );
-      if (selected.length === 0)
-        return {
-          type: "object",
-          properties: { [key]: { enum: Arr.flatMap(tags, (tag) => tag ?? []) } },
-        };
-      if (selected.length < branches.length)
-        return diagnosticSchema({ ...fields, anyOf: selected }, value);
+      if (tagValue === undefined) continue;
+      const tags = Arr.map(branches, (branch) => enumValues(propertiesOf(branch)?.[key]));
+      if (!Arr.every(tags, Predicate.isNotUndefined)) continue;
+      const selected = Arr.filter(branches, (_, index) => tags[index]?.includes(tagValue) === true);
+      if (selected.length === 0) return { type: "object", properties: { [key]: { enum: Arr.flatten(tags) } } };
+      if (selected.length < branches.length) return diagnosticSchema({ ...result, anyOf: selected }, value);
     }
   }
-  return {
-    ...fields,
-    ...(isJsonRecord(schema.properties) && {
-      properties: Rec.map(schema.properties, (property, key) =>
-        diagnosticSchema(property, isJsonRecord(value) ? value[key] : undefined),
-      ),
-    }),
-    ...(isJsonArray(schema.anyOf) && {
-      anyOf: Arr.map(schema.anyOf, (branch) => diagnosticSchema(branch, value)),
-    }),
-    ...(isJsonRecord(items) &&
-      isJsonArray(value) && {
-        prefixItems: Arr.map(value, (item) => diagnosticSchema(items, item)),
-        items: false,
-      }),
-  };
+  if (isJsonRecord(properties))
+    result.properties = Rec.map(properties, (property, key) => diagnosticSchema(property, isJsonRecord(value) ? value[key] : undefined));
+  if (isJsonArray(anyOf)) result.anyOf = Arr.map(anyOf, (branch) => diagnosticSchema(branch, value));
+  if (isJsonRecord(items) && isJsonArray(value)) {
+    result.prefixItems = Arr.map(value, (item) => diagnosticSchema(items, item));
+    result.items = false;
+  }
+  return result;
 };
 
 /** Candidate schemas at an instance pointer, including selected union branches. */
-const schemasAt = (
-  schema: Schema.Json,
-  segments: ReadonlyArray<string>,
-): ReadonlyArray<Schema.Json> => {
+const schemasAt = (schema: Schema.Json, segments: ReadonlyArray<string>): ReadonlyArray<Schema.Json> => {
   if (!isJsonRecord(schema)) return [];
-  const alternatives = isJsonArray(schema.anyOf)
-    ? Arr.flatMap(schema.anyOf, (branch) => schemasAt(branch, segments))
-    : [];
+  const alternatives = isJsonArray(schema.anyOf) ? Arr.flatMap(schema.anyOf, (branch) => schemasAt(branch, segments)) : [];
   if (segments.length === 0) return [schema, ...alternatives];
   const [key = "", ...rest] = segments;
-  const child = isJsonRecord(schema.properties)
-    ? schema.properties[key]
-    : isJsonArray(schema.prefixItems)
-      ? schema.prefixItems[Number(key)]
-      : schema.items;
+  const child = isJsonRecord(schema.properties) ? schema.properties[key] : isJsonArray(schema.prefixItems) ? schema.prefixItems[Number(key)] : schema.items;
   return [...(child === undefined ? [] : schemasAt(child, rest)), ...alternatives];
 };
 
-const issueText = (
-  error: ValidationError,
-  args: Schema.Json,
-  { toolName, schema, aliases }: IssueContext,
-): string => {
+const issueText = (error: ValidationError, args: Schema.Json, { toolName, schema, aliases }: IssueContext): string => {
   const subject = displayPath(error.path, toolName);
   if (error.keyword === "additionalProperties") {
     const segments = pathSegments(error.path);
@@ -296,8 +210,7 @@ const issueText = (
     const parentPath = Fn.pipe(error.path, Str.slice(0, slash));
     const replacement = replacementField(key, accepted, aliases);
     const named = replacement ? `"${key}" (use "${replacement}")` : `"${key}"`;
-    const fields =
-      accepted.length > 0 ? `accepted fields: ${Arr.join(accepted, ", ")}` : "it takes no fields";
+    const fields = accepted.length > 0 ? `accepted fields: ${Arr.join(accepted, ", ")}` : "it takes no fields";
     return `${displayPath(parentPath, toolName)} does not accept ${named}; ${fields}.`;
   }
   if (error.keyword === "required") return `${subject} is required.`;
@@ -306,17 +219,8 @@ const issueText = (
   return `${subject} ${error.message}.`;
 };
 
-const validationIssues = (
-  parameters: TSchema,
-  args: JsonObject,
-  context: IssueContext,
-): ReadonlyArray<string> => {
-  const candidate = Option.getOrElse(
-    decodeJson(
-      compile(parameters, { formats, coerce: true, unresolvedRefs: "reject" }).coerce(args),
-    ),
-    () => args,
-  );
+const validationIssues = (parameters: TSchema, args: JsonObject, context: IssueContext): ReadonlyArray<string> => {
+  const candidate = Option.getOrElse(decodeJson(compile(parameters, { formats, coerce: true, unresolvedRefs: "reject" }).coerce(args)), () => args);
   const schema = diagnosticSchema(context.schema, candidate);
   if (!isJsonRecord(schema)) return [];
   const errors = compile(schema, { formats, unresolvedRefs: "reject" }).errors(candidate);
@@ -326,36 +230,18 @@ const validationIssues = (
 const clippedStrings = (value: Schema.Json): Schema.Json => {
   if (Predicate.isString(value)) return clipText(value, MAX_ECHO_STRING_CHARS);
   if (isJsonArray(value)) return Arr.map(value, clippedStrings);
-  return isJsonRecord(value)
-    ? Rec.fromEntries(Arr.map(Rec.toEntries(value), ([key, item]) => [key, clippedStrings(item)]))
-    : value;
+  return isJsonRecord(value) ? Rec.fromEntries(Arr.map(Rec.toEntries(value), ([key, item]) => [key, clippedStrings(item)])) : value;
 };
 
-const EMPTY_ARGUMENTS_HINT =
-  "No arguments were received; if you sent arguments, the tool-call JSON was malformed or truncated. Resend it as valid JSON.";
+const EMPTY_ARGUMENTS_HINT = "No arguments were received; if you sent arguments, the tool-call JSON was malformed or truncated. Resend it as valid JSON.";
 
-const invalidArgumentsError = (
-  toolName: string,
-  issues: ReadonlyArray<string>,
-  args?: JsonObject,
-  hints: ReadonlyArray<string> = [],
-): Error => {
+const invalidArgumentsError = (toolName: string, issues: ReadonlyArray<string>, args?: JsonObject, hints: ReadonlyArray<string> = []): Error => {
   const listed = Arr.map(issues.slice(0, MAX_REPORTED_ISSUES), (issue) => `- ${issue}`);
   const more = issues.length - listed.length;
-  return new Error(
-    Arr.join(
-      [
-        `[invalid_arguments] ${toolName} arguments are invalid:`,
-        ...listed,
-        ...(more > 0 ? [`- and ${more} more`] : []),
-        ...(args
-          ? [`Received: ${clipText(JSON.stringify(clippedStrings(args)), MAX_ECHO_CHARS)}`]
-          : []),
-        ...hints,
-      ],
-      "\n",
-    ),
-  );
+  const lines = [`[invalid_arguments] ${toolName} arguments are invalid:`, ...listed];
+  if (more > 0) lines.push(`- and ${more} more`);
+  if (args) lines.push(`Received: ${clipText(JSON.stringify(clippedStrings(args)), MAX_ECHO_CHARS)}`);
+  return new Error(Arr.join([...lines, ...hints], "\n"));
 };
 
 export interface ToolArgumentPreparerOptions {
@@ -368,66 +254,42 @@ export interface ToolArgumentPreparerOptions {
 }
 
 /**
- * Builds a Pi `prepareArguments` hook that drops blank optional fields and nulls their schemas
- * reject, then validates and coerces arguments with Pi's own validation, but reports allowed
- * values, unknown fields, and blank strings precisely and echoes only bounded arguments.
- * Model-facing schemas omit `pattern`, so nonblank required text is enforced here. The result is
- * checked against `parameters` with pi-schema, so it is the schema's `Static` type.
- * Pi parses malformed tool-call JSON as `{}` before this hook runs, so such a call fails here with
- * the schema's missing required fields rather than Pi's parse error, plus a hint to resend it.
+ * Builds a Pi `prepareArguments` hook that drops blank optional fields and nulls their schemas reject, then validates and coerces arguments with Pi's own
+ * validation, but reports allowed values, unknown fields, and blank strings precisely and echoes only bounded arguments. Model-facing schemas omit `pattern`,
+ * so nonblank required text is enforced here. The result is checked against `parameters` with pi-schema, so it is the schema's `Static` type. Pi parses
+ * malformed tool-call JSON as `{}` before this hook runs, so such a call fails here with the schema's missing required fields rather than Pi's parse error,
+ * plus a hint to resend it.
  */
 export const toolArgumentPreparer = <const S extends object>(
   toolName: string,
   parameters: S,
   { aliases = {}, inspect, keepWhitespace = [] }: ToolArgumentPreparerOptions = {},
 ) => {
-  const context: IssueContext = {
-    toolName,
-    schema: decodeSerializedSchema(JSON.stringify(parameters)),
-    aliases,
-  };
-  const omitBlankOptionals = omitBlankOptionalArguments(parameters, keepWhitespace);
+  const schema = decodeSerializedSchema(JSON.stringify(parameters));
+  const omitBlankOptionals = normalizeArguments(schema, keepWhitespace);
   const tool = { name: toolName, description: toolName, parameters };
   const validate = Option.liftThrowable((args: JsonObject) =>
-    decodeJson(
-      validateToolArguments(tool, {
-        type: "toolCall",
-        id: "prepare-arguments",
-        name: toolName,
-        arguments: args,
-      }),
-    ),
+    decodeJson(validateToolArguments(tool, { type: "toolCall", id: "prepare-arguments", name: toolName, arguments: args })),
   );
-  // The schema's own check, so the hook's result is exactly what Pi declares for `parameters`.
-  const isArgs = (value: unknown): value is Static<S> => checkToolArguments(parameters, value);
-  const prepare = (received: JsonObject): JsonValue => {
+  const mismatch = "arguments did not match the tool schema.";
+  const prepare = (value: unknown): JsonValue => {
+    const received = Option.getOrThrowWith(decodeArgumentsObject(value), () => invalidArgumentsError(toolName, ["arguments must be a JSON object."]));
     const args = omitBlankOptionals(received);
     inspect?.(args);
-    // Pi substitutes `{}` for malformed tool-call JSON, so an empty call may have lost its arguments.
-    const hints = Rec.keys<string, JsonValue>(received).length === 0 ? [EMPTY_ARGUMENTS_HINT] : [];
     const validated = Option.getOrThrowWith(Option.flatten(validate(args)), () => {
-      const issues = validationIssues(parameters, args, context);
-      return invalidArgumentsError(
-        toolName,
-        issues.length > 0 ? issues : ["arguments did not match the tool schema."],
-        args,
-        hints,
-      );
+      const issues = validationIssues(parameters, args, { toolName, schema, aliases });
+      // Pi substitutes `{}` for malformed tool-call JSON, so an empty call may have lost its arguments.
+      const hints = Rec.isEmptyRecord<string, JsonValue>(received) ? [EMPTY_ARGUMENTS_HINT] : [];
+      return invalidArgumentsError(toolName, issues.length ? issues : [mismatch], args, hints);
     });
     const blank = blankStringPath(validated, keepWhitespace);
-    if (blank !== undefined)
-      throw invalidArgumentsError(toolName, [`${blank} must contain non-whitespace text.`]);
+    if (blank !== undefined) throw invalidArgumentsError(toolName, [`${blank} must contain non-whitespace text.`]);
     return validated;
   };
+  const isArgs = (value: unknown): value is Static<S> => checkToolArguments(parameters, value);
   return Fn.flow(
-    decodeArgumentsObject,
-    Option.getOrThrowWith(() =>
-      invalidArgumentsError(toolName, ["arguments must be a JSON object."]),
-    ),
     prepare,
     Option.liftPredicate(isArgs),
-    Option.getOrThrowWith(() =>
-      invalidArgumentsError(toolName, ["arguments did not match the tool schema."]),
-    ),
+    Option.getOrThrowWith(() => invalidArgumentsError(toolName, [mismatch])),
   );
 };

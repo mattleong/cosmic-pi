@@ -19,28 +19,18 @@ describe("paintFacts", () => {
   });
 
   it("leaves text that holds no pair exactly as the base colour paints it", () => {
-    for (const text of ["auth-review +1", "(+2 uncaptured)", "+4 -2", "3 files", ""])
-      expect(paint(text)).toBe(tagging.fg("muted", text));
+    for (const text of ["auth-review +1", "(+2 uncaptured)", "+4 -2", "3 files", ""]) expect(paint(text)).toBe(tagging.fg("muted", text));
   });
 
   it("paints a problem count that is a whole fact, and no other state count", () => {
-    expect(paint("2 agents · 1 busy · 1 failed")).toBe(
-      "<muted>2 agents · 1 busy · </muted><error>1 failed</error>",
-    );
-    expect(paint("1 of 3 needs your input · 2 answered")).toBe(
-      "<accent>1 of 3 needs your input</accent><muted> · 2 answered</muted>",
-    );
-    expect(paint("  · 2 need your input")).toBe(
-      "<muted>  · </muted><accent>2 need your input</accent>",
-    );
-    for (const text of ["echo 1 failed twice", "1 failed to start", "0 failed", "1 finished"])
-      expect(paint(text)).toBe(tagging.fg("muted", text));
+    expect(paint("2 agents · 1 busy · 1 failed")).toBe("<muted>2 agents · 1 busy · </muted><error>1 failed</error>");
+    expect(paint("1 of 3 needs your input · 2 answered")).toBe("<accent>1 of 3 needs your input</accent><muted> · 2 answered</muted>");
+    expect(paint("  · 2 need your input")).toBe("<muted>  · </muted><accent>2 need your input</accent>");
+    for (const text of ["echo 1 failed twice", "1 failed to start", "0 failed", "1 finished"]) expect(paint(text)).toBe(tagging.fg("muted", text));
   });
 
   it("paints the fast-mode mark", () => {
-    expect(paint("gpt-6-luna:high ⚡ (fallback)")).toBe(
-      "<muted>gpt-6-luna:high </muted><warning>⚡</warning><muted> (fallback)</muted>",
-    );
+    expect(paint("gpt-6-luna:high ⚡ (fallback)")).toBe("<muted>gpt-6-luna:high </muted><warning>⚡</warning><muted> (fallback)</muted>");
   });
 
   it("paints every pair in the text", () => {

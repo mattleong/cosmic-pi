@@ -12,13 +12,7 @@ import { composeToolComponent, toolStatusLine } from "pi-cosmic-ui/tool";
 import { codePreviewSettings } from "../config/state";
 import type { CompactIssue } from "../tools/compact-issues";
 import { planCompactPresentation } from "../tools/compact-presentation";
-import {
-  compactStatus,
-  type CompactPhase,
-  type CompactStatus,
-  type CompactSummary,
-  type CompactSummaryProvider,
-} from "../tools/compact-summary";
+import { compactStatus, type CompactPhase, type CompactStatus, type CompactSummary, type CompactSummaryProvider } from "../tools/compact-summary";
 import { getTextContent } from "../tools/data/results";
 import { renderCompactIssues } from "./compact-issues";
 import { reservingHeadingRoom, type HeadingRoom } from "./heading-wrap";
@@ -70,10 +64,7 @@ export class PreviewFrames<TArgs, TDetails, TState extends object> {
   }
 }
 
-export const compactPhase = <TArgs, TDetails, TState>(
-  result: AgentToolResult<TDetails> | undefined,
-  context: ToolRenderContext<TState, TArgs>,
-): CompactPhase =>
+export const compactPhase = <TArgs, TDetails, TState>(result: AgentToolResult<TDetails> | undefined, context: ToolRenderContext<TState, TArgs>): CompactPhase =>
   result && !context.isPartial ? "settled" : context.executionStarted ? "running" : "pending";
 
 export const compactPresentationInput = <TArgs, TDetails, TState>(
@@ -82,10 +73,7 @@ export const compactPresentationInput = <TArgs, TDetails, TState>(
   result: AgentToolResult<TDetails> | undefined,
   context: ToolRenderContext<TState, TArgs>,
 ) => ({
-  summary: invokeHostCallback<CompactSummary | undefined>(
-    () => provider({ phase, args: context.args, result, context }),
-    undefined,
-  ),
+  summary: invokeHostCallback<CompactSummary | undefined>(() => provider({ phase, args: context.args, result, context }), undefined),
   phase,
   isError: context.isError,
   errorText: context.isError ? getTextContent(result?.content ?? []) : "",
@@ -98,44 +86,24 @@ export function previewIssues<TArgs, TDetails, TState extends object>(
 ): PreviewIssues {
   const result = frames.currentResult(context);
   const phase = compactPhase(result, context);
-  const inputs = [
-    result?.content,
-    result?.details,
-    context.args,
-    context.isError,
-    phase,
-    codePreviewSettings,
-  ];
+  const inputs = [result?.content, result?.details, context.args, context.isError, phase, codePreviewSettings];
   const frame = frames.frame(context);
   const cached = frame.issues;
-  if (cached && Arr.every(inputs, (value, index) => Object.is(value, cached.inputs[index])))
-    return cached.value;
-  const { summary, collapsedSummary } = planCompactPresentation({
-    ...compactPresentationInput(provider, phase, result, context),
-    expanded: true,
-  });
+  if (cached && Arr.every(inputs, (value, index) => Object.is(value, cached.inputs[index]))) return cached.value;
+  const { summary, collapsedSummary } = planCompactPresentation({ ...compactPresentationInput(provider, phase, result, context), expanded: true });
   const status = compactStatus(phase, collapsedSummary);
-  const value = {
-    summary,
-    status,
-    issues: collapsedSummary.issues ?? [],
-    cancelled: phase === "settled" && context.isError && status === "cancelled",
-  };
+  const value = { summary, status, issues: collapsedSummary.issues ?? [], cancelled: phase === "settled" && context.isError && status === "cancelled" };
   frame.issues = { inputs, value };
   return value;
 }
 
 /**
- * How a collapsed preview call draws its expansion tag at a width: the columns its heading keeps
- * clear on its first row, decided before it draws, and what then places the tag on its rows, with
- * the columns the tag it placed takes there.
+ * How a collapsed preview call draws its expansion tag at a width: the columns its heading keeps clear on its first row, decided before it draws, and what then
+ * places the tag on its rows, with the columns the tag it placed takes there.
  */
 export type PreviewClosing = (width: number) => {
   readonly reserve: number;
-  readonly place: (rows: readonly string[]) => {
-    readonly rows: readonly string[];
-    readonly reserve: number;
-  };
+  readonly place: (rows: readonly string[]) => { readonly rows: readonly string[]; readonly reserve: number };
 };
 
 class PreviewIssuesFrame extends Container {
@@ -143,12 +111,7 @@ class PreviewIssuesFrame extends Container {
   private readonly closing: PreviewClosing | undefined;
   private readonly room: HeadingRoom;
 
-  constructor(
-    body: Component,
-    issues: Component,
-    closing: PreviewClosing | undefined,
-    room: HeadingRoom,
-  ) {
+  constructor(body: Component, issues: Component, closing: PreviewClosing | undefined, room: HeadingRoom) {
     super();
     this.body = body;
     this.closing = closing;
@@ -170,8 +133,7 @@ class PreviewIssuesFrame extends Container {
   }
 }
 
-const unwrapPreviewIssues = (component: Component | undefined): Component | undefined =>
-  component instanceof PreviewIssuesFrame ? component.body : component;
+const unwrapPreviewIssues = (component: Component | undefined): Component | undefined => (component instanceof PreviewIssuesFrame ? component.body : component);
 
 const EMPTY = composeToolComponent(() => []);
 const UNSTYLED: Pick<Theme, "fg"> = { fg: (_color, text) => text };
@@ -186,18 +148,10 @@ interface IssueSlot {
 const issueSlots = new WeakMap<object, IssueSlot>();
 
 /** A preview row's issues, or `Cancelled` for a stop without one; plain if the theme fails. */
-export function previewIssueRows(
-  value: PreviewIssues,
-  theme: Pick<Theme, "fg">,
-  width: number,
-  expanded: boolean,
-  indent: string,
-): string[] {
+export function previewIssueRows(value: PreviewIssues, theme: Pick<Theme, "fg">, width: number, expanded: boolean, indent: string): string[] {
   const draw = (style: Pick<Theme, "fg">) => {
     const rows = renderCompactIssues(value.issues, style, width, expanded, indent);
-    return rows.length === 0 && value.cancelled && width > 0
-      ? [clipToWidth(`${indent}${toolStatusLine(style, "stopped", "Cancelled")}`, width, "")]
-      : rows;
+    return rows.length === 0 && value.cancelled && width > 0 ? [clipToWidth(`${indent}${toolStatusLine(style, "stopped", "Cancelled")}`, width, "")] : rows;
   };
   try {
     return draw(theme);
@@ -215,18 +169,12 @@ export function previewIssuesSlot(context: { readonly state: unknown }): Compone
 }
 
 /**
- * Whether a call body draws an expanded row's heading. The shell takes an expanded preview row's
- * heading from the body drawn collapsed, so a heading that differs when expanded, such as a message
- * heading that is one row only collapsed, asks here instead of reading `context.expanded` alone.
+ * Whether a call body draws an expanded row's heading. The shell takes an expanded preview row's heading from the body drawn collapsed, so a heading that
+ * differs when expanded, such as a message heading that is one row only collapsed, asks here instead of reading `context.expanded` alone.
  */
-export function drawsExpandedHeading(context: {
-  readonly expanded: boolean;
-  readonly state: unknown;
-}): boolean {
+export function drawsExpandedHeading(context: { readonly expanded: boolean; readonly state: unknown }): boolean {
   if (context.expanded) return true;
-  return Predicate.isObject(context.state)
-    ? issueSlots.get(context.state)?.expandedHeading === true
-    : false;
+  return Predicate.isObject(context.state) ? issueSlots.get(context.state)?.expandedHeading === true : false;
 }
 
 // Drawn where a call body places its issues slot, so the rows before it are the heading.
@@ -236,9 +184,8 @@ const headingEnd = composeToolComponent(() => [HEADING_END]);
 /** A row's collapsed call body, drawn apart from the row. */
 export interface CapturedPreviewCall {
   /**
-   * The tool's own collapsed preview heading: the rows drawn up to where the body places
-   * `previewIssuesSlot`, or every row when it places none. Undefined when the body fails or the
-   * heading is blank, so the caller can fall back to a heading built from the summary.
+   * The tool's own collapsed preview heading: the rows drawn up to where the body places `previewIssuesSlot`, or every row when it places none. Undefined when
+   * the body fails or the heading is blank, so the caller can fall back to a heading built from the summary.
    */
   readonly heading: (width: number) => readonly string[] | undefined;
   /** Every row the collapsed body draws, apart from its issues. */
@@ -263,10 +210,7 @@ export function capturePreviewCall<TArgs, TState extends object>(
     const all = invokeHostCallback(() => body.render(width), []);
     const marker = (row: string) => Fn.pipe(row, Str.includes(HEADING_END));
     const heading = Arr.takeWhile(all, (row) => !marker(row));
-    return {
-      heading: Arr.some(heading, (row) => Str.trim(row) !== "") ? heading : undefined,
-      rows: Arr.filter(all, (row) => !marker(row)),
-    };
+    return { heading: Arr.some(heading, (row) => Str.trim(row) !== "") ? heading : undefined, rows: Arr.filter(all, (row) => !marker(row)) };
   });
   return { heading: (width) => draw(width).heading, rows: (width) => draw(width).rows };
 }
@@ -281,9 +225,7 @@ export function renderWithPreviewIssues<TArgs, TDetails, TState extends object>(
 ): Component {
   frames.frame(context).context = context;
   const detached: ToolRenderContext<TState, TArgs> = { ...context, lastComponent: undefined };
-  const issues = lastDraw((value: PreviewIssues, width: number, expanded: boolean) =>
-    previewIssueRows(value, theme, width, expanded, ""),
-  );
+  const issues = lastDraw((value: PreviewIssues, width: number, expanded: boolean) => previewIssueRows(value, theme, width, expanded, ""));
   const lines = composeToolComponent((width) => {
     const current = frames.latest(detached);
     return issues.render(previewIssues(frames, provider, current), width, current.expanded);
@@ -295,10 +237,7 @@ export function renderWithPreviewIssues<TArgs, TDetails, TState extends object>(
     const room: HeadingRoom = { reserve: 0 };
     // Passed rather than closed over: a closure here would share this scope, so the long-lived
     // issue rows would retain the context and its replaced arguments.
-    const body = reservingHeadingRoom(room, render, {
-      ...context,
-      lastComponent: unwrapPreviewIssues(context.lastComponent),
-    });
+    const body = reservingHeadingRoom(room, render, { ...context, lastComponent: unwrapPreviewIssues(context.lastComponent) });
     return new PreviewIssuesFrame(body, slot.placed ? EMPTY : lines, closing, room);
   } finally {
     issueSlots.delete(context.state);

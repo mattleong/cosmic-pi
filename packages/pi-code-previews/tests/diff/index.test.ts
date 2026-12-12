@@ -16,16 +16,8 @@ beforeEach(() => applyPresentationSettings({}));
 test("parseDiffLine accepts standard body lines but not file headers", () => {
   assert.deepEqual(parseDiffLine("-old"), { kind: "-", lineNumber: "", content: "old" });
   assert.deepEqual(parseDiffLine("+new"), { kind: "+", lineNumber: "", content: "new" });
-  assert.deepEqual(parseDiffLine(" context"), {
-    kind: " ",
-    lineNumber: "",
-    content: "context",
-  });
-  assert.deepEqual(parseDiffLine("+  indented"), {
-    kind: "+",
-    lineNumber: "",
-    content: "  indented",
-  });
+  assert.deepEqual(parseDiffLine(" context"), { kind: " ", lineNumber: "", content: "context" });
+  assert.deepEqual(parseDiffLine("+  indented"), { kind: "+", lineNumber: "", content: "  indented" });
   assert.equal(parseDiffLine("--- a/file.ts"), null);
   assert.equal(parseDiffLine("+++ b/file.ts"), null);
 });
@@ -35,11 +27,7 @@ test("Pi's skipped-context marker parses as a gap, not a context row", () => {
     Array.from({ length: 40 }, (_, index) => `line ${index}`),
     "\n",
   );
-  const after = Fn.pipe(
-    before,
-    Str.replace("line 3\n", "LINE 3\n"),
-    Str.replace("line 35\n", "LINE 35\n"),
-  );
+  const after = Fn.pipe(before, Str.replace("line 3\n", "LINE 3\n"), Str.replace("line 35\n", "LINE 35\n"));
   const lines = Str.split(generateDiffString(before, after).diff, "\n");
   const gaps = Arr.filter(lines, (line) => Str.trim(line) === "...");
   assert.ok(gaps.length > 0);
@@ -57,11 +45,7 @@ test("skipped-context gaps count the unchanged lines they hide", () => {
     Array.from({ length: 60 }, (_, index) => `line ${index}`),
     "\n",
   );
-  const after = Fn.pipe(
-    before,
-    Str.replace("line 20\n", "LINE 20\n"),
-    Str.replace("line 50\n", "LINE 50\n"),
-  );
+  const after = Fn.pipe(before, Str.replace("line 20\n", "LINE 20\n"), Str.replace("line 50\n", "LINE 50\n"));
   const diff = generateDiffString(before, after).diff;
   const rows = Str.split(stripAnsi(renderPlainDiff(diff, plainTheme, 1000)), "\n");
   const gaps = Arr.filter(rows, (row) => Fn.pipe(row, Str.includes("…")));
@@ -72,8 +56,7 @@ test("skipped-context gaps count the unchanged lines they hide", () => {
   assert.match(rows.at(-1) ?? "", /line 54/u);
 });
 
-const gapCount = (diff: string) =>
-  /(\d+) unchanged/u.exec(stripAnsi(renderPlainDiff(diff, plainTheme, 1000)))?.[1];
+const gapCount = (diff: string) => /(\d+) unchanged/u.exec(stripAnsi(renderPlainDiff(diff, plainTheme, 1000)))?.[1];
 
 test("a gap beside a changed line counts from that line's number in the edited file", () => {
   // Lines 3–4 sit between context line 2 and the removed line 5.
@@ -109,16 +92,11 @@ test("edit diff context after a change is numbered by its position in the edited
     "\n",
   );
   const lines = Str.split(before, "\n");
-  const after = Arr.join(
-    [...lines.slice(0, 2), "inserted a", "inserted b", ...lines.slice(2, 9), ...lines.slice(10)],
-    "\n",
-  );
+  const after = Arr.join([...lines.slice(0, 2), "inserted a", "inserted b", ...lines.slice(2, 9), ...lines.slice(10)], "\n");
   const { diff } = generateDiffString(before, after);
   const numbered = Arr.flatMap(Str.split(withNewContextLineNumbers(diff), "\n"), (line) => {
     const parsed = parseDiffLine(line);
-    return parsed && parsed.kind !== "-"
-      ? [[Number(Str.trim(parsed.lineNumber)), parsed.content]]
-      : [];
+    return parsed && parsed.kind !== "-" ? [[Number(Str.trim(parsed.lineNumber)), parsed.content]] : [];
   });
   const afterLines = Str.split(after, "\n");
   for (const [number, content] of numbered) assert.equal(afterLines[Number(number) - 1], content);

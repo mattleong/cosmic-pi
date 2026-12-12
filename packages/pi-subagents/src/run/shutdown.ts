@@ -22,15 +22,9 @@ export const closeRunsLeafFirst = (dependencies: RunShutdownDependencies): Effec
         }),
       ).pipe(
         Effect.andThen(cleanup.closeRecordScope(record)),
-        Effect.andThen(
-          withLock(Effect.sync(() => !isCleanupOwed(record) && record.process === undefined)),
-        ),
+        Effect.andThen(withLock(Effect.sync(() => !isCleanupOwed(record) && record.process === undefined))),
         Effect.flatMap((safeToReclaim) =>
-          safeToReclaim
-            ? cleanup
-                .reclaimRecordRunState(record)
-                .pipe(Effect.catch(() => cleanup.retainCleanupQuarantine(record, record.scope)))
-            : Effect.void,
+          safeToReclaim ? cleanup.reclaimRecordRunState(record).pipe(Effect.catch(() => cleanup.retainCleanupQuarantine(record, record.scope))) : Effect.void,
         ),
       ),
     { concurrency: 1, discard: true },

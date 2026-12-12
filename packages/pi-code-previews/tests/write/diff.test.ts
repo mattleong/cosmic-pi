@@ -10,12 +10,7 @@ import { runBoundedProcessNode } from "pi-cosmic-core";
 import { provideBuiltLayer } from "pi-cosmic-core/testing";
 import { test } from "vitest";
 import { defaultCodePreviewPerformanceConfig } from "../../src/config/defaults";
-import {
-  getWriteDiffSkipReason,
-  hasWriteDiffSizeEvidence,
-  readExistingFileForPreviewEffect,
-  shouldSkipWriteDiffComplexity,
-} from "../../src/write/diff";
+import { getWriteDiffSkipReason, hasWriteDiffSizeEvidence, readExistingFileForPreviewEffect, shouldSkipWriteDiffComplexity } from "../../src/write/diff";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
@@ -57,25 +52,25 @@ it.effect("previous content stays complete and bounded across short filesystem r
     const shortReads: FileSystem.FileSystem = {
       ...fs,
       open: (filePath, options) =>
-        fs.open(filePath, options).pipe(
-          Effect.map(
-            (file): FileSystem.File => ({
-              [FileSystem.FileTypeId]: FileSystem.FileTypeId,
-              stat: file.stat,
-              seek: (offset, from) => file.seek(offset, from),
-              sync: file.sync,
-              read: (buffer) => file.read(buffer),
-              readAlloc: (size) => file.readAlloc(Math.min(size, chunkBytes)),
-              truncate: (length) => file.truncate(length),
-              write: (buffer) => file.write(buffer),
-              writeAll: (buffer) => file.writeAll(buffer),
-            }),
+        fs
+          .open(filePath, options)
+          .pipe(
+            Effect.map(
+              (file): FileSystem.File => ({
+                [FileSystem.FileTypeId]: FileSystem.FileTypeId,
+                stat: file.stat,
+                seek: (offset, from) => file.seek(offset, from),
+                sync: file.sync,
+                read: (buffer) => file.read(buffer),
+                readAlloc: (size) => file.readAlloc(Math.min(size, chunkBytes)),
+                truncate: (length) => file.truncate(length),
+                write: (buffer) => file.write(buffer),
+                writeAll: (buffer) => file.writeAll(buffer),
+              }),
+            ),
           ),
-        ),
     };
-    const before = yield* readExistingFileForPreviewEffect(path, "after").pipe(
-      Effect.provideService(FileSystem.FileSystem, shortReads),
-    );
+    const before = yield* readExistingFileForPreviewEffect(path, "after").pipe(Effect.provideService(FileSystem.FileSystem, shortReads));
     assert.deepEqual(before, { kind: "content", content });
 
     const initialInfo = yield* fs.stat(path);
@@ -83,10 +78,7 @@ it.effect("previous content stays complete and bounded across short filesystem r
     yield* fs.writeFileString(path, Fn.pipe("x", Str.repeat(maxBytes + 1)));
     chunkBytes = 16 * 1024;
     const grown = yield* readExistingFileForPreviewEffect(path, "after").pipe(
-      Effect.provideService(FileSystem.FileSystem, {
-        ...shortReads,
-        stat: () => Effect.succeed(initialInfo),
-      }),
+      Effect.provideService(FileSystem.FileSystem, { ...shortReads, stat: () => Effect.succeed(initialInfo) }),
     );
     assert.equal(hasWriteDiffSizeEvidence(grown), true);
     if (grown?.kind !== "skipped") assert.fail("growing file exceeded the preview bound");

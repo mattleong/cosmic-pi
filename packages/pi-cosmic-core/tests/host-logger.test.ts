@@ -59,27 +59,13 @@ it.live("drains the first burst in order when a managed runtime closes immediate
     const directory = yield* logDirectory;
     const messages = ["first\nline", "second", "last"];
     yield* Effect.acquireUseRelease(
-      Effect.sync(() =>
-        makePiManagedRuntime(extensionApiFixture({}), Layer.empty, {
-          agentDirectory: () => directory,
-          packageName: "pi-test",
-        }),
-      ),
-      (runtime) =>
-        Effect.promise(() =>
-          runtime.run(Effect.forEach(messages, (message) => Effect.logWarning(message))),
-        ),
+      Effect.sync(() => makePiManagedRuntime(extensionApiFixture({}), Layer.empty, { agentDirectory: () => directory, packageName: "pi-test" })),
+      (runtime) => Effect.promise(() => runtime.run(Effect.forEach(messages, (message) => Effect.logWarning(message)))),
       (runtime) => Effect.promise(() => runtime.dispose()),
     );
-    const contents = yield* Effect.promise(() =>
-      fs.readFile(nodePath.join(directory, "logs", "pi-test.jsonl"), "utf8"),
-    );
-    const decode = Schema.decodeUnknownEffect(
-      Schema.fromJsonString(Schema.Struct({ message: Schema.String })),
-    );
-    const records = yield* Effect.forEach(Str.split(Str.trim(contents), "\n"), (line) =>
-      decode(line),
-    );
+    const contents = yield* Effect.promise(() => fs.readFile(nodePath.join(directory, "logs", "pi-test.jsonl"), "utf8"));
+    const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ message: Schema.String })));
+    const records = yield* Effect.forEach(Str.split(Str.trim(contents), "\n"), (line) => decode(line));
     expect(Arr.map(records, (record) => record.message)).toEqual(messages);
   }),
 );
@@ -88,16 +74,11 @@ it.live("writes to the package JSONL file before shutdown and stays off the TTY"
   Effect.gen(function* () {
     const directory = yield* logDirectory;
     const consoleCalls = yield* silencedConsole;
-    const layer = piHostFileLoggerLayer({
-      agentDirectory: () => directory,
-      packageName: "pi-test",
-    });
+    const layer = piHostFileLoggerLayer({ agentDirectory: () => directory, packageName: "pi-test" });
     const context = yield* Layer.build(layer);
     yield* Effect.logWarning("usage refresh failed").pipe(Effect.provide(context));
 
-    const contents = yield* Effect.tryPromise(() =>
-      fs.readFile(nodePath.join(directory, "logs", "pi-test.jsonl"), "utf8"),
-    ).pipe(
+    const contents = yield* Effect.tryPromise(() => fs.readFile(nodePath.join(directory, "logs", "pi-test.jsonl"), "utf8")).pipe(
       Effect.orElseSucceed(() => ""),
       Effect.repeat({ while: Str.isEmpty, schedule: Schedule.spaced("10 millis"), times: 200 }),
     );

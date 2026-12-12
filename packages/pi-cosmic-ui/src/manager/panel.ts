@@ -1,33 +1,15 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import {
-  Key,
-  matchesKey,
-  visibleWidth,
-  wrapTextWithAnsi,
-  type Component,
-} from "@earendil-works/pi-tui";
+import { Key, matchesKey, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import {
-  framedDivider,
-  framedFill,
-  framedScreen,
-  listDetailFrame,
-  type ListDetailFrame,
-} from "./list-detail-shell.ts";
+import { framedDivider, framedFill, framedScreen, listDetailFrame, type ListDetailFrame } from "./list-detail-shell.ts";
 import { clipToWidth, INLINE_SEPARATOR, joinInline, wrapWords } from "./chrome.ts";
 import { FullScreenKeymap, pageSteps, type FullScreenAction } from "./keymap.ts";
 import { isListMotion, nextListMotionIndex } from "./list-navigation.ts";
-import {
-  framedKeyHintBar,
-  keyHint,
-  keyHintRows,
-  type KeyHintBar,
-  type SurfaceExitLevel,
-} from "./key-labels.ts";
+import { framedKeyHintBar, keyHint, keyHintRows, type KeyHintBar, type SurfaceExitLevel } from "./key-labels.ts";
 
 interface TextPanelOptions {
   readonly title: string;
@@ -47,9 +29,8 @@ const leadingSpaces = (line: string): number => line.length - Fn.pipe(line, Str.
 const ESCAPE = "\u001b";
 
 /**
- * Wraps plain `·`-joined facts between whole facts before it breaks inside one, so a row breaks at
- * `… compact` / `· changes apply after /reload`. A fact that starts a row leads with `· `, and its
- * own continuation hangs past it.
+ * Wraps plain `·`-joined facts between whole facts before it breaks inside one, so a row breaks at `… compact` / `· changes apply after /reload`. A fact that
+ * starts a row leads with `· `, and its own continuation hangs past it.
  */
 const wrapPlainFacts = (text: string, firstWidth: number, restWidth: number): string[] => {
   const rows: string[] = [];
@@ -68,9 +49,8 @@ const wrapPlainFacts = (text: string, firstWidth: number, restWidth: number): st
     }
     // A led fact's own continuation hangs past its `· `, so it never reads as another fact.
     const under = leading ? "" : "  ";
-    const parts = Arr.map(
-      wrapWords(`${leading ? "" : "· "}${fact}`, limit(), Math.max(1, restWidth - under.length)),
-      (part, index) => (index === 0 ? part : `${under}${part}`),
+    const parts = Arr.map(wrapWords(`${leading ? "" : "· "}${fact}`, limit(), Math.max(1, restWidth - under.length)), (part, index) =>
+      index === 0 ? part : `${under}${part}`,
     );
     leading = false;
     rows.push(...parts.slice(0, -1));
@@ -81,10 +61,9 @@ const wrapPlainFacts = (text: string, firstWidth: number, restWidth: number): st
 };
 
 /**
- * Wraps one line, indenting continuation rows beneath the line's own indentation. Plain text wraps
- * between `·`-joined facts first, then like `wrapFacts`, so a label keeps a readable part of a wide
- * name beside it and the name breaks after `/`, `-`, `_`, or `.` before it breaks mid-word; styled
- * text wraps at word boundaries.
+ * Wraps one line, indenting continuation rows beneath the line's own indentation. Plain text wraps between `·`-joined facts first, then like `wrapFacts`, so a
+ * label keeps a readable part of a wide name beside it and the name breaks after `/`, `-`, `_`, or `.` before it breaks mid-word; styled text wraps at word
+ * boundaries.
  */
 export const wrapWithHangingIndent = (line: string, width: number): ReadonlyArray<string> => {
   const safeWidth = Math.max(1, Math.floor(width));
@@ -95,13 +74,10 @@ export const wrapWithHangingIndent = (line: string, width: number): ReadonlyArra
   const wrapWidth = Math.max(1, safeWidth - hang);
   if (Fn.pipe(line, Str.includes(ESCAPE)))
     // Wrapping at the continuation width keeps every row, including the first, within bounds.
-    return Arr.map(wrapTextWithAnsi(line, wrapWidth), (part, index) =>
-      index === 0 ? part : `${indent}${Str.trimStart(part)}`,
-    );
+    return Arr.map(wrapTextWithAnsi(line, wrapWidth), (part, index) => (index === 0 ? part : `${indent}${Str.trimStart(part)}`));
   const leading = Fn.pipe(" ", Str.repeat(lead));
-  return Arr.map(
-    wrapPlainFacts(Str.trimStart(line), Math.max(1, safeWidth - lead), wrapWidth),
-    (part, index) => (index === 0 ? `${leading}${part}` : `${indent}${part}`),
+  return Arr.map(wrapPlainFacts(Str.trimStart(line), Math.max(1, safeWidth - lead), wrapWidth), (part, index) =>
+    index === 0 ? `${leading}${part}` : `${indent}${part}`,
   );
 };
 
@@ -131,18 +107,10 @@ export class TextPanelComponent implements Component {
     const exit = this.options.exit ?? "top";
     const exitAliases = ["C-c", "q"];
     if (!scrollable) return { hints: [], exit, exitAliases };
-    return {
-      hints: [keyHint("↑↓", "Scroll")],
-      more: [keyHint("j/k", "Scroll"), keyHint("PgUp/PgDn", "Page"), keyHint("gg/G", "Ends")],
-      exit,
-      exitAliases,
-    };
+    return { hints: [keyHint("↑↓", "Scroll")], more: [keyHint("j/k", "Scroll"), keyHint("PgUp/PgDn", "Page"), keyHint("gg/G", "Ends")], exit, exitAliases };
   }
 
-  /**
-   * Inside a settings surface the panel keeps its hint in its own border, and the surface's `?`
-   * drives its expanded help.
-   */
+  /** Inside a settings surface the panel keeps its hint in its own border, and the surface's `?` drives its expanded help. */
   settingsHint(expanded: boolean): string {
     this.helpExpanded = expanded;
     return "";
@@ -154,14 +122,9 @@ export class TextPanelComponent implements Component {
     const { theme, title } = this.options;
     const inner = Math.max(0, safeWidth - 2);
     const text = Math.max(1, inner - 2);
-    const rows = Arr.flatMap(this.options.lines, (line) =>
-      Arr.map(wrapWithHangingIndent(line, text), (row) => ` ${clipToWidth(row, text, "…")}`),
-    );
+    const rows = Arr.flatMap(this.options.lines, (line) => Arr.map(wrapWithHangingIndent(line, text), (row) => ` ${clipToWidth(row, text, "…")}`));
     const limit = this.options.maxHeight?.();
-    const bodyLimit =
-      Predicate.isNumber(limit) && Number.isFinite(limit)
-        ? Math.max(1, Math.floor(limit) - 2)
-        : Number.POSITIVE_INFINITY;
+    const bodyLimit = Predicate.isNumber(limit) && Number.isFinite(limit) ? Math.max(1, Math.floor(limit) - 2) : Number.POSITIVE_INFINITY;
     const scrollable = rows.length > bodyLimit;
     // The border keeps the exit and the help toggle; pairs that don't fit wrap above it.
     const hints = framedKeyHintBar(this.hintBar(scrollable), this.helpExpanded, inner);
@@ -171,17 +134,11 @@ export class TextPanelComponent implements Component {
     this.bodyHeight = Math.max(1, Math.min(rows.length, bodyLimit - helpHeight));
     this.scroll = Math.min(this.scroll, this.maxScroll);
     const visible = Arr.take(Arr.drop(rows, this.scroll), this.bodyHeight);
-    const position = scrollable
-      ? `${this.scroll + 1}–${this.scroll + visible.length} of ${rows.length}`
-      : undefined;
+    const position = scrollable ? `${this.scroll + 1}–${this.scroll + visible.length} of ${rows.length}` : undefined;
     return framedScreen(this.frame, {
       width: safeWidth,
       height: this.bodyHeight + helpHeight + 2,
-      top: clipToWidth(
-        ` ${joinInline([theme.bold(title), position && theme.fg("dim", position)])} `,
-        inner,
-        "…",
-      ),
+      top: clipToWidth(` ${joinInline([theme.bold(title), position && theme.fg("dim", position)])} `, inner, "…"),
       bottom: hints.border ? theme.fg("dim", hints.border) : "",
       body: (height) =>
         help.length
@@ -196,21 +153,15 @@ export class TextPanelComponent implements Component {
 
   handleInput(data: string): void {
     if (matchesKey(data, Key.ctrl("c"))) return this.options.done();
-    const resolution = this.keymap.resolve(data, { mode: "navigation" });
-    if (!Predicate.isTagged(resolution, "Action")) return;
-    const { action } = resolution;
+    const action = this.keymap.action(data);
+    if (!action) return;
     if (CLOSE_ACTIONS.has(action)) return this.options.done();
     if (action === "help") {
       this.helpExpanded = !this.helpExpanded;
       return;
     }
     if (!isListMotion(action)) return;
-    this.scroll = nextListMotionIndex(
-      action,
-      this.scroll,
-      this.maxScroll + 1,
-      pageSteps(this.bodyHeight),
-    );
+    this.scroll = nextListMotionIndex(action, this.scroll, this.maxScroll + 1, pageSteps(this.bodyHeight));
   }
 
   invalidate(): void {}

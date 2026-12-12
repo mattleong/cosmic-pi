@@ -1,9 +1,4 @@
-import type {
-  AgentToolResult,
-  Theme,
-  ToolRenderers,
-  ToolRenderResultOptions,
-} from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, Theme, ToolRenderers, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { rowPerState, withSelfBackground } from "../preview/self-background";
@@ -47,21 +42,14 @@ type RetainedRendererOwner = Readonly<Pick<RetainedRendererGate, "live" | "ready
 
 function nativeBackground(name: string, downstream: ToolRenderers | undefined): ToolRenderers {
   const call: NonNullable<ToolRenderers["renderCall"]> =
-    downstream?.renderCall ??
-    ((args, theme) =>
-      argumentLines(theme, fallbackArguments(hostValue(args)), undefined, [
-        theme.fg("toolTitle", theme.bold(name)),
-      ]));
+    downstream?.renderCall ?? ((args, theme) => argumentLines(theme, fallbackArguments(hostValue(args)), undefined, [theme.fg("toolTitle", theme.bold(name))]));
   const result: NonNullable<ToolRenderers["renderResult"]> =
     downstream?.renderResult ??
     ((value, _options, theme, context) => {
       const output = getFallbackResultText(value.content, context.showImages);
-      return output
-        ? new Text(theme.fg("toolOutput", escapeControlChars(output)), 0, 0)
-        : new Container();
+      return output ? new Text(theme.fg("toolOutput", escapeControlChars(output)), 0, 0) : new Container();
     });
-  if (downstream?.renderShell === "self")
-    return { renderShell: "self", renderCall: call, renderResult: result };
+  if (downstream?.renderShell === "self") return { renderShell: "self", renderCall: call, renderResult: result };
   const shell = withSelfBackground({
     renderShell: "default",
     renderCall: (context, _theme, render) => render(context),
@@ -69,15 +57,8 @@ function nativeBackground(name: string, downstream: ToolRenderers | undefined): 
   });
   return {
     renderShell: "self",
-    renderCall: (args, theme, context) =>
-      shell.renderCall(context, theme, (current) => call(args, theme, current)),
-    renderResult: (value, options, theme, context) =>
-      shell.renderResult(
-        context,
-        theme,
-        (current) => result(value, options, theme, current),
-        value,
-      ),
+    renderCall: (args, theme, context) => shell.renderCall(context, theme, (current) => call(args, theme, current)),
+    renderResult: (value, options, theme, context) => shell.renderResult(context, theme, (current) => result(value, options, theme, current), value),
   };
 }
 
@@ -103,11 +84,7 @@ class RetainedRendererRow {
   private readonly owner: RetainedRendererOwner;
   private readonly select: () => ToolRenderers | undefined;
 
-  constructor(
-    owner: RetainedRendererOwner,
-    fallback: ToolRenderers,
-    select: () => ToolRenderers | undefined,
-  ) {
+  constructor(owner: RetainedRendererOwner, fallback: ToolRenderers, select: () => ToolRenderers | undefined) {
     this.owner = owner;
     this.select = select;
     this.renderers = fallback;
@@ -129,12 +106,7 @@ class RetainedRendererRow {
     return this.callSlot;
   }
 
-  updateResult(
-    value: AgentToolResult<unknown>,
-    options: ToolRenderResultOptions,
-    theme: Theme,
-    context: RowContext,
-  ): Component {
+  updateResult(value: AgentToolResult<unknown>, options: ToolRenderResultOptions, theme: Theme, context: RowContext): Component {
     this.args = context.args;
     this.value = value;
     this.options = options;
@@ -180,12 +152,10 @@ class RetainedRendererRow {
   private redrawResult(context: RowContext, theme: Theme): void {
     const result = this.renderers.renderResult;
     if (result && this.value && this.options)
-      this.result = result(
-        this.value,
-        { ...this.options, expanded: context.expanded, isPartial: context.isPartial },
-        theme,
-        { ...context, lastComponent: this.result },
-      );
+      this.result = result(this.value, { ...this.options, expanded: context.expanded, isPartial: context.isPartial }, theme, {
+        ...context,
+        lastComponent: this.result,
+      });
   }
 
   private slot(slot: "call" | "result"): Component {
@@ -217,7 +187,6 @@ export function retainedCodePreviewRenderers(
   return {
     renderShell: "self",
     renderCall: (args, theme, context) => row(context, theme).updateCall(args, theme, context),
-    renderResult: (value, options, theme, context) =>
-      row(context, theme).updateResult(value, options, theme, context),
+    renderResult: (value, options, theme, context) => row(context, theme).updateResult(value, options, theme, context),
   };
 }

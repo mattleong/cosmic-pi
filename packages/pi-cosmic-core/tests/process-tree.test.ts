@@ -6,12 +6,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vitest";
-import {
-  awaitProcessGroupExit,
-  confirmProcessGroupExit,
-  signalProcess,
-  signalProcessGroup,
-} from "../index.ts";
+import { awaitProcessGroupExit, confirmProcessGroupExit, signalProcess, signalProcessGroup } from "../index.ts";
 import { nodeSpawn } from "../src/platform/node-builtins.ts";
 import { pollUntil } from "../src/testing/polling.ts";
 import { scopedSpy } from "./support/spies.ts";

@@ -5,12 +5,7 @@ import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { deferredPromise, plainTheme } from "pi-cosmic-core/testing";
-import {
-  managerSettingsTheme,
-  settingInherited,
-  withSettingsGroupChildren,
-  type SettingsSurfaceItem,
-} from "../src/manager/settings-surface.ts";
+import { managerSettingsTheme, settingInherited, withSettingsGroupChildren, type SettingsSurfaceItem } from "../src/manager/settings-surface.ts";
 import { surfaceFor } from "./support/settings-surface.ts";
 
 const ESC = "\u001b";
@@ -18,22 +13,14 @@ const ESC = "\u001b";
 /** A rendered row without its cursor. */
 const unmarked = (entry: string) => Str.trim(Fn.pipe(entry, Str.replace(/^›/u, "")));
 
-/**
- * How a save reaches the store: at once, after `release` (a slow write), or optimistically at once
- * and then put back by `release` (a write that fails).
- */
+/** How a save reaches the store: at once, after `release` (a slow write), or optimistically at once and then put back by `release` (a write that fails). */
 type SaveTiming = "immediate" | "delayed" | "optimistic-failure";
 
-/**
- * Two scopes whose `limit` rows save to one store: Project inherits Global's value, so its row,
- * choices, and summary depend on Global's latest save.
- */
+/** Two scopes whose `limit` rows save to one store: Project inherits Global's value, so its row, choices, and summary depend on Global's latest save. */
 const scopedSurface = (timing: SaveTiming = "immediate") => {
   const own = new Map<string, string | undefined>();
-  const effective = (scope: string): string =>
-    own.get(scope) ?? (scope === "project" ? effective("global") : "8");
-  const inherited = (scope: string) =>
-    settingInherited(scope === "project" ? effective("global") : "8");
+  const effective = (scope: string): string => own.get(scope) ?? (scope === "project" ? effective("global") : "8");
+  const inherited = (scope: string) => settingInherited(scope === "project" ? effective("global") : "8");
   const row = (scope: string): SettingsSurfaceItem => ({
     id: `${scope}:limit`,
     label: `${scope} limit`,
@@ -48,31 +35,27 @@ const scopedSurface = (timing: SaveTiming = "immediate") => {
     summary: () => `${effective(scope)} running`,
   });
   const pending: Array<() => void> = [];
-  const items = withSettingsGroupChildren(
-    [group("global"), group("project")],
-    managerSettingsTheme(plainTheme),
-    (id, value, show) => {
-      const [scope] = Str.split(id, ":");
-      const chosen = Fn.pipe(value, Str.startsWith("inherit")) ? undefined : value;
-      const store = () => own.set(scope, chosen);
-      const shown = () => own.get(scope) ?? inherited(scope);
-      if (timing === "immediate") {
-        store();
-        show(shown());
-        return undefined;
-      }
-      const replaced = own.get(scope);
-      if (timing === "optimistic-failure") store();
-      const settled = deferredPromise();
-      pending.push(() => {
-        if (timing === "delayed") store();
-        else own.set(scope, replaced);
-        show(shown());
-        settled.resolve();
-      });
-      return settled.promise;
-    },
-  );
+  const items = withSettingsGroupChildren([group("global"), group("project")], managerSettingsTheme(plainTheme), (id, value, show) => {
+    const [scope] = Str.split(id, ":");
+    const chosen = Fn.pipe(value, Str.startsWith("inherit")) ? undefined : value;
+    const store = () => own.set(scope, chosen);
+    const shown = () => own.get(scope) ?? inherited(scope);
+    if (timing === "immediate") {
+      store();
+      show(shown());
+      return undefined;
+    }
+    const replaced = own.get(scope);
+    if (timing === "optimistic-failure") store();
+    const settled = deferredPromise();
+    pending.push(() => {
+      if (timing === "delayed") store();
+      else own.set(scope, replaced);
+      show(shown());
+      settled.resolve();
+    });
+    return settled.promise;
+  });
   const { press, lines } = surfaceFor(items);
   return {
     press,

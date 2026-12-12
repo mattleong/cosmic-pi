@@ -18,12 +18,7 @@ export function contextConsumptionTone(percent: number): ProgressTone {
   return "success";
 }
 
-export function progressBar(
-  percent: number,
-  cells: number,
-  theme: CosmicFooterTheme,
-  tone: ProgressTone,
-): string {
+export function progressBar(percent: number, cells: number, theme: CosmicFooterTheme, tone: ProgressTone): string {
   const value = clampPercent(percent);
   if (cells <= 0) return "";
   const filled = Math.floor((value / 100) * cells);
@@ -31,9 +26,7 @@ export function progressBar(
   return Arr.join(
     [
       filled > 0 ? theme.fg(tone, Fn.pipe("━", Str.repeat(filled))) : "",
-      empty > 0
-        ? `${theme.fg(tone, "╸")}${theme.fg("dim", Fn.pipe("─", Str.repeat(empty - 1)))}`
-        : "",
+      empty > 0 ? `${theme.fg(tone, "╸")}${theme.fg("dim", Fn.pipe("─", Str.repeat(empty - 1)))}` : "",
     ],
     "",
   );

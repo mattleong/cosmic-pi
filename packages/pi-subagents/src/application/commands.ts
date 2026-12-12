@@ -8,10 +8,7 @@ import type { SessionHost, WriterWorkspaceMode } from "../config/schema.ts";
 import type { SubagentApplication } from "../layer.ts";
 import { SubagentProfileService } from "../profiles/service.ts";
 import { SubagentService } from "../run/service.ts";
-import {
-  registerSubagentManagerCommand,
-  type SubagentCommandActions,
-} from "../settings/controller.ts";
+import { registerSubagentManagerCommand, type SubagentCommandActions } from "../settings/controller.ts";
 
 interface CommandActivation {
   readonly ctx: ExtensionContext;
@@ -21,10 +18,7 @@ interface CommandActivation {
 }
 
 interface ApplicationCommandHost {
-  readonly run: <A, E>(
-    effect: Effect.Effect<A, E, SubagentApplication>,
-    signal?: AbortSignal,
-  ) => Promise<A>;
+  readonly run: <A, E>(effect: Effect.Effect<A, E, SubagentApplication>, signal?: AbortSignal) => Promise<A>;
   readonly current: () => CommandActivation | undefined;
   readonly rexHost: Pick<RexSessionHost, "isEnabled" | "setEnabled">;
   readonly isActive: () => boolean;
@@ -33,9 +27,7 @@ interface ApplicationCommandHost {
 
 export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationCommandHost): void {
   const { run, current, isActive } = host;
-  const withCurrentActivation = <A>(
-    operation: (activation: CommandActivation) => Promise<A>,
-  ): Promise<A> => {
+  const withCurrentActivation = <A>(operation: (activation: CommandActivation) => Promise<A>): Promise<A> => {
     const activation = current();
     return activation
       ? operation(activation).then((result) => {
@@ -45,37 +37,22 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
       : Promise.reject(new Error("Subagents are not active; run /reload and try again."));
   };
 
-  const runCurrent = <A, E>(effect: Effect.Effect<A, E, SubagentApplication>): Promise<A> =>
-    withCurrentActivation(() => run(effect));
+  const runCurrent = <A, E>(effect: Effect.Effect<A, E, SubagentApplication>): Promise<A> => withCurrentActivation(() => run(effect));
 
   const withConfigStore =
-    <Patch, A, E>(
-      select: (
-        store: SubagentConfigStoreContract,
-      ) => (cwd: string, agentDirectory: string, patch: Patch) => Effect.Effect<A, E>,
-    ) =>
+    <Patch, A, E>(select: (store: SubagentConfigStoreContract) => (cwd: string, agentDirectory: string, patch: Patch) => Effect.Effect<A, E>) =>
     (patch: Patch): Promise<A> =>
-      withCurrentActivation((activation) =>
-        run(
-          SubagentConfigStore.use((store) =>
-            select(store)(activation.cwd, activation.agentDirectory, patch),
-          ),
-        ),
-      );
+      withCurrentActivation((activation) => run(SubagentConfigStore.use((store) => select(store)(activation.cwd, activation.agentDirectory, patch))));
 
   // Both defaults use the nearest trusted document with the same optimistic write check.
-  const editDefault = (
-    patch: { writerWorkspaceMode: WriterWorkspaceMode } | { sessionHost: SessionHost },
-  ) =>
+  const editDefault = (patch: { writerWorkspaceMode: WriterWorkspaceMode } | { sessionHost: SessionHost }) =>
     withCurrentActivation(({ ctx, cwd, agentDirectory }) => {
       const projectTrusted = isProjectTrusted(ctx);
       return run(
         Effect.gen(function* () {
           const store = yield* SubagentConfigStore;
           const inspection = yield* store.inspect(cwd, agentDirectory, projectTrusted);
-          const expectedDocument = projectTrusted
-            ? inspection.projectDocument
-            : inspection.globalDocument;
+          const expectedDocument = projectTrusted ? inspection.projectDocument : inspection.globalDocument;
           const target = {
             scope: projectTrusted ? "project" : "global",
             expectedExists: expectedDocument !== undefined,
@@ -94,9 +71,7 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
           // The session's base configuration keeps the new default across /tree.
           yield* service.setWriterWorkspaceMode(
             patch.writerWorkspaceMode,
-            save.pipe(
-              Effect.andThen(profiles.recordWriterWorkspaceMode(patch.writerWorkspaceMode)),
-            ),
+            save.pipe(Effect.andThen(profiles.recordWriterWorkspaceMode(patch.writerWorkspaceMode))),
           );
         }),
       );
@@ -106,30 +81,18 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
     captureAuthority: host.captureAuthority,
     openActivity: (signal) => {
       const activation = current();
-      if (!activation || !isActive() || signal?.aborted)
-        return Promise.reject(new Error("Subagents aren't available in this session"));
-      const capability = activation.sessionKey
-        ? discoverActivityView(pi.events, activation.sessionKey)
-        : undefined;
-      return Promise.resolve(capability ? capability.open("subagents", signal) : false).then(
-        (opened) => {
-          if (current() !== activation || !isActive() || signal?.aborted)
-            throw new Error("Subagents session was replaced");
-          return opened;
-        },
-      );
+      if (!activation || !isActive() || signal?.aborted) return Promise.reject(new Error("Subagents aren't available in this session"));
+      const capability = activation.sessionKey ? discoverActivityView(pi.events, activation.sessionKey) : undefined;
+      return Promise.resolve(capability ? capability.open("subagents", signal) : false).then((opened) => {
+        if (current() !== activation || !isActive() || signal?.aborted) throw new Error("Subagents session was replaced");
+        return opened;
+      });
     },
     isAvailable: () => current() !== undefined,
     captureModelRefresh: () => {
       const activation = current();
       const isCurrent = () => activation !== undefined && current() === activation;
-      return {
-        isCurrent,
-        run: (effect, signal) =>
-          isCurrent()
-            ? run(effect, signal)
-            : Promise.reject(new Error("Subagents session was replaced.")),
-      };
+      return { isCurrent, run: (effect, signal) => (isCurrent() ? run(effect, signal) : Promise.reject(new Error("Subagents session was replaced."))) };
     },
     inspectProfiles: (projectTrusted) =>
       withCurrentActivation((activation) =>
@@ -137,33 +100,24 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
           Effect.gen(function* () {
             const store = yield* SubagentConfigStore;
             const profiles = yield* SubagentProfileService;
-            const persistent = yield* store.inspect(
-              activation.cwd,
-              activation.agentDirectory,
-              projectTrusted,
-            );
+            const persistent = yield* store.inspect(activation.cwd, activation.agentDirectory, projectTrusted);
             const session = yield* profiles.capture;
             return { ...persistent, session };
           }),
         ),
       ),
-    inspectWriterWorkspace: () =>
-      run(SubagentService.use((service) => service.inspectWriterWorkspace)),
+    inspectWriterWorkspace: () => run(SubagentService.use((service) => service.inspectWriterWorkspace)),
     runDoctor: (ctx) =>
       withCurrentActivation((activation) =>
         import("./doctor.ts").then(({ runSubagentDoctor }) => {
-          if (current() !== activation || !isActive() || ctx.signal?.aborted)
-            throw new Error("Subagents session was replaced.");
+          if (current() !== activation || !isActive() || ctx.signal?.aborted) throw new Error("Subagents session was replaced.");
           return run(
             runSubagentDoctor({
               pi,
               ctx,
               agentDirectory: activation.agentDirectory,
               activityViewAvailable:
-                ctx.mode !== "tui"
-                  ? undefined
-                  : activation.sessionKey !== undefined &&
-                    discoverActivityView(pi.events, activation.sessionKey) !== undefined,
+                ctx.mode !== "tui" ? undefined : activation.sessionKey !== undefined && discoverActivityView(pi.events, activation.sessionKey) !== undefined,
               projectTrusted: isProjectTrusted(ctx),
             }),
           );
@@ -183,10 +137,7 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
             const store = yield* SubagentConfigStore;
             const profiles = yield* SubagentProfileService;
             yield* profiles.withSnapshotAtRevision(expectedRevision, (snapshot) =>
-              store.createProfileSetFromSnapshot(activation.cwd, activation.agentDirectory, {
-                ...patch,
-                profiles: snapshot.effectiveConfig.profiles,
-              }),
+              store.createProfileSetFromSnapshot(activation.cwd, activation.agentDirectory, { ...patch, profiles: snapshot.effectiveConfig.profiles }),
             );
           }),
         );
@@ -196,18 +147,10 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
     deleteProfileSet: withConfigStore((store) => store.deleteProfileSet),
     patchNesting: withConfigStore((store) => store.patchNesting),
     patchDelegation: withConfigStore((store) => store.patchDelegation),
-    patchSessionProfile: (patch) =>
-      runCurrent(SubagentProfileService.use((profiles) => profiles.patchSessionProfile(patch))),
-    replaceSessionProfiles: (patch) =>
-      runCurrent(SubagentProfileService.use((profiles) => profiles.replaceSessionProfiles(patch))),
-    patchSessionNesting: (patch) =>
-      run(SubagentProfileService.use((profiles) => profiles.patchSessionNesting(patch))).then(
-        () => undefined,
-      ),
-    patchSessionDelegation: (patch) =>
-      run(SubagentProfileService.use((profiles) => profiles.patchSessionDelegation(patch))).then(
-        () => undefined,
-      ),
+    patchSessionProfile: (patch) => runCurrent(SubagentProfileService.use((profiles) => profiles.patchSessionProfile(patch))),
+    replaceSessionProfiles: (patch) => runCurrent(SubagentProfileService.use((profiles) => profiles.replaceSessionProfiles(patch))),
+    patchSessionNesting: (patch) => run(SubagentProfileService.use((profiles) => profiles.patchSessionNesting(patch))).then(() => undefined),
+    patchSessionDelegation: (patch) => run(SubagentProfileService.use((profiles) => profiles.patchSessionDelegation(patch))).then(() => undefined),
   };
   registerSubagentManagerCommand(pi, managerActions);
 }

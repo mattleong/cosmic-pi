@@ -13,14 +13,9 @@ import {
   withService,
 } from "./fixtures/service-harness.ts";
 
-const failedReviewer = (
-  service: SubagentServiceContract,
-  fake: ReturnType<typeof fakeChildLayer>,
-) =>
+const failedReviewer = (service: SubagentServiceContract, fake: ReturnType<typeof fakeChildLayer>) =>
   Effect.gen(function* () {
-    const run = yield* service.start(
-      request({ profile: "reviewer", routeContinuation: reviewerContinuation(0) }),
-    );
+    const run = yield* service.start(request({ profile: "reviewer", routeContinuation: reviewerContinuation(0) }));
     const control = fake.controls.at(-1)!;
     control.exit(1);
     yield* yieldUntil(() => control.released() === 1);
@@ -47,23 +42,14 @@ describe("resuming finished runs", () => {
     const { fake, layer } = localServiceFixture();
     return withService(layer, function* (service) {
       // The reviewer route is fresh; this launch chose to fork.
-      const run = yield* service.start(
-        request({
-          profile: "reviewer",
-          context: "fork",
-          routeContinuation: reviewerContinuation(0),
-        }),
-      );
+      const run = yield* service.start(request({ profile: "reviewer", context: "fork", routeContinuation: reviewerContinuation(0) }));
       const control = fake.controls.at(-1)!;
       control.exit(1);
       yield* yieldUntil(() => control.released() === 1);
       const resumed = yield* service.resume(run.id, "Continue with what you inherited.");
       expect(resumed.context).toBe("fork");
       // It reopens its own session rather than copying the parent's conversation again.
-      expect(fake.controls[1]!.launch).toMatchObject({
-        context: "fork",
-        resumeSessionFile: "/tmp/child-session.jsonl",
-      });
+      expect(fake.controls[1]!.launch).toMatchObject({ context: "fork", resumeSessionFile: "/tmp/child-session.jsonl" });
     });
   });
 
@@ -84,9 +70,7 @@ describe("resuming finished runs", () => {
   it.effect("refuses a failed run without continuation state", () => {
     const { fake, layer } = localServiceFixture(
       {},
-      fakeChildLayer(Effect.void, {
-        initialFailures: [{ spawnIndex: 0, type: "get_state", error: "No session state." }],
-      }),
+      fakeChildLayer(Effect.void, { initialFailures: [{ spawnIndex: 0, type: "get_state", error: "No session state." }] }),
     );
     return withService(layer, function* (service) {
       yield* service.start(request()).pipe(Effect.flip);

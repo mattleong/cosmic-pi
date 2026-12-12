@@ -8,18 +8,14 @@ import { pathToFileURL } from "node:url";
 import * as Schema from "effect/Schema";
 import { REX_PROMPT_EVENT } from "./rex-prompt.mjs";
 
-/** @typedef {typeof import('@earendil-works/pi-coding-agent')} Sdk */
-/** @typedef {import('@earendil-works/pi-coding-agent').AgentSession} AgentSession */
-/** @typedef {import('./rex-prompt.mjs').RexPrompt} RexPrompt */
+/** @typedef {typeof import("@earendil-works/pi-coding-agent")} Sdk */
+/** @typedef {import("@earendil-works/pi-coding-agent").AgentSession} AgentSession */
+/** @typedef {import("./rex-prompt.mjs").RexPrompt} RexPrompt */
 
 const packageName = "@earendil-works/pi-coding-agent";
 const decodePiPackage = Schema.decodeUnknownSync(
   Schema.fromJsonString(
-    Schema.Struct({
-      name: Schema.Literal(packageName),
-      version: Schema.String,
-      exports: Schema.Struct({ ".": Schema.Struct({ import: Schema.String }) }),
-    }),
+    Schema.Struct({ name: Schema.Literal(packageName), version: Schema.String, exports: Schema.Struct({ ".": Schema.Struct({ import: Schema.String }) }) }),
   ),
 );
 
@@ -59,9 +55,10 @@ export function configureRexPiProxy(setting, env, support = network) {
 const isPromptQuery = Schema.is(Schema.Struct({ sessionId: Schema.String }));
 
 /**
- * Only the prompt operation crosses the per-session event bus, never the AgentSession. A retained
- * operation cannot cross /reload or a session switch, even to a new instance with the same id.
- * @param {import('@earendil-works/pi-coding-agent').ExtensionAPI} pi
+ * Only the prompt operation crosses the per-session event bus, never the AgentSession. A retained operation cannot cross /reload or a session switch, even to a
+ * new instance with the same id.
+ *
+ * @param {import("@earendil-works/pi-coding-agent").ExtensionAPI} pi
  * @param {() => AgentSession | undefined} getSession
  */
 export function provideRexPrompt(pi, getSession) {
@@ -71,8 +68,7 @@ export function provideRexPrompt(pi, getSession) {
   });
   pi.events.on(REX_PROMPT_EVENT, (query) => {
     const session = getSession();
-    if (retired || !session || !isPromptQuery(query) || query.sessionId !== session.sessionId)
-      return;
+    if (retired || !session || !isPromptQuery(query) || query.sessionId !== session.sessionId) return;
     /** @type {RexPrompt} */
     const prompt = (text, steer) =>
       new Promise((resolve, reject) => {
@@ -113,26 +109,13 @@ function childOptions(sdk, args) {
   const seen = new Set();
   for (let i = 0; i < args.length; i++) {
     const flag = args[i] ?? "";
-    if (seen.has(flag) || (!valueFlags.has(flag) && !switches.has(flag)))
-      throw new Error(`Unexpected Rex child argument: ${flag}`);
+    if (seen.has(flag) || (!valueFlags.has(flag) && !switches.has(flag))) throw new Error(`Unexpected Rex child argument: ${flag}`);
     seen.add(flag);
     if (valueFlags.has(flag)) i++;
   }
   const parsed = sdk.parseArgs(args);
-  if (parsed.diagnostics.length)
-    throw new Error(parsed.diagnostics.map((d) => d.message).join("\n"));
-  const {
-    model,
-    thinking,
-    tools,
-    excludeTools,
-    projectTrustOverride,
-    name,
-    appendSystemPrompt,
-    extensions,
-    session,
-    sessionDir,
-  } = parsed;
+  if (parsed.diagnostics.length) throw new Error(parsed.diagnostics.map((d) => d.message).join("\n"));
+  const { model, thinking, tools, excludeTools, projectTrustOverride, name, appendSystemPrompt, extensions, session, sessionDir } = parsed;
   const prompt = appendSystemPrompt?.[0];
   const extension = extensions?.[0];
   if (
@@ -151,8 +134,7 @@ function childOptions(sdk, args) {
     !isAbsolute(session ?? sessionDir ?? "")
   )
     throw new Error("Incomplete or ambiguous Rex child launch policy.");
-  if (tools.some((t) => /^[+-]|\*/u.test(t)))
-    throw new Error("Rex child active tools must be exact names.");
+  if (tools.some((t) => /^[+-]|\*/u.test(t))) throw new Error("Rex child active tools must be exact names.");
   return {
     model,
     thinking,
@@ -169,41 +151,32 @@ function childOptions(sdk, args) {
 }
 
 /**
- * Mirrors the Pi 1.10 CLI's createRuntime factory using only public SDK operations. Services
- * (including provider and extension registrations) belong to the effective session cwd.
+ * Mirrors the Pi 1.10 CLI's createRuntime factory using only public SDK operations. Services (including provider and extension registrations) belong to the
+ * effective session cwd.
+ *
  * @param {Sdk} sdk
  * @param {string[]} args Exactly child-process.ts's sessionArgs, without a CLI executable or mode.
  * @param {string} [cwd]
  * @param {string} [agentDir]
  */
-export async function createRexPiRuntime(
-  sdk,
-  args,
-  cwd = process.cwd(),
-  agentDir = sdk.getAgentDir(),
-) {
+export async function createRexPiRuntime(sdk, args, cwd = process.cwd(), agentDir = sdk.getAgentDir()) {
   const policy = childOptions(sdk, args);
   // SessionManager.open also supports creating a session at a missing/empty path. Here --session
   // means only an existing fork or resume; losing its history must stop the launch.
-  if (policy.session && !statSync(policy.session).size)
-    throw new Error("Empty Rex child session file.");
+  if (policy.session && !statSync(policy.session).size) throw new Error("Empty Rex child session file.");
   // Like --session-dir for a fresh run, the opened file's private run folder is the custom session
   // directory, so /new, /fork, /clone and /resume in the pane stay out of the project's sessions.
-  const sessionManager = policy.session
-    ? sdk.SessionManager.open(policy.session, dirname(policy.session))
-    : sdk.SessionManager.create(cwd, policy.sessionDir);
+  const sessionManager = policy.session ? sdk.SessionManager.open(policy.session, dirname(policy.session)) : sdk.SessionManager.create(cwd, policy.sessionDir);
   sessionManager.appendSessionInfo(policy.name);
 
-  /** @type {{ runtime?: import('@earendil-works/pi-coding-agent').AgentSessionRuntime }} */
+  /** @type {{ runtime?: import("@earendil-works/pi-coding-agent").AgentSessionRuntime }} */
   const active = {};
   // Package output is captured so git and npm can't draw over the child's TUI on /reload, /new,
   // /resume or /fork. Until the first runtime exists there is no TUI, so installs are announced.
   let starting = true;
-  /** @type {import('@earendil-works/pi-coding-agent').CreateAgentSessionRuntimeFactory} */
+  /** @type {import("@earendil-works/pi-coding-agent").CreateAgentSessionRuntimeFactory} */
   const factory = async (target) => {
-    const settingsManager = sdk.SettingsManager.create(target.cwd, target.agentDir, {
-      projectTrusted: policy.projectTrusted,
-    });
+    const settingsManager = sdk.SettingsManager.create(target.cwd, target.agentDir, { projectTrusted: policy.projectTrusted });
     const services = await sdk.createAgentSessionServices({
       cwd: target.cwd,
       agentDir: target.agentDir,
@@ -213,34 +186,19 @@ export async function createRexPiRuntime(
       resourceLoaderOptions: {
         packageCommandOutput: "capture",
         onPackageProgress: (event) => {
-          if (starting && event.type === "start" && event.message)
-            process.stderr.write(`${event.message}\n`);
+          if (starting && event.type === "start" && event.message) process.stderr.write(`${event.message}\n`);
         },
         additionalExtensionPaths: [policy.extension],
         appendSystemPrompt: [policy.prompt],
         extensionFactories: [
-          {
-            name: "codemode",
-            builtin: true,
-            replaceable: true,
-            factory: sdk.createCodemodeExtension(),
-          },
-          {
-            name: "tool-search",
-            builtin: true,
-            replaceable: true,
-            factory: sdk.createToolSearchExtension(),
-          },
+          { name: "codemode", builtin: true, replaceable: true, factory: sdk.createCodemodeExtension() },
+          { name: "tool-search", builtin: true, replaceable: true, factory: sdk.createToolSearchExtension() },
           { name: "mcp", builtin: true, replaceable: true, factory: sdk.createMcpExtension() },
           {
             name: "rex-prompt",
             hidden: true,
             factory: (pi) =>
-              provideRexPrompt(pi, () =>
-                active.runtime?.session.sessionManager === target.sessionManager
-                  ? active.runtime.session
-                  : undefined,
-              ),
+              provideRexPrompt(pi, () => (active.runtime?.session.sessionManager === target.sessionManager ? active.runtime.session : undefined)),
           },
         ],
       },
@@ -248,32 +206,20 @@ export async function createRexPiRuntime(
     const { resourceLoader, modelRuntime } = services;
     const loaded = resourceLoader.getExtensions();
     const diagnostics = [...services.diagnostics];
-    for (const { path, error } of loaded.errors)
-      diagnostics.push({ type: "error", message: `Failed to load extension ${path}: ${error}` });
-    for (const { path, warning } of loaded.warnings ?? [])
-      diagnostics.push({ type: "warning", message: `${path}: ${warning}` });
-    for (const { scope, error } of settingsManager.drainErrors())
-      diagnostics.push({ type: "error", message: `${scope} settings: ${error.message}` });
+    for (const { path, error } of loaded.errors) diagnostics.push({ type: "error", message: `Failed to load extension ${path}: ${error}` });
+    for (const { path, warning } of loaded.warnings ?? []) diagnostics.push({ type: "warning", message: `${path}: ${warning}` });
+    for (const { scope, error } of settingsManager.drainErrors()) diagnostics.push({ type: "error", message: `${scope} settings: ${error.message}` });
     const failure = diagnostics.find((d) => d.type === "error");
     if (failure) throw new Error(failure.message);
     // The CLI loader treats an unreadable path as literal prompt text. This argument always
     // names our launcher's file, so never send its filename in place of the child's instructions.
     const instructions = readFileSync(policy.prompt, "utf8").replace(/^\uFEFF/u, "");
-    if (!resourceLoader.getAppendSystemPrompt().includes(instructions))
-      throw new Error("Failed to load Rex child system prompt file.");
+    if (!resourceLoader.getAppendSystemPrompt().includes(instructions)) throw new Error("Failed to load Rex child system prompt file.");
     const slash = policy.model.indexOf("/");
-    const model = modelRuntime.getModel(
-      policy.model.slice(0, slash),
-      policy.model.slice(slash + 1),
-    );
-    if (!model || `${model.provider}/${model.id}` !== policy.model)
-      throw new Error(`Rex child model unavailable: ${policy.model}`);
+    const model = modelRuntime.getModel(policy.model.slice(0, slash), policy.model.slice(slash + 1));
+    if (!model || `${model.provider}/${model.id}` !== policy.model) throw new Error(`Rex child model unavailable: ${policy.model}`);
     const patterns = settingsManager.getEnabledModels();
-    const scope = patterns?.length
-      ? await sdk.resolveModelScopeWithDiagnostics(patterns, modelRuntime, {
-          signal: AbortSignal.timeout(15_000),
-        })
-      : undefined;
+    const scope = patterns?.length ? await sdk.resolveModelScopeWithDiagnostics(patterns, modelRuntime, { signal: AbortSignal.timeout(15_000) }) : undefined;
     const created = await sdk.createAgentSessionFromServices({
       services,
       sessionManager: target.sessionManager,
@@ -284,11 +230,7 @@ export async function createRexPiRuntime(
       excludeTools: policy.excludeTools,
       ...(scope && { scopedModels: scope.scopedModels }),
     });
-    if (
-      created.modelFallbackMessage ||
-      created.session.model?.provider !== model.provider ||
-      created.session.model.id !== model.id
-    ) {
+    if (created.modelFallbackMessage || created.session.model?.provider !== model.provider || created.session.model.id !== model.id) {
       created.session.dispose();
       throw new Error(`Rex child model changed during startup: ${policy.model}`);
     }
@@ -296,11 +238,7 @@ export async function createRexPiRuntime(
     created.session.setThinkingLevel(created.session.thinkingLevel);
     return { ...created, services, diagnostics: [...diagnostics, ...(scope?.diagnostics ?? [])] };
   };
-  active.runtime = await sdk.createAgentSessionRuntime(factory, {
-    cwd: sessionManager.getCwd(),
-    agentDir,
-    sessionManager,
-  });
+  active.runtime = await sdk.createAgentSessionRuntime(factory, { cwd: sessionManager.getCwd(), agentDir, sessionManager });
   starting = false;
   return active.runtime;
 }
@@ -312,16 +250,12 @@ export async function runRexPiHost(args) {
   // may the shells and tools it starts.
   delete process.env.OSC7577_TOKEN;
   const sdk = await loadRexPiSdk();
-  const globalSettings = sdk.SettingsManager.create(process.cwd(), sdk.getAgentDir(), {
-    projectTrusted: false,
-  }).getGlobalSettings();
+  const globalSettings = sdk.SettingsManager.create(process.cwd(), sdk.getAgentDir(), { projectTrusted: false }).getGlobalSettings();
   configureRexPiProxy(globalSettings.httpProxy, process.env);
   const runtime = await createRexPiRuntime(sdk, args);
   sdk.initTheme(runtime.services.settingsManager.getTheme(), true);
   // Taking them marks them reported, so Pi doesn't show them again after a session replacement.
-  const mode = new sdk.InteractiveMode(runtime, {
-    startupDiagnostics: runtime.takeUnreportedDiagnostics(),
-  });
+  const mode = new sdk.InteractiveMode(runtime, { startupDiagnostics: runtime.takeUnreportedDiagnostics() });
   try {
     await mode.run();
   } finally {
@@ -334,9 +268,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     await runRexPiHost(process.argv.slice(2));
   } catch (error) {
-    process.stderr.write(
-      `Rex Pi host: ${error instanceof Error ? error.message : String(error)}\n`,
-    );
+    process.stderr.write(`Rex Pi host: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exit(1);
   }
 }

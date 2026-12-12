@@ -3,20 +3,10 @@ import * as Arr from "effect/Array";
 import type * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import {
-  DEFAULT_FOOTER_ORDER,
-  FOOTER_DENSITIES,
-  FooterDensitySchema,
-  type ResolvedCosmicUiConfig,
-} from "../config/schema.ts";
+import { DEFAULT_FOOTER_ORDER, FOOTER_DENSITIES, FooterDensitySchema, type ResolvedCosmicUiConfig } from "../config/schema.ts";
 import { settingsSubcommand, withInvocationAuthority } from "../boundary/host-settings-command.ts";
 import { CosmicUiService } from "../protocol/service.ts";
-import {
-  AUTO_SETTING_VALUE,
-  ON_OFF_SETTING_VALUES,
-  settingOnOff,
-  settingsItemsFromDescriptors,
-} from "../manager/settings-surface.ts";
+import { AUTO_SETTING_VALUE, ON_OFF_SETTING_VALUES, settingOnOff, settingsItemsFromDescriptors } from "../manager/settings-surface.ts";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { registerExtensionCommand } from "pi-cosmic-core/host-command";
 import { findOrUndefined } from "pi-cosmic-core/array";
@@ -43,16 +33,12 @@ const settingDescriptors = [
   {
     id: "enabled",
     label: "Custom footer",
-    description:
-      "Off uses Pi's default footer. Items hidden here stay hidden from its status line too.",
+    description: "Off uses Pi's default footer. Items hidden here stay hidden from its status line too.",
     values: BooleanSettingSchema.literals,
     currentValue: (config: ResolvedCosmicUiConfig) => settingOnOff(config.footer.enabled),
     change: (value: string) => {
       const enabled = decodeUnknownOrUndefined(BooleanSettingSchema)(value);
-      return (
-        enabled &&
-        CosmicUiService.use((service) => service.updateFooterConfig({ enabled: enabled === "on" }))
-      );
+      return enabled && CosmicUiService.use((service) => service.updateFooterConfig({ enabled: enabled === "on" }));
     },
   },
   {
@@ -77,14 +63,10 @@ const settingDescriptors = [
         ? "auto shows usage on eligible models. off hides it and stops automatic requests; the usage command still works."
         : "Show this item in the footer.",
       values: schema.literals,
-      currentValue: (config: ResolvedCosmicUiConfig) =>
-        config.footer.hidden.includes(item) ? hidden : shown,
+      currentValue: (config: ResolvedCosmicUiConfig) => (config.footer.hidden.includes(item) ? hidden : shown),
       change: (value: string) => {
         const decoded = decodeUnknownOrUndefined(schema)(value);
-        return (
-          decoded &&
-          CosmicUiService.use((service) => service.setFooterVisibility(item, decoded === shown))
-        );
+        return decoded && CosmicUiService.use((service) => service.setFooterVisibility(item, decoded === shown));
       },
     };
   }),
@@ -112,10 +94,7 @@ export function registerSettingsCommand(
       config: () => options.config(),
       onInvoke: options.updateContext,
       apply: (_ctx, id, value, signal) => {
-        const update = findOrUndefined(
-          settingDescriptors,
-          (descriptor) => descriptor.id === id,
-        )?.change(value);
+        const update = findOrUndefined(settingDescriptors, (descriptor) => descriptor.id === id)?.change(value);
         if (!update) return Promise.resolve(Result.fail({ message: `Unknown setting: ${id}` }));
         return options.run(update, signal).then(
           () => Result.succeed(undefined),
@@ -123,16 +102,8 @@ export function registerSettingsCommand(
         );
       },
       afterApply: options.update,
-      open: (_ctx, session) =>
-        session.picker(
-          settingsItemsFromDescriptors(settingDescriptors, options.config()),
-          settingDescriptors.length,
-        ),
+      open: (_ctx, session) => session.picker(settingsItemsFromDescriptors(settingDescriptors, options.config()), settingDescriptors.length),
     }),
   );
-  registerExtensionCommand(pi, {
-    name: "cosmic-ui",
-    description: "Cosmic UI footer settings",
-    subcommands: [settings],
-  });
+  registerExtensionCommand(pi, { name: "cosmic-ui", description: "Cosmic UI footer settings", subcommands: [settings] });
 }

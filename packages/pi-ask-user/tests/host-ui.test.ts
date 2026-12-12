@@ -6,36 +6,33 @@ import { extensionContextFixture } from "pi-cosmic-core/testing";
 import { createAskUserPromptGate } from "../src/boundary/host-prompt.ts";
 import { createAskUserDialogBridge } from "../src/boundary/host-ui.ts";
 
-const context = (setStatus: (key: string, value: string | undefined) => void) =>
-  extensionContextFixture({ mode: "tui", ui: { setStatus } });
+const context = (setStatus: (key: string, value: string | undefined) => void) => extensionContextFixture({ mode: "tui", ui: { setStatus } });
 
-it.effect(
-  "queued mount waits for coalesced unrelated prompts, not just the owned overlay cleanup",
-  () =>
-    Effect.gen(function* () {
-      const gate = createAskUserPromptGate();
-      const release = gate.enter();
-      gate.started();
-      expect(gate.canQueue()).toBe(true);
-      let mounted = false;
-      const waiting = yield* Effect.forkChild(
-        gate.awaitOpen.pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              mounted = true;
-            }),
-          ),
+it.effect("queued mount waits for coalesced unrelated prompts, not just the owned overlay cleanup", () =>
+  Effect.gen(function* () {
+    const gate = createAskUserPromptGate();
+    const release = gate.enter();
+    gate.started();
+    expect(gate.canQueue()).toBe(true);
+    let mounted = false;
+    const waiting = yield* Effect.forkChild(
+      gate.awaitOpen.pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            mounted = true;
+          }),
         ),
-      );
-      release();
-      yield* Effect.yieldNow;
-      expect(mounted).toBe(false);
-      expect(gate.canQueue()).toBe(false);
-      expect(gate.canOpen()).toBe(false);
-      gate.ended();
-      yield* Fiber.join(waiting);
-      expect(mounted).toBe(true);
-    }),
+      ),
+    );
+    release();
+    yield* Effect.yieldNow;
+    expect(mounted).toBe(false);
+    expect(gate.canQueue()).toBe(false);
+    expect(gate.canOpen()).toBe(false);
+    gate.ended();
+    yield* Fiber.join(waiting);
+    expect(mounted).toBe(true);
+  }),
 );
 
 describe("ask-user dialog bridge", () => {

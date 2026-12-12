@@ -14,13 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vitest";
 import { SubagentService } from "../../src/run/service.ts";
 import { awaitWithinTimeout } from "../../src/tools/execute-await.ts";
-import {
-  awaitObservations,
-  awaitRuns,
-  eventBackendRequest,
-  eventBackendServiceFixture,
-  runView,
-} from "../run/fixtures/service-harness.ts";
+import { awaitObservations, awaitRuns, eventBackendRequest, eventBackendServiceFixture, runView } from "../run/fixtures/service-harness.ts";
 import { eventLoopTurn, step } from "../support/effect-test.ts";
 import { managedToolHost, observedCall } from "./fixtures/tool-harness.ts";
 import { stringContaining } from "../support/matchers.ts";
@@ -34,19 +28,13 @@ const managedTools = (overrides?: Parameters<typeof managedToolHost>[1]) =>
 /** Runs the tools' effects on `clock`, so the test's clock drives a wait's timeout. */
 const onClock =
   (clock: Clock.Clock): NonNullable<Parameters<typeof managedToolHost>[1]> =>
-  ({ run }) => ({
-    run: (effect, signal) => run(effect.pipe(Effect.provideService(Clock.Clock, clock)), signal),
-  });
+  ({ run }) => ({ run: (effect, signal) => run(effect.pipe(Effect.provideService(Clock.Clock, clock)), signal) });
 
 it.live("returns a question's preview in the await result while its notice delivers it once", () =>
   Effect.gen(function* () {
     const { fixture, tools, runtime, service } = yield* managedTools();
     const child = yield* step(() => runtime.run(service.startSessionOwned(eventBackendRequest())));
-    const call = observedCall(
-      tools.get("agent_await")!,
-      { runIds: [child.id], until: "all_finished" },
-      { callID: "question-await" },
-    );
+    const call = observedCall(tools.get("agent_await")!, { runIds: [child.id], until: "all_finished" }, { callID: "question-await" });
     yield* call.observing;
     fixture.backend.controls[0]!.offer({
       type: "supervisor_contact",
@@ -56,19 +44,12 @@ it.live("returns a question's preview in the await result while its notice deliv
       message: "Which change should I make?",
     });
     const result = yield* call.result;
-    expect(result.details).toMatchObject({
-      action: "await",
-      cards: [{ id: child.id, state: "waiting_for_parent" }],
-    });
-    expect(result.content[0]).toMatchObject({
-      text: stringContaining("Which change should I make?"),
-    });
+    expect(result.details).toMatchObject({ action: "await", cards: [{ id: child.id, state: "waiting_for_parent" }] });
+    expect(result.content[0]).toMatchObject({ text: stringContaining("Which change should I make?") });
     yield* Effect.sleep(Duration.millis(50));
-    expect(
-      Arr.filterMap(fixture.notifications, (item) =>
-        item.type === "question" ? Result.succeed(item.message) : Result.failVoid,
-      ),
-    ).toEqual(["Which change should I make?"]);
+    expect(Arr.filterMap(fixture.notifications, (item) => (item.type === "question" ? Result.succeed(item.message) : Result.failVoid))).toEqual([
+      "Which change should I make?",
+    ]);
   }),
 );
 
@@ -83,23 +64,14 @@ it.live("keeps late-abort delivery uncertain and recoverable after consumption",
           real
             .withAwaitTerminalObservations(...args)
             .pipe(
-              Effect.ensuring(
-                Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
-              ),
+              Effect.ensuring(Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))),
             )) satisfies typeof real.withAwaitTerminalObservations,
       };
-      return {
-        run: (effect, signal) =>
-          run(effect.pipe(Effect.provideService(SubagentService, intercepted)), signal),
-      };
+      return { run: (effect, signal) => run(effect.pipe(Effect.provideService(SubagentService, intercepted)), signal) };
     });
     const child = yield* step(() => runtime.run(service.startSessionOwned(eventBackendRequest())));
     const controller = new AbortController();
-    const call = observedCall(
-      tools.get("agent_await")!,
-      { runIds: [child.id], until: "all_finished" },
-      { callID: "late-cancel", signal: controller.signal },
-    );
+    const call = observedCall(tools.get("agent_await")!, { runIds: [child.id], until: "all_finished" }, { callID: "late-cancel", signal: controller.signal });
     yield* call.observing;
     fixture.backend.controls[0]!.complete("Recover after late abort");
     yield* Deferred.await(entered);
@@ -111,9 +83,7 @@ it.live("keeps late-abort delivery uncertain and recoverable after consumption",
       cleanup: "confirmed",
       targets: [{ runId: child.id, report: { status: "unknown" } }],
     });
-    expect(
-      yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(result.structuredContent),
-    ).not.toContain("Recover after late abort");
+    expect(yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(result.structuredContent)).not.toContain("Recover after late abort");
     const read = yield* step(() => runtime.run(service.agentRead({ kind: "main" }, [child.id])));
     expect(read.agents[0]).toMatchObject({ text: stringContaining("Recover after late abort") });
     const [observed] = yield* step(() => runtime.run(awaitObservations(service, [child.id])));
@@ -122,96 +92,71 @@ it.live("keeps late-abort delivery uncertain and recoverable after consumption",
   }),
 );
 
-it.live(
-  "cancels a registered root await on the real revision stream without stopping its child",
-  () =>
-    Effect.gen(function* () {
-      const exits: Exit.Exit<unknown, unknown>[] = [];
-      const rejections: unknown[] = [];
-      let activePresentations = 0;
-      const awaitLeases: unknown[] = [];
-      const { fixture, tools, runtime, service } = yield* managedTools(({ run }) => ({
-        run: (effect, signal) =>
-          run(
-            effect.pipe(Effect.onExit((exit) => Effect.sync(() => void exits.push(exit)))),
-            signal,
-          ).catch((cause: unknown) => {
-            rejections.push(cause);
-            throw cause;
-          }),
-        toolPresentation: {
-          beginStart: () => () => undefined,
-          beginAwait: (ids, until) => {
-            awaitLeases.push([ids, until]);
-            activePresentations += 1;
-            return () => {
-              activePresentations -= 1;
-            };
-          },
-          isLiveHierarchyAvailable: () => true,
+it.live("cancels a registered root await on the real revision stream without stopping its child", () =>
+  Effect.gen(function* () {
+    const exits: Exit.Exit<unknown, unknown>[] = [];
+    const rejections: unknown[] = [];
+    let activePresentations = 0;
+    const awaitLeases: unknown[] = [];
+    const { fixture, tools, runtime, service } = yield* managedTools(({ run }) => ({
+      run: (effect, signal) =>
+        run(effect.pipe(Effect.onExit((exit) => Effect.sync(() => void exits.push(exit)))), signal).catch((cause: unknown) => {
+          rejections.push(cause);
+          throw cause;
+        }),
+      toolPresentation: {
+        beginStart: () => () => undefined,
+        beginAwait: (ids, until) => {
+          awaitLeases.push([ids, until]);
+          activePresentations += 1;
+          return () => {
+            activePresentations -= 1;
+          };
         },
-      }));
-      const child = yield* step(() =>
-        runtime.run(service.startSessionOwned(eventBackendRequest())),
-      );
-      expect(child.state).toBe("running");
-      const tool = tools.get("agent_await")!;
-      const updates: AgentToolResult<unknown>[] = [];
-      const controller = new AbortController();
-      const call = observedCall(
-        tool,
-        { runIds: [child.id], until: "all_finished" },
-        {
-          callID: "cancelled-await",
-          signal: controller.signal,
-          update: (result) => void updates.push(result),
-        },
-      );
-      yield* call.observing;
-      expect(activePresentations).toBe(1);
-      expect(awaitLeases).toEqual([[[child.id], "all_finished"]]);
-      const conflict = yield* step(() =>
-        runtime.run(awaitRuns(service, [child.id], "all_finished").pipe(Effect.flip)),
-      );
-      expect(conflict).toMatchObject({ code: "completion_claim_conflict" });
-      controller.abort();
-      const result = yield* call.result;
-      expect(exits).toHaveLength(1);
-      const exit = exits[0]!;
-      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
-      expect(rejections).toHaveLength(1);
-      expect(result.details).toMatchObject({
-        action: "await",
-        cancelled: true,
-        awaitedRunIds: [child.id],
-        cards: [{ id: child.id, state: "running" }],
-      });
-      expect(result.details).not.toHaveProperty("cancellationCleanup");
-      expect(updates.at(-1)).toEqual(result);
-      const cancelledUpdateCount = updates.length;
-      expect(activePresentations).toBe(0);
-      expect(fixture.backend.controls[0]!.terminations).toEqual([]);
-      expect((yield* step(() => runtime.run(runView(service, child.id)))).state).toBe("running");
+        isLiveHierarchyAvailable: () => true,
+      },
+    }));
+    const child = yield* step(() => runtime.run(service.startSessionOwned(eventBackendRequest())));
+    expect(child.state).toBe("running");
+    const tool = tools.get("agent_await")!;
+    const updates: AgentToolResult<unknown>[] = [];
+    const controller = new AbortController();
+    const call = observedCall(
+      tool,
+      { runIds: [child.id], until: "all_finished" },
+      { callID: "cancelled-await", signal: controller.signal, update: (result) => void updates.push(result) },
+    );
+    yield* call.observing;
+    expect(activePresentations).toBe(1);
+    expect(awaitLeases).toEqual([[[child.id], "all_finished"]]);
+    const conflict = yield* step(() => runtime.run(awaitRuns(service, [child.id], "all_finished").pipe(Effect.flip)));
+    expect(conflict).toMatchObject({ code: "completion_claim_conflict" });
+    controller.abort();
+    const result = yield* call.result;
+    expect(exits).toHaveLength(1);
+    const exit = exits[0]!;
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    expect(rejections).toHaveLength(1);
+    expect(result.details).toMatchObject({ action: "await", cancelled: true, awaitedRunIds: [child.id], cards: [{ id: child.id, state: "running" }] });
+    expect(result.details).not.toHaveProperty("cancellationCleanup");
+    expect(updates.at(-1)).toEqual(result);
+    const cancelledUpdateCount = updates.length;
+    expect(activePresentations).toBe(0);
+    expect(fixture.backend.controls[0]!.terminations).toEqual([]);
+    expect((yield* step(() => runtime.run(runView(service, child.id)))).state).toBe("running");
 
-      const replacement = observedCall(
-        tool,
-        { runIds: [child.id], until: "all_finished" },
-        { callID: "replacement-await" },
-      );
-      yield* replacement.observing;
-      fixture.backend.controls[0]!.complete("Child finished normally.");
-      const completed = yield* replacement.result;
-      expect(completed.details).toMatchObject({
-        action: "await",
-        cards: [{ id: child.id, state: "completed", finalText: "Child finished normally." }],
-      });
-      expect(completed.details).not.toHaveProperty("cancelled");
-      expect(fixture.backend.controls[0]!.terminations).toEqual([]);
-      expect(updates).toHaveLength(cancelledUpdateCount);
-      expect(activePresentations).toBe(0);
-      yield* step(() => runtime.dispose());
-      expect(fixture.backend.controls[0]!.released()).toBe(1);
-    }),
+    const replacement = observedCall(tool, { runIds: [child.id], until: "all_finished" }, { callID: "replacement-await" });
+    yield* replacement.observing;
+    fixture.backend.controls[0]!.complete("Child finished normally.");
+    const completed = yield* replacement.result;
+    expect(completed.details).toMatchObject({ action: "await", cards: [{ id: child.id, state: "completed", finalText: "Child finished normally." }] });
+    expect(completed.details).not.toHaveProperty("cancelled");
+    expect(fixture.backend.controls[0]!.terminations).toEqual([]);
+    expect(updates).toHaveLength(cancelledUpdateCount);
+    expect(activePresentations).toBe(0);
+    yield* step(() => runtime.dispose());
+    expect(fixture.backend.controls[0]!.released()).toBe(1);
+  }),
 );
 
 it.effect("ends a wait at its timeout without stopping the child", () =>
@@ -219,11 +164,7 @@ it.effect("ends a wait at its timeout without stopping the child", () =>
     const { tools, runtime, service } = yield* managedTools(onClock(yield* Clock.Clock));
     const child = yield* step(() => runtime.run(service.startSessionOwned(eventBackendRequest())));
     let settled = false;
-    const call = observedCall(
-      tools.get("agent_await")!,
-      { runIds: [child.id], until: "all_finished", timeoutSeconds: 30 },
-      { callID: "timed-await" },
-    );
+    const call = observedCall(tools.get("agent_await")!, { runIds: [child.id], until: "all_finished", timeoutSeconds: 30 }, { callID: "timed-await" });
     const pending = call.pending.finally(() => {
       settled = true;
     });
@@ -249,11 +190,7 @@ it.effect("waits for every run by default and clamps an out-of-range timeout", (
       [86_400, 3_600],
     ] as const) {
       let settled = false;
-      const call = observedCall(
-        tools.get("agent_await")!,
-        { runIds: [child.id], timeoutSeconds },
-        { callID: `clamped-${clamped}` },
-      );
+      const call = observedCall(tools.get("agent_await")!, { runIds: [child.id], timeoutSeconds }, { callID: `clamped-${clamped}` });
       const pending = call.pending.finally(() => {
         settled = true;
       });
@@ -263,10 +200,7 @@ it.effect("waits for every run by default and clamps an out-of-range timeout", (
       expect(settled).toBe(false);
       yield* TestClock.adjust(Duration.millis(1));
       const result = yield* step(() => pending);
-      expect(result.structuredContent).toMatchObject({
-        outcome: "timed_out",
-        until: "all_finished",
-      });
+      expect(result.structuredContent).toMatchObject({ outcome: "timed_out", until: "all_finished" });
       expect(result.details).toMatchObject({ timedOutSeconds: clamped });
     }
   }),
@@ -275,15 +209,9 @@ it.effect("waits for every run by default and clamps an out-of-range timeout", (
 it.live("ends a wait for the user's next message without stopping the child", () =>
   Effect.gen(function* () {
     const userInput = new AbortController();
-    const { tools, runtime, service } = yield* managedTools(() => ({
-      userInput: () => userInput.signal,
-    }));
+    const { tools, runtime, service } = yield* managedTools(() => ({ userInput: () => userInput.signal }));
     const child = yield* step(() => runtime.run(service.startSessionOwned(eventBackendRequest())));
-    const call = observedCall(
-      tools.get("agent_await")!,
-      { runIds: [child.id], until: "all_finished" },
-      { callID: "user-input-await" },
-    );
+    const call = observedCall(tools.get("agent_await")!, { runIds: [child.id], until: "all_finished" }, { callID: "user-input-await" });
     yield* call.observing;
     userInput.abort();
     const result = yield* call.result;
@@ -300,11 +228,7 @@ describe("await timeout", () => {
     Effect.gen(function* () {
       let cleaned = false;
       const waiting = yield* Effect.forkChild(
-        awaitWithinTimeout(
-          () =>
-            Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => void (cleaned = true)))),
-          5,
-        ),
+        awaitWithinTimeout(() => Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => void (cleaned = true)))), 5),
       );
       yield* TestClock.adjust(Duration.seconds(4));
       expect(waiting.pollUnsafe()).toBeUndefined();
@@ -317,12 +241,7 @@ describe("await timeout", () => {
 
   it.effect("reports a failure raised while the timeout cleans the wait up", () =>
     Effect.gen(function* () {
-      const waiting = yield* Effect.forkChild(
-        awaitWithinTimeout(
-          () => Effect.never.pipe(Effect.onInterrupt(() => Effect.die("cleanup failed"))),
-          5,
-        ),
-      );
+      const waiting = yield* Effect.forkChild(awaitWithinTimeout(() => Effect.never.pipe(Effect.onInterrupt(() => Effect.die("cleanup failed"))), 5));
       yield* TestClock.adjust(Duration.seconds(5));
       const exit = yield* Fiber.await(waiting);
       expect(Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)).toBe(true);
@@ -363,11 +282,7 @@ describe("await timeout", () => {
         awaitWithinTimeout(
           (deadline) =>
             // The outcome arrives at the deadline, but only after the timeout expired the wait.
-            Effect.never.pipe(
-              Effect.onInterrupt(() =>
-                Effect.sync(() => void admitted.push(deadline.enterDelivery())),
-              ),
-            ),
+            Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => void admitted.push(deadline.enterDelivery())))),
           5,
         ),
       );

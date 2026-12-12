@@ -1,11 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import type {
-  AgentToolResult,
-  Theme,
-  ToolDefinition,
-  ToolRenderResultOptions,
-} from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, Theme, ToolDefinition, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import { fallbackArguments } from "./data/args";
 import { argumentLines } from "../preview/expanded-section";
@@ -16,12 +11,7 @@ import { codePreviewSettings } from "../config/state";
 import { createCodePreviewToolShell } from "../preview/tool-shell";
 import { escapeControlChars } from "../shared/terminal-text";
 import type { CompactAnimationScheduler, CompactSummaryProvider } from "./compact-summary";
-import type {
-  CodePreviewRenderers,
-  RenderCall,
-  RenderResult,
-  ToolRenderContext,
-} from "./renderers/shared/types";
+import type { CodePreviewRenderers, RenderCall, RenderResult, ToolRenderContext } from "./renderers/shared/types";
 import { nonEmptyText } from "../shared/helpers";
 
 export interface CodePreviewShellOptions<TArgs = unknown, TDetails = unknown, TState = unknown> {
@@ -35,10 +25,7 @@ export interface CodePreviewShellOptions<TArgs = unknown, TDetails = unknown, TS
 
   compactSummary?: CompactSummaryProvider<TArgs, TDetails, TState>;
 
-  expandedContent?: {
-    renderCall?: RenderCall<Partial<TArgs>, TState>;
-    renderResult?: RenderResult<Partial<TArgs>, TDetails, TState>;
-  };
+  expandedContent?: { renderCall?: RenderCall<Partial<TArgs>, TState>; renderResult?: RenderResult<Partial<TArgs>, TDetails, TState> };
 
   showShortTiming?: boolean;
 
@@ -49,24 +36,15 @@ export interface CodePreviewShellOptions<TArgs = unknown, TDetails = unknown, TS
   displayName?: string | undefined;
 }
 
-type ToolArgs<TParams extends ToolDefinition["parameters"]> = Parameters<
-  ToolDefinition<TParams>["execute"]
->[1];
+type ToolArgs<TParams extends ToolDefinition["parameters"]> = Parameters<ToolDefinition<TParams>["execute"]>[1];
 
 export function withCodePreviewShell<
   TParams extends ToolDefinition["parameters"],
   TDetails,
   TState extends object,
   TTool extends ToolDefinition<TParams, TDetails, TState>,
->(
-  tool: ToolDefinition<TParams, TDetails, TState> & TTool,
-  options: CodePreviewShellOptions<ToolArgs<TParams>, TDetails, TState> = {},
-): TTool {
-  const renderers = withCodePreviewRenderers<ToolArgs<TParams>, TDetails, TState>(
-    tool,
-    tool,
-    options,
-  );
+>(tool: ToolDefinition<TParams, TDetails, TState> & TTool, options: CodePreviewShellOptions<ToolArgs<TParams>, TDetails, TState> = {}): TTool {
+  const renderers = withCodePreviewRenderers<ToolArgs<TParams>, TDetails, TState>(tool, tool, options);
   return renderers === tool ? tool : { ...tool, ...renderers };
 }
 
@@ -95,53 +73,27 @@ export function withCodePreviewRenderers<TArgs, TDetails, TState extends object>
     options.collapsedStyle,
   );
   const renderCall: RenderCall<TArgs, TState> =
-    renderers.renderCall ??
-    ((args, theme, context) =>
-      renderFallbackToolCall(identity, theme, context.expanded ? hostValue(args) : undefined));
-  const renderResult: RenderResult<TArgs, TDetails, TState> =
-    renderers.renderResult ?? renderFallbackToolResult;
+    renderers.renderCall ?? ((args, theme, context) => renderFallbackToolCall(identity, theme, context.expanded ? hostValue(args) : undefined));
+  const renderResult: RenderResult<TArgs, TDetails, TState> = renderers.renderResult ?? renderFallbackToolResult;
   const { renderCall: expandedCall, renderResult: expandedResult } = options.expandedContent ?? {};
   return {
     renderShell: shell.renderShell,
     renderCall(args, theme, context) {
-      const call =
-        (render: RenderCall<TArgs, TState>) => (current: ToolRenderContext<TState, TArgs>) =>
-          render(args, theme, current);
+      const call = (render: RenderCall<TArgs, TState>) => (current: ToolRenderContext<TState, TArgs>) => render(args, theme, current);
       return shell.renderCall(context, theme, call(renderCall), expandedCall && call(expandedCall));
     },
     renderResult(result, resultOptions, theme, context) {
-      const call =
-        (render: RenderResult<TArgs, TDetails, TState>) =>
-        (current: ToolRenderContext<TState, TArgs>) =>
-          // Renderers read expansion from their options, so a body the shell draws collapsed for
-          // an expanded row must say so there too.
-          render(
-            result,
-            current.expanded === resultOptions.expanded
-              ? resultOptions
-              : { ...resultOptions, expanded: current.expanded },
-            theme,
-            current,
-          );
-      return shell.renderResult(
-        context,
-        theme,
-        call(renderResult),
-        result,
-        expandedResult && call(expandedResult),
-      );
+      const call = (render: RenderResult<TArgs, TDetails, TState>) => (current: ToolRenderContext<TState, TArgs>) =>
+        // Renderers read expansion from their options, so a body the shell draws collapsed for
+        // an expanded row must say so there too.
+        render(result, current.expanded === resultOptions.expanded ? resultOptions : { ...resultOptions, expanded: current.expanded }, theme, current);
+      return shell.renderResult(context, theme, call(renderResult), result, expandedResult && call(expandedResult));
     },
   };
 }
 
-function renderFallbackToolCall(
-  tool: { readonly name: string; readonly label?: string },
-  theme: Theme,
-  expandedArgs: HostValue | undefined,
-): Component {
-  return argumentLines(theme, fallbackArguments(expandedArgs), "muted", [
-    theme.fg("toolTitle", theme.bold(nonEmptyText(tool.label) ?? tool.name)),
-  ]);
+function renderFallbackToolCall(tool: { readonly name: string; readonly label?: string }, theme: Theme, expandedArgs: HostValue | undefined): Component {
+  return argumentLines(theme, fallbackArguments(expandedArgs), "muted", [theme.fg("toolTitle", theme.bold(nonEmptyText(tool.label) ?? tool.name))]);
 }
 
 function renderFallbackToolResult<TArgs, TDetails, TState>(

@@ -1,9 +1,4 @@
-import {
-  createWriteTool,
-  createWriteToolDefinition,
-  type ExtensionToolContext,
-  type WriteOperations,
-} from "@earendil-works/pi-coding-agent";
+import { createWriteTool, createWriteToolDefinition, type ExtensionToolContext, type WriteOperations } from "@earendil-works/pi-coding-agent";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 
@@ -14,11 +9,7 @@ export const executeNativeWrite = <E, R>(
   cwd: string,
   operations: {
     readonly mkdir: (directory: string) => Effect.Effect<void, E, R>;
-    readonly writeFile: (
-      absolutePath: string,
-      content: string,
-      signal: AbortSignal,
-    ) => Effect.Effect<void, E, R>;
+    readonly writeFile: (absolutePath: string, content: string, signal: AbortSignal) => Effect.Effect<void, E, R>;
   },
   onError: (cause: unknown) => E,
   ctx?: ExtensionToolContext,
@@ -31,18 +22,11 @@ export const executeNativeWrite = <E, R>(
         try: (signal) => {
           const nativeOperations: WriteOperations = {
             mkdir: (directory) => run(operations.mkdir(directory)),
-            writeFile: (absolutePath, next) =>
-              run(operations.writeFile(absolutePath, next, signal)),
+            writeFile: (absolutePath, next) => run(operations.writeFile(absolutePath, next, signal)),
           };
           const options = { operations: nativeOperations };
           return ctx
-            ? createWriteToolDefinition(cwd, options).execute(
-                toolCallId,
-                { path, content },
-                signal,
-                undefined,
-                ctx,
-              )
+            ? createWriteToolDefinition(cwd, options).execute(toolCallId, { path, content }, signal, undefined, ctx)
             : createWriteTool(cwd, options).execute(toolCallId, { path, content }, signal);
         },
         catch: onError,

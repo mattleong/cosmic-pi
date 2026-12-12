@@ -26,51 +26,37 @@ import { lastDraw } from "../../preview/last-draw";
 import { takeHeadingRoom, wrapCommandLine } from "../../preview/heading-wrap";
 
 function shouldHideBashResult(args: HostObject | undefined): boolean {
-  return shouldHideShellResultByCommand(
-    getFirstShellCommandName(stringArg(args, "command")),
-    codePreviewSettings,
-  );
+  return shouldHideShellResultByCommand(getFirstShellCommandName(stringArg(args, "command")), codePreviewSettings);
 }
 
 // Streaming output a collapsed running row shows: its latest lines, as a terminal would.
 const STREAMING_TAIL_LINES = 5;
 
-/**
- * A running call's latest output beneath its running line. The earlier lines it hides are named
- * where they would be, between the running line and the tail.
- */
+/** A running call's latest output beneath its running line. The earlier lines it hides are named where they would be, between the running line and the tail. */
 function streamingTail(lines: readonly string[], theme: Theme): Component {
   const tail = lines.slice(-STREAMING_TAIL_LINES);
   const earlier = lines.length - tail.length;
   const rows = [
     toolRunningLine(theme),
-    ...(earlier > 0
-      ? [renderExpansionAffordance(countLabel(earlier, "earlier line"), false, theme)]
-      : []),
+    ...(earlier > 0 ? [renderExpansionAffordance(countLabel(earlier, "earlier line"), false, theme)] : []),
     ...Arr.map(tail, (line) => theme.fg("muted", escapeControlChars(line))),
   ];
   return new Text(Arr.join(rows, "\n"), 0, 0);
 }
 
 /**
- * The heading and its command, wrapped as preview headings wrap, its first row keeping the room
- * the row's tag takes. A multi-line command's later lines hang beneath the heading as its wrapped
- * rows do, so none reads as output.
+ * The heading and its command, wrapped as preview headings wrap, its first row keeping the room the row's tag takes. A multi-line command's later lines hang
+ * beneath the heading as its wrapped rows do, so none reads as output.
  */
 function commandHeading(lines: readonly string[]): Component {
   const room = takeHeadingRoom();
   const cache = lastDraw((width: number, reserve: number) => {
     const hang = width > COMMAND_HANG.length * 4 ? COMMAND_HANG : "";
     return Arr.flatMap(lines, (line, index) =>
-      index === 0
-        ? wrapCommandLine(line, width, reserve)
-        : Arr.map(wrapCommandLine(line, width - hang.length), (row) => `${hang}${row}`),
+      index === 0 ? wrapCommandLine(line, width, reserve) : Arr.map(wrapCommandLine(line, width - hang.length), (row) => `${hang}${row}`),
     );
   });
-  return {
-    render: (width) => cache.render(width, room?.reserve ?? 0),
-    invalidate: cache.invalidate,
-  };
+  return { render: (width) => cache.render(width, room?.reserve ?? 0), invalidate: cache.invalidate };
 }
 
 const COMMAND_HANG = "  ";
@@ -81,19 +67,10 @@ export function bashPreviewRenderers(): PreviewRenderers {
       const input = hostObject(args);
       const command = stringArg(input, "command");
       const timeoutArg = ownField(input, "timeout");
-      const timeout = Predicate.isNumber(timeoutArg)
-        ? theme.fg("muted", ` (timeout ${timeoutArg}s)`)
-        : "";
-      const [first = "", ...rest] = renderHighlightedText(
-        command || "…",
-        "bash",
-        theme,
-        renderContext.invalidate,
-      );
+      const timeout = Predicate.isNumber(timeoutArg) ? theme.fg("muted", ` (timeout ${timeoutArg}s)`) : "";
+      const [first = "", ...rest] = renderHighlightedText(command || "…", "bash", theme, renderContext.invalidate);
       const rows = [`${renderCodePreviewToolTitle("bash", theme)} ${first}`, ...rest];
-      const lines = Arr.map(rows, (line, index) =>
-        index === rows.length - 1 ? `${line}${timeout}` : line,
-      );
+      const lines = Arr.map(rows, (line, index) => (index === rows.length - 1 ? `${line}${timeout}` : line));
       const heading = new Container();
       heading.addChild(commandHeading(lines));
       heading.addChild(previewIssuesSlot(renderContext));
@@ -104,13 +81,10 @@ export function bashPreviewRenderers(): PreviewRenderers {
       const output = trimSingleTrailingNewline(getTextContent(result.content));
       const lines = output ? Str.split(output, "\n") : [];
       const hidden = !renderContext.isError && shouldHideBashResult(hostObject(renderContext.args));
-      if (isPartial && !expanded && !hidden && Arr.some(lines, (line) => Str.trim(line) !== ""))
-        return streamingTail(lines, theme);
+      if (isPartial && !expanded && !hidden && Arr.some(lines, (line) => Str.trim(line) !== "")) return streamingTail(lines, theme);
       if (isPartial) return new Text(toolRunningLine(theme), 0, 0);
       if (!expanded && hidden) return renderHiddenPreviewExpandHint(renderContext, theme, "output");
-      const { lines: rawLines, notice } = splitShellNotice(
-        renderContext.isError ? withoutShellStatus(lines) : lines,
-      );
+      const { lines: rawLines, notice } = splitShellNotice(renderContext.isError ? withoutShellStatus(lines) : lines);
       const limit = expanded ? rawLines.length : 8;
       const color = renderContext.isError ? "error" : "muted";
       const text = rawLines.length

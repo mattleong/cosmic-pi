@@ -3,25 +3,16 @@ import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { codePreviewSettings } from "../../../config/state";
 import { hostObject, type HostObject } from "../../../shared/untrusted-value";
 import { getReadStartLine, hasReadLimit } from "../../data/args";
-import {
-  getTextContent,
-  isTruncated,
-  oversizedReadNotice,
-  splitReadContinuationNotice,
-} from "../../data/results";
+import { getTextContent, isTruncated, oversizedReadNotice, splitReadContinuationNotice } from "../../data/results";
 
 type ReadResultBody =
   | { readonly kind: "image"; readonly text: string }
   | { readonly kind: "oversized"; readonly notice: string }
   | { readonly kind: "content"; readonly content: string; readonly firstLine: number | undefined };
 
-export function readResultBody(
-  result: AgentToolResult<unknown>,
-  args: HostObject | undefined,
-): ReadResultBody {
+export function readResultBody(result: AgentToolResult<unknown>, args: HostObject | undefined): ReadResultBody {
   const text = getTextContent(result.content);
-  if (Arr.some(result.content ?? [], (part) => part.type === "image"))
-    return { kind: "image", text };
+  if (Arr.some(result.content ?? [], (part) => part.type === "image")) return { kind: "image", text };
   const details = hostObject(result.details);
   const notice = oversizedReadNotice(details, text);
   if (notice !== undefined) return { kind: "oversized", notice };

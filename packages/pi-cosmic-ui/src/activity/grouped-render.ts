@@ -2,69 +2,23 @@ import { countLabel } from "pi-cosmic-core/display";
 import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Match from "effect/Match";
-import * as Option from "effect/Option";
+import * as Equal from "effect/Equal";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Str from "effect/String";
 import { LIST_CURSOR, focusedField } from "../manager/style.ts";
-import {
-  clipToWidth,
-  joinInline,
-  managerNoticeColor,
-  managerNoticeGlyph,
-  wrapFacts,
-  type ManagerStatusColor,
-} from "../manager/chrome.ts";
-import {
-  configuredKeyLabels,
-  exitKeyHint,
-  exitKeyVerb,
-  fittedBorderKeyHint,
-  framedKeyHintBar,
-  framedKeyHints,
-  joinKeyHints,
-  keyHint,
-  keyHintBarParts,
-  keyHintRows,
-  moveKeyHint,
-  type piSelectHintKeys,
-  type FramedKeyHints,
-} from "../manager/key-labels.ts";
-import {
-  detailWindowPositionLabel,
-  listWindowPositionLabel,
-  stackedListHeight,
-  wideListDetailGeometry,
-  type DetailWindowPosition,
-} from "../manager/list-detail.ts";
-import {
-  FRAME_GUTTER,
-  framedBodyWithHints,
-  framedBodyWithPrompt,
-  framedFill,
-  framedGutter,
-  framedScreen,
-  framedWideRows,
-  framedStackedRows,
-  detailFieldRows,
-  listDetailFrame,
-  paneHeadingText,
-  type ListDetailShell,
-} from "../manager/list-detail-shell.ts";
-import { activityActionHints, activityShortcuts, type ActivityActionKeys } from "./action-keys.ts";
-import {
-  activityAttentionParts,
-  activityCanFollow,
-  needsYou,
-  type ActivityAttentionCounts,
-} from "./attention.ts";
+import { clipToWidth, joinInline, managerNoticeColor, managerNoticeGlyph, wrapFacts } from "../manager/chrome.ts";
+import * as KeyLabels from "../manager/key-labels.ts";
+import { detailWindowPositionLabel, listWindowPositionLabel, stackedListHeight, wideListDetailGeometry } from "../manager/list-detail.ts";
+import * as Frame from "../manager/list-detail-shell.ts";
+import { activityActionHints, activityShortcuts } from "./action-keys.ts";
+import { activityAttentionParts, activityCanFollow, needsYou } from "./attention.ts";
 import { activityStartupGlyph, activityOwnerLabel } from "./widget.ts";
 import { groupedMemberLines } from "./row-line.ts";
-import { groupedActivitySource, type GroupedActivityRow } from "./grouped-tree.ts";
+import type { GroupedActivityRow } from "./grouped-tree.ts";
 import { groupSummaryLabels, summarizeGroup } from "./group-summary.ts";
 import { groupedDetail, type ActivityDetailBlock } from "./grouped-detail.ts";
-import type { ActivityComponentOptions } from "./component.ts";
-import type { ActivityDetailRequest } from "./service.ts";
+import type { ActivityComponentOptions, GroupedActivityState } from "./component.ts";
 import { activityPath, type ActivityRow } from "./model.ts";
-import type { ActivityDetail } from "./protocol.ts";
 import { markdownTheme, paintFacts } from "../tool/presentation.ts";
 
 const CURSOR = `${LIST_CURSOR} `;
@@ -73,24 +27,15 @@ const ACTIVITY_LIST_MIN_WIDTH = 46;
 const ACTIVITY_LIST_SHARE = 0.45;
 const NO_CURSOR = "  ";
 
-function rowLines(
-  entry: GroupedActivityRow,
-  width: number,
-  options: ActivityComponentOptions,
-  focused: boolean,
-): readonly string[] {
+function rowLines(entry: GroupedActivityRow, width: number, options: ActivityComponentOptions, focused: boolean): readonly string[] {
   const theme = options.theme;
   const focusedStyle = focused ? (text: string) => focusedField(theme, text) : undefined;
   const paint = { now: options.now?.(), theme };
-  if (entry.type === "member")
-    return groupedMemberLines(entry, width, paint, "manager", focusedStyle);
+  if (entry.type === "member") return groupedMemberLines(entry, width, paint, "manager", focusedStyle);
   const fold = entry.children ? (entry.expanded ? "▾ " : "▸ ") : "  ";
-  const fits = (summary: string) =>
-    visibleWidth(`${fold}${entry.title}${summary ? ` · ${summary}` : ""}`) <= width;
-  const tiers = Arr.map(["full", "live", "attention", "urgent"] as const, (detail) =>
-    joinInline(groupSummaryLabels(entry.summary, detail)),
-  );
-  const summary = Option.getOrElse(Arr.findFirst(tiers, fits), () => tiers.at(-1) ?? "");
+  const fits = (summary: string) => visibleWidth(`${fold}${entry.title}${summary ? ` · ${summary}` : ""}`) <= width;
+  const tiers = Arr.map(["full", "live", "attention", "urgent"] as const, (detail) => joinInline(groupSummaryLabels(entry.summary, detail)));
+  const summary = findOrUndefined(tiers, fits) ?? tiers.at(-1) ?? "";
   return [
     clipToWidth(
       `${theme.fg("dim", fold)}${focused ? focusedField(theme, entry.title) : theme.fg("accent", entry.title)}${summary ? paintFacts(theme, ` · ${summary}`, "muted") : ""}`,
@@ -100,7 +45,7 @@ function rowLines(
   ];
 }
 
-type ActivityKeys = ReturnType<typeof piSelectHintKeys>;
+type ActivityKeys = ReturnType<typeof KeyLabels.selectHintKeys>;
 
 // A long action label gives way to `Confirm` so the decision keys always fit the border.
 function confirmationFooter(
@@ -109,128 +54,61 @@ function confirmationFooter(
   inner: number,
 ): string {
   const keys = confirmation.key ? `${confirmation.key}/${confirm}` : confirm;
-  const decline = exitKeyHint("decision", [], cancel);
-  return fittedBorderKeyHint(
-    joinKeyHints([keyHint(keys, confirmation.label), decline]),
-    joinKeyHints([keyHint(keys, "Confirm"), decline]),
+  const decline = KeyLabels.exitKeyHint("decision", [], cancel);
+  return KeyLabels.fittedBorderKeyHint(
+    KeyLabels.joinKeyHints([KeyLabels.keyHint(keys, confirmation.label), decline]),
+    KeyLabels.joinKeyHints([KeyLabels.keyHint(keys, "Confirm"), decline]),
     inner,
   );
 }
 
-const JUMP_TO_INPUT = keyHint("w", "Next input");
+const JUMP_TO_INPUT = KeyLabels.keyHint("w", "Next input");
 
 /** The Activity bar; an empty list offers nothing to move through or inspect. */
-const navigationHints = (
-  { listFocused, row, state, urgent }: GroupedBodyContext,
-  keys: ActivityKeys,
-  inner: number,
-): FramedKeyHints => {
+const navigationHints = ({ listFocused, row, state, urgent }: GroupedBodyContext, keys: ActivityKeys, inner: number): KeyLabels.FramedKeyHints => {
   const { selected, filter, alternateHelp: expanded } = state;
   const actions = activityActionHints(state.actions, selected?.type === "section");
   const empty = !state.entries.length;
   const selectable = row && !row.retained;
-  const clear = keyHint(keys.cancel, "Clear");
+  const clear = KeyLabels.keyHint(keys.cancel, "Clear");
   if (listFocused && filter?.typing)
-    return framedKeyHints(
-      ["Type to filter", !empty && moveKeyHint(keys.move), keyHint(keys.confirm, "Done")],
-      [clear],
-      inner,
-    );
-  const follow =
-    selectable && (activityCanFollow(row) || state.follow)
-      ? keyHint("f", state.follow ? "Unfollow" : "Follow")
-      : undefined;
-  const technical = selectable ? keyHint("t", "Technical") : undefined;
-  const refresh = selectable ? keyHint("r", "Refresh") : undefined;
+    return KeyLabels.framedKeyHints(["Type to filter", !empty && KeyLabels.moveKeyHint(keys.move), KeyLabels.keyHint(keys.confirm, "Done")], [clear], inner);
+  const follow = selectable && (activityCanFollow(row) || state.follow) ? KeyLabels.keyHint("f", state.follow ? "Unfollow" : "Follow") : undefined;
+  const technical = selectable ? KeyLabels.keyHint("t", "Technical") : undefined;
+  const refresh = selectable ? KeyLabels.keyHint("r", "Refresh") : undefined;
   const jump = urgent.length ? JUMP_TO_INPUT : undefined;
-  const paging = [
-    keyHint("C-u/C-d", "Half-page"),
-    keyHint("PgUp/PgDn", "Page"),
-    keyHint("gg/G", "Ends"),
-  ];
-  if (!listFocused)
-    return framedKeyHintBar(
-      {
-        hints: [keyHint(keys.move, "Scroll"), actions.primary, follow, technical, jump],
-        more: [
-          keyHint("j/k", "Scroll"),
-          ...paging,
-          keyHint("z", "Zoom"),
+  const enter = selected?.type === "section" ? (selected.expanded ? "Fold" : "Unfold") : "Inspect";
+  const search = (!empty || Boolean(filter)) && KeyLabels.keyHint("/", "Filter");
+  const move = listFocused ? "Move" : "Scroll";
+  const inspect = listFocused && selected && KeyLabels.keyHint(keys.confirm, enter);
+  const hints =
+    empty && listFocused ? [search] : [KeyLabels.keyHint(keys.move, move), inspect, actions.primary, follow, listFocused ? search : technical, jump];
+  const more =
+    empty && listFocused
+      ? []
+      : [
+          KeyLabels.keyHint("j/k", move),
+          listFocused && KeyLabels.keyHint("h/l", "Fold"),
+          KeyLabels.keyHint("C-u/C-d", "Half-page"),
+          KeyLabels.keyHint("PgUp/PgDn", "Page"),
+          KeyLabels.keyHint("gg/G", "Ends"),
+          listFocused && technical,
+          KeyLabels.keyHint("z", "Zoom"),
           refresh,
           ...actions.section,
-          keyHint("q", exitKeyVerb("top")),
-        ],
-        exit: "nested",
-        exitKey: keys.cancel,
-        exitAliases: [...keys.cancelAliases, "h"],
-      },
-      expanded,
-      inner,
-    );
-  const enter = selected?.type === "section" ? (selected.expanded ? "Fold" : "Unfold") : "Inspect";
-  const search = (!empty || Boolean(filter)) && keyHint("/", "Filter");
-  const hints = empty
-    ? [search]
-    : [
-        moveKeyHint(keys.move),
-        selected && keyHint(keys.confirm, enter),
-        actions.primary,
-        follow,
-        search,
-        jump,
-      ];
-  const more = empty
-    ? []
-    : [
-        keyHint("j/k", "Move"),
-        keyHint("h/l", "Fold"),
-        ...paging,
-        technical,
-        keyHint("z", "Zoom"),
-        refresh,
-        ...actions.section,
-      ];
+          !listFocused && KeyLabels.keyHint("q", KeyLabels.exitKeyVerb("top")),
+        ];
   // An applied filter is cleared before the next Esc closes.
-  if (filter && !filter.typing) {
-    const parts = keyHintBarParts({ hints, more: [...more, keyHint("q", "Close")] }, expanded);
-    return framedKeyHints(parts.hints, [clear, ...parts.tail], inner);
+  if (listFocused && filter && !filter.typing) {
+    const parts = KeyLabels.keyHintBarParts({ hints, more: [...more, KeyLabels.keyHint("q", "Close")] }, expanded);
+    return KeyLabels.framedKeyHints(parts.hints, [clear, ...parts.tail], inner);
   }
-  return framedKeyHintBar(
-    {
-      hints,
-      more,
-      exit: "top",
-      exitKey: keys.cancel,
-      exitAliases: [...keys.cancelAliases, "q"],
-    },
+  return KeyLabels.framedKeyHintBar(
+    { hints, more, exit: listFocused ? "top" : "nested", exitKey: keys.cancel, exitAliases: [...keys.cancelAliases, listFocused ? "q" : "h"] },
     expanded,
     inner,
   );
 };
-
-interface GroupedActivityState {
-  readonly shell: ListDetailShell;
-  readonly entries: readonly GroupedActivityRow[];
-  /** Items the tree presents, including those inside folded branches. */
-  readonly itemCount: number;
-  readonly selected: GroupedActivityRow | undefined;
-  readonly alternateHelp: boolean;
-  readonly loaded:
-    | { readonly request: ActivityDetailRequest; readonly detail: ActivityDetail }
-    | undefined;
-  readonly loading: boolean;
-  readonly confirmation:
-    | { readonly text: string; readonly label: string; readonly key: string | undefined }
-    | undefined;
-  readonly follow: boolean;
-  readonly technical: boolean;
-  readonly detailPosition: DetailWindowPosition;
-  /** The actions offered for the selection: a row's own, or its section's on a heading. */
-  readonly actions: ActivityActionKeys;
-  /** The selected member's direct children, for its rollup. */
-  readonly children: readonly ActivityRow[];
-  readonly filter: ActivityFilterView | undefined;
-}
 
 /** A typed filter: its query, whether it still takes the keys, and how many items match. */
 export interface ActivityFilterView {
@@ -252,65 +130,36 @@ interface GroupedBodyContext {
   readonly interactive: boolean;
 }
 
-function needsYouLine(
-  { options, rows, urgent }: GroupedBodyContext,
-  first: ActivityRow,
-  width: number,
-): string {
+function needsYouLine({ options, rows, urgent }: GroupedBodyContext, first: ActivityRow, width: number): string {
   const more = urgent.length > 1 ? ` +${urgent.length - 1}` : "";
   const jump = ` · ${JUMP_TO_INPUT}`;
   const prefix = `${managerNoticeGlyph("attention")} Needs your input: `;
-  const owner = activityOwnerLabel(
-    rows,
-    first,
-    Math.max(0, width - visibleWidth(prefix) - visibleWidth(more) - visibleWidth(jump)),
-  );
-  return options.theme.fg(
-    managerNoticeColor("attention"),
-    clipToWidth(`${prefix}${owner}${more}${jump}`, width, "…"),
-  );
+  const owner = activityOwnerLabel(rows, first, Math.max(0, width - visibleWidth(prefix) - visibleWidth(more) - visibleWidth(jump)));
+  return options.theme.fg(managerNoticeColor("attention"), clipToWidth(`${prefix}${owner}${more}${jump}`, width, "…"));
 }
 
-const paneHeading = (
-  theme: ActivityComponentOptions["theme"],
-  text: string,
-  focused: boolean,
-): string => (focused ? theme.fg("accent", theme.bold(text)) : theme.fg("muted", text));
+const paneHeading = (theme: ActivityComponentOptions["theme"], text: string, focused: boolean): string =>
+  focused ? theme.fg("accent", theme.bold(text)) : theme.fg("muted", text);
 
 const EMPTY_ACTIVITY = "Subagents, tasks, and questions appear here.";
 
-const emptyText = (filter: ActivityFilterView | undefined): string =>
-  filter?.query ? `No items match "${filter.query}".` : EMPTY_ACTIVITY;
+const emptyText = (filter: ActivityFilterView | undefined): string => (filter?.query ? `No items match "${filter.query}".` : EMPTY_ACTIVITY);
 
 /** The list heading's title, which says when a filter applies and how many items match it. */
 const listTitle = (filter: ActivityFilterView | undefined): string =>
-  filter?.query
-    ? joinInline([
-        "Items",
-        `${countLabel(filter.matches, "match", "matches")}${filter.typing ? "" : ` for "${filter.query}"`}`,
-      ])
-    : "Items";
+  filter?.query ? joinInline(["Items", `${countLabel(filter.matches, "match", "matches")}${filter.typing ? "" : ` for "${filter.query}"`}`]) : "Items";
 
 // Text keeps a one-column gutter on each side, off the frame and the pane divider.
-const listTextWidth = (listWidth: number): number => Math.max(0, listWidth - 2 * FRAME_GUTTER);
-const listRowWidth = (listWidth: number): number =>
-  Math.max(0, listTextWidth(listWidth) - CURSOR.length);
+const listTextWidth = (listWidth: number): number => Math.max(0, listWidth - 2 * Frame.FRAME_GUTTER);
+const listRowWidth = (listWidth: number): number => Math.max(0, listTextWidth(listWidth) - CURSOR.length);
 
-/**
- * Lines the list would draw at `listWidth`, heading included, counting no further than `limit`:
- * a row that wraps its identity takes two.
- */
+/** Lines the list would draw at `listWidth`, heading included, counting no further than `limit`: a row that wraps its identity takes two. */
 function activityListLines(context: GroupedBodyContext, listWidth: number, limit: number): number {
   const { options, state } = context;
   const typing = Number(state.filter?.typing === true);
   // An empty list still points at waiting work, which its filter or zoom hides.
   if (!state.entries.length)
-    return (
-      1 +
-      typing +
-      Number(context.urgent.length > 0) +
-      wrapTextWithAnsi(emptyText(state.filter), Math.max(1, listTextWidth(listWidth))).length
-    );
+    return 1 + typing + Number(context.urgent.length > 0) + wrapTextWithAnsi(emptyText(state.filter), Math.max(1, listTextWidth(listWidth))).length;
   let lines = 1 + typing;
   for (const entry of state.entries) {
     if (lines > limit) break;
@@ -319,11 +168,7 @@ function activityListLines(context: GroupedBodyContext, listWidth: number, limit
   return lines;
 }
 
-function activityList(
-  context: GroupedBodyContext,
-  listHeight: number,
-  listWidth: number,
-): string[] {
+function activityList(context: GroupedBodyContext, listHeight: number, listWidth: number): string[] {
   const { options, state, urgent, interactive } = context;
   const listFocused = context.listFocused && interactive;
   const { shell, entries, selected } = state;
@@ -343,50 +188,29 @@ function activityList(
       const isSelected = entry.id === selected?.id;
       const lines = rowLines(entry, rowWidth, options, isSelected && listFocused);
       const cursor = isSelected ? options.theme.fg("accent", CURSOR) : NO_CURSOR;
-      return [
-        entry.id,
-        Arr.map(lines, (line, index) => `${index === 0 ? cursor : NO_CURSOR}${line}`),
-      ] as const;
+      return [entry.id, Arr.map(lines, (line, index) => `${index === 0 ? cursor : NO_CURSOR}${line}`)] as const;
     }),
   );
   const heights = Arr.map(entries, (entry) => drawn.get(entry.id)?.length ?? 1);
-  const listed = (start: number, end: number) =>
-    new Set(
-      Arr.flatMap(entries.slice(start, end), (entry) =>
-        entry.type === "member" ? [entry.row.key] : [],
-      ),
-    );
   // The banner points at waiting work the list doesn't show; a visible row speaks for itself.
   const full = shell.visibleWindow(entries.length, rows, heights);
-  const shown = listed(full.start, full.end);
+  const shown = new Set(Arr.map(entries.slice(full.start, full.end), (entry) => entry.id));
   const unseen = Arr.filter(urgent, (row) => !shown.has(row.key));
   const first = listHeight > 2 ? unseen[0] : undefined;
   const window = first ? shell.visibleWindow(entries.length, rows - 1, heights) : full;
-  const list = Arr.flatMap(
-    entries.slice(window.start, window.end),
-    (entry) => drawn.get(entry.id) ?? [],
-  );
+  const list = Arr.flatMap(entries.slice(window.start, window.end), (entry) => drawn.get(entry.id) ?? []);
   if (!entries.length)
     list.push(
-      ...Arr.map(wrapTextWithAnsi(emptyText(state.filter), Math.max(1, textWidth)), (line) =>
-        options.theme.fg(state.filter?.query ? "warning" : "dim", line),
-      ),
+      ...Arr.map(wrapTextWithAnsi(emptyText(state.filter), Math.max(1, textWidth)), (line) => options.theme.fg(state.filter?.query ? "warning" : "dim", line)),
     );
   if (first) list.unshift(needsYouLine({ ...context, urgent: unseen }, first, textWidth));
   if (input !== undefined) list.unshift(input);
-  if (showHeading)
-    list.unshift(
-      paneHeading(
-        options.theme,
-        paneHeadingText(
-          listTitle(state.filter),
-          listWindowPositionLabel(window, entries.length),
-          textWidth,
-        ),
-        listFocused,
-      ),
-    );
-  const body = framedGutter(list.slice(0, listHeight), listWidth);
+  if (showHeading) {
+    const position = listWindowPositionLabel(window, entries.length);
+    const title = Frame.paneHeadingText(listTitle(state.filter), position, textWidth);
+    list.unshift(paneHeading(options.theme, title, listFocused));
+  }
+  const body = Frame.framedGutter(list.slice(0, listHeight), listWidth);
   while (body.length < listHeight) body.push("");
   return body;
 }
@@ -404,66 +228,42 @@ const wrapVerbatim = (text: string, width: number): string[] =>
     return Arr.map(wrapped, (part, index) => (index === 0 ? part : `${hanging}${part}`));
   });
 
-const renderBlocks = (
-  blocks: readonly ActivityDetailBlock[],
-  width: number,
-  theme: BodyTheme,
-): string[] =>
+const renderBlocks = (blocks: readonly ActivityDetailBlock[], width: number, theme: BodyTheme): string[] =>
   Arr.flatMap(blocks, (block) =>
     Match.value(block).pipe(
       Match.discriminatorsExhaustive("kind")({
         markdown: ({ text }) => new Markdown(text, 0, 0, markdownTheme(theme)).render(width),
-        facts: ({ text }) =>
-          Arr.map(wrapFacts(text, width), (line) => paintFacts(theme, line, "muted")),
-        fields: ({ fields }) => [...detailFieldRows(theme, fields, width)],
+        facts: ({ text }) => Arr.map(wrapFacts(text, width), (line) => paintFacts(theme, line, "muted")),
+        fields: ({ fields }) => [...Frame.detailFieldRows(theme, fields, width)],
         text: ({ text }) => wrapVerbatim(text, width),
         line: ({ text }) => [clipToWidth(text, width, "…")],
       }),
     ),
   );
 
-const blockKey = (block: ActivityDetailBlock): string =>
-  block.kind === "fields"
-    ? `fields\u0000${Arr.join(
-        Arr.map(
-          block.fields,
-          (field) => `${field.label}\u0002${field.value}\u0002${field.tone ?? ""}`,
-        ),
-        "\u0003",
-      )}`
-    : `${block.kind}\u0000${block.text}`;
-
+// Details hold up to 16 KB and the manager re-renders on every key and spinner frame. Cache
+// immutable display blocks by shell, so the wrap lives only as long as its view.
 interface WrappedDetail {
-  readonly key: string;
+  readonly blocks: readonly ActivityDetailBlock[];
   readonly width: number;
   readonly lines: readonly string[];
 }
-
-// Details hold up to 16 KB and the manager re-renders on every key and spinner frame; keyed by
-// each manager's shell so the wrap lives only as long as its view.
-const wrappedDetails = new WeakMap<ListDetailShell, WrappedDetail>();
-const wrappedDetail = (
-  shell: ListDetailShell,
-  blocks: readonly ActivityDetailBlock[],
-  width: number,
-  theme: BodyTheme,
-) => {
-  const key = Arr.join(Arr.map(blocks, blockKey), "\u0001");
+const wrappedDetails = new WeakMap<Frame.ListDetailShell, WrappedDetail>();
+const wrappedDetail = (shell: Frame.ListDetailShell, blocks: readonly ActivityDetailBlock[], width: number, theme: BodyTheme) => {
   const cached = wrappedDetails.get(shell);
-  if (cached?.key === key && cached.width === width) return cached.lines;
+  if (cached?.width === width && Equal.equals(cached.blocks, blocks)) return cached.lines;
   const lines = renderBlocks(blocks, width, theme);
-  wrappedDetails.set(shell, { key, width, lines });
+  wrappedDetails.set(shell, { blocks, width, lines });
   return lines;
 };
 
 const detailHeading = (
   { state, row, listFocused }: GroupedBodyContext,
-  sameItem: boolean,
   overflow: { readonly start: number; readonly label: string } | undefined,
   width: number,
 ): string => {
   if (!row) return joinInline(["Summary", overflow?.label]);
-  const stale = sameItem && state.loaded?.request.revision !== row.revision;
+  const stale = state.loaded && state.loaded.request.revision !== row.revision;
   const heading = (item: string | undefined) =>
     joinInline([
       listFocused ? "Preview" : "Details",
@@ -480,16 +280,12 @@ const detailHeading = (
 
 function activityDetail(context: GroupedBodyContext, detailHeight: number, detailWidth: number) {
   const { options, state, row, listFocused, interactive } = context;
-  const sameItem =
-    row !== undefined &&
-    state.loaded?.request.key === row.key &&
-    state.loaded.request.generation === row.generation;
   const blocks = groupedDetail({
     ...state,
     theme: options.theme,
     focused: !listFocused,
     now: options.now?.(),
-    loaded: sameItem ? state.loaded?.detail : undefined,
+    loaded: state.loaded?.detail,
     ownership: row ? activityPath(context.rows, row.key) : [],
   });
   const showHeading = detailHeight > 1;
@@ -499,178 +295,78 @@ function activityDetail(context: GroupedBodyContext, detailHeight: number, detai
     state.detailPosition,
   );
   if (!showHeading) return details.visible;
-  const overflow = details.overflow && {
-    start: details.overflow.start,
-    label: detailWindowPositionLabel(details.overflow),
-  };
+  const overflow = details.overflow && { start: details.overflow.start, label: detailWindowPositionLabel(details.overflow) };
   return [
-    paneHeading(
-      options.theme,
-      clipToWidth(detailHeading(context, sameItem, overflow, detailWidth), detailWidth, "…"),
-      !listFocused && interactive,
-    ),
+    paneHeading(options.theme, clipToWidth(detailHeading(context, overflow, detailWidth), detailWidth, "…"), !listFocused && interactive),
     ...details.visible,
   ];
 }
 
-interface TitlePart {
-  readonly text: string;
-  readonly tone?: ManagerStatusColor | undefined;
-}
+const accent = (label: string) => ({ label, tone: "accent" as const });
 
 // A narrow title drops its item count, then parent waits, before it clips. Attention counts take
 // the tones their row glyphs use.
-const activityTitle = (
-  theme: ActivityComponentOptions["theme"],
-  items: string | undefined,
-  counts: ActivityAttentionCounts,
-  startup: string,
-  following: boolean,
-  width: number,
-): string => {
-  const title = (
-    count: string | undefined,
-    attention: ActivityAttentionCounts,
-  ): ReadonlyArray<TitlePart> => [
-    { text: "Activity" },
-    ...(count ? [{ text: count }] : []),
-    ...Arr.map(activityAttentionParts(attention), (part) => ({
-      text: part.label,
-      tone: part.tone,
-    })),
-    ...(following ? [{ text: "following" }] : []),
+function activityTitle({ options: { theme }, rows, state }: GroupedBodyContext, startup: string, width: number) {
+  const counts = summarizeGroup(rows).attention;
+  const { itemCount, shell, follow } = state;
+  // Without a visible detail heading, the title says the cursor row is followed.
+  const following = follow && shell.state.arrangement === "single" && !shell.state.details;
+  const suffix = startup ? ` ${startup} ` : " ";
+  const parts = (count: boolean, parent: boolean) => [
+    accent("Activity"),
+    ...(count && itemCount ? [accent(countLabel(itemCount, "item"))] : []),
+    ...activityAttentionParts(parent ? counts : { ...counts, parent: 0 }),
+    ...(following ? [accent("following")] : []),
   ];
-  const plainTitle = (parts: ReadonlyArray<TitlePart>) =>
-    ` ${joinInline(Arr.map(parts, (part) => part.text))}${startup ? ` ${startup}` : ""} `;
-  // Parent waits go last; their rows and section still say so.
-  const candidates = [
-    title(items, counts),
-    title(undefined, counts),
-    title(undefined, { ...counts, parent: 0 }),
-  ];
-  const chosen = Option.getOrElse(
-    Arr.findFirst(candidates, (candidate) => visibleWidth(plainTitle(candidate)) <= width),
-    () => candidates.at(-1) ?? [],
-  );
-  const accent = (text: string) => theme.fg("accent", text);
-  const painted = Arr.join(
-    Arr.map(chosen, (part) => (part.tone ? theme.fg(part.tone, part.text) : accent(part.text))),
-    accent(" · "),
-  );
-  return `${accent(" ")}${painted}${accent(`${startup ? ` ${startup}` : ""} `)}`;
-};
+  const fits = (candidate: ReturnType<typeof parts>) => visibleWidth(" " + joinInline(Arr.map(candidate, (part) => part.label)) + suffix) <= width;
+  const chosen = findOrUndefined([parts(true, true), parts(false, true)], fits) ?? parts(false, false);
+  const labels = Arr.map(chosen, (part) => theme.fg(part.tone, part.label));
+  return theme.fg("accent", " ") + Arr.join(labels, theme.fg("accent", " · ")) + theme.fg("accent", suffix);
+}
 
-export function renderGroupedActivity(
-  options: ActivityComponentOptions,
-  state: GroupedActivityState,
-  width: number,
-): string[] {
-  const { shell, entries, selected } = state;
+export function renderGroupedActivity(options: ActivityComponentOptions, state: GroupedActivityState, width: number): string[] {
+  const { shell, entries, row } = state;
   const rows = options.snapshot();
   const height = Math.max(0, options.height());
   const arrangement = shell.syncArrangement(width, height);
   const inner = Math.max(0, width - 2);
   // A pending confirmation holds the keys, so neither pane shows focus.
-  const frame = listDetailFrame(options.theme, state.confirmation ? undefined : shell.state.pane);
+  const frame = Frame.listDetailFrame(options.theme, state.confirmation ? undefined : shell.state.pane);
   const urgent = needsYou(rows);
-  const counts = summarizeGroup(rows).attention;
   const startup = activityStartupGlyph(rows, options.starting?.() ?? 0, options.now?.());
-  const labels = configuredKeyLabels(options.keybindingLabel, activityShortcuts);
-  const cancel = labels.binding("tui.select.cancel", "Esc");
-  const keys: ActivityKeys = {
-    confirm: labels.primary("tui.select.confirm", "Enter"),
-    cancel: cancel.key,
-    cancelAliases: cancel.aliases,
-    move: labels.movement ?? "↑↓",
-  };
+  const keys = KeyLabels.selectHintKeys(options.keybindingLabel, activityShortcuts);
   const listFocused = shell.state.pane === "list";
-  const row = groupedActivitySource(selected);
-  const context: GroupedBodyContext = {
-    options,
-    state,
-    rows,
-    urgent,
-    row,
-    listFocused,
-    interactive: state.confirmation === undefined,
-  };
-  const footer = state.confirmation
-    ? { border: confirmationFooter(state.confirmation, keys, inner), overflow: "" }
-    : navigationHints(context, keys, inner);
-  const help = keyHintRows(footer.overflow, inner, (line) => options.theme.fg("dim", line));
-  const columns =
-    arrangement === "columns"
-      ? wideListDetailGeometry(width, ACTIVITY_LIST_MIN_WIDTH, ACTIVITY_LIST_SHARE)
-      : undefined;
+  const context: GroupedBodyContext = { options, state, rows, urgent, row, listFocused, interactive: state.confirmation === undefined };
+  const footer = state.confirmation ? { border: confirmationFooter(state.confirmation, keys, inner), overflow: "" } : navigationHints(context, keys, inner);
+  const help = KeyLabels.keyHintRows(footer.overflow, inner, (line) => options.theme.fg("dim", line));
+  const columns = arrangement === "columns" ? wideListDetailGeometry(width, ACTIVITY_LIST_MIN_WIDTH, ACTIVITY_LIST_SHARE) : undefined;
   const listWidth = columns?.listWidth ?? inner;
   const detailWidth = columns?.detailWidth ?? inner;
   const panes = (bodyHeight: number): ReadonlyArray<string> => {
-    const listHeight =
-      arrangement === "stacked"
-        ? Math.min(
-            bodyHeight,
-            stackedListHeight(
-              bodyHeight,
-              activityListLines(context, listWidth, Math.floor(bodyHeight * 0.4)),
-            ),
-          )
-        : bodyHeight;
+    const stacked = arrangement === "stacked";
+    const content = stacked ? activityListLines(context, listWidth, Math.floor(bodyHeight * 0.4)) : 0;
+    const listHeight = stacked ? Math.min(bodyHeight, stackedListHeight(bodyHeight, content)) : bodyHeight;
     const list = activityList(context, listHeight, listWidth);
+    const detailHeight = stacked ? Math.max(0, bodyHeight - listHeight - 1) : bodyHeight;
+    const room = Math.max(1, detailWidth - 2 * Frame.FRAME_GUTTER);
     // An empty list has no item to describe.
-    const detailRows = entries.length
-      ? activityDetail(
-          context,
-          arrangement === "stacked" ? Math.max(0, bodyHeight - listHeight - 1) : bodyHeight,
-          Math.max(1, detailWidth - 2 * FRAME_GUTTER),
-        )
-      : [];
-    const detail = framedGutter(detailRows, detailWidth);
-    if (arrangement === "columns")
-      return framedWideRows(frame, {
-        left: list,
-        right: detail,
-        height: bodyHeight,
-        listWidth,
-        detailWidth,
-      });
-    if (arrangement === "stacked")
-      return framedStackedRows(frame, { list, detail, height: bodyHeight, inner });
-    return framedFill(
-      frame,
-      shell.state.details ? detail : list,
-      bodyHeight,
-      inner,
-      shell.state.pane,
-    );
+    const detail = Frame.framedGutter(entries.length ? activityDetail(context, detailHeight, room) : [], detailWidth);
+    if (columns) return Frame.framedWideRows(frame, { left: list, right: detail, height: bodyHeight, ...columns });
+    if (arrangement === "stacked") return Frame.framedStackedRows(frame, { list, detail, height: bodyHeight, inner });
+    return Frame.framedFill(frame, shell.state.details ? detail : list, bodyHeight, inner, shell.state.pane);
   };
   return Arr.map(
-    framedScreen(frame, {
+    Frame.framedScreen(frame, {
       width,
       height,
-      top: clipToWidth(
-        activityTitle(
-          options.theme,
-          state.itemCount ? countLabel(state.itemCount, "item") : undefined,
-          counts,
-          startup,
-          // Without a visible detail heading, the title says the cursor row is followed.
-          state.follow && arrangement === "single" && !shell.state.details,
-          Math.max(0, inner - 2),
-        ),
-        inner,
-        "…",
-      ),
+      top: clipToWidth(activityTitle(context, startup, Math.max(0, inner - 2)), inner),
       bottom: footer.border,
       body: (fullHeight) => {
         const band = { height: fullHeight, inner, columns };
         // A confirmation keeps the panes in view above it, in a band over the border's keys.
         return state.confirmation
-          ? framedBodyWithPrompt(
-              frame,
-              { ...band, prompt: options.theme.fg("warning", state.confirmation.text) },
-              panes,
-            )
-          : framedBodyWithHints(frame, { ...band, hints: help }, panes);
+          ? Frame.framedBodyWithPrompt(frame, { ...band, prompt: options.theme.fg("warning", state.confirmation.text) }, panes)
+          : Frame.framedBodyWithHints(frame, { ...band, hints: help }, panes);
       },
     }),
     (line) => clipToWidth(line, width, ""),

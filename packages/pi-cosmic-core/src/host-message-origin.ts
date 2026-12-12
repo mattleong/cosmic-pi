@@ -15,21 +15,14 @@ type CustomContextMessage = Extract<ContextMessage, { readonly role: "custom" }>
 export type MessageOrigin =
   /** The extension wrote the text itself. */
   | { readonly author: "extension" }
-  /**
-   * Another agent, session, or process wrote text the extension relays. `relays` names it, such as
-   * `"the report of subagent abc"`.
-   */
+  /** Another agent, session, or process wrote text the extension relays. `relays` names it, such as `"the report of subagent abc"`. */
   | { readonly author: "other"; readonly relays: string }
-  /**
-   * The user wrote text the extension relays. `relays` names it, such as `"the user's answers to an
-   * ask_user questionnaire"`.
-   */
+  /** The user wrote text the extension relays. `relays` names it, such as `"the user's answers to an ask_user questionnaire"`. */
   | { readonly author: "user"; readonly relays: string };
 
 /**
- * Derives a message's origin from its `details`; `fallback` covers details that don't decode. Pi
- * keeps details but never sends them to the model, so the same stored message always renders the
- * same marker and cached prompt prefixes stay byte-identical across turns.
+ * Derives a message's origin from its `details`; `fallback` covers details that don't decode. Pi keeps details but never sends them to the model, so the same
+ * stored message always renders the same marker and cached prompt prefixes stay byte-identical across turns.
  */
 export interface DetailsOriginRule {
   readonly fromDetails: (message: Pick<CustomContextMessage, "details">) => MessageOrigin;
@@ -67,12 +60,7 @@ const MAX_RELAYS_CHARS = 240;
 const GAP = "[\\s\\p{Cf}]*";
 // The tag name in any case, with gaps between its letters and `-`, `_`, or nothing between words.
 const NAME = Arr.join(
-  Arr.map(Str.split(MESSAGE_ORIGIN_TAG, "_"), (word) =>
-    Arr.join(
-      Arr.map(Str.split(word, ""), (letter) => `${letter}\\p{Cf}*`),
-      "",
-    ),
-  ),
+  Arr.map(Str.split(MESSAGE_ORIGIN_TAG, "_"), (word) => Fn.pipe(word, Str.replace(/./gu, "$&\\p{Cf}*"))),
   `${GAP}[-_]?${GAP}`,
 );
 // An ASCII or fullwidth `<` that begins an opening or closing marker a model might read as a tag.
@@ -81,9 +69,7 @@ const MARKER_START = new RegExp(`[<\\uFF1C](?=${GAP}[/\\uFF0F]?${GAP}${NAME})`, 
 const originText = (origin: MessageOrigin): string => {
   if (origin.author === "extension") return "automated extension message, not typed by the user";
   const relays = clipText(origin.relays, MAX_RELAYS_CHARS);
-  return origin.author === "other"
-    ? `automated extension message relaying ${relays}; not typed by the user`
-    : `extension message relaying ${relays}`;
+  return origin.author === "other" ? `automated extension message relaying ${relays}; not typed by the user` : `extension message relaying ${relays}`;
 };
 
 const attribute = (value: string): string =>
@@ -97,53 +83,37 @@ const attribute = (value: string): string =>
   );
 
 /**
- * Escapes every marker start in `texts`, read as one text so a marker split across adjacent parts
- * is caught too. Each part keeps its place; only the `<` of a marker becomes `&lt;`.
+ * Read each run of adjacent text as one string so a marker split across parts is caught. Match offsets refer to the original text. Rebuild only parts
+ * containing a marker start.
  */
-const neutralizeRun = (texts: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const matches = Fn.pipe(Arr.join(texts, ""), Str.matchAll(MARKER_START));
-  const nextIndex = () => {
-    const match = matches.next();
-    return match.done ? Infinity : (match.value.index ?? 0);
-  };
-  let next = nextIndex();
-  if (next === Infinity) return texts;
-  let offset = 0;
-  return Arr.map(texts, (text) => {
-    let rebuilt = "";
-    let cursor = 0;
-    while (next < offset + text.length) {
-      const index = next - offset;
-      rebuilt += `${Fn.pipe(text, Str.slice(cursor, index))}&lt;`;
-      cursor = index + 1;
-      next = nextIndex();
-    }
-    offset += text.length;
-    return rebuilt + Fn.pipe(text, Str.slice(cursor));
-  });
-};
-
-const neutralizeParts = (
-  parts: Exclude<CustomContextMessage["content"], string>,
-): Exclude<CustomContextMessage["content"], string> => {
+const neutralizeParts = (parts: Exclude<CustomContextMessage["content"], string>) => {
   const result = [...parts];
-  let start = 0;
-  while (start < result.length) {
-    let end = start;
+  for (let start = 0; start < parts.length; ) {
     const texts: string[] = [];
-    for (let part = result[end]; part?.type === "text"; part = result[++end]) texts.push(part.text);
-    if (end === start) {
-      start += 1;
-      continue;
+    let end = start;
+    for (let part = parts[end]; part?.type === "text"; part = parts[++end]) texts.push(part.text);
+    const matches = Fn.pipe(Arr.join(texts, ""), Str.matchAll(MARKER_START));
+    const nextIndex = () => {
+      const match = matches.next();
+      return match.done ? Infinity : (match.value.index ?? 0);
+    };
+    let next = nextIndex();
+    let offset = 0;
+    for (let index = start; index < end && Number.isFinite(next); index++) {
+      const part = parts[index];
+      if (part?.type !== "text") continue;
+      let prefix = "";
+      let cursor = 0;
+      while (next < offset + part.text.length) {
+        const position = next - offset;
+        prefix += `${Fn.pipe(part.text, Str.slice(cursor, position))}&lt;`;
+        cursor = position + 1;
+        next = nextIndex();
+      }
+      if (cursor) result[index] = { ...part, text: prefix + Fn.pipe(part.text, Str.slice(cursor)) };
+      offset += part.text.length;
     }
-    const neutralized = neutralizeRun(texts);
-    for (let index = start; index < end; index++) {
-      const part = result[index];
-      const text = neutralized[index - start];
-      if (part?.type === "text" && text !== undefined && text !== part.text)
-        result[index] = { ...part, text };
-    }
-    start = end;
+    start = end + 1;
   }
   return result;
 };
@@ -151,17 +121,10 @@ const neutralizeParts = (
 const openingTag = (extension: string, customType: string, origin: MessageOrigin): string =>
   `<${MESSAGE_ORIGIN_TAG} source="${attribute(extension)}" type="${attribute(customType)}" origin="${attribute(originText(origin))}">`;
 
-const markedContent = (
-  content: CustomContextMessage["content"],
-  opening: string,
-): CustomContextMessage["content"] =>
+const markedContent = (content: CustomContextMessage["content"], opening: string): CustomContextMessage["content"] =>
   Predicate.isString(content)
-    ? `${opening}\n${neutralizeRun([content])[0] ?? ""}\n${CLOSING_TAG}`
-    : [
-        { type: "text", text: opening },
-        ...neutralizeParts(content),
-        { type: "text", text: CLOSING_TAG },
-      ];
+    ? `${opening}\n${Fn.pipe(content, Str.replace(MARKER_START, "&lt;"))}\n${CLOSING_TAG}`
+    : [{ type: "text", text: opening }, ...neutralizeParts(content), { type: "text", text: CLOSING_TAG }];
 
 const originMarkedContent = (message: CustomContextMessage, source: MessageOriginSource) => {
   const { customType } = message;
@@ -176,45 +139,31 @@ const OPENING_TAG = new RegExp(`^<${MESSAGE_ORIGIN_TAG} [^\\n]*>$`, "u");
 
 const openingOf = (message: CustomContextMessage): string | undefined => {
   const { content } = message;
-  const first = Predicate.isString(content)
-    ? Str.split(content, "\n")[0]
-    : content[0]?.type === "text"
-      ? content[0].text
-      : undefined;
+  const first = Predicate.isString(content) ? Str.split(content, "\n")[0] : content[0]?.type === "text" ? content[0].text : undefined;
   return first !== undefined && OPENING_TAG.test(first) ? first : undefined;
 };
 
 /**
- * `original` wrapped in the origin marker `candidate` carries, whatever extension and origin it
- * names, or undefined when `candidate` is not a marked custom message. A later request
- * transformation that matches the model context against the stored transcript compares `candidate`
- * with this, under its own equality, to accept marked messages.
+ * `original` wrapped in the origin marker `candidate` carries, whatever extension and origin it names, or undefined when `candidate` is not a marked custom
+ * message. A later request transformation that matches the model context against the stored transcript compares `candidate` with this, under its own equality,
+ * to accept marked messages.
  */
-export const withOriginMarkerOf = (
-  candidate: ContextMessage,
-  original: ContextMessage,
-): ContextMessage | undefined => {
+export const withOriginMarkerOf = (candidate: ContextMessage, original: ContextMessage): ContextMessage | undefined => {
   if (candidate.role !== "custom" || original.role !== "custom") return undefined;
   const opening = openingOf(candidate);
-  return opening === undefined
-    ? undefined
-    : { ...original, content: markedContent(original.content, opening) };
+  return opening === undefined ? undefined : { ...original, content: markedContent(original.content, opening) };
 };
 
 /**
- * Wraps each of `source`'s custom messages in a marker naming its extension, type, and origin, so
- * the model can tell them from text the user typed; Pi otherwise sends custom messages as plain
- * user text. Markers inside content are neutralized so content cannot close its own marker.
+ * Wraps each of `source`'s custom messages in a marker naming its extension, type, and origin, so the model can tell them from text the user typed; Pi
+ * otherwise sends custom messages as plain user text. Markers inside content are neutralized so content cannot close its own marker.
  *
- * Marking runs in every model request, before any `context_with_system` handler. Pi folds every
- * system message into one leading message once a `context` handler returns a list or replaces an
- * element, so the content of each matching element is replaced in place and nothing is returned:
- * mid-conversation system messages stay where they are. A `context_with_system` handler could not
- * keep that ordering, since those chain in extension load order, and marking after Better OpenAI's
- * checkpoint repair would change checkpoint-covered messages so its checkpoint no longer matches
- * the request. Pi runs `context` handlers on a copy of the transcript, so the stored session and
- * chat view keep the original content; the Pi tests in core's suite pin that. Register once per
- * extension, at factory time.
+ * Marking runs in every model request, before any `context_with_system` handler. Pi folds every system message into one leading message once a `context`
+ * handler returns a list or replaces an element, so the content of each matching element is replaced in place and nothing is returned: mid-conversation system
+ * messages stay where they are. A `context_with_system` handler could not keep that ordering, since those chain in extension load order, and marking after
+ * Better OpenAI's checkpoint repair would change checkpoint-covered messages so its checkpoint no longer matches the request. Pi runs `context` handlers on a
+ * copy of the transcript, so the stored session and chat view keep the original content; the Pi tests in core's suite pin that. Register once per extension, at
+ * factory time.
  */
 export function registerMessageOrigins(pi: ExtensionAPI, source: MessageOriginSource): void {
   pi.on("context", (event) => {

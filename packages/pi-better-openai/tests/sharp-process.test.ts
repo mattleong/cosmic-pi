@@ -12,10 +12,7 @@ import { NodeChildProcess } from "pi-cosmic-core/testing";
 import sharp from "sharp";
 import { createSharpAdmission, makeSharpAdapter } from "../src/boundary/sharp.ts";
 
-const png = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=",
-  "base64",
-);
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=", "base64");
 const fixture = fileURLToPath(new URL("./fixtures/sharp-decoder-fixture.mjs", import.meta.url));
 
 it.live("fully decodes real png bytes in the packaged subprocess", () =>
@@ -33,18 +30,12 @@ it.live("fully decodes real png bytes in the packaged subprocess", () =>
 
 it.live("rejects corrupt bytes without exposing native errors", () =>
   Effect.gen(function* () {
-    const failure = yield* makeSharpAdapter()
-      .decode(Buffer.from("secret not an image"))
-      .pipe(Effect.flip);
+    const failure = yield* makeSharpAdapter().decode(Buffer.from("secret not an image")).pipe(Effect.flip);
     expect(inspect(failure)).not.toContain("secret");
   }),
 );
 
-const fixtureRunner = (
-  marker: string,
-  timeoutMillis: number,
-  onCleanup: (confirmed: boolean) => void = () => undefined,
-) =>
+const fixtureRunner = (marker: string, timeoutMillis: number, onCleanup: (confirmed: boolean) => void = () => undefined) =>
   runBoundedProcessNode({
     executable: process.execPath,
     args: [fixture],
@@ -97,10 +88,7 @@ it.live("deadline force-kills a SIGTERM-ignoring child before reuse", () =>
     const fs = yield* FileSystem.FileSystem;
     const marker = yield* makeMarker;
     const admission = createSharpAdmission();
-    const pending = yield* makeSharpAdapter(
-      (_bytes, onCleanup) => fixtureRunner(marker, 1_000, onCleanup),
-      admission,
-    )
+    const pending = yield* makeSharpAdapter((_bytes, onCleanup) => fixtureRunner(marker, 1_000, onCleanup), admission)
       .decode(png)
       .pipe(Effect.flip, Effect.forkScoped);
     const pid = yield* ownPid(marker);
@@ -116,10 +104,7 @@ it.live("cancellation confirms forced child exit before releasing shared admissi
     const fs = yield* FileSystem.FileSystem;
     const marker = yield* makeMarker;
     const admission = createSharpAdmission();
-    const adapter = makeSharpAdapter(
-      (_bytes, onCleanup) => fixtureRunner(marker, 10_000, onCleanup),
-      admission,
-    );
+    const adapter = makeSharpAdapter((_bytes, onCleanup) => fixtureRunner(marker, 10_000, onCleanup), admission);
     const pending = yield* adapter.decode(png).pipe(Effect.forkScoped);
     const pid = yield* ownPid(marker);
     let admittedWhileChildAlive: boolean | undefined;
@@ -132,15 +117,7 @@ it.live("cancellation confirms forced child exit before releasing shared admissi
             admittedWhileChildAlive = false;
           }
           onCleanup(true);
-          return {
-            code: 0,
-            signal: null,
-            stdout: '{"format":"png"}',
-            stderr: "",
-            overflowed: false,
-            timedOut: false,
-            cleanupUnconfirmed: false,
-          };
+          return { code: 0, signal: null, stdout: '{"format":"png"}', stderr: "", overflowed: false, timedOut: false, cleanupUnconfirmed: false };
         }),
       admission,
     )
@@ -161,10 +138,7 @@ it.live("failed native cancellation cannot admit another decoder while its child
   Effect.gen(function* () {
     const marker = yield* makeMarker;
     const admission = createSharpAdmission();
-    const adapter = makeSharpAdapter(
-      (_bytes, onCleanup) => fixtureRunner(marker, 10_000, onCleanup),
-      admission,
-    );
+    const adapter = makeSharpAdapter((_bytes, onCleanup) => fixtureRunner(marker, 10_000, onCleanup), admission);
     const pending = yield* adapter.decode(png).pipe(Effect.forkScoped);
     const pid = yield* ownPid(marker);
     const otherChildKills: Array<number | undefined> = [];
@@ -174,12 +148,10 @@ it.live("failed native cancellation cannot admit another decoder while its child
           if (target === -pid) throw Object.assign(new Error("denied"), { code: "EPERM" });
           return nativeKill(target, signal);
         });
-        const child = vi
-          .spyOn(NodeChildProcess.prototype, "kill")
-          .mockImplementation(function (this: NodeChildProcess) {
-            if (this.pid !== pid) otherChildKills.push(this.pid);
-            return false;
-          });
+        const child = vi.spyOn(NodeChildProcess.prototype, "kill").mockImplementation(function (this: NodeChildProcess) {
+          if (this.pid !== pid) otherChildKills.push(this.pid);
+          return false;
+        });
         return () => {
           group.mockRestore();
           child.mockRestore();

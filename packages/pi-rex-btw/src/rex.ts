@@ -7,12 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
 import { nodePath } from "pi-cosmic-core/platform/node-builtins";
-import {
-  acquireBoundedProcessRunner,
-  nodeProcessLayer,
-  type BoundedProcessResult,
-  type BoundedProcessRunner,
-} from "pi-cosmic-core/platform/process";
+import { acquireBoundedProcessRunner, nodeProcessLayer, type BoundedProcessResult, type BoundedProcessRunner } from "pi-cosmic-core/platform/process";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
 import type { ChildCommand } from "./launch.ts";
 
@@ -20,10 +15,7 @@ const COMMAND_TIMEOUT_MILLIS = 15_000;
 const PROCESS_CLEANUP_MILLIS = 1_000;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 
-export class RexBtwError extends Schema.TaggedError<
-  RexBtwError,
-  { readonly brand: unique symbol }
->()("RexBtwError", {
+export class RexBtwError extends Schema.TaggedError<RexBtwError, { readonly brand: unique symbol }>()("RexBtwError", {
   message: Schema.String,
   /** `uncertain`: Rex may have opened a pane. `anchorMissing`: the anchor pane no longer exists. */
   reason: Schema.Literals(["failed", "uncertain", "anchorMissing"] as const),
@@ -31,14 +23,8 @@ export class RexBtwError extends Schema.TaggedError<
 
 export const isRexBtwError = Schema.is(RexBtwError);
 
-const SizeSchema = Schema.fromJsonString(
-  Schema.Struct({ columns: Schema.Int.check(Schema.isGreaterThan(0)) }),
-);
-const SplitSchema = Schema.fromJsonString(
-  Schema.Struct({
-    block_ids: Schema.Tuple([Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))]),
-  }),
-);
+const SizeSchema = Schema.fromJsonString(Schema.Struct({ columns: Schema.Int.check(Schema.isGreaterThan(0)) }));
+const SplitSchema = Schema.fromJsonString(Schema.Struct({ block_ids: Schema.Tuple([Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))]) }));
 
 interface RexAnchor {
   readonly callerBlockId: string;
@@ -56,26 +42,12 @@ const anchorFlags = (anchor: RexAnchor) => ["-s", anchor.callerBlockId, "-b", an
 
 // The CLI needs only its server address and ordinary process variables. The new pane's
 // environment comes from the Rex server, not from this process.
-const ENVIRONMENT_KEYS: ReadonlySet<string> = new Set([
-  "HOME",
-  "USER",
-  "LOGNAME",
-  "PATH",
-  "SHELL",
-  "TMPDIR",
-  "LANG",
-  "LC_ALL",
-  "LC_CTYPE",
-]);
+const ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"]);
 
-const failure = (reason: RexBtwError["reason"], message: string) =>
-  RexBtwError.make({ reason, message });
+const failure = (reason: RexBtwError["reason"], message: string) => RexBtwError.make({ reason, message });
 
 const exitDetail = (output: BoundedProcessResult): string => {
-  const reason = firstLineMessage(
-    sanitizeDiagnosticContent(output.stderr || output.stdout, { maximumLength: 2_000 }),
-    "",
-  );
+  const reason = firstLineMessage(sanitizeDiagnosticContent(output.stderr || output.stdout, { maximumLength: 2_000 }), "");
   return reason ? `: ${Fn.pipe(reason, Str.replace(/^Error:\s*/u, ""))}` : "";
 };
 
@@ -83,29 +55,17 @@ const exitDetail = (output: BoundedProcessResult): string => {
 const isMissingBlock = (output: BoundedProcessResult, blockId: string): boolean =>
   Fn.pipe(output.stderr, Str.includes(`block target ${JSON.stringify(blockId)} not found`));
 
-const unconfirmed = () =>
-  failure("uncertain", "Rex may have opened a BTW pane, but couldn't confirm it");
+const unconfirmed = () => failure("uncertain", "Rex may have opened a BTW pane, but couldn't confirm it");
 const decodeSize = Schema.decodeEffect(SizeSchema);
 const decodeSplit = Schema.decodeEffect(SplitSchema);
 
-export const makeRexClient = (
-  sourceEnvironment: Readonly<NodeJS.ProcessEnv>,
-  processRunner: BoundedProcessRunner,
-) => {
-  const environment = Rec.filter(
-    sourceEnvironment,
-    (value, key) =>
-      value !== undefined && (ENVIRONMENT_KEYS.has(key) || /^(?:REX|XDG)_/u.test(key)),
-  );
+export const makeRexClient = (sourceEnvironment: Readonly<NodeJS.ProcessEnv>, processRunner: BoundedProcessRunner) => {
+  const environment = Rec.filter(sourceEnvironment, (value, key) => value !== undefined && (ENVIRONMENT_KEYS.has(key) || /^(?:REX|XDG)_/u.test(key)));
   const { REX_BIN_DIR } = sourceEnvironment;
   const executable = REX_BIN_DIR ? nodePath.join(REX_BIN_DIR, "rex") : "rex";
 
   /** Runs one command; `mutation` marks failures after spawn as possibly applied. */
-  const run = Effect.fnUntraced(function* (
-    args: ReadonlyArray<string>,
-    blockId: string,
-    mutation = false,
-  ) {
+  const run = Effect.fnUntraced(function* (args: ReadonlyArray<string>, blockId: string, mutation = false) {
     const output = yield* processRunner({
       executable,
       args,
@@ -115,20 +75,11 @@ export const makeRexClient = (
       timeoutMillis: COMMAND_TIMEOUT_MILLIS,
       cleanupTimeoutMillis: PROCESS_CLEANUP_MILLIS,
       detached: false,
-    }).pipe(
-      Effect.mapError((error) =>
-        mutation && error.operation !== "spawn"
-          ? unconfirmed()
-          : failure("failed", "Couldn't run Rex to open a BTW pane"),
-      ),
-    );
+    }).pipe(Effect.mapError((error) => (mutation && error.operation !== "spawn" ? unconfirmed() : failure("failed", "Couldn't run Rex to open a BTW pane"))));
     if (output.overflowed || output.timedOut || output.cleanupUnconfirmed)
-      return yield* mutation
-        ? unconfirmed()
-        : failure("failed", "Rex didn't answer while opening a BTW pane");
+      return yield* mutation ? unconfirmed() : failure("failed", "Rex didn't answer while opening a BTW pane");
     if (output.code === 0) return output.stdout;
-    if (isMissingBlock(output, blockId))
-      return yield* failure("anchorMissing", `Rex couldn't find pane ${blockId}`);
+    if (isMissingBlock(output, blockId)) return yield* failure("anchorMissing", `Rex couldn't find pane ${blockId}`);
     const detail = exitDetail(output);
     return yield* mutation
       ? failure("uncertain", `Rex may have opened a BTW pane, but reported an error${detail}`)
@@ -137,13 +88,8 @@ export const makeRexClient = (
 
   return {
     paneColumns: Effect.fn("RexClient.paneColumns")(function* (anchor: RexAnchor) {
-      const stdout = yield* run(
-        ["block", "call", ...anchorFlags(anchor), "size"],
-        anchor.anchorBlockId,
-      );
-      const size = yield* decodeSize(stdout).pipe(
-        Effect.mapError(() => failure("failed", "Rex sent an unexpected pane size")),
-      );
+      const stdout = yield* run(["block", "call", ...anchorFlags(anchor), "size"], anchor.anchorBlockId);
+      const size = yield* decodeSize(stdout).pipe(Effect.mapError(() => failure("failed", "Rex sent an unexpected pane size")));
       return size.columns;
     }),
     split: Effect.fn("RexClient.split")(function* (input: RexSplitInput) {
@@ -165,11 +111,7 @@ export const makeRexClient = (
         input.anchorBlockId,
         true,
       );
-      const split = yield* decodeSplit(stdout).pipe(
-        Effect.mapError(() =>
-          failure("uncertain", "Rex opened a BTW pane but sent an unexpected reply"),
-        ),
-      );
+      const split = yield* decodeSplit(stdout).pipe(Effect.mapError(() => failure("uncertain", "Rex opened a BTW pane but sent an unexpected reply")));
       return split.block_ids[0];
     }),
   };
@@ -177,9 +119,7 @@ export const makeRexClient = (
 
 export type RexClientContract = ReturnType<typeof makeRexClient>;
 
-export class RexClient extends Context.Service<RexClient, RexClientContract>()(
-  "pi-rex-btw/rex/RexClient",
-) {
+export class RexClient extends Context.Service<RexClient, RexClientContract>()("pi-rex-btw/rex/RexClient") {
   static layer(environment: Readonly<NodeJS.ProcessEnv>) {
     return Layer.effect(
       this,

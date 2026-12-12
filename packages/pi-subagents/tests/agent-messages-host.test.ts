@@ -1,18 +1,9 @@
-import type {
-  AgentBeforeSettleEvent,
-  ExtensionAPI,
-  ExtensionContext,
-  SessionEntry,
-} from "@earendil-works/pi-coding-agent";
+import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
-import {
-  extensionContextFixture,
-  recordingExtensionHost,
-  sessionMessageEntryFixture,
-} from "pi-cosmic-core/testing";
+import { extensionContextFixture, recordingExtensionHost, sessionMessageEntryFixture } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
 import { AGENT_MESSAGE_TYPE, agentMainCapabilities } from "../src/boundary/host-agent-messages.ts";
 import { registerParentWake } from "../src/boundary/host-parent-wake.ts";
@@ -28,20 +19,11 @@ const rootSession = () => {
   let branch: ReadonlyArray<SessionEntry> = [];
   const sendMessage = vi.fn<ExtensionAPI["sendMessage"]>();
   const host = recordingExtensionHost({}, { sendMessage });
-  const wake = registerParentWake(host.pi, {
-    projection: () => projectionOf([]),
-    drain: () => undefined,
-    isIdle: () => idle,
-    later: () => undefined,
-  });
-  const ctx: ExtensionContext = extensionContextFixture({
-    isIdle: () => idle,
-    sessionManager: { getBranch: () => [...branch] },
-  });
+  const wake = registerParentWake(host.pi, { projection: () => projectionOf([]), drain: () => undefined, isIdle: () => idle, later: () => undefined });
+  const ctx: ExtensionContext = extensionContextFixture({ isIdle: () => idle, sessionManager: { getBranch: () => [...branch] } });
   let current = true;
   const main = agentMainCapabilities(host.pi, { wake, session: () => (current ? ctx : undefined) });
-  const messages = () =>
-    Arr.filter(sendMessage.mock.calls, ([message]) => message.customType === AGENT_MESSAGE_TYPE);
+  const messages = () => Arr.filter(sendMessage.mock.calls, ([message]) => message.customType === AGENT_MESSAGE_TYPE);
   return {
     host,
     ctx,
@@ -76,10 +58,7 @@ describe("agent messages to the main agent", () => {
       expect(woken).toMatchObject({ disposition: "guided", mainState: "idle" });
       const [message, options] = root.messages()[0] ?? [];
       expect(options).toMatchObject({ triggerTurn: true });
-      expect(message).toMatchObject({
-        display: true,
-        details: { from: explorer.id, fromName: "api-explorer", to: MAIN_AGENT_ID },
-      });
+      expect(message).toMatchObject({ display: true, details: { from: explorer.id, fromName: "api-explorer", to: MAIN_AGENT_ID } });
       expect(message?.content).toContain("Schema found.");
 
       root.setIdle(false);
@@ -91,21 +70,13 @@ describe("agent messages to the main agent", () => {
         root.settle(
           settleEvent("completed", [
             fauxAssistantMessage("Working."),
-            {
-              role: "custom",
-              customType: AGENT_MESSAGE_TYPE,
-              content: "Also the CLI.",
-              display: true,
-              timestamp: 0,
-            },
+            { role: "custom", customType: AGENT_MESSAGE_TYPE, content: "Also the CLI.", display: true, timestamp: 0 },
           ]),
         ),
       );
       expect(settled).toMatchObject({ continue: true });
 
-      yield* Effect.promise(() =>
-        root.host.emit("agent_settled", root.ctx, { type: "agent_settled", aborted: true }),
-      );
+      yield* Effect.promise(() => root.host.emit("agent_settled", root.ctx, { type: "agent_settled", aborted: true }));
       root.setIdle(true);
       yield* TestClock.adjust("5 seconds");
       const held = yield* service.agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Done.");
@@ -114,9 +85,7 @@ describe("agent messages to the main agent", () => {
 
       root.retire();
       yield* TestClock.adjust("5 seconds");
-      const refused = yield* service
-        .agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Anyone?")
-        .pipe(Effect.flip);
+      const refused = yield* service.agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Anyone?").pipe(Effect.flip);
       expect(refused).toMatchObject({ code: "agent_unavailable" });
     });
   });
@@ -126,23 +95,14 @@ describe("agent messages to the main agent", () => {
     const { layer } = localServiceFixture({ agentMain: root.main });
     return withService(layer, function* (service) {
       const explorer = yield* service.start(request({ name: "api-explorer" }));
-      yield* Effect.promise(() =>
-        root.host.emit("session_before_switch", root.ctx, {
-          type: "session_before_switch",
-          reason: "new",
-        }),
-      );
+      yield* Effect.promise(() => root.host.emit("session_before_switch", root.ctx, { type: "session_before_switch", reason: "new" }));
 
-      const refused = yield* service
-        .agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Schema found.")
-        .pipe(Effect.flip);
+      const refused = yield* service.agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Schema found.").pipe(Effect.flip);
       expect(refused).toMatchObject({ code: "agent_unavailable" });
       expect(root.messages()).toHaveLength(0);
 
       // Pi reports no cancelled switch; the session is still open when its user prompts again.
-      yield* Effect.promise(() =>
-        root.host.emit("input", root.ctx, { type: "input", text: "Go on.", source: "interactive" }),
-      );
+      yield* Effect.promise(() => root.host.emit("input", root.ctx, { type: "input", text: "Go on.", source: "interactive" }));
       yield* TestClock.adjust("5 seconds");
       const woken = yield* service.agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Schema found.");
       expect(woken.mainState).toBe("idle");
@@ -160,14 +120,7 @@ describe("agent messages to the main agent", () => {
       ]);
       root.setIdle(false);
       const read = yield* service.agentRead(asRun(explorer.id), [MAIN_AGENT_ID]);
-      expect(read.agents).toEqual([
-        expect.objectContaining({
-          kind: "main",
-          state: "busy",
-          text: "Current plan: map the API.",
-          truncated: false,
-        }),
-      ]);
+      expect(read.agents).toEqual([expect.objectContaining({ kind: "main", state: "busy", text: "Current plan: map the API.", truncated: false })]);
       const listed = yield* service.agentList(asRun(explorer.id));
       expect(listed.agents).toContainEqual(expect.objectContaining({ id: "main", state: "busy" }));
     });
@@ -180,30 +133,14 @@ describe("agent messages to the main agent", () => {
       const explorer = yield* service.start(request({ name: "api-explorer" }));
       const reviewer = yield* service.start(request({ name: "reviewer" }));
       root.setIdle(false);
-      const messageInContext = {
-        role: "custom" as const,
-        customType: AGENT_MESSAGE_TYPE,
-        content: "Another finding.",
-        display: true,
-        timestamp: 0,
-      };
-      const rounds: Array<{
-        readonly mainStates: ReadonlyArray<string | undefined>;
-        continued: boolean;
-      }> = [];
+      const messageInContext = { role: "custom" as const, customType: AGENT_MESSAGE_TYPE, content: "Another finding.", display: true, timestamp: 0 };
+      const rounds: Array<{ readonly mainStates: ReadonlyArray<string | undefined>; continued: boolean }> = [];
       for (let round = 0; round < 5; round += 1) {
         // Two senders' messages during one turn share its single continuation.
         const first = yield* service.agentSend(asRun(explorer.id), MAIN_AGENT_ID, "Finding.");
         const second = yield* service.agentSend(asRun(reviewer.id), MAIN_AGENT_ID, "Review.");
-        const settled = yield* Effect.promise(() =>
-          root.settle(
-            settleEvent("completed", [fauxAssistantMessage("Working."), messageInContext]),
-          ),
-        );
-        rounds.push({
-          mainStates: [first.mainState, second.mainState],
-          continued: settled?.continue === true,
-        });
+        const settled = yield* Effect.promise(() => root.settle(settleEvent("completed", [fauxAssistantMessage("Working."), messageInContext])));
+        rounds.push({ mainStates: [first.mainState, second.mainState], continued: settled?.continue === true });
       }
       expect(rounds).toEqual([
         { mainStates: ["busy", "busy"], continued: true },
@@ -212,9 +149,7 @@ describe("agent messages to the main agent", () => {
         { mainStates: ["busy", "busy"], continued: true },
         { mainStates: ["busy", "busy"], continued: true },
       ]);
-      expect(Arr.every(root.messages(), ([, options]) => options?.triggerTurn === false)).toBe(
-        true,
-      );
+      expect(Arr.every(root.messages(), ([, options]) => options?.triggerTurn === false)).toBe(true);
     });
   });
 
@@ -225,12 +160,7 @@ describe("agent messages to the main agent", () => {
       const explorer = yield* service.start(request({ name: "api-explorer" }));
       root.retire();
       const read = yield* service.agentRead(asRun(explorer.id), [MAIN_AGENT_ID]);
-      expect(read).toEqual({
-        agents: [
-          expect.objectContaining({ kind: "main", state: "unavailable", textStatus: "none" }),
-        ],
-        missingIds: [],
-      });
+      expect(read).toEqual({ agents: [expect.objectContaining({ kind: "main", state: "unavailable", textStatus: "none" })], missingIds: [] });
     });
   });
 });

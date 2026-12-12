@@ -8,10 +8,7 @@ import { activityHostHarness } from "./support/activity.ts";
 const fixture = (mode: "tui" | "rpc" = "tui") =>
   Effect.gen(function* () {
     const run = Effect.runPromiseWith(yield* Effect.context());
-    const harness = activityHostHarness({
-      mode,
-      run: (effect, signal) => run(effect, signal ? { signal } : undefined),
-    });
+    const harness = activityHostHarness({ mode, run: (effect, signal) => run(effect, signal ? { signal } : undefined) });
     harness.host.activate(harness.ctx, yield* harness.service());
     return harness;
   });
@@ -26,32 +23,30 @@ describe("activity view capability", () => {
       expect(discoverActivityView(tui.bus, "session")).toBeDefined();
     }),
   );
-  it.effect(
-    "waits for manager closure, rejects busy admission, and preserves unrelated overlays",
-    () =>
-      Effect.gen(function* () {
-        const f = yield* fixture();
-        const view = discoverActivityView(f.bus, "session")!;
-        let settled = false;
-        const opening = yield* Effect.tryPromise((signal) => view.open("tasks", signal)).pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              settled = true;
-            }),
-          ),
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* yieldUntil(() => f.surface.pendingMounts > 0);
-        f.surface.mount();
-        expect(settled).toBe(false);
-        yield* Effect.flip(Effect.tryPromise(() => view.open("subagents")));
-        expect(f.surface.overlays).toHaveLength(1);
-        const unrelated = { render: () => [], invalidate() {} };
-        f.surface.showUnrelated(unrelated);
-        f.host.deactivate();
-        expect(yield* Fiber.join(opening)).toBe(true);
-        expect(f.surface.overlays).toEqual([unrelated]);
-      }),
+  it.effect("waits for manager closure, rejects busy admission, and preserves unrelated overlays", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const view = discoverActivityView(f.bus, "session")!;
+      let settled = false;
+      const opening = yield* Effect.tryPromise((signal) => view.open("tasks", signal)).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            settled = true;
+          }),
+        ),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* yieldUntil(() => f.surface.pendingMounts > 0);
+      f.surface.mount();
+      expect(settled).toBe(false);
+      yield* Effect.flip(Effect.tryPromise(() => view.open("subagents")));
+      expect(f.surface.overlays).toHaveLength(1);
+      const unrelated = { render: () => [], invalidate() {} };
+      f.surface.showUnrelated(unrelated);
+      f.host.deactivate();
+      expect(yield* Fiber.join(opening)).toBe(true);
+      expect(f.surface.overlays).toEqual([unrelated]);
+    }),
   );
   it.effect("rejects cancellation without opening and revokes retained capabilities", () =>
     Effect.gen(function* () {

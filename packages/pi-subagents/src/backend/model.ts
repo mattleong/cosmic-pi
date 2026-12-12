@@ -5,17 +5,8 @@ import type * as Queue from "effect/Queue";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type { SubagentError, SubagentProcessError } from "../run/errors.ts";
-import type {
-  SubagentContextMode,
-  SubagentEffort,
-  SubagentWriteIntent,
-} from "../domain/routing.ts";
-import type {
-  RuntimeApiKey,
-  SubagentCleanupDiagnostic,
-  SubagentToolActivity,
-  SubagentUsage,
-} from "../run/model.ts";
+import type { SubagentContextMode, SubagentEffort, SubagentWriteIntent } from "../domain/routing.ts";
+import type { RuntimeApiKey, SubagentCleanupDiagnostic, SubagentToolActivity, SubagentUsage } from "../run/model.ts";
 import type { OriginalTextSize } from "../run/state.ts";
 
 export type BackendResumeToken = object;
@@ -71,87 +62,52 @@ export interface BackendAssistantTerminal {
   readonly errorMessage?: string | undefined;
 }
 
+/** Events about the current assignment must carry its epoch; transport and cumulative usage do not. */
+type Assignment<Type extends string> = { readonly type: Type; readonly assignmentEpoch: number };
+type ToolAssignment<Type extends string> = Assignment<Type> & { readonly toolCallId: string; readonly toolName: string };
+type WithTerminal = { readonly terminal?: BackendAssistantTerminal | undefined };
+
 export type BackendEvent =
-  | { readonly type: "run_started"; readonly assignmentEpoch: number }
-  | {
-      readonly type: "run_settled";
-      readonly assignmentEpoch: number;
-      readonly terminal?: BackendAssistantTerminal | undefined;
-    }
-  | { readonly type: "activity"; readonly assignmentEpoch: number }
+  | Assignment<"run_started">
+  | (Assignment<"run_settled"> & WithTerminal)
+  | Assignment<"activity">
   | { readonly type: "usage"; readonly usage: SubagentUsage }
-  | {
-      readonly type: "assistant_message";
-      readonly assignmentEpoch: number;
-      /** Sanitized and bounded by `boundOutputText`. */
-      readonly text?: string | undefined;
-      /** The text's size before the archive cap cut it. */
-      readonly originalSize?: OriginalTextSize | undefined;
-      /** The model that produced the reply, when the child reports one per message. */
-      readonly model?: string | undefined;
-      readonly terminal?: BackendAssistantTerminal | undefined;
-    }
-  | {
-      readonly type: "tool_started";
-      readonly assignmentEpoch: number;
-      readonly toolCallId: string;
-      readonly toolName: string;
-      readonly args: unknown;
-    }
-  | {
-      readonly type: "tool_finished";
-      readonly assignmentEpoch: number;
-      readonly toolCallId: string;
-      readonly toolName: string;
+  | (Assignment<"assistant_message"> &
+      WithTerminal &
+      Pick<BackendAssistantTerminal, "text" | "originalSize"> & {
+        /** The model that produced the reply, when the child reports one per message. */
+        readonly model?: string | undefined;
+      })
+  | (ToolAssignment<"tool_started"> & { readonly args: unknown })
+  | (ToolAssignment<"tool_finished"> & {
       readonly isError: boolean;
       readonly outputPreview?: string | undefined;
       readonly activity?: SubagentToolActivity | undefined;
-    }
-  | {
-      readonly type: "supervisor_contact";
-      readonly assignmentEpoch: number;
-      readonly requestId: string;
-      readonly kind: "progress" | "question" | "warning";
-      readonly message: string;
-    }
-  | {
-      readonly type: "parent_question_cancelled";
-      readonly assignmentEpoch: number;
-      readonly requestId: string;
-    }
+    })
+  | (Assignment<"supervisor_contact"> & { readonly requestId: string; readonly kind: "progress" | "question" | "warning"; readonly message: string })
+  | (Assignment<"parent_question_cancelled"> & { readonly requestId: string })
   /** The user typed into the child's own session, which only a Rex-hosted child shows. */
-  | { readonly type: "user_input"; readonly assignmentEpoch: number; readonly text: string }
-  | {
-      readonly type: "warning";
-      readonly message: string;
-    }
+  | (Assignment<"user_input"> & { readonly text: string })
+  | { readonly type: "warning"; readonly message: string }
   | ({
       readonly type: "proxy_request";
-      readonly respond: (
-        ok: boolean,
-        payloadJson: string,
-      ) => Effect.Effect<void, SubagentProcessError>;
+      readonly respond: (ok: boolean, payloadJson: string) => Effect.Effect<void, SubagentProcessError>;
     } & BackendProxyRequest)
   | { readonly type: "proxy_cancel"; readonly requestId: string }
   | { readonly type: "protocol_error"; readonly message: string }
-  | {
-      readonly type: "exit";
-      readonly exitCode: number | null;
-      readonly diagnostic: string;
-      readonly failure?: SubagentProcessError | undefined;
-    };
+  | { readonly type: "exit"; readonly exitCode: number | null; readonly diagnostic: string; readonly failure?: SubagentProcessError | undefined };
 
 type BackendExit = Extract<BackendEvent, { readonly type: "exit" }>;
 
-export const toBackendExit = (exit: {
-  readonly exitCode: number | null;
-  readonly stderr: string;
-}): BackendExit => ({ type: "exit", exitCode: exit.exitCode, diagnostic: exit.stderr });
+export const toBackendExit = (exit: { readonly exitCode: number | null; readonly stderr: string }): BackendExit => ({
+  type: "exit",
+  exitCode: exit.exitCode,
+  diagnostic: exit.stderr,
+});
 
 /**
- * What a transcript watcher receives, in the child's own order: the session entries appended
- * since the watcher's cursor, then each conversation event as the child emitted it. `gap` marks
- * an event too large to carry, after which only a new watch is complete again.
+ * What a transcript watcher receives, in the child's own order: the session entries appended since the watcher's cursor, then each conversation event as the
+ * child emitted it. `gap` marks an event too large to carry, after which only a new watch is complete again.
  */
 export type BackendTranscriptEvent =
   | { readonly type: "entries"; readonly data: Schema.Json | undefined }
@@ -166,15 +122,11 @@ export const TRANSCRIPT_REPLY_OVERSIZED = "transcript_reply_oversized";
 
 export interface BackendTranscript {
   /**
-   * Watches the child's conversation until the scope closes. The listener first receives the
-   * entries after `since` (every entry without it), delivered where the child's reply is read, so
-   * no event falls between them and the events that follow. A reply too large to carry fails the
-   * watch with `TRANSCRIPT_REPLY_OVERSIZED` and leaves the run alone.
+   * Watches the child's conversation until the scope closes. The listener first receives the entries after `since` (every entry without it), delivered where
+   * the child's reply is read, so no event falls between them and the events that follow. A reply too large to carry fails the watch with
+   * `TRANSCRIPT_REPLY_OVERSIZED` and leaves the run alone.
    */
-  readonly watch: (
-    since: string | undefined,
-    listener: BackendTranscriptListener,
-  ) => Effect.Effect<void, SubagentError, Scope.Scope>;
+  readonly watch: (since: string | undefined, listener: BackendTranscriptListener) => Effect.Effect<void, SubagentError, Scope.Scope>;
 }
 
 interface BackendControls {
@@ -184,14 +136,9 @@ interface BackendControls {
   readonly interrupt: Effect.Effect<void, SubagentError>;
   readonly reply: (requestId: string, message: string) => Effect.Effect<void, SubagentError>;
   /** `details` is the notice's display receipt, which the child shows without changing `message`. */
-  readonly notifyPeers: (
-    message: string,
-    details?: Schema.Json,
-  ) => Effect.Effect<void, SubagentError>;
+  readonly notifyPeers: (message: string, details?: Schema.Json) => Effect.Effect<void, SubagentError>;
   /** `key` is the notice's stable identity; the receiving parent shows each key once. */
-  readonly deliverNotification?:
-    | ((message: string, key: string, details?: Schema.Json) => Effect.Effect<void, SubagentError>)
-    | undefined;
+  readonly deliverNotification?: ((message: string, key: string, details?: Schema.Json) => Effect.Effect<void, SubagentError>) | undefined;
   /** False once turn input restarted the child after it emitted this `run_settled` event. */
   readonly isSettlementCurrent?: ((event: BackendEvent) => boolean) | undefined;
 }
@@ -217,16 +164,7 @@ export interface BackendHandle {
 }
 
 export interface BackendDriver {
-  readonly preflight: (
-    model: string,
-  ) => Effect.Effect<void, import("../run/errors.ts").InvalidSubagentRequestError>;
-  readonly spawn: (
-    request: BackendLaunchRequest,
-  ) => Effect.Effect<BackendHandle, SubagentError, Scope.Scope>;
-  readonly reclaimRunState?:
-    | ((request: {
-        readonly parentSessionId: string;
-        readonly runId: string;
-      }) => Effect.Effect<void, SubagentProcessError>)
-    | undefined;
+  readonly preflight: (model: string) => Effect.Effect<void, import("../run/errors.ts").InvalidSubagentRequestError>;
+  readonly spawn: (request: BackendLaunchRequest) => Effect.Effect<BackendHandle, SubagentError, Scope.Scope>;
+  readonly reclaimRunState?: ((request: { readonly parentSessionId: string; readonly runId: string }) => Effect.Effect<void, SubagentProcessError>) | undefined;
 }

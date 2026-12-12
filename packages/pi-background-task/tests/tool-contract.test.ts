@@ -13,20 +13,9 @@ import { afterEach } from "vitest";
 import type { BackgroundLogEvent, BackgroundTaskStatus } from "../src/task/model.ts";
 import type { BackgroundTaskServiceContract } from "../src/task/service.ts";
 import { utf8ByteLength } from "pi-cosmic-core";
-import {
-  BackgroundTaskContractSchema,
-  encodeBackgroundTaskContract,
-  type BackgroundTaskContract,
-} from "../src/tools/contract-schema.ts";
+import { BackgroundTaskContractSchema, encodeBackgroundTaskContract, type BackgroundTaskContract } from "../src/tools/contract-schema.ts";
 import type { BackgroundTaskToolInput } from "../src/tools/schema.ts";
-import {
-  executeWith,
-  registeredTaskTool,
-  taskLogs,
-  taskStatus,
-  taskStop,
-  taskWait,
-} from "./support/task-service-double.ts";
+import { executeWith, registeredTaskTool, taskLogs, taskStatus, taskStop, taskWait } from "./support/task-service-double.ts";
 
 const restoreSettings = applyPresentationSettings({});
 afterEach(restoreSettings);
@@ -45,16 +34,16 @@ const task = (overrides: Partial<BackgroundTaskStatus> = {}) =>
     logCursor: 3,
     ...overrides,
   });
-const event = (
-  cursor: number,
-  text: string,
-  stream: BackgroundLogEvent["stream"] = "stdout",
-): BackgroundLogEvent => ({ cursor, stream, text, timestamp: cursor, bytes: utf8ByteLength(text) });
+const event = (cursor: number, text: string, stream: BackgroundLogEvent["stream"] = "stdout"): BackgroundLogEvent => ({
+  cursor,
+  stream,
+  text,
+  timestamp: cursor,
+  bytes: utf8ByteLength(text),
+});
 
 const serialize = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const decodeStrict = Schema.decodeUnknownSync(Schema.toCodecJson(BackgroundTaskContractSchema), {
-  onExcessProperty: "error",
-});
+const decodeStrict = Schema.decodeUnknownSync(Schema.toCodecJson(BackgroundTaskContractSchema), { onExcessProperty: "error" });
 
 const encoded = (contract: BackgroundTaskContract) => {
   const json = encodeBackgroundTaskContract(contract);
@@ -78,8 +67,7 @@ describe("background_task contract", () => {
       const services: ServiceOverrides = {
         start: () => Effect.succeed(task({ state: "starting" })),
         status: () => Effect.succeed(task()),
-        stop: () =>
-          Effect.succeed(taskStop(task({ state: "stopped", endedAt: 300, signal: "SIGTERM" }))),
+        stop: () => Effect.succeed(taskStop(task({ state: "stopped", endedAt: 300, signal: "SIGTERM" }))),
         list: () => Effect.succeed([task(), failed]),
         stopAll: () => Effect.succeed([task({ state: "stopped", endedAt: 300, exitCode: null })]),
         logs: () =>
@@ -97,14 +85,7 @@ describe("background_task contract", () => {
               task(),
             ),
           ),
-        wait: () =>
-          Effect.succeed(
-            taskWait(task(), "matched", {
-              nextCursor: 4,
-              earliestAvailableCursor: 1,
-              matchCursor: 2,
-            }),
-          ),
+        wait: () => Effect.succeed(taskWait(task(), "matched", { nextCursor: 4, earliestAvailableCursor: 1, matchCursor: 2 })),
         clear: Effect.succeed(2),
       };
       const inputs: ReadonlyArray<BackgroundTaskToolInput> = [
@@ -120,31 +101,15 @@ describe("background_task contract", () => {
       for (const input of inputs) {
         const { contract } = yield* executeWith(input, services);
         const json = encoded(contract);
-        expect(contract).toMatchObject({
-          contract: "pi-background-task/task",
-          version: 1,
-          tool: "background_task",
-          action: input.action,
-        });
+        expect(contract).toMatchObject({ contract: "pi-background-task/task", version: 1, tool: "background_task", action: input.action });
         const serialized = serialize(json);
-        for (const leaked of ["command-marker", "cwd-marker", "987654", '"pid"', '"awaited"'])
-          expect(serialized).not.toContain(leaked);
+        for (const leaked of ["command-marker", "cwd-marker", "987654", '"pid"', '"awaited"']) expect(serialized).not.toContain(leaked);
       }
       const list = (yield* executeWith({ action: "list" }, services)).contract;
-      expect(list.action === "list" && Arr.map(list.tasks, (entry) => entry.id)).toEqual([
-        "task-0000000001",
-        "task-0000000002",
-      ]);
+      expect(list.action === "list" && Arr.map(list.tasks, (entry) => entry.id)).toEqual(["task-0000000001", "task-0000000002"]);
       const wait = (yield* executeWith(inputs[6]!, services)).contract;
-      expect(wait).toMatchObject({
-        outcome: "matched",
-        matchCursor: 2,
-        task: { id: "task-0000000001" },
-        appliedWaitSeconds: 30,
-      });
-      expect((yield* executeWith({ action: "clear" }, services)).contract).toMatchObject({
-        removed: 2,
-      });
+      expect(wait).toMatchObject({ outcome: "matched", matchCursor: 2, task: { id: "task-0000000001" }, appliedWaitSeconds: 30 });
+      expect((yield* executeWith({ action: "clear" }, services)).contract).toMatchObject({ removed: 2 });
     }),
   );
 
@@ -159,10 +124,7 @@ describe("background_task contract", () => {
         task({ id: "stopped", state: "stopped", endedAt: 2, exitCode: null, signal: "SIGTERM" }),
         task({ id: "timed_out", state: "timed_out", endedAt: 2 }),
       ];
-      const { contract } = yield* executeWith(
-        { action: "list" },
-        { list: () => Effect.succeed(tasks) },
-      );
+      const { contract } = yield* executeWith({ action: "list" }, { list: () => Effect.succeed(tasks) });
       if (contract.action !== "list") throw new Error("list returned the wrong contract");
       encoded(contract);
       expect(Arr.map(contract.tasks, ({ id, finished }) => [id, finished])).toEqual([
@@ -190,15 +152,11 @@ describe("background_task contract", () => {
         error: `\u001b[31mspawn\u001b[0m failed api_key=error-secret ${Fn.pipe("e", Str.repeat(5_000))}`,
         failureCause: "FAIL auth password=cause-secret",
       });
-      const result = yield* executeWith(
-        { action: "status", id: "task-0000000001" },
-        { status: () => Effect.succeed(failed) },
-      );
+      const result = yield* executeWith({ action: "status", id: "task-0000000001" }, { status: () => Effect.succeed(failed) });
       const { contract } = result;
       if (contract.action !== "status") throw new Error("status returned the wrong contract");
       const json = serialize(encoded(contract));
-      for (const secret of ["name-secret", "error-secret", "cause-secret", "\u001b"])
-        expect(json).not.toContain(secret);
+      for (const secret of ["name-secret", "error-secret", "cause-secret", "\u001b"]) expect(json).not.toContain(secret);
       expect(contract.task.id).toBe("task-0000000001");
       expect(contract.task.cause).toMatch(/^FAIL auth password=/u);
       expect(contract.task.name!.length).toBeLessThanOrEqual(256);
@@ -208,13 +166,9 @@ describe("background_task contract", () => {
       expect(result.details).toMatchObject({ snapshot: { failureCause: contract.task.cause } });
 
       const blank = task({ name: "\u001b[0m  ", signal: "", error: "\t" });
-      const projected = (yield* executeWith(
-        { action: "status", id: "task-0000000001" },
-        { status: () => Effect.succeed(blank) },
-      )).contract;
+      const projected = (yield* executeWith({ action: "status", id: "task-0000000001" }, { status: () => Effect.succeed(blank) })).contract;
       if (projected.action !== "status") throw new Error("status returned the wrong contract");
-      for (const key of ["name", "signal", "error", "cause"])
-        expect(projected.task).not.toHaveProperty(key);
+      for (const key of ["name", "signal", "error", "cause"]) expect(projected.task).not.toHaveProperty(key);
     }),
   );
 });
@@ -225,15 +179,9 @@ describe("registered background_task output", () => {
 
   it.effect("declares the contract output schema and returns it beside unchanged text", () =>
     Effect.gen(function* () {
-      const services: ServiceOverrides = {
-        status: () => Effect.succeed(task({ state: "failed", exitCode: 2, failureCause: "error" })),
-      };
+      const services: ServiceOverrides = { status: () => Effect.succeed(task({ state: "failed", exitCode: 2, failureCause: "error" })) };
       const tool = registeredTaskTool(services);
-      const declared = Schema.is(
-        SchemaRepresentation.fromJsonSchemaDocument(
-          JsonSchema.fromSchemaDraft2020_12({ ...tool.outputSchema }),
-        ),
-      );
+      const declared = Schema.is(SchemaRepresentation.fromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ ...tool.outputSchema })));
       const input = { action: "status", id: "task-0000000001" } as const;
       const direct = yield* executeWith(input, services);
       const result = yield* call(tool, input);
@@ -245,26 +193,22 @@ describe("registered background_task output", () => {
     }),
   );
 
-  it.effect(
-    "keeps the original receipt as an error without structured data on encode failure",
-    () =>
-      Effect.gen(function* () {
-        const services: ServiceOverrides = {
-          start: () => Effect.succeed(task({ id: "task-0000000007", startedAt: -1 })),
-        };
-        const input = { action: "start", command: "pnpm dev" } as const;
-        const direct = yield* executeWith(input, services);
-        const result = yield* call(registeredTaskTool(services), input);
-        expect(result.isError).toBe(true);
-        expect(result).not.toHaveProperty("structuredContent");
-        expect(result.details).toEqual(direct.details);
-        expect(result.content).toHaveLength(1);
-        const [part] = result.content;
-        const text = part?.type === "text" ? part.text : "";
-        const newline = Option.getOrElse(Fn.pipe(text, Str.indexOf("\n")), () => -1);
-        expect(issueMessageStyleProblems(Fn.pipe(text, Str.slice(0, newline)))).toEqual([]);
-        expect(Fn.pipe(text, Str.slice(newline + 1))).toBe(direct.text);
-        expect(direct.text).toContain("task-0000000007");
-      }),
+  it.effect("keeps the original receipt as an error without structured data on encode failure", () =>
+    Effect.gen(function* () {
+      const services: ServiceOverrides = { start: () => Effect.succeed(task({ id: "task-0000000007", startedAt: -1 })) };
+      const input = { action: "start", command: "pnpm dev" } as const;
+      const direct = yield* executeWith(input, services);
+      const result = yield* call(registeredTaskTool(services), input);
+      expect(result.isError).toBe(true);
+      expect(result).not.toHaveProperty("structuredContent");
+      expect(result.details).toEqual(direct.details);
+      expect(result.content).toHaveLength(1);
+      const [part] = result.content;
+      const text = part?.type === "text" ? part.text : "";
+      const newline = Option.getOrElse(Fn.pipe(text, Str.indexOf("\n")), () => -1);
+      expect(issueMessageStyleProblems(Fn.pipe(text, Str.slice(0, newline)))).toEqual([]);
+      expect(Fn.pipe(text, Str.slice(newline + 1))).toBe(direct.text);
+      expect(direct.text).toContain("task-0000000007");
+    }),
   );
 });

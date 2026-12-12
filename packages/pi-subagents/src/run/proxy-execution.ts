@@ -13,60 +13,32 @@ import { isActiveRunState } from "./model.ts";
 interface RunProxyExecutionDependencies {
   readonly ownerScope: Scope.Scope;
   readonly executions: FiberMap.FiberMap<string, void, never>;
-  readonly executeProxy?: (
-    callerRunId: string,
-    request: BackendProxyRequest,
-  ) => Effect.Effect<BackendProxyResult, SubagentError>;
+  readonly executeProxy?: (callerRunId: string, request: BackendProxyRequest) => Effect.Effect<BackendProxyResult, SubagentError>;
 }
 
 export function proxyExecutionHandler(dependencies: RunProxyExecutionDependencies) {
   const { ownerScope, executions, executeProxy } = dependencies;
   // Admission reads the live execution map, so it runs when the returned effect does.
-  return (
-    record: RunRecord,
-    event: Extract<BackendEvent, { readonly type: "proxy_request" | "proxy_cancel" }>,
-  ): Effect.Effect<void> =>
+  return (record: RunRecord, event: Extract<BackendEvent, { readonly type: "proxy_request" | "proxy_cancel" }>): Effect.Effect<void> =>
     Effect.suspend(() => {
       const key = `${record.view.id}:${event.requestId}`;
-      if (event.type === "proxy_cancel")
-        return FiberMap.remove(executions, key).pipe(
-          Effect.forkIn(ownerScope, { startImmediately: true }),
-          Effect.asVoid,
-        );
-      const reject = (code: string, message: string) =>
-        event
-          .respond(false, encodeSubagentProxyPayload({ code, message }) ?? "{}")
-          .pipe(Effect.ignore);
+      if (event.type === "proxy_cancel") return FiberMap.remove(executions, key).pipe(Effect.forkIn(ownerScope, { startImmediately: true }), Effect.asVoid);
+      const reject = (code: string, message: string) => event.respond(false, encodeSubagentProxyPayload({ code, message }) ?? "{}").pipe(Effect.ignore);
       // The executor is bound here, so its decode and call still follow the checks below.
       const dispatch = executeProxy && (() => executeProxy(record.view.id, event));
       if (!dispatch || record.stoppedByParent || !isActiveRunState(record.view.state))
-        return reject(
-          "proxy_caller_disconnected",
-          "Nested Pi coordinator access is unavailable for this run.",
-        );
+        return reject("proxy_caller_disconnected", "Nested Pi coordinator access is unavailable for this run.");
       const runKeyPrefix = `${record.view.id}:`;
-      const concurrent = Arr.filter([...executions], ([candidateKey]) =>
-        Fn.pipe(candidateKey, Str.startsWith(runKeyPrefix)),
-      ).length;
-      if (concurrent >= 16)
-        return reject("proxy_capacity", "Nested Pi has too many concurrent coordinator calls.");
-      if (FiberMap.hasUnsafe(executions, key))
-        return reject(
-          "proxy_request_conflict",
-          "Nested Pi reused an active coordinator request identity.",
-        );
+      const concurrent = Arr.filter([...executions], ([candidateKey]) => Fn.pipe(candidateKey, Str.startsWith(runKeyPrefix))).length;
+      if (concurrent >= 16) return reject("proxy_capacity", "Nested Pi has too many concurrent coordinator calls.");
+      if (FiberMap.hasUnsafe(executions, key)) return reject("proxy_request_conflict", "Nested Pi reused an active coordinator request identity.");
       const execute = dispatch().pipe(
         Effect.matchEffect({
           onFailure: (error) => reject(subagentErrorCode(error), error.message),
           onSuccess: (result) =>
             Effect.suspend(() => {
               const payloadJson = encodeSubagentProxyPayload(result);
-              return payloadJson
-                ? event.respond(true, payloadJson)
-                : reject(
-                    "proxy_response_oversized",
-                    "Nested Pi coordinator response exceeded its bound.",
-                  );
+              return payloadJson ? event.respond(true, payloadJson) : reject("proxy_response_oversized", "Nested Pi coordinator response exceeded its bound.");
             }),
         }),
         Effect.ignore,

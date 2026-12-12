@@ -7,79 +7,62 @@ import * as Fn from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { AgentDirectory } from "pi-cosmic-core";
-import {
-  deferredPromise,
-  makeInMemoryDocuments,
-  type InMemoryDocuments,
-} from "pi-cosmic-core/testing";
+import { deferredPromise, makeInMemoryDocuments, type InMemoryDocuments } from "pi-cosmic-core/testing";
 import { nextSettingsAdmission } from "../../src/config/coordinator";
 import { defaultCodePreviewSettings } from "../../src/config/defaults";
 import type { CodePreviewSettings } from "../../src/config/schema";
 import { codePreviewSettings, setCodePreviewSettings } from "../../src/config/state";
-import {
-  CodePreviewSettingsService,
-  CodePreviewSettingsSuperseded,
-  type CodePreviewSettingsServiceContract,
-} from "../../src/config/store";
+import { CodePreviewSettingsService, CodePreviewSettingsSuperseded, type CodePreviewSettingsServiceContract } from "../../src/config/store";
 import { createCodePreviewSettingsModel, persistSettingsChange } from "../../src/settings/panel";
 import { createSettingsCategoryItems } from "../../src/settings/ui/index";
 import { effectTest, eventLoopTurn, step } from "../support/effect-test";
 import { plainSettingsList } from "../support/settings-list";
 import * as Arr from "effect/Array";
 
-effectTest(
-  "a detached Shiki initialization rejection does not escape into save rollback or warnings",
-  function* () {
-    const rejection = new Error("Shiki initialization failed");
-    const unhandled: Error[] = [];
-    const onUnhandled = (reason: Error) => {
-      if (reason === rejection) unhandled.push(reason);
-    };
-    const settings: CodePreviewSettings = {
-      ...defaultCodePreviewSettings,
-      shikiTheme: "github-light",
-    };
-    let initializations = 0;
-    let rollbackWarnings = 0;
-    process.on("unhandledRejection", onUnhandled);
+effectTest("a detached Shiki initialization rejection does not escape into save rollback or warnings", function* () {
+  const rejection = new Error("Shiki initialization failed");
+  const unhandled: Error[] = [];
+  const onUnhandled = (reason: Error) => {
+    if (reason === rejection) unhandled.push(reason);
+  };
+  const settings: CodePreviewSettings = { ...defaultCodePreviewSettings, shikiTheme: "github-light" };
+  let initializations = 0;
+  let rollbackWarnings = 0;
+  process.on("unhandledRejection", onUnhandled);
 
-    try {
-      yield* step(() =>
-        persistSettingsChange(
-          settings,
-          defaultCodePreviewSettings,
-          {},
-          {
-            queueSave: () => {
-              setCodePreviewSettings(settings);
-              return Promise.resolve();
-            },
-            queueReset: () => Promise.resolve(),
-            initializeSyntax: () => {
-              initializations++;
-              return Promise.reject(rejection);
-            },
+  try {
+    yield* step(() =>
+      persistSettingsChange(
+        settings,
+        defaultCodePreviewSettings,
+        {},
+        {
+          queueSave: () => {
+            setCodePreviewSettings(settings);
+            return Promise.resolve();
           },
-        ).catch(() => {
-          rollbackWarnings++;
-        }),
-      );
-      yield* step(eventLoopTurn);
+          queueReset: () => Promise.resolve(),
+          initializeSyntax: () => {
+            initializations++;
+            return Promise.reject(rejection);
+          },
+        },
+      ).catch(() => {
+        rollbackWarnings++;
+      }),
+    );
+    yield* step(eventLoopTurn);
 
-      assert.equal(initializations, 1);
-      assert.equal(rollbackWarnings, 0);
-      assert.deepEqual(unhandled, []);
-    } finally {
-      process.off("unhandledRejection", onUnhandled);
-      setCodePreviewSettings(defaultCodePreviewSettings);
-    }
-  },
-);
+    assert.equal(initializations, 1);
+    assert.equal(rollbackWarnings, 0);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    setCodePreviewSettings(defaultCodePreviewSettings);
+  }
+});
 
-class DiskFull extends Schema.TaggedError<DiskFull, { readonly brand: unique symbol }>()(
-  "DiskFull",
-  { message: Schema.String },
-) {}
+class DiskFull extends Schema.TaggedError<DiskFull, { readonly brand: unique symbol }>()("DiskFull", { message: Schema.String }) {}
 
 for (const operation of ["save", "reset", "failure"] as const)
   effectTest(`retired settings panels suppress delayed ${operation} follow-up`, function* () {
@@ -112,11 +95,7 @@ for (const operation of ["save", "reset", "failure"] as const)
     list.updateValue = () => {
       repaints++;
     };
-    model.onChange(
-      operation === "reset" ? "resetToDefaults" : "shikiTheme",
-      operation === "reset" ? "reset now" : "github-light",
-      list,
-    );
+    model.onChange(operation === "reset" ? "resetToDefaults" : "shikiTheme", operation === "reset" ? "reset now" : "github-light", list);
     const initialRepaints = repaints;
     current = false;
     setCodePreviewSettings({ ...defaultCodePreviewSettings, shikiTheme: "github-dark" });
@@ -139,47 +118,33 @@ const latestOnlyModel = (queueSave: (next: CodePreviewSettings) => Promise<void>
     },
     done: () => undefined,
     loadOptions: {},
-    effects: {
-      queueSave,
-      queueReset: () => Promise.resolve(),
-      initializeSyntax: () => Promise.resolve(),
-    },
+    effects: { queueSave, queueReset: () => Promise.resolve(), initializeSyntax: () => Promise.resolve() },
   });
   return { model, list: plainSettingsList(model), warnings };
 };
 
-effectTest(
-  "only the latest failed edit rolls the panel back to the published settings",
-  function* () {
-    setCodePreviewSettings(defaultCodePreviewSettings);
-    const pending: Array<{ next: CodePreviewSettings; fail: () => void; pass: () => void }> = [];
-    const { model, list, warnings } = latestOnlyModel((next) => {
-      const save = deferredPromise();
-      pending.push({
-        next,
-        pass: save.resolve,
-        fail: () => save.reject(DiskFull.make({ message: "disk full" })),
-      });
-      return save.promise;
-    });
-    model.onChange("readCollapsedLines", "20", list);
-    model.onChange("readCollapsedLines", "40", list);
-    pending[0]!.fail();
-    yield* step(eventLoopTurn);
-    model.onChange("readLineNumbers", "off", list);
-    assert.equal(pending[2]!.next.readCollapsedLines, 40);
-    pending[1]!.pass();
-    pending[2]!.fail();
-    yield* step(eventLoopTurn);
-    model.onChange("pathIcons", "off", list);
-    assert.equal(
-      pending[3]!.next.readCollapsedLines,
-      defaultCodePreviewSettings.readCollapsedLines,
-    );
-    assert.equal(pending[3]!.next.readLineNumbers, defaultCodePreviewSettings.readLineNumbers);
-    assert.equal(warnings.length, 2);
-  },
-);
+effectTest("only the latest failed edit rolls the panel back to the published settings", function* () {
+  setCodePreviewSettings(defaultCodePreviewSettings);
+  const pending: Array<{ next: CodePreviewSettings; fail: () => void; pass: () => void }> = [];
+  const { model, list, warnings } = latestOnlyModel((next) => {
+    const save = deferredPromise();
+    pending.push({ next, pass: save.resolve, fail: () => save.reject(DiskFull.make({ message: "disk full" })) });
+    return save.promise;
+  });
+  model.onChange("readCollapsedLines", "20", list);
+  model.onChange("readCollapsedLines", "40", list);
+  pending[0]!.fail();
+  yield* step(eventLoopTurn);
+  model.onChange("readLineNumbers", "off", list);
+  assert.equal(pending[2]!.next.readCollapsedLines, 40);
+  pending[1]!.pass();
+  pending[2]!.fail();
+  yield* step(eventLoopTurn);
+  model.onChange("pathIcons", "off", list);
+  assert.equal(pending[3]!.next.readCollapsedLines, defaultCodePreviewSettings.readCollapsedLines);
+  assert.equal(pending[3]!.next.readLineNumbers, defaultCodePreviewSettings.readLineNumbers);
+  assert.equal(warnings.length, 2);
+});
 
 effectTest("only the latest superseded panel edit reports that it was not saved", function* () {
   setCodePreviewSettings(defaultCodePreviewSettings);
@@ -204,11 +169,9 @@ effectTest("only the latest superseded panel edit reports that it was not saved"
 const settingsFile = "/agent/code-previews.json";
 
 const buildSettingsService = (fake: InMemoryDocuments) =>
-  Layer.build(
-    CodePreviewSettingsService.layer.pipe(
-      Layer.provide(Layer.mergeAll(AgentDirectory.layer("/agent"), NodePath.layer, fake.layer)),
-    ),
-  ).pipe(Effect.map((context) => Context.get(context, CodePreviewSettingsService)));
+  Layer.build(CodePreviewSettingsService.layer.pipe(Layer.provide(Layer.mergeAll(AgentDirectory.layer("/agent"), NodePath.layer, fake.layer)))).pipe(
+    Effect.map((context) => Context.get(context, CodePreviewSettingsService)),
+  );
 
 // Panel saves go through the real settings service, but each one starts only when the test releases
 // it, so completions can be reordered relative to admission.
@@ -223,14 +186,7 @@ function gatedPanelSaves(service: CodePreviewSettingsServiceContract) {
         const admission = nextSettingsAdmission();
         const release = Deferred.makeUnsafe<void>();
         const done = Effect.runPromise(
-          Deferred.await(release).pipe(
-            Effect.andThen(
-              service.save(settings, admission, {
-                previous,
-                ...(editedKeys && { editedKeys }),
-              }),
-            ),
-          ),
+          Deferred.await(release).pipe(Effect.andThen(service.save(settings, admission, { previous, ...(editedKeys && { editedKeys }) }))),
         );
         saves.push({ release: () => Deferred.doneUnsafe(release, Effect.void), done });
         return done;
@@ -260,35 +216,32 @@ const panelValuesFor = (settings: CodePreviewSettings) =>
     ),
   );
 
-effectTest(
-  "the panel follows the published settings when its saves finish out of order",
-  function* () {
-    setCodePreviewSettings(defaultCodePreviewSettings);
-    const fake = makeInMemoryDocuments();
-    const service = yield* buildSettingsService(fake);
-    yield* service.load(nextSettingsAdmission());
-    assert.equal(codePreviewSettings.shikiTheme, "dark-plus");
-    const panel = gatedPanelSaves(service);
+effectTest("the panel follows the published settings when its saves finish out of order", function* () {
+  setCodePreviewSettings(defaultCodePreviewSettings);
+  const fake = makeInMemoryDocuments();
+  const service = yield* buildSettingsService(fake);
+  yield* service.load(nextSettingsAdmission());
+  assert.equal(codePreviewSettings.shikiTheme, "dark-plus");
+  const panel = gatedPanelSaves(service);
 
-    panel.model.onChange("shikiTheme", "nord", panel.list);
-    panel.model.onChange("pathIcons", "off", panel.list);
-    yield* panel.complete(1);
-    // The earlier theme edit is still pending, so the panel keeps showing it.
-    assert.deepEqual(panel.shown, panelValuesFor({ ...codePreviewSettings, shikiTheme: "nord" }));
+  panel.model.onChange("shikiTheme", "nord", panel.list);
+  panel.model.onChange("pathIcons", "off", panel.list);
+  yield* panel.complete(1);
+  // The earlier theme edit is still pending, so the panel keeps showing it.
+  assert.deepEqual(panel.shown, panelValuesFor({ ...codePreviewSettings, shikiTheme: "nord" }));
 
-    yield* panel.complete(0);
-    assert.deepEqual(fake.documents.get(settingsFile), { pathIcons: "off", shikiTheme: "nord" });
-    assert.equal(codePreviewSettings.shikiTheme, "nord");
-    assert.deepEqual(panel.shown, panelValuesFor(codePreviewSettings));
+  yield* panel.complete(0);
+  assert.deepEqual(fake.documents.get(settingsFile), { pathIcons: "off", shikiTheme: "nord" });
+  assert.equal(codePreviewSettings.shikiTheme, "nord");
+  assert.deepEqual(panel.shown, panelValuesFor(codePreviewSettings));
 
-    panel.model.onChange("shikiTheme", "dark-plus", panel.list);
-    yield* panel.complete(2);
-    assert.equal(codePreviewSettings.shikiTheme, "dark-plus");
-    assert.notEqual(fake.documents.get(settingsFile)?.shikiTheme, "nord");
-    assert.deepEqual(panel.shown, panelValuesFor(codePreviewSettings));
-    setCodePreviewSettings(defaultCodePreviewSettings);
-  },
-);
+  panel.model.onChange("shikiTheme", "dark-plus", panel.list);
+  yield* panel.complete(2);
+  assert.equal(codePreviewSettings.shikiTheme, "dark-plus");
+  assert.notEqual(fake.documents.get(settingsFile)?.shikiTheme, "nord");
+  assert.deepEqual(panel.shown, panelValuesFor(codePreviewSettings));
+  setCodePreviewSettings(defaultCodePreviewSettings);
+});
 
 effectTest("selecting the value a stale panel already shows still saves it", function* () {
   setCodePreviewSettings(defaultCodePreviewSettings);
@@ -297,9 +250,7 @@ effectTest("selecting the value a stale panel already shows still saves it", fun
   const loaded = yield* service.load(nextSettingsAdmission());
   const panel = gatedPanelSaves(service);
   // Another session changes the theme while this panel still shows the one it opened with.
-  yield* service
-    .save({ ...loaded, shikiTheme: "nord" }, nextSettingsAdmission(), { previous: loaded })
-    .pipe(Effect.orDie);
+  yield* service.save({ ...loaded, shikiTheme: "nord" }, nextSettingsAdmission(), { previous: loaded }).pipe(Effect.orDie);
 
   panel.model.onChange("shikiTheme", loaded.shikiTheme, panel.list);
   yield* panel.complete(0);

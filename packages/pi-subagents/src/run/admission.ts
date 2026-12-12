@@ -1,5 +1,3 @@
-import * as Arr from "effect/Array";
-import * as Fn from "effect/Function";
 import * as Effect from "effect/Effect";
 import type { CanonicalWriterCwd, WriterLeaseContract } from "../boundary/writer-lease.ts";
 import { DEFAULT_MAX_ACTIVE_RUNS, type SubagentNestingPolicy } from "../config/schema.ts";
@@ -14,92 +12,13 @@ import {
 } from "./errors.ts";
 import { isCleanupOwed, type RunRecord } from "./internal.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";
-import type { WriterPoolView, WriterPoolLookup } from "./writer-pool.ts";
+import type { WriterPoolLookup } from "./writer-pool.ts";
 
 export const canonicalizeWriterCwd = (writerLeases: WriterLeaseContract, cwd: string) =>
-  writerLeases
-    .canonicalize(cwd)
-    .pipe(
-      Effect.mapError((error) =>
-        invalidRequest("writer_cwd_canonicalization_failed", error.message),
-      ),
-    );
+  writerLeases.canonicalize(cwd).pipe(Effect.mapError((error) => invalidRequest("writer_cwd_canonicalization_failed", error.message)));
 
 const ownsProcessSlot = (record: RunRecord): boolean =>
-  isCleanupOwed(record) ||
-  record.process !== undefined ||
-  record.view.state === "starting" ||
-  record.evictionClaim !== undefined;
-
-const holdsChildSlot = (record: RunRecord, parentRunId: string): boolean => {
-  const claim = record.evictionClaim;
-  if (claim) return claim.parentRunId === parentRunId;
-  return (
-    (record.view.parentRunId ?? SUBAGENT_ROOT_RUN_ID) === parentRunId && ownsProcessSlot(record)
-  );
-};
-
-const processCapacityError = (
-  records: ReadonlyMap<string, RunRecord>,
-  parentRunId: string,
-  limit: number,
-  excluded?: RunRecord,
-  held = 0,
-): SubagentCapacityError | undefined => {
-  const occupied = Arr.filter(
-    [...records.values()],
-    (record) => record !== excluded && holdsChildSlot(record, parentRunId),
-  ).length;
-  if (occupied + held < limit) return undefined;
-  return SubagentCapacityError.make({
-    limit,
-    code: "direct_child_capacity",
-    ...failureFields(
-      withGuidance(
-        `Direct-child capacity reached for ${parentRunId} (${limit}).`,
-        "Stop an active run among this parent's direct children first.",
-      ),
-    ),
-  });
-};
-
-/** Caps active subagent processes across the whole tree, whatever their parent. */
-const treeCapacityError = (
-  records: ReadonlyMap<string, RunRecord>,
-  limit: number,
-  excluded?: RunRecord,
-  held = 0,
-): SubagentCapacityError | undefined => {
-  const occupied = Arr.filter(
-    [...records.values()],
-    (record) => record !== excluded && ownsProcessSlot(record),
-  ).length;
-  if (occupied + held < limit) return undefined;
-  return SubagentCapacityError.make({
-    limit,
-    code: "tree_capacity",
-    ...failureFields(
-      withGuidance(
-        `Active subagent limit reached (${limit}).`,
-        "Wait for a run to finish or stop one first; nesting.maxActiveRuns sets the limit.",
-      ),
-    ),
-  });
-};
-
-/**
- * The direct-child limit of `parentRunId`, then the tree's. `held` counts launch slots that no
- * record owns yet.
- */
-export const capacityError = (
-  records: ReadonlyMap<string, RunRecord>,
-  parentRunId: string,
-  nesting: SubagentNestingPolicy,
-  excluded?: RunRecord,
-  held: { readonly direct: number; readonly tree: number } = { direct: 0, tree: 0 },
-): SubagentCapacityError | undefined =>
-  processCapacityError(records, parentRunId, nesting.maxDirectChildren, excluded, held.direct) ??
-  treeCapacityError(records, nesting.maxActiveRuns ?? DEFAULT_MAX_ACTIVE_RUNS, excluded, held.tree);
+  isCleanupOwed(record) || record.process !== undefined || record.view.state === "starting" || record.evictionClaim !== undefined;
 
 export interface SlotUse {
   readonly used: number;
@@ -116,19 +35,57 @@ export const capacityUse = (
   records: ReadonlyMap<string, RunRecord>,
   parentRunId: string,
   nesting: SubagentNestingPolicy,
+  excluded?: RunRecord,
 ): CapacityUse => {
-  const held = [...records.values()];
-  return {
-    direct: {
-      used: Arr.filter(held, (record) => holdsChildSlot(record, parentRunId)).length,
-      limit: nesting.maxDirectChildren,
-    },
-    tree: {
-      used: Arr.filter(held, ownsProcessSlot).length,
-      limit: nesting.maxActiveRuns ?? DEFAULT_MAX_ACTIVE_RUNS,
-    },
-  };
+  let direct = 0;
+  let tree = 0;
+  for (const record of records.values()) {
+    if (record === excluded || !ownsProcessSlot(record)) continue;
+    tree++;
+    const parent = record.evictionClaim ? record.evictionClaim.parentRunId : (record.view.parentRunId ?? SUBAGENT_ROOT_RUN_ID);
+    if (parent === parentRunId) direct++;
+  }
+  return { direct: { used: direct, limit: nesting.maxDirectChildren }, tree: { used: tree, limit: nesting.maxActiveRuns ?? DEFAULT_MAX_ACTIVE_RUNS } };
 };
+
+/** Check the direct-child limit before the tree's, including launch slots no record owns yet. */
+export const capacityError = (
+  records: ReadonlyMap<string, RunRecord>,
+  parentRunId: string,
+  nesting: SubagentNestingPolicy,
+  excluded?: RunRecord,
+  held: { readonly direct: number; readonly tree: number } = { direct: 0, tree: 0 },
+): SubagentCapacityError | undefined => {
+  const { direct, tree } = capacityUse(records, parentRunId, nesting, excluded);
+  // Require positive capacity evidence: even a malformed numeric limit must fail closed.
+  if (!(direct.used + held.direct < direct.limit))
+    return SubagentCapacityError.make({
+      limit: direct.limit,
+      code: "direct_child_capacity",
+      ...failureFields(
+        withGuidance(`Direct-child capacity reached for ${parentRunId} (${direct.limit}).`, "Stop an active run among this parent's direct children first."),
+      ),
+    });
+  if (!(tree.used + held.tree < tree.limit))
+    return SubagentCapacityError.make({
+      limit: tree.limit,
+      code: "tree_capacity",
+      ...failureFields(
+        withGuidance(`Active subagent limit reached (${tree.limit}).`, "Wait for a run to finish or stop one first; nesting.maxActiveRuns sets the limit."),
+      ),
+    });
+  return undefined;
+};
+
+const conflict = (active: RunRecord | undefined, message: string | GuidedText, transient = false) =>
+  SubagentWriterConflictError.make({
+    activeId: active?.view.id ?? "shared-writer-pool",
+    activeName: active?.launch.name ?? "shared writer pool",
+    ...failureFields(message),
+    transient,
+  });
+
+const retry = (active: RunRecord | undefined, message: string) => conflict(active, withGuidanceClause(message, "retry shortly."), true);
 
 export const writerConflictError = (
   records: ReadonlyMap<string, RunRecord>,
@@ -137,85 +94,31 @@ export const writerConflictError = (
   excluded?: RunRecord,
 ): SubagentWriterConflictError | undefined => {
   const pool = pools.get(canonicalCwd.digest);
-  const unavailable = pool === undefined ? undefined : writerPoolUnavailableConflict(pool);
-  if (pool && unavailable) {
-    const activeId = pool.members.keys().next().value;
-    const active = activeId ? records.get(activeId) : undefined;
-    return SubagentWriterConflictError.make({
-      activeId: active?.view.id ?? "shared-writer-pool",
-      activeName: active?.launch.name ?? "shared writer pool",
-      ...failureFields(unavailable.message),
-      transient: unavailable.transient,
-    });
-  }
 
-  for (const record of records.values()) {
-    if (record === excluded) continue;
-    const conflict = writerConflict(record, canonicalCwd);
-    if (conflict === undefined) continue;
-    return SubagentWriterConflictError.make({
-      activeId: record.view.id,
-      activeName: record.launch.name,
-      ...failureFields(conflict.message),
-      transient: conflict.transient,
-    });
-  }
-  return undefined;
-};
-
-const writerPoolUnavailableConflict = (pool: WriterPoolView): WriterConflict | undefined => {
-  switch (pool.state) {
-    case "quarantined":
-      return {
-        message:
-          "Shared-cwd writer ownership remains quarantined because cleanup could not be confirmed.",
-        transient: false,
-      };
-    case "failed":
-      return {
-        message: withGuidanceClause(
-          "Shared-cwd writer-pool preparation failed and existing members are still cleaning up",
-          "retry shortly.",
-        ),
-        transient: true,
-      };
-    case "releasing":
-      return {
-        message: withGuidanceClause(
-          "Shared-cwd writer ownership is still being released",
-          "retry shortly.",
-        ),
-        transient: true,
-      };
-    case "held":
+  const activeId = pool?.members.keys().next().value;
+  const active = activeId ? records.get(activeId) : undefined;
+  switch (pool?.state) {
+    case undefined:
     case "pending":
     case "preparing":
-      return undefined;
+    case "held":
+      break;
+    case "quarantined":
+      return conflict(active, "Shared-cwd writer ownership remains quarantined because cleanup could not be confirmed.");
+    case "failed":
+      return retry(active, "Shared-cwd writer-pool preparation failed and existing members are still cleaning up");
+    case "releasing":
+      return retry(active, "Shared-cwd writer ownership is still being released");
   }
-  return Fn.absurd(pool.state);
-};
-
-interface WriterConflict {
-  readonly message: string | GuidedText;
-  readonly transient: boolean;
-}
-
-// Any number of in-process writers share a pool; only a member whose cleanup is still
-// unconfirmed keeps new writers out of its cwd.
-const writerConflict = (
-  record: RunRecord,
-  canonicalCwd: CanonicalWriterCwd,
-): WriterConflict | undefined => {
-  if (record.canonicalWriterCwd?.digest !== canonicalCwd.digest) return undefined;
-  if (!isCleanupOwed(record) || record.view.writeIntent !== "writer") return undefined;
-  const writer = `Writer ${record.launch.name} (${record.view.id})`;
-  return record.cleanupDisposition === "quarantined"
-    ? {
-        message: `${writer} remains quarantined because cleanup could not be confirmed.`,
-        transient: false,
-      }
-    : {
-        message: withGuidanceClause(`${writer} is still cleaning up`, "retry shortly."),
-        transient: true,
-      };
+  // Any number of in-process writers share a pool; only a member whose cleanup is still
+  // unconfirmed keeps new writers out of its cwd.
+  for (const record of records.values()) {
+    if (record === excluded || record.canonicalWriterCwd?.digest !== canonicalCwd.digest || !isCleanupOwed(record) || record.view.writeIntent !== "writer")
+      continue;
+    const writer = `Writer ${record.launch.name} (${record.view.id})`;
+    return record.cleanupDisposition === "quarantined"
+      ? conflict(record, `${writer} remains quarantined because cleanup could not be confirmed.`)
+      : retry(record, `${writer} is still cleaning up`);
+  }
+  return undefined;
 };

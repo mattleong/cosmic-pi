@@ -16,20 +16,13 @@ import {
   type ExtensionContextOverrides,
 } from "pi-cosmic-core/testing";
 import type { ResolvedConfig } from "../src/config/schema.ts";
-import {
-  makeUsageRefreshController,
-  UsageFetchOutcome,
-  type UsageRefreshControllerOptions,
-} from "../src/usage/controller.ts";
+import { makeUsageRefreshController, UsageFetchOutcome, type UsageRefreshControllerOptions } from "../src/usage/controller.ts";
 import { formatUsageSnapshot, type UsageSnapshot } from "../src/usage/format.ts";
 import { HIDDEN_USAGE_STATUS_TEXT, initialProjection } from "../src/usage/projection.ts";
 import { makeResolvedConfig, testModel, unusedHttpLayer } from "./helpers.ts";
 
 const config = makeResolvedConfig();
-const nextConfig: ResolvedConfig = {
-  ...config,
-  usage: { ...config.usage, refreshIntervalMs: 30_000, showResetTimes: false },
-};
+const nextConfig: ResolvedConfig = { ...config, usage: { ...config.usage, refreshIntervalMs: 30_000, showResetTimes: false } };
 const testLayer = Layer.mergeAll(Path.layer, AgentDirectory.layer("/agent"), unusedHttpLayer);
 
 /** A usage reading identified by its five-hour percentage. */
@@ -42,11 +35,7 @@ const usage = (fiveHourLeftPercent: number): UsageSnapshot => ({
 });
 
 /** A context whose model is eligible for subscription usage unless overridden. */
-const hostContext = (
-  notifications: string[],
-  overrides: ExtensionContextOverrides = {},
-  levels: string[] = [],
-) =>
+const hostContext = (notifications: string[], overrides: ExtensionContextOverrides = {}, levels: string[] = []) =>
   extensionContextFixture({
     hasUI: true,
     model: testModel(),
@@ -77,16 +66,7 @@ const fixture = (overrides: Partial<UsageRefreshControllerOptions>) =>
   });
 
 const fetching = (fetch: Effect.Effect<UsageSnapshot>) => ({
-  fetchOutcome: () =>
-    fetch.pipe(
-      Effect.map((snapshot) =>
-        UsageFetchOutcome.Success({
-          snapshot,
-          accountId: "account",
-          tokenDigest: "digest",
-        }),
-      ),
-    ),
+  fetchOutcome: () => fetch.pipe(Effect.map((snapshot) => UsageFetchOutcome.Success({ snapshot, accountId: "account", tokenDigest: "digest" }))),
 });
 
 /** A fetch that reports when it starts and settles only when the test finishes it. */
@@ -112,63 +92,53 @@ it.effect("a request completing after usage is hidden cannot publish its stale r
 );
 
 for (const invalidate of [true, false]) {
-  it.effect(
-    `configuration changes ${invalidate ? "invalidate" : "preserve"} an in-flight usage result`,
-    () =>
-      Effect.gen(function* () {
-        const gate = yield* gatedFetch;
-        const h = yield* fixture(fetching(gate.fetch));
-        const pending = yield* h.controller.refresh({ force: true }).pipe(Effect.forkScoped);
-        yield* Deferred.await(gate.started);
-        yield* h.controller.configure(nextConfig, invalidate ? undefined : { invalidate: false });
-        yield* Deferred.succeed(gate.finish, usage(42));
-        yield* Fiber.join(pending);
-        // A preserved result is rendered with the configuration installed while it was in flight.
-        const preservedLine = formatUsageSnapshot(usage(42), nextConfig.usage, 0);
-        expect(preservedLine).not.toBe(formatUsageSnapshot(usage(42), config.usage, 0));
-        const expected = {
-          config: nextConfig,
-          snapshot: invalidate ? undefined : usage(42),
-          statusLine: invalidate ? undefined : preservedLine,
-        };
-        expect(MutableRef.get(h.projection)).toMatchObject(expected);
-        expect(yield* h.controller.getState).toMatchObject(expected);
-      }).pipe(Effect.provide(testLayer)),
+  it.effect(`configuration changes ${invalidate ? "invalidate" : "preserve"} an in-flight usage result`, () =>
+    Effect.gen(function* () {
+      const gate = yield* gatedFetch;
+      const h = yield* fixture(fetching(gate.fetch));
+      const pending = yield* h.controller.refresh({ force: true }).pipe(Effect.forkScoped);
+      yield* Deferred.await(gate.started);
+      yield* h.controller.configure(nextConfig, invalidate ? undefined : { invalidate: false });
+      yield* Deferred.succeed(gate.finish, usage(42));
+      yield* Fiber.join(pending);
+      // A preserved result is rendered with the configuration installed while it was in flight.
+      const preservedLine = formatUsageSnapshot(usage(42), nextConfig.usage, 0);
+      expect(preservedLine).not.toBe(formatUsageSnapshot(usage(42), config.usage, 0));
+      const expected = { config: nextConfig, snapshot: invalidate ? undefined : usage(42), statusLine: invalidate ? undefined : preservedLine };
+      expect(MutableRef.get(h.projection)).toMatchObject(expected);
+      expect(yield* h.controller.getState).toMatchObject(expected);
+    }).pipe(Effect.provide(testLayer)),
   );
 }
 
-it.effect(
-  "revoked publication authority accepts private configuration without republishing or notifying",
-  () =>
-    Effect.gen(function* () {
-      let live = true;
-      let changes = 0;
-      const h = yield* fixture({
-        ...fetching(Effect.succeed(usage(42))),
-        canPublish: () => live,
-        onChange: () => {
-          changes++;
-        },
-      });
-      live = false;
-      const reset = initialProjection();
-      MutableRef.set(h.projection, reset);
-      yield* h.controller.configure(nextConfig);
-      expect((yield* h.controller.getState).config?.usage.refreshIntervalMs).toBe(30_000);
-      yield* h.controller.refresh({ notify: true, force: true });
-      expect(MutableRef.get(h.projection)).toBe(reset);
-      expect(changes).toBe(0);
-      expect(h.notifications).toEqual([]);
-    }).pipe(Effect.provide(testLayer)),
+it.effect("revoked publication authority accepts private configuration without republishing or notifying", () =>
+  Effect.gen(function* () {
+    let live = true;
+    let changes = 0;
+    const h = yield* fixture({
+      ...fetching(Effect.succeed(usage(42))),
+      canPublish: () => live,
+      onChange: () => {
+        changes++;
+      },
+    });
+    live = false;
+    const reset = initialProjection();
+    MutableRef.set(h.projection, reset);
+    yield* h.controller.configure(nextConfig);
+    expect((yield* h.controller.getState).config?.usage.refreshIntervalMs).toBe(30_000);
+    yield* h.controller.refresh({ notify: true, force: true });
+    expect(MutableRef.get(h.projection)).toBe(reset);
+    expect(changes).toBe(0);
+    expect(h.notifications).toEqual([]);
+  }).pipe(Effect.provide(testLayer)),
 );
 
 it.effect("asking for usage on a model without it informs instead of warning", () =>
   Effect.gen(function* () {
     const notifications: string[] = [];
     const levels: string[] = [];
-    const h = yield* fixture({
-      context: MutableRef.make(hostContext(notifications, { model: modelFixture() }, levels)),
-    });
+    const h = yield* fixture({ context: MutableRef.make(hostContext(notifications, { model: modelFixture() }, levels)) });
     yield* h.controller.refresh({ notify: true, force: true });
     expect(notifications).toEqual([HIDDEN_USAGE_STATUS_TEXT]);
     expect(levels).toEqual(["info"]);
@@ -179,13 +149,7 @@ it.effect("polling starts even when the initial forced refresh dies", () => {
   const logger = makeCapturedLogger();
   return Effect.gen(function* () {
     let calls = 0;
-    const h = yield* fixture(
-      fetching(
-        Effect.suspend(() =>
-          ++calls === 1 ? Effect.die("usage-poison /secret/auth.json") : Effect.succeed(usage(7)),
-        ),
-      ),
-    );
+    const h = yield* fixture(fetching(Effect.suspend(() => (++calls === 1 ? Effect.die("usage-poison /secret/auth.json") : Effect.succeed(usage(7))))));
     yield* h.controller.startPolling();
     yield* yieldUntil(() => calls === 1);
     for (let turn = 0; turn < 10; turn++) yield* Effect.yieldNow;
@@ -241,10 +205,7 @@ it.effect("a model change cannot be overwritten by an in-flight refresh for the 
     MutableRef.set(context, hostContext([], { model: testModel("new") }));
     const rendersBefore = renders;
     yield* h.controller.contextChanged(true);
-    expect(MutableRef.get(h.projection)).toMatchObject({
-      snapshot: undefined,
-      statusLine: undefined,
-    });
+    expect(MutableRef.get(h.projection)).toMatchObject({ snapshot: undefined, statusLine: undefined });
     expect(renders).toBeGreaterThan(rendersBefore);
 
     yield* Deferred.succeed(gate.finish, usage(2));

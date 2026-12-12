@@ -1,11 +1,6 @@
 import { createEventBus, type EventBus } from "@earendil-works/pi-coding-agent";
 import { makeSessionCapabilityProtocol } from "pi-cosmic-core";
-import {
-  QUESTIONNAIRE_CAPABILITY_QUERY,
-  type AskUserOutcome,
-  type AskUserRequest,
-  type QuestionnaireCapability,
-} from "pi-ask-user/protocol";
+import { QUESTIONNAIRE_CAPABILITY_QUERY, type AskUserOutcome, type AskUserRequest, type QuestionnaireCapability } from "pi-ask-user/protocol";
 
 export const pickQuestionnaire: AskUserRequest = {
   questions: [
@@ -33,6 +28,4 @@ interface UntrustedCapability extends Omit<QuestionnaireCapability, "ask"> {
 }
 
 export const answerCapabilityQueries = (events: EventBus, answer: () => UntrustedCapability) =>
-  events.on(QUESTIONNAIRE_CAPABILITY_QUERY, (input) =>
-    capabilityQueries.normalizeQuery(input)?.respond(answer()),
-  );
+  events.on(QUESTIONNAIRE_CAPABILITY_QUERY, (input) => capabilityQueries.normalizeQuery(input)?.respond(answer()));

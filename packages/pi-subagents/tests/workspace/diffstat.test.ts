@@ -52,14 +52,7 @@ describe("revision diffstat", () => {
       { path: "src/new.ts", change: "added", binary: false, addedLines: 1, deletedLines: 0 },
       { path: "old.txt", change: "deleted", binary: false, addedLines: 0, deletedLines: 1 },
       { path: "image.bin", change: "modified", binary: true, addedLines: 0, deletedLines: 0 },
-      {
-        path: "run.sh",
-        change: "modified",
-        binary: false,
-        addedLines: 0,
-        deletedLines: 0,
-        modeChange: { from: "100644", to: "100755" },
-      },
+      { path: "run.sh", change: "modified", binary: false, addedLines: 0, deletedLines: 0, modeChange: { from: "100644", to: "100755" } },
     ]);
     expect(diffStatTotals(stats ?? [])).toEqual({ addedLines: 3, deletedLines: 2 });
   });
@@ -69,12 +62,7 @@ describe("revision diffstat", () => {
   });
 
   it("leads the review text with every changed and left-out credential path before the diff", () => {
-    const text = revisionReviewText({
-      revisionId: "rev",
-      changedPaths,
-      uncapturedPaths: [".env", "keys/deploy.pem"],
-      diff: patch,
-    });
+    const text = revisionReviewText({ revisionId: "rev", changedPaths, uncapturedPaths: [".env", "keys/deploy.pem"], diff: patch });
     const diffStart = Option.getOrElse(Fn.pipe(text, Str.indexOf("diff --git ")), () => -1);
     expect(Fn.pipe(text, Str.endsWith(patch))).toBe(true);
     for (const path of [...changedPaths, ".env", "keys/deploy.pem"]) {

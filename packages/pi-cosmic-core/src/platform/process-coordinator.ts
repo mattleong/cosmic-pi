@@ -8,10 +8,7 @@ interface ProcessLock {
 
 const processLocks = new Map<string, ProcessLock>();
 
-export const withProcessLock = <A, E, R>(
-  key: string,
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
+export const withProcessLock = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
       const lock = processLocks.get(key) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };

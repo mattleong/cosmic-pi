@@ -8,24 +8,11 @@ import { CodePreviewWriteService } from "../../src/write/service";
 it.effect("bounds correlation entries and replaces reused call identifiers atomically", () =>
   CodePreviewWriteService.use((service) =>
     Effect.gen(function* () {
-      for (let index = 0; index < 65; index++)
-        yield* service.rememberBeforeWrite(`tool-${index}`, {
-          kind: "content",
-          content: String(index),
-        });
+      for (let index = 0; index < 65; index++) yield* service.rememberBeforeWrite(`tool-${index}`, { kind: "content", content: String(index) });
       assert.equal(lookupBeforeWrite("tool-0"), undefined);
-      assert.deepEqual(lookupBeforeWrite("tool-1"), {
-        kind: "content",
-        content: "1",
-      });
-      yield* service.rememberBeforeWrite("tool-64", {
-        kind: "content",
-        content: "replacement",
-      });
-      assert.deepEqual(lookupBeforeWrite("tool-64"), {
-        kind: "content",
-        content: "replacement",
-      });
+      assert.deepEqual(lookupBeforeWrite("tool-1"), { kind: "content", content: "1" });
+      yield* service.rememberBeforeWrite("tool-64", { kind: "content", content: "replacement" });
+      assert.deepEqual(lookupBeforeWrite("tool-64"), { kind: "content", content: "replacement" });
       assert.equal(Object.isFrozen(lookupBeforeWrite("tool-64")), true);
     }),
   ).pipe(provideBuiltLayer(CodePreviewWriteService.layer)),

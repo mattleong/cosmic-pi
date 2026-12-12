@@ -11,21 +11,12 @@ import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 
-beforeEach(() =>
-  applyPresentationSettings({ toolCallCollapsedStyle: "preview", toolCallTiming: false }),
-);
+beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: "preview", toolCallTiming: false }));
 
-const failure = {
-  severity: "error",
-  code: "failed",
-  message: "PROBLEM",
-  detail: "DETAIL",
-} as const;
+const failure = { severity: "error", code: "failed", message: "PROBLEM", detail: "DETAIL" } as const;
 const risk = { severity: "warning", code: "risk", message: "RISKY" } as const;
 const summary: CompactSummaryProvider = ({ phase }) =>
-  phase === "settled"
-    ? { subject: "subject", outcome: "error", issues: [failure] }
-    : { subject: "subject", issues: [risk] };
+  phase === "settled" ? { subject: "subject", outcome: "error", issues: [failure] } : { subject: "subject", issues: [risk] };
 
 const tool = (placeUnderHeading = false, compactSummary = summary) => {
   const read = createReadToolDefinition("/project");
@@ -47,9 +38,7 @@ const tool = (placeUnderHeading = false, compactSummary = summary) => {
 
 const order = (rendered: readonly string[]) =>
   Arr.flatMap(rendered, (line) =>
-    Arr.filter(["HEADING", "CALL-CONTENT", "PROBLEM", "DETAIL", "RISKY", "BODY"], (marker) =>
-      Fn.pipe(line, Str.includes(marker)),
-    ),
+    Arr.filter(["HEADING", "CALL-CONTENT", "PROBLEM", "DETAIL", "RISKY", "BODY"], (marker) => Fn.pipe(line, Str.includes(marker))),
   );
 
 test("preview style shows the summary's issues once, between the call and the result", () => {
@@ -59,13 +48,7 @@ test("preview style shows the summary's issues once, between the call and the re
   expect(order(harness.render(80))).toEqual(["HEADING", "CALL-CONTENT", "PROBLEM", "BODY"]);
   harness.call({ path: "a.ts" }, { expanded: true });
   harness.result(textResult("failed"), { expanded: true, isError: true });
-  expect(order(harness.render(80))).toEqual([
-    "HEADING",
-    "CALL-CONTENT",
-    "PROBLEM",
-    "DETAIL",
-    "BODY",
-  ]);
+  expect(order(harness.render(80))).toEqual(["HEADING", "CALL-CONTENT", "PROBLEM", "DETAIL", "BODY"]);
 });
 
 const hostile = failingTheme();
@@ -75,14 +58,7 @@ test("a failing host theme still shows every issue line within the row width", (
   const narrow: CompactSummaryProvider = () => ({
     subject: "subject",
     outcome: "error",
-    issues: [
-      {
-        severity: "error",
-        code: "failed",
-        message,
-        detail: "first detail line\nsecond \u001b[31mdetail line",
-      },
-    ],
+    issues: [{ severity: "error", code: "failed", message, detail: "first detail line\nsecond \u001b[31mdetail line" }],
   });
   const harness = createToolPresentationHarness(tool(false, narrow), { theme: hostile });
   harness.call({ path: "a.ts" }, { executionStarted: true, expanded: true });
@@ -90,9 +66,7 @@ test("a failing host theme still shows every issue line within the row width", (
   for (const width of [20, 7]) {
     for (const line of harness.render(width)) {
       expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-      expect(Fn.pipe(line, Str.includes("\n")) || Fn.pipe(line, Str.includes("\u001b"))).toBe(
-        false,
-      );
+      expect(Fn.pipe(line, Str.includes("\n")) || Fn.pipe(line, Str.includes("\u001b"))).toBe(false);
     }
   }
   const text = Fn.pipe(Arr.join(harness.render(20), " "), Str.replace(/\s+/gu, " "));

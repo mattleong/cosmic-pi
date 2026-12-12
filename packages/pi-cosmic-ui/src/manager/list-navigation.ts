@@ -21,16 +21,9 @@ export const isMovementMotion = Schema.is(Schema.Literals(MOVEMENT_MOTIONS));
 
 export const isListMotion = Schema.is(ListMotionSchema);
 
-export const movementOffset = (motion: MovementMotion, steps: PageSteps): number =>
-  MOVEMENT_OFFSETS[motion](steps);
+export const movementOffset = (motion: MovementMotion, steps: PageSteps): number => MOVEMENT_OFFSETS[motion](steps);
 
-export const nextListMotionIndex = (
-  motion: ListMotion,
-  current: number,
-  length: number,
-  steps: PageSteps,
-  wrapSingleRow = false,
-): number => {
+export const nextListMotionIndex = (motion: ListMotion, current: number, length: number, steps: PageSteps, wrapSingleRow = false): number => {
   const last = Math.max(0, length - 1);
   if (isMovementMotion(motion)) {
     const next = current + movementOffset(motion, steps);

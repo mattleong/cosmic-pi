@@ -8,11 +8,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
 import { boundedNdjsonRpcSerialization } from "pi-cosmic-core/platform/bounded-ndjson-rpc";
 import { removeOwnEntry, restrictSocket } from "../registry/private-files.ts";
-import {
-  DEFAULT_CONNECTION_LIMITS,
-  guardedRpcProtocol,
-  type ConnectionLimits,
-} from "./connections.ts";
+import { DEFAULT_CONNECTION_LIMITS, guardedRpcProtocol, type ConnectionLimits } from "./connections.ts";
 import { freshNonce, handshakeKey } from "./handshake.ts";
 import {
   IntercomRpcGroup,
@@ -37,14 +33,11 @@ export interface IntercomInboundContract {
 }
 
 /** Answers authenticated requests from other sessions on behalf of this session runtime. */
-export class IntercomInbound extends Context.Service<IntercomInbound, IntercomInboundContract>()(
-  "pi-intercom/transport/server/IntercomInbound",
-) {}
+export class IntercomInbound extends Context.Service<IntercomInbound, IntercomInboundContract>()("pi-intercom/transport/server/IntercomInbound") {}
 
-export class IntercomServerError extends Schema.TaggedError<
-  IntercomServerError,
-  { readonly brand: unique symbol }
->()("IntercomServerError", { operation: Schema.Literals(["authenticate", "listen"]) }) {}
+export class IntercomServerError extends Schema.TaggedError<IntercomServerError, { readonly brand: unique symbol }>()("IntercomServerError", {
+  operation: Schema.Literals(["authenticate", "listen"]),
+}) {}
 
 export interface IntercomServerOptions {
   /** A path this runtime reserved; nothing else may be bound there. */
@@ -55,54 +48,34 @@ export interface IntercomServerOptions {
 }
 
 /**
- * Listens on the runtime's Unix socket for the scope's lifetime and serves the intercom RPCs to
- * callers that complete the handshake for the record's token. The socket is restricted to this
- * user as soon as it is bound. Closing the scope first stops admitting connections and gives
- * requests in flight a short time to answer and their answers to reach the peer, then stops the
- * server, closes the listener, and removes the socket file it bound; a path that is already bound
+ * Listens on the runtime's Unix socket for the scope's lifetime and serves the intercom RPCs to callers that complete the handshake for the record's token. The
+ * socket is restricted to this user as soon as it is bound. Closing the scope first stops admitting connections and gives requests in flight a short time to
+ * answer and their answers to reach the peer, then stops the server, closes the listener, and removes the socket file it bound; a path that is already bound
  * fails the listen and is left untouched.
  */
 export const serveIntercom = Effect.fn("IntercomServer.serve")(function* (
   options: IntercomServerOptions,
 ): Effect.fn.Return<void, IntercomServerError, IntercomInbound | Scope.Scope> {
   const inbound = yield* IntercomInbound;
-  const key = yield* handshakeKey(options.token).pipe(
-    Effect.mapError(() => IntercomServerError.make({ operation: "authenticate" })),
-  );
+  const key = yield* handshakeKey(options.token).pipe(Effect.mapError(() => IntercomServerError.make({ operation: "authenticate" })));
 
   let bound = false;
   yield* Effect.addFinalizer(() =>
     Effect.suspend(() =>
-      bound
-        ? removeOwnEntry(options.socket).pipe(
-            Effect.catch(() => Effect.logWarning("Couldn't remove the intercom socket.")),
-          )
-        : Effect.void,
+      bound ? removeOwnEntry(options.socket).pipe(Effect.catch(() => Effect.logWarning("Couldn't remove the intercom socket."))) : Effect.void,
     ),
   );
-  const server = yield* NodeSocketServer.make({ path: options.socket }).pipe(
-    Effect.mapError(() => IntercomServerError.make({ operation: "listen" })),
-  );
+  const server = yield* NodeSocketServer.make({ path: options.socket }).pipe(Effect.mapError(() => IntercomServerError.make({ operation: "listen" })));
   bound = true;
-  yield* restrictSocket(options.socket).pipe(
-    Effect.mapError(() => IntercomServerError.make({ operation: "listen" })),
-  );
+  yield* restrictSocket(options.socket).pipe(Effect.mapError(() => IntercomServerError.make({ operation: "listen" })));
 
-  const { protocol, connection, drain } = yield* guardedRpcProtocol(
-    server,
-    options.limits ?? DEFAULT_CONNECTION_LIMITS,
-  ).pipe(
-    Effect.provideService(
-      RpcSerialization.RpcSerialization,
-      boundedNdjsonRpcSerialization(MAX_FRAME_BYTES),
-    ),
+  const { protocol, connection, drain } = yield* guardedRpcProtocol(server, options.limits ?? DEFAULT_CONNECTION_LIMITS).pipe(
+    Effect.provideService(RpcSerialization.RpcSerialization, boundedNdjsonRpcSerialization(MAX_FRAME_BYTES)),
   );
 
   /** Runs `effect` only for a request on a connection that completed the handshake. */
   const authenticated = <A, E>(client: Rpc.ServerClient, effect: Effect.Effect<A, E>) =>
-    connection(client.id)?.phase === "authenticated"
-      ? effect
-      : Effect.fail(IntercomUnauthorized.make());
+    connection(client.id)?.phase === "authenticated" ? effect : Effect.fail(IntercomUnauthorized.make());
 
   const handlers = yield* IntercomRpcGroup.toHandlers(
     IntercomRpcGroup.of({
@@ -128,35 +101,24 @@ export const serveIntercom = Effect.fn("IntercomServer.serve")(function* (
       Authenticate: Effect.fnUntraced(function* ({ proof }, { client }) {
         const peer = connection(client.id);
         if (peer?.phase !== "challenged") return yield* IntercomUnauthorized.make();
-        const valid = yield* key
-          .check("client", peer.clientNonce, peer.serverNonce, proof)
-          .pipe(Effect.orElseSucceed(() => false));
+        const valid = yield* key.check("client", peer.clientNonce, peer.serverNonce, proof).pipe(Effect.orElseSucceed(() => false));
         // A failed proof admits nothing more; the authentication deadline closes the peer. A
         // peer closed during the check stays refused.
         const admitted = peer.advance("challenged", valid ? "authenticated" : "refused") && valid;
         return admitted ? undefined : yield* IntercomUnauthorized.make();
       }),
       Describe: (_payload, { client }) => authenticated(client, inbound.describe),
-      Deliver: (message, { client }) =>
-        authenticated(
-          client,
-          inbound.deliver(message).pipe(Effect.map((disposition) => ({ disposition }))),
-        ),
+      Deliver: (message, { client }) => authenticated(client, inbound.deliver(message).pipe(Effect.map((disposition) => ({ disposition })))),
       ReadLast: (_payload, { client }) => authenticated(client, inbound.readLast),
     }),
   );
   // Tracing stays off: a peer is another session and must not parent spans in this one.
-  yield* RpcServer.make(IntercomRpcGroup, {
-    concurrency: MAX_ACTIVE_REQUESTS,
-    disableTracing: true,
-  }).pipe(
+  yield* RpcServer.make(IntercomRpcGroup, { concurrency: MAX_ACTIVE_REQUESTS, disableTracing: true }).pipe(
     Effect.provide(handlers),
     Effect.provideService(RpcServer.Protocol, protocol),
     Effect.forkScoped,
   );
   // Added last, so disposal drains before the server is interrupted: a refusal already decided
   // still reaches its caller, who would otherwise see only the connection end.
-  yield* Effect.addFinalizer(() =>
-    drain.pipe(Effect.timeoutOrElse({ duration: SHUTDOWN_DRAIN, orElse: () => Effect.void })),
-  );
+  yield* Effect.addFinalizer(() => drain.pipe(Effect.timeoutOrElse({ duration: SHUTDOWN_DRAIN, orElse: () => Effect.void })));
 });

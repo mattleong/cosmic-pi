@@ -7,50 +7,23 @@ import * as Context from "effect/Context";
 import * as TestClock from "effect/testing/TestClock";
 import { CrossProcessLock, crossProcessLockHolder } from "pi-cosmic-core";
 import { nodeFsPromises as fs, nodePath as path, nodeSpawn } from "../support/node-builtins.ts";
-import {
-  sourceLockNamespace,
-  withWorkspaceStoreLock,
-  workspaceLockDirectory,
-} from "../../src/boundary/git-worktree-store.ts";
+import { sourceLockNamespace, withWorkspaceStoreLock, workspaceLockDirectory } from "../../src/boundary/git-worktree-store.ts";
 import { WorkspaceService } from "../../src/workspace/service.ts";
 import { waitForDead } from "../support/process-liveness.ts";
-import {
-  commitRepository,
-  exists,
-  failureOf,
-  io,
-  registryOf,
-  temporaryDirectory,
-  workspaceTarget,
-  workspaceTests,
-  writeFile,
-} from "./fixtures/repository.ts";
+import { commitRepository, exists, failureOf, io, registryOf, temporaryDirectory, workspaceTarget, workspaceTests, writeFile } from "./fixtures/repository.ts";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
-const lockFor = (directory: string) =>
-  CrossProcessLock.use((lock) => Effect.succeed(lock)).pipe(
-    Effect.provide(CrossProcessLock.layer({ directory })),
-  );
+const lockFor = (directory: string) => CrossProcessLock.use((lock) => Effect.succeed(lock)).pipe(Effect.provide(CrossProcessLock.layer({ directory })));
 
 it.effect("waits for another session's operation on the same checkout, then runs", () =>
   Effect.gen(function* () {
     const directory = path.join(yield* temporaryDirectory("workspace-lock-"), "locks");
     const locks = yield* lockFor(directory);
     const held = yield* locks.tryAcquire(sourceLockNamespace("/repo"));
-    const other = yield* withWorkspaceStoreLock(
-      locks,
-      directory,
-      "/other",
-      Effect.succeed("other"),
-    );
+    const other = yield* withWorkspaceStoreLock(locks, directory, "/other", Effect.succeed("other"));
     expect(other).toBe("other");
-    const waiting = yield* withWorkspaceStoreLock(
-      locks,
-      directory,
-      "/repo",
-      Effect.succeed("ran"),
-    ).pipe(Effect.forkChild);
+    const waiting = yield* withWorkspaceStoreLock(locks, directory, "/repo", Effect.succeed("ran")).pipe(Effect.forkChild);
     yield* TestClock.adjust("1 minute");
     expect(waiting.pollUnsafe()).toBeUndefined();
     held?.release();
@@ -87,9 +60,7 @@ it.effect("stops waiting when interrupted", () =>
     const directory = path.join(yield* temporaryDirectory("workspace-lock-"), "locks");
     const locks = yield* lockFor(directory);
     const held = yield* locks.tryAcquire(sourceLockNamespace("/repo"));
-    const waiting = yield* withWorkspaceStoreLock(locks, directory, "/repo", Effect.void).pipe(
-      Effect.forkChild,
-    );
+    const waiting = yield* withWorkspaceStoreLock(locks, directory, "/repo", Effect.void).pipe(Effect.forkChild);
     yield* TestClock.adjust("1 second");
     yield* Fiber.interrupt(waiting);
     expect(Exit.hasInterrupts(yield* Fiber.await(waiting))).toBe(true);
@@ -131,32 +102,14 @@ it.effect(
       yield* io(() => fs.mkdir(agent, { mode: 0o700 }));
       yield* TestClock.withLive(commitRepository(root, [["src/main.ts", "baseline\n"]]));
       // The discard holds the checkout's store lock while this hook waits to be released.
-      const hold = {
-        command: [
-          "/bin/sh",
-          "-c",
-          'touch "$1"; while [ ! -e "$2" ]; do sleep 0.02; done',
-          "sh",
-          entered,
-          release,
-        ],
-        timeout: 3_600,
-      };
+      const hold = { command: ["/bin/sh", "-c", 'touch "$1"; while [ ! -e "$2" ]; do sleep 0.02; done', "sh", entered, release], timeout: 3_600 };
       // Everything but the queued create runs on the live clock.
-      const context = yield* TestClock.withLive(
-        Layer.build(WorkspaceService.layer({ agentDirectory: agent, worktreeRemove: [hold] })),
-      );
+      const context = yield* TestClock.withLive(Layer.build(WorkspaceService.layer({ agentDirectory: agent, worktreeRemove: [hold] })));
       const service = Context.get(context, WorkspaceService);
-      const first = yield* TestClock.withLive(
-        service.create({ sourceCwd: root, ownerId: "parent" }),
-      );
-      const discarding = yield* TestClock.withLive(service.discard(workspaceTarget(first))).pipe(
-        Effect.forkChild,
-      );
+      const first = yield* TestClock.withLive(service.create({ sourceCwd: root, ownerId: "parent" }));
+      const discarding = yield* TestClock.withLive(service.discard(workspaceTarget(first))).pipe(Effect.forkChild);
       yield* untilExists(entered);
-      const creating = yield* service
-        .create({ sourceCwd: root, ownerId: "parent" })
-        .pipe(Effect.forkChild);
+      const creating = yield* service.create({ sourceCwd: root, ownerId: "parent" }).pipe(Effect.forkChild);
       // Well past the store lock's two-minute wait.
       for (let step = 0; step < 30; step++) {
         yield* TestClock.adjust("5 seconds");
@@ -191,15 +144,8 @@ test("reclaims a lock left by a process that exited and ignores the old global l
   yield* io(() => fs.mkdir(directory, { mode: 0o700 }));
   const { slot } = crossProcessLockHolder(sourceLockNamespace(root), { directory });
   yield* io(() => fs.mkdir(slot, { mode: 0o700 }));
-  const owner = {
-    version: 1,
-    token: Fn.pipe("a", Str.repeat(64)),
-    pid: yield* exitedProcessId,
-    phase: "quiescent",
-  };
-  yield* io(() =>
-    fs.writeFile(path.join(slot, "owner.json"), JSON.stringify(owner), { mode: 0o600 }),
-  );
+  const owner = { version: 1, token: Fn.pipe("a", Str.repeat(64)), pid: yield* exitedProcessId, phase: "quiescent" };
+  yield* io(() => fs.writeFile(path.join(slot, "owner.json"), JSON.stringify(owner), { mode: 0o600 }));
   const handle = yield* service.create({ sourceCwd: root, ownerId: "parent" });
   expect(Fn.pipe(handle.cwd, Str.startsWith(registry))).toBe(true);
 });
@@ -219,18 +165,14 @@ it.live(
       yield* Effect.gen(function* () {
         const service = yield* WorkspaceService;
         const handle = yield* service.create({ sourceCwd: source, ownerId: "parent" });
-        expect(Fn.pipe(handle.cwd, Str.startsWith(path.join(real, "subagent-worktrees")))).toBe(
-          true,
-        );
+        expect(Fn.pipe(handle.cwd, Str.startsWith(path.join(real, "subagent-worktrees")))).toBe(true);
         expect(yield* service.list({ ownerId: "parent" })).toHaveLength(1);
       }).pipe(Effect.provide(WorkspaceService.layer({ agentDirectory: linked })));
 
       const redirected = path.join(temporary, "redirected-agent");
       yield* io(() => fs.mkdir(redirected, { mode: 0o700 }));
       yield* io(() => fs.mkdir(path.join(temporary, "elsewhere"), { mode: 0o700 }));
-      yield* io(() =>
-        fs.symlink(path.join(temporary, "elsewhere"), path.join(redirected, "subagent-worktrees")),
-      );
+      yield* io(() => fs.symlink(path.join(temporary, "elsewhere"), path.join(redirected, "subagent-worktrees")));
       yield* writeFile(path.join(temporary, "elsewhere", "marker"), "outside\n");
       yield* Effect.gen(function* () {
         const service = yield* WorkspaceService;

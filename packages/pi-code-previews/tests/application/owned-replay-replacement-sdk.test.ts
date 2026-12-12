@@ -21,12 +21,7 @@ import { registerCodePreviewReplay } from "../../index";
 import { drawToolRow } from "../../testing";
 import { codePreviewSettings, setCodePreviewSettings } from "../../src/config/state";
 import { step } from "../support/effect-test";
-import {
-  fauxAssistantMessage,
-  fauxToolCall,
-  QUIET_RESOURCES,
-  quietSettings,
-} from "pi-cosmic-core/testing/sdk";
+import { fauxAssistantMessage, fauxToolCall, QUIET_RESOURCES, quietSettings } from "pi-cosmic-core/testing/sdk";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { offlineModels } from "../support/sdk-session";
 import { resultText } from "../support/render";
@@ -54,23 +49,14 @@ const result = {
   content: [
     { type: "text" as const, text: output },
     { type: "text" as const, text: recovery },
-    {
-      type: "image" as const,
-      mimeType: "image/png",
-      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
-    },
+    { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" },
   ],
   details: { retainedPath: "/tmp/owned-replay-receipt.txt", evidence: "FULL_DETAILS" },
   isError: false,
   timestamp: 3,
 };
-const authority = (session: AgentSession) => ({
-  active: session.getActiveToolNames(),
-  callable: session.getCallableToolNames(),
-  tools: session.getAllTools(),
-});
-const setStyle = (style: "preview" | "compact") =>
-  setPlainPreviewSettings({ toolCallCollapsedStyle: style });
+const authority = (session: AgentSession) => ({ active: session.getActiveToolNames(), callable: session.getCallableToolNames(), tools: session.getAllTools() });
+const setStyle = (style: "preview" | "compact") => setPlainPreviewSettings({ toolCallCollapsedStyle: style });
 const draw = (row: ToolExecutionComponent, expanded = false) => drawToolRow(row, expanded, 180);
 
 function historicalRows(session: AgentSession) {
@@ -78,17 +64,11 @@ function historicalRows(session: AgentSession) {
   assert.ok(assistant?.role === "assistant");
   const call = findOrUndefined(assistant.content, (part) => part.type === "toolCall");
   assert.ok(call?.type === "toolCall");
-  const restored = findOrUndefined(
-    session.messages,
-    (message) => message.role === "toolResult" && message.toolCallId === call.id,
-  );
+  const restored = findOrUndefined(session.messages, (message) => message.role === "toolResult" && message.toolCallId === call.id);
   assert.ok(restored?.role === "toolResult");
   assert.deepEqual(call.arguments, args);
   assert.deepEqual(restored, result);
-  const resolve = () =>
-    session.extensionRunner.resolveToolRenderers(call.name, () =>
-      session.getToolDefinition(call.name),
-    );
+  const resolve = () => session.extensionRunner.resolveToolRenderers(call.name, () => session.getToolDefinition(call.name));
   const makeRow = (renderers: ToolRenderers | undefined) => {
     const row = new ToolExecutionComponent(
       call.name,
@@ -130,19 +110,10 @@ it.live(
       setStyle("preview");
       const persisted = SessionManager.create(directory, `${directory}/sessions`);
       persisted.appendMessage({ role: "user", content: "Inspect the owned result", timestamp: 1 });
-      persisted.appendMessage(
-        fauxAssistantMessage(fauxToolCall(toolName, args, { id: result.toolCallId }), {
-          stopReason: "toolUse",
-          timestamp: 2,
-        }),
-      );
+      persisted.appendMessage(fauxAssistantMessage(fauxToolCall(toolName, args, { id: result.toolCallId }), { stopReason: "toolUse", timestamp: 2 }));
       persisted.appendMessage(result);
       const selectedText = "Continue after the historical owned result";
-      const forkEntry = persisted.appendMessage({
-        role: "user",
-        content: selectedText,
-        timestamp: 4,
-      });
+      const forkEntry = persisted.appendMessage({ role: "user", content: selectedText, timestamp: 4 });
       const sessionFile = persisted.getSessionFile();
       assert.ok(sessionFile);
       assert.equal(yield* fs.exists(sessionFile), true);
@@ -176,12 +147,7 @@ it.live(
       const beforePublish = new Map<string, ReturnType<typeof authority>>();
       const starts: string[] = [];
       const shutdowns: string[] = [];
-      const createRuntime: CreateAgentSessionRuntimeFactory = ({
-        cwd,
-        agentDir,
-        sessionManager,
-        sessionStartEvent,
-      }) =>
+      const createRuntime: CreateAgentSessionRuntimeFactory = ({ cwd, agentDir, sessionManager, sessionStartEvent }) =>
         runSdkHostCallback(
           Effect.gen(function* () {
             const services = yield* step(() =>
@@ -196,23 +162,12 @@ it.live(
                     {
                       name: "fixture-owner",
                       factory: (pi) => {
-                        pi.registerCommand("fixture-owner", {
-                          description: "Owned replay anchor",
-                          handler: () => Promise.resolve(),
-                        });
-                        const replay = registerCodePreviewReplay(pi, {
-                          command: "fixture-owner",
-                          tools: [toolName],
-                        });
+                        pi.registerCommand("fixture-owner", { description: "Owned replay anchor", handler: () => Promise.resolve() });
+                        const replay = registerCodePreviewReplay(pi, { command: "fixture-owner", tools: [toolName] });
                         pi.on("session_start", (event, ctx) => {
                           try {
                             setStyle(startupStyle);
-                            const wrapped = replay.shell(tool, {
-                              compactSummary: () => ({
-                                subject: "OWNED_SUMMARY",
-                                outcome: "returned",
-                              }),
-                            });
+                            const wrapped = replay.shell(tool, { compactSummary: () => ({ subject: "OWNED_SUMMARY", outcome: "returned" }) });
                             assert.deepEqual(executeDescriptor(wrapped), executeDescriptor(tool));
                             assert.equal(wrapped.parameters, tool.parameters);
                             pi.registerTool(wrapped);
@@ -235,31 +190,18 @@ it.live(
                 },
               }),
             );
-            const created = yield* step(() =>
-              createAgentSessionFromServices({
-                services,
-                sessionManager,
-                ...(sessionStartEvent && { sessionStartEvent }),
-              }),
-            );
+            const created = yield* step(() => createAgentSessionFromServices({ services, sessionManager, ...(sessionStartEvent && { sessionStartEvent }) }));
             return { ...created, services, diagnostics: services.diagnostics };
           }),
         );
       const runtime = yield* step(() =>
-        createAgentSessionRuntime(createRuntime, {
-          cwd: directory,
-          agentDir: directory,
-          sessionManager: SessionManager.inMemory(directory),
-        }),
+        createAgentSessionRuntime(createRuntime, { cwd: directory, agentDir: directory, sessionManager: SessionManager.inMemory(directory) }),
       );
       yield* Effect.addFinalizer(() => step(() => runtime.dispose()));
       const errors: string[] = [];
       const bind = (session: AgentSession) => {
         binding = session;
-        return session.bindExtensions({
-          mode: "print",
-          onError: (error) => errors.push(error.error),
-        });
+        return session.bindExtensions({ mode: "print", onError: (error) => errors.push(error.error) });
       };
       yield* step(() => bind(runtime.session));
       const initial = runtime.session;
@@ -278,12 +220,7 @@ it.live(
             assert.ok(!Fn.pipe(coldText, Str.includes("OWNED_SUMMARY")));
             yield* step(() => bind(session));
             const readyText = draw(rows.row);
-            assert.ok(
-              Fn.pipe(
-                readyText,
-                Str.includes(startupStyle === "compact" ? "OWNED_SUMMARY" : "OWNED_INPUT"),
-              ),
-            );
+            assert.ok(Fn.pipe(readyText, Str.includes(startupStyle === "compact" ? "OWNED_SUMMARY" : "OWNED_INPUT")));
             assert.deepEqual(authority(session), beforePublish.get(session.sessionId));
           }),
         ),
@@ -302,18 +239,14 @@ it.live(
 
       startupStyle = "preview";
       setStyle("compact");
-      assert.deepEqual(yield* step(() => runtime.fork(forkEntry)), {
-        cancelled: false,
-        selectedText,
-      });
+      assert.deepEqual(yield* step(() => runtime.fork(forkEntry)), { cancelled: false, selectedText });
       const forked = runtime.session;
       const forkedRows = retained[1]!;
       assert.deepEqual(starts, ["startup", "resume", "fork"]);
       assert.deepEqual(shutdowns, ["resume", "fork"]);
       assert.deepEqual(authority(forked), initialAuthority);
       assert.ok(!Fn.pipe(draw(forkedRows.row), Str.includes("OWNED_SUMMARY")));
-      for (const row of [resumedRows.row, resumedRows.undrawn])
-        assert.ok(Fn.pipe(draw(row), Str.includes("OWNED_SUMMARY")));
+      for (const row of [resumedRows.row, resumedRows.undrawn]) assert.ok(Fn.pipe(draw(row), Str.includes("OWNED_SUMMARY")));
       const lazyOldRow = resumedRows.lateRow();
       const lazyText = draw(lazyOldRow, true);
       assert.ok(!Fn.pipe(lazyText, Str.includes("OWNED_INPUT")));
@@ -326,10 +259,8 @@ it.live(
         for (const expanded of [true, false, true]) {
           const text = draw(rows.row, expanded);
           if (expanded) {
-            for (const input of ["FULL_INPUT", "INPUT_HEAD", "INPUT_TAIL"])
-              assert.ok(Fn.pipe(text, Str.includes(input)));
-            for (const line of Str.split(output, "\n"))
-              assert.ok(Fn.pipe(text, Str.includes(line)));
+            for (const input of ["FULL_INPUT", "INPUT_HEAD", "INPUT_TAIL"]) assert.ok(Fn.pipe(text, Str.includes(input)));
+            for (const line of Str.split(output, "\n")) assert.ok(Fn.pipe(text, Str.includes(line)));
             assert.ok(Fn.pipe(text, Str.includes(recovery)));
             assert.deepEqual(observedArgs, args);
             assert.deepEqual(observedResult, { content: result.content, details: result.details });
@@ -344,10 +275,7 @@ it.live(
       assert.equal(registered[0]?.exposure, "model-only");
       assert.equal(forked.getActiveToolNames().includes(toolName), false);
       assert.equal(forked.getCallableToolNames().includes(toolName), false);
-      assert.deepEqual(
-        executeDescriptor(forked.getToolDefinition(toolName)),
-        executeDescriptor(tool),
-      );
+      assert.deepEqual(executeDescriptor(forked.getToolDefinition(toolName)), executeDescriptor(tool));
       assert.equal(executions, 0);
       assert.deepEqual(errors, []);
       assert.equal(yield* fs.readFileString(sessionFile), resumedFile);

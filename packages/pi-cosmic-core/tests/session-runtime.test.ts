@@ -5,23 +5,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { vi } from "vitest";
-import {
-  makePiManagedRuntime,
-  makePiSessionRuntimeSlot,
-  PiApi,
-  type PiManagedRuntime,
-} from "../index.ts";
-import {
-  capturedTelemetrySnapshot,
-  extensionApiFixture,
-  makeCapturedLogger,
-  makeLifecycleProbe,
-} from "../testing.ts";
+import { makePiManagedRuntime, makePiSessionRuntimeSlot, PiApi, type PiManagedRuntime } from "../index.ts";
+import { capturedTelemetrySnapshot, extensionApiFixture, makeCapturedLogger, makeLifecycleProbe } from "../testing.ts";
 
-const fakeRuntime = (
-  run: PiManagedRuntime<never, never>["run"],
-  dispose: () => Promise<void>,
-): PiManagedRuntime<never, never> => ({
+const fakeRuntime = (run: PiManagedRuntime<never, never>["run"], dispose: () => Promise<void>): PiManagedRuntime<never, never> => ({
   run,
   fork: () => {
     throw new Error("unused");
@@ -29,11 +16,9 @@ const fakeRuntime = (
   dispose,
 });
 
-const hostRuntime = <R, E>(layer: Layer.Layer<R, E>) =>
-  makePiManagedRuntime(extensionApiFixture(), layer);
+const hostRuntime = <R, E>(layer: Layer.Layer<R, E>) => makePiManagedRuntime(extensionApiFixture(), layer);
 
-const runStartup: PiManagedRuntime<never, never>["run"] = (effect) =>
-  Effect.runPromise(Effect.provideService(effect, PiApi, extensionApiFixture()));
+const runStartup: PiManagedRuntime<never, never>["run"] = (effect) => Effect.runPromise(Effect.provideService(effect, PiApi, extensionApiFixture()));
 
 function abortStalledStart() {
   const events: string[] = [];
@@ -85,10 +70,7 @@ it.effect("replaces a stalled runtime and releases every acquired layer exactly 
             ),
           ),
         ),
-      startup: (input) =>
-        input === 1
-          ? Deferred.succeed(firstStarted, undefined).pipe(Effect.andThen(Effect.never))
-          : Effect.void,
+      startup: (input) => (input === 1 ? Deferred.succeed(firstStarted, undefined).pipe(Effect.andThen(Effect.never)) : Effect.void),
       onActivated: (input) => void activations.push(input),
     });
 
@@ -114,11 +96,7 @@ it.effect("ends captured command authority at the next lifecycle change, never r
     const slot = makePiSessionRuntimeSlot<"ready" | "fail", never, "startup", never>({
       makeRuntime: () => hostRuntime(Layer.empty),
       startup: (input) =>
-        input === "fail"
-          ? Effect.fail("startup" as const)
-          : Deferred.succeed(startupEntered, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseStartup)),
-            ),
+        input === "fail" ? Effect.fail("startup" as const) : Deferred.succeed(startupEntered, undefined).pipe(Effect.andThen(Deferred.await(releaseStartup))),
     });
 
     const beforeStart = slot.captureAuthority();
@@ -158,10 +136,7 @@ it.effect("releases acquired resources after startup failure", () =>
   }),
 );
 
-class CredentialRejected extends Schema.TaggedError<
-  CredentialRejected,
-  { readonly brand: unique symbol }
->()("CredentialRejected", {
+class CredentialRejected extends Schema.TaggedError<CredentialRejected, { readonly brand: unique symbol }>()("CredentialRejected", {
   message: Schema.String,
 }) {}
 
@@ -173,13 +148,7 @@ const failedStartupLogs = (startup: () => Effect.Effect<void, unknown>) =>
     const slot = makePiSessionRuntimeSlot<void, never, unknown, never>({
       makeRuntime: () =>
         fakeRuntime(
-          (effect) =>
-            Effect.runPromise(
-              effect.pipe(
-                Effect.provideService(PiApi, extensionApiFixture()),
-                Effect.provide(captured.layer),
-              ),
-            ),
+          (effect) => Effect.runPromise(effect.pipe(Effect.provideService(PiApi, extensionApiFixture()), Effect.provide(captured.layer))),
           () => {
             logsAtDisposal.push([...captured.entries]);
             return Promise.resolve();
@@ -199,9 +168,7 @@ const failedStartupLogs = (startup: () => Effect.Effect<void, unknown>) =>
 it.effect("records only a static failure class before disposing a failed startup", () =>
   Effect.gen(function* () {
     const secret = "sk-live-0123456789";
-    const typed = yield* failedStartupLogs(() =>
-      Effect.fail(CredentialRejected.make({ message: `rejected ${secret}` })),
-    );
+    const typed = yield* failedStartupLogs(() => Effect.fail(CredentialRejected.make({ message: `rejected ${secret}` })));
     // A tag is caller-controlled text, so even a well-formed one is never echoed.
     const secretTag = yield* failedStartupLogs(() => Effect.fail({ _tag: secret }));
     expect(typed).toContain("failure");

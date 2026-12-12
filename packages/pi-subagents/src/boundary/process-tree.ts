@@ -17,16 +17,12 @@ const killLiveLeader = (child: NodeChildProcess, signal: NodeJS.Signals) => {
   }
 };
 
-export const terminateProcessTree = Effect.fn("ProcessTree.terminate")(function* (
-  child: NodeChildProcess,
-  mode: "graceful" | "force",
-) {
+export const terminateProcessTree = Effect.fn("ProcessTree.terminate")(function* (child: NodeChildProcess, mode: "graceful" | "force") {
   const pid = child.pid;
   if (!pid) return yield* Effect.void;
   const signal = mode === "force" ? "SIGKILL" : "SIGTERM";
   const result = signalProcessGroup(pid, signal);
-  if (result === "present" || result === "absent" || killLiveLeader(child, signal))
-    return yield* Effect.void;
+  if (result === "present" || result === "absent" || killLiveLeader(child, signal)) return yield* Effect.void;
   return yield* processGroupSignalError(result);
 });
 
@@ -37,10 +33,7 @@ interface ProcessRow {
   readonly group: number;
 }
 
-export const descendantGroupsFromTable = (
-  table: string,
-  groupId: number,
-): ReadonlyArray<number> | undefined => {
+export const descendantGroupsFromTable = (table: string, groupId: number): ReadonlyArray<number> | undefined => {
   const children = new Map<number, ProcessRow[]>();
   const pending: number[] = [];
   for (const line of Str.split(table, "\n")) {
@@ -50,15 +43,7 @@ export const descendantGroupsFromTable = (
     const pid = Number(match[1]);
     const parent = Number(match[2]);
     const group = Number(match[3]);
-    if (
-      !Number.isSafeInteger(pid) ||
-      pid <= 0 ||
-      !Number.isSafeInteger(parent) ||
-      parent < 0 ||
-      !Number.isSafeInteger(group) ||
-      group < 0
-    )
-      return undefined;
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(parent) || parent < 0 || !Number.isSafeInteger(group) || group < 0) return undefined;
     if (Fn.pipe(match[4] ?? "", Str.startsWith("Z"))) continue;
     if (group === groupId) pending.push(pid);
     const siblings = children.get(parent);
@@ -81,9 +66,8 @@ export const descendantGroupsFromTable = (
 };
 
 /**
- * Process groups that members of an owned group started outside it, such as the group Pi's bash
- * tool gives each command. A signal to the owned group misses them, so cleanup confirms them
- * separately. Incomplete discovery is a failure, never evidence of an empty descendant set.
+ * Process groups that members of an owned group started outside it, such as the group Pi's bash tool gives each command. A signal to the owned group misses
+ * them, so cleanup confirms them separately. Incomplete discovery is a failure, never evidence of an empty descendant set.
  */
 export const detachedDescendantGroups = (
   groupId: number,
@@ -97,9 +81,7 @@ export const detachedDescendantGroups = (
     stderrLimitBytes: 16 * 1024,
     timeoutMillis: 2_000,
   }).pipe(
-    Effect.mapError((error) =>
-      processCauseError("snapshot detached descendants", error, "descendant_snapshot_failed"),
-    ),
+    Effect.mapError((error) => processCauseError("snapshot detached descendants", error, "descendant_snapshot_failed")),
     Effect.flatMap((result) => {
       if (result.code !== 0 || result.overflowed || result.timedOut || result.cleanupUnconfirmed)
         return Effect.fail(
@@ -117,11 +99,7 @@ export const detachedDescendantGroups = (
       return groups
         ? Effect.succeed(groups)
         : Effect.fail(
-            processError(
-              "snapshot detached descendants",
-              "descendant_snapshot_malformed",
-              "Detached descendant snapshot contained malformed process rows.",
-            ),
+            processError("snapshot detached descendants", "descendant_snapshot_malformed", "Detached descendant snapshot contained malformed process rows."),
           );
     }),
   );

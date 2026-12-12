@@ -14,27 +14,13 @@ import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { applyPresentationSettings } from "pi-code-previews/testing";
-import {
-  agentBeforeSettleEventFixture,
-  extensionContextFixture,
-  keybindingHintsFixture,
-  plainTheme,
-  recordingExtensionHost,
-} from "pi-cosmic-core/testing";
+import { agentBeforeSettleEventFixture, extensionContextFixture, keybindingHintsFixture, plainTheme, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  registerSubagentTaskNoticeDelivery,
-  taskNoticeContent,
-  taskNoticeMessage,
-} from "../src/boundary/host-notice.ts";
+import { registerSubagentTaskNoticeDelivery, taskNoticeContent, taskNoticeMessage } from "../src/boundary/host-notice.ts";
 import { LogBuffer, readLogBuffer } from "../src/task/log-buffer.ts";
 import type { BackgroundTaskNotice, BackgroundTaskStatus } from "../src/task/model.ts";
 import { combinedLogOutput, recentOutput } from "../src/tools/log-page.ts";
-import {
-  TASK_NOTICE_MESSAGE_TYPE,
-  taskNoticeDetails,
-  type TaskNoticeDetails,
-} from "../src/task/notice.ts";
+import { TASK_NOTICE_MESSAGE_TYPE, taskNoticeDetails, type TaskNoticeDetails } from "../src/task/notice.ts";
 import { renderTaskNotice } from "../src/ui/notice-message.ts";
 import { taskLogSlice, taskStatus } from "./support/task-service-double.ts";
 
@@ -66,8 +52,7 @@ afterEach(() => restore());
 describe("background task exit notices", () => {
   it("names the task, how it ended, and its newest output, without credentials", () => {
     const content = taskNoticeContent(failedNotice);
-    for (const fact of [failed.id, "tests", "exit code 1", "2m 3s", "[stderr]  FAIL", "logs"])
-      expect(content).toContain(fact);
+    for (const fact of [failed.id, "tests", "exit code 1", "2m 3s", "[stderr]  FAIL", "logs"]) expect(content).toContain(fact);
     expect(content).not.toContain("FAKE_SECRET");
   });
 
@@ -77,11 +62,7 @@ describe("background task exit notices", () => {
       .append("stderr", Fn.pipe("x", Str.repeat(5_000)), 2, 16_000)
       .append("stderr", "FAKE_SECRET_789\n", 3, 16_000);
     const recent = readLogBuffer(failed.id, logs, "failed", { tailLines: 20 });
-    const message = taskNoticeMessage({
-      ...failedNotice,
-      task: { ...failed, name: "token=FAKE_SECRET_NAME", cwd: "/tmp/password=FAKE_SECRET_DIR" },
-      recent,
-    });
+    const message = taskNoticeMessage({ ...failedNotice, task: { ...failed, name: "token=FAKE_SECRET_NAME", cwd: "/tmp/password=FAKE_SECRET_DIR" }, recent });
     expect(message.details.tail).toContain("password=");
     expect(message.details.task.command).toContain("pnpm test");
     expect(JSON.stringify(message)).not.toContain("FAKE_SECRET");
@@ -91,10 +72,7 @@ describe("background task exit notices", () => {
   });
 
   it("withholds an evicted line's suffix but keeps the following output", () => {
-    const logs = new LogBuffer()
-      .append("stdout", "password=", 1, 4_096)
-      .append("stdout", "FAKE_SECRET_PARTIAL\nready\n", 2, 4_096)
-      .dropOldest();
+    const logs = new LogBuffer().append("stdout", "password=", 1, 4_096).append("stdout", "FAKE_SECRET_PARTIAL\nready\n", 2, 4_096).dropOldest();
     const recent = readLogBuffer(failed.id, logs, "failed", { tailLines: 20 });
     const message = taskNoticeMessage({ ...failedNotice, recent });
     expect(message.content).toContain("ready");
@@ -112,23 +90,12 @@ describe("background task exit notices", () => {
 });
 
 // Stored details, including shapes this renderer can't read.
-type StoredNoticeDetails =
-  | TaskNoticeDetails
-  | { readonly task: Pick<TaskNoticeDetails["task"], "id"> }
-  | string
-  | undefined;
+type StoredNoticeDetails = TaskNoticeDetails | { readonly task: Pick<TaskNoticeDetails["task"], "id"> } | string | undefined;
 
 const renderNotice = (details: StoredNoticeDetails, expanded: boolean, content: string) =>
   Arr.join(
     renderTaskNotice(
-      {
-        role: "custom",
-        timestamp: 0,
-        customType: TASK_NOTICE_MESSAGE_TYPE,
-        display: true,
-        content,
-        details,
-      },
+      { role: "custom", timestamp: 0, customType: TASK_NOTICE_MESSAGE_TYPE, display: true, content, details },
       { ...keybindingHintsFixture, expanded, outputPad: 0 },
       plainTheme,
     )?.render(120) ?? [],
@@ -136,38 +103,31 @@ const renderNotice = (details: StoredNoticeDetails, expanded: boolean, content: 
   );
 
 describe("background task notice rendering", () => {
-  it.each(["compact", "preview"] as const)(
-    "renders a %s notice whose details can't be read, keeping its message for expansion",
-    (style) => {
-      restore = applyPresentationSettings({ toolCallCollapsedStyle: style });
-      const content = taskNoticeContent(failedNotice);
-      for (const details of [undefined, { task: { id: failed.id } }, "not details"]) {
-        const collapsed = renderNotice(details, false, content);
-        expect(collapsed).not.toBe("");
-        expect(collapsed).not.toContain("rejects expired tokens");
-        expect(renderNotice(details, true, content)).toContain("rejects expired tokens");
-      }
-      expect(renderNotice(taskNoticeDetails(failed, ""), false, content)).toContain("tests");
-    },
-  );
+  it.each(["compact", "preview"] as const)("renders a %s notice whose details can't be read, keeping its message for expansion", (style) => {
+    restore = applyPresentationSettings({ toolCallCollapsedStyle: style });
+    const content = taskNoticeContent(failedNotice);
+    for (const details of [undefined, { task: { id: failed.id } }, "not details"]) {
+      const collapsed = renderNotice(details, false, content);
+      expect(collapsed).not.toBe("");
+      expect(collapsed).not.toContain("rejects expired tokens");
+      expect(renderNotice(details, true, content)).toContain("rejects expired tokens");
+    }
+    expect(renderNotice(taskNoticeDetails(failed, ""), false, content)).toContain("tests");
+  });
 
-  it.each(["compact", "preview"] as const)(
-    "expands a %s notice to its output and task, never the agent's next step or credentials",
-    (style) => {
-      restore = applyPresentationSettings({ toolCallCollapsedStyle: style });
-      const message = taskNoticeMessage(failedNotice);
-      // The agent reads exactly the notice text; display output rides in details.
-      expect(message.content).toBe(taskNoticeContent(failedNotice));
-      expect(message.details.tail).toContain("rejects expired tokens");
-      expect(message.details.tail).not.toContain("FAKE_SECRET");
-      const expanded = renderNotice(message.details, true, message.content);
-      for (const fact of ["rejects expired tokens", failed.id, failed.cwd])
-        expect(expanded).toContain(fact);
-      // The notice tells the agent how to read more output; the user never sees that step.
-      expect(expanded).not.toContain(`action "logs"`);
-      expect(expanded).not.toContain("FAKE_SECRET");
-    },
-  );
+  it.each(["compact", "preview"] as const)("expands a %s notice to its output and task, never the agent's next step or credentials", (style) => {
+    restore = applyPresentationSettings({ toolCallCollapsedStyle: style });
+    const message = taskNoticeMessage(failedNotice);
+    // The agent reads exactly the notice text; display output rides in details.
+    expect(message.content).toBe(taskNoticeContent(failedNotice));
+    expect(message.details.tail).toContain("rejects expired tokens");
+    expect(message.details.tail).not.toContain("FAKE_SECRET");
+    const expanded = renderNotice(message.details, true, message.content);
+    for (const fact of ["rejects expired tokens", failed.id, failed.cwd]) expect(expanded).toContain(fact);
+    // The notice tells the agent how to read more output; the user never sees that step.
+    expect(expanded).not.toContain(`action "logs"`);
+    expect(expanded).not.toContain("FAKE_SECRET");
+  });
 
   it("expands a notice stored without display output to the text the agent read", () => {
     const content = taskNoticeContent(failedNotice);
@@ -215,80 +175,67 @@ const subagentHarness = (activeTasks: () => ReadonlyArray<BackgroundTaskStatus>)
   const deliver = registerSubagentTaskNoticeDelivery(host.pi, { activeTasks });
   const ctx = extensionContextFixture({});
   /** The handler's own return, before Pi awaits it. */
-  const settleResult = (event: AgentBeforeSettleEvent) =>
-    host.handlers.get("agent_before_settle")[0]?.(event, ctx);
-  const settle = (event: AgentBeforeSettleEvent) =>
-    Effect.promise(() => Promise.resolve(settleResult(event)));
+  const settleResult = (event: AgentBeforeSettleEvent) => host.handlers.get("agent_before_settle")[0]?.(event, ctx);
+  const settle = (event: AgentBeforeSettleEvent) => Effect.promise(() => Promise.resolve(settleResult(event)));
   const prompt = Effect.promise(() => host.emit("before_agent_start", ctx, userPrompt));
   return { sendMessage, deliver, settleResult, settle, prompt };
 };
 
 const entryText = (result: AgentBeforeSettleEventResult | void): string =>
   Arr.join(
-    Arr.flatMap(result?.entries ?? [], (entry) =>
-      entry.type === "custom_message" && Predicate.isString(entry.content) ? [entry.content] : [],
-    ),
+    Arr.flatMap(result?.entries ?? [], (entry) => (entry.type === "custom_message" && Predicate.isString(entry.content) ? [entry.content] : [])),
     "\n",
   );
 
 describe("background task notices in a subagent session", () => {
-  effectIt.effect(
-    "never starts a turn, but continues a settling run until the notice is answered",
-    () =>
-      Effect.gen(function* () {
-        const test = subagentHarness(() => []);
-        test.deliver(failedNotice, () => true);
-        test.deliver(failedNotice, () => false);
-        expect(test.sendMessage).toHaveBeenCalledTimes(1);
-        const [message, options] = test.sendMessage.mock.calls[0] ?? [];
-        expect(message).toMatchObject({
-          customType: TASK_NOTICE_MESSAGE_TYPE,
-          details: { task: { id: failed.id } },
-        });
-        expect(options?.triggerTurn).toBe(false);
+  effectIt.effect("never starts a turn, but continues a settling run until the notice is answered", () =>
+    Effect.gen(function* () {
+      const test = subagentHarness(() => []);
+      test.deliver(failedNotice, () => true);
+      test.deliver(failedNotice, () => false);
+      expect(test.sendMessage).toHaveBeenCalledTimes(1);
+      const [message, options] = test.sendMessage.mock.calls[0] ?? [];
+      expect(message).toMatchObject({ customType: TASK_NOTICE_MESSAGE_TYPE, details: { task: { id: failed.id } } });
+      expect(options?.triggerTurn).toBe(false);
 
-        const reply = fauxAssistantMessage("Done.");
-        const notice = contextNotice();
-        expect(yield* test.settle(settleEvent([reply], [notice]))).toMatchObject({
-          continue: true,
-        });
-        expect(yield* test.settle(settleEvent([reply, notice]))).toMatchObject({ continue: true });
-        expect(yield* test.settle(settleEvent([notice, reply]))).toBeUndefined();
-        expect(yield* test.settle(settleEvent([reply, notice], [], "aborted"))).toBeUndefined();
-      }),
+      const reply = fauxAssistantMessage("Done.");
+      const notice = contextNotice();
+      expect(yield* test.settle(settleEvent([reply], [notice]))).toMatchObject({ continue: true });
+      expect(yield* test.settle(settleEvent([reply, notice]))).toMatchObject({ continue: true });
+      expect(yield* test.settle(settleEvent([notice, reply]))).toBeUndefined();
+      expect(yield* test.settle(settleEvent([reply, notice], [], "aborted"))).toBeUndefined();
+    }),
   );
 
-  effectIt.effect(
-    "reminds a settling run once per prompt of the running tasks its end would stop",
-    () =>
-      Effect.gen(function* () {
-        const server = taskStatus({ id: "task-0000000002", name: "dev server", state: "running" });
-        const stopping = taskStatus({ id: "task-0000000003", state: "stopping" });
-        let active: ReadonlyArray<BackgroundTaskStatus> = [server, stopping];
-        const test = subagentHarness(() => active);
-        const report = settleEvent([fauxAssistantMessage("Report.")]);
-        const earlier: SessionBoundaryDraft = { type: "custom", customType: "earlier" };
+  effectIt.effect("reminds a settling run once per prompt of the running tasks its end would stop", () =>
+    Effect.gen(function* () {
+      const server = taskStatus({ id: "task-0000000002", name: "dev server", state: "running" });
+      const stopping = taskStatus({ id: "task-0000000003", state: "stopping" });
+      let active: ReadonlyArray<BackgroundTaskStatus> = [server, stopping];
+      const test = subagentHarness(() => active);
+      const report = settleEvent([fauxAssistantMessage("Report.")]);
+      const earlier: SessionBoundaryDraft = { type: "custom", customType: "earlier" };
 
-        const reminded = yield* test.settle({ ...report, entries: [earlier] });
-        expect(reminded).toMatchObject({ continue: true });
-        expect(reminded?.entries?.[0]).toBe(earlier);
-        expect(entryText(reminded)).toContain(server.id);
-        expect(entryText(reminded)).not.toContain(stopping.id);
-        // A run that keeps its tasks after the reminder still settles and reports.
-        expect(yield* test.settle(report)).toBeUndefined();
+      const reminded = yield* test.settle({ ...report, entries: [earlier] });
+      expect(reminded).toMatchObject({ continue: true });
+      expect(reminded?.entries?.[0]).toBe(earlier);
+      expect(entryText(reminded)).toContain(server.id);
+      expect(entryText(reminded)).not.toContain(stopping.id);
+      // A run that keeps its tasks after the reminder still settles and reports.
+      expect(yield* test.settle(report)).toBeUndefined();
 
-        yield* test.prompt;
-        expect(yield* test.settle(settleEvent([], [], "aborted"))).toBeUndefined();
-        expect(entryText(yield* test.settle(report))).toContain(server.id);
+      yield* test.prompt;
+      expect(yield* test.settle(settleEvent([], [], "aborted"))).toBeUndefined();
+      expect(entryText(yield* test.settle(report))).toContain(server.id);
 
-        yield* test.prompt;
-        active = [stopping];
-        expect(yield* test.settle(report)).toBeUndefined();
-        active = [];
-        expect(yield* test.settle(report)).toBeUndefined();
-        const notice = settleEvent([fauxAssistantMessage("Report."), contextNotice()]);
-        expect(yield* test.settle(notice)).toEqual({ entries: [], continue: true });
-      }),
+      yield* test.prompt;
+      active = [stopping];
+      expect(yield* test.settle(report)).toBeUndefined();
+      active = [];
+      expect(yield* test.settle(report)).toBeUndefined();
+      const notice = settleEvent([fauxAssistantMessage("Report."), contextNotice()]);
+      expect(yield* test.settle(notice)).toEqual({ entries: [], continue: true });
+    }),
   );
 
   it("decides without waiting, so a pause during the boundary can't keep the reminder", () => {

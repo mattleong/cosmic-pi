@@ -4,7 +4,6 @@ import {
   Key,
   matchesKey,
   SettingsList,
-  Spacer,
   Text,
   visibleWidth,
   wrapTextWithAnsi,
@@ -25,24 +24,9 @@ import { FullScreenKeymap, type FullScreenKeymapOptions } from "./keymap.ts";
 import { clipToWidth, INLINE_SEPARATOR, STYLE_RESET } from "./chrome.ts";
 import { listWindowStart } from "./list-detail.ts";
 import { keyHint } from "./key-labels.ts";
-import {
-  moveSettingsList,
-  settingRowAffordance,
-  settingsListHint,
-  settingsListFocus,
-  selectSubmenuHint,
-  settingsSurfaceBridge,
-  VimSettingsAdapter,
-  type SettingsSurfaceBridgeOptions,
-} from "./settings-adapter.ts";
+import * as Adapter from "./settings-adapter.ts";
 
-export {
-  isBooleanSettingValues,
-  settingRowAffordance,
-  settingsListHint,
-  type SettingsHintOptions,
-  type SettingsHintSource,
-} from "./settings-adapter.ts";
+export { isBooleanSettingValues, settingRowAffordance, settingsListHint, type SettingsHintOptions, type SettingsHintSource } from "./settings-adapter.ts";
 
 type SettingsListTheme = ConstructorParameters<typeof SettingsList>[2];
 
@@ -57,8 +41,7 @@ export const settingInherited = (effective: string): string => `inherit (${effec
 
 /** Whether a choice is a scope's inherit choice, bare (`inherit`) or naming its value. */
 export const isInheritedSettingValue = (value: string): boolean =>
-  value === "inherit" ||
-  (Fn.pipe(value, Str.startsWith("inherit (")) && Fn.pipe(value, Str.endsWith(")")));
+  value === "inherit" || (Fn.pipe(value, Str.startsWith("inherit (")) && Fn.pipe(value, Str.endsWith(")")));
 
 /** Every choice list leads with its inherit choice, then the values a scope can set itself. */
 export const inheritChoiceFirst = (values: ReadonlyArray<string>): string[] => [
@@ -67,11 +50,7 @@ export const inheritChoiceFirst = (values: ReadonlyArray<string>): string[] => [
 ];
 
 /** A row's choices: its inherit choice, then a current value no preset names, then the presets. */
-export const inheritChoiceValues = (
-  inherited: string,
-  presets: ReadonlyArray<string>,
-  current: string,
-): string[] => [
+export const inheritChoiceValues = (inherited: string, presets: ReadonlyArray<string>, current: string): string[] => [
   inherited,
   ...(current === inherited || Arr.contains(presets, current) ? [] : [current]),
   ...presets,
@@ -89,35 +68,21 @@ const managerSettingsHint = (theme: Theme, text: string): string => {
 
 export const managerSettingsTheme = (theme: Theme): SettingsListTheme => ({
   label: (text, selected) => (selected ? focusedField(theme, text) : theme.fg("text", text)),
-  value: (text, selected) =>
-    selected ? focusedField(theme, text) : theme.fg(managerTone.value, text),
+  value: (text, selected) => (selected ? focusedField(theme, text) : theme.fg(managerTone.value, text)),
   description: (text) => theme.fg("muted", text),
   cursor: theme.fg("accent", `${LIST_CURSOR} `),
   hint: (text) => managerSettingsHint(theme, text),
 });
 
 /** The title every settings surface opens with: a blank row, then the title at column 1. */
-export const settingsSurfaceHeader = (
-  theme: Pick<Theme, "fg" | "bold">,
-  title: string,
-): Component => new Text(theme.fg("accent", theme.bold(title)), 1, 1);
+export const settingsSurfaceHeader = (theme: Pick<Theme, "fg" | "bold">, title: string): Component => new Text(theme.fg("accent", theme.bold(title)), 1, 1);
 
 // Nested titles and descriptions sit in the surface header's column, above the list rows.
 const NESTED_TITLE_INDENT = " ";
 
-const nestedTitleLines = (
-  theme: SettingsListTheme,
-  title: string,
-  description: string | undefined,
-  width: number,
-): string[] => [
+const nestedTitleLines = (theme: SettingsListTheme, title: string, description: string | undefined, width: number): string[] => [
   clipToWidth(`${NESTED_TITLE_INDENT}${theme.label(title, false)}`, width, "…"),
-  ...(description
-    ? Arr.map(
-        wrapTextWithAnsi(description, Math.max(1, width - 2)),
-        (line) => `${NESTED_TITLE_INDENT}${theme.description(line)}`,
-      )
-    : []),
+  ...(description ? Arr.map(wrapTextWithAnsi(description, Math.max(1, width - 2)), (line) => `${NESTED_TITLE_INDENT}${theme.description(line)}`) : []),
 ];
 
 /** A value listing facts keeps whole facts: `read off · write off · …`, never `edit off ·…`. */
@@ -133,59 +98,37 @@ const clipAtFact = (full: string, room: number): string | undefined => {
   return clipped;
 };
 
-/**
- * pi-tui clips a long row value without a marker. Knowing the rows, the surface restores the `…`
- * on a value that is a clipped prefix of a row's full value.
- */
-const withClippedValueMarker = (
-  theme: SettingsListTheme,
-  items: ReadonlyArray<SettingItem>,
-): SettingsListTheme => ({
+/** pi-tui clips a long row value without a marker. Knowing the rows, the surface restores the `…` on a value that is a clipped prefix of a row's full value. */
+const withClippedValueMarker = (theme: SettingsListTheme, items: ReadonlyArray<SettingItem>): SettingsListTheme => ({
   ...theme,
   value: (text, selected) => {
     // pi-tui closes a clipped value with a style reset, which never belongs to the value itself.
-    const shown = Fn.pipe(text, Str.endsWith(STYLE_RESET))
-      ? Fn.pipe(text, Str.slice(0, -STYLE_RESET.length))
-      : text;
-    if (shown.length <= 1 || Arr.some(items, (item) => item.currentValue === shown))
-      return theme.value(text, selected);
-    const full = findOrUndefined(items, (item) =>
-      Fn.pipe(item.currentValue, Str.startsWith(shown)),
-    );
+    const shown = Fn.pipe(text, Str.endsWith(STYLE_RESET)) ? Fn.pipe(text, Str.slice(0, -STYLE_RESET.length)) : text;
+    if (shown.length <= 1 || Arr.some(items, (item) => item.currentValue === shown)) return theme.value(text, selected);
+    const full = findOrUndefined(items, (item) => Fn.pipe(item.currentValue, Str.startsWith(shown)));
     if (!full) return theme.value(text, selected);
-    const clipped =
-      clipAtFact(full.currentValue, visibleWidth(shown)) ?? `${Fn.pipe(shown, Str.slice(0, -1))}…`;
+    const clipped = clipAtFact(full.currentValue, visibleWidth(shown)) ?? `${Fn.pipe(shown, Str.slice(0, -1))}…`;
     return theme.value(clipped, selected);
   },
 });
 
 /**
- * `kind: "group"` rows open a nested list (`Enter Open`). A row with a submenu that picks a value
- * should set `kind: "setting"` so Enter reads `Enter Change`.
+ * `kind: "group"` rows open a nested list (`Enter Open`). A row with a submenu that picks a value should set `kind: "setting"` so Enter reads `Enter Change`.
  *
- * In a `SettingsSession.picker`, a group row may list its rows as `children` instead of building a
- * submenu: the picker opens them as a nested list and saves them like top-level rows. Children
- * given as a function are derived again when the group opens and, while it is open, whenever any
- * save settles or rolls back, keeping the cursor on its row. Rows whose labels or choices depend
- * on another group's values, such as `inherit (16)`, then show that group's latest outcome, so the
- * function must read the owner's current state, including a value restored after a failed save.
- * `summary` supplies the group's value; the surface reads it again whenever it draws, so every
- * group row reflects a save made anywhere in the picker.
+ * In a `SettingsSession.picker`, a group row may list its rows as `children` instead of building a submenu: the picker opens them as a nested list and saves
+ * them like top-level rows. Children given as a function are derived again when the group opens and, while it is open, whenever any save settles or rolls back,
+ * keeping the cursor on its row. Rows whose labels or choices depend on another group's values, such as `inherit (16)`, then show that group's latest outcome,
+ * so the function must read the owner's current state, including a value restored after a failed save. `summary` supplies the group's value; the surface reads
+ * it again whenever it draws, so every group row reflects a save made anywhere in the picker.
  */
 export type SettingsSurfaceItem = SettingItem & {
   readonly kind?: "setting" | "group";
-  readonly children?:
-    | ReadonlyArray<SettingsSurfaceItem>
-    | (() => ReadonlyArray<SettingsSurfaceItem>)
-    | undefined;
+  readonly children?: ReadonlyArray<SettingsSurfaceItem> | (() => ReadonlyArray<SettingsSurfaceItem>) | undefined;
   readonly summary?: (() => string) | undefined;
 };
 
 /** Shows each group row's current summary; a summary that throws keeps the row's last value. */
-const refreshGroupSummaries = (
-  items: ReadonlyArray<SettingsSurfaceItem>,
-  update: (id: string, value: string) => void,
-): void => {
+const refreshGroupSummaries = (items: ReadonlyArray<SettingsSurfaceItem>, update: (id: string, value: string) => void): void => {
   for (const item of items) {
     const { summary } = item;
     if (!summary) continue;
@@ -207,128 +150,79 @@ interface SettingsChoiceSubmenuOptions {
   readonly maxVisible?: number | undefined;
 }
 
-const CHOICE_MAX_VISIBLE = 10;
-
 /**
- * A single-select list for one setting. Moving through it never persists; Enter chooses and Esc
- * returns without a change.
+ * A single-select submenu. Moving through choices never persists; Enter chooses and Esc returns without a change. Keep the cursor on the same choice across
+ * saves, including an inherit choice whose effective value changed (e.g. `inherit (8)` to `inherit (16)`).
  */
-class SettingsChoiceSubmenu implements Component {
-  private readonly options: SettingsChoiceSubmenuOptions;
-  private readonly keymap = new FullScreenKeymap();
-  private index: number;
-  private values: ReadonlyArray<string>;
-
-  constructor(options: SettingsChoiceSubmenuOptions) {
-    this.options = options;
-    this.values = this.readValues();
-    this.index = Option.getOrElse(
-      Arr.findFirstIndex(this.values, (value) => value === this.current),
-      () => 0,
-    );
-  }
-
-  private get current(): string {
-    const { current } = this.options;
-    return Predicate.isFunction(current) ? current() : current;
-  }
-
-  private readValues(): ReadonlyArray<string> {
-    const { values } = this.options;
+export const createSettingsChoiceSubmenu = (options: SettingsChoiceSubmenuOptions): Component => {
+  const keymap = new FullScreenKeymap();
+  const current = () => {
+    const { current: value } = options;
+    return Predicate.isFunction(value) ? value() : value;
+  };
+  const read = () => {
+    const { values } = options;
     return inheritChoiceFirst(Predicate.isFunction(values) ? values() : values);
-  }
-
-  /**
-   * Reads the choices again, keeping the cursor on the same choice: by value, or on the inherit
-   * choice when only the value it names changed, such as `inherit (8)` becoming `inherit (16)`.
-   */
-  private sync(): void {
-    const previous = this.values[this.index];
-    const values = this.readValues();
-    this.values = values;
-    const found = Option.orElse(
-      Arr.findFirstIndex(values, (value) => value === previous),
-      () =>
-        previous !== undefined && isInheritedSettingValue(previous)
-          ? Arr.findFirstIndex(values, isInheritedSettingValue)
-          : Option.none(),
-    );
-    this.index = Option.getOrElse(found, () =>
-      Math.max(0, Math.min(this.index, values.length - 1)),
-    );
-  }
-
-  private get visible(): number {
-    return Math.max(1, Math.min(this.options.maxVisible ?? CHOICE_MAX_VISIBLE, this.values.length));
-  }
-
-  settingsHint(expanded: boolean): string {
-    return selectSubmenuHint(expanded, [
-      keyHint("gg/G", "Ends"),
-      keyHint("PgUp/PgDn", "Page"),
-      keyHint("Space/l", "Select"),
-    ]);
-  }
-
-  render(width: number): string[] {
-    const safeWidth = Math.max(0, Math.floor(width));
-    if (safeWidth === 0) return [];
-    this.sync();
-    const { theme, title, description } = this.options;
-    const { values, current } = this;
-    const visible = this.visible;
-    const start = listWindowStart(values.length, this.index, visible);
-    const rows = Arr.map(Arr.take(Arr.drop(values, start), visible), (value, offset) => {
-      const selected = start + offset === this.index;
-      const prefix = selected ? theme.cursor : "  ";
-      const label = `${selectionMarker("single", value === current)} ${value}`;
-      return clipToWidth(`${prefix}${theme.label(label, selected)}`, safeWidth, "…");
-    });
-    const position =
-      values.length > visible ? [theme.hint(`  ${this.index + 1} of ${values.length}`)] : [];
-    return [...nestedTitleLines(theme, title, description, safeWidth), "", ...rows, ...position];
-  }
-
-  handleInput(data: string): void {
-    this.sync();
-    const resolution = this.keymap.resolve(data, { mode: "navigation" });
-    const action = Predicate.isTagged(resolution, "Action") ? resolution.action : undefined;
-    const kb = getKeybindings();
-    const last = this.values.length - 1;
-    const page = this.visible;
-    if (kb.matches(data, "tui.select.up") || action === "up")
-      this.index = this.index === 0 ? last : this.index - 1;
-    else if (kb.matches(data, "tui.select.down") || action === "down")
-      this.index = this.index === last ? 0 : this.index + 1;
-    else if (kb.matches(data, "tui.select.pageUp") || matchesKey(data, Key.pageUp))
-      this.index = Math.max(0, this.index - page);
-    else if (kb.matches(data, "tui.select.pageDown") || matchesKey(data, Key.pageDown))
-      this.index = Math.min(last, this.index + page);
-    else if (matchesKey(data, Key.home) || action === "first") this.index = 0;
-    else if (matchesKey(data, Key.end) || action === "last") this.index = last;
-    else if (kb.matches(data, "tui.select.confirm") || data === " " || action === "forward") {
-      const value = this.values[this.index];
-      this.options.done(value === this.current ? undefined : value);
-    } else if (kb.matches(data, "tui.select.cancel") || action === "cancel" || action === "back")
-      this.options.done(undefined);
-  }
-
-  invalidate(): void {}
-}
-
-/** A choice list for one setting value, for submenus that pick from a fixed list. */
-export const createSettingsChoiceSubmenu = (options: SettingsChoiceSubmenuOptions): Component =>
-  new SettingsChoiceSubmenu(options);
+  };
+  let values = read();
+  let index = Option.getOrElse(
+    Arr.findFirstIndex(values, (value) => value === current()),
+    () => 0,
+  );
+  const sync = () => {
+    const previous = values[index];
+    values = read();
+    const exact = previous === undefined ? -1 : values.indexOf(previous);
+    if (exact >= 0) index = exact;
+    else if (previous !== undefined && isInheritedSettingValue(previous) && values[0] !== undefined && isInheritedSettingValue(values[0])) index = 0;
+    else index = Math.max(0, Math.min(index, values.length - 1));
+    return Math.max(1, Math.min(options.maxVisible ?? 10, values.length));
+  };
+  const submenu: Component & Adapter.SettingsHintSource = {
+    settingsHint: (expanded) => Adapter.selectSubmenuHint(expanded, [keyHint("gg/G", "Ends"), keyHint("PgUp/PgDn", "Page"), keyHint("Space/l", "Select")]),
+    render(width) {
+      const room = Math.max(0, Math.floor(width));
+      if (!room) return [];
+      const visible = sync();
+      const { theme, title, description } = options;
+      const marked = current();
+      const start = listWindowStart(values.length, index, visible);
+      const rows = Arr.map(Arr.take(Arr.drop(values, start), visible), (value, offset) => {
+        const selected = start + offset === index;
+        const prefix = selected ? theme.cursor : "  ";
+        const label = `${selectionMarker("single", value === marked)} ${value}`;
+        return clipToWidth(prefix + theme.label(label, selected), room);
+      });
+      if (values.length > visible) rows.push(theme.hint(`  ${index + 1} of ${values.length}`));
+      return [...nestedTitleLines(theme, title, description, room), "", ...rows];
+    },
+    handleInput(data) {
+      const page = sync();
+      const action = keymap.action(data);
+      const kb = getKeybindings();
+      const last = values.length - 1;
+      if (kb.matches(data, "tui.select.up") || action === "up") index = index === 0 ? last : index - 1;
+      else if (kb.matches(data, "tui.select.down") || action === "down") index = index === last ? 0 : index + 1;
+      else if (kb.matches(data, "tui.select.pageUp") || matchesKey(data, Key.pageUp)) index = Math.max(0, index - page);
+      else if (kb.matches(data, "tui.select.pageDown") || matchesKey(data, Key.pageDown)) index = Math.min(last, index + page);
+      else if (matchesKey(data, Key.home) || action === "first") index = 0;
+      else if (matchesKey(data, Key.end) || action === "last") index = last;
+      else if (kb.matches(data, "tui.select.confirm") || data === " " || action === "forward") {
+        const value = values[index];
+        options.done(value === current() ? undefined : value);
+      } else if (kb.matches(data, "tui.select.cancel") || action === "cancel" || action === "back") options.done(undefined);
+    },
+    invalidate() {},
+  };
+  return submenu;
+};
 
 // Choice lists this surface gave a row, so a refresh can tell them from an owner's own submenu.
 const choiceListSubmenus = new WeakSet<NonNullable<SettingItem["submenu"]>>();
 
-/**
- * A row's choice list reads the row each time it draws, so a refresh that changes the row's values
- * or value shows in a list that is already open.
- */
+/** A row's choice list reads the row each time it draws, so a refresh that changes the row's values or value shows in a list that is already open. */
 const withChoiceList = <Item extends SettingItem>(item: Item, theme: SettingsListTheme): Item => {
-  if (item.submenu || settingRowAffordance(item) !== "change" || !item.values) return item;
+  if (item.submenu || Adapter.settingRowAffordance(item) !== "change" || !item.values) return item;
   const submenu: NonNullable<SettingItem["submenu"]> = (_current, done) =>
     createSettingsChoiceSubmenu({
       title: item.label,
@@ -343,28 +237,17 @@ const withChoiceList = <Item extends SettingItem>(item: Item, theme: SettingsLis
   return item;
 };
 
-/**
- * Gives every multi-valued, non-boolean row a choice list so Enter opens alternatives instead of
- * cycling and saving each one. Booleans keep toggling in place.
- */
-export const withSettingChoiceLists = <Item extends SettingItem>(
-  items: Item[],
-  theme: SettingsListTheme,
-): Item[] => {
+/** Gives every multi-valued, non-boolean row a choice list so Enter opens alternatives instead of cycling and saving each one. Booleans keep toggling in place. */
+export const withSettingChoiceLists = <Item extends SettingItem>(items: Item[], theme: SettingsListTheme): Item[] => {
   for (const item of items) withChoiceList(item, theme);
   return items;
 };
 
 /**
- * Updates a shown row from its derived form in place, so an open choice list reading the row stays
- * live. A row with a save still pending keeps the value it shows.
+ * Updates a shown row from its derived form in place, so an open choice list reading the row stays live. A row with a save still pending keeps the value it
+ * shows.
  */
-const refreshRow = (
-  row: SettingsSurfaceItem,
-  fresh: SettingsSurfaceItem,
-  keepValue: boolean,
-  theme: SettingsListTheme,
-): SettingsSurfaceItem => {
+const refreshRow = (row: SettingsSurfaceItem, fresh: SettingsSurfaceItem, keepValue: boolean, theme: SettingsListTheme): SettingsSurfaceItem => {
   if (row === fresh) return row;
   row.label = fresh.label;
   if (fresh.description === undefined) delete row.description;
@@ -410,20 +293,15 @@ export const withoutGroupRowChanges = (
 };
 
 export const settingsItemsFromDescriptors = <Config>(
-  descriptors: ReadonlyArray<
-    Pick<
-      SettingsOptionDescriptor<Config>,
-      "id" | "label" | "description" | "currentValue" | "values"
-    >
-  >,
+  descriptors: ReadonlyArray<Omit<SettingsOptionDescriptor<Config>, "rule" | "decoder">>,
   config: Config,
 ): SettingsSurfaceItem[] =>
-  Arr.map(descriptors, (descriptor) => ({
-    id: descriptor.id,
-    label: descriptor.label,
-    currentValue: descriptor.currentValue(config),
-    description: descriptor.description,
-    ...(descriptor.values && { values: [...descriptor.values] }),
+  Arr.map(descriptors, (row) => ({
+    id: row.id,
+    label: row.label,
+    currentValue: row.currentValue(config),
+    description: row.description,
+    ...(row.values && { values: [...row.values] }),
   }));
 
 interface SettingsGroupSubmenuOptions {
@@ -448,121 +326,76 @@ const groupMotion = (data: string) => {
   return undefined;
 };
 
-class SettingsGroupSubmenu extends Container {
-  private readonly options: SettingsGroupSubmenuOptions;
-  private readonly list: SettingsList;
-  private readonly rows: SettingsSurfaceItem[];
-  private readonly saves: SettingsSaveEvents;
+export const createSettingsGroupSubmenu = (options: SettingsGroupSubmenuOptions): Component => {
+  const { listTheme, saves = settingsSaveEvents() } = options;
+  const rows = withSettingChoiceLists(options.items(), listTheme);
   // Rows with a save still in flight keep the value they show until it settles.
-  private readonly pending = new Map<string, number>();
-
-  constructor(options: SettingsGroupSubmenuOptions) {
-    super();
-    this.options = options;
-    this.saves = options.saves ?? settingsSaveEvents();
-    const rows = withSettingChoiceLists(options.items(), options.listTheme);
-    this.rows = rows;
-    const notifyChange = withoutGroupRowChanges(rows, (id, value) => this.change(id, value));
-    const unsubscribe = this.saves.subscribe(() => this.refresh());
-    this.list = new SettingsList(
-      rows,
-      Math.min(rows.length + 2, 12),
-      withClippedValueMarker(options.listTheme, rows),
-      notifyChange,
-      () => {
-        unsubscribe();
-        options.done(options.summary?.());
-      },
-      { enableSearch: false },
-    );
-    this.addChild({
-      render: (width) =>
-        nestedTitleLines(options.listTheme, options.title, options.description, width),
-      invalidate: () => undefined,
-    });
-    this.addChild(new Spacer(1));
-    this.addChild(this.list);
-  }
-
-  settingsHint(expanded: boolean): string {
-    return settingsListHint(this.list, { level: "nested", expanded });
-  }
-
-  override render(width: number): readonly string[] {
-    refreshGroupSummaries(this.rows, (id, value) => this.list.updateValue(id, value));
-    return super.render(width);
-  }
-
-  handleInput(data: string): void {
-    const motion = groupMotion(data);
-    if (motion && moveSettingsList(this.list, motion)) return;
-    this.list.handleInput(data);
-  }
-
-  private change(id: string, value: string): void {
-    this.pending.set(id, (this.pending.get(id) ?? 0) + 1);
-    const settle = (): void => {
-      const left = (this.pending.get(id) ?? 1) - 1;
-      if (left > 0) this.pending.set(id, left);
-      else this.pending.delete(id);
-      this.saves.settled();
+  const pending = new Map<string, number>();
+  const change = withoutGroupRowChanges(rows, (id, value) => {
+    pending.set(id, (pending.get(id) ?? 0) + 1);
+    const settle = () => {
+      const left = (pending.get(id) ?? 1) - 1;
+      if (left > 0) pending.set(id, left);
+      else pending.delete(id);
+      saves.settled();
     };
-    const show = (shown: string): void => {
-      this.list.updateValue(id, shown);
-      this.saves.settled();
+    const show = (shown: string) => {
+      list.updateValue(id, shown);
+      saves.settled();
     };
     try {
-      Promise.resolve(this.options.onChange(id, value, show))
+      Promise.resolve(options.onChange(id, value, show))
         .then(settle, settle)
         .catch(() => undefined);
     } catch {
       settle();
     }
-  }
-
-  /**
-   * Derives the rows again, values and choices alike, keeping the cursor on the same row. Rows
-   * that can't be derived keep the ones shown.
-   */
-  private refresh(): void {
-    const fresh = invokeHostCallback(() => this.options.items(), undefined);
+  });
+  // Derive values and choices again, keeping the cursor on its row. A failed read keeps the
+  // rows currently shown.
+  const unsubscribe = saves.subscribe(() => {
+    const fresh = invokeHostCallback(() => options.items(), undefined);
     if (!fresh) return;
-    const focus = settingsListFocus(this.list);
-    const { listTheme } = this.options;
+    const focus = Adapter.settingsListFocus(list);
     const next = Arr.map(fresh, (row) => {
-      const shown = findOrUndefined(this.rows, (candidate) => candidate.id === row.id);
-      return shown
-        ? refreshRow(shown, row, this.pending.has(row.id), listTheme)
-        : withChoiceList({ ...row }, listTheme);
+      const shown = findOrUndefined(rows, (candidate) => candidate.id === row.id);
+      return shown ? refreshRow(shown, row, pending.has(row.id), listTheme) : withChoiceList({ ...row }, listTheme);
     });
-    this.rows.splice(0, this.rows.length, ...next);
+    rows.splice(0, rows.length, ...next);
     const id = focus?.row?.id;
-    const target =
-      id !== undefined && Arr.some(next, (row) => row.id === id)
-        ? id
-        : next[Math.min(focus?.index ?? 0, next.length - 1)]?.id;
-    if (target !== undefined) this.list.selectItem(target);
-  }
-}
-
-export const createSettingsGroupSubmenu = (options: SettingsGroupSubmenuOptions): Component =>
-  new SettingsGroupSubmenu(options);
+    const target = id !== undefined && Arr.some(next, (row) => row.id === id) ? id : next[Math.min(focus?.index ?? 0, next.length - 1)]?.id;
+    if (target !== undefined) list.selectItem(target);
+  });
+  const cancel = () => {
+    unsubscribe();
+    options.done(options.summary?.());
+  };
+  const list = new SettingsList(rows, Math.min(rows.length + 2, 12), withClippedValueMarker(listTheme, rows), change, cancel, { enableSearch: false });
+  const group: Component & Adapter.SettingsHintSource = {
+    settingsHint: (expanded) => Adapter.settingsListHint(list, { level: "nested", expanded }),
+    render(width) {
+      refreshGroupSummaries(rows, (id, value) => list.updateValue(id, value));
+      return [...nestedTitleLines(listTheme, options.title, options.description, width), "", ...list.render(width)];
+    },
+    invalidate: () => list.invalidate(),
+    handleInput(data) {
+      const motion = groupMotion(data);
+      if (!motion || !Adapter.moveSettingsList(list, motion)) list.handleInput(data);
+    },
+  };
+  return group;
+};
 
 /**
- * Saves one row and calls `show` with the value that persisted, so a failed save restores it.
- * A returned Promise lets open groups derive their rows again once the save settles.
+ * Saves one row and calls `show` with the value that persisted, so a failed save restores it. A returned Promise lets open groups derive their rows again once
+ * the save settles.
  */
-export type SettingsRowChange = (
-  id: string,
-  value: string,
-  show: (shown: string) => void,
-) => void | Promise<void>;
+export type SettingsRowChange = (id: string, value: string, show: (shown: string) => void) => void | Promise<void>;
 
 /**
- * Turns rows that list `children` into group rows (`Enter Open`) whose nested list saves each
- * child through `change`, exactly like a top-level row. Children given as a function are derived
- * again when the group opens and whenever a save made anywhere in the surface settles, shows its
- * value, or rolls back, so pass `saves` shared with the surface's top-level changes.
+ * Turns rows that list `children` into group rows (`Enter Open`) whose nested list saves each child through `change`, exactly like a top-level row. Children
+ * given as a function are derived again when the group opens and whenever a save made anywhere in the surface settles, shows its value, or rolls back, so pass
+ * `saves` shared with the surface's top-level changes.
  */
 export const withSettingsGroupChildren = (
   items: ReadonlyArray<SettingsSurfaceItem>,
@@ -573,8 +406,7 @@ export const withSettingsGroupChildren = (
   Arr.map(items, (item): SettingsSurfaceItem => {
     const { children } = item;
     if (!children) return item;
-    const copy = (source: ReadonlyArray<SettingsSurfaceItem>) =>
-      Arr.map(source, (child): SettingsSurfaceItem => ({ ...child }));
+    const copy = (source: ReadonlyArray<SettingsSurfaceItem>) => Arr.map(source, (child): SettingsSurfaceItem => ({ ...child }));
     // Fixed rows persist what each save showed; derived rows come from the owner's current state.
     let rows = Predicate.isFunction(children) ? [] : copy(children);
     const derive = (): SettingsSurfaceItem[] => {
@@ -609,7 +441,7 @@ interface SettingsListSurfaceOptions {
   readonly matchesKeybinding: FullScreenKeymapOptions["matchesKeybinding"];
   readonly requestRender: () => void;
   readonly dim: (text: string) => string;
-  readonly bridge: SettingsSurfaceBridgeOptions;
+  readonly bridge: Adapter.SettingsSurfaceBridgeOptions;
 }
 
 export const createSettingsListSurface = (options: SettingsListSurfaceOptions) => {
@@ -631,12 +463,12 @@ export const createSettingsListSurface = (options: SettingsListSurfaceOptions) =
     options.onCancel,
     { enableSearch: true },
   );
-  const adapter = new VimSettingsAdapter(list, {
+  const adapter = new Adapter.VimSettingsAdapter(list, {
     matchesKeybinding: options.matchesKeybinding,
     requestRender: options.requestRender,
     styleHint: options.dim,
     filterable: true,
   });
   container.addChild(adapter);
-  return { list, surface: settingsSurfaceBridge(adapter, surface, options.bridge) };
+  return { list, surface: Adapter.settingsSurfaceBridge(adapter, surface, options.bridge) };
 };

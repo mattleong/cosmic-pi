@@ -1,8 +1,4 @@
-import {
-  defineTool,
-  type AgentToolResult,
-  type ExtensionAPI,
-} from "@earendil-works/pi-coding-agent";
+import { defineTool, type AgentToolResult, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Container } from "@earendil-works/pi-tui";
 import * as Effect from "effect/Effect";
 import { withCodePreviewShell } from "pi-code-previews";
@@ -10,21 +6,11 @@ import { toolArgumentPreparer } from "pi-cosmic-core/tool-arguments";
 import { Type } from "typebox";
 import type { ParentReference } from "../launch.ts";
 import { conversationText, failureText, PARENT_TOOL, type ParentToolDetails } from "./contract.ts";
-import {
-  parentCompactSummary,
-  parentResultBody,
-  renderParentCall,
-  renderParentResult,
-} from "./presentation.ts";
+import { parentCompactSummary, parentResultBody, renderParentCall } from "./presentation.ts";
 import { ParentTranscript } from "./reader.ts";
 import { DEFAULT_PARENT_MESSAGES, MAX_PARENT_MESSAGES, parentMessageCount } from "./transcript.ts";
 
-export interface ParentToolRunner {
-  readonly run: <A, E>(
-    effect: Effect.Effect<A, E, ParentTranscript>,
-    signal?: AbortSignal,
-  ) => Promise<A>;
-}
+export type ParentToolRunner = <A, E>(effect: Effect.Effect<A, E, ParentTranscript>, signal?: AbortSignal) => Promise<A>;
 
 // The cap is stated, not declared: Pi would reject a larger count before the tool could clamp it.
 export const ParentToolParameters = Type.Object(
@@ -44,21 +30,14 @@ const prepareParentArguments = toolArgumentPreparer(PARENT_TOOL, ParentToolParam
 
 const parentResult = (details: ParentToolDetails): AgentToolResult<ParentToolDetails> => {
   const failed = "failure" in details;
-  return {
-    content: [{ type: "text", text: failed ? failureText(details) : conversationText(details) }],
-    details,
-    ...(failed && { isError: true }),
-  };
+  return { content: [{ type: "text", text: failed ? failureText(details) : conversationText(details) }], details, ...(failed && { isError: true }) };
 };
 
-/**
- * Registers the BTW child's read-only view of its parent session. Only a child launched with a
- * parent reference gets it; nothing it does reaches the parent.
- */
+/** Registers the BTW child's read-only view of its parent session. Only a child launched with a parent reference gets it; nothing it does reaches the parent. */
 export function registerParentConversationTool(
   pi: ExtensionAPI,
   parent: ParentReference,
-  runner: ParentToolRunner,
+  run: ParentToolRunner,
   shell: typeof withCodePreviewShell = withCodePreviewShell,
 ): void {
   pi.registerTool(
@@ -66,33 +45,29 @@ export function registerParentConversationTool(
       defineTool({
         name: PARENT_TOOL,
         label: "Parent conversation",
-        description:
-          "Read the parent session's latest messages (user, assistant, tools), oldest first. Read-only; nothing here reaches the parent.",
+        description: "Read the parent session's latest messages (user, assistant, tools), oldest first. Read-only; nothing here reaches the parent.",
         promptSnippet: "Read the parent session's latest messages",
         parameters: ParentToolParameters,
         prepareArguments: prepareParentArguments,
         execute: (_id, args, signal) => {
           const requested = parentMessageCount(args.messages);
-          return runner.run(
+          return run(
             ParentTranscript.use((transcript) => transcript.read(parent, requested)).pipe(
-              Effect.match({
-                onSuccess: parentResult,
-                onFailure: ({ reason: failure }) => parentResult({ failure, requested }),
-              }),
+              Effect.match({ onSuccess: parentResult, onFailure: ({ reason: failure }) => parentResult({ failure, requested }) }),
             ),
             signal,
           );
         },
         renderCall: renderParentCall,
-        renderResult: renderParentResult,
+        renderResult: (result, options, theme, context) =>
+          options.isPartial ? new Container() : parentResultBody(result, theme, context.state, options.expanded),
       }),
       {
         compactSummary: parentCompactSummary,
         expandedContent: {
           // The compact heading already names the request; the body is the conversation.
           renderCall: () => new Container(),
-          renderResult: (result, _options, theme) =>
-            parentResultBody(result, theme, { expanded: true, compact: true }),
+          renderResult: (result, _options, theme) => parentResultBody(result, theme),
         },
       },
     ),

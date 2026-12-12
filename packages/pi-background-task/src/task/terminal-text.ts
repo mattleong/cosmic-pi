@@ -33,13 +33,11 @@ type ParserMode = "text" | "escape" | "escape-intermediate" | "csi" | "string" |
 type LinePosition = "start" | "carriage" | "middle";
 
 /**
- * Normalizes one output stream as it arrives into plain text: printable text, newlines, and tabs
- * only. Every other control, escape, and string sequence, colors included, is removed, including
- * sequences split across writes.
+ * Normalizes one output stream as it arrives into plain text: printable text, newlines, and tabs only. Every other control, escape, and string sequence, colors
+ * included, is removed, including sequences split across writes.
  *
- * A carriage return that ends text becomes a line break, so progress redrawn in place reads as
- * one line per update. A line feed right after it, even in the next write, belongs to the same
- * break, and a carriage return at a line start adds none.
+ * A carriage return that ends text becomes a line break, so progress redrawn in place reads as one line per update. A line feed right after it, even in the
+ * next write, belongs to the same break, and a carriage return at a line start adds none.
  */
 export class TerminalTextNormalizer {
   private mode: ParserMode = "text";
@@ -85,8 +83,8 @@ export class TerminalTextNormalizer {
   }
 
   /**
-   * Starts fresh after lost output: an unfinished sequence is discarded, and a line feed that
-   * follows is a line break of its own rather than the end of an earlier carriage return's.
+   * Starts fresh after lost output: an unfinished sequence is discarded, and a line feed that follows is a line break of its own rather than the end of an
+   * earlier carriage return's.
    */
   outputLost(): void {
     this.reset();

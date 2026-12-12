@@ -12,8 +12,8 @@ export const TASK_NOTICE_MESSAGE_TYPE = "pi-background-task-finished";
 export const MAX_NOTICE_TAIL_CHARS = 8_000;
 
 /**
- * What a stored notice keeps for its renderer: the finished task, bounded and redacted, and its
- * newest output as the user sees it, redacted and empty when it printed none.
+ * What a stored notice keeps for its renderer: the finished task, bounded and redacted, and its newest output as the user sees it, redacted and empty when it
+ * printed none.
  */
 export const TaskNoticeDetailsSchema = Schema.Struct({
   task: BackgroundTaskSnapshotSchema,

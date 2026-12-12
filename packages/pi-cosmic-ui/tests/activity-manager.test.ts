@@ -43,9 +43,7 @@ describe("where a selected item's detail opens", () => {
       ["done", /\bline 0\b/u],
       ["running", /\bline 59\b/u],
     ] as const) {
-      const mounted = mountActivity(() => [task("work", status, { endedAt: 1 })], {
-        height: 46,
-      });
+      const mounted = mountActivity(() => [task("work", status, { endedAt: 1 })], { height: 46 });
       mounted.component.render(57);
       mounted.loads.at(-1)!.deliver(numbered(60));
       expect(screen(mounted, 57)).toMatch(shown);
@@ -89,15 +87,11 @@ describe("previewed and inspected detail", () => {
   it("previews the short form of a section and shows its fuller body once inspected", () => {
     const mounted = mountActivity(() => [activityRow("agent", "done")], { height: 20 });
     mounted.component.render(120);
-    mounted.loads.at(-1)!.deliverDetail({
-      sections: [
-        {
-          title: "Recent activity",
-          body: "✓ read · src/thing.ts",
-          expandedBody: "✓ read · src/thing.ts\n  export const thing = 1;",
-        },
-      ],
-    });
+    mounted.loads
+      .at(-1)!
+      .deliverDetail({
+        sections: [{ title: "Recent activity", body: "✓ read · src/thing.ts", expandedBody: "✓ read · src/thing.ts\n  export const thing = 1;" }],
+      });
     const preview = screen(mounted, 120);
     expect(preview).toContain("src/thing.ts");
     expect(preview).not.toContain("export const thing");
@@ -124,9 +118,7 @@ describe("previewed and inspected detail", () => {
 
   it("previews a parent with a rollup of its direct children", () => {
     const lead = activityRow("lead", "running", undefined, { title: "Lead" });
-    const children = Arr.makeBy(8, (index) =>
-      memberRow(`child-${index}`, lead, index < 3 ? "running" : "pending"),
-    );
+    const children = Arr.makeBy(8, (index) => memberRow(`child-${index}`, lead, index < 3 ? "running" : "pending"));
     const mounted = mountActivity(() => [lead, ...children], { height: 30 });
     // The detail column alone; the list beside it names every child.
     const shown = Arr.join(
@@ -148,11 +140,7 @@ describe("what needs the user comes first", () => {
       activityRow("ask", "needs-input", undefined, { kind: "question" }),
     ]);
     const sections = Arr.filter(tree, (entry) => entry.type === "section");
-    expect(Arr.map(sections, (entry) => entry.id)).toEqual([
-      activitySectionId("attention"),
-      activitySectionId("subagents"),
-      activitySectionId("tasks"),
-    ]);
+    expect(Arr.map(sections, (entry) => entry.id)).toEqual([activitySectionId("attention"), activitySectionId("subagents"), activitySectionId("tasks")]);
   });
 
   it("selects the first item waiting on the user over a remembered selection", () => {
@@ -253,13 +241,7 @@ describe("section headings", () => {
   });
 
   it("offer section-wide actions on the heading, and their keys still work from a row", () => {
-    const clear = {
-      id: "clear",
-      label: "Clear all finished",
-      confirmation: "Clear all finished tasks?",
-      handoff: false,
-      scope: "section" as const,
-    };
+    const clear = { id: "clear", label: "Clear all finished", confirmation: "Clear all finished tasks?", handoff: false, scope: "section" as const };
     const old = task("old build", "done", { endedAt: 1, actions: [clear] });
     const invoked: ActivityActionRequest[] = [];
     const mounted = mountActivity(() => [task("server", "running"), old], {

@@ -1,18 +1,7 @@
 import * as Arr from "effect/Array";
-import {
-  ToolExecutionComponent,
-  type AgentToolResult,
-  type ExtensionAPI,
-  type Theme,
-  type ToolRenderers,
-} from "@earendil-works/pi-coding-agent";
+import { ToolExecutionComponent, type AgentToolResult, type ExtensionAPI, type Theme, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
-import {
-  keybindingHintsFixture,
-  plainTheme,
-  recordingExtensionHost,
-  tuiFixture,
-} from "pi-cosmic-core/testing";
+import { keybindingHintsFixture, plainTheme, recordingExtensionHost, tuiFixture } from "pi-cosmic-core/testing";
 import type { CodePreviewSettings } from "../config/schema";
 import { codePreviewSettings, setCodePreviewSettings } from "../config/state";
 import type { CompactAnimationScheduler } from "../tools/compact-summary";
@@ -22,27 +11,17 @@ import type { CodePreviewRenderers, ToolRenderContext } from "../tools/renderers
 type EmptyRecord = Record<PropertyKey, never>;
 type ContextFields = Omit<ToolRenderContext<EmptyRecord, EmptyRecord>, "args" | "state">;
 type ContextOverrides<TState, TArgs> = Partial<ToolRenderContext<TState, TArgs>>;
-type PresentableRenderers<TArgs, TDetails, TState> = CodePreviewRenderers<
-  TArgs,
-  TDetails,
-  TState | EmptyRecord
->;
+type PresentableRenderers<TArgs, TDetails, TState> = CodePreviewRenderers<TArgs, TDetails, TState | EmptyRecord>;
 
 export function renderContextFixture<TArgs, TState>(
   overrides: ContextOverrides<TState, TArgs> & { readonly args: TArgs; readonly state: TState },
 ): ToolRenderContext<TState, TArgs>;
-export function renderContextFixture<TArgs>(
-  overrides: ContextOverrides<EmptyRecord, TArgs> & { readonly args: TArgs },
-): ToolRenderContext<EmptyRecord, TArgs>;
+export function renderContextFixture<TArgs>(overrides: ContextOverrides<EmptyRecord, TArgs> & { readonly args: TArgs }): ToolRenderContext<EmptyRecord, TArgs>;
 export function renderContextFixture<TState>(
   overrides: ContextOverrides<TState, EmptyRecord> & { readonly state: TState },
 ): ToolRenderContext<TState, EmptyRecord>;
-export function renderContextFixture(
-  overrides?: Partial<ContextFields>,
-): ToolRenderContext<EmptyRecord, EmptyRecord>;
-export function renderContextFixture(
-  overrides: ContextOverrides<unknown, unknown> = {},
-): ToolRenderContext<unknown, unknown> {
+export function renderContextFixture(overrides?: Partial<ContextFields>): ToolRenderContext<EmptyRecord, EmptyRecord>;
+export function renderContextFixture(overrides: ContextOverrides<unknown, unknown> = {}): ToolRenderContext<unknown, unknown> {
   return {
     args: {},
     toolCallId: "presentation-test",
@@ -69,10 +48,7 @@ export function applyPresentationSettings(overrides: Partial<CodePreviewSettings
   return () => setCodePreviewSettings(snapshot);
 }
 
-export function withPresentationSettings<A>(
-  overrides: Partial<CodePreviewSettings>,
-  run: () => A,
-): A {
+export function withPresentationSettings<A>(overrides: Partial<CodePreviewSettings>, run: () => A): A {
   const restore = applyPresentationSettings(overrides);
   try {
     return run();
@@ -84,12 +60,7 @@ export function withPresentationSettings<A>(
 export function captureRegistrations(register: (pi: ExtensionAPI) => void) {
   const host = recordingExtensionHost();
   register(host.pi);
-  return {
-    tools: host.registrations,
-    messageRenderers: host.messageRenderers,
-    toolRenderers: host.toolRenderers,
-    resolveToolRenderers: host.resolve,
-  };
+  return { tools: host.registrations, messageRenderers: host.messageRenderers, toolRenderers: host.toolRenderers, resolveToolRenderers: host.resolve };
 }
 
 interface PresentationCycleOptions<TState, TArgs> {
@@ -98,16 +69,11 @@ interface PresentationCycleOptions<TState, TArgs> {
   readonly overrides?: (expanded: boolean) => ContextOverrides<TState, TArgs>;
 }
 
-type HarnessContext<TState, TArgs> = Omit<ToolRenderContext<TState, TArgs>, "args"> & {
-  readonly args: TArgs | undefined;
-};
+type HarnessContext<TState, TArgs> = Omit<ToolRenderContext<TState, TArgs>, "args"> & { readonly args: TArgs | undefined };
 
 export interface ToolPresentationHarness<TArgs = unknown, TDetails = unknown, TState = unknown> {
   call(args: TArgs, overrides?: ContextOverrides<TState, TArgs>): Component | undefined;
-  result(
-    result: AgentToolResult<TDetails>,
-    overrides?: ContextOverrides<TState, TArgs>,
-  ): Component | undefined;
+  result(result: AgentToolResult<TDetails>, overrides?: ContextOverrides<TState, TArgs>): Component | undefined;
   render(width?: number): string[];
   invalidate(): void;
   cycle(
@@ -129,11 +95,7 @@ export function createToolPresentationHarness<TArgs, TDetails, TState = EmptyRec
   const theme = options.theme ?? plainTheme;
   const initialState: TState | EmptyRecord = options.state ?? {};
   let fields: Omit<ToolRenderContext<TState | EmptyRecord, TArgs>, "args"> = {
-    ...renderContextFixture({
-      toolCallId: `presentation-test-${++harnessRows}`,
-      cwd: options.cwd ?? "/project",
-      invalidate: () => invalidate(),
-    }),
+    ...renderContextFixture({ toolCallId: `presentation-test-${++harnessRows}`, cwd: options.cwd ?? "/project", invalidate: () => invalidate() }),
     state: initialState,
   };
   let args: TArgs | undefined;
@@ -141,10 +103,7 @@ export function createToolPresentationHarness<TArgs, TDetails, TState = EmptyRec
   let result: Component | undefined;
   let callMounted = false;
   let resultValue: AgentToolResult<TDetails> | undefined;
-  const contextFor = (
-    current: TArgs,
-    lastComponent: Component | undefined,
-  ): ToolRenderContext<TState | EmptyRecord, TArgs> => ({
+  const contextFor = (current: TArgs, lastComponent: Component | undefined): ToolRenderContext<TState | EmptyRecord, TArgs> => ({
     ...fields,
     args: current,
     lastComponent,
@@ -224,11 +183,7 @@ export function hostToolRow(
   name: string,
   args: HostObject,
   renderers: ToolRenderers | undefined,
-  options: {
-    readonly cwd?: string;
-    readonly id?: string;
-    readonly result?: Parameters<ToolExecutionComponent["updateResult"]>[0];
-  } = {},
+  options: { readonly cwd?: string; readonly id?: string; readonly result?: Parameters<ToolExecutionComponent["updateResult"]>[0] } = {},
 ): ToolExecutionComponent {
   const row = new ToolExecutionComponent(
     name,
@@ -249,10 +204,7 @@ export function drawToolRow(row: ToolExecutionComponent, expanded = false, width
   return Arr.join(row.render(width), "\n");
 }
 
-export const toolRowFrames = (row: ToolExecutionComponent) => [
-  drawToolRow(row, false),
-  drawToolRow(row, true),
-];
+export const toolRowFrames = (row: ToolExecutionComponent) => [drawToolRow(row, false), drawToolRow(row, true)];
 
 export function animationSchedulerProbe() {
   let latest: (() => void) | undefined;
@@ -279,11 +231,7 @@ export function animationSchedulerProbe() {
 
 type AnimationSchedulerProbe = ReturnType<typeof animationSchedulerProbe>;
 
-type ProbedTool<TArgs, TDetails, TState> = PresentableRenderers<
-  TArgs,
-  TDetails | undefined,
-  TState
-> & { readonly name: string };
+type ProbedTool<TArgs, TDetails, TState> = PresentableRenderers<TArgs, TDetails | undefined, TState> & { readonly name: string };
 
 interface AnimationOwnershipRow {
   name: string;
@@ -297,9 +245,7 @@ export function probeAnimationOwnership<TArgs, TDetails, TState>(
   scheduler: AnimationSchedulerProbe,
   options: {
     readonly args: (tool: ProbedTool<TArgs, TDetails, TState>) => TArgs;
-    readonly result?: (
-      tool: ProbedTool<TArgs, TDetails, TState>,
-    ) => AgentToolResult<TDetails | undefined>;
+    readonly result?: (tool: ProbedTool<TArgs, TDetails, TState>) => AgentToolResult<TDetails | undefined>;
     readonly filter?: (tool: ProbedTool<TArgs, TDetails, TState>) => boolean;
   },
 ) {
@@ -319,9 +265,7 @@ export function probeAnimationOwnership<TArgs, TDetails, TState>(
     const scheduled = scheduler.scheduled - before.scheduled;
     if (scheduled > 0) scheduler.tick();
     const invalidated = invalidations > 0;
-    harness.result(
-      options.result?.(tool) ?? { content: [{ type: "text", text: "done" }], details: undefined },
-    );
+    harness.result(options.result?.(tool) ?? { content: [{ type: "text", text: "done" }], details: undefined });
     harness.render();
     rows.push({ name: tool.name, scheduled, invalidated, stops: scheduler.stops - before.stops });
   }

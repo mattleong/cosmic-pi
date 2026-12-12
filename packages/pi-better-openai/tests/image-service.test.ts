@@ -10,12 +10,7 @@ import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import { AgentDirectory, nodePlatformLayer, SafeFile } from "pi-cosmic-core";
-import {
-  provideBuiltLayer,
-  streamingHttpResponse,
-  streamingHttpTestLayer,
-  type StreamingHttpTestRequest,
-} from "pi-cosmic-core/testing";
+import { provideBuiltLayer, streamingHttpResponse, streamingHttpTestLayer, type StreamingHttpTestRequest } from "pi-cosmic-core/testing";
 import { SharpAdapter } from "../src/boundary/sharp.ts";
 import { DEFAULT_IMAGE_CONFIG, type ResolvedConfig } from "../src/config/schema.ts";
 import { OpenAIImageService } from "../src/image/service.ts";
@@ -26,14 +21,7 @@ const registryToken = JSON.stringify({ access: "test-token", accountId: "acct_te
 const unrelatedModel = testModel("unrelated-model", "anthropic", "anthropic-messages");
 const encoder = new TextEncoder();
 const responseBody = Stream.make(
-  encoder.encode(
-    `data: ${JSON.stringify({
-      type: "image_generation_call",
-      id: "generated",
-      status: "completed",
-      result: "YQ==",
-    })}\n\n`,
-  ),
+  encoder.encode(`data: ${JSON.stringify({ type: "image_generation_call", id: "generated", status: "completed", result: "YQ==" })}\n\n`),
 );
 
 /** Defaults: a signed-in context, the default configuration, and one completed image. */
@@ -66,19 +54,13 @@ function imageServiceLayer(
         }),
     }),
   );
-  return OpenAIImageService.layer({
-    context: MutableRef.make(context),
-    config: () => config,
-  }).pipe(
+  return OpenAIImageService.layer({ context: MutableRef.make(context), config: () => config }).pipe(
     Layer.provide(Layer.merge(sharp, SafeFile.layer)),
     Layer.provide(Layer.mergeAll(nodePlatformLayer, http, AgentDirectory.layer("/agent"))),
   );
 }
 
-const configured = (defaultModel: string) =>
-  makeResolvedConfig({
-    image: { ...DEFAULT_IMAGE_CONFIG, defaultModel, defaultSave: "project" },
-  });
+const configured = (defaultModel: string) => makeResolvedConfig({ image: { ...DEFAULT_IMAGE_CONFIG, defaultModel, defaultSave: "project" } });
 
 /** Pause each request independently on admission, then release both together. */
 const concurrentRequests = Effect.gen(function* () {
@@ -93,9 +75,7 @@ const concurrentRequests = Effect.gen(function* () {
   const start = Effect.fnUntraced(function* (prompt: "first" | "second") {
     const service = yield* OpenAIImageService;
     const stages: ImageStage[] = [];
-    const fiber = yield* service
-      .generate({ prompt }, (stage) => stages.push(stage))
-      .pipe(Effect.forkScoped({ startImmediately: true }));
+    const fiber = yield* service.generate({ prompt }, (stage) => stages.push(stage)).pipe(Effect.forkScoped({ startImmediately: true }));
     yield* Deferred.await(prompt === "first" ? first : second);
     return { prompt, stages, result: Fiber.join(fiber) };
   });
@@ -112,9 +92,7 @@ describe("OpenAIImageService", () => {
       expect(progress).toEqual(["generating", "validating"]);
 
       progress.length = 0;
-      const failure = yield* service
-        .generate({ prompt: "bad format", save: "project" }, report)
-        .pipe(Effect.flip);
+      const failure = yield* service.generate({ prompt: "bad format", save: "project" }, report).pipe(Effect.flip);
       expect(failure.operation).toBe("response");
       expect(progress).toEqual(["generating", "validating"]);
     }).pipe(provideBuiltLayer(imageServiceLayer({ decodedFormats: ["png", "unsupported"] }))),
@@ -159,24 +137,12 @@ describe("OpenAIImageService", () => {
 
   it.effect("treats blank optional parameters and blank image paths as absent", () => {
     const requests: StreamingHttpTestRequest[] = [];
-    const layer = imageServiceLayer({
-      context: testContext({ token: registryToken, model: () => unrelatedModel }),
-      requests,
-    });
+    const layer = imageServiceLayer({ context: testContext({ token: registryToken, model: () => unrelatedModel }), requests });
     return Effect.gen(function* () {
       const result = yield* OpenAIImageService.use((service) =>
-        service.generate({
-          prompt: "blank options",
-          model: "",
-          saveDir: "  ",
-          images: [" ", ""],
-          save: "none",
-        }),
+        service.generate({ prompt: "blank options", model: "", saveDir: "  ", images: [" ", ""], save: "none" }),
       );
-      expect(result).toMatchObject({
-        status: "completed",
-        model: DEFAULT_IMAGE_CONFIG.defaultModel,
-      });
+      expect(result).toMatchObject({ status: "completed", model: DEFAULT_IMAGE_CONFIG.defaultModel });
       expect(requests).toHaveLength(1);
     }).pipe(provideBuiltLayer(layer));
   });
@@ -184,18 +150,12 @@ describe("OpenAIImageService", () => {
   it.effect("reports the provider's error message from a rejected request", () =>
     Effect.gen(function* () {
       const generate = (body: string) =>
-        OpenAIImageService.use((service) =>
-          service.generate({ prompt: "rejected request", save: "none" }),
-        ).pipe(
-          provideBuiltLayer(
-            imageServiceLayer({ body: Stream.make(encoder.encode(body)), status: 400 }),
-          ),
+        OpenAIImageService.use((service) => service.generate({ prompt: "rejected request", save: "none" })).pipe(
+          provideBuiltLayer(imageServiceLayer({ body: Stream.make(encoder.encode(body)), status: 400 })),
           Effect.flip,
         );
 
-      const rejected = yield* generate(
-        '{"error":{"message":"Your request was rejected by the safety system.","type":"invalid"}}',
-      );
+      const rejected = yield* generate('{"error":{"message":"Your request was rejected by the safety system.","type":"invalid"}}');
       expect(rejected).toMatchObject({ operation: "request" });
       expect(rejected.message).toContain("400");
       expect(rejected.message).toContain("rejected by the safety system");
@@ -213,9 +173,7 @@ describe("OpenAIImageService", () => {
         Stream.concat(Stream.fromEffect(Deferred.succeed(started, undefined)).pipe(Stream.drain)),
         Stream.concat(Stream.never),
       );
-      const failure = yield* OpenAIImageService.use((service) =>
-        service.generate({ prompt: "stalled rejection", save: "none" }),
-      ).pipe(
+      const failure = yield* OpenAIImageService.use((service) => service.generate({ prompt: "stalled rejection", save: "none" })).pipe(
         provideBuiltLayer(imageServiceLayer({ body, status: 503 })),
         Effect.flip,
         Effect.forkScoped({ startImmediately: true }),
@@ -236,12 +194,7 @@ describe("OpenAIImageService", () => {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "pi-openai-image-format-" });
       const result = yield* OpenAIImageService.use((service) =>
-        service.generate({
-          prompt: "format mismatch",
-          outputFormat: "png",
-          save: "custom",
-          saveDir: directory,
-        }),
+        service.generate({ prompt: "format mismatch", outputFormat: "png", save: "custom", saveDir: directory }),
       ).pipe(provideBuiltLayer(imageServiceLayer({ decodedFormats: ["webp"] })));
       expect(result).toMatchObject({ outputFormat: "webp", mimeType: "image/webp" });
       expect(result.savedPath).toMatch(/\.webp$/u);
@@ -260,23 +213,9 @@ describe("OpenAIImageService", () => {
       const requests: StreamingHttpTestRequest[] = [];
       const decodes: Uint8Array[] = [];
       yield* OpenAIImageService.use((service) =>
-        service.generate({
-          prompt: "repeated input",
-          images: ["input.png", "./input.png", "alias.png"],
-          save: "none",
-        }),
-      ).pipe(
-        provideBuiltLayer(
-          imageServiceLayer({
-            context: { ...testContext({ token: registryToken }), cwd: workspace },
-            requests,
-            decodes,
-          }),
-        ),
-      );
-      expect(
-        Str.split(serializedSnapshot(requests[0]?.encodedJsonBody), "input_image"),
-      ).toHaveLength(2);
+        service.generate({ prompt: "repeated input", images: ["input.png", "./input.png", "alias.png"], save: "none" }),
+      ).pipe(provideBuiltLayer(imageServiceLayer({ context: { ...testContext({ token: registryToken }), cwd: workspace }, requests, decodes })));
+      expect(Str.split(serializedSnapshot(requests[0]?.encodedJsonBody), "input_image")).toHaveLength(2);
       // One decoder process for the input and one for the generated image.
       expect(decodes).toHaveLength(2);
     }).pipe(provideBuiltLayer(nodePlatformLayer)),
@@ -286,29 +225,15 @@ describe("OpenAIImageService", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const workspace = (name: string) =>
-        fs
-          .makeTempDirectoryScoped({ prefix: `pi-openai-${name}-` })
-          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        fs.makeTempDirectoryScoped({ prefix: `pi-openai-${name}-` }).pipe(Effect.flatMap((directory) => fs.realPath(directory)));
       const firstCwd = yield* workspace("first");
       const secondCwd = yield* workspace("second");
-      const context = MutableRef.make({
-        ...testContext({ token: registryToken, model: () => unrelatedModel }),
-        cwd: firstCwd,
-      });
+      const context = MutableRef.make({ ...testContext({ token: registryToken, model: () => unrelatedModel }), cwd: firstCwd });
       let config = configured("first-model");
       const gate = yield* concurrentRequests;
-      const http = streamingHttpTestLayer(() =>
-        gate.pause.pipe(Effect.map(() => streamingHttpResponse(200, responseBody))),
-      );
+      const http = streamingHttpTestLayer(() => gate.pause.pipe(Effect.map(() => streamingHttpResponse(200, responseBody))));
       const image = OpenAIImageService.layer({ context, config: () => config }).pipe(
-        Layer.provide(
-          Layer.merge(
-            SafeFile.layer,
-            Layer.succeed(SharpAdapter, {
-              decode: () => Effect.succeed({ format: "png" }),
-            }),
-          ),
-        ),
+        Layer.provide(Layer.merge(SafeFile.layer, Layer.succeed(SharpAdapter, { decode: () => Effect.succeed({ format: "png" }) }))),
         Layer.provide(Layer.mergeAll(nodePlatformLayer, http, AgentDirectory.layer("/agent"))),
       );
       yield* Effect.gen(function* () {
@@ -325,13 +250,8 @@ describe("OpenAIImageService", () => {
         ] as const) {
           const result = yield* request.result;
           expect(request.stages).toEqual(["generating", "validating", "saving"]);
-          expect(result).toMatchObject({
-            prompt: request.prompt,
-            model: `${request.prompt}-model`,
-          });
-          expect(result.savedPath && Fn.pipe(result.savedPath, Str.startsWith(`${cwd}/`))).toBe(
-            true,
-          );
+          expect(result).toMatchObject({ prompt: request.prompt, model: `${request.prompt}-model` });
+          expect(result.savedPath && Fn.pipe(result.savedPath, Str.startsWith(`${cwd}/`))).toBe(true);
         }
       }).pipe(provideBuiltLayer(image));
     }).pipe(provideBuiltLayer(nodePlatformLayer)),
@@ -344,9 +264,7 @@ describe("OpenAIImageService", () => {
       const body = Stream.fromEffect(gate.pause).pipe(Stream.drain, Stream.concat(responseBody));
       const image = imageServiceLayer({
         context: testContext({ token: registryToken, model: () => selected }),
-        config: makeResolvedConfig({
-          image: { ...DEFAULT_IMAGE_CONFIG, defaultModel: "fallback-model", defaultSave: "none" },
-        }),
+        config: makeResolvedConfig({ image: { ...DEFAULT_IMAGE_CONFIG, defaultModel: "fallback-model", defaultSave: "none" } }),
         body,
       });
       yield* Effect.gen(function* () {
@@ -356,10 +274,7 @@ describe("OpenAIImageService", () => {
         selected = testModel("later-codex-model", "openai-codex");
         yield* gate.release;
         expect(yield* first.result).toMatchObject({ prompt: "first", model: "first-codex-model" });
-        expect(yield* second.result).toMatchObject({
-          prompt: "second",
-          model: "second-codex-model",
-        });
+        expect(yield* second.result).toMatchObject({ prompt: "second", model: "second-codex-model" });
       }).pipe(provideBuiltLayer(image));
     }),
   );
@@ -378,16 +293,8 @@ describe("OpenAIImageService", () => {
         ),
       );
       const context = testContext({ token: registryToken, model: () => unrelatedModel });
-      const config = makeResolvedConfig({
-        image: {
-          ...DEFAULT_IMAGE_CONFIG,
-          defaultSave: "none",
-          timeoutMs: 30_000,
-        },
-      });
-      const failure = yield* OpenAIImageService.use((service) =>
-        service.generate({ prompt: "timed request" }),
-      ).pipe(
+      const config = makeResolvedConfig({ image: { ...DEFAULT_IMAGE_CONFIG, defaultSave: "none", timeoutMs: 30_000 } });
+      const failure = yield* OpenAIImageService.use((service) => service.generate({ prompt: "timed request" })).pipe(
         provideBuiltLayer(imageServiceLayer({ context, config, body })),
         Effect.flip,
         Effect.forkScoped({ startImmediately: true }),

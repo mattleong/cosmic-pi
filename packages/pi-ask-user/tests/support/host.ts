@@ -1,18 +1,8 @@
-import type {
-  ExtensionUIContext,
-  KeybindingsManager,
-  Theme,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionUIContext, KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import type { Component, OverlayHandle } from "@earendil-works/pi-tui";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import {
-  extensionContextFixture,
-  piKeybindingsFixture,
-  plainTheme,
-  tuiFixture,
-  type HostTui,
-} from "pi-cosmic-core/testing";
+import { extensionContextFixture, piKeybindingsFixture, plainTheme, tuiFixture, type HostTui } from "pi-cosmic-core/testing";
 import { fakeCustomSurfaceHost } from "pi-cosmic-ui/testing";
 import { expect, vi } from "vitest";
 import type { createAskUserPromptGate } from "../../src/boundary/host-prompt.ts";
@@ -20,12 +10,7 @@ import { createAskUserDialogBridge, type AskUserDialogBridge } from "../../src/b
 
 type SettleOpen = <Outcome>(completed: Promise<Outcome>) => Promise<Outcome>;
 type Surface = Component & { dispose?(): void };
-type CustomFactory<Outcome> = (
-  tui: HostTui,
-  theme: Theme,
-  keybindings: KeybindingsManager,
-  done: (result: Outcome) => void,
-) => Surface | Promise<Surface>;
+type CustomFactory<Outcome> = (tui: HostTui, theme: Theme, keybindings: KeybindingsManager, done: (result: Outcome) => void) => Surface | Promise<Surface>;
 type CustomOptions = Parameters<ExtensionUIContext["custom"]>[1];
 
 const spyHide = (handle: OverlayHandle, spy: () => void): OverlayHandle => ({
@@ -55,16 +40,8 @@ export const makeTuiHost = (gate?: ReturnType<typeof createAskUserPromptGate>) =
   const start = vi.fn();
   let component: Component | undefined;
   let settleOpen: SettleOpen | undefined;
-  const tui = tuiFixture({
-    terminal: host.terminal,
-    requestRender,
-    stop,
-    start,
-  });
-  function custom<Outcome>(
-    factory: CustomFactory<Outcome>,
-    options?: CustomOptions,
-  ): Promise<Outcome> {
+  const tui = tuiFixture({ terminal: host.terminal, requestRender, stop, start });
+  function custom<Outcome>(factory: CustomFactory<Outcome>, options?: CustomOptions): Promise<Outcome> {
     gate?.started();
     const completed = host.ctx.ui
       .custom<Outcome>(
@@ -76,31 +53,16 @@ export const makeTuiHost = (gate?: ReturnType<typeof createAskUserPromptGate>) =
           if (!Predicate.isPromiseLike(created)) component = created;
           return created;
         },
-        {
-          ...options,
-          overlay: true,
-          onHandle: (handle) => options?.onHandle?.(spyHide(handle, ownedHide)),
-        },
+        { ...options, overlay: true, onHandle: (handle) => options?.onHandle?.(spyHide(handle, ownedHide)) },
       )
       .finally(() => gate?.ended());
     if (!settleOpen) return completed;
     host.mount();
     return settleOpen(completed);
   }
-  const ui = {
-    notify: vi.fn(),
-    setStatus: vi.fn(),
-    setWidget: host.ctx.ui.setWidget.bind(host.ctx.ui),
-    custom,
-  };
+  const ui = { notify: vi.fn(), setStatus: vi.fn(), setWidget: host.ctx.ui.setWidget.bind(host.ctx.ui), custom };
   const customSpy = vi.spyOn(ui, "custom");
-  const ctx = extensionContextFixture({
-    mode: "tui",
-    hasUI: true,
-    cwd: process.cwd(),
-    ui,
-    isProjectTrusted: () => true,
-  });
+  const ctx = extensionContextFixture({ mode: "tui", hasUI: true, cwd: process.cwd(), ui, isProjectTrusted: () => true });
   return {
     ctx,
     ui,
@@ -134,15 +96,11 @@ export const foreign: Component = { render: () => ["foreign"], invalidate: () =>
 
 // Polls under a deadline long enough for a loaded machine, yet below the default test timeout so a
 // failing assertion still reports itself.
-export const eventually = (assertion: () => void) =>
-  Effect.promise(() => vi.waitFor(assertion, { timeout: 4_000 }));
+export const eventually = (assertion: () => void) => Effect.promise(() => vi.waitFor(assertion, { timeout: 4_000 }));
 
 export const waitMounted = (h: TuiHost) => eventually(() => expect(h.mount).toBeDefined());
 
-export const openPresentation = <A, E>(
-  h: TuiHost,
-  start: (bridge: AskUserDialogBridge) => Effect.Effect<A, E>,
-) =>
+export const openPresentation = <A, E>(h: TuiHost, start: (bridge: AskUserDialogBridge) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const bridge = createAskUserDialogBridge();
     const controller = new AbortController();

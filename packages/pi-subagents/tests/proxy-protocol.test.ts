@@ -20,18 +20,10 @@ import * as Str from "effect/String";
 
 const request = (count: number) => ({
   tool: "agent_start",
-  argumentsJson: JSON.stringify({
-    agents: Array.from({ length: count }, (_, index) => ({
-      task: `Task ${index + 1}`,
-      profile: "explorer",
-    })),
-  }),
+  argumentsJson: JSON.stringify({ agents: Array.from({ length: count }, (_, index) => ({ task: `Task ${index + 1}`, profile: "explorer" })) }),
 });
 
-const decodeResultText = (chars: number) =>
-  decodeSubagentProxyResult(
-    JSON.stringify({ content: [{ type: "text", text: Fn.pipe("x", Str.repeat(chars)) }] }),
-  );
+const decodeResultText = (chars: number) => decodeSubagentProxyResult(JSON.stringify({ content: [{ type: "text", text: Fn.pipe("x", Str.repeat(chars)) }] }));
 
 describe("nested Pi proxy protocol", () => {
   const parentContext = {
@@ -44,67 +36,50 @@ describe("nested Pi proxy protocol", () => {
   };
 
   it("keeps bridge parent facts separate from public launch arguments", () => {
-    const input: SubagentToolInput = {
-      tool: "agent_start",
-      args: { agents: [{ task: "Inspect the package", profile: "explorer" }] },
-    };
+    const input: SubagentToolInput = { tool: "agent_start", args: { agents: [{ task: "Inspect the package", profile: "explorer" }] } };
     const encoded = encodeSubagentProxyInput(input);
     const envelope = withSubagentProxyParent(encoded, parentContext);
-    expect(rejection(decodeSubagentProxyRequest(envelope))).toBeInstanceOf(
-      InvalidSubagentRequestError,
-    );
+    expect(rejection(decodeSubagentProxyRequest(envelope))).toBeInstanceOf(InvalidSubagentRequestError);
     const decoded = Result.getOrThrow(decodeSubagentProxyParent(envelope));
     expect(decoded).toEqual({ request: encoded, parentContext });
     expect(Result.getOrUndefined(decodeSubagentProxyRequest(decoded.request))).toEqual(input);
     expect(Result.getOrUndefined(decodeSubagentProxyParent(encoded))).toEqual({ request: encoded });
   });
 
-  it.each([
-    { callerRunId: "root" },
-    { projectTrusted: true },
-    { activeTools: ["write"] },
-    { sessionFile: "/sessions/injected\nfile.jsonl" },
-  ])("rejects malformed parent facts and caller authority %j", (override) => {
-    expect(
-      rejection(
-        decodeSubagentProxyParent({
-          tool: "agent_start",
-          argumentsJson: JSON.stringify({
-            parentContext: { ...parentContext, ...override },
-            argumentsJson: JSON.stringify({ agents: [{ profile: "explorer", task: "Inspect" }] }),
+  it.each([{ callerRunId: "root" }, { projectTrusted: true }, { activeTools: ["write"] }, { sessionFile: "/sessions/injected\nfile.jsonl" }])(
+    "rejects malformed parent facts and caller authority %j",
+    (override) => {
+      expect(
+        rejection(
+          decodeSubagentProxyParent({
+            tool: "agent_start",
+            argumentsJson: JSON.stringify({
+              parentContext: { ...parentContext, ...override },
+              argumentsJson: JSON.stringify({ agents: [{ profile: "explorer", task: "Inspect" }] }),
+            }),
           }),
-        }),
-      ),
-    ).toBeInstanceOf(InvalidSubagentRequestError);
-  });
+        ),
+      ).toBeInstanceOf(InvalidSubagentRequestError);
+    },
+  );
 
   it("does not admit parent facts as public start-item fields", () => {
     expect(
       rejection(
         decodeSubagentProxyRequest({
           tool: "agent_start",
-          argumentsJson: JSON.stringify({
-            agents: [{ profile: "explorer", task: "Inspect", parentContext }],
-          }),
+          argumentsJson: JSON.stringify({ agents: [{ profile: "explorer", task: "Inspect", parentContext }] }),
         }),
       ),
     ).toBeInstanceOf(InvalidSubagentRequestError);
   });
 
   it("round-trips orchestration contracts while rejecting report-text injection", () => {
-    const run = view({
-      id: "a",
-      state: "completed",
-      finalText: "PRIVATE-REPORT",
-      reportStatus: "available",
-    });
+    const run = view({ id: "a", state: "completed", finalText: "PRIVATE-REPORT", reportStatus: "available" });
     const contracts = [
       lifecycleContract(
         "stop",
-        Array.from({ length: 12 }, (_, index) => ({
-          runId: `run-${index}`,
-          run: { ...run, id: `run-${index}` },
-        })),
+        Array.from({ length: 12 }, (_, index) => ({ runId: `run-${index}`, run: { ...run, id: `run-${index}` } })),
       ),
       modelsContract([
         {
@@ -114,22 +89,12 @@ describe("nested Pi proxy protocol", () => {
           defaultEffort: "low",
           defaultContext: "fresh",
           defaultWriteIntent: "read-only",
-          candidates: [
-            {
-              ...profileCandidate(),
-              status: "eligible",
-              reason: "Static adapter eligibility only",
-            },
-          ],
+          candidates: [{ ...profileCandidate(), status: "eligible", reason: "Static adapter eligibility only" }],
         },
       ]),
     ];
     for (const structuredContent of contracts) {
-      const result = {
-        content: [{ type: "text", text: "Existing human output" }],
-        details: { unchanged: true },
-        structuredContent,
-      };
+      const result = { content: [{ type: "text", text: "Existing human output" }], details: { unchanged: true }, structuredContent };
       expect(decodeSubagentProxyResult(JSON.stringify(result))).toEqual(result);
       expect(JSON.stringify(result)).not.toContain("PRIVATE-REPORT");
     }
@@ -148,12 +113,7 @@ describe("nested Pi proxy protocol", () => {
         JSON.stringify({
           content: [],
           details: {},
-          structuredContent: {
-            ...cancelled,
-            targets: [
-              { ...cancelled.targets[0], report: { status: "delivered", text: "PRIVATE-REPORT" } },
-            ],
-          },
+          structuredContent: { ...cancelled, targets: [{ ...cancelled.targets[0], report: { status: "delivered", text: "PRIVATE-REPORT" } }] },
         }),
       ),
     ).toBeUndefined();
@@ -164,14 +124,7 @@ describe("nested Pi proxy protocol", () => {
     { action: "discard", workspaceId: "w", ownerId: "root" },
     { action: "apply", workspaceId: "w", revisionId: "r", parentRunId: "root" },
   ])("rejects invalid or forged workspace arguments %j", (args) => {
-    expect(
-      rejection(
-        decodeSubagentProxyRequest({
-          tool: "agent_worktree",
-          argumentsJson: JSON.stringify(args),
-        }),
-      ),
-    ).toBeInstanceOf(InvalidSubagentRequestError);
+    expect(rejection(decodeSubagentProxyRequest({ tool: "agent_worktree", argumentsJson: JSON.stringify(args) }))).toBeInstanceOf(InvalidSubagentRequestError);
   });
   it("accepts result text at the bound and rejects it beyond", () => {
     expect(decodeResultText(MAX_TOOL_OUTPUT_CHARS)?.details).toEqual({});
@@ -180,9 +133,7 @@ describe("nested Pi proxy protocol", () => {
 
   it("accepts the hard 32-item start bound and rejects a larger batch", () => {
     expect(Result.isSuccess(decodeSubagentProxyRequest(request(32)))).toBe(true);
-    expect(rejection(decodeSubagentProxyRequest(request(33)))).toBeInstanceOf(
-      InvalidSubagentRequestError,
-    );
+    expect(rejection(decodeSubagentProxyRequest(request(33)))).toBeInstanceOf(InvalidSubagentRequestError);
   });
 
   it("rejects spoofed ancestry", () => {
@@ -190,9 +141,7 @@ describe("nested Pi proxy protocol", () => {
       rejection(
         decodeSubagentProxyRequest({
           tool: "agent_start",
-          argumentsJson: JSON.stringify({
-            agents: [{ profile: "explorer", task: "spoof", parentRunId: "sibling" }],
-          }),
+          argumentsJson: JSON.stringify({ agents: [{ profile: "explorer", task: "spoof", parentRunId: "sibling" }] }),
         }),
       ),
     ).toMatchObject({ code: "proxy_request_invalid" });
@@ -201,8 +150,6 @@ describe("nested Pi proxy protocol", () => {
   it.each(["ask_user", "__proto__"])("rejects the unknown coordinator tool %s", (tool) => {
     const decoded = rejection(decodeSubagentProxyRequest({ tool, argumentsJson: "{}" }));
     expect(decoded).toBeInstanceOf(InvalidSubagentRequestError);
-    expect(decoded).toMatchObject({
-      code: "proxy_request_invalid",
-    });
+    expect(decoded).toMatchObject({ code: "proxy_request_invalid" });
   });
 });

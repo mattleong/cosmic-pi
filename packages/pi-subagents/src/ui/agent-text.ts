@@ -3,55 +3,39 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
-import {
-  authoredTextLines,
-  expandedBody,
-  expandedDetails,
-  expandedSection,
-} from "pi-code-previews";
+import { authoredTextLines, expandedBody, expandedDetails, expandedSection } from "pi-code-previews";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
 import { clipToWidth, wrapFacts, type ManagerStatusColor } from "pi-cosmic-ui/manager";
 import { composeToolComponent, paintFacts } from "pi-cosmic-ui/tool";
 
 /**
- * Words an agent wrote, laid out by Code Previews' authored text: wrapped to the width with their
- * line breaks and indented, a collapsed view keeping about ten rows before its expansion affordance.
+ * Words an agent wrote, laid out by Code Previews' authored text: wrapped to the width with their line breaks and indented, a collapsed view keeping about ten
+ * rows before its expansion affordance.
  */
-export {
-  authoredTextLines as agentTextLines,
-  COLLAPSED_AUTHORED_TEXT_ROWS as COLLAPSED_AGENT_TEXT_ROWS,
-} from "pi-code-previews";
+export { authoredTextLines as agentTextLines, COLLAPSED_AUTHORED_TEXT_ROWS as COLLAPSED_AGENT_TEXT_ROWS } from "pi-code-previews";
 
 /** `width` columns of spaces. */
 export const pad = (width: number): string => Fn.pipe(" ", Str.repeat(width));
 
 /**
- * How far a message body indents its words: none beneath a collapsed compact row, which the message
- * shell already indents like the row's issues, nor when expanded, where {@link indentedBody} indents
- * the whole body; two columns below a collapsed preview heading.
+ * How far a message body indents its words: none beneath a collapsed compact row, which the message shell already indents like the row's issues, nor when
+ * expanded, where {@link indentedBody} indents the whole body; two columns below a collapsed preview heading.
  */
-export const bodyIndent = (options: {
-  readonly expanded: boolean;
-  readonly collapsedStyle: "compact" | "preview";
-}): number => (options.collapsedStyle === "preview" && !options.expanded ? 2 : 0);
+export const bodyIndent = (options: { readonly expanded: boolean; readonly collapsedStyle: "compact" | "preview" }): number =>
+  options.collapsedStyle === "preview" && !options.expanded ? 2 : 0;
 
 /**
- * An expanded body drawn from the heading's column, indented beneath it as every workspace tool's
- * is: its words two columns in, and its `Details` label there with the facts two further.
+ * An expanded body drawn from the heading's column, indented beneath it as every workspace tool's is: its words two columns in, and its `Details` label there
+ * with the facts two further.
  */
-export const indentedBody = (theme: Pick<Theme, "fg">, content: Component): Component =>
-  expandedSection(theme, undefined, content);
+export const indentedBody = (theme: Pick<Theme, "fg">, content: Component): Component => expandedSection(theme, undefined, content);
 
 /**
- * An expanded body drawn from the heading's column: its rows indented beneath the heading, then
- * the dim `Details` section of technical facts. Leading spaces nest a fact beneath the one before.
+ * An expanded body drawn from the heading's column: its rows indented beneath the heading, then the dim `Details` section of technical facts. Leading spaces
+ * nest a fact beneath the one before.
  */
-export const expandedRowsBody = (
-  theme: Pick<Theme, "fg">,
-  rows: (width: number) => string[],
-  facts: ReadonlyArray<string> = [],
-): Component =>
+export const expandedRowsBody = (theme: Pick<Theme, "fg">, rows: (width: number) => string[], facts: ReadonlyArray<string> = []): Component =>
   expandedBody(
     indentedBody(
       theme,
@@ -67,18 +51,12 @@ const sanitizeFact = (fact: string): string => {
 };
 
 /** The dim `Details` section at the heading's column, each fact on one line before wrapping. */
-export const expandedFactDetails = (
-  theme: Pick<Theme, "fg">,
-  facts: ReadonlyArray<string>,
-): Component => expandedDetails(theme, Arr.map(facts, sanitizeFact));
+export const expandedFactDetails = (theme: Pick<Theme, "fg">, facts: ReadonlyArray<string>): Component => expandedDetails(theme, Arr.map(facts, sanitizeFact));
 
 /** One already-styled line wrapped to `width`, every row indented by `indent` columns. */
 export const indentedLines = (line: string, width: number, indent = 2): string[] => {
   const shift = Math.min(indent, Math.max(0, width - 1));
-  return Arr.map(
-    wrapTextWithAnsi(line, Math.max(1, width - shift)),
-    (row) => `${pad(shift)}${row}`,
-  );
+  return Arr.map(wrapTextWithAnsi(line, Math.max(1, width - shift)), (row) => `${pad(shift)}${row}`);
 };
 
 /** Plain text in a row of facts, the theme color it renders in (none keeps the default), and its weight. */
@@ -102,16 +80,8 @@ const colorAt = (spans: ReadonlyArray<FactSpan>, offset: number): ThemeColor | u
   return undefined;
 };
 
-/**
- * The spans' text from `start` to `end`, each part in its span's color; facts in a colored span
- * take their own colours (`paintFacts`).
- */
-const paintRange = (
-  spans: ReadonlyArray<FactSpan>,
-  start: number,
-  end: number,
-  theme: FactTheme,
-): string => {
+/** The spans' text from `start` to `end`, each part in its span's color; facts in a colored span take their own colours (`paintFacts`). */
+const paintRange = (spans: ReadonlyArray<FactSpan>, start: number, end: number, theme: FactTheme): string => {
   let offset = 0;
   let painted = "";
   for (const [text, color, weight] of spans) {
@@ -134,16 +104,10 @@ const paintRange = (
 };
 
 /**
- * `·`-joined facts wrapped beneath `indent` between whole facts, so no row ends with `·` or `→`;
- * continuation rows hang `hang` columns further in. Each span keeps its color on whichever row it
- * lands.
+ * `·`-joined facts wrapped beneath `indent` between whole facts, so no row ends with `·` or `→`; continuation rows hang `hang` columns further in. Each span
+ * keeps its color on whichever row it lands.
  */
-export const hangingLines = (
-  spans: ReadonlyArray<FactSpan>,
-  width: number,
-  theme: FactTheme,
-  options: FactRowOptions = {},
-): string[] => {
+export const hangingLines = (spans: ReadonlyArray<FactSpan>, width: number, theme: FactTheme, options: FactRowOptions = {}): string[] => {
   const shift = Math.min(options.indent ?? 0, Math.max(0, width - 1));
   const text = Arr.join(
     Arr.map(spans, ([part]) => part),
@@ -188,8 +152,8 @@ export interface FactRowOptions {
   /** Columns continuation rows start beyond `indent`; two by default. */
   readonly hang?: number | undefined;
   /**
-   * Whether a collapsed row of facts alone keeps whole facts, ending `· …`, rather than clipping
-   * inside the last one, as a row ending in free text such as a task does.
+   * Whether a collapsed row of facts alone keeps whole facts, ending `· …`, rather than clipping inside the last one, as a row ending in free text such as a
+   * task does.
    */
   readonly wholeFacts?: boolean | undefined;
 }
@@ -202,8 +166,8 @@ const MIN_TRAILING_COLUMNS = 8;
 const WORD_CUT_SHARE = 0.6;
 
 /**
- * Where a row too wide for `room` ends, leaving a column for `…`: after the last whole word of its
- * trailing fact, or before that fact (`facts`) when only a sliver of it would fit.
+ * Where a row too wide for `room` ends, leaving a column for `…`: after the last whole word of its trailing fact, or before that fact (`facts`) when only a
+ * sliver of it would fit.
  */
 interface TrailingCut {
   readonly end: number;
@@ -217,27 +181,19 @@ const trailingCut = (text: string, room: number): TrailingCut => {
   while (fit > 0 && visibleWidth(slice(0, fit)) > room - 1) fit--;
   const separator = lastIndexOfFrom(text, FACT_SEPARATOR, fit - FACT_SEPARATOR.length);
   const factStart = separator === -1 ? 0 : separator + FACT_SEPARATOR.length;
-  if (separator > 0 && visibleWidth(slice(factStart, fit)) < MIN_TRAILING_COLUMNS)
-    return { end: separator, facts: true };
+  if (separator > 0 && visibleWidth(slice(factStart, fit)) < MIN_TRAILING_COLUMNS) return { end: separator, facts: true };
   const wholeWord = fit === text.length || slice(fit, fit + 1) === " ";
   const space = wholeWord ? fit : lastIndexOfFrom(text, " ", fit - 1);
-  let end =
-    space > factStart && space - factStart >= WORD_CUT_SHARE * (fit - factStart) ? space : fit;
+  let end = space > factStart && space - factStart >= WORD_CUT_SHARE * (fit - factStart) ? space : fit;
   while (end > 1 && slice(end - 1, end) === " ") end--;
   return { end, facts: false };
 };
 
 /**
- * One collapsed row of facts within `width`. With `wholeFacts`, a row too wide keeps the whole facts
- * that fit and ends `· …`, as settings values do, so it never cuts inside a fact; only a first fact
- * too wide on its own is clipped.
+ * One collapsed row of facts within `width`. With `wholeFacts`, a row too wide keeps the whole facts that fit and ends `· …`, as settings values do, so it
+ * never cuts inside a fact; only a first fact too wide on its own is clipped.
  */
-const clippedFactRow = (
-  spans: ReadonlyArray<FactSpan>,
-  width: number,
-  theme: FactTheme,
-  { indent = 0, wholeFacts = false }: FactRowOptions,
-): string => {
+const clippedFactRow = (spans: ReadonlyArray<FactSpan>, width: number, theme: FactTheme, { indent = 0, wholeFacts = false }: FactRowOptions): string => {
   const lead = pad(indent);
   const text = Arr.join(
     Arr.map(spans, ([part]) => part),
@@ -260,26 +216,14 @@ const clippedFactRow = (
       return `${lead}${paintRange(spans, 0, cut.end, theme)}${color === undefined ? "…" : theme.fg(color, "…")}`;
     }
   }
-  if (kept === -1)
-    return clipToWidth(`${lead}${paintRange(spans, 0, Number.POSITIVE_INFINITY, theme)}`, width);
+  if (kept === -1) return clipToWidth(`${lead}${paintRange(spans, 0, Number.POSITIVE_INFINITY, theme)}`, width);
   const color = colorAt(spans, kept);
   return `${lead}${paintRange(spans, 0, kept, theme)}${color === undefined ? CLIPPED_FACTS : theme.fg(color, CLIPPED_FACTS)}`;
 };
 
-/**
- * A row of facts: expanded, wrapped by {@link hangingLines} so every fact shows; collapsed, one row
- * clipped to `width`.
- */
-export const factRowLines = (
-  spans: ReadonlyArray<FactSpan>,
-  width: number,
-  theme: FactTheme,
-  expanded: boolean,
-  options: FactRowOptions = {},
-): string[] =>
-  expanded
-    ? hangingLines(spans, width, theme, options)
-    : [clippedFactRow(spans, width, theme, options)];
+/** A row of facts: expanded, wrapped by {@link hangingLines} so every fact shows; collapsed, one row clipped to `width`. */
+export const factRowLines = (spans: ReadonlyArray<FactSpan>, width: number, theme: FactTheme, expanded: boolean, options: FactRowOptions = {}): string[] =>
+  expanded ? hangingLines(spans, width, theme, options) : [clippedFactRow(spans, width, theme, options)];
 
 /** One agent in a block list: its name and state, then the words it wrote or a short note. */
 export interface AgentTextBlock {
@@ -296,12 +240,7 @@ export interface AgentTextBlock {
 }
 
 /** Agent blocks as reports, questions, and messages share them: `✓ name · status`, then its words. */
-export const agentTextBlockLines = (
-  blocks: ReadonlyArray<AgentTextBlock>,
-  width: number,
-  theme: Pick<Theme, "fg" | "bold">,
-  expanded: boolean,
-): string[] => {
+export const agentTextBlockLines = (blocks: ReadonlyArray<AgentTextBlock>, width: number, theme: Pick<Theme, "fg" | "bold">, expanded: boolean): string[] => {
   const safeWidth = Math.max(1, width);
   return Arr.flatMap(blocks, (block) => {
     const heading = factRowLines(
@@ -318,9 +257,7 @@ export const agentTextBlockLines = (
     return [
       ...heading,
       ...authoredTextLines(block.text, safeWidth, theme, { expanded, verbatim: block.verbatim }),
-      ...Arr.flatMap(block.notes ?? [], (note) =>
-        indentedLines(paintFacts(theme, sanitizeTerminalLine(note), "muted"), safeWidth),
-      ),
+      ...Arr.flatMap(block.notes ?? [], (note) => indentedLines(paintFacts(theme, sanitizeTerminalLine(note), "muted"), safeWidth)),
     ];
   });
 };

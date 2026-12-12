@@ -10,15 +10,7 @@ import { yieldUntil } from "pi-cosmic-core/testing";
 import { SubagentRuntimeClosedError } from "../../src/run/errors.ts";
 import { SubagentService, type SubagentServiceContract } from "../../src/run/service.ts";
 import { request, withService, yieldTurns } from "./fixtures/service-harness.ts";
-import {
-  canonicalizeGate,
-  completedWriter,
-  pauseAt,
-  repoWriter,
-  settledOutcome,
-  stoppedWriter,
-  workspaceFixture,
-} from "./fixtures/workspace-engine.ts";
+import { canonicalizeGate, completedWriter, pauseAt, repoWriter, settledOutcome, stoppedWriter, workspaceFixture } from "./fixtures/workspace-engine.ts";
 
 type Fixture = ReturnType<typeof workspaceFixture>;
 
@@ -30,8 +22,7 @@ const completesPromptly = <A, E>(effect: Effect.Effect<A, E>) =>
     return yield* Fiber.join(fiber);
   });
 
-const sharedWriter = (cwd: string) =>
-  repoWriter({ cwd, writerWorkspaceModeOverride: "shared-checkout" });
+const sharedWriter = (cwd: string) => repoWriter({ cwd, writerWorkspaceModeOverride: "shared-checkout" });
 
 /** Unrelated runs and listings must never wait for a workspace's engine work. */
 const unrelatedWorkProceeds = (service: SubagentServiceContract, otherId: string, name: string) =>
@@ -104,9 +95,7 @@ describe("workspace engine work outside the run lock", () => {
       // A reader elsewhere starts; one in the half-written target waits, and none resumes there.
       const elsewhere = yield* completesPromptly(service.start(request({ cwd: "/elsewhere" })));
       const reader = yield* Effect.forkChild(service.start(request({ cwd: "/repo/src" })));
-      expect(yield* completesPromptly(service.resume(resident.id).pipe(Effect.flip))).toMatchObject(
-        { code: "workspace_operation_in_progress" },
-      );
+      expect(yield* completesPromptly(service.resume(resident.id).pipe(Effect.flip))).toMatchObject({ code: "workspace_operation_in_progress" });
       yield* yieldTurns(50);
       expect(reader.pollUnsafe()).toBeUndefined();
       yield* Deferred.succeed(gate.release, undefined);
@@ -123,9 +112,7 @@ describe("workspace engine work outside the run lock", () => {
     return withService(f.layer, function* (service) {
       const writer = yield* stoppedWriter(service);
       const gate = yield* gateEngine(f, "discard");
-      const discarding = yield* service
-        .workspaceDiscard(writer.workspaceId!)
-        .pipe(Effect.forkChild);
+      const discarding = yield* service.workspaceDiscard(writer.workspaceId!).pipe(Effect.forkChild);
       yield* Deferred.await(gate.entered);
       const reader = yield* Effect.forkChild(service.start(request({ cwd: writer.cwd })));
       yield* yieldTurns(50);
@@ -151,9 +138,7 @@ describe("workspace engine work outside the run lock", () => {
       gate.pause = paused.pause;
       const launching = yield* service.start(sharedWriter(writer.cwd)).pipe(Effect.forkChild);
       yield* Deferred.await(paused.entered);
-      expect(
-        yield* completesPromptly(service.workspaceDiscard(id).pipe(Effect.flip)),
-      ).toMatchObject({ code: "workspace_process_unsettled" });
+      expect(yield* completesPromptly(service.workspaceDiscard(id).pipe(Effect.flip))).toMatchObject({ code: "workspace_process_unsettled" });
       expect(f.entries.get(id)?.status).toBe("active");
       yield* Deferred.succeed(paused.release, undefined);
       yield* service.stop((yield* Fiber.join(launching)).id);
@@ -162,56 +147,38 @@ describe("workspace engine work outside the run lock", () => {
     });
   });
 
-  it.effect(
-    "keeps unrelated runs responsive while a completed writer's workspace is discarded",
-    () => {
-      const f = workspaceFixture();
-      f.hooks.workerChanges = { changedPaths: [], uncapturedPaths: [], diffStat: [] };
-      return withService(f.layer, function* (service) {
-        const other = yield* service.start(request({ cwd: "/elsewhere" }));
-        const gate = yield* gateEngine(f, "discard");
-        const writer = yield* completedWriter(service, f);
-        yield* Deferred.await(gate.entered);
-        yield* unrelatedWorkProceeds(service, other.id, "unrelated");
-        expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({
-          code: "workspace_operation_in_progress",
-        });
-        yield* Deferred.succeed(gate.release, undefined);
-        expect(yield* settledOutcome(service, writer.id)).toEqual({ status: "auto-discarded" });
-        expect(f.entries.get(writer.workspaceId!)?.status).toBe("discarded");
-      });
-    },
-  );
+  it.effect("keeps unrelated runs responsive while a completed writer's workspace is discarded", () => {
+    const f = workspaceFixture();
+    f.hooks.workerChanges = { changedPaths: [], uncapturedPaths: [], diffStat: [] };
+    return withService(f.layer, function* (service) {
+      const other = yield* service.start(request({ cwd: "/elsewhere" }));
+      const gate = yield* gateEngine(f, "discard");
+      const writer = yield* completedWriter(service, f);
+      yield* Deferred.await(gate.entered);
+      yield* unrelatedWorkProceeds(service, other.id, "unrelated");
+      expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({ code: "workspace_operation_in_progress" });
+      yield* Deferred.succeed(gate.release, undefined);
+      expect(yield* settledOutcome(service, writer.id)).toEqual({ status: "auto-discarded" });
+      expect(f.entries.get(writer.workspaceId!)?.status).toBe("discarded");
+    });
+  });
 
   it.effect("refuses or queues other operations on a workspace its engine work holds", () => {
     const f = workspaceFixture();
     return withService(f.layer, function* (service) {
       const writer = yield* service.start(repoWriter());
-      const reader = yield* service.startSessionOwnedFrom(
-        writer.id,
-        request({ cwd: writer.cwd, writeIntent: "read-only" }),
-      );
+      const reader = yield* service.startSessionOwnedFrom(writer.id, request({ cwd: writer.cwd, writeIntent: "read-only" }));
       yield* service.stop(writer.id);
       const id = writer.workspaceId!;
       const gate = yield* gateEngine(f, "discard");
       const discarding = yield* service.workspaceDiscard(id).pipe(Effect.forkChild);
       yield* Deferred.await(gate.entered);
       const busy = { code: "workspace_operation_in_progress" };
-      expect(yield* completesPromptly(service.workspaceApply(id).pipe(Effect.flip))).toMatchObject(
-        busy,
-      );
-      expect(yield* completesPromptly(service.resume(writer.id).pipe(Effect.flip))).toMatchObject(
-        busy,
-      );
-      expect(
-        yield* completesPromptly(
-          service.agentSend({ kind: "main" }, writer.id, "Continue.").pipe(Effect.flip),
-        ),
-      ).toMatchObject(busy);
+      expect(yield* completesPromptly(service.workspaceApply(id).pipe(Effect.flip))).toMatchObject(busy);
+      expect(yield* completesPromptly(service.resume(writer.id).pipe(Effect.flip))).toMatchObject(busy);
+      expect(yield* completesPromptly(service.agentSend({ kind: "main" }, writer.id, "Continue.").pipe(Effect.flip))).toMatchObject(busy);
       // A run whose directory the discard is removing can't resume into it.
-      expect(yield* completesPromptly(service.resume(reader.id).pipe(Effect.flip))).toMatchObject(
-        busy,
-      );
+      expect(yield* completesPromptly(service.resume(reader.id).pipe(Effect.flip))).toMatchObject(busy);
       // A second discard queues behind the first instead of interleaving with its engine work.
       const second = yield* Effect.forkChild(service.workspaceDiscard(id).pipe(Effect.exit));
       yield* yieldTurns(50);
@@ -220,9 +187,7 @@ describe("workspace engine work outside the run lock", () => {
       yield* Fiber.join(discarding);
       yield* Fiber.join(second);
       expect(f.entries.get(id)?.status).toBe("discarded");
-      expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_finished",
-      });
+      expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({ code: "workspace_finished" });
     });
   });
 
@@ -232,9 +197,7 @@ describe("workspace engine work outside the run lock", () => {
       const writer = yield* stoppedWriter(service);
       const id = writer.workspaceId!;
       f.hooks.failDiscard = true;
-      expect(yield* service.workspaceDiscard(id).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_operation_failed",
-      });
+      expect(yield* service.workspaceDiscard(id).pipe(Effect.flip)).toMatchObject({ code: "workspace_operation_failed" });
       // Neither the hold nor the exclusion outlives the failure.
       const reader = yield* completesPromptly(service.start(request({ cwd: writer.cwd })));
       yield* service.stop(reader.id);
@@ -275,9 +238,7 @@ describe("workspace engine work outside the run lock", () => {
       yield* Deferred.succeed(gate.release, undefined);
       yield* Fiber.join(cancelling);
       expect(f.entries.get(id)?.status).toBe("integrated");
-      expect(yield* service.workspaceApply(id).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_finished",
-      });
+      expect(yield* service.workspaceApply(id).pipe(Effect.flip)).toMatchObject({ code: "workspace_finished" });
     });
   });
 

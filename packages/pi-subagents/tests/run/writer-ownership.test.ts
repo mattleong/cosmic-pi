@@ -20,93 +20,58 @@ import {
   withService,
 } from "./fixtures/service-harness.ts";
 
-const leaseFixture = (
-  leases: Parameters<typeof fakeWriterLeaseLayer>[0],
-  fake = fakeChildLayer(),
-) => localServiceFixture({}, fake, profileLayerFor({}), fakeWriterLeaseLayer(leases));
+const leaseFixture = (leases: Parameters<typeof fakeWriterLeaseLayer>[0], fake = fakeChildLayer()) =>
+  localServiceFixture({}, fake, profileLayerFor({}), fakeWriterLeaseLayer(leases));
 
-const writer = (name: string, overrides: Partial<StartSubagentRequest> = {}) =>
-  request({ name, writeIntent: "writer", ...overrides });
+const writer = (name: string, overrides: Partial<StartSubagentRequest> = {}) => request({ name, writeIntent: "writer", ...overrides });
 
 describe("SubagentService", () => {
-  it.effect(
-    "quarantines a spawn-started writer when a failed local native acquisition owns uncertain cleanup",
-    () => {
-      const counts = leaseCounts();
-      const driver: BackendDriver = {
-        preflight: () => Effect.void,
-        spawn: () =>
-          Effect.gen(function* () {
-            yield* Effect.addFinalizer(() =>
-              Effect.fail(
-                SubagentProcessError.make({
-                  operation: "finalize local native launch",
-                  code: "process_cleanup_unconfirmed",
-                  message: "Fixture applied start and failed rollback cleanup.",
-                }),
-              ).pipe(Effect.orDie),
-            );
-            return yield* SubagentProcessError.make({
-              operation: "launch local native agent",
-              code: "transport_outcome_uncertain",
-              message: "Fixture local native start may have applied.",
-            });
-          }),
-      };
-      const { projections, layer } = driverServiceFixture(
-        driver,
-        {},
-        profileLayerFor({}),
-        fakeWriterLeaseLayer({ counts }),
-      );
-      return withService(layer, function* (service) {
-        const failure = yield* service
-          .start(
-            request({
-              writeIntent: "writer",
-              name: "uncertain-local-writer",
-            }),
-          )
-          .pipe(Effect.flip);
-        expect(failure).toMatchObject({ code: "transport_outcome_uncertain" });
-        expect(counts.release).toBe(0);
-        expect(projections.at(-1)?.runs[0]).toMatchObject({
-          state: "failed",
-          cleanup: {
-            disposition: "quarantined",
-            recovery: "manual",
-            diagnostic: { phase: "backend-scope" },
-          },
-          writerCleanupQuarantined: true,
-        });
-        const conflict = yield* service
-          .start(
-            request({
-              name: "replacement",
-              writeIntent: "writer",
-            }),
-          )
-          .pipe(Effect.flip);
-        expect(conflict).toBeInstanceOf(SubagentWriterConflictError);
+  it.effect("quarantines a spawn-started writer when a failed local native acquisition owns uncertain cleanup", () => {
+    const counts = leaseCounts();
+    const driver: BackendDriver = {
+      preflight: () => Effect.void,
+      spawn: () =>
+        Effect.gen(function* () {
+          yield* Effect.addFinalizer(() =>
+            Effect.fail(
+              SubagentProcessError.make({
+                operation: "finalize local native launch",
+                code: "process_cleanup_unconfirmed",
+                message: "Fixture applied start and failed rollback cleanup.",
+              }),
+            ).pipe(Effect.orDie),
+          );
+          return yield* SubagentProcessError.make({
+            operation: "launch local native agent",
+            code: "transport_outcome_uncertain",
+            message: "Fixture local native start may have applied.",
+          });
+        }),
+    };
+    const { projections, layer } = driverServiceFixture(driver, {}, profileLayerFor({}), fakeWriterLeaseLayer({ counts }));
+    return withService(layer, function* (service) {
+      const failure = yield* service.start(request({ writeIntent: "writer", name: "uncertain-local-writer" })).pipe(Effect.flip);
+      expect(failure).toMatchObject({ code: "transport_outcome_uncertain" });
+      expect(counts.release).toBe(0);
+      expect(projections.at(-1)?.runs[0]).toMatchObject({
+        state: "failed",
+        cleanup: { disposition: "quarantined", recovery: "manual", diagnostic: { phase: "backend-scope" } },
+        writerCleanupQuarantined: true,
       });
-    },
-  );
+      const conflict = yield* service.start(request({ name: "replacement", writeIntent: "writer" })).pipe(Effect.flip);
+      expect(conflict).toBeInstanceOf(SubagentWriterConflictError);
+    });
+  });
 
   it.effect("shuts down without waiting for pre-ownership writer acquisition", () =>
     Effect.gen(function* () {
       const acquireGate = yield* Deferred.make<void>();
       const acquireStarted = yield* Deferred.make<void>();
       const counts = leaseCounts();
-      const { fake, layer } = leaseFixture({
-        acquireGate,
-        counts,
-        onAcquireStarted: () => Deferred.doneUnsafe(acquireStarted, Effect.void),
-      });
+      const { fake, layer } = leaseFixture({ acquireGate, counts, onAcquireStarted: () => Deferred.doneUnsafe(acquireStarted, Effect.void) });
 
       yield* withService(layer, function* (service) {
-        yield* service
-          .startSessionOwned(writer("shutdown-start-boundary"))
-          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* service.startSessionOwned(writer("shutdown-start-boundary")).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* Deferred.await(acquireStarted);
       });
 
@@ -128,13 +93,9 @@ describe("SubagentService", () => {
       });
 
       yield* withService(layer, function* (service) {
-        const starting = yield* service
-          .start(writer("commit-interrupted-writer"))
-          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const starting = yield* service.start(writer("commit-interrupted-writer")).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* Deferred.await(acquireStarted);
-        const interrupting = yield* Fiber.interrupt(starting).pipe(
-          Effect.forkScoped({ startImmediately: true }),
-        );
+        const interrupting = yield* Fiber.interrupt(starting).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* Effect.yieldNow;
         yield* Deferred.succeed(acquireGate, undefined);
         yield* Fiber.join(interrupting);
@@ -178,13 +139,7 @@ describe("SubagentService", () => {
       const run = yield* service.start(writer("ordered-writer"));
       expect(order).toEqual(["lease-acquire", "lease-spawn-started", "spawn"]);
       yield* service.stop(run.id);
-      expect(order).toEqual([
-        "lease-acquire",
-        "lease-spawn-started",
-        "spawn",
-        "backend",
-        "lease-release",
-      ]);
+      expect(order).toEqual(["lease-acquire", "lease-spawn-started", "spawn", "backend", "lease-release"]);
     });
   });
 
@@ -205,9 +160,7 @@ describe("SubagentService", () => {
       expect(failure).toMatchObject({ code: "writer_lease_mark_failed" });
       expect(order).toEqual(["lease-acquire", "lease-mark-attempt", "lease-release"]);
       expect(fake.controls).toHaveLength(0);
-      expect(yield* runViews(service)).toEqual([
-        expect.objectContaining({ name: "mark-failure-writer", state: "failed" }),
-      ]);
+      expect(yield* runViews(service)).toEqual([expect.objectContaining({ name: "mark-failure-writer", state: "failed" })]);
     });
   });
 
@@ -221,16 +174,10 @@ describe("SubagentService", () => {
       expect(counts.release).toBe(1);
       expect(stopped).toMatchObject({
         state: "stopped",
-        cleanup: {
-          disposition: "quarantined",
-          recovery: "manual",
-          diagnostic: { phase: "writer-lease" },
-        },
+        cleanup: { disposition: "quarantined", recovery: "manual", diagnostic: { phase: "writer-lease" } },
         writerCleanupQuarantined: true,
       });
-      const conflict = yield* service
-        .start(writer("blocked-after-release-failure"))
-        .pipe(Effect.flip);
+      const conflict = yield* service.start(writer("blocked-after-release-failure")).pipe(Effect.flip);
       expect(conflict).toBeInstanceOf(SubagentWriterConflictError);
       expect(conflict).toMatchObject({ activeId: run.id });
       expect(fake.controls).toHaveLength(1);
@@ -241,9 +188,7 @@ describe("SubagentService", () => {
     const order: string[] = [];
     const { layer } = leaseFixture(
       { onRelease: (lease) => void order.push(`lease-${lease.runId}`) },
-      fakeChildLayer(Effect.void, {
-        onRelease: (index) => void order.push(`backend-${index}`),
-      }),
+      fakeChildLayer(Effect.void, { onRelease: (index) => void order.push(`backend-${index}`) }),
     );
     return Effect.gen(function* () {
       const ids = yield* withService(layer, function* (service) {
@@ -260,30 +205,27 @@ describe("SubagentService", () => {
     });
   });
 
-  it.effect(
-    "shares one cwd lease across shared-checkout writers, resumes included, until the last",
-    () => {
-      const counts = leaseCounts();
-      const { fake, layer } = leaseFixture({ counts });
-      return withService(layer, function* (service) {
-        const first = yield* service.start(writer("shared-first"));
-        const second = yield* service.start(writer("shared-peer"));
-        expect(second.state).toBe("running");
-        yield* completeLocalRun(service, fake.controls[0]!, first.id);
-        expect(counts.release).toBe(0);
+  it.effect("shares one cwd lease across shared-checkout writers, resumes included, until the last", () => {
+    const counts = leaseCounts();
+    const { fake, layer } = leaseFixture({ counts });
+    return withService(layer, function* (service) {
+      const first = yield* service.start(writer("shared-first"));
+      const second = yield* service.start(writer("shared-peer"));
+      expect(second.state).toBe("running");
+      yield* completeLocalRun(service, fake.controls[0]!, first.id);
+      expect(counts.release).toBe(0);
 
-        const resumed = yield* service.resume(first.id, "Continue on the first file.");
-        expect(resumed.state).toBe("running");
-        expect(fake.controls).toHaveLength(3);
-        expect(counts.acquire).toBe(1);
-        expect(counts.mark).toBe(1);
-        yield* service.stop(first.id);
-        expect(counts.release).toBe(0);
-        yield* service.stop(second.id);
-        expect(counts.release).toBe(1);
-      });
-    },
-  );
+      const resumed = yield* service.resume(first.id, "Continue on the first file.");
+      expect(resumed.state).toBe("running");
+      expect(fake.controls).toHaveLength(3);
+      expect(counts.acquire).toBe(1);
+      expect(counts.mark).toBe(1);
+      yield* service.stop(first.id);
+      expect(counts.release).toBe(0);
+      yield* service.stop(second.id);
+      expect(counts.release).toBe(1);
+    });
+  });
 
   it.effect("refuses a writer when another process holds the cwd's writer lease", () => {
     const counts = leaseCounts();

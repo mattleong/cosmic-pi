@@ -32,29 +32,14 @@ const preview = {
   toolCallTiming: false,
 };
 const builtin = builtinToolInfo("codemode").sourceInfo;
-const foreign = {
-  source: "other",
-  path: "/foreign.ts",
-  scope: "user",
-  origin: "top-level",
-} as const;
-const info = (sourceInfo: ToolInfo["sourceInfo"] = builtin): ToolInfo => ({
-  ...builtinToolInfo("codemode"),
-  sourceInfo,
-});
+const foreign = { source: "other", path: "/foreign.ts", scope: "user", origin: "top-level" } as const;
+const info = (sourceInfo: ToolInfo["sourceInfo"] = builtin): ToolInfo => ({ ...builtinToolInfo("codemode"), sourceInfo });
 const downstream: ToolRenderers = {
   renderCall: () => new Text("NATIVE_CALL_RETAINED", 0, 0),
   renderResult: (result) => new Text(resultText(result.content), 0, 0),
 };
-const running = {
-  content: [],
-  details: {
-    calls: [{ id: "private/1", name: "read", args: '{"path":"a.ts"}', status: "running" }],
-  },
-};
-function fixture(
-  load: (attempt: number) => Effect.Effect<CodePreviewSettings> = () => Effect.succeed(preview),
-) {
+const running = { content: [], details: { calls: [{ id: "private/1", name: "read", args: '{"path":"a.ts"}', status: "running" }] } };
+function fixture(load: (attempt: number) => Effect.Effect<CodePreviewSettings> = () => Effect.succeed(preview)) {
   const probe = animationSchedulerProbe();
   let active = ["codemode"];
   let visible: ToolInfo | undefined = info();
@@ -70,26 +55,18 @@ function fixture(
       throw new Error("active names are not renderer policy");
     },
   });
-  const ctx = extensionContextFixture({
-    cwd: "/project",
-    isProjectTrusted: () => true,
-    ui: { notify() {} },
-  });
+  const ctx = extensionContextFixture({ cwd: "/project", isProjectTrusted: () => true, ui: { notify() {} } });
   const registered = codePreviewsWithDependencies(host.pi, {
     makeRuntime: (api) =>
       makePiManagedRuntime(
         api,
         Layer.merge(
           codePreviewApplicationLayer,
-          Layer.succeed(CodePreviewSchedulerService, {
-            defer: () => () => undefined,
-            schedule: (interval, tick) => probe.schedule(interval, tick)!,
-          }),
+          Layer.succeed(CodePreviewSchedulerService, { defer: () => () => undefined, schedule: (interval, tick) => probe.schedule(interval, tick)! }),
         ),
       ),
     registerCommands: () => undefined,
-    loadSettings: () =>
-      load(attempt++).pipe(Effect.tap((value) => Effect.sync(() => setCodePreviewSettings(value)))),
+    loadSettings: () => load(attempt++).pipe(Effect.tap((value) => Effect.sync(() => setCodePreviewSettings(value)))),
     initializeSyntax: () => Effect.void,
     registerRenderers: () => undefined,
   });
@@ -158,105 +135,81 @@ it.effect("a running native codemode row releases replaced arguments and render 
 );
 
 for (const scenario of ["builtin", "inactive", "missing", "foreign", "wrong-builtin-path"] as const)
-  it.effect(
-    `native renderer admission respects current ${scenario} metadata without changing selection`,
-    () =>
-      Effect.gen(function* () {
-        const h = fixture();
-        yield* step(() => h.registered);
-        yield* Effect.addFinalizer(() => step(() => h.shutdown()));
-        if (scenario === "inactive") h.active([]);
-        if (scenario === "missing") h.visible(undefined);
-        if (scenario === "foreign") h.visible(info(foreign));
-        if (scenario === "wrong-builtin-path")
-          h.visible(info({ ...builtin, path: "builtin:unrelated" }));
-        const active = h.activeNames();
-        yield* step(() => h.start());
-        assert.deepEqual(h.activeNames(), active);
-        const selected = h.resolve();
-        const admitted = scenario === "builtin" || scenario === "inactive";
-        assert.equal(
-          getCodePreviewToolStatuses().get("codemode")?.state,
-          admitted ? "installed" : scenario === "missing" ? "unavailable" : "skipped-conflict",
-        );
-        const row = createToolPresentationHarness(selected);
-        row.call({ code: "// PROGRAM_RETAINED" }, { expanded: true });
-        const text = Arr.join(row.render(100), "\n");
-        assert.equal(Fn.pipe(text, Str.includes("PROGRAM_RETAINED")), admitted);
-        assert.equal(Fn.pipe(text, Str.includes("NATIVE_CALL_RETAINED")), !admitted);
-        if (!admitted) assert.equal(selected.renderCall, downstream.renderCall);
-      }),
+  it.effect(`native renderer admission respects current ${scenario} metadata without changing selection`, () =>
+    Effect.gen(function* () {
+      const h = fixture();
+      yield* step(() => h.registered);
+      yield* Effect.addFinalizer(() => step(() => h.shutdown()));
+      if (scenario === "inactive") h.active([]);
+      if (scenario === "missing") h.visible(undefined);
+      if (scenario === "foreign") h.visible(info(foreign));
+      if (scenario === "wrong-builtin-path") h.visible(info({ ...builtin, path: "builtin:unrelated" }));
+      const active = h.activeNames();
+      yield* step(() => h.start());
+      assert.deepEqual(h.activeNames(), active);
+      const selected = h.resolve();
+      const admitted = scenario === "builtin" || scenario === "inactive";
+      assert.equal(getCodePreviewToolStatuses().get("codemode")?.state, admitted ? "installed" : scenario === "missing" ? "unavailable" : "skipped-conflict");
+      const row = createToolPresentationHarness(selected);
+      row.call({ code: "// PROGRAM_RETAINED" }, { expanded: true });
+      const text = Arr.join(row.render(100), "\n");
+      assert.equal(Fn.pipe(text, Str.includes("PROGRAM_RETAINED")), admitted);
+      assert.equal(Fn.pipe(text, Str.includes("NATIVE_CALL_RETAINED")), !admitted);
+      if (!admitted) assert.equal(selected.renderCall, downstream.renderCall);
+    }),
   );
 
-it.effect(
-  "native replay keeps its fixed shell and adopts ready presentation through one stable resolver",
-  () =>
-    Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const h = fixture((attempt) =>
-        attempt === 0
-          ? Deferred.succeed(entered, undefined).pipe(
-              Effect.andThen(Deferred.await(release)),
-              Effect.as(preview),
-            )
-          : Effect.succeed(preview),
-      );
-      yield* step(() => h.registered);
-      yield* Effect.addFinalizer(() => step(() => h.shutdown()));
-      const retained = h.resolve();
-      assert.equal(retained.renderShell, "self");
-      const row = createToolPresentationHarness(retained);
-      row.call({ code: "// PROGRAM_RETAINED" }, { expanded: true });
-      assert.ok(Fn.pipe(Arr.join(row.render(100), "\n"), Str.includes("NATIVE_CALL_RETAINED")));
-      const startup = h.start();
-      yield* Deferred.await(entered);
-      assert.ok(Fn.pipe(Arr.join(row.render(100), "\n"), Str.includes("NATIVE_CALL_RETAINED")));
-      yield* Deferred.succeed(release, undefined);
-      yield* step(() => startup);
-      assert.ok(Fn.pipe(Arr.join(row.render(100), "\n"), Str.includes("PROGRAM_RETAINED")));
-      assert.equal(retained.renderShell, "self");
-      yield* step(() => h.start());
-      assert.equal(h.resolvers.length, 1);
-      assert.deepEqual(h.activeNames(), ["codemode"]);
-    }),
+it.effect("native replay keeps its fixed shell and adopts ready presentation through one stable resolver", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const h = fixture((attempt) =>
+      attempt === 0 ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(preview)) : Effect.succeed(preview),
+    );
+    yield* step(() => h.registered);
+    yield* Effect.addFinalizer(() => step(() => h.shutdown()));
+    const retained = h.resolve();
+    assert.equal(retained.renderShell, "self");
+    const row = createToolPresentationHarness(retained);
+    row.call({ code: "// PROGRAM_RETAINED" }, { expanded: true });
+    assert.ok(Fn.pipe(Arr.join(row.render(100), "\n"), Str.includes("NATIVE_CALL_RETAINED")));
+    const startup = h.start();
+    yield* Deferred.await(entered);
+    assert.ok(Fn.pipe(Arr.join(row.render(100), "\n"), Str.includes("NATIVE_CALL_RETAINED")));
+    yield* Deferred.succeed(release, undefined);
+    yield* step(() => startup);
+    assert.ok(Fn.pipe(Arr.join(row.render(100), "\n"), Str.includes("PROGRAM_RETAINED")));
+    assert.equal(retained.renderShell, "self");
+    yield* step(() => h.start());
+    assert.equal(h.resolvers.length, 1);
+    assert.deepEqual(h.activeNames(), ["codemode"]);
+  }),
 );
 
-it.effect(
-  "foreign native ownership appearing during settings I/O retains downstream rendering",
-  () =>
-    Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const h = fixture(() =>
-        Deferred.succeed(entered, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-          Effect.as(preview),
-        ),
-      );
-      yield* step(() => h.registered);
-      yield* Effect.addFinalizer(() => step(() => h.shutdown()));
-      const cold = createToolPresentationHarness(h.resolve());
-      cold.call({ code: "// PROGRAM_RETAINED" }, { expanded: true });
-      const startup = h.start();
-      yield* Deferred.await(entered);
-      h.visible(info(foreign));
-      yield* Deferred.succeed(release, undefined);
-      yield* step(() => startup);
-      assert.ok(Fn.pipe(Arr.join(cold.render(100), "\n"), Str.includes("NATIVE_CALL_RETAINED")));
-      assert.equal(h.resolve().renderCall, downstream.renderCall);
-      assert.equal(getCodePreviewToolStatuses().get("codemode")?.state, "skipped-conflict");
-    }),
+it.effect("foreign native ownership appearing during settings I/O retains downstream rendering", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const h = fixture(() => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(preview)));
+    yield* step(() => h.registered);
+    yield* Effect.addFinalizer(() => step(() => h.shutdown()));
+    const cold = createToolPresentationHarness(h.resolve());
+    cold.call({ code: "// PROGRAM_RETAINED" }, { expanded: true });
+    const startup = h.start();
+    yield* Deferred.await(entered);
+    h.visible(info(foreign));
+    yield* Deferred.succeed(release, undefined);
+    yield* step(() => startup);
+    assert.ok(Fn.pipe(Arr.join(cold.render(100), "\n"), Str.includes("NATIVE_CALL_RETAINED")));
+    assert.equal(h.resolve().renderCall, downstream.renderCall);
+    assert.equal(getCodePreviewToolStatuses().get("codemode")?.state, "skipped-conflict");
+  }),
 );
 
 it.effect("cancelled native startup cannot publish into a retained row after replacement", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();
-    const h = fixture((attempt) =>
-      attempt === 0
-        ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
-        : Effect.succeed(preview),
-    );
+    const h = fixture((attempt) => (attempt === 0 ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)) : Effect.succeed(preview)));
     yield* step(() => h.registered);
     yield* Effect.addFinalizer(() => step(() => h.shutdown()));
     const cold = createToolPresentationHarness(h.resolve());
@@ -279,11 +232,7 @@ for (const ending of ["disabled", "replacement", "shutdown", "failed-reload"] as
       const h = fixture((attempt) =>
         ending === "failed-reload" && attempt > 0
           ? Effect.die("settings unavailable")
-          : Effect.succeed({
-              ...preview,
-              tools: ending === "disabled" && attempt > 0 ? [] : ["codemode"],
-              toolCallCollapsedStyle: "compact",
-            }),
+          : Effect.succeed({ ...preview, tools: ending === "disabled" && attempt > 0 ? [] : ["codemode"], toolCallCollapsedStyle: "compact" }),
       );
       yield* step(() => h.registered);
       yield* Effect.addFinalizer(() => step(() => h.shutdown()));
@@ -319,7 +268,6 @@ for (const ending of ["disabled", "replacement", "shutdown", "failed-reload"] as
       assert.equal(h.probe.scheduled, scheduled);
       assert.deepEqual(h.activeNames(), ["codemode"]);
       assert.equal(h.resolvers.length, 1);
-      if (ending === "disabled" || ending === "shutdown" || ending === "failed-reload")
-        assert.equal(h.resolve().renderCall, downstream.renderCall);
+      if (ending === "disabled" || ending === "shutdown" || ending === "failed-reload") assert.equal(h.resolve().renderCall, downstream.renderCall);
     }),
   );

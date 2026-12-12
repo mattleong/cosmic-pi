@@ -1,18 +1,9 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
-import {
-  defaultCodePreviewPerformanceConfig,
-  defaultCodePreviewSettings,
-  type CodePreviewPerformanceConfig,
-} from "./defaults";
+import { defaultCodePreviewPerformanceConfig, defaultCodePreviewSettings, type CodePreviewPerformanceConfig } from "./defaults";
 import type { SettingsLoadProblem } from "./service";
-import {
-  TOOL_CALL_BACKGROUND_MODES,
-  TOOL_CALL_COLLAPSED_STYLES,
-  type CodePreviewSettings,
-  type CodePreviewSettingsSchema,
-} from "./schema";
+import { TOOL_CALL_BACKGROUND_MODES, TOOL_CALL_COLLAPSED_STYLES, type CodePreviewSettings, type CodePreviewSettingsSchema } from "./schema";
 
 export let codePreviewSettings: CodePreviewSettings = defaultCodePreviewSettings;
 
@@ -31,9 +22,7 @@ const SharedPresentationSchema = Schema.Struct({
 });
 /** The appearance every tool row and message in this Pi process shares. */
 export type SharedPresentation = typeof SharedPresentationSchema.Type;
-const decodeSharedPresentation = Schema.decodeUnknownOption(SharedPresentationSchema, {
-  onExcessProperty: "ignore",
-});
+const decodeSharedPresentation = Schema.decodeUnknownOption(SharedPresentationSchema, { onExcessProperty: "ignore" });
 
 export function publishSharedPresentation(settings: SharedPresentation): void {
   globalThis.piCodePreviewsSharedPresentation = Object.freeze({
@@ -44,10 +33,7 @@ export function publishSharedPresentation(settings: SharedPresentation): void {
 
 /** The process-wide appearance, or this copy's settings before any load published one. */
 export function sharedPresentation(): SharedPresentation {
-  return Option.getOrElse(
-    decodeSharedPresentation(globalThis.piCodePreviewsSharedPresentation),
-    () => codePreviewSettings,
-  );
+  return Option.getOrElse(decodeSharedPresentation(globalThis.piCodePreviewsSharedPresentation), () => codePreviewSettings);
 }
 
 export function setCodePreviewSettings(next: CodePreviewSettings): void {
@@ -61,14 +47,11 @@ export function setCodePreviewSettingsProblems(next: readonly SettingsLoadProble
   codePreviewSettingsProblems = freezeSnapshot([...next]);
 }
 
-export function cloneCodePreviewSettings(
-  settings: typeof CodePreviewSettingsSchema.Type,
-): CodePreviewSettings {
+export function cloneCodePreviewSettings(settings: typeof CodePreviewSettingsSchema.Type): CodePreviewSettings {
   return { ...settings, tools: [...settings.tools] };
 }
 
-export let codePreviewPerformanceConfig: CodePreviewPerformanceConfig =
-  defaultCodePreviewPerformanceConfig;
+export let codePreviewPerformanceConfig: CodePreviewPerformanceConfig = defaultCodePreviewPerformanceConfig;
 
 export function setCodePreviewPerformanceConfig(next: CodePreviewPerformanceConfig): void {
   codePreviewPerformanceConfig = Object.freeze({ ...next });

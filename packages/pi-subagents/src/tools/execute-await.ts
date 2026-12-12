@@ -9,14 +9,10 @@ import * as Fiber from "effect/Fiber";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Str from "effect/String";
+import { nonBlankIds } from "./text-fragments.ts";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { MAX_TARGET_RUNS, MAX_TOOL_OUTPUT_CHARS } from "../run/limits.ts";
-import {
-  isTerminalRunState,
-  isParentActionRequiredRun,
-  type SubagentRunView,
-} from "../run/model.ts";
+import { isTerminalRunState, isParentActionRequiredRun, type SubagentRunView } from "../run/model.ts";
 import { NO_AGENT_MESSAGE_ARRIVALS, type AgentMessageArrivals } from "../run/message-watches.ts";
 import type { SubagentAwaitUntil, SubagentRunObservation } from "../run/service.ts";
 import { projectRunCardTree } from "../ui/run-tree-rows.ts";
@@ -24,25 +20,13 @@ import { awaitDetails } from "./details.ts";
 import { formatAwaitProgress, formatAwaitSummary } from "./render-await.ts";
 import { cancelledAwaitContract } from "./contract.ts";
 import { encodeSubagentContract } from "./contract-schema.ts";
-import {
-  formatMessageBlock,
-  formatRunBlocks,
-  runStallOutcome,
-  runViewBlock,
-  runViewOutcome,
-  wholeSavedReport,
-  withInlineReports,
-} from "./run-block.ts";
+import { formatMessageBlock, formatRunBlocks, runStallOutcome, runViewBlock, runViewOutcome, wholeSavedReport, withInlineReports } from "./run-block.ts";
 
-const sameViews = (
-  left: ReadonlyArray<SubagentRunView>,
-  right: ReadonlyArray<SubagentRunView>,
-): boolean => left.length === right.length && Arr.every(left, (run, index) => run === right[index]);
+const sameViews = (left: ReadonlyArray<SubagentRunView>, right: ReadonlyArray<SubagentRunView>): boolean =>
+  left.length === right.length && Arr.every(left, (run, index) => run === right[index]);
 
 const attentionHeadline = (runs: ReadonlyArray<SubagentRunView>): string =>
-  Arr.some(runs, isParentActionRequiredRun)
-    ? "Parent action required; other unfinished subagents continue independently."
-    : "";
+  Arr.some(runs, isParentActionRequiredRun) ? "Parent action required; other unfinished subagents continue independently." : "";
 
 const messageHeadline = (count: number, shown: number, unfinished: boolean): string => {
   if (count === 0) return "";
@@ -59,11 +43,9 @@ const pendingOutcome = (run: SubagentRunView, now: number | undefined) =>
   runViewOutcome(run, false) ?? (now === undefined ? undefined : runStallOutcome(run, now));
 
 /**
- * A finished wait's model text: its summary, then one block per awaited run, which hands over
- * every claimed report, one per other run whose question ended the wait, and one per agent
- * message delivered to the caller during it, while slots remain. Delivered reports whose retained
- * copy is whole follow the blocks while they fit. A running run's block names its run time and
- * stall sign at `now`.
+ * A finished wait's model text: its summary, then one block per awaited run, which hands over every claimed report, one per other run whose question ended the
+ * wait, and one per agent message delivered to the caller during it, while slots remain. Delivered reports whose retained copy is whole follow the blocks while
+ * they fit. A running run's block names its run time and stall sign at `now`.
  */
 export const awaitResultText = (
   summary: string,
@@ -74,10 +56,7 @@ export const awaitResultText = (
 ): string => {
   const shownQuestions = questions.slice(0, Math.max(0, MAX_TARGET_RUNS - observations.length));
   const unshown = questions.length - shownQuestions.length;
-  const shownMessages = messages.arrivals.slice(
-    0,
-    Math.max(0, MAX_TARGET_RUNS - observations.length - shownQuestions.length),
-  );
+  const shownMessages = messages.arrivals.slice(0, Math.max(0, MAX_TARGET_RUNS - observations.length - shownQuestions.length));
   const blocks = formatRunBlocks(
     [
       summary,
@@ -93,11 +72,7 @@ export const awaitResultText = (
     ],
     [
       ...Arr.map(observations, ({ run, completionReceipt }) =>
-        runViewBlock(
-          run,
-          completionReceipt === undefined ? pendingOutcome(run, now) : runViewOutcome(run, true),
-          now,
-        ),
+        runViewBlock(run, completionReceipt === undefined ? pendingOutcome(run, now) : runViewOutcome(run, true), now),
       ),
       ...Arr.map(shownQuestions, (run) => runViewBlock(run, runViewOutcome(run, false), now)),
     ],
@@ -105,45 +80,30 @@ export const awaitResultText = (
   );
   return withInlineReports(
     blocks,
-    Arr.map(observations, ({ run, completionReceipt }) =>
-      completionReceipt !== undefined && run.state === "completed"
-        ? wholeSavedReport(run)
-        : undefined,
-    ),
+    Arr.map(observations, ({ run, completionReceipt }) => (completionReceipt !== undefined && run.state === "completed" ? wholeSavedReport(run) : undefined)),
     MAX_TOOL_OUTPUT_CHARS,
   );
 };
 
 /** Calls `onInterruption` with the time on the effect's clock when the effect is interrupted. */
-export const observeAwaitInterruption = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-  onInterruption?: (now: number) => void,
-): Effect.Effect<A, E, R> =>
+export const observeAwaitInterruption = <A, E, R>(effect: Effect.Effect<A, E, R>, onInterruption?: (now: number) => void): Effect.Effect<A, E, R> =>
   onInterruption
     ? Effect.uninterruptibleMask((restore) =>
         restore(effect).pipe(
           Effect.onExit((exit) =>
-            Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
-              ? Effect.map(Clock.currentTimeMillis, onInterruption)
-              : Effect.void,
+            Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? Effect.map(Clock.currentTimeMillis, onInterruption) : Effect.void,
           ),
         ),
       )
     : effect;
 
-/**
- * Ends a proxied wait whose answer never arrived by a deadline: the wait is interrupted, which
- * cancels it at the root, after `onExpired` records why.
- */
+/** Ends a proxied wait whose answer never arrived by a deadline: the wait is interrupted, which cancels it at the root, after `onExpired` records why. */
 export interface ProxyWaitBackstop {
   readonly seconds: number;
   readonly onExpired: () => void;
 }
 
-export const withProxyWaitBackstop = <A, E, R>(
-  wait: Effect.Effect<A, E, R>,
-  backstop: ProxyWaitBackstop | undefined,
-): Effect.Effect<A, E, R> =>
+export const withProxyWaitBackstop = <A, E, R>(wait: Effect.Effect<A, E, R>, backstop: ProxyWaitBackstop | undefined): Effect.Effect<A, E, R> =>
   backstop
     ? wait.pipe(
         Effect.timeoutOrElse({
@@ -154,14 +114,11 @@ export const withProxyWaitBackstop = <A, E, R>(
     : wait;
 
 /** Why a wait ended before its targets finished; children keep running in every case. */
-export type AwaitEnding =
-  | { readonly kind: "cancelled" }
-  | { readonly kind: "timed_out"; readonly seconds: number }
-  | { readonly kind: "user_input" };
+export type AwaitEnding = { readonly kind: "cancelled" } | { readonly kind: "timed_out"; readonly seconds: number } | { readonly kind: "user_input" };
 
 /**
- * A timed wait's hand-off to its timeout. The wait calls `enterDelivery` before it consumes
- * anything; false means the timeout already ended it, so it must deliver nothing.
+ * A timed wait's hand-off to its timeout. The wait calls `enterDelivery` before it consumes anything; false means the timeout already ended it, so it must
+ * deliver nothing.
  */
 export interface AwaitDeadline {
   readonly enterDelivery: () => boolean;
@@ -185,11 +142,9 @@ const deliveryGate = () => {
 };
 
 /**
- * Bounds a wait by its timeout on the effect's clock. At the timeout a wait that hasn't begun
- * delivering is interrupted and its cleanup awaited, so released completion claims settle before
- * the ending is reported; one already delivering finishes, so a timeout never splits a delivery.
- * A wait that still finished, or failed for another reason during that cleanup, reports that
- * instead, and so does one whose caller is interrupted meanwhile.
+ * Bounds a wait by its timeout on the effect's clock. At the timeout a wait that hasn't begun delivering is interrupted and its cleanup awaited, so released
+ * completion claims settle before the ending is reported; one already delivering finishes, so a timeout never splits a delivery. A wait that still finished, or
+ * failed for another reason during that cleanup, reports that instead, and so does one whose caller is interrupted meanwhile.
  */
 export const awaitWithinTimeout = <A, E, R>(
   wait: (deadline: AwaitDeadline) => Effect.Effect<A, E, R>,
@@ -199,9 +154,7 @@ export const awaitWithinTimeout = <A, E, R>(
     Effect.gen(function* () {
       const gate = deliveryGate();
       const waiting = yield* Effect.forkChild(restore(wait(gate)));
-      let settled = yield* restore(
-        Fiber.await(waiting).pipe(Effect.timeoutOption(Duration.seconds(timeoutSeconds))),
-      ).pipe(Effect.exit);
+      let settled = yield* restore(Fiber.await(waiting).pipe(Effect.timeoutOption(Duration.seconds(timeoutSeconds)))).pipe(Effect.exit);
       // Expired in the step that observed the timeout, so the wait can't begin delivering after.
       if (Exit.isSuccess(settled) && Option.isNone(settled.value) && !gate.expire())
         settled = yield* restore(Fiber.await(waiting).pipe(Effect.asSome)).pipe(Effect.exit);
@@ -209,51 +162,29 @@ export const awaitWithinTimeout = <A, E, R>(
       if (finished === undefined) yield* Fiber.interrupt(waiting);
       const exit = finished ?? (yield* Fiber.await(waiting));
       if (Exit.isSuccess(exit)) return Result.succeed(exit.value);
-      if (finished !== undefined || !Cause.hasInterruptsOnly(exit.cause))
-        return yield* Effect.failCause(exit.cause);
+      if (finished !== undefined || !Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.failCause(exit.cause);
       // The caller's own interruption stays an interruption.
       if (Exit.isFailure(settled)) return yield* Effect.failCause(settled.cause);
       return Result.fail<AwaitEnding>({ kind: "timed_out", seconds: timeoutSeconds });
     }),
   );
 
-export function awaitExecutionFor(
-  ids: ReadonlyArray<string>,
-  until: SubagentAwaitUntil,
-  onUpdate?: AgentToolUpdateCallback<unknown>,
-) {
-  const requestedIds = [
-    ...new Set(
-      Arr.flatMap(ids, (id) => {
-        const trimmed = Str.trim(id);
-        return trimmed ? [trimmed] : [];
-      }),
-    ),
-  ].slice(0, MAX_TARGET_RUNS);
+export function awaitExecutionFor(ids: ReadonlyArray<string>, until: SubagentAwaitUntil, onUpdate?: AgentToolUpdateCallback<unknown>) {
+  const requestedIds = [...new Set(nonBlankIds(ids))].slice(0, MAX_TARGET_RUNS);
   let latestRuns: ReadonlyArray<SubagentRunView> = [];
   let contextRuns: ReadonlyArray<SubagentRunView> = [];
   let lastUpdate = "";
-  let reported:
-    | { readonly runs: typeof latestRuns; readonly context: typeof contextRuns }
-    | undefined;
+  let reported: { readonly runs: typeof latestRuns; readonly context: typeof contextRuns } | undefined;
   let interrupted = false;
   /** When the wait was interrupted, on the clock that stamps run activity, if known. */
   let interruptedAt: number | undefined;
   const deliveryAttemptedIds = new Set<string>();
   const visibleContextRuns = (runs: ReadonlyArray<SubagentRunView>) =>
-    Arr.map(projectRunCardTree(contextRuns), (row) => row.run).slice(
-      0,
-      Math.max(0, MAX_TARGET_RUNS - runs.length),
-    );
+    Arr.map(projectRunCardTree(contextRuns), (row) => row.run).slice(0, Math.max(0, MAX_TARGET_RUNS - runs.length));
   // Partial results show the awaited hierarchy; only the summary reaches the model.
-  const progressText = (runs: ReadonlyArray<SubagentRunView>) =>
-    formatAwaitProgress(runs, until, visibleContextRuns(runs));
-  const progressSummary = (runs: ReadonlyArray<SubagentRunView>) =>
-    formatAwaitSummary(runs, until, contextRuns);
-  const update = (
-    runs: ReadonlyArray<SubagentRunView>,
-    projection?: ReadonlyArray<SubagentRunView>,
-  ) => {
+  const progressText = (runs: ReadonlyArray<SubagentRunView>) => formatAwaitProgress(runs, until, visibleContextRuns(runs));
+  const progressSummary = (runs: ReadonlyArray<SubagentRunView>) => formatAwaitSummary(runs, until, contextRuns);
+  const update = (runs: ReadonlyArray<SubagentRunView>, projection?: ReadonlyArray<SubagentRunView>) => {
     latestRuns = runs;
     const scope = projection ?? runs;
     const targetIds = new Set(Arr.map(runs, (run) => run.id));
@@ -272,37 +203,24 @@ export function awaitExecutionFor(
     // Without a consumer, only the latest observation is kept for the result.
     if (!onUpdate) return;
     // Frozen views keep their identity while unchanged, so the same views give the same details.
-    if (reported && sameViews(runs, reported.runs) && sameViews(contextRuns, reported.context))
-      return;
+    if (reported && sameViews(runs, reported.runs) && sameViews(contextRuns, reported.context)) return;
     reported = { runs, context: contextRuns };
-    const details = awaitDetails({
-      runs,
-      contextRuns,
-      awaitedRunIds: requestedIds,
-      awaitUntil: until,
-    });
+    const details = awaitDetails({ runs, contextRuns, awaitedRunIds: requestedIds, awaitUntil: until });
     const key = JSON.stringify(details);
     if (key === lastUpdate) return;
     lastUpdate = key;
     onUpdate({ content: [{ type: "text", text: progressText(runs) }], details });
   };
   /**
-   * Builds and publishes the result of a wait that ended before its outcomes. `now` is when it
-   * ended on the Effect clock, for stall signs; without it there are none.
+   * Builds and publishes the result of a wait that ended before its outcomes. `now` is when it ended on the Effect clock, for stall signs; without it there are
+   * none.
    */
-  const ended = (
-    now: number | undefined,
-    proxyCleanupUnconfirmed: boolean,
-    ending: AwaitEnding,
-  ): AgentToolResult<unknown> => {
+  const ended = (now: number | undefined, proxyCleanupUnconfirmed: boolean, ending: AwaitEnding): AgentToolResult<unknown> => {
     const unfinished = Arr.countBy(latestRuns, (run) => !isTerminalRunState(run.state));
     const timedOutSeconds = ending.kind === "timed_out" ? ending.seconds : undefined;
     const reason = Match.value(ending).pipe(
       Match.when({ kind: "timed_out" }, ({ seconds }) => `Await timed out after ${seconds}s`),
-      Match.when(
-        { kind: "user_input" },
-        () => "Await ended because the user sent a message; read it before waiting again",
-      ),
+      Match.when({ kind: "user_input" }, () => "Await ended because the user sent a message; read it before waiting again"),
       Match.orElse(() => "Await cancelled"),
     );
     const summary =
@@ -316,9 +234,7 @@ export function awaitExecutionFor(
         proxyCleanupUnconfirmed
           ? "Root completion-claim cleanup is unconfirmed. Claims may still be held; an immediate replacement await may fail with completion_claim_conflict. This receipt does not acknowledge root cleanup."
           : "Await these IDs again when their results are needed.",
-        deliveryAttemptedIds.size > 0
-          ? "Report delivery may have committed before cancellation. Read the latest retained reports with agent_read."
-          : "",
+        deliveryAttemptedIds.size > 0 ? "Report delivery may have committed before cancellation. Read the latest retained reports with agent_read." : "",
         latestRuns.length > 0 ? progressSummary(latestRuns) : "",
         attentionHeadline(latestRuns),
         // Last, so a long ID list is what the header bound cuts.

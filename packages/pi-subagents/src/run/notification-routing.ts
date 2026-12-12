@@ -3,23 +3,11 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import {
-  completionBlock,
-  completionNoticeDetails,
-  inlineCompletionReport,
-  questionNoticeDetails,
-  type SubagentCompletionNotification,
-  type SubagentNotification,
-  type SubagentNotificationDelivery,
-} from "../boundary/host-notifier.ts";
+import * as Notifier from "../boundary/host-notifier.ts";
 import { indentQuestionLines } from "../tools/format.ts";
 import type { NoticeDetails } from "../ui/notice-details.ts";
 import { formatRunBlock, withInlineReports } from "../tools/run-block.ts";
-import {
-  ancestorCompletionKey,
-  completionNotificationKey,
-  deliveredCompletionKeys,
-} from "./completion.ts";
+import { ancestorCompletionKey, completionNotificationKey, deliveredCompletionKeys } from "./completion.ts";
 import { isOutcomeUncertain } from "./errors.ts";
 import type { RunContext, RunRecord } from "./internal.ts";
 import { MAX_PARENT_MESSAGE_CHARS } from "./limits.ts";
@@ -31,14 +19,10 @@ interface RunNotificationRoutingDependencies extends Pick<RunContext, "records" 
   readonly handoff: NotificationHandoff;
   readonly admitTurnInput: (record: RunRecord) => void;
   readonly releaseTurnInput: (record: RunRecord) => Effect.Effect<void>;
-  readonly notifyHost: (
-    notification: SubagentNotification,
-  ) => SubagentNotificationDelivery | undefined | void;
+  readonly notifyHost: (notification: Notifier.SubagentNotification) => Notifier.SubagentNotificationDelivery | undefined | void;
 }
 
-const ancestorQuestionMessage = (
-  notification: Extract<SubagentNotification, { readonly type: "question" }>,
-): string =>
+const ancestorQuestionMessage = (notification: Extract<Notifier.SubagentNotification, { readonly type: "question" }>): string =>
   sanitizeOutputText(
     `Descendant ${notification.name} (${notification.id}) is waiting for a reply.\n\nQuestion:\n${indentQuestionLines(notification.message, "  ")}\n\nIf it isn't answered yet, answer with agent_send({ to: "${notification.id}", message: "..." }).`,
     32 * 1024,
@@ -46,11 +30,11 @@ const ancestorQuestionMessage = (
 
 // The same bounded block a root notice shows, so it always fits the parent message, and the
 // whole report when it fits too.
-const ancestorCompletionMessage = (run: SubagentCompletionNotification): string =>
+const ancestorCompletionMessage = (run: Notifier.SubagentCompletionNotification): string =>
   sanitizeOutputText(
     withInlineReports(
-      `Descendant subagent ${run.outcome === "failed" ? "failed" : "reported"}.\n\n${formatRunBlock(completionBlock(run))}\n\nUse agent_read for the full run record.`,
-      [inlineCompletionReport(run)],
+      `Descendant subagent ${run.outcome === "failed" ? "failed" : "reported"}.\n\n${formatRunBlock(Notifier.completionBlock(run))}\n\nUse agent_read for the full run record.`,
+      [Notifier.inlineCompletionReport(run)],
       MAX_PARENT_MESSAGE_CHARS,
     ),
     MAX_PARENT_MESSAGE_CHARS,
@@ -64,14 +48,10 @@ export const keepsTakingNotifications = (record: RunRecord): boolean =>
   !record.stoppedByParent &&
   record.process?.controls.deliverNotification !== undefined;
 
-const canAcceptNotification = (record: RunRecord): boolean =>
-  !record.pauseRequested && keepsTakingNotifications(record);
+const canAcceptNotification = (record: RunRecord): boolean => !record.pauseRequested && keepsTakingNotifications(record);
 
 /** Ancestors that can take a notification about `sourceRunId`, nearest first. */
-const notifiableAncestors = (
-  records: ReadonlyMap<string, RunRecord>,
-  sourceRunId: string,
-): ReadonlyArray<RunRecord> => {
+const notifiableAncestors = (records: ReadonlyMap<string, RunRecord>, sourceRunId: string): ReadonlyArray<RunRecord> => {
   let parentRunId = records.get(sourceRunId)?.view.parentRunId ?? SUBAGENT_ROOT_RUN_ID;
   const candidates: RunRecord[] = [];
   while (parentRunId !== SUBAGENT_ROOT_RUN_ID) {
@@ -84,22 +64,16 @@ const notifiableAncestors = (
 };
 
 /** The run that a question from `sourceRunId` reaches first; undefined for the root session. */
-export const questionRecipientRunId = (
-  records: ReadonlyMap<string, RunRecord>,
-  sourceRunId: string,
-): string | undefined => notifiableAncestors(records, sourceRunId)[0]?.view.id;
+export const questionRecipientRunId = (records: ReadonlyMap<string, RunRecord>, sourceRunId: string): string | undefined =>
+  notifiableAncestors(records, sourceRunId)[0]?.view.id;
 
 export function notificationRouter(dependencies: RunNotificationRoutingDependencies) {
   const { records, withLock, handoff, admitTurnInput, releaseTurnInput, notifyHost } = dependencies;
 
-  const notifyRoot = (
-    notification: SubagentNotification,
-  ): SubagentNotificationDelivery | undefined => {
-    const delivered = invokeHostCallback<SubagentNotificationDelivery | undefined | void>(
+  const notifyRoot = (notification: Notifier.SubagentNotification): Notifier.SubagentNotificationDelivery | undefined => {
+    const delivered = invokeHostCallback<Notifier.SubagentNotificationDelivery | undefined | void>(
       () => notifyHost(notification),
-      notification.type === "completed"
-        ? { deliveredCompletionKeys: [] }
-        : { actionAccepted: false },
+      notification.type === "completed" ? { deliveredCompletionKeys: [] } : { actionAccepted: false },
     );
     return hasObjectRuntimeType(delivered) && delivered !== null ? delivered : undefined;
   };
@@ -124,8 +98,7 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
             Effect.sync(() => {
               const current = records.get(candidate.view.id);
               const deliverNotification = current?.process?.controls.deliverNotification;
-              if (current !== candidate || !deliverNotification || !canAcceptNotification(current))
-                return undefined;
+              if (current !== candidate || !deliverNotification || !canAcceptNotification(current)) return undefined;
               admitTurnInput(current);
               return { record: current, deliverNotification };
             }),
@@ -136,11 +109,7 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
                   admission.deliverNotification(message, key, details).pipe(
                     // Recorded while its turn input is still admitted, so it precedes the
                     // recipient's settlement.
-                    Effect.tap(() =>
-                      takeLocked
-                        ? withLock(Effect.sync(() => takeLocked(admission.record)))
-                        : Effect.void,
-                    ),
+                    Effect.tap(() => (takeLocked ? withLock(Effect.sync(() => takeLocked(admission.record))) : Effect.void)),
                     Effect.as(true),
                   ),
                   handoff.retired.pipe(Effect.as(false)),
@@ -148,13 +117,9 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
               : Effect.succeed(false),
           (admission) => (admission ? releaseTurnInput(admission.record) : Effect.void),
         ).pipe(
-          Effect.flatMap((delivered) =>
-            delivered ? Effect.succeed(candidate) : attempt(index + 1),
-          ),
+          Effect.flatMap((delivered) => (delivered ? Effect.succeed(candidate) : attempt(index + 1))),
           Effect.catchTag("SubagentProcessError", (error) =>
-            isOutcomeUncertain(error) && !handoff.isRetiring()
-              ? Effect.succeed("uncertain" as const)
-              : attempt(index + 1),
+            isOutcomeUncertain(error) && !handoff.isRetiring() ? Effect.succeed("uncertain" as const) : attempt(index + 1),
           ),
           // `attempt` cannot fail, so this only sees the remaining delivery errors.
           Effect.catch(() => attempt(index + 1)),
@@ -162,16 +127,10 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
       };
       return attempt(0);
     });
-  return (
-    notification: SubagentNotification,
-  ): Effect.Effect<SubagentNotificationDelivery | undefined> => {
+  return (notification: Notifier.SubagentNotification): Effect.Effect<Notifier.SubagentNotificationDelivery | undefined> => {
     if (
       notification.type === "completed" &&
-      Arr.every(
-        notification.runs,
-        (run) =>
-          (records.get(run.id)?.view.parentRunId ?? SUBAGENT_ROOT_RUN_ID) === SUBAGENT_ROOT_RUN_ID,
-      )
+      Arr.every(notification.runs, (run) => (records.get(run.id)?.view.parentRunId ?? SUBAGENT_ROOT_RUN_ID) === SUBAGENT_ROOT_RUN_ID)
     )
       return Effect.sync(() => notifyRoot(notification));
     if (notification.type === "question")
@@ -179,7 +138,7 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
         notification.id,
         ancestorQuestionMessage(notification),
         `${notification.id}:question:${notification.generation}`,
-        questionNoticeDetails(notification),
+        Notifier.questionNoticeDetails(notification),
       ).pipe(
         Effect.map((delivered) =>
           delivered === "uncertain"
@@ -196,12 +155,8 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
     return Effect.forEach(
       notification.runs,
       (run) =>
-        deliverToNearestAncestor(
-          run.id,
-          ancestorCompletionMessage(run),
-          ancestorCompletionKey(run),
-          completionNoticeDetails([run]),
-          (recipient) => handoff.takeReportLocked(recipient, run.id, run.generation),
+        deliverToNearestAncestor(run.id, ancestorCompletionMessage(run), ancestorCompletionKey(run), Notifier.completionNoticeDetails([run]), (recipient) =>
+          handoff.takeReportLocked(recipient, run.id, run.generation),
         ).pipe(
           Effect.map((delivered) => {
             const key = completionNotificationKey(run.id, run.generation);
@@ -214,10 +169,6 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
           }),
         ),
       { concurrency: 4 },
-    ).pipe(
-      Effect.map((keys) => ({
-        deliveredCompletionKeys: Arr.filter(keys, Predicate.isNotUndefined),
-      })),
-    );
+    ).pipe(Effect.map((keys) => ({ deliveredCompletionKeys: Arr.filter(keys, Predicate.isNotUndefined) })));
   };
 }

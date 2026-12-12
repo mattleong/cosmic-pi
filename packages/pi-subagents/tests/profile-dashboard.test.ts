@@ -1,13 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  runProfileSetAction,
-  type ProfileSetActionHost,
-} from "../src/settings/profile-set-actions.ts";
+import { runProfileSetAction, type ProfileSetActionHost } from "../src/settings/profile-set-actions.ts";
 import { ProfileWorkspaceComponent } from "../src/settings/profile-workspace.ts";
-import {
-  subagentCommandActionsFixture,
-  profileSettingsInspection,
-} from "./fixtures/profile-settings-inspection.ts";
+import { subagentCommandActionsFixture, profileSettingsInspection } from "./fixtures/profile-settings-inspection.ts";
 import { deferredPromise } from "pi-cosmic-core/testing";
 import { dashboardHarness } from "./fixtures/profile-workspace.ts";
 import { effectTest, eventLoopTurn, step } from "./support/effect-test.ts";
@@ -69,13 +63,7 @@ describe("profile dashboard actions", () => {
           common: {
             profiles: {
               // An unknown candidate key, such as `runtime`, fails the route closed.
-              worker: {
-                runtime: "pi",
-                model: "openai/native",
-                effort: "default",
-                context: "fresh",
-                writeIntent: "writer",
-              },
+              worker: { runtime: "pi", model: "openai/native", effort: "default", context: "fresh", writeIntent: "writer" },
             },
           },
         },
@@ -84,86 +72,56 @@ describe("profile dashboard actions", () => {
     });
     const host = { ...f.host, inspection: () => invalid, refresh: () => Promise.resolve(invalid) };
     for (const action of ["use-current", "make-default"] as const)
-      yield* step(() =>
-        expect(
-          runProfileSetAction(host, { action, target: { scope: "global", name: "common" } }),
-        ).rejects.toThrow(),
-      );
+      yield* step(() => expect(runProfileSetAction(host, { action, target: { scope: "global", name: "common" } })).rejects.toThrow());
     expect(f.calls.replaceSessionProfiles).not.toHaveBeenCalled();
     expect(f.calls.patchDefaultProfileSet).not.toHaveBeenCalled();
   });
-  effectTest(
-    "rechecks trust and lifetime after confirming a replacement or deletion",
-    function* () {
-      for (const action of ["use-current", "delete"] as const)
-        for (const revoke of ["untrust", "revoke"] as const) {
-          const f = fixture();
-          const host = {
-            ...f.host,
-            confirm: () => {
-              f[revoke]();
-              return Promise.resolve(true);
-            },
-          };
-          yield* step(() =>
-            expect(
-              runProfileSetAction(host, { action, target: { scope: "project", name: "common" } }),
-            ).rejects.toThrow(),
-          );
-          expect(f.calls.replaceSessionProfiles).not.toHaveBeenCalled();
-          expect(f.calls.deleteProfileSet).not.toHaveBeenCalled();
-        }
-    },
-  );
-  effectTest(
-    "does not rebase a rename onto a document changed during the name dialog",
-    function* () {
-      const f = fixture();
-      const changed = profileSettingsInspection({
-        globalDocument: {
-          version: 6,
-          profileSets: { common: { profiles: {} }, external: { profiles: {} } },
-        },
-        projectTrusted: true,
-      });
-      let displayed = f.value;
-      const host = {
-        ...f.host,
-        inspection: () => displayed,
-        refresh: () => Promise.resolve(displayed),
-        name: () =>
-          Promise.resolve("renamed").then((name) => {
-            displayed = changed;
-            return name;
-          }),
-      };
-      yield* step(() =>
-        runProfileSetAction(host, {
-          action: "rename",
-          target: { scope: "global", name: "common" },
+  effectTest("rechecks trust and lifetime after confirming a replacement or deletion", function* () {
+    for (const action of ["use-current", "delete"] as const)
+      for (const revoke of ["untrust", "revoke"] as const) {
+        const f = fixture();
+        const host = {
+          ...f.host,
+          confirm: () => {
+            f[revoke]();
+            return Promise.resolve(true);
+          },
+        };
+        yield* step(() => expect(runProfileSetAction(host, { action, target: { scope: "project", name: "common" } })).rejects.toThrow());
+        expect(f.calls.replaceSessionProfiles).not.toHaveBeenCalled();
+        expect(f.calls.deleteProfileSet).not.toHaveBeenCalled();
+      }
+  });
+  effectTest("does not rebase a rename onto a document changed during the name dialog", function* () {
+    const f = fixture();
+    const changed = profileSettingsInspection({
+      globalDocument: { version: 6, profileSets: { common: { profiles: {} }, external: { profiles: {} } } },
+      projectTrusted: true,
+    });
+    let displayed = f.value;
+    const host = {
+      ...f.host,
+      inspection: () => displayed,
+      refresh: () => Promise.resolve(displayed),
+      name: () =>
+        Promise.resolve("renamed").then((name) => {
+          displayed = changed;
+          return name;
         }),
-      );
-      expect(f.calls.renameProfileSet).toHaveBeenCalledWith(
-        expect.objectContaining({
-          expectedDocument: f.value.globalDocument,
-          nextProfileSet: "renamed",
-        }),
-      );
-      expect(f.host.renamed).toHaveBeenCalledWith(
-        { kind: "profile-set", set: { scope: "global", name: "common" } },
-        { kind: "profile-set", set: { scope: "global", name: "renamed" } },
-        changed,
-      );
-    },
-  );
+    };
+    yield* step(() => runProfileSetAction(host, { action: "rename", target: { scope: "global", name: "common" } }));
+    expect(f.calls.renameProfileSet).toHaveBeenCalledWith(expect.objectContaining({ expectedDocument: f.value.globalDocument, nextProfileSet: "renamed" }));
+    expect(f.host.renamed).toHaveBeenCalledWith(
+      { kind: "profile-set", set: { scope: "global", name: "common" } },
+      { kind: "profile-set", set: { scope: "global", name: "renamed" } },
+      changed,
+    );
+  });
   effectTest("late mutation settlement cannot refresh or publish after disposal", function* () {
     const f = fixture();
     const gate = deferredPromise();
     f.calls.deleteProfileSet.mockImplementation(() => gate.promise);
-    const pending = runProfileSetAction(f.host, {
-      action: "delete",
-      target: { scope: "global", name: "common" },
-    });
+    const pending = runProfileSetAction(f.host, { action: "delete", target: { scope: "global", name: "common" } });
     yield* step(eventLoopTurn);
     expect(f.calls.deleteProfileSet).toHaveBeenCalledOnce();
     f.revoke();
@@ -246,9 +204,7 @@ describe("persistent dashboard", () => {
     yield* step(eventLoopTurn);
     f.press(...Array.from("snapshot"), "\u001b[A", "\u001b[B", "\r");
     yield* step(eventLoopTurn);
-    expect(f.calls.createProfileSetFromSnapshot).toHaveBeenCalledWith(
-      expect.objectContaining({ scope: "global", profileSet: "snapshot" }),
-    );
+    expect(f.calls.createProfileSetFromSnapshot).toHaveBeenCalledWith(expect.objectContaining({ scope: "global", profileSet: "snapshot" }));
     expect(f.close).not.toHaveBeenCalled();
     f.component.dispose();
   });

@@ -8,10 +8,7 @@ import type { SubagentCleanupDiagnostic } from "./model.ts";
 import { sanitizeDiagnosticText } from "./state.ts";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
 
-const FailureDetails = Schema.Struct({
-  message: Schema.String,
-  code: Schema.optional(Schema.String),
-});
+const FailureDetails = Schema.Struct({ message: Schema.String, code: Schema.optional(Schema.String) });
 
 const failureDetails = (reason: Cause.Reason<unknown>): typeof FailureDetails.Type => {
   if (Cause.isInterruptReason(reason)) return { message: "Cleanup was interrupted." };
@@ -22,27 +19,14 @@ const failureDetails = (reason: Cause.Reason<unknown>): typeof FailureDetails.Ty
   return { message: Option.isSome(message) ? message.value : "Unrecognized cleanup failure." };
 };
 
-export const boundedCleanupDiagnostic = (
-  diagnostic: SubagentCleanupDiagnostic,
-): SubagentCleanupDiagnostic => {
+export const boundedCleanupDiagnostic = (diagnostic: SubagentCleanupDiagnostic): SubagentCleanupDiagnostic => {
   const code =
-    diagnostic.code === undefined
-      ? undefined
-      : Fn.pipe(
-          sanitizeDiagnosticContent(diagnostic.code, { maximumLength: 80 }),
-          Str.replace(/\s+/g, " "),
-          Str.trim,
-        );
-  const message =
-    Str.trim(sanitizeDiagnosticText(diagnostic.message, 1024)) ||
-    "Cleanup did not provide confirmation.";
+    diagnostic.code === undefined ? undefined : Fn.pipe(sanitizeDiagnosticContent(diagnostic.code, { maximumLength: 80 }), Str.replace(/\s+/g, " "), Str.trim);
+  const message = Str.trim(sanitizeDiagnosticText(diagnostic.message, 1024)) || "Cleanup did not provide confirmation.";
   return { phase: diagnostic.phase, ...(code && { code }), message };
 };
 
-export const cleanupFailureDiagnostic = (
-  phase: SubagentCleanupDiagnostic["phase"],
-  cause: Cause.Cause<unknown>,
-): SubagentCleanupDiagnostic => {
+export const cleanupFailureDiagnostic = (phase: SubagentCleanupDiagnostic["phase"], cause: Cause.Cause<unknown>): SubagentCleanupDiagnostic => {
   const failures = Arr.map(cause.reasons, failureDetails);
   const first = failures[0];
   return boundedCleanupDiagnostic({

@@ -1,23 +1,8 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import {
-  applyPresentationSettings,
-  issueMessageStyleProblems,
-  renderContextFixture,
-} from "../../../testing";
-import type {
-  AgentToolResult,
-  ReadToolInput,
-  BashToolInput,
-  WriteToolInput,
-  EditToolInput,
-  GrepToolInput,
-} from "@earendil-works/pi-coding-agent";
+import { applyPresentationSettings, issueMessageStyleProblems, renderContextFixture } from "../../../testing";
+import type { AgentToolResult, ReadToolInput, BashToolInput, WriteToolInput, EditToolInput, GrepToolInput } from "@earendil-works/pi-coding-agent";
 import { defaultCodePreviewSettings } from "../../../src/config/defaults";
-import {
-  codePreviewPerformanceConfig,
-  codePreviewSettings,
-  setCodePreviewSettings,
-} from "../../../src/config/state";
+import { codePreviewPerformanceConfig, codePreviewSettings, setCodePreviewSettings } from "../../../src/config/state";
 import { createBuiltinCompactSummary } from "../../../src/tools/builtin-compact-summary";
 import { CORE_CODE_PREVIEW_TOOLS as tools } from "../../../src/tools/names";
 import type { BuiltinCompactTool } from "../../../src/tools/builtin-subject";
@@ -87,20 +72,17 @@ function issueFor(value: CompactSummary | undefined, code: string) {
 }
 
 describe("builtin compact lifecycle", () => {
-  test.each(tools)(
-    "%s does not mistake pending arguments or running output for success",
-    (tool) => {
-      const args = { path: "file.ts", command: "printf done", pattern: "value" };
-      const pending = summary(tool, args);
-      const running = summary(tool, args, result("ordinary output"), "running");
-      expect(pending).toBeDefined();
-      expect(running).toBeDefined();
-      expect(pending?.outcome).toBeUndefined();
-      expect(running?.outcome).toBeUndefined();
-      expect(JSON.stringify(running)).not.toContain("ordinary output");
-      expect(summary(tool, args, undefined, "settled")).toBeUndefined();
-    },
-  );
+  test.each(tools)("%s does not mistake pending arguments or running output for success", (tool) => {
+    const args = { path: "file.ts", command: "printf done", pattern: "value" };
+    const pending = summary(tool, args);
+    const running = summary(tool, args, result("ordinary output"), "running");
+    expect(pending).toBeDefined();
+    expect(running).toBeDefined();
+    expect(pending?.outcome).toBeUndefined();
+    expect(running?.outcome).toBeUndefined();
+    expect(JSON.stringify(running)).not.toContain("ordinary output");
+    expect(summary(tool, args, undefined, "settled")).toBeUndefined();
+  });
 
   test.each(tools)("%s accepts recorded success without live execution flags", (tool) => {
     const details = Match.value(tool).pipe(
@@ -108,16 +90,10 @@ describe("builtin compact lifecycle", () => {
       Match.when("edit", () => ({ diff: "-1 old\n+1 new" })),
       Match.orElse(() => undefined),
     );
-    const value = summary(
-      tool,
-      { path: "file.ts", command: "true", content: "new" },
-      result("done", details),
-      "settled",
-      {
-        argsComplete: false,
-        executionStarted: false,
-      },
-    );
+    const value = summary(tool, { path: "file.ts", command: "true", content: "new" }, result("done", details), "settled", {
+      argsComplete: false,
+      executionStarted: false,
+    });
     expect(value?.outcome).toBe("success");
     expect(value?.issues).toEqual([]);
     expect(value?.subject).toContain(tool === "bash" ? "true" : "file.ts");
@@ -132,28 +108,19 @@ describe("issues independent of hidden preview bodies", () => {
   });
 
   test("secret scanning keeps the bounded tail sample of large input", () => {
-    const content =
-      Fn.pipe("x", Str.repeat(codePreviewPerformanceConfig.secretScanChars * 2)) + "\n" + secret;
+    const content = Fn.pipe("x", Str.repeat(codePreviewPerformanceConfig.secretScanChars * 2)) + "\n" + secret;
     expect(codes(summary("write", { content }))).toContain("possible-secrets");
   });
 
   test("warning toggles suppress detection, not mandatory limitations", () => {
     setCodePreviewSettings({ ...codePreviewSettings, secretWarnings: false, bashWarnings: false });
-    const value = summary(
-      "bash",
-      { command: "rm -rf build" },
-      result(secret, { truncation: { truncated: true } }),
-    );
+    const value = summary("bash", { command: "rm -rf build" }, result(secret, { truncation: { truncated: true } }));
     expect(codes(value)).toEqual(["output-truncated"]);
     expect(value?.outcome).toBe("warning");
   });
 
   test("bash clipping with a saved full-output path is informational", () => {
-    const value = summary(
-      "bash",
-      { command: "cat build.log" },
-      result("step 50", { truncation: { truncated: true }, fullOutputPath: "/tmp/pi-bash-1.log" }),
-    );
+    const value = summary("bash", { command: "cat build.log" }, result("step 50", { truncation: { truncated: true }, fullOutputPath: "/tmp/pi-bash-1.log" }));
     expect(value?.outcome).toBe("success");
     expect(Arr.map(value?.issues ?? [], ({ severity }) => severity)).toEqual(["info"]);
     const issue = issueFor(value, "output-truncated");
@@ -180,9 +147,7 @@ describe("issues independent of hidden preview bodies", () => {
           const value = summary(
             "read",
             { path: "file" },
-            result(`slice\n\n[Showing lines 1-2 of 10${suffix}. Use offset=3 to continue.]`, {
-              truncation: { truncated: true, truncatedBy, lastLinePartial },
-            }),
+            result(`slice\n\n[Showing lines 1-2 of 10${suffix}. Use offset=3 to continue.]`, { truncation: { truncated: true, truncatedBy, lastLinePartial } }),
           );
           const routine =
             (truncatedBy === "lines" && !suffix && lastLinePartial !== true) ||
@@ -203,11 +168,7 @@ describe("write and edit diff limitations", () => {
     expect(live?.outcome).toBe("success");
     expect(live?.issues).toEqual([]);
     expect(live?.counters ?? []).toEqual([]);
-    for (const details of [
-      undefined,
-      {},
-      { codePreviewBeforeWrite: { kind: "content", byteLength: 4 } },
-    ]) {
+    for (const details of [undefined, {}, { codePreviewBeforeWrite: { kind: "content", byteLength: 4 } }]) {
       const replay = summary("write", args, result("applied", details));
       expect(replay?.outcome).toBe("success");
       expect(codes(replay)).toEqual(["write-history-unavailable"]);

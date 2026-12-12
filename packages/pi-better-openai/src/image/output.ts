@@ -12,32 +12,15 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 import { isStrictlyInsidePathWith } from "pi-cosmic-core/platform/paths";
 import type { SharpAdapterContract } from "../boundary/sharp.ts";
 import { IMAGE_OUTPUT_FORMATS, type ImageOutputFormat } from "../config/schema.ts";
-import {
-  fail,
-  failWith,
-  generationFailure,
-  randomHex8,
-  type ExtractedImageResult,
-} from "./types.ts";
+import { fail, failWith, generationFailure, randomHex8, type ExtractedImageResult } from "./types.ts";
 
 const MAX_GENERATED_IMAGE_BYTES = 60 * 1024 * 1024;
-const imageVerificationLostMessage =
-  "OpenAI image post-commit verification could not stat the destination; skipping identity check.";
+const imageVerificationLostMessage = "OpenAI image post-commit verification could not stat the destination; skipping identity check.";
 
-const saving = <A, E, R>(effect: Effect.Effect<A, E, R>, operation: string) =>
-  Effect.mapError(effect, failWith("save", `Unable to ${operation}.`));
+const saving = <A, E, R>(effect: Effect.Effect<A, E, R>, operation: string) => Effect.mapError(effect, failWith("save", `Unable to ${operation}.`));
 
 const escaped = () => fail("save", "Image output directory escapes its protected root.");
 const missingIdentity = failWith("save", "Unable to verify image temporary file identity.");
-
-const outputFormats = {
-  png: { extension: "png", mimeType: "image/png" },
-  jpeg: { extension: "jpg", mimeType: "image/jpeg" },
-  webp: { extension: "webp", mimeType: "image/webp" },
-} as const satisfies Record<
-  ImageOutputFormat,
-  { readonly extension: string; readonly mimeType: string }
->;
 
 // Grouped repetition exhausts V8's regexp stack on ordinary multi-megabyte images.
 const decodeStrictBase64 = (value: string): Buffer | undefined => {
@@ -52,46 +35,30 @@ const decodeStrictBase64 = (value: string): Buffer | undefined => {
   return bytes.length <= MAX_GENERATED_IMAGE_BYTES ? bytes : undefined;
 };
 
-export const imageOutput = (dependencies: {
-  readonly fs: FileSystem.FileSystem;
-  readonly path: Path.Path;
-  readonly sharp: SharpAdapterContract;
-}) => {
+export const imageOutput = (dependencies: { readonly fs: FileSystem.FileSystem; readonly path: Path.Path; readonly sharp: SharpAdapterContract }) => {
   const { fs, path, sharp } = dependencies;
-  const isInside = (root: string, child: string) =>
-    isStrictlyInsidePathWith(path, path.resolve(root), path.resolve(child));
-  const validatedGeneratedImage = Effect.fn("OpenAIImage.validateGeneratedImage")(function* (
-    parsed: ExtractedImageResult,
-    outputFormat: ImageOutputFormat,
-  ) {
+  const isInside = (root: string, child: string) => isStrictlyInsidePathWith(path, path.resolve(root), path.resolve(child));
+  const validatedGeneratedImage = Effect.fn("OpenAIImage.validateGeneratedImage")(function* (parsed: ExtractedImageResult, outputFormat: ImageOutputFormat) {
     const bytes = decodeStrictBase64(parsed.data);
     if (!bytes) return yield* generationFailure("response", "OpenAI returned invalid image data.");
     const metadata = yield* sharp
       .decode(bytes)
       .pipe(
         Effect.mapError((error) =>
-          error.operation === "unavailable"
-            ? fail("sharp", error.message)
-            : generationFailure("response", "OpenAI returned unreadable image data."),
+          error.operation === "unavailable" ? fail("sharp", error.message) : generationFailure("response", "OpenAI returned unreadable image data."),
         ),
       );
     const actual = metadata.format === "jpg" ? "jpeg" : metadata.format;
     const actualFormat = findOrUndefined(IMAGE_OUTPUT_FORMATS, (format) => format === actual);
-    if (actualFormat === undefined)
-      return yield* fail(
-        "response",
-        `Codex returned ${actual ?? "unknown"} image data when ${outputFormat} was requested.`,
-      );
+    if (actualFormat === undefined) return yield* fail("response", `Codex returned ${actual ?? "unknown"} image data when ${outputFormat} was requested.`);
     // A valid image in another supported format is kept as returned rather than discarded.
     return {
       ...parsed,
       data: bytes.toString("base64"),
-      mimeType: outputFormats[actualFormat].mimeType,
+      mimeType: `image/${actualFormat}`,
       bytes,
       outputFormat: actualFormat,
-      ...(actualFormat !== outputFormat && {
-        note: `Codex returned ${actualFormat} instead of the requested ${outputFormat}`,
-      }),
+      ...(actualFormat !== outputFormat && { note: `Codex returned ${actualFormat} instead of the requested ${outputFormat}` }),
     };
   });
   const persistImage = Effect.fn("OpenAIImage.persistImage")(function* (
@@ -109,45 +76,25 @@ export const imageOutput = (dependencies: {
       let existingAncestor = path.resolve(requestedDirectory);
       while (!(yield* saving(fs.exists(existingAncestor), inspect))) {
         const parent = path.dirname(existingAncestor);
-        if (parent === existingAncestor)
-          return yield* fail("save", "Unable to resolve image output directory.");
+        if (parent === existingAncestor) return yield* fail("save", "Unable to resolve image output directory.");
         existingAncestor = parent;
       }
       const canonicalAncestor = yield* saving(fs.realPath(existingAncestor), inspect);
-      if (canonicalAncestor !== canonicalBase && !isInside(canonicalBase, canonicalAncestor))
-        return yield* escaped();
+      if (canonicalAncestor !== canonicalBase && !isInside(canonicalBase, canonicalAncestor)) return yield* escaped();
     }
-    yield* saving(
-      fs.makeDirectory(requestedDirectory, { recursive: true }),
-      "create image output directory",
-    );
-    const canonicalDirectory = yield* saving(
-      fs.realPath(requestedDirectory),
-      "resolve image output directory",
-    );
-    if (
-      canonicalBase &&
-      canonicalDirectory !== canonicalBase &&
-      !isInside(canonicalBase, canonicalDirectory)
-    )
-      return yield* escaped();
+    yield* saving(fs.makeDirectory(requestedDirectory, { recursive: true }), "create image output directory");
+    const canonicalDirectory = yield* saving(fs.realPath(requestedDirectory), "resolve image output directory");
+    if (canonicalBase && canonicalDirectory !== canonicalBase && !isInside(canonicalBase, canonicalDirectory)) return yield* escaped();
     const now = yield* Clock.currentTimeMillis;
     const stamp = Fn.pipe(DateTime.formatIso(DateTime.makeUnsafe(now)), Str.replace(/[:.]/g, "-"));
-    const safeId =
-      Fn.pipe(providerId, Str.replace(/[^a-zA-Z0-9_-]/g, "_"), Str.slice(0, 48)) || "image";
+    const safeId = Fn.pipe(providerId, Str.replace(/[^a-zA-Z0-9_-]/g, "_"), Str.slice(0, 48)) || "image";
     const nonce = `${yield* randomHex8}${yield* randomHex8}`;
-    const format = outputFormats[outputFormat];
-    const destination = path.join(
-      canonicalDirectory,
-      `openai-image-${stamp}-${safeId}-${nonce}.${format.extension}`,
-    );
+    const extension = outputFormat === "jpeg" ? "jpg" : outputFormat;
+    const destination = path.join(canonicalDirectory, `openai-image-${stamp}-${safeId}-${nonce}.${extension}`);
     const temporary = `${destination}.${nonce}.tmp`;
     let ownedIdentity: { readonly dev: bigint; readonly ino: bigint } | undefined;
     const isOwned = (info: FileSystem.File.Info) =>
-      ownedIdentity !== undefined &&
-      info.type === "File" &&
-      Option.getOrUndefined(info.ino) === ownedIdentity.ino &&
-      info.dev === ownedIdentity.dev;
+      ownedIdentity !== undefined && info.type === "File" && Option.getOrUndefined(info.ino) === ownedIdentity.ino && info.dev === ownedIdentity.dev;
     const removeOwnedTemporary = Effect.gen(function* () {
       if (!ownedIdentity) return;
       if (isOwned(yield* fs.stat(temporary))) yield* fs.remove(temporary);
@@ -156,11 +103,7 @@ export const imageOutput = (dependencies: {
       if (!ownedIdentity) return yield* missingIdentity();
       const actualTemporary = yield* saving(fs.realPath(temporary), "verify image temporary path");
       const visible = yield* saving(fs.stat(temporary), "verify image temporary file");
-      if (
-        !isOwned(visible) ||
-        !isInside(canonicalDirectory, actualTemporary) ||
-        (canonicalBase && !isInside(canonicalBase, actualTemporary))
-      )
+      if (!isOwned(visible) || !isInside(canonicalDirectory, actualTemporary) || (canonicalBase && !isInside(canonicalBase, actualTemporary)))
         return yield* fail("save", "Image temporary file escaped its protected root.");
       return undefined;
     });
@@ -174,42 +117,23 @@ export const imageOutput = (dependencies: {
       yield* saving(file.writeAll(bytes), "save generated image");
       return yield* saving(file.sync, "sync generated image");
     });
-    const acquireTemporary = Effect.scoped(
-      Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const fileScope = yield* Scope.fork(yield* Effect.scope);
-          const writeExit = yield* Effect.exit(restore(Scope.provide(writeTemporary, fileScope)));
-          const closeExit = yield* Scope.close(fileScope, writeExit).pipe(Effect.exit);
-          if (Exit.isFailure(writeExit)) return yield* Effect.failCause(writeExit.cause);
-          if (Exit.isFailure(closeExit))
-            return yield* fail("save", "Unable to close image temporary file.");
-          return undefined;
-        }),
-      ),
-    ).pipe(Effect.onError(() => removeOwnedTemporary));
+    // Preparation can be interrupted. Close before linking; from the end of a successful
+    // write through verification and cleanup the publication owns the file without a gap.
     return yield* Effect.uninterruptibleMask((restore) =>
-      Effect.acquireUseRelease(
-        restore(acquireTemporary),
-        () =>
-          Effect.gen(function* () {
-            yield* verifyPublicationSource();
-            yield* saving(
-              fs.link(temporary, destination),
-              "publish generated image without clobbering",
-            );
-            const published = yield* fs
-              .stat(destination)
-              .pipe(
-                Effect.catchCause(() =>
-                  Effect.logWarning(imageVerificationLostMessage).pipe(Effect.as(undefined)),
-                ),
-              );
-            if (published && !isOwned(published))
-              return yield* fail("save", "Published image did not match the owned temporary file.");
-            return undefined;
-          }).pipe(Effect.uninterruptible),
-        () => removeOwnedTemporary,
-      ).pipe(Effect.as(destination)),
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const write = yield* Effect.exit(restore(Scope.provide(writeTemporary, scope)));
+        const close = yield* Effect.exit(Scope.close(scope, write));
+        if (Exit.isFailure(write)) return yield* Effect.failCause(write.cause);
+        if (Exit.isFailure(close)) return yield* fail("save", "Unable to close image temporary file.");
+        // Honor an interruption that arrived while the file was closing, before committing.
+        yield* restore(Effect.void);
+        yield* verifyPublicationSource();
+        yield* saving(fs.link(temporary, destination), "publish generated image without clobbering");
+        const published = yield* fs.stat(destination).pipe(Effect.catchCause(() => Effect.as(Effect.logWarning(imageVerificationLostMessage), undefined)));
+        if (published && !isOwned(published)) return yield* fail("save", "Published image did not match the owned temporary file.");
+        return destination;
+      }).pipe(Effect.ensuring(removeOwnedTemporary)),
     );
   });
   return { validatedGeneratedImage, persistImage } as const;

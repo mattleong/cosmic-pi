@@ -18,10 +18,8 @@ const pair = (large: number, largeUnit: string, small: number, smallUnit: string
 
 const unitPair = (milliseconds: number): string => {
   const seconds = Math.round(milliseconds / SECOND);
-  if (seconds >= 86_400)
-    return pair(Math.floor(seconds / 86_400), "d", Math.floor((seconds % 86_400) / 3_600), "h");
-  if (seconds >= 3_600)
-    return pair(Math.floor(seconds / 3_600), "h", Math.floor((seconds % 3_600) / 60), "m");
+  if (seconds >= 86_400) return pair(Math.floor(seconds / 86_400), "d", Math.floor((seconds % 86_400) / 3_600), "h");
+  if (seconds >= 3_600) return pair(Math.floor(seconds / 3_600), "h", Math.floor((seconds % 3_600) / 60), "m");
   return pair(Math.floor(seconds / 60), "m", seconds % 60, "s");
 };
 
@@ -52,16 +50,13 @@ export const formatRelativeAge = (milliseconds: number): string => {
 const GROUPED = new Intl.NumberFormat("en-US", { maximumFractionDigits: 20 });
 
 /** A count as the suite shows it: digits grouped from 1,000 (`152,310`), smaller counts as is. */
-export const formatCount = (count: number): string =>
-  Number.isFinite(count) && Math.abs(count) >= 1_000 ? GROUPED.format(count) : `${count}`;
+export const formatCount = (count: number): string => (Number.isFinite(count) && Math.abs(count) >= 1_000 ? GROUPED.format(count) : `${count}`);
 
-export const countLabel = (count: number, singular: string, plural = `${singular}s`): string =>
-  `${formatCount(count)} ${count === 1 ? singular : plural}`;
+export const countLabel = (count: number, singular: string, plural = `${singular}s`): string => `${formatCount(count)} ${count === 1 ? singular : plural}`;
 
 /**
- * A list of names, `auth-review, db-migration`, then its narrower whole forms, widest first, which
- * keep the leading names and count the rest (`auth-review +1`), for a heading's
- * `subjectAlternatives`. No names, no forms.
+ * A list of names, `auth-review, db-migration`, then its narrower whole forms, widest first, which keep the leading names and count the rest (`auth-review
+ * +1`), for a heading's `subjectAlternatives`. No names, no forms.
  */
 export const nameListForms = (names: ReadonlyArray<string>): string[] =>
   names.length === 0
@@ -82,24 +77,17 @@ export const formatBytes = (bytes: number): string => {
   return `${oneDecimal(value / 1024 ** 3)} GB`;
 };
 
-const localDay = (at: DateTime.DateTime): string =>
-  DateTime.formatLocal(at, { locale: "en-US", year: "numeric", month: "numeric", day: "numeric" });
+const localDay = (at: DateTime.DateTime): string => DateTime.formatLocal(at, { locale: "en-US", year: "numeric", month: "numeric", day: "numeric" });
 
 /**
- * An absolute time in the suite's local short form, without seconds: `10:59 PM` on the same local
- * day as `now`, otherwise `Nov 3, 10:59 PM`. Without `now` the date is always shown, for
- * diagnostics read out of context.
+ * An absolute time in the suite's local short form, without seconds: `10:59 PM` on the same local day as `now`, otherwise `Nov 3, 10:59 PM`. Without `now` the
+ * date is always shown, for diagnostics read out of context.
  */
 export const formatClockTime = (at: DateTime.DateTime, now?: number): string => {
   const today = now === undefined ? Option.none() : DateTime.make(now);
   const sameDay = Option.isSome(today) && localDay(today.value) === localDay(at);
   return Fn.pipe(
-    DateTime.formatLocal(at, {
-      locale: "en-US",
-      ...(sameDay ? {} : { month: "short", day: "numeric" }),
-      hour: "numeric",
-      minute: "2-digit",
-    }),
+    DateTime.formatLocal(at, { locale: "en-US", ...(sameDay ? {} : { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" }),
     // Intl separates the meridiem with a narrow no-break space on some platforms.
     Str.replace(/\s+/gu, " "),
   );
@@ -109,8 +97,7 @@ export const formatCost = (cost: number): string => {
   const value = finite(cost);
   if (value === 0) return "$0";
   if (value < 0.0001) return "$<0.0001";
-  if (value < 0.01)
-    return `$${Fn.pipe(value.toFixed(4), Str.replace(/0+$/u, ""), Str.replace(/\.$/u, ""))}`;
+  if (value < 0.01) return `$${Fn.pipe(value.toFixed(4), Str.replace(/0+$/u, ""), Str.replace(/\.$/u, ""))}`;
   return `$${value.toFixed(2)}`;
 };
 
@@ -135,19 +122,15 @@ const PROSE_CUT_SLACK = 0.4;
 const TRAILING_BREAK = /[\s,;:.\-–—…]+$/u;
 
 /**
- * Cuts prose within `limit` code units like `clipText`, but at the last space that fits, so every
- * word that remains is whole (`quota detail…`). Only text whose last space would give up more than
- * 40% of the budget, such as one long token, is cut mid-word.
+ * Cuts prose within `limit` code units like `clipText`, but at the last space that fits, so every word that remains is whole (`quota detail…`). Only text whose
+ * last space would give up more than 40% of the budget, such as one long token, is cut mid-word.
  */
 export const clipProse = (text: string, limit: number): string => {
   const budget = Math.max(0, Math.floor(limit));
   if (text.length <= budget || budget <= 1) return clipText(text, budget);
   const head = safeTextPrefix(text, budget - 1);
   // A word that ends exactly at the edge is whole.
-  const space =
-    codeUnitAt(text, head.length) === 0x20
-      ? head.length
-      : lastIndexOfFrom(head, " ", head.length - 1);
+  const space = codeUnitAt(text, head.length) === 0x20 ? head.length : lastIndexOfFrom(head, " ", head.length - 1);
   const kept = space > 0 ? Fn.pipe(head, Str.slice(0, space), Str.replace(TRAILING_BREAK, "")) : "";
   return kept.length >= (budget - 1) * (1 - PROSE_CUT_SLACK) ? `${kept}…` : clipText(text, budget);
 };

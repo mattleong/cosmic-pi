@@ -4,18 +4,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { AgentDirectory, nodeFilePlatformLayer } from "pi-cosmic-core";
-import {
-  capturedTelemetrySnapshot,
-  makeCapturedLogger,
-  provideBuiltLayer,
-} from "pi-cosmic-core/testing";
+import { capturedTelemetrySnapshot, makeCapturedLogger, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { DEFAULT_BACKGROUND_TASK_CONFIG } from "../src/config/schema.ts";
-import {
-  BackgroundTaskConfigError,
-  BackgroundTaskConfigStore,
-  BackgroundTaskSettingsFiles,
-  type BackgroundTaskSettingsLocation,
-} from "../src/config/store.ts";
+import { BackgroundTaskConfigError, BackgroundTaskConfigStore, BackgroundTaskSettingsFiles, type BackgroundTaskSettingsLocation } from "../src/config/store.ts";
 
 const SECRET = "sk-background-config-secret";
 
@@ -36,10 +27,9 @@ const globalDocument = (source: string) =>
       location,
       contents: fs.readFileString(file),
       // The same composition the session layer uses, over the real document store.
-      layer: Layer.merge(
-        BackgroundTaskConfigStore.layer({ cwd, projectTrusted: false }),
-        BackgroundTaskSettingsFiles.layer,
-      ).pipe(Layer.provide(AgentDirectory.layer(agentDirectory))),
+      layer: Layer.merge(BackgroundTaskConfigStore.layer({ cwd, projectTrusted: false }), BackgroundTaskSettingsFiles.layer).pipe(
+        Layer.provide(AgentDirectory.layer(agentDirectory)),
+      ),
     };
   });
 

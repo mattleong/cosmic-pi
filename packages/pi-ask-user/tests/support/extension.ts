@@ -15,19 +15,12 @@ export const withoutRelayMarker = () => {
   });
 };
 
-export const startExtension = (
-  load: (cwd: string, projectTrusted: boolean, signal?: AbortSignal) => PromiseLike<void>,
-) =>
+export const startExtension = (load: (cwd: string, projectTrusted: boolean, signal?: AbortSignal) => PromiseLike<void>) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const agentDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "pi-ask-user-agent-" });
     yield* Effect.sync(() => vi.stubEnv("PI_CODING_AGENT_DIR", agentDirectory));
-    const sendMessage = vi.fn(
-      (
-        _message: Parameters<ExtensionAPI["sendMessage"]>[0],
-        _options?: Parameters<ExtensionAPI["sendMessage"]>[1],
-      ) => undefined,
-    );
+    const sendMessage = vi.fn((_message: Parameters<ExtensionAPI["sendMessage"]>[0], _options?: Parameters<ExtensionAPI["sendMessage"]>[1]) => undefined);
     const appendEntry = vi.fn<ExtensionAPI["appendEntry"]>();
     const host = recordingExtensionHost({}, { events: createEventBus(), sendMessage, appendEntry });
     askUserWithDependencies(host.pi, load);

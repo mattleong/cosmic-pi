@@ -17,14 +17,7 @@ import { executeSubagentActionEffect } from "../../src/tools/execute.ts";
 import { executeWorkspaceAction } from "../../src/tools/execute-workspace.ts";
 import { nodeFsPromises as fs } from "../support/node-builtins.ts";
 import { temporaryDirectory } from "../workspace/fixtures/repository.ts";
-import {
-  acknowledgeCompletions,
-  awaitObservations,
-  fakeChildLayer,
-  localServiceFixture,
-  runViews,
-  withService,
-} from "../run/fixtures/service-harness.ts";
+import { acknowledgeCompletions, awaitObservations, fakeChildLayer, localServiceFixture, runViews, withService } from "../run/fixtures/service-harness.ts";
 import { stoppedWriter, workspaceFixture } from "../run/fixtures/workspace-engine.ts";
 import { context, noticedRuns, provideToolServices } from "./fixtures/tool-harness.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
@@ -32,26 +25,19 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 // A rendered cause carries stack frames and dependency paths; a run's error never does.
 const STACK_TRACE = /\n\s*at\s|node_modules|file:\/\//u;
 
-const rejectedPrompt = (spawnIndex: number, error = "Prompt was rejected.") =>
-  ({ spawnIndex, type: "prompt", error }) as const;
+const rejectedPrompt = (spawnIndex: number, error = "Prompt was rejected.") => ({ spawnIndex, type: "prompt", error }) as const;
 
 const startTasks = (service: SubagentServiceContract, tasks: ReadonlyArray<string>) =>
   executeSubagentActionEffect(
     extensionApiFixture({ getThinkingLevel: () => "high", getActiveTools: () => ["read"] }),
     { cwd: "/project", projectTrusted: true },
-    {
-      tool: "agent_start",
-      args: { agents: Arr.map(tasks, (task) => ({ task, profile: "reviewer" as const })) },
-    },
+    { tool: "agent_start", args: { agents: Arr.map(tasks, (task) => ({ task, profile: "reviewer" as const })) } },
     undefined,
     context,
   ).pipe(provideToolServices(service));
 
 const failedRunCount = (projections: ReadonlyArray<SubagentProjection>) =>
-  Option.match(Arr.last(projections), {
-    onNone: () => 0,
-    onSome: (projection) => Arr.filter(projection.runs, (run) => run.state === "failed").length,
-  });
+  Option.match(Arr.last(projections), { onNone: () => 0, onSome: (projection) => Arr.filter(projection.runs, (run) => run.state === "failed").length });
 
 describe("agent_start failures after admission", () => {
   it.effect("reports the failure once, in the start result, with a clean error", () => {
@@ -66,10 +52,7 @@ describe("agent_start failures after admission", () => {
       expect(run?.error).toBeTruthy();
       expect(run?.error).not.toMatch(STACK_TRACE);
       // The run keeps the failure the start result reports.
-      expect(result.structuredContent).toMatchObject({
-        outcome: "failed",
-        launches: [{ admittedRun: { runId: run?.id }, failure: { message: run?.error } }],
-      });
+      expect(result.structuredContent).toMatchObject({ outcome: "failed", launches: [{ admittedRun: { runId: run?.id }, failure: { message: run?.error } }] });
 
       yield* TestClock.adjust("1 second");
       expect(noticedRuns(notifications)).toEqual([]);
@@ -92,9 +75,7 @@ describe("agent_start failures after admission", () => {
       const detail = Fn.pipe("detail ", Str.repeat(100));
       const { layer, notifications } = localServiceFixture(
         { notify: acknowledgeCompletions, archiveReport: sessionReportArchive(agent, "session-1") },
-        fakeChildLayer(Effect.void, {
-          initialFailures: [rejectedPrompt(0, `Prompt was rejected. ${detail}`)],
-        }),
+        fakeChildLayer(Effect.void, { initialFailures: [rejectedPrompt(0, `Prompt was rejected. ${detail}`)] }),
       );
       yield* withService(layer, function* (service) {
         const result = yield* startTasks(service, ["Map the auth flow"]);
@@ -107,72 +88,53 @@ describe("agent_start failures after admission", () => {
         expect(text).toContain(file.path);
         expect(text).toContain(`agent_read ${run.id}`);
         expect(text).not.toContain(detail);
-        expect(result.structuredContent).toMatchObject({
-          launches: [{ admittedRun: { runId: run.id, errorFile: { path: file.path } } }],
-        });
+        expect(result.structuredContent).toMatchObject({ launches: [{ admittedRun: { runId: run.id, errorFile: { path: file.path } } }] });
         yield* TestClock.adjust("1 second");
         expect(noticedRuns(notifications)).toEqual([]);
       });
     }).pipe(Effect.scoped),
   );
 
-  it.effect(
-    "reports a revision successor that fails during startup only in the revise result",
-    () => {
-      const notifications: SubagentNotification[] = [];
-      const f = workspaceFixture({
-        children: fakeChildLayer(Effect.void, { initialFailures: [rejectedPrompt(1)] }),
-        serviceOptions: {
-          notify: (notification) => {
-            notifications.push(notification);
-            return acknowledgeCompletions(notification);
-          },
+  it.effect("reports a revision successor that fails during startup only in the revise result", () => {
+    const notifications: SubagentNotification[] = [];
+    const f = workspaceFixture({
+      children: fakeChildLayer(Effect.void, { initialFailures: [rejectedPrompt(1)] }),
+      serviceOptions: {
+        notify: (notification) => {
+          notifications.push(notification);
+          return acknowledgeCompletions(notification);
         },
-      });
-      return withService(f.layer, function* (service) {
-        const writer = yield* stoppedWriter(service);
-        const failure = yield* executeWorkspaceAction({
-          action: "revise",
-          workspaceId: writer.workspaceId!,
-          message: "Handle the empty case.",
-        }).pipe(Effect.provideService(SubagentService, service), Effect.flip);
-        const successor = findOrUndefined(yield* runViews(service), (run) => run.id !== writer.id);
-        assert(successor !== undefined);
-        expect(successor.state).toBe("failed");
-        // The failure names the successor, since no notice follows it.
-        expect(failure.message).toContain(successor.id);
-        yield* TestClock.adjust("1 second");
-        expect(noticedRuns(notifications)).toEqual([]);
-        const [observation] = yield* awaitObservations(service, [successor.id]);
-        expect(observation?.run.state).toBe("failed");
-        expect(observation?.completionReceipt).toBeUndefined();
-      });
-    },
-  );
+      },
+    });
+    return withService(f.layer, function* (service) {
+      const writer = yield* stoppedWriter(service);
+      const failure = yield* executeWorkspaceAction({ action: "revise", workspaceId: writer.workspaceId!, message: "Handle the empty case." }).pipe(
+        Effect.provideService(SubagentService, service),
+        Effect.flip,
+      );
+      const successor = findOrUndefined(yield* runViews(service), (run) => run.id !== writer.id);
+      assert(successor !== undefined);
+      expect(successor.state).toBe("failed");
+      // The failure names the successor, since no notice follows it.
+      expect(failure.message).toContain(successor.id);
+      yield* TestClock.adjust("1 second");
+      expect(noticedRuns(notifications)).toEqual([]);
+      const [observation] = yield* awaitObservations(service, [successor.id]);
+      expect(observation?.run.state).toBe("failed");
+      expect(observation?.completionReceipt).toBeUndefined();
+    });
+  });
 
   it.effect("notifies failures that an interrupted start call never reported", () => {
     const gates = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
     const fake = fakeChildLayer(Effect.void, {
-      initialSendGates: Arr.map(gates, (gate, spawnIndex) => ({
-        spawnIndex,
-        type: "prompt" as const,
-        gate,
-      })),
+      initialSendGates: Arr.map(gates, (gate, spawnIndex) => ({ spawnIndex, type: "prompt" as const, gate })),
       initialFailures: [rejectedPrompt(0), rejectedPrompt(1)],
     });
-    const { layer, notifications, projections } = localServiceFixture(
-      { notify: acknowledgeCompletions },
-      fake,
-    );
+    const { layer, notifications, projections } = localServiceFixture({ notify: acknowledgeCompletions }, fake);
     return withService(layer, function* (service) {
-      const call = yield* startTasks(service, ["Map the auth flow", "Map billing"]).pipe(
-        Effect.forkChild,
-      );
-      yield* yieldUntil(
-        () =>
-          fake.controls.length === 2 &&
-          Arr.every(fake.controls, (control) => control.sent("prompt")),
-      );
+      const call = yield* startTasks(service, ["Map the auth flow", "Map billing"]).pipe(Effect.forkChild);
+      yield* yieldUntil(() => fake.controls.length === 2 && Arr.every(fake.controls, (control) => control.sent("prompt")));
       // One launch fails while the call still waits for the other, so the call holds its outcome.
       yield* Deferred.succeed(gates[0]!, undefined);
       yield* yieldUntil(() => failedRunCount(projections) === 1);
@@ -187,9 +149,7 @@ describe("agent_start failures after admission", () => {
       yield* yieldUntil(() => noticedRuns(notifications).length === 2);
 
       const runs = yield* runViews(service);
-      expect(new Set(Arr.map(noticedRuns(notifications), (run) => run.id))).toEqual(
-        new Set(Arr.map(runs, (run) => run.id)),
-      );
+      expect(new Set(Arr.map(noticedRuns(notifications), (run) => run.id))).toEqual(new Set(Arr.map(runs, (run) => run.id)));
       for (const run of noticedRuns(notifications)) {
         expect(run.outcome).toBe("failed");
         expect(run.error).not.toMatch(STACK_TRACE);

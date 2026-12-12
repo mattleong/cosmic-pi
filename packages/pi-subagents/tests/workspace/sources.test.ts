@@ -44,9 +44,7 @@ const test = workspaceTests([
 ]);
 
 const integrate = (service: WorkspaceServiceContract, handle: WorkspaceHandle) =>
-  prepareIntegration(service, handle).pipe(
-    Effect.flatMap(({ integration }) => service.integrate(integration)),
-  );
+  prepareIntegration(service, handle).pipe(Effect.flatMap(({ integration }) => service.integrate(integration)));
 
 const worktrees = (root: string) =>
   git(root, ["worktree", "list", "--porcelain"]).pipe(
@@ -116,8 +114,7 @@ describe("baselines", () => {
     expect(yield* readText(handle.cwd, "src/main.ts")).toBe("staged\n");
     expect(yield* readText(handle.cwd, "docs/guide.md")).toBe("unstaged\n");
     expect(yield* readText(handle.cwd, "src/new.ts")).toBe("untracked\n");
-    for (const left of ["build.log", ".env", "src/credentials.ts", "deploy.pem", "nested"])
-      expect(yield* exists(path.join(handle.cwd, left))).toBe(false);
+    for (const left of ["build.log", ".env", "src/credentials.ts", "deploy.pem", "nested"]) expect(yield* exists(path.join(handle.cwd, left))).toBe(false);
     const baseline = (yield* service.inspect(workspaceTarget(handle))).baseline;
     const files = yield* git(root, ["ls-tree", "-r", "--name-only", baseline]);
     expect(Arr.sort(Arr.filter(Str.split(files, "\n"), Str.isNonEmpty), Order.String)).toEqual([
@@ -163,9 +160,7 @@ describe("the user's repository", () => {
     expect(yield* readText(root, "src/main.ts")).toBe("unstaged\n");
     expect(yield* io(() => fs.readFile(path.join(root, ".git", "index")))).toEqual(index);
     expect(yield* readText(root, ".git", "HEAD")).toBe(head);
-    expect(yield* git(root, ["for-each-ref", "refs/heads", "refs/tags", "refs/stash"])).toBe(
-      branches,
-    );
+    expect(yield* git(root, ["for-each-ref", "refs/heads", "refs/tags", "refs/stash"])).toBe(branches);
     expect(yield* exists(marker)).toBe(false);
   });
 
@@ -198,14 +193,10 @@ describe("the user's repository", () => {
     yield* writeFile(path.join(discarded.cwd, "src/main.ts"), "discarded\n");
     const revision = yield* service.freeze(target);
     yield* service.prepare({ ...target, revisionId: revision.revisionId });
-    expect(
-      Arr.filter(yield* worktrees(root), (tree) => Fn.pipe(tree, Str.startsWith(agent))),
-    ).toHaveLength(3);
+    expect(Arr.filter(yield* worktrees(root), (tree) => Fn.pipe(tree, Str.startsWith(agent)))).toHaveLength(3);
     expect(yield* piRefs(root)).toContain(discarded.workspaceId);
     // Git's administrative entries stay locked while the trees exist.
-    expect(yield* git(root, ["worktree", "list", "--porcelain"])).toContain(
-      `locked pi-subagents workspace ${discarded.workspaceId}`,
-    );
+    expect(yield* git(root, ["worktree", "list", "--porcelain"])).toContain(`locked pi-subagents workspace ${discarded.workspaceId}`);
 
     yield* service.discard(target);
     yield* writeFile(path.join(integrated.cwd, "src/main.ts"), "integrated\n");
@@ -241,9 +232,7 @@ describe("local edits the parent index hides", () => {
       yield* writeFile(path.join(handle.cwd, "src/main.ts"), "worker\n");
       const target = workspaceTarget(handle);
       const revision = yield* service.freeze(target);
-      const refused = yield* failureOf(
-        service.prepare({ ...target, revisionId: revision.revisionId }),
-      );
+      const refused = yield* failureOf(service.prepare({ ...target, revisionId: revision.revisionId }));
       expect(refused.code).toBe("workspace_local_override");
       expect(refused.detail).toContain("src/main.ts");
       expect(yield* readText(root, "src/main.ts")).toBe("local override\n");
@@ -288,10 +277,7 @@ describe("source checkouts", () => {
   });
 
   test("accepts a session directory whose name starts with two dots", function* (service, root) {
-    const handle = yield* service.create({
-      sourceCwd: path.join(root, "..notes"),
-      ownerId: "parent",
-    });
+    const handle = yield* service.create({ sourceCwd: path.join(root, "..notes"), ownerId: "parent" });
     expect(path.basename(handle.cwd)).toBe("..notes");
     expect(yield* exists(path.join(handle.cwd, "plan.md"))).toBe(true);
   });

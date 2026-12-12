@@ -10,20 +10,12 @@ const imageCompactSummary = imageCompactSummaryFor("compact");
 import { imageDetailsFixture, pngPart } from "./image-fixtures.ts";
 
 type Input = Parameters<typeof imageCompactSummary>[0];
-const record = (status: string) =>
-  imageDetailsFixture({
-    status,
-    prompt: "An otter",
-    savedPath: "/project/generated/otter-image-1.png",
-  });
+const record = (status: string) => imageDetailsFixture({ status, prompt: "An otter", savedPath: "/project/generated/otter-image-1.png" });
 const input = (status = "completed", expanded = false): Input => ({
   phase: "settled",
   args: { prompt: "An otter", action: "generate" },
   context: renderContextFixture({ expanded }),
-  result: {
-    content: [{ type: "text", text: "Generated image" }, pngPart],
-    details: record(status),
-  },
+  result: { content: [{ type: "text", text: "Generated image" }, pngPart], details: record(status) },
 });
 const styleProblems = (summary: ReturnType<typeof imageCompactSummary>) =>
   Arr.flatMap(summary?.issues ?? [], (issue) => issueMessageStyleProblems(issue.message));
@@ -51,15 +43,7 @@ describe("image generation failures", () => {
     const summary = imageCompactSummary({
       ...call,
       context: renderContextFixture({ isError: true }),
-      result: {
-        content: [
-          {
-            type: "text",
-            text: "Image generation failed: Your request was rejected by the safety system (HTTP 400).",
-          },
-        ],
-        details: {},
-      },
+      result: { content: [{ type: "text", text: "Image generation failed: Your request was rejected by the safety system (HTTP 400)." }], details: {} },
     });
     const [issue] = summary?.issues ?? [];
     expect(summary?.outcome).toBe("error");
@@ -79,11 +63,7 @@ describe("image generation failures", () => {
 
   it("hides raw failure text that says only its issue's cause, and keeps anything more", () => {
     expect(restatesImageFailure("Image generation failed: OpenAI gave no reason.")).toBe(true);
-    expect(
-      restatesImageFailure(
-        "Image generation failed: OpenAI gave no reason.\nrequest id req_123 at stage upload",
-      ),
-    ).toBe(false);
+    expect(restatesImageFailure("Image generation failed: OpenAI gave no reason.\nrequest id req_123 at stage upload")).toBe(false);
   });
 });
 
@@ -91,10 +71,7 @@ describe("image result notes", () => {
   it("keeps a completed image successful while surfacing its note", () => {
     const call = input();
     const note = "Codex returned webp instead of the requested png";
-    const summary = imageCompactSummary({
-      ...call,
-      result: { content: [pngPart], details: { ...record("completed"), note } },
-    });
+    const summary = imageCompactSummary({ ...call, result: { content: [pngPart], details: { ...record("completed"), note } } });
     expect(summary?.outcome).toBe("success");
     expect(summary?.issues).toEqual([expect.objectContaining({ severity: "info" })]);
     expect(summary?.issues?.[0]?.message).toContain("webp");
@@ -111,8 +88,7 @@ describe("image expansion", () => {
 
   // A compact heading may cut the prompt, so the shell drops `prompt` only where it showed whole.
   it("marks a compact request's prompt affordance as revealing only the subject", () => {
-    const pending = (args: Input["args"]) =>
-      imageCompactSummary({ ...input(), phase: "running", args, result: undefined });
+    const pending = (args: Input["args"]) => imageCompactSummary({ ...input(), phase: "running", args, result: undefined });
     const plain = pending({ prompt: "An otter", action: "generate" });
     expect(plain?.expandLabel).toEqual(expect.any(String));
     expect(plain?.expandsSubjectOnly).toBe(true);
@@ -127,12 +103,9 @@ describe("image expansion", () => {
   // A preview heading wraps, so it already shows a short prompt whole.
   it("offers a pending preview row's expansion only for what its heading leaves out", () => {
     const preview = imageCompactSummaryFor("preview");
-    const pending = (args: Input["args"]) =>
-      preview({ ...input(), phase: "running", args, result: undefined })?.expandLabel;
+    const pending = (args: Input["args"]) => preview({ ...input(), phase: "running", args, result: undefined })?.expandLabel;
     expect(pending({ prompt: "An otter", action: "generate" })).toBe(false);
-    expect(pending({ prompt: "An otter", action: "generate", save: "none" })).toEqual(
-      expect.any(String),
-    );
+    expect(pending({ prompt: "An otter", action: "generate", save: "none" })).toEqual(expect.any(String));
     expect(pending({ prompt: "An otter\nat dawn" })).toEqual(expect.any(String));
     expect(pending({ prompt: Fn.pipe("otter ", Str.repeat(30)) })).toEqual(expect.any(String));
   });
@@ -141,18 +114,13 @@ describe("image expansion", () => {
     const failed = imageCompactSummary({
       ...input(),
       context: renderContextFixture({ isError: true }),
-      result: {
-        content: [{ type: "text", text: "Invalid OpenAI image parameters." }],
-        details: {},
-      },
+      result: { content: [{ type: "text", text: "Invalid OpenAI image parameters." }], details: {} },
     });
-    for (const summary of [imageCompactSummary(input()), failed])
-      expect(summary?.expandLabel).toEqual(expect.any(String));
+    for (const summary of [imageCompactSummary(input()), failed]) expect(summary?.expandLabel).toEqual(expect.any(String));
   });
 
   it("names a settled prompt its heading can't show exactly as what expansion reveals", () => {
-    const settled = (prompt: string) =>
-      imageCompactSummary({ ...input(), args: { prompt, action: "generate" } })?.expandLabel;
+    const settled = (prompt: string) => imageCompactSummary({ ...input(), args: { prompt, action: "generate" } })?.expandLabel;
     expect(settled(Fn.pipe("otter ", Str.repeat(30)))).not.toBe(settled("An otter"));
     expect(settled("An otter\nat dawn")).toBe(settled(Fn.pipe("otter ", Str.repeat(30))));
   });

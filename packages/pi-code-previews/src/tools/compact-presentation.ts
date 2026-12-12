@@ -1,20 +1,6 @@
-import {
-  resolveCompactSummary,
-  toolErrorIssue,
-  type CompactPhase,
-  type CompactSummary,
-} from "./compact-summary";
+import { resolveCompactSummary, toolErrorIssue, type CompactPhase, type CompactSummary } from "./compact-summary";
 
-type CompactHeading = Pick<
-  CompactSummary,
-  | "subject"
-  | "compactSubject"
-  | "pathSubject"
-  | "commandSubject"
-  | "action"
-  | "showTiming"
-  | "showShortTiming"
->;
+type CompactHeading = Pick<CompactSummary, "subject" | "compactSubject" | "pathSubject" | "commandSubject" | "action" | "showTiming" | "showShortTiming">;
 
 export function planCompactPresentation(input: {
   summary: CompactSummary | undefined;
@@ -26,8 +12,7 @@ export function planCompactPresentation(input: {
 }) {
   const summary = resolveCompactSummary(input.summary, input.phase, input.isError, input.errorText);
   const heading = fallbackHeading(input.heading);
-  if (summary || input.phase !== "settled")
-    return { summary, collapsedSummary: summary ?? heading };
+  if (summary || input.phase !== "settled") return { summary, collapsedSummary: summary ?? heading };
   const collapsedSummary: CompactSummary = input.isError
     ? { ...heading, outcome: "error", issues: [toolErrorIssue(input.errorText ?? "")] }
     : {

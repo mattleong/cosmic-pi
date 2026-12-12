@@ -31,8 +31,7 @@ export function changedLineSimilarity(
   const addedFeatures = Arr.map(added, lineFeatures);
   const documentCounts = new Map<string, number>();
   for (const features of [...removedFeatures, ...addedFeatures]) {
-    for (const feature of new Set(features))
-      documentCounts.set(feature, (documentCounts.get(feature) ?? 0) + 1);
+    for (const feature of new Set(features)) documentCounts.set(feature, (documentCounts.get(feature) ?? 0) + 1);
   }
   const lineCount = removed.length + added.length;
   const weights = new Map<string, number>();
@@ -45,68 +44,32 @@ export function changedLineSimilarity(
     weights.set(token, weight);
     return weight;
   };
-  const similarityLine = (features: string[]): SimilarityLine => ({
-    features,
-    weight: similarityTokenListWeight(features, tokenWeight),
-  });
-  return {
-    removed: Arr.map(removedFeatures, similarityLine),
-    added: Arr.map(addedFeatures, similarityLine),
-    documentCounts,
-    tokenWeight,
-  };
+  const similarityLine = (features: string[]): SimilarityLine => ({ features, weight: similarityTokenListWeight(features, tokenWeight) });
+  return { removed: Arr.map(removedFeatures, similarityLine), added: Arr.map(addedFeatures, similarityLine), documentCounts, tokenWeight };
 }
 
-export function hasUniqueSharedSimilarityFeature(
-  similarity: ChangedLineSimilarity,
-  removedPosition: number,
-  addedPosition: number,
-): boolean {
+export function hasUniqueSharedSimilarityFeature(similarity: ChangedLineSimilarity, removedPosition: number, addedPosition: number): boolean {
   const addedFeatures = new Set(similarityLineAt(similarity.added, addedPosition).features);
   return Arr.some(
     similarityLineAt(similarity.removed, removedPosition).features,
-    (feature) =>
-      addedFeatures.has(feature) &&
-      similarity.documentCounts.get(feature) === 2 &&
-      baseSimilarityWeight(feature) >= 1,
+    (feature) => addedFeatures.has(feature) && similarity.documentCounts.get(feature) === 2 && baseSimilarityWeight(feature) >= 1,
   );
 }
 
-export function bagLineSimilarity(
-  similarity: ChangedLineSimilarity,
-  removedPosition: number,
-  addedPosition: number,
-): number {
-  const before = similarityLineAt(similarity.removed, removedPosition);
-  const after = similarityLineAt(similarity.added, addedPosition);
-  return unorderedTokenSimilarity(
-    before.features,
-    after.features,
-    similarity.tokenWeight,
-    before.weight,
-    after.weight,
-  );
-}
-
-export function lineSimilarity(
-  similarity: ChangedLineSimilarity,
-  removedPosition: number,
-  addedPosition: number,
-  minimumRelevantSimilarity: number,
-): number {
-  const before = similarityLineAt(similarity.removed, removedPosition);
-  const after = similarityLineAt(similarity.added, addedPosition);
-  if (before.features.length === 0 || after.features.length === 0)
-    return before.features.length === after.features.length ? 1 : 0;
-  const bagSimilarity = bagLineSimilarity(similarity, removedPosition, addedPosition);
-  if (bagSimilarity < minimumRelevantSimilarity) return bagSimilarity;
-  const orderedSimilarity = orderedTokenSimilarity(before, after, similarity.tokenWeight);
-  if (orderedSimilarity === undefined) return bagSimilarity;
-  return Math.max(
-    orderedSimilarity,
-    bagSimilarity * 0.8,
-    orderedSimilarity * 0.75 + bagSimilarity * 0.25,
-  );
+export function lineSimilarity({ removed, added, tokenWeight }: ChangedLineSimilarity, i: number, j: number, orderedThreshold?: number): number {
+  const before = similarityLineAt(removed, i);
+  const after = similarityLineAt(added, j);
+  const a = before.features;
+  const b = after.features;
+  if (orderedThreshold !== undefined && (!a.length || !b.length)) return a.length === b.length ? 1 : 0;
+  const bag = unorderedTokenSimilarity(a, b, tokenWeight, before.weight, after.weight);
+  if (orderedThreshold === undefined || bag < orderedThreshold || a.length * b.length > MAX_LINE_TOKEN_SIMILARITY_CELLS) return bag;
+  const score = suffixAlignmentScore(a.length, b.length, (x, y) => {
+    const token = requiredAt(a, x, "similarity token");
+    return token === b[y] ? tokenWeight(token) : -Infinity;
+  });
+  const ordered = (2 * score) / (before.weight + after.weight);
+  return Math.max(ordered, bag * 0.8, ordered * 0.75 + bag * 0.25);
 }
 
 export function unorderedTokenSimilarity(
@@ -129,28 +92,6 @@ export function unorderedTokenSimilarity(
   return (2 * sharedWeight) / (beforeWeight + afterWeight);
 }
 
-function orderedTokenSimilarity(
-  before: SimilarityLine,
-  after: SimilarityLine,
-  weight: SimilarityTokenWeight,
-): number | undefined {
-  const beforeTokens = before.features;
-  const afterTokens = after.features;
-  if (beforeTokens.length * afterTokens.length > MAX_LINE_TOKEN_SIMILARITY_CELLS) return undefined;
-  const score = suffixAlignmentScore(
-    beforeTokens.length,
-    afterTokens.length,
-    (beforeIndex, afterIndex) => {
-      const beforeToken = requiredAt(beforeTokens, beforeIndex, "similarity token");
-      return beforeToken === requiredAt(afterTokens, afterIndex, "similarity token")
-        ? weight(beforeToken)
-        : Number.NEGATIVE_INFINITY;
-    },
-  );
-
-  return (2 * score) / (before.weight + after.weight);
-}
-
 function similarityLineAt(lines: SimilarityLine[], position: number): SimilarityLine {
   return requiredAt(lines, position, "similarity line");
 }
@@ -159,9 +100,7 @@ function similarityFeatures(tokens: string[]): string[] {
   const features = [...tokens];
   const weighted = Arr.filter(tokens, (token) => wordEmphasisTokenWeight(token) >= 1);
   for (let index = 0; index + 2 <= weighted.length; index++)
-    features.push(
-      `${SIMILARITY_BIGRAM_PREFIX}${Arr.join(weighted.slice(index, index + 2), "\u0000")}`,
-    );
+    features.push(`${SIMILARITY_BIGRAM_PREFIX}${Arr.join(weighted.slice(index, index + 2), "\u0000")}`);
   return features;
 }
 

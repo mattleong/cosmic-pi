@@ -13,15 +13,9 @@ const row = (phase: CompactPhase, summary: Omit<CompactSummary, "subject">): Com
   summary: { subject: "auth-review", ...summary },
 });
 
-const collapsed = (input: CompactRowInput) =>
-  stripAnsi(
-    Arr.join(renderCompactToolCall({ ...input, expandLabel: undefined }, theme, 100), "\n"),
-  );
+const collapsed = (input: CompactRowInput) => stripAnsi(Arr.join(renderCompactToolCall({ ...input, expandLabel: undefined }, theme, 100), "\n"));
 
-const expanded = (input: CompactRowInput) =>
-  stripAnsi(
-    Arr.join(layoutExpandedCompactHeading({ ...input, expanded: true }, theme, 100).rows, "\n"),
-  );
+const expanded = (input: CompactRowInput) => stripAnsi(Arr.join(layoutExpandedCompactHeading({ ...input, expanded: true }, theme, 100).rows, "\n"));
 
 const shows = (input: CompactRowInput, fact: string) => {
   const both = [collapsed(input), expanded(input)];
@@ -65,34 +59,22 @@ test("a heading keeps facts that describe its subject's state, not the call's ou
     row("settled", { outcome, subjectState: true, counters: [counter], metadata: ["report"] });
   expect(shows(read("finished"), "finished")).toEqual([true, true]);
   expect(shows(read("stopped", "cancelled"), "stopped")).toEqual([true, true]);
-  expect(shows(row("settled", { outcome: "success", counters: ["finished"] }), "finished")).toEqual(
-    [false, false],
-  );
+  expect(shows(row("settled", { outcome: "success", counters: ["finished"] }), "finished")).toEqual([false, false]);
 });
 
 test("a restating fact gives way to the heading's other facts", () => {
-  const input = row("settled", {
-    outcome: "success",
-    metadata: ["finished", "ready to apply"],
-  });
+  const input = row("settled", { outcome: "success", metadata: ["finished", "ready to apply"] });
   expect(shows(input, "finished")).toEqual([false, false]);
   expect(shows(input, "ready to apply")).toEqual([true, true]);
   // A combined counter keeps its other facts.
-  const combined = row("settled", {
-    outcome: "success",
-    counters: ["finished · ready to apply", "finished"],
-  });
+  const combined = row("settled", { outcome: "success", counters: ["finished · ready to apply", "finished"] });
   expect(shows(combined, "finished")).toEqual([false, false]);
   expect(shows(combined, "ready to apply")).toEqual([true, true]);
 });
 
 test("a heading reduces a phrase that measures its glyph's state to the duration", () => {
   const measured: ReadonlyArray<readonly [CompactRowInput, string, string]> = [
-    [
-      row("settled", { outcome: "success", metadata: ["finished in 1m 33s"] }),
-      "finished",
-      "1m 33s",
-    ],
+    [row("settled", { outcome: "success", metadata: ["finished in 1m 33s"] }), "finished", "1m 33s"],
     [row("settled", { outcome: "error", metadata: ["failed after 28s"] }), "failed", "28s"],
     [row("settled", { outcome: "cancelled", metadata: ["stopped after 2.1s"] }), "stopped", "2.1s"],
   ];
@@ -103,10 +85,7 @@ test("a heading reduces a phrase that measures its glyph's state to the duration
   // A phrase another glyph shows, one about the subject, or one that isn't a duration stays whole.
   const kept: ReadonlyArray<readonly [CompactRowInput, string]> = [
     [row("settled", { outcome: "error", metadata: ["stopped after 1m"] }), "stopped after 1m"],
-    [
-      row("settled", { outcome: "success", subjectState: true, metadata: ["finished in 9s"] }),
-      "finished in 9s",
-    ],
+    [row("settled", { outcome: "success", subjectState: true, metadata: ["finished in 9s"] }), "finished in 9s"],
     [row("settled", { outcome: "error", metadata: ["failed in staging"] }), "failed in staging"],
   ];
   for (const [input, fact] of kept) expect(shows(input, fact)).toEqual([true, true]);

@@ -14,12 +14,7 @@ interface PathListRenderer {
   readonly renderChunk: (lines: string[]) => string[];
 }
 
-export function createPathListRenderer(
-  allLines: string[],
-  cwd: string,
-  theme: Theme,
-  iconMode: PathIconMode,
-): PathListRenderer {
+export function createPathListRenderer(allLines: string[], cwd: string, theme: Theme, iconMode: PathIconMode): PathListRenderer {
   const renderLine = (line: string) => renderPathListLine(line, cwd, theme, iconMode);
   const shouldTree =
     !Arr.some(allLines, (line) => isPathLine(line) && Fn.pipe(line, Str.startsWith("/"))) &&
@@ -29,10 +24,7 @@ export function createPathListRenderer(
   const seenDirs = new Set<string>();
   return {
     lines: groupPathsByFolder(allLines),
-    renderChunk: (lines) =>
-      Arr.flatMap(lines, (line) =>
-        isPathLine(line) ? renderTreePath(line, theme, iconMode, seenDirs) : [renderLine(line)],
-      ),
+    renderChunk: (lines) => Arr.flatMap(lines, (line) => (isPathLine(line) ? renderTreePath(line, theme, iconMode, seenDirs) : [renderLine(line)])),
   };
 }
 
@@ -40,10 +32,7 @@ const isPathLine = (line: string) => line.length > 0 && !isToolOutputNoticeLine(
 
 function treePathParts(path: string) {
   const clean = Fn.pipe(path, Str.replace(/^\.\//, ""));
-  return {
-    isDir: Fn.pipe(clean, Str.endsWith("/")),
-    parts: Arr.filter(Str.split(Fn.pipe(clean, Str.replace(/\/$/, "")), "/"), Str.isNonEmpty),
-  };
+  return { isDir: Fn.pipe(clean, Str.endsWith("/")), parts: Arr.filter(Str.split(Fn.pipe(clean, Str.replace(/\/$/, "")), "/"), Str.isNonEmpty) };
 }
 
 type PathEntry = { line: string; index: number; key: number[] | undefined };
@@ -65,8 +54,7 @@ function groupPathsByFolder(lines: readonly string[]): string[] {
   });
   return Arr.map(
     Arr.sort(entries, (left: PathEntry, right: PathEntry) => {
-      if (!left.key || !right.key)
-        return left.key ? -1 : right.key ? 1 : Num.sign(left.index - right.index);
+      if (!left.key || !right.key) return left.key ? -1 : right.key ? 1 : Num.sign(left.index - right.index);
       for (let depth = 0; depth < Math.min(left.key.length, right.key.length); depth++) {
         const order = (left.key[depth] ?? 0) - (right.key[depth] ?? 0);
         if (order !== 0) return Num.sign(order);
@@ -77,12 +65,7 @@ function groupPathsByFolder(lines: readonly string[]): string[] {
   );
 }
 
-function renderTreePath(
-  path: string,
-  theme: Theme,
-  iconMode: PathIconMode,
-  seenDirs: Set<string>,
-): string[] {
+function renderTreePath(path: string, theme: Theme, iconMode: PathIconMode, seenDirs: Set<string>): string[] {
   const { isDir, parts } = treePathParts(path);
   const rendered: string[] = [];
   let key = "";
@@ -93,30 +76,17 @@ function renderTreePath(
     if (isDirectory) seenDirs.add(key);
     const name = escapeControlChars(part);
     const label = isDirectory ? theme.fg("accent", `${name}/`) : theme.fg("toolOutput", name);
-    rendered.push(
-      entryPrefix(part, isDirectory, Fn.pipe("  ", Str.repeat(index)), theme, iconMode) + label,
-    );
+    rendered.push(entryPrefix(part, isDirectory, Fn.pipe("  ", Str.repeat(index)), theme, iconMode) + label);
   }
   return rendered;
 }
 
-function entryPrefix(
-  name: string,
-  isDirectory: boolean,
-  indent: string,
-  theme: Theme,
-  iconMode: PathIconMode,
-): string {
+function entryPrefix(name: string, isDirectory: boolean, indent: string, theme: Theme, iconMode: PathIconMode): string {
   const icon = pathIcon(name, isDirectory, iconMode);
   return icon ? `${theme.fg("dim", indent + icon)} ` : theme.fg("dim", indent);
 }
 
-function renderPathListLine(
-  line: string,
-  cwd: string,
-  theme: Theme,
-  iconMode: PathIconMode,
-): string {
+function renderPathListLine(line: string, cwd: string, theme: Theme, iconMode: PathIconMode): string {
   if (!line) return "";
   if (isToolOutputNoticeLine(line)) return theme.fg("warning", escapeControlChars(line));
   const indent = /^\s*/.exec(line)?.[0] ?? "";

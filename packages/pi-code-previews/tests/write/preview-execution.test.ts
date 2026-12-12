@@ -30,11 +30,7 @@ const fixture = (prefix: string) =>
     return { fs, join, dir: yield* fs.makeTempDirectoryScoped({ prefix }) };
   });
 
-const testLayer = Layer.mergeAll(
-  CodePreviewWriteService.layer,
-  NodeFileSystem.layer,
-  NodePath.layer,
-);
+const testLayer = Layer.mergeAll(CodePreviewWriteService.layer, NodeFileSystem.layer, NodePath.layer);
 
 layer(testLayer)("session write service", (it) => {
   it.effect("writes follow mixed relative and absolute final symlink chains", () =>
@@ -95,9 +91,7 @@ layer(testLayer)("session write service", (it) => {
       const { fs, dir, join } = yield* fixture("pi-code-preview-dangling-");
       const link = join(dir, "link.txt");
       yield* fs.symlink("missing/target.txt", link);
-      const error = yield* Effect.flip(
-        executeWriteWithPreviewEffect("tool-dangling", "link.txt", "after", dir),
-      );
+      const error = yield* Effect.flip(executeWriteWithPreviewEffect("tool-dangling", "link.txt", "after", dir));
       assert.ok(Predicate.isTagged(error, "CodePreviewWriteError"));
       assert.equal(yield* isSymlink(link), true);
       assert.equal(yield* fs.exists(join(dir, "missing")), false);
@@ -136,33 +130,18 @@ layer(testLayer)("session write service", (it) => {
         operations: {
           mkdir: () => Promise.resolve(),
           writeFile: (path, content) =>
-            run(
-              Deferred.succeed(entered, undefined).pipe(
-                Effect.andThen(Deferred.await(release)),
-                Effect.andThen(fs.writeFileString(path, content)),
-              ),
-            ),
+            run(Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(fs.writeFileString(path, content)))),
         },
       });
-      const predecessor = yield* Effect.promise(() =>
-        native.execute("native-first", { path: "file", content: "native" }, undefined),
-      ).pipe(Effect.forkScoped);
+      const predecessor = yield* Effect.promise(() => native.execute("native-first", { path: "file", content: "native" }, undefined)).pipe(Effect.forkScoped);
       yield* Deferred.await(entered);
-      const preview = yield* executeWriteWithPreviewEffect(
-        "preview-after-native",
-        "file",
-        "preview",
-        dir,
-      ).pipe(Effect.forkScoped);
+      const preview = yield* executeWriteWithPreviewEffect("preview-after-native", "file", "preview", dir).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       assert.equal(preview.pollUnsafe(), undefined);
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(predecessor);
       yield* Fiber.join(preview);
-      assert.deepEqual(lookupBeforeWrite("preview-after-native"), {
-        kind: "content",
-        content: "native",
-      });
+      assert.deepEqual(lookupBeforeWrite("preview-after-native"), { kind: "content", content: "native" });
       assert.equal(yield* fs.readFileString(target), "preview");
     }).pipe(Effect.scoped),
   );
@@ -176,21 +155,16 @@ layer(testLayer)("session write service", (it) => {
       const delayed = FileSystem.FileSystem.of({
         ...fs,
         makeDirectory: (directory, options) =>
-          Deferred.succeed(started, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.andThen(fs.makeDirectory(directory, options)),
-          ),
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(fs.makeDirectory(directory, options))),
         writeFileString: (target, next, options) =>
           Effect.sync(() => {
             wrote = true;
           }).pipe(Effect.andThen(fs.writeFileString(target, next, options))),
       });
-      const first = yield* executeWriteWithPreviewEffect(
-        "mkdir-cancelled",
-        "new/file",
-        "stale",
-        dir,
-      ).pipe(Effect.provideService(FileSystem.FileSystem, delayed), Effect.forkScoped);
+      const first = yield* executeWriteWithPreviewEffect("mkdir-cancelled", "new/file", "stale", dir).pipe(
+        Effect.provideService(FileSystem.FileSystem, delayed),
+        Effect.forkScoped,
+      );
       yield* Deferred.await(started);
       const cancellation = yield* Fiber.interrupt(first).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
@@ -211,16 +185,11 @@ layer(testLayer)("session write service", (it) => {
       const target = join(dir, "file");
       yield* fs.writeFileString(target, "before");
       const started = yield* Deferred.make<void>();
-      const delayed = FileSystem.FileSystem.of({
-        ...fs,
-        open: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
-      });
-      const first = yield* executeWriteWithPreviewEffect(
-        "read-cancelled",
-        "file",
-        "stale",
-        dir,
-      ).pipe(Effect.provideService(FileSystem.FileSystem, delayed), Effect.forkScoped);
+      const delayed = FileSystem.FileSystem.of({ ...fs, open: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)) });
+      const first = yield* executeWriteWithPreviewEffect("read-cancelled", "file", "stale", dir).pipe(
+        Effect.provideService(FileSystem.FileSystem, delayed),
+        Effect.forkScoped,
+      );
       yield* Deferred.await(started);
       yield* Fiber.interrupt(first);
       const next = yield* executeWriteWithPreviewEffect("read-next", "file", "fresh", dir);
@@ -241,25 +210,15 @@ layer(testLayer)("session write service", (it) => {
         FileSystem.FileSystem.of({
           ...fs,
           writeFileString: (path, content, options) =>
-            Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Deferred.await(release)),
-              Effect.andThen(fs.writeFileString(path, content, options)),
-            ),
+            Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(fs.writeFileString(path, content, options))),
         }),
       );
       const providers = Layer.merge(delayedFileSystem, NodePath.layer);
-      const first = yield* executeWriteWithPreviewEffect("tool-1", "target.txt", "first", dir).pipe(
-        provideBuiltLayer(providers),
+      const first = yield* executeWriteWithPreviewEffect("tool-1", "target.txt", "first", dir).pipe(provideBuiltLayer(providers), Effect.forkScoped);
+      yield* Deferred.await(started);
+      const second = yield* Effect.promise(() => createWriteTool(dir).execute("native-tool", { path: "target.txt", content: "second" }, undefined)).pipe(
         Effect.forkScoped,
       );
-      yield* Deferred.await(started);
-      const second = yield* Effect.promise(() =>
-        createWriteTool(dir).execute(
-          "native-tool",
-          { path: "target.txt", content: "second" },
-          undefined,
-        ),
-      ).pipe(Effect.forkScoped);
       yield* Fiber.interrupt(first).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       const pendingBeforeRelease = second.pollUnsafe();
@@ -268,9 +227,7 @@ layer(testLayer)("session write service", (it) => {
       assert.equal(pendingBeforeRelease, undefined);
       assert.equal(yield* fs.readFileString(join(dir, "target.txt")), "second");
       assert.deepEqual(lookupBeforeWrite("tool-1"), { kind: "content", content: "before" });
-      yield* executeWriteWithPreviewEffect("tool-2", "target.txt", "third", dir).pipe(
-        provideBuiltLayer(providers),
-      );
+      yield* executeWriteWithPreviewEffect("tool-2", "target.txt", "third", dir).pipe(provideBuiltLayer(providers));
       assert.deepEqual(lookupBeforeWrite("tool-2"), { kind: "content", content: "second" });
     }).pipe(Effect.scoped),
   );

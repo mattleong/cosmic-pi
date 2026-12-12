@@ -11,17 +11,13 @@ export interface FastSnapshot {
   readonly lastInjectedTier?: string;
 }
 
-export const initialFastSnapshot = (): FastSnapshot =>
-  freezeSnapshot({ desiredActive: false, active: false });
-export const currentModelKey = (ctx: ExtensionContext): string =>
-  ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "none";
+export const initialFastSnapshot = (): FastSnapshot => freezeSnapshot({ desiredActive: false, active: false });
+export const currentModelKey = (ctx: ExtensionContext): string => (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "none");
 export const activeFastTier = (ctx: ExtensionContext, snapshot: FastSnapshot) =>
   serviceTierForFastMode(ctx.model?.provider, ctx.model?.id, snapshot.desiredActive);
-export const isFastActive = (ctx: ExtensionContext, snapshot: FastSnapshot): boolean =>
-  activeFastTier(ctx, snapshot) !== undefined;
+export const isFastActive = (ctx: ExtensionContext, snapshot: FastSnapshot): boolean => activeFastTier(ctx, snapshot) !== undefined;
 
-export const fastModeValue = (mode: OpenAIFastMode): string =>
-  mode === "ultrafast" ? mode : mode ? "on" : "off";
+export const fastModeValue = (mode: OpenAIFastMode): string => (mode === "ultrafast" ? mode : mode ? "on" : "off");
 
 export function fastStateText(ctx: ExtensionContext, snapshot: FastSnapshot): string {
   const mode = snapshot.desiredActive;
@@ -34,15 +30,11 @@ export function fastStateText(ctx: ExtensionContext, snapshot: FastSnapshot): st
 
 export function settingsSummary(ctx: ExtensionContext, snapshot: FastSnapshot): string {
   const value = fastModeValue(snapshot.desiredActive);
-  return snapshot.desiredActive && !isFastActive(ctx, snapshot)
-    ? `${value} (paused for this model)`
-    : value;
+  return snapshot.desiredActive && !isFastActive(ctx, snapshot) ? `${value} (paused for this model)` : value;
 }
 
 export const statusSegment = (ctx: ExtensionContext, snapshot: FastSnapshot): string | undefined =>
-  isFastActive(ctx, snapshot)
-    ? `${ctx.model?.id ?? "model"} ${snapshot.desiredActive === "ultrafast" ? "ultrafast" : "fast"}`
-    : undefined;
+  isFastActive(ctx, snapshot) ? `${ctx.model?.id ?? "model"} ${snapshot.desiredActive === "ultrafast" ? "ultrafast" : "fast"}` : undefined;
 
 export function injectProviderPayload(
   event: { payload?: unknown },
@@ -57,11 +49,7 @@ export function injectProviderPayload(
 }
 
 /** Fast-mode diagnostics as `Name: value` facts; the setting itself and the model show elsewhere. */
-export function fastDiagnosticLines(
-  ctx: ExtensionContext,
-  snapshot: FastSnapshot,
-  ownsFastMode: boolean,
-): string[] {
+export function fastDiagnosticLines(ctx: ExtensionContext, snapshot: FastSnapshot, ownsFastMode: boolean): string[] {
   const mode = snapshot.desiredActive;
   const tier = activeFastTier(ctx, snapshot);
   const requested = mode === "ultrafast" ? mode : "priority";
@@ -73,10 +61,7 @@ export function fastDiagnosticLines(
       ? `Last fast request: ${
           snapshot.lastInjectedModel
             ? Arr.join(
-                Arr.filter(
-                  [snapshot.lastInjectedModel, snapshot.lastInjectedTier],
-                  (value) => value !== undefined,
-                ),
+                Arr.filter([snapshot.lastInjectedModel, snapshot.lastInjectedTier], (value) => value !== undefined),
                 ", ",
               )
             : "never"

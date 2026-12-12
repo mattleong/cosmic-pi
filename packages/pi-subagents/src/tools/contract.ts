@@ -2,18 +2,9 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { isCustomAgentName } from "../profiles/agents.ts";
 import { safeTextPrefix } from "pi-cosmic-core/text";
-import {
-  sanitizeDiagnosticContent,
-  sanitizeDiagnosticError,
-  sanitizeTerminalLine,
-  stripTerminalControls,
-} from "pi-cosmic-core/security";
+import { sanitizeDiagnosticContent, sanitizeDiagnosticError, sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
 import { PROFILE_IDS, type ProfileId } from "../profiles/model.ts";
-import {
-  isTerminalRunState,
-  isParentActionRequiredRun,
-  type SubagentRunView,
-} from "../run/model.ts";
+import { isTerminalRunState, isParentActionRequiredRun, type SubagentRunView } from "../run/model.ts";
 import { agentMessageSenders, type AgentMessageArrivals } from "../run/message-watches.ts";
 import type { SubagentAwaitUntil, SubagentRunObservation } from "../run/service.ts";
 import { MAX_NAME_CHARS, sanitizeName } from "../run/state.ts";
@@ -22,38 +13,13 @@ import { runAttention } from "../run/attention.ts";
 import { runStall } from "../run/stall.ts";
 import { MAX_CONTACT_TEXT_CHARS } from "../run/limits.ts";
 import { distinctRunWarnings } from "../run/warnings.ts";
-import {
-  MAX_CONTRACT_MESSAGE_CHARS,
-  MAX_CONTRACT_PREVIEW_CHARS,
-  MAX_CONTRACT_TOOL_NAME_CHARS,
-  type ContractAttention,
-  type ContractFailure,
-  type ContractLifecycleAction,
-  type ContractLifecycleResult,
-  type ContractReadStatus,
-  type ContractReport,
-  type ContractRunTarget,
-  type ContractStall,
-  type ContractStartLaunch,
-  type ContractWithheldReport,
-  type SubagentAwaitContract,
-  type SubagentContractTool,
-  type SubagentLifecycleContract,
-  type SubagentStartContract,
-} from "./contract-schema.ts";
-import {
-  optionalFields,
-  projectModelOverride,
-  projectReportFile,
-  projectRunCleanup,
-} from "./details-projection.ts";
+import * as Receipt from "./contract-schema.ts";
+import { optionalFields, projectModelOverride, projectReportFile, projectRunCleanup } from "./details-projection.ts";
 import { MAX_FAILURE_CODE_CHARS } from "./details-schema.ts";
 import type { SubagentActionFailure, SubagentStartFailure, SubagentStartOutcome } from "./model.ts";
 import { actionFailureDisposition } from "./outcome.ts";
 import type { SubagentStartSpec } from "./schema.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
-
-export const envelope = <Tool extends SubagentContractTool>(tool: Tool) => ({ tool }) as const;
 
 const batchOutcome = <Success extends string>(succeeded: number, total: number, success: Success) =>
   succeeded === 0 ? ("failed" as const) : succeeded === total ? success : ("partial" as const);
@@ -63,58 +29,42 @@ export const metadata = (value: string | undefined, maximum: number): string | u
   return line ? sanitizeDiagnosticError(line, { maximumLength: maximum }) : undefined;
 };
 
-export const projectName = (value: string): string =>
-  sanitizeName(metadata(value, MAX_NAME_CHARS) ?? "");
+export const projectName = (value: string): string => sanitizeName(metadata(value, MAX_NAME_CHARS) ?? "");
 
-export const knownProfile = (profile: string | undefined): ProfileId | undefined =>
-  findOrUndefined(PROFILE_IDS, (id) => id === profile);
+export const knownProfile = (profile: string | undefined): ProfileId | undefined => findOrUndefined(PROFILE_IDS, (id) => id === profile);
 
-export const knownAgent = (agent: string | undefined): { readonly agent?: string } =>
-  agent !== undefined && isCustomAgentName(agent) ? { agent } : {};
+export const knownAgent = (agent: string | undefined): { readonly agent?: string } => (agent !== undefined && isCustomAgentName(agent) ? { agent } : {});
 
-const projectFailure = (
-  failure: Pick<SubagentActionFailure, "code" | "message">,
-): ContractFailure => {
+const projectFailure = (failure: Pick<SubagentActionFailure, "code" | "message">): Receipt.ContractFailure => {
   const code = metadata(failure.code, MAX_FAILURE_CODE_CHARS);
   return {
     disposition: actionFailureDisposition(failure),
     ...(code !== undefined && { code }),
-    message: metadata(failure.message, MAX_CONTRACT_MESSAGE_CHARS) ?? "Action failed.",
+    message: metadata(failure.message, Receipt.MAX_CONTRACT_MESSAGE_CHARS) ?? "Action failed.",
   };
 };
 
 /** A question's preview, or with `questionChars` its whole retained text. */
-export const projectAttention = (
-  run: SubagentRunView,
-  questionChars = MAX_CONTRACT_PREVIEW_CHARS,
-): ContractAttention | undefined => {
+export const projectAttention = (run: SubagentRunView, questionChars = Receipt.MAX_CONTRACT_PREVIEW_CHARS): Receipt.ContractAttention | undefined => {
   const attention = runAttention(run);
   if (attention?.kind !== "question") return attention;
-  const message = Str.trim(
-    sanitizeDiagnosticContent(stripTerminalControls(attention.message), {
-      maximumLength: questionChars,
-    }),
-  );
+  const message = Str.trim(sanitizeDiagnosticContent(stripTerminalControls(attention.message), { maximumLength: questionChars }));
   return message ? { kind: "question", message } : { kind: "question-unavailable" };
 };
 
 /** A running run's stall sign at `now`, in whole seconds. */
-export const projectStall = (run: SubagentRunView, now: number): ContractStall | undefined => {
+export const projectStall = (run: SubagentRunView, now: number): Receipt.ContractStall | undefined => {
   const stall = runStall(run, now);
   if (stall === undefined) return undefined;
   if (stall.kind === "failing-tools") return stall;
   const seconds = Math.floor(stall.sinceMillis / 1_000);
   return stall.kind === "idle"
     ? { kind: "idle", seconds }
-    : {
-        kind: "tool-open",
-        tool: metadata(stall.toolName, MAX_CONTRACT_TOOL_NAME_CHARS) ?? "tool",
-        seconds,
-      };
+    : { kind: "tool-open", tool: metadata(stall.toolName, Receipt.MAX_CONTRACT_TOOL_NAME_CHARS) ?? "tool", seconds };
 };
 
 /** The retained child and system warnings. */
-const projectWarnings = (run: SubagentRunView, chars: number): ContractRunTarget["warnings"] => {
+const projectWarnings = (run: SubagentRunView, chars: number): Receipt.ContractRunTarget["warnings"] => {
   const warnings = distinctRunWarnings(run);
   return Arr.flatMap(
     [
@@ -128,26 +78,17 @@ const projectWarnings = (run: SubagentRunView, chars: number): ContractRunTarget
   );
 };
 
-const WITHHELD_REPORT_STATUS = {
-  available: "deferred",
-  claimed: "claimed",
-  delivered: "already_delivered",
-  missing: "missing",
-} as const satisfies Record<
+const WITHHELD_REPORT_STATUS = { available: "deferred", claimed: "claimed", delivered: "already_delivered", missing: "missing" } as const satisfies Record<
   NonNullable<SubagentRunView["reportStatus"]>,
-  ContractWithheldReport["status"]
+  Receipt.ContractWithheldReport["status"]
 >;
 
-const withheldReport = (run: SubagentRunView): ContractWithheldReport => ({
-  status: !isTerminalRunState(run.state)
-    ? "not_finished"
-    : run.reportStatus === undefined
-      ? "unknown"
-      : WITHHELD_REPORT_STATUS[run.reportStatus],
+const withheldReport = (run: SubagentRunView): Receipt.ContractWithheldReport => ({
+  status: !isTerminalRunState(run.state) ? "not_finished" : run.reportStatus === undefined ? "unknown" : WITHHELD_REPORT_STATUS[run.reportStatus],
 });
 
 /** Every claimed report an await observes is delivered: its result always shows the outcome. */
-const observedReport = ({ run, completionReceipt }: SubagentRunObservation): ContractReport => {
+const observedReport = ({ run, completionReceipt }: SubagentRunObservation): Receipt.ContractReport => {
   if (!isTerminalRunState(run.state)) return { status: "not_finished" };
   if (completionReceipt === undefined) return withheldReport(run);
   const text = stripTerminalControls(run.finalText ?? "");
@@ -157,21 +98,17 @@ const observedReport = ({ run, completionReceipt }: SubagentRunObservation): Con
     ? { status: "delivered", ...file }
     : {
         status: "delivered",
-        text: safeTextPrefix(text, MAX_CONTRACT_PREVIEW_CHARS),
-        truncated:
-          run.finalTextTruncation !== undefined || text.length > MAX_CONTRACT_PREVIEW_CHARS,
+        text: safeTextPrefix(text, Receipt.MAX_CONTRACT_PREVIEW_CHARS),
+        truncated: run.finalTextTruncation !== undefined || text.length > Receipt.MAX_CONTRACT_PREVIEW_CHARS,
       };
 };
 
-/**
- * `detailChars` bounds the question, warnings, and error: previews, or a read's whole text. With
- * `now`, a running run carries its stall sign.
- */
+/** `detailChars` bounds the question, warnings, and error: previews, or a read's whole text. With `now`, a running run carries its stall sign. */
 const targetFields = (
   run: SubagentRunView,
   now: number | undefined,
-  detailChars = MAX_CONTRACT_PREVIEW_CHARS,
-): Omit<ContractRunTarget, "report"> => {
+  detailChars = Receipt.MAX_CONTRACT_PREVIEW_CHARS,
+): Omit<Receipt.ContractRunTarget, "report"> => {
   const error = metadata(run.error, detailChars);
   return {
     ...optionalFields({ writerCleanupQuarantined: run.writerCleanupQuarantined }),
@@ -184,46 +121,22 @@ const targetFields = (
     writeIntent: run.writeIntent,
     ...projectModelOverride(run.modelOverride),
     parentActionRequired: isParentActionRequiredRun(run),
-    ...optionalFields({
-      attention: projectAttention(run, detailChars),
-      stall: now === undefined ? undefined : projectStall(run, now),
-    }),
+    ...optionalFields({ attention: projectAttention(run, detailChars), stall: now === undefined ? undefined : projectStall(run, now) }),
     warnings: projectWarnings(run, detailChars),
-    ...optionalFields({
-      error,
-      errorFile: error === undefined ? undefined : projectReportFile(run.errorArchive),
-    }),
+    ...optionalFields({ error, errorFile: error === undefined ? undefined : projectReportFile(run.errorArchive) }),
   };
 };
 
-/**
- * A read's status, the detail surface, which carries the whole pending question, both retained
- * warnings, the error, and cleanup diagnostics.
- */
-export const readStatusTarget = (run: SubagentRunView, now: number): ContractReadStatus => {
-  return {
-    ...targetFields(run, now, MAX_CONTACT_TEXT_CHARS),
-    report: withheldReport(run),
-    ...optionalFields({ cleanup: projectRunCleanup(run.cleanup) }),
-  };
+/** A read's status, the detail surface, which carries the whole pending question, both retained warnings, the error, and cleanup diagnostics. */
+export const readStatusTarget = (run: SubagentRunView, now: number): Receipt.ContractReadStatus => {
+  return { ...targetFields(run, now, MAX_CONTACT_TEXT_CHARS), report: withheldReport(run), ...optionalFields({ cleanup: projectRunCleanup(run.cleanup) }) };
 };
 
-const UNOBSERVED_LAUNCH: SubagentStartFailure = {
-  index: -1,
-  code: "launch_outcome_uncertain",
-  message: "Launch outcome was not observed.",
-};
+const UNOBSERVED_LAUNCH: SubagentStartFailure = { index: -1, code: "launch_outcome_uncertain", message: "Launch outcome was not observed." };
 
-const projectLaunch = (
-  spec: SubagentStartSpec,
-  index: number,
-  outcome: SubagentStartOutcome | undefined,
-): ContractStartLaunch => {
+const projectLaunch = (spec: SubagentStartSpec, index: number, outcome: SubagentStartOutcome | undefined): Receipt.ContractStartLaunch => {
   const route = outcome && ("run" in outcome ? outcome.run : outcome.resolvedRoute);
-  const role = {
-    ...optionalFields({ profile: knownProfile(route?.profile ?? spec.profile) }),
-    ...knownAgent(route?.agent ?? spec.agent),
-  };
+  const role = { ...optionalFields({ profile: knownProfile(route?.profile ?? spec.profile) }), ...knownAgent(route?.agent ?? spec.agent) };
   if (outcome && "run" in outcome) {
     const { run } = outcome;
     return {
@@ -250,27 +163,17 @@ const projectLaunch = (
       admittedRun: {
         runId: admitted.runId,
         cleanup: admitted.cleanupDisposition,
-        ...optionalFields({
-          errorFile: projectReportFile(admitted.failureFile),
-          warning: metadata(admitted.warning, MAX_CONTRACT_PREVIEW_CHARS),
-        }),
+        ...optionalFields({ errorFile: projectReportFile(admitted.failureFile), warning: metadata(admitted.warning, Receipt.MAX_CONTRACT_PREVIEW_CHARS) }),
       },
     }),
   };
 };
 
-export const startContract = (
-  specs: ReadonlyArray<SubagentStartSpec>,
-  outcomes: ReadonlyArray<SubagentStartOutcome>,
-): SubagentStartContract => {
+export const startContract = (specs: ReadonlyArray<SubagentStartSpec>, outcomes: ReadonlyArray<SubagentStartOutcome>): Receipt.SubagentStartContract => {
   const byIndex = new Map(Arr.map(outcomes, (outcome) => [outcome.index, outcome]));
   const launches = Arr.map(specs, (spec, index) => projectLaunch(spec, index, byIndex.get(index)));
   const started = Arr.countBy(launches, (launch) => launch.status === "started");
-  return {
-    ...envelope(SUBAGENT_TOOL_NAME.start),
-    outcome: batchOutcome(started, launches.length, "started"),
-    launches,
-  };
+  return { tool: SUBAGENT_TOOL_NAME.start, outcome: batchOutcome(started, launches.length, "started"), launches };
 };
 
 interface AwaitContractInput {
@@ -287,25 +190,18 @@ interface AwaitContractInput {
 
 const settled = ({ run }: SubagentRunObservation): boolean => isTerminalRunState(run.state);
 
-export const awaitContract = (input: AwaitContractInput): SubagentAwaitContract => {
+export const awaitContract = (input: AwaitContractInput): Receipt.SubagentAwaitContract => {
   const targets = Arr.map(
     input.observations,
-    (observation): ContractRunTarget => ({
-      ...targetFields(observation.run, input.now),
-      report: observedReport(observation),
-    }),
+    (observation): Receipt.ContractRunTarget => ({ ...targetFields(observation.run, input.now), report: observedReport(observation) }),
   );
   const senders = input.messages ? agentMessageSenders(input.messages) : [];
-  const finished =
-    input.until === "any_finished"
-      ? Arr.some(input.observations, settled)
-      : Arr.every(input.observations, settled);
+  const finished = input.until === "any_finished" ? Arr.some(input.observations, settled) : Arr.every(input.observations, settled);
   return {
-    ...envelope(SUBAGENT_TOOL_NAME.await),
+    tool: SUBAGENT_TOOL_NAME.await,
     // Why the wait ended: a message ends it only when its targets alone wouldn't have.
     outcome:
-      input.questionsElsewhere === true ||
-      Arr.some(targets, (target) => target.parentActionRequired)
+      input.questionsElsewhere === true || Arr.some(targets, (target) => target.parentActionRequired)
         ? "attention"
         : senders.length > 0 && !finished
           ? "message"
@@ -313,9 +209,7 @@ export const awaitContract = (input: AwaitContractInput): SubagentAwaitContract 
     until: input.until,
     requestedRunIds: [...input.requestedRunIds],
     targets,
-    ...(senders.length > 0 && {
-      messagesFrom: Arr.map(senders, ({ id, name }) => ({ id, name: projectName(name) || id })),
-    }),
+    ...(senders.length > 0 && { messagesFrom: Arr.map(senders, ({ id, name }) => ({ id, name: projectName(name) || id })) }),
   };
 };
 
@@ -330,12 +224,10 @@ interface CancelledAwaitContractInput {
   readonly now: number | undefined;
 }
 
-export const cancelledAwaitContract = (
-  input: CancelledAwaitContractInput,
-): SubagentAwaitContract => {
+export const cancelledAwaitContract = (input: CancelledAwaitContractInput): Receipt.SubagentAwaitContract => {
   const observed = new Set(Arr.map(input.runs, (run) => run.id));
   return {
-    ...envelope(SUBAGENT_TOOL_NAME.await),
+    tool: SUBAGENT_TOOL_NAME.await,
     outcome: input.ending,
     until: input.until,
     requestedRunIds: [...input.requestedRunIds],
@@ -348,37 +240,20 @@ export const cancelledAwaitContract = (
   };
 };
 
-type LifecycleContractOutcome =
+export type LifecycleContractOutcome =
   | { readonly runId: string; readonly run: SubagentRunView }
   | { readonly runId: string; readonly failure: SubagentActionFailure };
 
 export const lifecycleContract = (
-  action: ContractLifecycleAction,
+  action: Receipt.ContractLifecycleAction,
   outcomes: ReadonlyArray<LifecycleContractOutcome>,
-): SubagentLifecycleContract => {
-  const results = Arr.map(
-    outcomes,
-    (outcome): ContractLifecycleResult =>
-      "run" in outcome
-        ? {
-            requestedRunId: outcome.runId,
-            status: "succeeded",
-            target: {
-              ...targetFields(outcome.run, undefined),
-              report: withheldReport(outcome.run),
-            },
-          }
-        : {
-            requestedRunId: outcome.runId,
-            status: "failed",
-            failure: projectFailure(outcome.failure),
-          },
-  );
+): Receipt.SubagentLifecycleContract => {
+  const results = Arr.map(outcomes, (outcome): Receipt.ContractLifecycleResult => {
+    const requestedRunId = outcome.runId;
+    if ("failure" in outcome) return { requestedRunId, status: "failed", failure: projectFailure(outcome.failure) };
+    const { run } = outcome;
+    return { requestedRunId, status: "succeeded", target: { ...targetFields(run, undefined), report: withheldReport(run) } };
+  });
   const succeeded = Arr.countBy(results, (result) => result.status === "succeeded");
-  return {
-    ...envelope(SUBAGENT_TOOL_NAME.lifecycle),
-    action,
-    outcome: batchOutcome(succeeded, results.length, "succeeded"),
-    results,
-  };
+  return { tool: SUBAGENT_TOOL_NAME.lifecycle, action, outcome: batchOutcome(succeeded, results.length, "succeeded"), results };
 };

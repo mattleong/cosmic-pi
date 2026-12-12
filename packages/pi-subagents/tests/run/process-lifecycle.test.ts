@@ -13,12 +13,7 @@ import { processInitializer } from "../../src/run/process-lifecycle.ts";
 import { recordCleanup } from "../../src/run/record-cleanup.ts";
 import { writerSpawnPreparation } from "../../src/run/writer-preparation.ts";
 import { view } from "../fixtures/run-view.ts";
-import {
-  backendHandleFixture,
-  inertDriver,
-  makeRunContext,
-  runRecordFixture,
-} from "./fixtures/run-context.ts";
+import { backendHandleFixture, inertDriver, makeRunContext, runRecordFixture } from "./fixtures/run-context.ts";
 import { fakeWriterLeaseLayer, leaseCounts } from "./fixtures/service-harness.ts";
 
 const processFixture = () =>
@@ -31,9 +26,8 @@ const processFixture = () =>
     const driver = {
       ...inertDriver,
       spawn: () =>
-        Effect.acquireRelease(
-          Effect.sync(() => void counts.spawned++).pipe(Effect.andThen(backendHandleFixture())),
-          () => Effect.sync(() => void counts.released++),
+        Effect.acquireRelease(Effect.sync(() => void counts.spawned++).pipe(Effect.andThen(backendHandleFixture())), () =>
+          Effect.sync(() => void counts.released++),
         ),
     };
     const newRecord = (id: string) =>
@@ -49,10 +43,7 @@ const processFixture = () =>
     return { context, owner, counts, newRecord };
   });
 
-const initializer = (
-  context: RunContext,
-  prepareBackendSpawn = writerSpawnPreparation(context),
-) => {
+const initializer = (context: RunContext, prepareBackendSpawn = writerSpawnPreparation(context)) => {
   const cleanup = recordCleanup(context);
   return processInitializer({
     ...context,
@@ -76,9 +67,7 @@ const pauseOnceAfterLock = (context: RunContext, reached: () => boolean) =>
           Effect.tap(() => {
             if (!pending || !reached()) return Effect.void;
             pending = false;
-            return Deferred.succeed(entered, undefined).pipe(
-              Effect.andThen(Deferred.await(release)),
-            );
+            return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)));
           }),
         ),
     };
@@ -91,10 +80,7 @@ it.effect("settles an interrupted spawn claim before stop, compensation and sess
     yield* Effect.gen(function* () {
       const fixture = yield* processFixture();
       const record = yield* fixture.newRecord("writer");
-      const claim = yield* pauseOnceAfterLock(
-        fixture.context,
-        () => record.backendSpawnAttempt !== undefined,
-      );
+      const claim = yield* pauseOnceAfterLock(fixture.context, () => record.backendSpawnAttempt !== undefined);
       const context = claim.context;
       const cleanup = recordCleanup(context);
       const starting = yield* initializer(context)(record).pipe(Effect.forkScoped);
@@ -141,22 +127,14 @@ it.effect("cancels spawn admission while the registry permit remains held", () =
     const held = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     yield* Effect.gen(function* () {
-      const holding = yield* fixture.context
-        .withLock(Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))))
-        .pipe(Effect.forkScoped);
+      const holding = yield* fixture.context.withLock(Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release)))).pipe(Effect.forkScoped);
       yield* Deferred.await(held);
       let admissionWaiting = false;
       const context: RunContext = {
         ...fixture.context,
-        withLock: (effect) =>
-          Effect.sync(() => void (admissionWaiting = true)).pipe(
-            Effect.andThen(fixture.context.withLock(effect)),
-          ),
+        withLock: (effect) => Effect.sync(() => void (admissionWaiting = true)).pipe(Effect.andThen(fixture.context.withLock(effect))),
       };
-      const starting = yield* initializer(
-        context,
-        () => Effect.void,
-      )(record).pipe(Effect.forkScoped);
+      const starting = yield* initializer(context, () => Effect.void)(record).pipe(Effect.forkScoped);
       yield* yieldUntil(() => admissionWaiting);
       expect(record.backendSpawnAttempt).toBeUndefined();
       starting.interruptUnsafe();
@@ -183,13 +161,8 @@ it.effect("spawn ownership remains reusable across scheduler interruption checkp
       const record = yield* fixture.newRecord(`writer-${interruptAt}`);
       yield* writerSpawnPreparation(fixture.context)(record);
       let checkpoints = 0;
-      const scheduler = interruptingScheduler(
-        () => fixture.counts.spawned === 0 && ++checkpoints === interruptAt,
-      );
-      const starting = yield* initializer(fixture.context)(record).pipe(
-        Effect.provideService(Scheduler.Scheduler, scheduler),
-        Effect.forkScoped,
-      );
+      const scheduler = interruptingScheduler(() => fixture.counts.spawned === 0 && ++checkpoints === interruptAt);
+      const starting = yield* initializer(fixture.context)(record).pipe(Effect.provideService(Scheduler.Scheduler, scheduler), Effect.forkScoped);
       yield* Fiber.await(starting);
       expect(record.backendSpawnAttempt, `interruption checkpoint ${interruptAt}`).toBeUndefined();
       record.stoppedByParent = true;

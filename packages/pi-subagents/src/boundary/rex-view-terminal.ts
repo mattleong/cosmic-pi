@@ -8,12 +8,7 @@ import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 const MAX_FRAME = 1024 * 1024;
 const dimension = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4096 }));
 const decodeFrame = decodeUnknownOrUndefined(
-  Schema.fromJsonString(
-    Schema.Union([
-      Schema.Struct({ columns: dimension, rows: dimension }),
-      Schema.Struct({ key: Schema.String }),
-    ]),
-  ),
+  Schema.fromJsonString(Schema.Union([Schema.Struct({ columns: dimension, rows: dimension }), Schema.Struct({ key: Schema.String })])),
 );
 
 /** The second TUI writes to this pane's socket, never to the root Pi's stdin/stdout. */

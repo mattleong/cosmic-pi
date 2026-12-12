@@ -1,18 +1,7 @@
 import { beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import {
-  applyPresentationSettings,
-  captureRegistrations,
-  createToolPresentationHarness,
-  issueMessageStyleProblems,
-} from "pi-code-previews/testing";
-import {
-  MAIN_AGENT_ID,
-  mainListEntry,
-  runListEntry,
-  type AgentCaller,
-  type AgentReadResult,
-} from "../../src/run/agent-messaging.ts";
+import { applyPresentationSettings, captureRegistrations, createToolPresentationHarness, issueMessageStyleProblems } from "pi-code-previews/testing";
+import { MAIN_AGENT_ID, mainListEntry, runListEntry, type AgentCaller, type AgentReadResult } from "../../src/run/agent-messaging.ts";
 import { AGENT_MESSAGE_REFUSAL_CODES, agentMessageRefusal } from "../../src/run/errors.ts";
 import { agentFailureIssues } from "../../src/tools/compact-action-failures.ts";
 import { textFailure } from "../../src/tools/failure-details.ts";
@@ -22,42 +11,18 @@ import { executeAgentActionEffect } from "../../src/tools/execute-agents.ts";
 import { SubagentService } from "../../src/run/service.ts";
 import { registerAgentTools } from "../../src/tools/agent.ts";
 import { subagentServiceDouble } from "./fixtures/subagent-service-double.ts";
-import {
-  captureSubagentTools,
-  executeTool,
-  issueStyle,
-  renderOnlyTool,
-  settledSummary,
-  view,
-} from "./fixtures/tool-harness.ts";
+import { captureSubagentTools, executeTool, issueStyle, renderOnlyTool, settledSummary, view } from "./fixtures/tool-harness.ts";
 import { readoutOf } from "../fixtures/run-view.ts";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import { findOrUndefined } from "pi-cosmic-core/array";
-import {
-  decodeAgentListContract,
-  decodeAgentReadContract,
-} from "../fixtures/agent-read-contract.ts";
+import { decodeAgentListContract, decodeAgentReadContract } from "../fixtures/agent-read-contract.ts";
 
-beforeEach(() =>
-  applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }),
-);
+beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }));
 
-const explorer = view({
-  id: "agent-1",
-  name: "api-explorer",
-  profile: "explorer",
-  state: "running",
-});
-const finishedExplorer = view({
-  ...explorer,
-  state: "completed",
-  parentRunId: "root",
-  depth: 1,
-  pid: 4242,
-  childWarning: "Schema drift is likely.",
-});
+const explorer = view({ id: "agent-1", name: "api-explorer", profile: "explorer", state: "running" });
+const finishedExplorer = view({ ...explorer, state: "completed", parentRunId: "root", depth: 1, pid: 4242, childWarning: "Schema drift is likely." });
 
 const READ: AgentReadResult = {
   agents: [
@@ -90,12 +55,7 @@ const callers: AgentCaller[] = [];
 const listing = (state: "waiting_for_parent" | "running") =>
   subagentServiceDouble({
     agentList: () =>
-      Effect.succeed({
-        agents: [
-          mainListEntry("busy", MAIN_AGENT_ID),
-          runListEntry(view({ id: "agent-1", name: "db-migration", state }), MAIN_AGENT_ID),
-        ],
-      }),
+      Effect.succeed({ agents: [mainListEntry("busy", MAIN_AGENT_ID), runListEntry(view({ id: "agent-1", name: "db-migration", state }), MAIN_AGENT_ID)] }),
   });
 
 const agentService = () =>
@@ -130,21 +90,10 @@ const agentService = () =>
         };
       }),
     agentSend: (caller, to) => {
-      if (to === "agent-busy")
-        return Effect.fail(
-          agentMessageRefusal(
-            "agent_unavailable",
-            "Agent agent-busy is starting; try again once it is running.",
-          ),
-        );
+      if (to === "agent-busy") return Effect.fail(agentMessageRefusal("agent_unavailable", "Agent agent-busy is starting; try again once it is running."));
       return Effect.sync(() => {
         callers.push(caller);
-        return {
-          messageId: "message-1",
-          to,
-          name: explorer.name,
-          disposition: "guided" as const,
-        };
+        return { messageId: "message-1", to, name: explorer.name, disposition: "guided" as const };
       });
     },
     agentRead: () => Effect.succeed(READ),
@@ -152,12 +101,7 @@ const agentService = () =>
 
 const namespaceOf = (nested: boolean) =>
   findOrUndefined(
-    captureRegistrations((pi) =>
-      registerAgentTools(pi, {
-        execute: () => Promise.reject(new Error("render-only fixture")),
-        nested,
-      }),
-    ).tools,
+    captureRegistrations((pi) => registerAgentTools(pi, { execute: () => Promise.reject(new Error("render-only fixture")), nested })).tools,
     (tool) => tool.name === "agent_read",
   )?.namespace;
 
@@ -189,14 +133,10 @@ describe("agent tools", () => {
       });
       expect(listed.content[0]?.text).toContain("ws-1");
 
-      const sent = yield* Effect.promise(() =>
-        executeTool(tools.get("agent_send")!, { to: "agent-1", message: "Check the schema." }),
-      );
+      const sent = yield* Effect.promise(() => executeTool(tools.get("agent_send")!, { to: "agent-1", message: "Check the schema." }));
       expect(sent.details).toMatchObject({ action: "agent_send", disposition: "guided" });
 
-      const read = yield* Effect.promise(() =>
-        executeTool(tools.get("agent_read")!, { agentIds: ["main", "agent-1", "agent-gone"] }),
-      );
+      const read = yield* Effect.promise(() => executeTool(tools.get("agent_read")!, { agentIds: ["main", "agent-1", "agent-gone"] }));
       const readText = read.content[0]?.text ?? "";
       expect(readText).toContain("MAIN_TAIL_SENTINEL");
       expect(readText).toContain("Found the schema");
@@ -217,9 +157,7 @@ describe("agent tools", () => {
         missingIds: ["agent-gone"],
       });
 
-      const verbose = yield* Effect.promise(() =>
-        executeTool(tools.get("agent_read")!, { agentIds: ["agent-1"], verbose: true }),
-      );
+      const verbose = yield* Effect.promise(() => executeTool(tools.get("agent_read")!, { agentIds: ["agent-1"], verbose: true }));
       expect(verbose.content[0]?.text).toContain("pid 4242");
       expect(callers).toEqual([{ kind: "main" }, { kind: "main" }]);
     }),
@@ -243,10 +181,7 @@ describe("agent tools", () => {
       const harness = createToolPresentationHarness(renderOnlyTool("agent_send"));
       for (const expanded of [false, true]) {
         harness.call({ to: "agent-busy", message: "Again?" }, { expanded, isError: true });
-        harness.result(
-          { content: [{ type: "text", text }], details: {} },
-          { expanded, isError: true },
-        );
+        harness.result({ content: [{ type: "text", text }], details: {} }, { expanded, isError: true });
         const rendered = Arr.join(harness.render(100), "\n");
         expect(rendered).toContain(issue?.message);
         // The refusal itself is expanded-only evidence; no recovery procedure is added for the user.
@@ -257,25 +192,12 @@ describe("agent tools", () => {
   );
 
   it("presents every refusal code as a short issue with the refusal expanded", () => {
-    const codes = [
-      ...AGENT_MESSAGE_REFUSAL_CODES,
-      "too_many_targets",
-      "agent_ids_required",
-      "verbose_without_agents",
-      "scripted_agent_send_not_supported",
-    ];
+    const codes = [...AGENT_MESSAGE_REFUSAL_CODES, "too_many_targets", "agent_ids_required", "verbose_without_agents", "scripted_agent_send_not_supported"];
     for (const code of codes) {
-      const [issue] = agentFailureIssues(
-        textFailure(`[${code}] Agent agent-0000000007 refused.`),
-        "send",
-        "The agent",
-      );
+      const [issue] = agentFailureIssues(textFailure(`[${code}] Agent agent-0000000007 refused.`), "send", "The agent");
       expect(issue?.code).toBe(`agent:${code}`);
       expect(issue?.detail).toContain("agent-0000000007");
-      expect(
-        issueMessageStyleProblems(issue?.message ?? "", { forbidden: ["agent-0000000007"] }),
-        code,
-      ).toEqual([]);
+      expect(issueMessageStyleProblems(issue?.message ?? "", { forbidden: ["agent-0000000007"] }), code).toEqual([]);
     }
   });
 
@@ -285,11 +207,7 @@ describe("agent tools", () => {
         Effect.gen(function* () {
           const tools = captureSubagentTools(listing(state));
           const listed = yield* Effect.promise(() => executeTool(tools.get("agent_read")!, {}));
-          return settledSummary(
-            createAgentCompactSummary("agent_read"),
-            {},
-            { details: listed.details },
-          )?.outcome;
+          return settledSummary(createAgentCompactSummary("agent_read"), {}, { details: listed.details })?.outcome;
         });
       expect(yield* outcomeFor("waiting_for_parent")).toBe("attention");
       // A listing only looks, so it is neutral when nothing waits on a reply.
@@ -306,36 +224,21 @@ describe("agent tools", () => {
         warning: "Credentials were exposed",
         question: { requestId: "q-1", message: "May I continue?" },
       });
-      const failed = view({
-        id: "agent-2",
-        name: "fixer",
-        state: "failed",
-        error: "Tests failed.",
-      });
+      const failed = view({ id: "agent-2", name: "fixer", state: "failed", error: "Tests failed." });
       const tools = captureSubagentTools(
-        subagentServiceDouble({
-          agentRead: () =>
-            Effect.succeed({ agents: [readoutOf(asking), readoutOf(failed)], missingIds: [] }),
-        }),
+        subagentServiceDouble({ agentRead: () => Effect.succeed({ agents: [readoutOf(asking), readoutOf(failed)], missingIds: [] }) }),
       );
       const args = { agentIds: [asking.id, failed.id] };
       const read = yield* Effect.promise(() => executeTool(tools.get("agent_read")!, args));
-      const summary = settledSummary(createAgentCompactSummary("agent_read"), args, {
-        details: read.details,
-      });
+      const summary = settledSummary(createAgentCompactSummary("agent_read"), args, { details: read.details });
       // Something waits on a reply; reading a failed or warning run is no problem of the read.
       expect(summary?.outcome).toBe("attention");
       const issues = summary?.issues ?? [];
       const problems = Arr.filter(issues, (issue) => issue.severity !== "info");
-      expect(Arr.map(problems, (issue) => [issue.severity, issue.message])).toEqual([
-        ["attention", stringContaining("May I continue?")],
-      ]);
+      expect(Arr.map(problems, (issue) => [issue.severity, issue.message])).toEqual([["attention", stringContaining("May I continue?")]]);
       // The run's warning, and a failure the read has no text for, stay for expansion.
       expect(Arr.map(issues, (issue) => issue.message)).toEqual(
-        expect.arrayContaining([
-          stringContaining("Credentials were exposed"),
-          stringContaining("Tests failed"),
-        ]),
+        expect.arrayContaining([stringContaining("Credentials were exposed"), stringContaining("Tests failed")]),
       );
       expect(issueStyle(summary)).toEqual([]);
     }),
@@ -364,14 +267,7 @@ describe("agent tools", () => {
       view: "read",
       agents: [
         { id: "main", name: "main", state: "busy", textStatus: "text", truncated: false },
-        {
-          id: "agent-1",
-          name: "api-explorer",
-          state: "completed",
-          textStatus: "text",
-          truncated: true,
-          source: "report",
-        },
+        { id: "agent-1", name: "api-explorer", state: "completed", textStatus: "text", truncated: true, source: "report" },
       ],
       missingIds: [],
     };
@@ -385,11 +281,10 @@ describe("agent tools", () => {
 
   it.effect("refuses scripted sends that reach the executor", () =>
     Effect.gen(function* () {
-      const error = yield* executeAgentActionEffect(
-        { tool: "agent_send", args: { to: "agent-1", message: "From a script" } },
-        { kind: "main" },
-        true,
-      ).pipe(Effect.provideService(SubagentService, agentService()), Effect.flip);
+      const error = yield* executeAgentActionEffect({ tool: "agent_send", args: { to: "agent-1", message: "From a script" } }, { kind: "main" }, true).pipe(
+        Effect.provideService(SubagentService, agentService()),
+        Effect.flip,
+      );
       expect(error.message).toMatch(/^\[scripted_agent_send_not_supported\] /u);
     }),
   );

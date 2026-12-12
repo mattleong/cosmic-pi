@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  createReadToolDefinition,
-  type ReadToolInput,
-  type ToolRenderResultOptions,
-} from "@earendil-works/pi-coding-agent";
+import { createReadToolDefinition, type ReadToolInput, type ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { createToolPresentationHarness, renderContextFixture } from "../../testing";
 import { beforeEach, test } from "vitest";
@@ -49,21 +45,9 @@ test("cooperative adapter forwards renderer values and preserves tool identity f
     observedCall = [receivedArgs, receivedTheme, context.state, context.lastComponent];
     return callComponent;
   };
-  const renderResult: ReadRenderResult = function (
-    this: void,
-    receivedResult,
-    receivedOptions,
-    receivedTheme,
-    context,
-  ) {
+  const renderResult: ReadRenderResult = function (this: void, receivedResult, receivedOptions, receivedTheme, context) {
     assert.equal(this, undefined);
-    observedResult = [
-      receivedResult,
-      receivedOptions,
-      receivedTheme,
-      context.state,
-      context.lastComponent,
-    ];
+    observedResult = [receivedResult, receivedOptions, receivedTheme, context.state, context.lastComponent];
     return resultComponent;
   };
   const tool = {
@@ -82,14 +66,7 @@ test("cooperative adapter forwards renderer values and preserves tool identity f
   const wrapped = withCodePreviewShell(tool, { mode: "off" });
   const callContext = renderContextFixture({ args, state, lastComponent: callLast });
   const renderedCall = wrapped.renderCall?.(args, theme, callContext);
-  const resultContext = renderContextFixture({
-    args,
-    state,
-    executionStarted: true,
-    isPartial: false,
-    expanded: true,
-    lastComponent: resultLast,
-  });
+  const resultContext = renderContextFixture({ args, state, executionStarted: true, isPartial: false, expanded: true, lastComponent: resultLast });
   const renderedResult = wrapped.renderResult?.(resultValue, resultOptions, theme, resultContext);
 
   assert.deepEqual(observedCall, [args, theme, state, callLast]);
@@ -126,11 +103,7 @@ test("fallback result rendering sanitizes terminal controls", () => {
 test("a display name heads compact rows without changing the registered tool name", () => {
   settings({ toolCallCollapsedStyle: "compact" });
   const base = { ...createReadToolDefinition("/project"), name: "registered_model_name" };
-  const tool = withCodePreviewShell(base, {
-    mode: "off",
-    displayName: "shown-name",
-    compactSummary: compactProvider,
-  });
+  const tool = withCodePreviewShell(base, { mode: "off", displayName: "shown-name", compactSummary: compactProvider });
   assert.equal(tool.name, "registered_model_name");
   assert.deepEqual(executeDescriptor(tool), executeDescriptor(base));
   const h = createToolPresentationHarness(tool);

@@ -6,12 +6,9 @@ import { applyPresentationSettings, renderContextFixture } from "../../../testin
 import { bashPreviewRenderers } from "../../../src/tools/renderers/bash";
 import { plainTheme, renderComponent, stripAnsi, textResult } from "../../support/render";
 
-beforeEach(() =>
-  applyPresentationSettings({ toolCallCollapsedStyle: "preview", bashResultPreview: true }),
-);
+beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: "preview", bashResultPreview: true }));
 
-const lines = (count: number) =>
-  Arr.map(Arr.range(1, count), (index) => `✓ tests/suite-${index}.test.ts`);
+const lines = (count: number) => Arr.map(Arr.range(1, count), (index) => `✓ tests/suite-${index}.test.ts`);
 
 const rendered = (output: string, isPartial: boolean) =>
   Arr.map(
@@ -46,10 +43,7 @@ test("a running bash call shows its latest output and names the earlier lines it
 
 test("settled bash output longer than its preview names the hidden lines once, where they are hidden", () => {
   const rows = rendered(Arr.join(lines(14), "\n"), false);
-  const standIns = Arr.filter(
-    rows,
-    (row) => Fn.pipe(row, Str.startsWith("▸ ")) || Fn.pipe(row, Str.includes("hidden")),
-  );
+  const standIns = Arr.filter(rows, (row) => Fn.pipe(row, Str.startsWith("▸ ")) || Fn.pipe(row, Str.includes("hidden")));
   expect(standIns).toHaveLength(1);
   expect(standIns[0]).toMatch(/\b7\b/u);
   const at = rows.indexOf(standIns[0] ?? "");

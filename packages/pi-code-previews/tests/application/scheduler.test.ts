@@ -4,10 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { macrotask, provideBuiltLayer } from "pi-cosmic-core/testing";
-import {
-  CodePreviewSchedulerService,
-  previewScheduleEffect,
-} from "../../src/application/scheduler.ts";
+import { CodePreviewSchedulerService, previewScheduleEffect } from "../../src/application/scheduler.ts";
 
 it.effect("interrupts every scheduled callback before the scheduler scope closes", () =>
   Effect.gen(function* () {

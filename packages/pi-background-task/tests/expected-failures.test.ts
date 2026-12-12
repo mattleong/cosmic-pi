@@ -3,11 +3,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import {
-  applyPresentationSettings,
-  createToolPresentationHarness,
-  issueMessageStyleProblems,
-} from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness, issueMessageStyleProblems } from "pi-code-previews/testing";
 import { extensionContextFixture } from "pi-cosmic-core/testing";
 import { afterEach } from "vitest";
 import {
@@ -28,9 +24,7 @@ afterEach(restoreSettings);
 const ctx = extensionContextFixture({ cwd: "/project" });
 
 const call = (input: BackgroundTaskToolInput, service: Partial<BackgroundTaskServiceContract>) =>
-  Effect.promise(() =>
-    registeredTaskTool(service).execute("call", input, undefined, undefined, ctx),
-  );
+  Effect.promise(() => registeredTaskTool(service).execute("call", input, undefined, undefined, ctx));
 
 interface Case {
   readonly name: string;
@@ -91,13 +85,7 @@ const cases: ReadonlyArray<Case> = [
     name: "a missing working directory",
     input: { action: "start", command: "pnpm dev", cwd: "apps/missing" },
     service: {
-      start: (request) =>
-        Effect.fail(
-          InvalidBackgroundCwdError.make({
-            cwd: request.cwd,
-            message: `Couldn't find the working directory ${request.cwd}`,
-          }),
-        ),
+      start: (request) => Effect.fail(InvalidBackgroundCwdError.make({ cwd: request.cwd, message: `Couldn't find the working directory ${request.cwd}` })),
     },
     text: "Couldn't find the working directory /project/apps/missing",
     code: "invalid_cwd",
@@ -108,15 +96,7 @@ const cases: ReadonlyArray<Case> = [
   {
     name: "a full task capacity",
     input: { action: "start", command: "pnpm dev" },
-    service: {
-      start: () =>
-        Effect.fail(
-          BackgroundTaskCapacityError.make({
-            limit: 4,
-            message: "Background task capacity reached (4).",
-          }),
-        ),
-    },
+    service: { start: () => Effect.fail(BackgroundTaskCapacityError.make({ limit: 4, message: "Background task capacity reached (4)." })) },
     text: "Background task capacity reached (4).",
     code: "capacity",
     facts: ["4"],
@@ -134,16 +114,12 @@ describe("expected background task failures", () => {
         expect(result).not.toHaveProperty("structuredContent");
         const decoded = Option.getOrUndefined(decodeBackgroundTaskFailure(result.details));
         expect(decoded?.failure.code).toBe(failure.code);
-        if (decoded)
-          expect(issueMessageStyleProblems(failureIssue(decoded.failure).message)).toEqual([]);
+        if (decoded) expect(issueMessageStyleProblems(failureIssue(decoded.failure).message)).toEqual([]);
 
         for (const style of ["compact", "preview"] as const) {
           applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallTiming: false });
           const harness = createToolPresentationHarness(registeredTaskTool({}));
-          const [collapsed, expanded] = harness.cycle(failure.input, result, {
-            states: [false, true],
-            overrides: () => ({ isError: true }),
-          });
+          const [collapsed, expanded] = harness.cycle(failure.input, result, { states: [false, true], overrides: () => ({ isError: true }) });
           const shown = Arr.join([collapsed?.text ?? "", expanded?.text ?? ""], "\n");
           for (const wording of failure.hidden) expect(shown).not.toContain(wording);
           for (const fact of failure.facts) expect(expanded?.text).toContain(fact);
@@ -156,23 +132,10 @@ describe("expected background task failures", () => {
     Effect.gen(function* () {
       const result = yield* call(
         { action: "stop", id: "task-0000000004" },
-        {
-          stop: (id) =>
-            Effect.fail(
-              BackgroundTerminationError.make({
-                id,
-                message: "Background process did not confirm exit after forced termination.",
-              }),
-            ),
-        },
+        { stop: (id) => Effect.fail(BackgroundTerminationError.make({ id, message: "Background process did not confirm exit after forced termination." })) },
       );
       expect(result.isError).toBe(true);
-      expect(result.content).toEqual([
-        {
-          type: "text",
-          text: "Background process did not confirm exit after forced termination.",
-        },
-      ]);
+      expect(result.content).toEqual([{ type: "text", text: "Background process did not confirm exit after forced termination." }]);
       const decoded = Option.getOrUndefined(decodeBackgroundTaskFailure(result.details));
       expect(decoded && failureIssue(decoded.failure).severity).toBe("warning");
     }),
@@ -181,18 +144,14 @@ describe("expected background task failures", () => {
   it.effect("never draws the notify promise a start gives the agent", () =>
     Effect.gen(function* () {
       const input = { action: "start", command: "pnpm test", notify: "exit" } as const;
-      const result = yield* call(input, {
-        start: (request) =>
-          Effect.succeed(taskStatus({ id: "task-0000000015", cwd: request.cwd, state: "running" })),
-      });
+      const result = yield* call(input, { start: (request) => Effect.succeed(taskStatus({ id: "task-0000000015", cwd: request.cwd, state: "running" })) });
       const [part] = result.content;
       const promise = Arr.last(Str.split(part?.type === "text" ? part.text : "", "\n"));
       expect(Option.isSome(promise)).toBe(true);
       for (const style of ["compact", "preview"] as const) {
         applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallTiming: false });
         const harness = createToolPresentationHarness(registeredTaskTool({}));
-        for (const frame of harness.cycle(input, result, { states: [false, true] }))
-          expect(frame.text).not.toContain(Option.getOrElse(promise, () => ""));
+        for (const frame of harness.cycle(input, result, { states: [false, true] })) expect(frame.text).not.toContain(Option.getOrElse(promise, () => ""));
       }
     }),
   );

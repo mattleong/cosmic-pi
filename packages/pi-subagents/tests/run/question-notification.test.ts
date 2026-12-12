@@ -26,8 +26,7 @@ import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Exit from "effect/Exit";
 
-const questions = (items: ReadonlyArray<SubagentNotification>) =>
-  Arr.filter(items, (item) => item.type === "question");
+const questions = (items: ReadonlyArray<SubagentNotification>) => Arr.filter(items, (item) => item.type === "question");
 
 describe("question notification ownership", () => {
   // The notice is the one path that delivers the whole question; an await shows only its preview.
@@ -59,9 +58,7 @@ describe("question notification ownership", () => {
           else expect((yield* Fiber.join(waiter))?.state).toBe("waiting_for_parent");
         }
         yield* TestClock.adjust("30 seconds");
-        expect(Arr.map(questions(delivered), (item) => [item.requestId, item.message])).toEqual([
-          ["question-1", "Proceed?"],
-        ]);
+        expect(Arr.map(questions(delivered), (item) => [item.requestId, item.message])).toEqual([["question-1", "Proceed?"]]);
       });
     });
 
@@ -82,9 +79,7 @@ describe("question notification ownership", () => {
       const expectIndented = (text: string | undefined, indent: string) => {
         const lines = Str.split(text ?? "", "\n");
         for (const line of Str.split(question, "\n"))
-          expect(
-            Arr.filter(lines, (shown) => Str.trimStart(shown) === Str.trimStart(line)),
-          ).toEqual([`${indent}${line}`]);
+          expect(Arr.filter(lines, (shown) => Str.trimStart(shown) === Str.trimStart(line))).toEqual([`${indent}${line}`]);
       };
 
       const run = yield* service.start(request({ name: "multi-line-question" }));
@@ -97,10 +92,7 @@ describe("question notification ownership", () => {
       const content = sendMessage.mock.calls[0]?.[0].content;
       expectIndented(Predicate.isString(content) ? content : undefined, "  ");
 
-      const read = yield* executeAgentActionEffect(
-        { tool: "agent_read", args: { agentIds: [run.id] } },
-        { kind: "main" },
-      );
+      const read = yield* executeAgentActionEffect({ tool: "agent_read", args: { agentIds: [run.id] } }, { kind: "main" });
       expectIndented(
         Arr.join(
           Arr.map(read.content, (part) => (part.type === "text" ? part.text : "")),
@@ -112,11 +104,7 @@ describe("question notification ownership", () => {
       // A block previews the question on one line.
       const waiting = yield* runView(service, run.id);
       const block = formatRunBlock(runViewBlock(waiting, runViewOutcome(waiting, false)));
-      expect(
-        findOrUndefined(Str.split(block, "\n"), (line) =>
-          Fn.pipe(line, Str.includes("Which option?")),
-        ),
-      ).toContain("Keep the schema");
+      expect(findOrUndefined(Str.split(block, "\n"), (line) => Fn.pipe(line, Str.includes("Which option?")))).toContain("Keep the schema");
 
       // A working Pi parent receives its child's question as a nested notice.
       const parent = yield* service.start(request({ name: "coordinator" }));
@@ -124,12 +112,7 @@ describe("question notification ownership", () => {
       fake.controls[2]?.offerIpc(contactParentFrame("nested", "question", question));
       yield* yieldUntil(() => fake.controls[1]?.sentIpc("proxy_notification") === true);
       assert(fake.controls[1] !== undefined);
-      expectIndented(
-        Arr.flatMap(fake.controls[1].ipc, (message) =>
-          message.type === "proxy_notification" ? [message.message] : [],
-        )[0],
-        "  ",
-      );
+      expectIndented(Arr.flatMap(fake.controls[1].ipc, (message) => (message.type === "proxy_notification" ? [message.message] : []))[0], "  ");
     });
   });
 
@@ -141,35 +124,24 @@ describe("question notification ownership", () => {
       const release = yield* Deferred.make<void>();
       const waiter = yield* service
         .withAwaitTerminalObservations([run.id], "all_finished", undefined, (observations) =>
-          Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as(observations),
-          ),
+          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(observations)),
         )
         .pipe(Effect.forkScoped);
       fake.controls[0]?.offerIpc(contactParentFrame("old", "question", "Old question?"));
       yield* Deferred.await(entered);
-      fake.controls[0]?.offerIpc({
-        channel: "pi-subagents",
-        type: "contact_cancel",
-        requestId: "old",
-      });
+      fake.controls[0]?.offerIpc({ channel: "pi-subagents", type: "contact_cancel", requestId: "old" });
       yield* yieldUntil(() => latestProjectedRun(projections, run.id)?.state === "running");
       const beforeReplacement = projections.length;
       fake.controls[0]?.offerIpc(contactParentFrame("old", "question", "New question?"));
-      yield* yieldUntil(
-        () =>
-          projections.length > beforeReplacement &&
-          latestProjectedRun(projections, run.id)?.state === "waiting_for_parent",
-      );
+      yield* yieldUntil(() => projections.length > beforeReplacement && latestProjectedRun(projections, run.id)?.state === "waiting_for_parent");
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(waiter);
       yield* yieldUntil(() => questions(delivered).at(-1)?.message === "New question?");
       yield* TestClock.adjust("30 seconds");
       // The cancelled question's notice may already have gone out; each generation goes once.
-      expect(
-        Arr.map(questions(delivered), (item) => [item.requestId, item.generation, item.message]),
-      ).toEqual(expect.arrayContaining([["old", 2, "New question?"]]));
+      expect(Arr.map(questions(delivered), (item) => [item.requestId, item.generation, item.message])).toEqual(
+        expect.arrayContaining([["old", 2, "New question?"]]),
+      );
       const generations = Arr.map(questions(delivered), (item) => item.generation);
       expect(new Set(generations).size).toBe(generations.length);
     });
@@ -177,9 +149,7 @@ describe("question notification ownership", () => {
 
   for (const ending of ["completes", "pauses"] as const)
     it.effect(`hands a taken question on when the ancestor that took it ${ending}`, () => {
-      const { fake, notifications, layer } = localServiceFixture({
-        notify: acknowledgeCompletions,
-      });
+      const { fake, notifications, layer } = localServiceFixture({ notify: acknowledgeCompletions });
       return withService(layer, function* (service) {
         const parent = yield* service.start(request({ name: "parent" }));
         const child = yield* service.startSessionOwnedFrom(parent.id, request({ name: "child" }));
@@ -193,9 +163,7 @@ describe("question notification ownership", () => {
         else expect((yield* service.interrupt(parent.id)).state).toBe("paused");
         yield* yieldUntil(() => questions(notifications).length === 1);
         yield* TestClock.adjust("30 seconds");
-        expect(
-          Arr.map(questions(notifications), (item) => [item.id, item.requestId, item.message]),
-        ).toEqual([[child.id, "q-1", "Which way?"]]);
+        expect(Arr.map(questions(notifications), (item) => [item.id, item.requestId, item.message])).toEqual([[child.id, "q-1", "Which way?"]]);
         expect((yield* runView(service, child.id)).state).toBe("waiting_for_parent");
       });
     });
@@ -208,10 +176,7 @@ describe("question notification ownership", () => {
       const leaf = yield* service.startSessionOwnedFrom(middle.id, request({ name: "leaf" }));
       const questionKeys = (index: number) =>
         Arr.flatMap(fake.controls[index]?.ipc ?? [], (message) =>
-          message.type === "proxy_notification" &&
-          Fn.pipe(message.key, Str.startsWith(`${leaf.id}:question:`))
-            ? [message.key]
-            : [],
+          message.type === "proxy_notification" && Fn.pipe(message.key, Str.startsWith(`${leaf.id}:question:`)) ? [message.key] : [],
         );
       fake.controls[2]?.offerIpc(contactParentFrame("q-1", "question", "Which way?"));
       yield* yieldUntil(() => questionKeys(1).length === 1);
@@ -225,25 +190,16 @@ describe("question notification ownership", () => {
   });
 
   it.effect("doesn't hand on a question that ended before its taker did", () => {
-    const { fake, projections, notifications, layer } = localServiceFixture({
-      notify: acknowledgeCompletions,
-    });
+    const { fake, projections, notifications, layer } = localServiceFixture({ notify: acknowledgeCompletions });
     return withService(layer, function* (service) {
       const parent = yield* service.start(request({ name: "parent" }));
       const child = yield* service.startSessionOwnedFrom(parent.id, request({ name: "child" }));
       fake.controls[1]?.offerIpc(contactParentFrame("q-1", "question", "Which way?"));
       yield* yieldUntil(() => fake.controls[0]?.sentIpc("proxy_notification") === true);
-      fake.controls[1]?.offerIpc({
-        channel: "pi-subagents",
-        type: "contact_cancel",
-        requestId: "q-1",
-      });
+      fake.controls[1]?.offerIpc({ channel: "pi-subagents", type: "contact_cancel", requestId: "q-1" });
       yield* yieldUntil(() => latestProjectedRun(projections, child.id)?.state === "running");
       // A withdrawn question must not stay answerable or make the run look settled.
-      expect(yield* runView(service, child.id)).toMatchObject({
-        state: "running",
-        question: undefined,
-      });
+      expect(yield* runView(service, child.id)).toMatchObject({ state: "running", question: undefined });
       fake.controls[0]?.settle("Parent report.");
       yield* TestClock.adjust("30 seconds");
       yield* yieldTurns(50);
@@ -270,9 +226,7 @@ describe("question notification ownership", () => {
       expect(attempts).toBe(1);
       yield* TestClock.adjust("200 millis");
       yield* yieldUntil(() => attempts === 2);
-      expect(
-        Arr.map(questions(notifications), (item) => [item.id, item.generation, item.requestId]),
-      ).toEqual([
+      expect(Arr.map(questions(notifications), (item) => [item.id, item.generation, item.requestId])).toEqual([
         [run.id, 1, "retry"],
         [run.id, 1, "retry"],
       ]);

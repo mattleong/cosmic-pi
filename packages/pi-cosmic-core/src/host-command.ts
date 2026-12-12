@@ -53,9 +53,7 @@ const completeExtensionCommand = (
   if (!split) {
     const query = Str.toLowerCase(normalized);
     const matches = Arr.flatMap(subcommands, (entry) =>
-      Fn.pipe(entry.name, Str.toLowerCase, Str.startsWith(query))
-        ? [{ value: entry.name, label: entry.name, description: entry.description }]
-        : [],
+      Fn.pipe(entry.name, Str.toLowerCase, Str.startsWith(query)) ? [{ value: entry.name, label: entry.name, description: entry.description }] : [],
     );
     return matches.length > 0 ? matches : null;
   }
@@ -63,16 +61,11 @@ const completeExtensionCommand = (
   const subcommand = findOrUndefined(subcommands, (entry) => entry.name === head);
   const inner = subcommand?.complete?.(Str.trimStart(rest));
   if (!inner || inner.length === 0) return null;
-  return Arr.map(inner, (choice) =>
-    Object.assign({}, choice, { value: `${head} ${choice.value}` }),
-  );
+  return Arr.map(inner, (choice) => Object.assign({}, choice, { value: `${head} ${choice.value}` }));
 };
 
 /** The part of a subcommand its overview line shows. */
-export type ExtensionSubcommandHelp = Pick<
-  ExtensionSubcommand,
-  "name" | "arguments" | "description"
->;
+export type ExtensionSubcommandHelp = Pick<ExtensionSubcommand, "name" | "arguments" | "description">;
 
 // Notifications wrap at the terminal edge without a hanging indent and draw one column in, so the
 // overview keeps every line short enough for a 57-column phone client.
@@ -84,17 +77,13 @@ const wrapWords = (text: string, first: string, rest: string): string[] =>
     const last = Option.getOrElse(Arr.last(rows), () => "");
     const blank = last === first || last === rest;
     const joined = blank ? `${last}${word}` : `${last} ${word}`;
-    return joined.length <= OVERVIEW_COLUMNS || blank
-      ? [...rows.slice(0, -1), joined]
-      : [...rows, `${rest}${word}`];
+    return joined.length <= OVERVIEW_COLUMNS || blank ? [...rows.slice(0, -1), joined] : [...rows, `${rest}${word}`];
   });
 
 /**
- * The shared overview `/<name> help` shows: a title, then one line per subcommand with its
- * description in a padded column; an entry with an empty name stands for bare `/<name>`. When any
- * line wouldn't fit a phone, every description moves to its own line beneath its command, indented
- * four columns, and a command too wide for a row wraps six columns in, past the description's
- * column. `notes` follow as written.
+ * The shared overview `/<name> help` shows: a title, then one line per subcommand with its description in a padded column; an entry with an empty name stands
+ * for bare `/<name>`. When any line wouldn't fit a phone, every description moves to its own line beneath its command, indented four columns, and a command too
+ * wide for a row wraps six columns in, past the description's column. `notes` follow as written.
  */
 export const extensionCommandOverview = (
   name: string,
@@ -109,10 +98,7 @@ export const extensionCommandOverview = (
     ),
   );
   const column = Math.max(0, ...Arr.map(usages, (usage) => usage.length));
-  const aligned = Arr.map(
-    subcommands,
-    (entry, index) => `  ${Fn.pipe(usages[index] ?? "", Str.padEnd(column))}  ${entry.description}`,
-  );
+  const aligned = Arr.map(subcommands, (entry, index) => `  ${Fn.pipe(usages[index] ?? "", Str.padEnd(column))}  ${entry.description}`);
   const fits = Arr.every(aligned, (line) => line.length <= OVERVIEW_COLUMNS);
   return Arr.join(
     [
@@ -141,37 +127,24 @@ const settle = (run: () => Promise<void> | void): Promise<void> => {
   try {
     return Promise.resolve(run());
   } catch (error) {
-    return Promise.reject(
-      Predicate.isError(error) ? error : new Error("The command failed.", { cause: error }),
-    );
+    return Promise.reject(Predicate.isError(error) ? error : new Error("The command failed.", { cause: error }));
   }
 };
 
 /** The subcommand every registered command has unless it declares its own `help`. */
 const HELP_SUBCOMMAND = { name: "help", description: "Show this help" } as const;
 
-export function registerExtensionCommand(
-  pi: Pick<ExtensionAPI, "registerCommand">,
-  options: ExtensionCommandOptions,
-): ExtensionCommand {
+export function registerExtensionCommand(pi: Pick<ExtensionAPI, "registerCommand">, options: ExtensionCommandOptions): ExtensionCommand {
   const subcommands = new Map<string, ExtensionSubcommand>();
   for (const subcommand of options.subcommands ?? []) subcommands.set(subcommand.name, subcommand);
   const list = () => [...subcommands.values()];
   const { name, description, bare, overviewNotes } = options;
-  const withHelp = () => [
-    ...list(),
-    ...(subcommands.has(HELP_SUBCOMMAND.name) ? [] : [HELP_SUBCOMMAND]),
-  ];
+  const withHelp = () => [...list(), ...(subcommands.has(HELP_SUBCOMMAND.name) ? [] : [HELP_SUBCOMMAND])];
   const overview = () =>
     extensionCommandOverview(
       name,
       description,
-      [
-        ...(bare?.description
-          ? [{ name: "", description: bare.description, arguments: bare.arguments }]
-          : []),
-        ...withHelp(),
-      ],
+      [...(bare?.description ? [{ name: "", description: bare.description, arguments: bare.arguments }] : []), ...withHelp()],
       overviewNotes,
     );
   pi.registerCommand(name, {
@@ -189,9 +162,7 @@ export function registerExtensionCommand(
       if (subcommand) return settle(() => subcommand.handler(rest, ctx));
       // A free-text command keeps `help me debug X` as its text; only a lone `help` asks for the overview.
       if (head === HELP_SUBCOMMAND.name && !(bare?.text && rest)) return notify(overview(), "info");
-      return bare?.text
-        ? settle(() => bare.handler(trimmed, ctx))
-        : notify(unknownSubcommandText(name, head, overview()), "warning");
+      return bare?.text ? settle(() => bare.handler(trimmed, ctx)) : notify(unknownSubcommandText(name, head, overview()), "warning");
     },
   });
   return { add: (subcommand) => void subcommands.set(subcommand.name, subcommand) };

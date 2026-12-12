@@ -2,12 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import {
-  completeLocalRun,
-  waitForCompleted,
-  withService,
-  yieldTurns,
-} from "./fixtures/service-harness.ts";
+import { completeLocalRun, waitForCompleted, withService, yieldTurns } from "./fixtures/service-harness.ts";
 import {
   pauseAt,
   repoWriter,
@@ -34,13 +29,9 @@ describe("one-step workspace apply", () => {
         untouchedDriftPaths: [],
         leaseReleaseUnconfirmed: false,
       });
-      expect(f.integrations).toMatchObject([
-        { workspaceId: id, revisionId: applied.revisionId, preparationId: applied.preparationId },
-      ]);
+      expect(f.integrations).toMatchObject([{ workspaceId: id, revisionId: applied.revisionId, preparationId: applied.preparationId }]);
       expect(f.entries.get(id)?.status).toBe("integrated");
-      expect(yield* service.workspaceApply(id).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_finished",
-      });
+      expect(yield* service.workspaceApply(id).pipe(Effect.flip)).toMatchObject({ code: "workspace_finished" });
     });
   });
 
@@ -81,9 +72,7 @@ describe("one-step workspace apply", () => {
         expect(page.revisionId).toBe(first.revisionId);
         next = page.nextOffset;
       }
-      expect(yield* service.workspacePrepare(id, first.revisionId)).toMatchObject({
-        revisionId: first.revisionId,
-      });
+      expect(yield* service.workspacePrepare(id, first.revisionId)).toMatchObject({ revisionId: first.revisionId });
     });
   });
 
@@ -111,12 +100,8 @@ describe("one-step workspace apply", () => {
       f.hooks.before.prepare = gate.pause;
       const applying = yield* service.workspaceApply(id).pipe(Effect.forkChild);
       yield* Deferred.await(gate.entered);
-      expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_operation_in_progress",
-      });
-      const revising = yield* service
-        .workspaceRevise(id, "Also cover docs.")
-        .pipe(Effect.flip, Effect.forkChild);
+      expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({ code: "workspace_operation_in_progress" });
+      const revising = yield* service.workspaceRevise(id, "Also cover docs.").pipe(Effect.flip, Effect.forkChild);
       yield* Deferred.succeed(gate.release, undefined);
       expect(yield* Fiber.join(applying)).toMatchObject({ testing: "untested" });
       expect(yield* Fiber.join(revising)).toMatchObject({ code: "workspace_finished" });
@@ -145,13 +130,9 @@ describe("one-step workspace apply", () => {
     const f = workspaceFixture();
     return withService(f.layer, function* (service) {
       const active = yield* service.start(repoWriter());
-      expect(yield* service.workspaceApply(active.workspaceId!).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_process_unsettled",
-      });
+      expect(yield* service.workspaceApply(active.workspaceId!).pipe(Effect.flip)).toMatchObject({ code: "workspace_process_unsettled" });
       const id = (yield* stoppedWriter(service)).workspaceId!;
-      expect(yield* service.workspaceApply(id, {}, active.id).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_owner_unavailable",
-      });
+      expect(yield* service.workspaceApply(id, {}, active.id).pipe(Effect.flip)).toMatchObject({ code: "workspace_owner_unavailable" });
       expect(f.integrations).toEqual([]);
     });
   });
@@ -165,13 +146,9 @@ describe("one-step workspace apply", () => {
       yield* service.resume(writer.id, "Rename the helper too.");
       yield* completeLocalRun(service, f.children.controls[1]!, writer.id, "Renamed.");
       const stale = { code: "workspace_revision_stale" };
-      expect(yield* service.workspacePrepare(id, old.revisionId).pipe(Effect.flip)).toMatchObject(
-        stale,
-      );
+      expect(yield* service.workspacePrepare(id, old.revisionId).pipe(Effect.flip)).toMatchObject(stale);
       expect(f.entries.get(id)?.preparation).toBeUndefined();
-      expect(
-        yield* service.workspaceApply(id, { revisionId: old.revisionId }).pipe(Effect.flip),
-      ).toMatchObject(stale);
+      expect(yield* service.workspaceApply(id, { revisionId: old.revisionId }).pipe(Effect.flip)).toMatchObject(stale);
       const applied = yield* service.workspaceApply(id);
       expect(applied.revisionId).not.toBe(old.revisionId);
     });

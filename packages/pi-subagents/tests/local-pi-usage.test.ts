@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { localPiUsage } from "../src/backend/local-pi-usage.ts";
 
-const stats = (input: number, cost = input / 100) => ({
-  tokens: { input, output: 0, cacheRead: 0, cacheWrite: 0, total: input },
-  cost,
-});
+const stats = (input: number, cost = input / 100) => ({ tokens: { input, output: 0, cacheRead: 0, cacheWrite: 0, total: input }, cost });
 
 describe("Pi cumulative usage", () => {
   it("excludes copied history and deduplicates snapshots across retained assignments", () => {

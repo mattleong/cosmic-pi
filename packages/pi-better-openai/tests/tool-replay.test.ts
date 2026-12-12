@@ -16,23 +16,12 @@ afterEach(() => {
 });
 
 const PROVIDER_TEXT = "PROVIDER_EVIDENCE recovery notes";
-const details = imageDetailsFixture({
-  prompt: "A watercolor otter PROMPT_END",
-  revisedPrompt: "REVISED_EVIDENCE soft watercolor otter",
-});
-const harness = (
-  toolSource = ownerSource,
-  imageMessageRenderer = createOpenAIImageMessageRenderer(),
-) =>
-  extensionHarness({
-    dependencies: { loadPreviewSettings: () => Promise.resolve(), imageMessageRenderer },
-    toolSource,
-  });
+const details = imageDetailsFixture({ prompt: "A watercolor otter PROMPT_END", revisedPrompt: "REVISED_EVIDENCE soft watercolor otter" });
+const harness = (toolSource = ownerSource, imageMessageRenderer = createOpenAIImageMessageRenderer()) =>
+  extensionHarness({ dependencies: { loadPreviewSettings: () => Promise.resolve(), imageMessageRenderer }, toolSource });
 
 const presentation = Effect.acquireRelease(
-  Effect.sync(() =>
-    applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }),
-  ),
+  Effect.sync(() => applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false })),
   (restore) => Effect.sync(restore),
 );
 
@@ -41,9 +30,7 @@ layer(nodeFilePlatformLayer)("Better OpenAI history before session_start", (it) 
     it.effect(`the same cold compact image row adopts only its own tool (${owner})`, () =>
       Effect.gen(function* () {
         yield* presentation;
-        const h = yield* harness(
-          owner === "owned" ? ownerSource : { ...ownerSource, path: "/extensions/foreign.ts" },
-        );
+        const h = yield* harness(owner === "owned" ? ownerSource : { ...ownerSource, path: "/extensions/foreign.ts" });
         const cold = h.resolve(OPENAI_IMAGE_TOOL);
         expect(cold).toBeDefined();
         const row = createToolPresentationHarness(cold!, { theme, width: 240 });

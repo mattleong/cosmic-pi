@@ -16,17 +16,15 @@ export type RunStall =
 type StallRun = Pick<SubagentRunView, "state" | "lastActivityAt" | "sessionEvents">;
 
 /**
- * Signs that a running child may be stuck. They are presentation only, for Activity and the
- * parent's run views: elapsed time is not a safe reason to stop a run, so nothing acts on them
- * automatically, and they never end a wait.
+ * Signs that a running child may be stuck. They are presentation only, for Activity and the parent's run views: elapsed time is not a safe reason to stop a
+ * run, so nothing acts on them automatically, and they never end a wait.
  */
 export const runStall = (run: StallRun, now: number): RunStall | undefined => {
   if (run.state !== "running") return undefined;
   const tools = Arr.filter(run.sessionEvents, (event) => event.type === "tool");
   // The oldest open tool, so a newer parallel call can't hide one that is stuck.
   const open = findOrUndefined(tools, (event) => event.state === "running");
-  if (open && now - open.startedAt >= STALL_TOOL_OPEN_MILLIS)
-    return { kind: "tool-open", toolName: open.toolName, sinceMillis: now - open.startedAt };
+  if (open && now - open.startedAt >= STALL_TOOL_OPEN_MILLIS) return { kind: "tool-open", toolName: open.toolName, sinceMillis: now - open.startedAt };
   let failed = 0;
   for (const event of Arr.reverse(tools)) {
     if (event.state === "running") continue;
@@ -34,8 +32,7 @@ export const runStall = (run: StallRun, now: number): RunStall | undefined => {
     failed += 1;
   }
   if (failed >= STALL_FAILED_TOOL_STREAK) return { kind: "failing-tools", count: failed };
-  if (!open && now - run.lastActivityAt >= STALL_IDLE_MILLIS)
-    return { kind: "idle", sinceMillis: now - run.lastActivityAt };
+  if (!open && now - run.lastActivityAt >= STALL_IDLE_MILLIS) return { kind: "idle", sinceMillis: now - run.lastActivityAt };
   return undefined;
 };
 

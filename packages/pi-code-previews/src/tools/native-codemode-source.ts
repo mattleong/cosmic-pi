@@ -9,6 +9,7 @@ import { clipToWidth } from "pi-cosmic-ui/manager";
 import { renderExpansionAffordance } from "pi-cosmic-ui/tool";
 import { expandPreviewTabs } from "../shared/helpers";
 import { renderHighlightedText, shouldSkipHighlight } from "../syntax/render";
+import { lazyPreview } from "./renderers/shared/components";
 import { safeContent } from "./native-safe-content";
 
 interface NativeProgramContext {
@@ -20,9 +21,8 @@ interface NativeProgramContext {
 const COLLAPSED_PROGRAM_ROWS = 8;
 
 /**
- * The first collapsed rows come from the first collapsed source lines: each line wraps to at
- * least one row, and neither tokenizing nor wrapping a line depends on later lines. The head keeps
- * its last line break so a CRLF line ends exactly as it does in the full program.
+ * The first collapsed rows come from the first collapsed source lines: each line wraps to at least one row, and neither tokenizing nor wrapping a line depends
+ * on later lines. The head keeps its last line break so a CRLF line ends exactly as it does in the full program.
  */
 function programHead(source: string) {
   let end = -1;
@@ -31,27 +31,6 @@ function programHead(source: string) {
     if (end < 0) return { text: source, more: false };
   }
   return { text: Fn.pipe(source, Str.slice(0, end + 1)), more: true };
-}
-
-function programText(
-  text: string,
-  lang: string | undefined,
-  theme: Theme,
-  invalidate: () => void,
-): Component {
-  let highlighted: Text | undefined;
-  return safeContent(
-    () => ({
-      render: (width) =>
-        (highlighted ??= new Text(
-          Arr.join(renderHighlightedText(text, lang, theme, invalidate), "\n"),
-          0,
-          0,
-        )).render(width),
-      invalidate: () => highlighted?.invalidate(),
-    }),
-    text,
-  );
 }
 
 export function renderNativeCodemodeProgram(
@@ -65,15 +44,24 @@ export function renderNativeCodemodeProgram(
   const note = sourceIntentNote && expanded ? new Text(sourceIntentNote, 0, 0) : undefined;
   // Collapsed highlighting covers only the shown lines, so the full program decides whether
   // highlighting is skipped.
-  const lang = () =>
-    argumentsStreaming || shouldSkipHighlight(expandPreviewTabs(source)) ? undefined : "javascript";
+  const programText = (text: string) => {
+    const lang = argumentsStreaming || shouldSkipHighlight(expandPreviewTabs(source)) ? undefined : "javascript";
+    return safeContent(
+      () =>
+        lazyPreview(() => {
+          const lines = renderHighlightedText(text, lang, theme, invalidate);
+          return new Text(Arr.join(lines, "\n"), 0, 0);
+        }),
+      text,
+    );
+  };
   let full: Component | undefined;
   let head: { readonly text: Component; readonly more: boolean } | undefined;
-  const fullProgram = () => (full ??= programText(source, lang(), theme, invalidate));
+  const fullProgram = () => (full ??= programText(source));
   const collapsedRows = (width: number) => {
     if (!head) {
       const { text, more } = programHead(source);
-      head = { text: more ? programText(text, lang(), theme, invalidate) : fullProgram(), more };
+      head = { text: more ? programText(text) : fullProgram(), more };
     }
     const rows = head.text.render(width);
     if (head.more && rows.length >= COLLAPSED_PROGRAM_ROWS) return { rows, more: true };
@@ -87,10 +75,7 @@ export function renderNativeCodemodeProgram(
       if (expanded) return [...(note?.render(width) ?? []), ...fullProgram().render(width)];
       const { rows, more } = collapsedRows(width);
       if (!more) return rows;
-      const hint = invokeHostCallback(
-        () => renderExpansionAffordance("program", false, theme),
-        "More program on expand",
-      );
+      const hint = invokeHostCallback(() => renderExpansionAffordance("program", false, theme), "More program on expand");
       return [...rows.slice(0, COLLAPSED_PROGRAM_ROWS), clipToWidth(hint, width, "")];
     },
     invalidate() {

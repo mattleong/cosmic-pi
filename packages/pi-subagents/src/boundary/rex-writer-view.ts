@@ -3,12 +3,7 @@ import type { Terminal } from "@earendil-works/pi-tui";
 import { fileURLToPath } from "node:url";
 import * as Fn from "effect/Function";
 import { invokeBestEffort } from "pi-cosmic-core/host-session";
-import {
-  nodeCreateServer,
-  nodeFs,
-  nodePath,
-  nodeTemporaryRoot,
-} from "pi-cosmic-core/platform/node-builtins";
+import { nodeCreateServer, nodeFs, nodePath, nodeTemporaryRoot } from "pi-cosmic-core/platform/node-builtins";
 import { acceptViewTerminal } from "./rex-view-terminal.ts";
 
 export type OpenWriterView = (terminal: Terminal, signal: AbortSignal) => Promise<void>;
@@ -61,8 +56,5 @@ export function writerViewConnection(rex: string, open: OpenWriterView, onEnd: (
     close();
     throw error;
   }
-  return {
-    close,
-    command: ["/bin/sh", "-c", VIEW_COMMAND, "writer-view", process.execPath, CLIENT, path, rex],
-  };
+  return { close, command: ["/bin/sh", "-c", VIEW_COMMAND, "writer-view", process.execPath, CLIENT, path, rex] };
 }

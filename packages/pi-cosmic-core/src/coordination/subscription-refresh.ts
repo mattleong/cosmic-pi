@@ -16,34 +16,20 @@ interface SubscriptionRefreshOptions<Key, Value, E, R> {
 
 interface SubscriptionRefresh<E, R> {
   readonly request: (request: RefreshRequest) => Effect.Effect<void, E, R>;
-  readonly invalidateWith: <A, E2, R2>(
-    effect: Effect.Effect<A, E2, R2>,
-  ) => Effect.Effect<A, E2, R2>;
+  readonly invalidateWith: <A, E2, R2>(effect: Effect.Effect<A, E2, R2>) => Effect.Effect<A, E2, R2>;
   readonly startPolling: (request: RefreshRequest) => Effect.Effect<void, never, R>;
 }
 
 /**
- * Keeps a background refresh loop alive. A joined refresh interrupted by its owner is expected;
- * any other failure is logged without its cause, which may carry URLs, paths, or credentials.
- * Interrupting the calling fiber still stops it, because Effect skips failure handlers then.
+ * Keeps a background refresh loop alive. A joined refresh interrupted by its owner is expected; any other failure is logged without its cause, which may carry
+ * URLs, paths, or credentials. Interrupting the calling fiber still stops it, because Effect skips failure handlers then.
  */
 export const recoverRefreshFailure =
   (operation: string) =>
   <E, R>(effect: Effect.Effect<void, E, R>): Effect.Effect<void, never, R> =>
-    effect.pipe(
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.void
-          : Effect.logWarning(`${operation} recovery: refresh_failed.`),
-      ),
-    );
+    effect.pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning(`${operation} recovery: refresh_failed.`))));
 
-export const createSubscriptionRefresh = Effect.fn("SubscriptionRefresh.create")(function* <
-  Key,
-  Value,
-  E,
-  R,
->(
+export const createSubscriptionRefresh = Effect.fn("SubscriptionRefresh.create")(function* <Key, Value, E, R>(
   options: SubscriptionRefreshOptions<Key, Value, E, R>,
 ): Effect.fn.Return<SubscriptionRefresh<E, R>> {
   const coordinator = yield* createRefreshCoordinator<E>();
@@ -52,13 +38,10 @@ export const createSubscriptionRefresh = Effect.fn("SubscriptionRefresh.create")
   const wakeLatch = yield* Latch.make();
   const spanName = options.spanName ?? "pi-cosmic-core.subscription.refresh";
 
-  const withCommitPermit = <A, E2, R2>(effect: Effect.Effect<A, E2, R2>) =>
-    TxReentrantLock.withLock(commitGate, effect);
+  const withCommitPermit = <A, E2, R2>(effect: Effect.Effect<A, E2, R2>) => TxReentrantLock.withLock(commitGate, effect);
 
   const invalidateWith: SubscriptionRefresh<E, R>["invalidateWith"] = (effect) =>
-    withCommitPermit(
-      Ref.update(revisionRef, (revision) => revision + 1).pipe(Effect.andThen(effect)),
-    ).pipe(Effect.tap(() => Latch.release(wakeLatch)));
+    withCommitPermit(Ref.update(revisionRef, (revision) => revision + 1).pipe(Effect.andThen(effect))).pipe(Effect.tap(() => Latch.release(wakeLatch)));
 
   const perform = Effect.fnUntraced(function* (request: RefreshRequest) {
     const capturedRevision = yield* Ref.get(revisionRef);

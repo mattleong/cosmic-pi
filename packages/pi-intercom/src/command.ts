@@ -7,12 +7,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
-import {
-  distinctSessionLabels,
-  SESSION_STATE_GLYPHS,
-  SESSION_STATE_LABELS,
-  shortDisplayDirectory,
-} from "./identity.ts";
+import { distinctSessionLabels, SESSION_STATES, shortDisplayDirectory } from "./identity.ts";
 import type { ListedSession, SessionListContract } from "./tools/contract.ts";
 
 export const INTERCOM_COMMAND = "intercom";
@@ -34,16 +29,10 @@ export interface IntercomCommandHost {
 // a two-line hint.
 const listedLines = (session: ListedSession, label: string): ReadonlyArray<string> => {
   const directory = shortDisplayDirectory(session.cwd);
+  const state = SESSION_STATES[session.state];
   const named = session.name !== undefined && Str.isNonEmpty(Str.trim(session.name));
   return [
-    Arr.join(
-      [
-        `  ${SESSION_STATE_GLYPHS[session.state]} ${label}`,
-        SESSION_STATE_LABELS[session.state],
-        ...(session.duplicate ? ["duplicate id"] : []),
-      ],
-      " · ",
-    ),
+    Arr.join([`  ${state.glyph} ${label}`, state.label, ...(session.duplicate ? ["duplicate id"] : [])], " · "),
     ...(named && directory !== "" ? [`    ${directory}`] : []),
   ];
 };
@@ -58,14 +47,9 @@ const howToMessage = (target: string): ReadonlyArray<string> => [
 
 // Pick from the labels shown, including any suffix needed to tell names apart. Never suggest
 // a session that didn't answer or one whose id would make a send ambiguous.
-const messageHint = (
-  sessions: ReadonlyArray<ListedSession>,
-  labels: ReadonlyArray<string>,
-): ReadonlyArray<string> => {
+const messageHint = (sessions: ReadonlyArray<ListedSession>, labels: ReadonlyArray<string>): ReadonlyArray<string> => {
   const candidates = Arr.filterMap(sessions, (session, index) =>
-    !session.duplicate && (session.state === "idle" || session.state === "busy")
-      ? Result.succeed(labels[index] ?? "")
-      : Result.failVoid,
+    !session.duplicate && (session.state === "idle" || session.state === "busy") ? Result.succeed(labels[index] ?? "") : Result.failVoid,
   );
   if (candidates.length === 0) return [];
   const shortest = Arr.reduce(candidates, undefined, (best: string | undefined, label) => {
@@ -74,9 +58,7 @@ const messageHint = (
   });
   if (shortest !== undefined) return howToMessage(`the ${shortest} session`);
   // A name the list cuts isn't one the user can type.
-  return howToMessage(
-    sessions.length === 1 ? "the session listed above" : "an idle or busy session with a unique id",
-  );
+  return howToMessage(sessions.length === 1 ? "the session listed above" : "an idle or busy session with a unique id");
 };
 
 export const listReport = (result: SessionListContract): string => {
@@ -86,9 +68,7 @@ export const listReport = (result: SessionListContract): string => {
   return Arr.join(
     [
       countLabel(total, "other live session"),
-      ...Arr.flatMap(result.sessions, (session, index) =>
-        listedLines(session, labels[index] ?? ""),
-      ),
+      ...Arr.flatMap(result.sessions, (session, index) => listedLines(session, labels[index] ?? "")),
       ...(result.omitted > 0 ? [`  and ${result.omitted} more`] : []),
       ...messageHint(result.sessions, labels),
     ],
@@ -97,9 +77,7 @@ export const listReport = (result: SessionListContract): string => {
 };
 
 const receivingReport = (receiving: boolean): string =>
-  receiving
-    ? "Other sessions can message this session"
-    : "Messages from other sessions are turned off for this session";
+  receiving ? "Other sessions can message this session" : "Messages from other sessions are turned off for this session";
 
 const RECEIVE_CHOICES = ["on", "off"] as const;
 
@@ -134,17 +112,12 @@ export function registerIntercomCommand(pi: ExtensionAPI, host: IntercomCommandH
         arguments: "[on|off]",
         description: "Messages on or off",
         complete: (prefix) =>
-          Arr.flatMap(RECEIVE_CHOICES, (choice) =>
-            Fn.pipe(choice, Str.startsWith(Str.trim(prefix)))
-              ? [{ value: choice, label: choice }]
-              : [],
-          ),
+          Arr.flatMap(RECEIVE_CHOICES, (choice) => (Fn.pipe(choice, Str.startsWith(Str.trim(prefix))) ? [{ value: choice, label: choice }] : [])),
         handler: (args, ctx) => {
           if (!host.isActive()) return notify(ctx, UNAVAILABLE, "warning");
           const choice = Str.trim(args);
           if (choice === "") return notify(ctx, receivingReport(host.receiving()), "info");
-          if (choice !== "on" && choice !== "off")
-            return notify(ctx, "Usage: /intercom receive [on|off]", "warning");
+          if (choice !== "on" && choice !== "off") return notify(ctx, "Usage: /intercom receive [on|off]", "warning");
           host.setReceiving(choice === "on");
           return notify(ctx, receivingReport(choice === "on"), "info");
         },

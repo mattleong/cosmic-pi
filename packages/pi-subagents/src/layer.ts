@@ -14,11 +14,7 @@ import { WriterLeaseService } from "./boundary/writer-lease.ts";
 import { WorkspaceService } from "./workspace/service.ts";
 import type { SubagentNotifier } from "./boundary/host-notifier.ts";
 import { subagentConfigStoreLayer } from "./config/store.ts";
-import {
-  SubagentProfileService,
-  subagentProfileServiceLayer,
-  type SubagentProfileLayerOptions,
-} from "./profiles/service.ts";
+import { SubagentProfileService, subagentProfileServiceLayer, type SubagentProfileLayerOptions } from "./profiles/service.ts";
 import type { SubagentProjection } from "./run/model.ts";
 import { SubagentService, type SubagentServiceOptions } from "./run/service.ts";
 
@@ -29,13 +25,7 @@ const subagentBackendRegistryLayer = Layer.effect(
 
 /** Startup housekeeping runs in the background for the runtime's lifetime and never blocks it. */
 const privateStateHousekeepingLayer = (agentDirectory: string) =>
-  Layer.effectDiscard(
-    Effect.forkScoped(
-      sweepAbandonedPrivateState(agentDirectory).pipe(
-        Effect.andThen(pruneReportArchive(agentDirectory)),
-      ),
-    ),
-  );
+  Layer.effectDiscard(Effect.forkScoped(sweepAbandonedPrivateState(agentDirectory).pipe(Effect.andThen(pruneReportArchive(agentDirectory)))));
 
 export interface SubagentLayerOptions extends SubagentProfileLayerOptions {
   readonly sessionKey?: string | undefined;
@@ -56,24 +46,16 @@ export const subagentApplicationLayer = (options: SubagentLayerOptions) => {
   const configStore = subagentConfigStoreLayer.pipe(Layer.provide(nodeFilePlatformLayer));
   const profiles = subagentProfileServiceLayer(options).pipe(Layer.provide(configStore));
   const directory = { agentDirectory: options.agentDirectory };
-  const backend = subagentBackendRegistryLayer.pipe(
-    Layer.provide(ChildProcess.layer({ ...directory, rexHost: options.rexHost })),
-  );
+  const backend = subagentBackendRegistryLayer.pipe(Layer.provide(ChildProcess.layer({ ...directory, rexHost: options.rexHost })));
   const writerLeases = WriterLeaseService.layer(directory);
-  const warningLog = ChildWarningLog.layer({
-    ...directory,
-    sessionKey: options.sessionKey,
-  }).pipe(Layer.provide(nodeFilePlatformLayer));
+  const warningLog = ChildWarningLog.layer({ ...directory, sessionKey: options.sessionKey }).pipe(Layer.provide(nodeFilePlatformLayer));
   const service = Layer.unwrap(
     Effect.gen(function* () {
       // The session's base configuration, which the doctor reports and /tree keeps.
       const { baseConfig } = yield* SubagentProfileService.use((session) => session.capture);
       const { hooks } = baseConfig;
       const warnings = yield* ChildWarningLog;
-      const workspaces = WorkspaceService.layer({
-        ...directory,
-        worktreeRemove: hooks.WorktreeRemove,
-      });
+      const workspaces = WorkspaceService.layer({ ...directory, worktreeRemove: hooks.WorktreeRemove });
       return SubagentService.layer({
         workspaceSourceCwd: options.cwd,
         ...(options.sessionKey && { workspaceOwnerId: options.sessionKey }),
@@ -82,16 +64,11 @@ export const subagentApplicationLayer = (options: SubagentLayerOptions) => {
         recordSessionUsage: options.recordSessionUsage,
         notify: options.notify,
         recordQuestionAnswer: options.recordQuestionAnswer,
-        ...(options.sessionKey && {
-          archiveReport: sessionReportArchive(options.agentDirectory, options.sessionKey),
-        }),
+        ...(options.sessionKey && { archiveReport: sessionReportArchive(options.agentDirectory, options.sessionKey) }),
         recordChildWarning: warnings.record,
         agentMain: options.agentMain,
         writerWorkspaceMode: baseConfig.writerWorkspaceMode,
-        worktreeCreate:
-          hooks.invalidWorktreeCreate.length > 0
-            ? { invalid: hooks.invalidWorktreeCreate }
-            : hooks.WorktreeCreate,
+        worktreeCreate: hooks.invalidWorktreeCreate.length > 0 ? { invalid: hooks.invalidWorktreeCreate } : hooks.WorktreeCreate,
         proxyHandler: options.proxyHandler,
       }).pipe(Layer.provide(workspaces));
     }),

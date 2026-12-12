@@ -16,22 +16,16 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { guardProcessGroupAtHostExit } from "./process-group-exit-guard.ts";
 import { confirmProcessGroupExit, signalProcessGroup } from "./process-tree.ts";
 
-export const nodeProcessLayer = NodeChildProcessSpawner.layer.pipe(
-  Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
-);
+export const nodeProcessLayer = NodeChildProcessSpawner.layer.pipe(Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
 
-export class BoundedProcessError extends Schema.TaggedError<
-  BoundedProcessError,
-  { readonly brand: unique symbol }
->()("BoundedProcessError", {
+export class BoundedProcessError extends Schema.TaggedError<BoundedProcessError, { readonly brand: unique symbol }>()("BoundedProcessError", {
   operation: Schema.Literals(["spawn", "stream"]),
   message: Schema.String,
 }) {}
 
-class BoundedProcessOverflow extends Schema.TaggedError<
-  BoundedProcessOverflow,
-  { readonly brand: unique symbol }
->()("BoundedProcessOverflow", { stream: Schema.Literals(["stdout", "stderr"]) }) {}
+class BoundedProcessOverflow extends Schema.TaggedError<BoundedProcessOverflow, { readonly brand: unique symbol }>()("BoundedProcessOverflow", {
+  stream: Schema.Literals(["stdout", "stderr"]),
+}) {}
 
 export interface BoundedProcessRequest {
   readonly executable: string;
@@ -70,19 +64,14 @@ const boundedOutput = (
   const drain = source.pipe(
     Stream.runForEach((chunk) =>
       Effect.suspend(() => {
-        const remaining = Math.max(
-          0,
-          Math.min(maximumBytes - size, total.maximumBytes - total.size),
-        );
+        const remaining = Math.max(0, Math.min(maximumBytes - size, total.maximumBytes - total.size));
         if (remaining > 0) {
           const retained = chunk.byteLength <= remaining ? chunk : chunk.slice(0, remaining);
           chunks.push(retained);
           size += retained.byteLength;
           total.size += retained.byteLength;
         }
-        return chunk.byteLength > remaining
-          ? Effect.fail(BoundedProcessOverflow.make({ stream: streamName }))
-          : Effect.void;
+        return chunk.byteLength > remaining ? Effect.fail(BoundedProcessOverflow.make({ stream: streamName })) : Effect.void;
       }),
     ),
   );
@@ -90,40 +79,28 @@ const boundedOutput = (
 };
 
 /**
- * Effect's Node spawner reports a signal death only as a failure whose message names the signal,
- * so the signal is read from that text; the process runner tests pin it.
+ * Effect's Node spawner reports a signal death only as a failure whose message names the signal, so the signal is read from that text; the process runner tests
+ * pin it.
  */
-const effectProcessExit = (
-  exit: Exit.Exit<ChildProcessSpawner.ExitCode, PlatformError.PlatformError>,
-): Pick<BoundedProcessResult, "code" | "signal"> => {
+const effectProcessExit = (exit: Exit.Exit<ChildProcessSpawner.ExitCode, PlatformError.PlatformError>): Pick<BoundedProcessResult, "code" | "signal"> => {
   if (Exit.isSuccess(exit)) return { code: Number(exit.value), signal: null };
   const failure = Cause.squash(exit.cause);
-  const source =
-    failure instanceof PlatformError.PlatformError && "cause" in failure.reason
-      ? failure.reason.cause
-      : failure;
+  const source = failure instanceof PlatformError.PlatformError && "cause" in failure.reason ? failure.reason.cause : failure;
   const message = source instanceof Error ? source.message : String(source);
   return { code: null, signal: /receipt of signal: '([^']+)'/u.exec(message)?.[1] ?? null };
 };
 
-const sweepExitedProcessTree = (
-  handle: ChildProcessSpawner.ChildProcessHandle,
-  timeoutMillis: number,
-): Effect.Effect<boolean> =>
+const sweepExitedProcessTree = (handle: ChildProcessSpawner.ChildProcessHandle, timeoutMillis: number): Effect.Effect<boolean> =>
   Effect.suspend(() => {
     const group = signalProcessGroup(Number(handle.pid), "SIGKILL");
-    return group === "absent"
-      ? Effect.succeed(true)
-      : confirmProcessGroupExit(Number(handle.pid), timeoutMillis);
+    return group === "absent" ? Effect.succeed(true) : confirmProcessGroupExit(Number(handle.pid), timeoutMillis);
   });
 
 const confirmEffectProcessClose = Effect.fn("BoundedProcess.confirmClose")(
   function* (handle: ChildProcessSpawner.ChildProcessHandle, timeoutMillis: number) {
     const running = yield* handle.isRunning;
     if (!running) return true;
-    yield* handle
-      .kill({ killSignal: "SIGTERM", forceKillAfter: Math.max(1, timeoutMillis / 2) })
-      .pipe(Effect.ignore);
+    yield* handle.kill({ killSignal: "SIGTERM", forceKillAfter: Math.max(1, timeoutMillis / 2) }).pipe(Effect.ignore);
     return !(yield* handle.isRunning);
   },
   Effect.interruptible,
@@ -132,13 +109,16 @@ const confirmEffectProcessClose = Effect.fn("BoundedProcess.confirmClose")(
   Effect.catchCause(() => Effect.succeed(false)),
 );
 
-const runBoundedProcess = Effect.fn("BoundedProcess.run")(function* (
-  request: BoundedProcessRequest,
-) {
+/** Runs one bounded process with the caller's spawner. */
+export const runBoundedProcessScoped = Effect.fn("BoundedProcess.run")(function* (request: BoundedProcessRequest) {
   const cleanupTimeoutMillis = Math.max(1, request.cleanupTimeoutMillis ?? 2_000);
   // Only a closed leader's group can be swept, and only when the request asks for it.
-  const sweepOwed = (leaderClosed: boolean) =>
-    leaderClosed && request.sweepProcessTreeOnExit === true;
+  const cleanup = (handle: ChildProcessSpawner.ChildProcessHandle, exited = false) =>
+    Effect.filterOrElse(
+      exited ? Effect.succeed(true) : confirmEffectProcessClose(handle, cleanupTimeoutMillis),
+      (closed) => !closed || request.sweepProcessTreeOnExit !== true,
+      () => sweepExitedProcessTree(handle, cleanupTimeoutMillis),
+    );
   const command = ChildProcess.make(request.executable, [...request.args], {
     cwd: request.cwd,
     env: request.environment ? { ...request.environment } : undefined,
@@ -159,108 +139,53 @@ const runBoundedProcess = Effect.fn("BoundedProcess.run")(function* (
       if (guardScope) yield* Effect.addFinalizer((exit) => Scope.close(guardScope, exit));
       const onCleanup = request.onCleanup;
       if (onCleanup) yield* Effect.addFinalizer(() => Effect.sync(() => onCleanup(confirmed)));
-      const acquired = yield* command.pipe(
-        Effect.mapError(() =>
-          BoundedProcessError.make({ operation: "spawn", message: "Unable to start process." }),
-        ),
-      );
-      if (request.onCleanup)
+      const acquired = yield* command.pipe(Effect.mapError(() => BoundedProcessError.make({ operation: "spawn", message: "Unable to start process." })));
+      if (onCleanup)
         yield* Effect.addFinalizer(() =>
-          confirmEffectProcessClose(acquired, cleanupTimeoutMillis).pipe(
-            Effect.filterOrElse(Predicate.not(sweepOwed), () =>
-              sweepExitedProcessTree(acquired, cleanupTimeoutMillis),
-            ),
-            Effect.tap((closed) =>
-              Effect.sync(() => {
-                confirmed = closed;
-              }),
-            ),
-          ),
+          Effect.map(cleanup(acquired), (closed) => {
+            confirmed = closed;
+          }),
         );
-      return {
-        handle: acquired,
-        exitGuard: guardScope
-          ? yield* guardProcessGroupAtHostExit(Number(acquired.pid)).pipe(Scope.provide(guardScope))
-          : undefined,
-      };
+      return { handle: acquired, exitGuard: guardScope ? yield* guardProcessGroupAtHostExit(Number(acquired.pid)).pipe(Scope.provide(guardScope)) : undefined };
     }),
   );
-  const total = {
-    maximumBytes: Math.max(
-      0,
-      request.totalOutputLimitBytes ?? request.stdoutLimitBytes + request.stderrLimitBytes,
-    ),
-    size: 0,
-  };
+  const total = { maximumBytes: Math.max(0, request.totalOutputLimitBytes ?? request.stdoutLimitBytes + request.stderrLimitBytes), size: 0 };
   const stdout = boundedOutput(handle.stdout, "stdout", request.stdoutLimitBytes, total);
   const stderr = boundedOutput(handle.stderr, "stderr", request.stderrLimitBytes, total);
-  const observed = Effect.all([stdout.drain, stderr.drain, Effect.exit(handle.exitCode)] as const, {
-    concurrency: 3,
-  }).pipe(
+  const outcome = yield* Effect.all([stdout.drain, stderr.drain, Effect.exit(handle.exitCode)], { concurrency: 3 }).pipe(
     Effect.map(([, , exit]) => exit),
     Effect.catchTag("BoundedProcessOverflow", () => Effect.succeed("overflow" as const)),
-    Effect.mapError(() =>
-      BoundedProcessError.make({ operation: "stream", message: "Unable to read process output." }),
-    ),
+    Effect.mapError(() => BoundedProcessError.make({ operation: "stream", message: "Unable to read process output." })),
+    Effect.timeoutOrElse({ duration: Math.max(1, request.timeoutMillis), orElse: () => Effect.succeed("timeout" as const) }),
   );
-  const outcome = yield* observed.pipe(
-    Effect.timeoutOrElse({
-      duration: Math.max(1, request.timeoutMillis),
-      orElse: () => Effect.succeed("timeout" as const),
-    }),
-  );
-  const leaderClosed =
-    !Predicate.isString(outcome) ||
-    (yield* confirmEffectProcessClose(handle, cleanupTimeoutMillis));
-  const cleanupConfirmed = sweepOwed(leaderClosed)
-    ? yield* sweepExitedProcessTree(handle, cleanupTimeoutMillis)
-    : leaderClosed;
+  const cleanupConfirmed = yield* cleanup(handle, !Predicate.isString(outcome));
   // Only a swept group is confirmed gone; any other group stays guarded until the scope closes.
   if (exitGuard && cleanupConfirmed && request.sweepProcessTreeOnExit) yield* exitGuard.release;
-  return {
+  const result: BoundedProcessResult = {
     ...(Predicate.isString(outcome) ? { code: null, signal: null } : effectProcessExit(outcome)),
     stdout: stdout.text(),
     stderr: stderr.text(),
     overflowed: outcome === "overflow",
     timedOut: outcome === "timeout",
     cleanupUnconfirmed: !cleanupConfirmed,
-  } satisfies BoundedProcessResult;
-});
+  };
+  return result;
+}, Effect.scoped);
 
-export type BoundedProcessRunner = (
-  request: BoundedProcessRequest,
-) => Effect.Effect<BoundedProcessResult, BoundedProcessError>;
-
-/** Runs one bounded process with the caller's spawner. */
-export const runBoundedProcessScoped = (
-  request: BoundedProcessRequest,
-): Effect.Effect<
-  BoundedProcessResult,
-  BoundedProcessError,
-  ChildProcessSpawner.ChildProcessSpawner
-> => Effect.scoped(runBoundedProcess(request));
+export type BoundedProcessRunner = (request: BoundedProcessRequest) => Effect.Effect<BoundedProcessResult, BoundedProcessError>;
 
 /**
- * Takes the caller's spawner once, returning a runner that needs nothing more. A long-lived owner
- * builds it in its Layer instead of building the Node process Layer for every command.
+ * Takes the caller's spawner once, returning a runner that needs nothing more. A long-lived owner builds it in its Layer instead of building the Node process
+ * Layer for every command.
  */
-export const acquireBoundedProcessRunner: Effect.Effect<
-  BoundedProcessRunner,
-  never,
-  ChildProcessSpawner.ChildProcessSpawner
-> = Effect.map(
+export const acquireBoundedProcessRunner: Effect.Effect<BoundedProcessRunner, never, ChildProcessSpawner.ChildProcessSpawner> = Effect.map(
   Effect.context<ChildProcessSpawner.ChildProcessSpawner>(),
   (context) => (request) => runBoundedProcessScoped(request).pipe(Effect.provideContext(context)),
 );
 
 // Equivalent to `Effect.provide(effect, nodeProcessLayer)`, which the workspace's
 // `strictEffectProvide` diagnostic reserves for application entry points.
-export const provideNodeProcess = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, Exclude<R, ChildProcessSpawner.ChildProcessSpawner>> =>
-  Effect.scoped(
-    Effect.flatMap(Layer.build(nodeProcessLayer), (services) => Effect.provide(effect, services)),
-  );
+export const provideNodeProcess = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, ChildProcessSpawner.ChildProcessSpawner>> =>
+  Effect.scoped(Effect.flatMap(Layer.build(nodeProcessLayer), (services) => Effect.provide(effect, services)));
 
-export const runBoundedProcessNode: BoundedProcessRunner = (request) =>
-  runBoundedProcessScoped(request).pipe(provideNodeProcess);
+export const runBoundedProcessNode: BoundedProcessRunner = (request) => runBoundedProcessScoped(request).pipe(provideNodeProcess);

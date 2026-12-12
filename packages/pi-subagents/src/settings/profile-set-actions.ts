@@ -5,16 +5,14 @@ import {
   resolvedSet,
   SCOPE_LABELS,
   type ProfileSettingsInspection,
+  type PersistentProfileSetRef,
   type ProfileWorkspaceTarget,
 } from "./profile-route-editor.ts";
 import type { ProfileSetPickerAction } from "./profile-set-picker.ts";
 import { profileSetPatchBase } from "./profile-write-context.ts";
 import { qualifiedProfileSetLabel } from "./ui/profile-set-picker-model.ts";
 
-export interface ProfileSetSaveDestination {
-  readonly scope: "global" | "project";
-  readonly name: string;
-}
+export type ProfileSetSaveDestination = PersistentProfileSetRef;
 export interface ProfileSetActionHost {
   readonly actions: SubagentCommandActions;
   readonly inspection: () => ProfileSettingsInspection;
@@ -26,23 +24,13 @@ export interface ProfileSetActionHost {
   readonly name: (title: string, initial: string, verb: string) => Promise<string | undefined>;
   readonly save: () => Promise<ProfileSetSaveDestination | undefined>;
   readonly used: (baseline: ProfileSettingsInspection, latest: ProfileSettingsInspection) => void;
-  readonly renamed: (
-    previous: ProfileWorkspaceTarget,
-    next: ProfileWorkspaceTarget,
-    inspection: ProfileSettingsInspection,
-  ) => void;
+  readonly renamed: (previous: ProfileWorkspaceTarget, next: ProfileWorkspaceTarget, inspection: ProfileSettingsInspection) => void;
   readonly deleted: (target: ProfileWorkspaceTarget) => void;
   readonly notify: (message: string) => void;
 }
-const invalidSession = (inspection: ProfileSettingsInspection): boolean =>
-  Arr.some(PROFILE_IDS, (profile) =>
-    ["global-invalid", "project-invalid"].includes(
-      inspection.session.effectiveConfig.profileSources[profile],
-    ),
-  );
-
-const ensureValidSession = (inspection: ProfileSettingsInspection) => {
-  if (invalidSession(inspection))
+const ensureValidSession = ({ session }: ProfileSettingsInspection) => {
+  const { profileSources } = session.effectiveConfig;
+  if (Arr.some(PROFILE_IDS, (id) => profileSources[id] === "global-invalid" || profileSources[id] === "project-invalid"))
     throw new Error("Fix or disable invalid profiles in the current session before saving a set.");
 };
 
@@ -51,8 +39,7 @@ type Scope = ProfileSetSaveDestination["scope"];
 const performAction = (host: ProfileSetActionHost, action: ProfileSetPickerAction) => {
   const guard = (scope?: Scope): void => {
     if (!host.isCurrent()) throw new Error("This profile dashboard is no longer active.");
-    if (scope === "project" && !host.trusted())
-      throw new Error("Trust this project before changing or using its saved profiles.");
+    if (scope === "project" && !host.trusted()) throw new Error("Trust this project before changing or using its saved profiles.");
   };
   const finish = (message: string, apply?: (latest: ProfileSettingsInspection) => void) => {
     guard();
@@ -75,8 +62,7 @@ const performAction = (host: ProfileSetActionHost, action: ProfileSetPickerActio
       if (!destination) return undefined;
       return host.refresh().then((latest) => {
         guard(destination.scope);
-        if (latest.session.revision !== inspection.session.revision)
-          throw new Error("Current session changed. Review the profiles and save again.");
+        if (latest.session.revision !== inspection.session.revision) throw new Error("Current session changed. Review the profiles and save again.");
         ensureValidSession(latest);
         return actions
           .createProfileSetFromSnapshot({
@@ -84,27 +70,17 @@ const performAction = (host: ProfileSetActionHost, action: ProfileSetPickerActio
             profileSet: destination.name,
             expectedRevision: inspection.session.revision,
           })
-          .then(() =>
-            finish(
-              `Saved the current session as ${qualifiedProfileSetLabel(destination)} · default unchanged`,
-            ),
-          );
+          .then(() => finish(`Saved the current session as ${qualifiedProfileSetLabel(destination)} · default unchanged`));
       });
     });
   }
 
-  const scope =
-    action.action === "clear-scope-default"
-      ? action.scope
-      : (action.action === "copy" ? action.source : action.target).scope;
+  const scope = action.action === "clear-scope-default" ? action.scope : (action.action === "copy" ? action.source : action.target).scope;
   guard(scope);
   const base = () => profileSetPatchBase(inspection, scope, host.trusted());
-  const saved = (message: string, apply?: (latest: ProfileSettingsInspection) => void) =>
-    finish(`${message} · current session unchanged`, apply);
+  const saved = (message: string, apply?: (latest: ProfileSettingsInspection) => void) => finish(`${message} · current session unchanged`, apply);
   if (action.action === "clear-scope-default") {
-    return actions
-      .patchDefaultProfileSet(base())
-      .then(() => saved(`${SCOPE_LABELS[scope]} default cleared`));
+    return actions.patchDefaultProfileSet(base()).then(() => saved(`${SCOPE_LABELS[scope]} default cleared`));
   }
 
   const set = action.action === "copy" ? action.source : action.target;
@@ -114,24 +90,20 @@ const performAction = (host: ProfileSetActionHost, action: ProfileSetPickerActio
   if (action.action === "copy" || action.action === "rename") {
     const copy = action.action === "copy";
     const verb = copy ? "Copy" : "Rename";
-    return host
-      .name(`${verb} ${label}`, copy ? `${profileSet} copy` : profileSet, verb)
-      .then((name) => {
-        guard(scope);
-        if (!name) return undefined;
-        const destination = { ...set, name };
-        if (copy)
-          return actions
-            .copyProfileSet({ ...base(), sourceProfileSet: profileSet, profileSet: name })
-            .then(() => saved(`Created ${qualifiedProfileSetLabel(destination)}`));
+    return host.name(`${verb} ${label}`, copy ? `${profileSet} copy` : profileSet, verb).then((name) => {
+      guard(scope);
+      if (!name) return undefined;
+      const destination = { ...set, name };
+      if (copy)
         return actions
-          .renameProfileSet({ ...base(), profileSet, nextProfileSet: name })
-          .then(() =>
-            saved(`Renamed ${qualifiedProfileSetLabel(destination)}`, (latest) =>
-              host.renamed(target, { kind: "profile-set", set: destination }, latest),
-            ),
-          );
-      });
+          .copyProfileSet({ ...base(), sourceProfileSet: profileSet, profileSet: name })
+          .then(() => saved(`Created ${qualifiedProfileSetLabel(destination)}`));
+      return actions
+        .renameProfileSet({ ...base(), profileSet, nextProfileSet: name })
+        .then(() =>
+          saved(`Renamed ${qualifiedProfileSetLabel(destination)}`, (latest) => host.renamed(target, { kind: "profile-set", set: destination }, latest)),
+        );
+    });
   }
   const decide = (verb: string, title: string, body: string, run: () => Promise<void>) =>
     host.confirm(title, body, verb).then((confirmed) => {
@@ -139,56 +111,32 @@ const performAction = (host: ProfileSetActionHost, action: ProfileSetPickerActio
       return confirmed ? run() : undefined;
     });
   if (action.action === "delete")
-    return decide(
-      "Delete",
-      `Delete ${label}?`,
-      "This deletes the saved set. Current session will not change.",
-      () =>
-        actions.deleteProfileSet({ ...base(), profileSet }).then(() => {
-          guard();
-          host.deleted(target);
-          return saved(`Deleted ${label}`);
-        }),
+    return decide("Delete", `Delete ${label}?`, "This deletes the saved set. Current session will not change.", () =>
+      actions.deleteProfileSet({ ...base(), profileSet }).then(() => {
+        guard();
+        host.deleted(target);
+        return saved(`Deleted ${label}`);
+      }),
     );
 
   const resolved = resolvedSet(inspection, set);
-  if (resolved.status !== "resolved" || resolved.invalidProfiles.length > 0)
-    throw new Error("Fix this invalid saved set before using it or making it default.");
+  if (resolved.status !== "resolved") throw new Error("Fix this invalid saved set before using it or making it default.");
   if (action.action === "make-default")
     return host.refresh().then((latest) => {
       guard(scope);
       const valid = resolvedSet(latest, set);
-      if (valid.status !== "resolved" || valid.invalidProfiles.length > 0)
-        throw new Error("Fix this invalid saved set before making it default.");
-      return actions
-        .patchDefaultProfileSet({ ...base(), defaultProfileSet: profileSet })
-        .then(() => saved(`${SCOPE_LABELS[scope]} default updated`));
+      if (valid.status !== "resolved") throw new Error("Fix this invalid saved set before making it default.");
+      return actions.patchDefaultProfileSet({ ...base(), defaultProfileSet: profileSet }).then(() => saved(`${SCOPE_LABELS[scope]} default updated`));
     });
   // The set's preview stays in view above the confirmation.
   const { origin, profiles, profileSources } = resolved;
-  return decide(
-    "Use",
-    `Use ${label} in the current session?`,
-    "Replaces all profiles. Active runs stay unchanged. Later edits stay in the session.",
-    () =>
-      actions
-        .replaceSessionProfiles({
-          origin,
-          profiles,
-          profileSources,
-          expectedRevision: inspection.session.revision,
-        })
-        .then((session) =>
-          finish(`Copied ${label} into the current session · active runs unchanged`, (latest) =>
-            host.used({ ...latest, session }, latest),
-          ),
-        ),
+  return decide("Use", `Use ${label} in the current session?`, "Replaces all profiles. Active runs stay unchanged. Later edits stay in the session.", () =>
+    actions
+      .replaceSessionProfiles({ origin, profiles, profileSources, expectedRevision: inspection.session.revision })
+      .then((session) => finish(`Copied ${label} into the current session · active runs unchanged`, (latest) => host.used({ ...latest, session }, latest))),
   );
 };
 
-export function runProfileSetAction(
-  host: ProfileSetActionHost,
-  action: ProfileSetPickerAction,
-): Promise<void> {
+export function runProfileSetAction(host: ProfileSetActionHost, action: ProfileSetPickerAction): Promise<void> {
   return Promise.resolve().then(() => performAction(host, action));
 }

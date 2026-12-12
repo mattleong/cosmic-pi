@@ -13,16 +13,10 @@ const encodeJsonDocument = Schema.encodeEffect(Schema.fromJsonString(Schema.Json
 const storeFixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const agentDirectory = yield* fs.makeTempDirectoryScoped({
-    prefix: "pi-directory-models-agent-",
-  });
+  const agentDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "pi-directory-models-agent-" });
   const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "pi-directory-models-project-" });
   const store = yield* DirectoryModelStore.pipe(
-    Effect.provide(
-      Layer.effect(DirectoryModelStore, DirectoryModelStore.make).pipe(
-        Layer.provide(AgentDirectory.layer(agentDirectory)),
-      ),
-    ),
+    Effect.provide(Layer.effect(DirectoryModelStore, DirectoryModelStore.make).pipe(Layer.provide(AgentDirectory.layer(agentDirectory)))),
   );
   const identity = yield* store.identify(cwd);
   yield* fs.makeDirectory(path.dirname(identity.preferencePath), { recursive: true });
@@ -45,10 +39,7 @@ layer(nodeFilePlatformLayer)("directory model store", (it) => {
       yield* fs.writeFileString(identity.preferencePath, `{ "version": 99 }`);
       expect(yield* readReason).toBe("invalid");
 
-      yield* store.write(
-        identity,
-        directoryModelPreference("/somewhere/else", "openai", "gpt", "high"),
-      );
+      yield* store.write(identity, directoryModelPreference("/somewhere/else", "openai", "gpt", "high"));
       expect(yield* readReason).toBe("foreign");
 
       yield* fs.remove(identity.preferencePath);
@@ -78,28 +69,15 @@ layer(nodeFilePlatformLayer)("directory model store", (it) => {
     Effect.gen(function* () {
       const { fs, store, identity } = yield* storeFixture;
       const document = (thinkingLevel: Schema.Json) =>
-        encodeJsonDocument({
-          version: 1,
-          cwd: identity.canonicalCwd,
-          provider: "openai",
-          model: "gpt",
-          thinkingLevel,
-        }).pipe(Effect.flatMap((encoded) => fs.writeFileString(identity.preferencePath, encoded)));
+        encodeJsonDocument({ version: 1, cwd: identity.canonicalCwd, provider: "openai", model: "gpt", thinkingLevel }).pipe(
+          Effect.flatMap((encoded) => fs.writeFileString(identity.preferencePath, encoded)),
+        );
 
       yield* document("none");
-      expect(yield* store.read(identity)).toMatchObject({
-        provider: "openai",
-        model: "gpt",
-        thinkingLevel: undefined,
-        invalidThinkingLevel: true,
-      });
+      expect(yield* store.read(identity)).toMatchObject({ provider: "openai", model: "gpt", thinkingLevel: undefined, invalidThinkingLevel: true });
 
       yield* document(null);
-      expect(yield* store.read(identity)).toMatchObject({
-        model: "gpt",
-        thinkingLevel: undefined,
-        invalidThinkingLevel: false,
-      });
+      expect(yield* store.read(identity)).toMatchObject({ model: "gpt", thinkingLevel: undefined, invalidThinkingLevel: false });
     }),
   );
 
@@ -114,10 +92,7 @@ layer(nodeFilePlatformLayer)("directory model store", (it) => {
       // Case sensitivity belongs to the volume, so the alias only exists where it applies.
       if (!(yield* fs.exists(alias))) return;
 
-      const [fromActual, fromAlias] = yield* Effect.all([
-        store.identify(actual),
-        store.identify(alias),
-      ]);
+      const [fromActual, fromAlias] = yield* Effect.all([store.identify(actual), store.identify(alias)]);
       expect(fromAlias).toEqual(fromActual);
       expect(path.basename(fromAlias.canonicalCwd)).toBe("Project");
     }),

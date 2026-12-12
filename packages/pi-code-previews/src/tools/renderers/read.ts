@@ -1,6 +1,8 @@
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { Container, Text } from "@earendil-works/pi-tui";
+import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
+import { stack } from "./shared/components";
 import { renderDisplayPath } from "../../paths/display";
 import { codePreviewSettings } from "../../config/state";
 import { escapeControlChars } from "../../shared/terminal-text";
@@ -13,7 +15,7 @@ import { previewCacheKey } from "./shared/preview-cache-key";
 import { pathPreviewLanguage, renderContentPreview } from "./shared/preview-text";
 import { readResultBody } from "./shared/read-result";
 import { renderResultPrelude } from "./shared/result-prelude";
-import type { PreviewRenderers } from "./shared/types";
+import type { PreviewContext, PreviewRenderers } from "./shared/types";
 import { previewHeadingText } from "../../preview/heading-wrap";
 import { renderHiddenPreviewExpandHint } from "../../preview/bordered-tool-call";
 import { hostObject } from "../../shared/untrusted-value";
@@ -36,57 +38,49 @@ export function readPreviewRenderers(cwd: string): PreviewRenderers {
       const prelude = renderResultPrelude(theme, options, "Reading…", error);
       if (prelude) return prelude;
 
-      const input = hostObject(renderContext.args);
-      const body = readResultBody(result, input);
-
-      if (body.kind === "image") {
-        return new Text(
-          theme.fg(
-            "dim",
-            escapeControlChars(Fn.pipe(body.text, Str.replace(/^Read image file/i, "image"))),
-          ),
-          0,
-          0,
-        );
-      }
-
-      // The oversized-line issue's detail states Pi's notice, so the body adds nothing, and
-      // expanding reveals only that detail.
-      if (body.kind === "oversized")
-        return expanded
-          ? new Container()
-          : renderHiddenPreviewExpandHint(renderContext, theme, "details");
-
-      if (!expanded && !codePreviewSettings.readContentPreview)
-        return renderHiddenPreviewExpandHint(renderContext, theme, "content");
-
-      const { content, firstLine } = body;
-      const path = getPathArg(input);
-      const collapsedLines = codePreviewSettings.readCollapsedLines;
-      const { invalidate } = renderContext;
-      const render = (active: boolean) =>
-        renderContentPreview({
-          content,
-          limit: expanded ? 0 : collapsedLines,
-          lang: active ? pathPreviewLanguage(path, content) : undefined,
-          theme,
-          invalidate,
-          firstLine,
-          emptyLabel: "Empty file",
-          skipHighlightLabel: "Syntax highlighting skipped for large file",
-        });
-      // Collapsed previews highlight only their visible lines, so only full files are deferred.
-      return cachedDeferredPreview(
-        renderContext.state,
-        "readResultPreview",
-        [...previewCacheKey([content], path, expanded, theme, collapsedLines), firstLine],
-        expanded ? content.length : 0,
-        "Rendering file…",
-        theme,
-        render,
-        invalidate,
-        captureCodePreviewSessionCapability(),
-      );
+      return readBody(result, theme, renderContext, expanded ? "expanded" : "collapsed");
     },
   };
+}
+
+export function readBody(result: AgentToolResult<unknown>, theme: Theme, context: PreviewContext, view: "expanded" | "collapsed" | "content") {
+  const input = hostObject(context.args);
+  const body = readResultBody(result, input);
+  const full = view === "content";
+  const expanded = view !== "collapsed";
+  if (body.kind === "image") {
+    if (full) return new Text(escapeControlChars(body.text), 0, 0);
+    const image = Fn.pipe(body.text, Str.replace(/^Read image file/i, "image"));
+    return new Text(theme.fg("dim", escapeControlChars(image)), 0, 0);
+  }
+  // The oversized-line issue's detail already states Pi's notice.
+  if (body.kind === "oversized") return expanded ? stack() : renderHiddenPreviewExpandHint(context, theme, "details");
+  if (!expanded && !codePreviewSettings.readContentPreview) return renderHiddenPreviewExpandHint(context, theme, "content");
+
+  const { content, firstLine } = body;
+  const path = getPathArg(input);
+  const lines = codePreviewSettings.readCollapsedLines;
+  const { state, invalidate } = context;
+  const key = full ? [content, path, firstLine, theme] : [...previewCacheKey([content], path, expanded, theme, lines), firstLine];
+  // Collapsed previews highlight only their visible lines, so only full files are deferred.
+  return cachedDeferredPreview(
+    state,
+    full ? "readExpandedContent" : "readResultPreview",
+    key,
+    full ? content.length + path.length : expanded ? content.length : 0,
+    full ? "Rendering…" : "Rendering file…",
+    theme,
+    (active) =>
+      renderContentPreview({
+        content,
+        theme,
+        invalidate,
+        firstLine,
+        limit: expanded ? 0 : lines,
+        lang: active ? pathPreviewLanguage(path, content) : undefined,
+        ...(!full && { emptyLabel: "Empty file", skipHighlightLabel: "Syntax highlighting skipped for large file" }),
+      }),
+    invalidate,
+    captureCodePreviewSessionCapability(),
+  );
 }

@@ -1,7 +1,6 @@
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import type { CosmicFooterTheme } from "../protocol/protocol.ts";
@@ -28,20 +27,15 @@ interface WindowEntry {
 type ProviderEntry = WindowEntry | { kind: "text"; text: string };
 
 /**
- * Producers send `<window> ↺ <countdown> - <local time>`. The footer always labels the reset so
- * it cannot read as a clock: `resets 10:59 PM`, then `↺ 10:59 PM`, then `↺ 2h 3m` when narrow.
+ * Producers send `<window> ↺ <countdown> - <local time>`. The footer always labels the reset so it cannot read as a clock: `resets 10:59 PM`, then `↺ 10:59
+ * PM`, then `↺ 2h 3m` when narrow.
  */
 function resetVariants(segment: string, body: string | undefined): ReadonlyArray<ResetVariant> {
   const reset = body === undefined ? "" : Str.trim(body);
   if (!reset) return [{ label: "", value: segment }];
-  const [countdown, absolute] = Option.match(Fn.pipe(reset, Str.indexOf(" - ")), {
-    onNone: () => ["", reset] as const,
-    onSome: (at) =>
-      [
-        Str.trim(Fn.pipe(reset, Str.slice(0, at))),
-        Str.trim(Fn.pipe(reset, Str.slice(at + 3))),
-      ] as const,
-  });
+  const [first, ...rest] = Str.split(reset, " - ");
+  const countdown = rest.length ? Str.trim(first) : "";
+  const absolute = rest.length ? Str.trim(Arr.join(rest, " - ")) : reset;
   return [
     { label: "resets ", value: absolute || countdown },
     { label: "↺ ", value: absolute || countdown },
@@ -79,12 +73,7 @@ function providerEntries(body: string): ProviderEntry[] {
   return entries;
 }
 
-function entryText(
-  entry: ProviderEntry,
-  theme: CosmicFooterTheme,
-  compact: boolean,
-  withMeter: boolean,
-): string {
+function entryText(entry: ProviderEntry, theme: CosmicFooterTheme, compact: boolean, withMeter: boolean): string {
   if (entry.kind === "text") return theme.fg("text", entry.text);
   if (entry.percent === null) return theme.fg("text", entry.raw || entry.label);
   const label = Str.toLowerCase(entry.label);
@@ -93,67 +82,7 @@ function entryText(
   return `${theme.fg(color, label)} ${meter}${theme.fg(color, `${Math.round(entry.percent)}% left`)}`;
 }
 
-function simpleEntry(
-  entry: ProviderEntry,
-  prefix: string,
-  width: number,
-  theme: CosmicFooterTheme,
-  compact: boolean,
-  withMeter: boolean,
-  reset: ResetVariant | undefined,
-): string | undefined {
-  const fullLeft = `${prefix}${entryText(entry, theme, compact, withMeter)}`;
-  const right = reset ? resetText(reset, theme) : undefined;
-  if (visibleWidth(fullLeft) + (right ? visibleWidth(right) + 2 : 0) > width) return undefined;
-  return right ? alignSides(fullLeft, right, width) : clipToWidth(fullLeft, width, "");
-}
-
-function fittedEntry(
-  entry: ProviderEntry,
-  prefix: string,
-  width: number,
-  theme: CosmicFooterTheme,
-  compact: boolean,
-): string | undefined {
-  const resets: ReadonlyArray<ResetVariant | undefined> =
-    entry.kind === "window" && entry.resets ? entry.resets : [undefined];
-  for (const withMeter of [true, false])
-    for (const reset of resets) {
-      const line = simpleEntry(entry, prefix, width, theme, compact, withMeter, reset);
-      if (line) return line;
-    }
-  return undefined;
-}
-
-function wrappedEntry(
-  entry: ProviderEntry,
-  prefix: string,
-  continuation: string,
-  width: number,
-  theme: CosmicFooterTheme,
-  compact: boolean,
-): string[] {
-  const available = Math.max(1, width - visibleWidth(prefix));
-  const wrappedLeft = wrapTextWithAnsi(entryText(entry, theme, compact, false), available);
-  const lines = Arr.map(wrappedLeft, (part, index) =>
-    clipToWidth(`${index === 0 ? prefix : continuation}${part}`, width, ""),
-  );
-  const shortest = entry.kind === "window" ? entry.resets?.at(-1) : undefined;
-  if (shortest) {
-    const resetWidth = Math.max(1, width - visibleWidth(continuation));
-    for (const part of wrapTextWithAnsi(resetText(shortest, theme), resetWidth))
-      lines.push(alignSides(continuation, part, width));
-  }
-  return lines;
-}
-
-export function renderProviderUsageLines(
-  providerName: string,
-  text: string,
-  width: number,
-  theme: CosmicFooterTheme,
-  compact: boolean,
-): string[] {
+export function renderProviderUsageLines(providerName: string, text: string, width: number, theme: CosmicFooterTheme, compact: boolean): string[] {
   if (width <= 0) return [];
   const body = Fn.pipe(sanitizeTerminalLine(text), Str.replace(/^Usage:\s*/iu, ""));
   const entries = providerEntries(body);
@@ -166,7 +95,22 @@ export function renderProviderUsageLines(
   const continuation = Fn.pipe(" ", Str.repeat(prefixWidth));
   return Arr.flatMap(entries, (entry, index) => {
     const prefix = index === 0 ? firstPrefix : continuation;
-    const simple = fittedEntry(entry, prefix, width, theme, compact);
-    return simple ? [simple] : wrappedEntry(entry, prefix, continuation, width, theme, compact);
+    const resets = entry.kind === "window" ? entry.resets : undefined;
+    const label = (meter: boolean) => entryText(entry, theme, compact, meter);
+    for (const meter of [true, false]) {
+      const left = prefix + label(meter);
+      const room = width - visibleWidth(left);
+      if (!resets && room >= 0) return [clipToWidth(left, width, "")];
+      for (const reset of resets ?? []) {
+        const right = resetText(reset, theme);
+        if (room >= visibleWidth(right) + 2) return [alignSides(left, right, width)];
+      }
+    }
+    const wrapped = wrapTextWithAnsi(label(false), Math.max(1, width - visibleWidth(prefix)));
+    const lines = Arr.map(wrapped, (part, i) => clipToWidth((i ? continuation : prefix) + part, width, ""));
+    const shortest = resets?.at(-1);
+    if (shortest)
+      for (const part of wrapTextWithAnsi(resetText(shortest, theme), Math.max(1, width - prefixWidth))) lines.push(alignSides(continuation, part, width));
+    return lines;
   });
 }

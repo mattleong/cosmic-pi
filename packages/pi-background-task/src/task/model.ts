@@ -1,37 +1,26 @@
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import type {
-  BACKGROUND_TASK_NOTIFY_FILTERS,
-  BackgroundLogMetadataSchema,
-  BackgroundOutputSkipSchema,
-  BackgroundTaskSnapshotSchema,
-  BackgroundTaskStateSchema,
-  BackgroundTaskWaitResultSchema,
-} from "./schema.ts";
+import type * as TaskSchema from "./schema.ts";
 import { countLabel, formatBytes } from "pi-cosmic-core/display";
 
-export type BackgroundTaskState = typeof BackgroundTaskStateSchema.Type;
-export type BackgroundTaskSnapshot = typeof BackgroundTaskSnapshotSchema.Type;
-export type BackgroundTaskStatus = BackgroundTaskSnapshot & { readonly failureCause?: string };
-export type BackgroundTaskStatusWait = Omit<BackgroundTaskWaitResult, "snapshot" | "tail"> & {
-  readonly snapshot: BackgroundTaskStatus;
+export type BackgroundTaskState = typeof TaskSchema.BackgroundTaskStateSchema.Type;
+export type BackgroundTaskSnapshot = typeof TaskSchema.BackgroundTaskSnapshotSchema.Type;
+export type BackgroundTaskStatus = BackgroundTaskSnapshot;
+export type BackgroundTaskStatusWait = Omit<BackgroundTaskWaitResult, "tail"> & {
   readonly appliedWaitSeconds: number;
   /** The newest retained output when the wait returned. */
   readonly recent: BackgroundLogSlice;
 };
-export type BackgroundLogMetadata = typeof BackgroundLogMetadataSchema.Type;
-export type BackgroundOutputSkip = typeof BackgroundOutputSkipSchema.Type;
-export type BackgroundTaskWaitResult = typeof BackgroundTaskWaitResultSchema.Type;
+export type BackgroundLogMetadata = typeof TaskSchema.BackgroundLogMetadataSchema.Type;
+export type BackgroundOutputSkip = typeof TaskSchema.BackgroundOutputSkipSchema.Type;
+export type BackgroundTaskWaitResult = typeof TaskSchema.BackgroundTaskWaitResultSchema.Type;
 
 export type BackgroundLogStream = "stdout" | "stderr";
 
 export interface BackgroundLogEvent {
   readonly cursor: number;
   readonly stream: BackgroundLogStream;
-  /**
-   * Normalized plain text: printable text, newlines, and tabs only. Empty only for the event that
-   * ends a finished task's output after output lost at its end.
-   */
+  /** Normalized plain text: printable text, newlines, and tabs only. Empty only for the event that ends a finished task's output after output lost at its end. */
   readonly text: string;
   readonly timestamp: number;
   readonly bytes: number;
@@ -41,10 +30,7 @@ export interface BackgroundLogEvent {
   readonly droppedBefore?: number;
 }
 
-/**
- * Retained output a read selected. What it skipped depends on which of the events a result
- * returns, so each page computes its own with `skippedWithin`.
- */
+/** Retained output a read selected. What it skipped depends on which of the events a result returns, so each page computes its own with `skippedWithin`. */
 export interface BackgroundLogSlice extends Omit<BackgroundLogMetadata, "skipped"> {
   readonly events: ReadonlyArray<BackgroundLogEvent>;
   /** Text bytes the task retains in total, including events outside this slice. */
@@ -74,7 +60,7 @@ export interface BackgroundTaskProjection {
 }
 
 /** Which finish sends the agent a notice: any, or only a failure or timeout. */
-export type BackgroundTaskNotifyFilter = (typeof BACKGROUND_TASK_NOTIFY_FILTERS)[number];
+export type BackgroundTaskNotifyFilter = (typeof TaskSchema.BACKGROUND_TASK_NOTIFY_FILTERS)[number];
 
 export interface StartBackgroundTask {
   readonly command: string;
@@ -100,39 +86,22 @@ export interface ReadBackgroundLogs {
   readonly waitSeconds?: number;
 }
 
-export interface WaitForBackgroundTask {
-  readonly id: string;
+export interface WaitForBackgroundTask extends Omit<ReadBackgroundLogs, "tailLines"> {
   readonly until: "exit" | "output";
   /** Literal alternatives; an output wait matches the first of them to appear. */
   readonly contains?: ReadonlyArray<string>;
-  readonly afterCursor?: number;
-  readonly waitSeconds?: number;
 }
 
-const ACTIVE_TASK_STATES: ReadonlySet<BackgroundTaskState> = new Set([
-  "starting",
-  "running",
-  "stopping",
-]);
+const ACTIVE_TASK_STATES: ReadonlySet<BackgroundTaskState> = new Set(["starting", "running", "stopping"]);
 
-export const isActiveTaskState = (state: BackgroundTaskState): boolean =>
-  ACTIVE_TASK_STATES.has(state);
+export const isActiveTaskState = (state: BackgroundTaskState): boolean => ACTIVE_TASK_STATES.has(state);
 
-/**
- * Whether a finish sends a notice. A failure is a nonzero exit, a death by signal, a failed
- * start, or a timeout; a stop is not one.
- */
-export const notifiesOn = (
-  filter: BackgroundTaskNotifyFilter,
-  task: Pick<BackgroundTaskSnapshot, "state">,
-): boolean => filter === "exit" || task.state === "failed" || task.state === "timed_out";
+/** Whether a finish sends a notice. A failure is a nonzero exit, a death by signal, a failed start, or a timeout; a stop is not one. */
+export const notifiesOn = (filter: BackgroundTaskNotifyFilter, task: Pick<BackgroundTaskSnapshot, "state">): boolean =>
+  filter === "exit" || task.state === "failed" || task.state === "timed_out";
 
-export const failingExitCode = (
-  task: Pick<BackgroundTaskSnapshot, "exitCode">,
-): number | undefined =>
-  task.exitCode === null || task.exitCode === undefined || task.exitCode === 0
-    ? undefined
-    : task.exitCode;
+export const failingExitCode = (task: Pick<BackgroundTaskSnapshot, "exitCode">): number | undefined =>
+  task.exitCode === null || task.exitCode === undefined || task.exitCode === 0 ? undefined : task.exitCode;
 
 export const countTaskStates = (tasks: ReadonlyArray<Pick<BackgroundTaskSnapshot, "state">>) => {
   let active = 0;
@@ -144,9 +113,7 @@ export const countTaskStates = (tasks: ReadonlyArray<Pick<BackgroundTaskSnapshot
   return { active, failed };
 };
 
-export function sortTasksByActivity<A extends Pick<BackgroundTaskSnapshot, "state" | "startedAt">>(
-  tasks: ReadonlyArray<A>,
-): ReadonlyArray<A> {
+export function sortTasksByActivity<A extends Pick<BackgroundTaskSnapshot, "state" | "startedAt">>(tasks: ReadonlyArray<A>): ReadonlyArray<A> {
   return Arr.sort(
     tasks,
     Order.combine(
@@ -163,5 +130,4 @@ export function footerStatus(projection: BackgroundTaskProjection): string | und
 }
 
 /** How much discarded output a read missed, such as "12 KiB" or "at least 12 KiB". */
-export const skippedAmountText = (skipped: BackgroundOutputSkip): string =>
-  `${skipped.atLeast ? "at least " : ""}${formatBytes(skipped.bytes)}`;
+export const skippedAmountText = (skipped: BackgroundOutputSkip): string => `${skipped.atLeast ? "at least " : ""}${formatBytes(skipped.bytes)}`;

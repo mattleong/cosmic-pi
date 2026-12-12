@@ -12,8 +12,7 @@ const session: SessionFooter = {
   totals: { input: 1200, output: 340, cacheRead: 39_000, cacheWrite: 0, cost: 0.0024 },
   contextPercent: 11,
 };
-const text = (footer: SessionFooter, width: number) =>
-  stripAnsi(Arr.join(renderSessionFooter(footer, width, plainTheme), "\n"));
+const text = (footer: SessionFooter, width: number) => stripAnsi(Arr.join(renderSessionFooter(footer, width, plainTheme), "\n"));
 
 it("says what a session reports, within the width, and nothing it doesn't", () => {
   for (const width of [57, 120]) {

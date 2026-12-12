@@ -20,14 +20,8 @@ import { cachedDeferredPreview } from "./shared/cache";
 import type { EditProposedDiff, PreviewRenderers, RendererState } from "./shared/types";
 import { previewCacheKey } from "./shared/preview-cache-key";
 import { pathPreviewLanguage } from "./shared/preview-text";
-import {
-  diffCounts,
-  diffPreviewLineLimit,
-  diffSkippedNote,
-  formatDiffPreview,
-} from "./shared/diff-preview";
+import { diffCounts, diffPreviewLineLimit, diffSkippedNote, formatDiffPreview } from "./shared/diff-preview";
 import { resultDiffPreview, unlessResultDiffShown } from "./shared/result-diff";
-import { editDiffShowsOperations } from "./shared/edit-diff-coverage";
 import { renderPreviewError } from "./shared/result-prelude";
 import { previewHeadingText } from "../../preview/heading-wrap";
 import { countLabel } from "pi-cosmic-core/display";
@@ -43,7 +37,7 @@ export function editPreviewRenderers(cwd: string): PreviewRenderers {
       const input = hostObject(args);
       const path = getPathArg(input);
       const operations = getEditPreviewOperations(input);
-      const operationsSource = editOperationsSource(operations);
+      const operationsSource = JSON.stringify(Arr.map(operations, ({ oldText, newText }) => [oldText, newText]));
       if (state.editArgsPath !== path || state.editArgsExactSource !== operationsSource) {
         state.editArgsPath = path;
         state.editArgsExactSource = operationsSource;
@@ -71,36 +65,17 @@ export function editPreviewRenderers(cwd: string): PreviewRenderers {
         return preview;
       }
 
-      const previewKey = previewCacheKey(
-        [operationsSource],
-        path,
-        expanded,
-        theme,
-        codePreviewSettings.editCollapsedLines,
-      );
+      const previewKey = previewCacheKey([operationsSource], path, expanded, theme, codePreviewSettings.editCollapsedLines);
       const settings = codePreviewSettings;
       const owner = captureCodePreviewSessionCapability();
       const render = (active: boolean) =>
-        renderEditCallPreview(
-          operations,
-          proposedDiffs(state, operationsSource),
-          path,
-          expanded,
-          theme,
-          settings,
-          active,
-          invalidate,
-        );
+        renderEditCallPreview(operations, proposedDiffs(state, operationsSource), path, expanded, theme, settings, active, invalidate);
       const proposal = () =>
         cachedDeferredPreview(
           state,
           "editCallPreview",
           previewKey,
-          Arr.reduce(
-            operations,
-            0,
-            (total, { oldText, newText }) => total + oldText.length + newText.length,
-          ),
+          Arr.reduce(operations, 0, (total, { oldText, newText }) => total + oldText.length + newText.length),
           "Rendering proposed edit diff…",
           theme,
           render,
@@ -132,37 +107,14 @@ export function editPreviewRenderers(cwd: string): PreviewRenderers {
       const hidePreview = !expanded && !codePreviewSettings.editDiffPreview;
       if (hidePreview) {
         const callHint = renderContext.argsComplete && getEditPreviewOperations(input).length > 0;
-        return callHint
-          ? new Container()
-          : renderHiddenPreviewExpandHint(renderContext, theme, "diff");
+        return callHint ? new Container() : renderHiddenPreviewExpandHint(renderContext, theme, "diff");
       }
       const { totalLines } = summary;
-      const limit = diffPreviewLineLimit(
-        totalLines,
-        expanded,
-        codePreviewSettings.editCollapsedLines,
-      );
-      if (totalLines > limit)
-        state.editSummaryLimit =
-          diffSummarySeparator(theme) +
-          theme.fg("muted", `showing ${limit}/${totalLines} diff lines`);
-      // Expanded rows keep the proposal unless the applied diff shows every requested line.
-      state.codePreviewResultDiffShown =
-        !expanded || editDiffShowsOperations(diff, getEditPreviewOperations(input));
-      return resultDiffPreview(
-        renderContext,
-        getPathArg(input),
-        theme,
-        diff,
-        expanded ? "expanded" : "collapsed",
-        totalLines,
-      );
+      const limit = diffPreviewLineLimit(totalLines, expanded, codePreviewSettings.editCollapsedLines);
+      if (totalLines > limit) state.editSummaryLimit = diffSummarySeparator(theme) + theme.fg("muted", `showing ${limit}/${totalLines} diff lines`);
+      return resultDiffPreview(renderContext, theme, diff, expanded ? "expanded" : "collapsed", totalLines);
     },
   };
-}
-
-function editOperationsSource(operations: EditPreviewOperation[]): string {
-  return JSON.stringify(Arr.map(operations, ({ oldText, newText }) => [oldText, newText]));
 }
 
 function proposedDiffs(state: RendererState, source: string): Array<EditProposedDiff | undefined> {
@@ -193,18 +145,14 @@ function renderEditCallPreview(
   const lang = pathPreviewLanguage(path);
   const shown = expanded ? operations.length : Math.min(operations.length, COLLAPSED_EDIT_BLOCKS);
   const collapsedLines = settings.editCollapsedLines;
-  const blockLimit =
-    operations.length > 1 && collapsedLines !== "all"
-      ? Math.max(8, Math.floor(collapsedLines / shown))
-      : collapsedLines;
+  const blockLimit = operations.length > 1 && collapsedLines !== "all" ? Math.max(8, Math.floor(collapsedLines / shown)) : collapsedLines;
   const sections: string[] = [];
   let complete = shown === operations.length;
   let additions = 0;
   let removals = 0;
 
   for (const [index, operation] of operations.slice(0, shown).entries()) {
-    if (operations.length > 1)
-      sections.push(theme.fg("muted", `Proposed edit ${index + 1}/${operations.length}`));
+    if (operations.length > 1) sections.push(theme.fg("muted", `Proposed edit ${index + 1}/${operations.length}`));
     const proposed = (diffs[index] ??= proposeDiff(operation));
     if (proposed.kind === "skipped") {
       complete = false;
@@ -215,22 +163,13 @@ function renderEditCallPreview(
     additions += summary.additions;
     removals += summary.removals;
     const limit = diffPreviewLineLimit(summary.totalLines, expanded, blockLimit);
-    sections.push(
-      formatDiffPreview(diff, lang, theme, limit, {
-        totalLines: summary.totalLines,
-        invalidate,
-        proposed: true,
-        highlight: active,
-      }),
-    );
+    sections.push(formatDiffPreview(diff, lang, theme, limit, { totalLines: summary.totalLines, invalidate, proposed: true, highlight: active }));
   }
 
   const counts = complete ? ` ${diffCounts(theme, { additions, removals })}` : "";
-  const blocks =
-    operations.length > 1 ? theme.fg("muted", ` · ${operations.length} edit blocks`) : "";
+  const blocks = operations.length > 1 ? theme.fg("muted", ` · ${operations.length} edit blocks`) : "";
   let text = `${theme.fg("muted", "proposed edit")}${counts}${blocks}\n${Arr.join(sections, "\n")}`;
-  if (shown < operations.length)
-    text += showingFooter(theme, operations.length - shown, "edit block");
+  if (shown < operations.length) text += showingFooter(theme, operations.length - shown, "edit block");
   return new FullWidthDiffText(text, theme, { intensity: settings.diffIntensity, expanded });
 }
 

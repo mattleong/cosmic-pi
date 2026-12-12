@@ -4,10 +4,7 @@ import * as Schema from "effect/Schema";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 
-const NonNegativeFiniteNumberSchema = Schema.Number.check(
-  Schema.isFinite(),
-  Schema.isGreaterThanOrEqualTo(0),
-);
+const NonNegativeFiniteNumberSchema = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 const AssistantUsageSchema = Schema.Struct({
   input: NonNegativeFiniteNumberSchema,
@@ -23,10 +20,7 @@ const CompletedAssistantOutputSchema = Schema.Struct({
   usage: Schema.Struct({ output: Schema.Int.check(Schema.isGreaterThan(0)) }),
 });
 
-const FooterTotalsSchema = Schema.Struct({
-  ...AssistantUsageSchema.fields,
-  cost: NonNegativeFiniteNumberSchema,
-});
+const FooterTotalsSchema = Schema.Struct({ ...AssistantUsageSchema.fields, cost: NonNegativeFiniteNumberSchema });
 
 const ContextUsageSchema = Schema.Struct({
   tokens: Schema.NullOr(NonNegativeFiniteNumberSchema),
@@ -34,21 +28,16 @@ const ContextUsageSchema = Schema.Struct({
   percent: Schema.NullOr(NonNegativeFiniteNumberSchema),
 });
 
+const validTotals = Schema.is(FooterTotalsSchema);
 export type FooterTotals = typeof FooterTotalsSchema.Type;
 export type DecodedAssistantUsage = typeof AssistantUsageSchema.Type;
 
 export const decodeAssistantUsage = decodeUnknownOrUndefined(AssistantUsageSchema);
 
-export const decodeCompletedAssistantOutput = Fn.flow(
-  decodeUnknownOrUndefined(CompletedAssistantOutputSchema),
-  (completed) => completed?.usage.output,
-);
+export const decodeCompletedAssistantOutput = Fn.flow(decodeUnknownOrUndefined(CompletedAssistantOutputSchema), (completed) => completed?.usage.output);
 
 /** Sums of decoded non-negative usage stay non-negative; only overflow can make them invalid. */
-export const addAssistantUsage = (
-  totals: FooterTotals,
-  usage: DecodedAssistantUsage,
-): FooterTotals | undefined => {
+export const addAssistantUsage = (totals: FooterTotals, usage: DecodedAssistantUsage): FooterTotals | undefined => {
   const next = {
     input: totals.input + usage.input,
     output: totals.output + usage.output,
@@ -56,47 +45,31 @@ export const addAssistantUsage = (
     cacheWrite: totals.cacheWrite + usage.cacheWrite,
     cost: totals.cost + usage.cost.total,
   };
-  return Number.isFinite(next.input) &&
-    Number.isFinite(next.output) &&
-    Number.isFinite(next.cacheRead) &&
-    Number.isFinite(next.cacheWrite) &&
-    Number.isFinite(next.cost)
-    ? next
-    : undefined;
+  return validTotals(next) ? next : undefined;
 };
 
 export const decodeContextUsage = decodeUnknownOrUndefined(ContextUsageSchema);
 
 export const decodeHostCount = decodeUnknownOrUndefined(NonNegativeFiniteNumberSchema);
 
-export const emptyTotals = (): FooterTotals => ({
-  input: 0,
-  output: 0,
-  cacheRead: 0,
-  cacheWrite: 0,
-  cost: 0,
-});
+export const emptyTotals = (): FooterTotals => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 });
 
 type SessionEntry = ReturnType<ExtensionContext["sessionManager"]["getEntries"]>[number];
 
 /** Usage an entry persists; assistant and usage entries must carry it, others may. */
 const persistedUsage = (entry: SessionEntry) => {
-  if (entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary")
-    return { required: entry.type === "usage", usage: entry.usage };
-  if (entry.type === "message" && entry.message.role === "assistant")
-    return { required: true, usage: entry.message.usage };
-  if (entry.type === "message" && entry.message.role === "toolResult")
-    return { required: false, usage: entry.message.usage };
+  if (entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary") return { required: entry.type === "usage", usage: entry.usage };
+  if (entry.type === "message" && entry.message.role === "assistant") return { required: true, usage: entry.message.usage };
+  if (entry.type === "message" && entry.message.role === "toolResult") return { required: false, usage: entry.message.usage };
   return { required: false, usage: undefined };
 };
 
 /**
- * Reads session totals from persisted usage, or undefined when the session can't be read or an
- * entry holds unreadable usage, so a partial sum never replaces complete totals.
+ * Reads session totals from persisted usage, or undefined when the session can't be read or an entry holds unreadable usage, so a partial sum never replaces
+ * complete totals.
  *
- * The session is append-only, so each read folds only entries added since the last complete read.
- * A shorter session, or one whose last folded entry moved, was replaced (new, resumed, or branched)
- * and is folded again from its start.
+ * The session is append-only, so each read folds only entries added since the last complete read. A shorter session, or one whose last folded entry moved, was
+ * replaced (new, resumed, or branched) and is folded again from its start.
  */
 export const createSessionUsageReader = (sessionManager: ExtensionContext["sessionManager"]) => {
   let folded = 0;
@@ -105,8 +78,7 @@ export const createSessionUsageReader = (sessionManager: ExtensionContext["sessi
   return (): FooterTotals | undefined =>
     invokeHostCallback<FooterTotals | undefined>(() => {
       const entries = sessionManager.getEntries();
-      const resumes =
-        folded <= entries.length && (folded === 0 || entries[folded - 1] === lastFolded);
+      const resumes = folded <= entries.length && (folded === 0 || entries[folded - 1] === lastFolded);
       let totals = resumes ? foldedTotals : emptyTotals();
       for (let index = resumes ? folded : 0; index < entries.length; index++) {
         const entry = entries[index];

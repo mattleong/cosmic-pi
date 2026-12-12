@@ -5,11 +5,10 @@ const PROCESS_PREFIX = synchronousRandomToken();
 let nextRuntimeOrdinal = 1;
 
 /**
- * A namespace for one runtime's internal tokens. The counter keeps runtimes in one process
- * distinct, and the process-random prefix keeps them from colliding with another process's.
+ * A namespace for one runtime's internal tokens. The counter keeps runtimes in one process distinct, and the process-random prefix keeps them from colliding
+ * with another process's.
  */
-export const allocateRuntimeNamespace = (): string =>
-  `r${PROCESS_PREFIX}${(nextRuntimeOrdinal++).toString(36)}`;
+export const allocateRuntimeNamespace = (): string => `r${PROCESS_PREFIX}${(nextRuntimeOrdinal++).toString(36)}`;
 
 export function identityAllocators(runtimeNamespace: string) {
   let nextRunOrdinal = 1;

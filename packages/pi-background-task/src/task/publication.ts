@@ -6,14 +6,9 @@ import * as Semaphore from "effect/Semaphore";
 
 const OUTPUT_PUBLISH_INTERVAL_MILLIS = 1_000;
 
-export const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) =>
-  Number(nanos / 1_000_000n),
-);
+export const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n));
 
-export const startTaskPublication = Effect.fn("TaskPublication.start")(function* (
-  lock: Semaphore.Semaphore,
-  emit: () => void,
-) {
+export const startTaskPublication = Effect.fn("TaskPublication.start")(function* (lock: Semaphore.Semaphore, emit: () => void) {
   const withLock = Semaphore.withPermit(lock);
   let outputPending = false;
   let outputDeadline = 0;
@@ -24,9 +19,7 @@ export const startTaskPublication = Effect.fn("TaskPublication.start")(function*
   };
   yield* Effect.gen(function* () {
     yield* Latch.await(outputWake);
-    const delayMillis = yield* withLock(
-      Effect.map(monotonicMillis, (now) => Math.max(0, outputDeadline - now)),
-    );
+    const delayMillis = yield* withLock(Effect.map(monotonicMillis, (now) => Math.max(0, outputDeadline - now)));
     yield* Effect.sleep(Duration.millis(delayMillis));
     yield* withLock(
       Effect.gen(function* () {

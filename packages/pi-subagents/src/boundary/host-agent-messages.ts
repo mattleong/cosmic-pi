@@ -1,15 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-  agentMessageRecipientState,
-  deliverAgentMessage,
-  readLatestReply,
-} from "pi-cosmic-core/host-agent-messages";
+import { agentMessageRecipientState, deliverAgentMessage, readLatestReply } from "pi-cosmic-core/host-agent-messages";
 import { type SessionWake } from "pi-cosmic-core/host-wake";
-import {
-  MAX_MAIN_READ_CHARS,
-  type AgentMainCapabilities,
-  type AgentMessageFrame,
-} from "../run/agent-messaging.ts";
+import { MAX_MAIN_READ_CHARS, type AgentMainCapabilities, type AgentMessageFrame } from "../run/agent-messaging.ts";
 import type { AgentMessageDetails } from "../ui/agent-message.ts";
 import { noticeText } from "../ui/notice-details.ts";
 
@@ -36,14 +28,10 @@ interface AgentMessageHost {
 }
 
 /**
- * Reaches the root session's main agent for `agent_*` messages. A message starts a turn only when
- * the session is idle and not held; a busy session continues its settling run for it. Otherwise the
- * message is only appended. A session being replaced or shut down refuses it as unavailable.
+ * Reaches the root session's main agent for `agent_*` messages. A message starts a turn only when the session is idle and not held; a busy session continues
+ * its settling run for it. Otherwise the message is only appended. A session being replaced or shut down refuses it as unavailable.
  */
-export function agentMainCapabilities(
-  pi: ExtensionAPI,
-  host: AgentMessageHost,
-): AgentMainCapabilities {
+export function agentMainCapabilities(pi: ExtensionAPI, host: AgentMessageHost): AgentMainCapabilities {
   const current = () => host.session() !== undefined;
   return {
     deliver: (frame) => {
@@ -51,17 +39,11 @@ export function agentMainCapabilities(
       const delivery = deliverAgentMessage(
         pi,
         host.wake,
-        {
-          customType: AGENT_MESSAGE_TYPE,
-          content: frame.content,
-          details: agentMessageDetails(frame),
-        },
+        { customType: AGENT_MESSAGE_TYPE, content: frame.content, details: agentMessageDetails(frame) },
         current,
       );
       // Closing was refused above, in the same synchronous callback.
-      return delivery === "refused" || delivery === "closing"
-        ? "unavailable"
-        : agentMessageRecipientState(delivery);
+      return delivery === "refused" || delivery === "closing" ? "unavailable" : agentMessageRecipientState(delivery);
     },
     read: () => {
       const ctx = host.session();

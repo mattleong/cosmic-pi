@@ -6,14 +6,9 @@ interface FormatUsageInput {
   readonly cost?: number | undefined;
 }
 
-export const aggregateUsage = (
-  runs: ReadonlyArray<{ readonly usage?: FormatUsageInput | undefined }>,
-  style: "long" | "compact" = "long",
-): string => {
+export const aggregateUsage = (runs: ReadonlyArray<{ readonly usage?: FormatUsageInput | undefined }>, style: "long" | "compact" = "long"): string => {
   const tokens = Arr.reduce(runs, 0, (total, run) => total + (run.usage?.totalTokens ?? 0));
-  const knownCosts = Arr.flatMap(runs, (run) =>
-    run.usage?.cost === undefined ? [] : [run.usage.cost],
-  );
+  const knownCosts = Arr.flatMap(runs, (run) => (run.usage?.cost === undefined ? [] : [run.usage.cost]));
   const cost = Arr.reduce(knownCosts, 0, (total, value) => total + value);
   const costKnown = knownCosts.length > 0;
   const partial = costKnown && knownCosts.length < runs.length;

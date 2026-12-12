@@ -79,12 +79,7 @@ export const createFooterInstallation = (options: FooterInstallationOptions) => 
       requestRender();
       return;
     }
-    const attempt: FooterAttempt = {
-      instance: undefined,
-      renderRequest: undefined,
-      component: undefined,
-      disposers: new Set(),
-    };
+    const attempt: FooterAttempt = { instance: undefined, renderRequest: undefined, component: undefined, disposers: new Set() };
     pending = attempt;
     const ownsAttempt = () => pending === attempt || active === attempt;
     const installed = invokeHostCallback(() => {

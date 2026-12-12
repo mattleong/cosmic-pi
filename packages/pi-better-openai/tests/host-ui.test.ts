@@ -2,20 +2,12 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makePiManagedRuntime, makePiSessionRuntimeSlot } from "pi-cosmic-core";
-import {
-  deferredPromise,
-  extensionApiFixture,
-  extensionContextFixture,
-} from "pi-cosmic-core/testing";
+import { deferredPromise, extensionApiFixture, extensionContextFixture } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
 import { containCommandFailure } from "../src/boundary/host-ui.ts";
 import { OpenAIBoundaryError } from "../src/usage/controller.ts";
 
-const messages = {
-  failed: () => "unavailable",
-  unexpected: "unavailable",
-  defect: "command defect",
-};
+const messages = { failed: () => "unavailable", unexpected: "unavailable", defect: "command defect" };
 
 for (const failure of ["typed", "defect"] as const) {
   it.effect(`retired ${failure} failure cannot notify before deferred runtime disposal`, () =>
@@ -45,8 +37,7 @@ for (const failure of ["typed", "defect"] as const) {
         },
         catch: () => OpenAIBoundaryError.make({ operation: "runtime", message: "unavailable" }),
       });
-      const command =
-        failure === "typed" ? request : request.pipe(Effect.catch(() => Effect.die("defect")));
+      const command = failure === "typed" ? request : request.pipe(Effect.catch(() => Effect.die("defect")));
       const work = slot.run(containCommandFailure(command, ctx, messages, () => current));
       try {
         yield* Effect.promise(() => admitted.promise);

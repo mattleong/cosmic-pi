@@ -16,21 +16,11 @@ const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unkno
 const RequestId = Schema.Union([Schema.String, Schema.Finite]);
 
 /** The wire forms of the requests and answers these peers exchange. */
-const WireRequest = Schema.TaggedStruct("Request", {
-  id: RequestId,
-  tag: Schema.String,
-  payload: Schema.Unknown,
-  headers: Schema.Array(Schema.String),
-});
+const WireRequest = Schema.TaggedStruct("Request", { id: RequestId, tag: Schema.String, payload: Schema.Unknown, headers: Schema.Array(Schema.String) });
 const WireSuccess = Schema.TaggedStruct("Success", { value: Schema.Unknown });
-const WireExit = Schema.TaggedStruct("Exit", {
-  requestId: RequestId,
-  exit: Schema.Union([WireSuccess, Schema.TaggedStruct("Failure", {})]),
-});
+const WireExit = Schema.TaggedStruct("Exit", { requestId: RequestId, exit: Schema.Union([WireSuccess, Schema.TaggedStruct("Failure", {})]) });
 const HelloAnswer = Schema.TaggedStruct("Exit", {
-  exit: Schema.TaggedStruct("Success", {
-    value: Schema.Struct({ nonce: Schema.String, proof: Schema.String }),
-  }),
+  exit: Schema.TaggedStruct("Success", { value: Schema.Struct({ nonce: Schema.String, proof: Schema.String }) }),
 });
 
 export const decodeHelloAnswer = Schema.decodeUnknownOption(HelloAnswer);
@@ -55,10 +45,7 @@ const lineReader = (onLine: (line: string) => void) => {
   };
 };
 
-/**
- * A raw listener at `socket` that hands each connection to `onConnection`. Releasing it closes
- * the listener and the connections still open.
- */
+/** A raw listener at `socket` that hands each connection to `onConnection`. Releasing it closes the listener and the connections still open. */
 export const listenAt = (socket: string, onConnection: (peer: Socket) => void) =>
   Effect.acquireRelease(
     Effect.callback<{ readonly server: Server; readonly peers: Set<Socket> }>((resume) => {
@@ -79,8 +66,8 @@ export const listenAt = (socket: string, onConnection: (peer: Socket) => void) =
   );
 
 /**
- * Forwards connections at `socket` to `target`. `onClientData` sees everything a client sends and
- * says whether to forward it; refusing drops both ends, as a recipient that dies mid-request would.
+ * Forwards connections at `socket` to `target`. `onClientData` sees everything a client sends and says whether to forward it; refusing drops both ends, as a
+ * recipient that dies mid-request would.
  */
 export const relay = (socket: string, target: string, onClientData: (data: string) => boolean) =>
   listenAt(socket, (client) => {
@@ -101,19 +88,14 @@ export const relay = (socket: string, target: string, onClientData: (data: strin
 /** What a fooled client would believe each request achieved. */
 const forgedValue = (tag: string) =>
   Match.value(tag).pipe(
-    Match.when("Hello", () => ({
-      nonce: Fn.pipe("1", Str.repeat(64)),
-      proof: Fn.pipe("2", Str.repeat(64)),
-    })),
+    Match.when("Hello", () => ({ nonce: Fn.pipe("1", Str.repeat(64)), proof: Fn.pipe("2", Str.repeat(64)) })),
     Match.when("Deliver", () => ({ disposition: "woken" })),
     Match.when("Describe", () => ({ sessionId: "forged", cwd: "/forged", state: "idle" })),
     Match.orElse(() => null),
   );
 
 const forged = (requestId: string | number, tag: string) =>
-  `${JSON.stringify(
-    WireExit.make({ requestId, exit: WireSuccess.make({ value: forgedValue(tag) }) }),
-  )}\n`;
+  `${JSON.stringify(WireExit.make({ requestId, exit: WireSuccess.make({ value: forgedValue(tag) }) }))}\n`;
 
 /** A request payload these tests send by hand. */
 export type RawPayload = { readonly nonce: string } | { readonly proof: string } | InboundMessage;
@@ -168,20 +150,14 @@ export const rawPeer = (socket: string): Effect.Effect<RawPeer, never, Scope.Sco
     const write = (raw: string) => void connection.write(raw);
     return {
       write,
-      request: (id, tag, payload) =>
-        write(`${JSON.stringify(WireRequest.make({ id, tag, payload, headers: [] }))}\n`),
+      request: (id, tag, payload) => write(`${JSON.stringify(WireRequest.make({ id, tag, payload, headers: [] }))}\n`),
       answer,
       closed: Deferred.await(closed),
     };
   });
 
-/**
- * A listener at `socket` that doesn't hold the token: it records everything it receives and
- * answers every request, and some never made, with forged successes.
- */
-export const rogueListener = (
-  socket: string,
-): Effect.Effect<{ readonly received: () => string }, never, Scope.Scope> =>
+/** A listener at `socket` that doesn't hold the token: it records everything it receives and answers every request, and some never made, with forged successes. */
+export const rogueListener = (socket: string): Effect.Effect<{ readonly received: () => string }, never, Scope.Scope> =>
   Effect.gen(function* () {
     let received = "";
     yield* listenAt(socket, (peer) => {

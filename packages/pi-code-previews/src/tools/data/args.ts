@@ -3,12 +3,7 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import {
-  hostObject,
-  ownField,
-  type HostObject,
-  type HostValue,
-} from "../../shared/untrusted-value";
+import { hostObject, ownField, type HostObject, type HostValue } from "../../shared/untrusted-value";
 import { escapeControlChars } from "../../shared/terminal-text";
 
 export function fallbackArguments(args: HostValue | undefined): string[] {
@@ -31,8 +26,8 @@ export function getPathArg(args: HostObject | undefined): string {
 }
 
 /**
- * Pi's validation coerces numeric strings before a tool runs, but renderers receive the raw
- * arguments, so numeric fields accept finite numbers and trimmed numeric strings alike.
+ * Pi's validation coerces numeric strings before a tool runs, but renderers receive the raw arguments, so numeric fields accept finite numbers and trimmed
+ * numeric strings alike.
  */
 export function numericArg(args: HostObject | undefined, name: string): number | undefined {
   const value = ownField(args, name);
@@ -53,12 +48,7 @@ export function getReadLineRange(args: HostObject | undefined): string {
   const start = getReadStartLine(args);
   const limit = numericArg(args, "limit");
   if (!Number.isSafeInteger(start)) return "";
-  if (
-    limit !== undefined &&
-    Number.isSafeInteger(limit) &&
-    limit > 0 &&
-    limit - 1 <= Number.MAX_SAFE_INTEGER - start
-  )
+  if (limit !== undefined && Number.isSafeInteger(limit) && limit > 0 && limit - 1 <= Number.MAX_SAFE_INTEGER - start)
     return `:${start}-${start + (limit - 1)}`;
   return numericArg(args, "offset") === undefined ? "" : `:${start}`;
 }

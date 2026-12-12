@@ -21,42 +21,23 @@ export const DirectoryModelPreferenceSchema = Schema.Struct({
 
 export type DirectoryModelPreference = typeof DirectoryModelPreferenceSchema.Type;
 
-export const equivalentPreference = Schema.toEquivalence(DirectoryModelPreferenceSchema);
+// Compare only persisted fields. Read metadata and the reviewed JSON are not part of a selection.
+export const equivalentPreference = (saved: SavedDirectoryModelPreference | DirectoryModelPreference, live: DirectoryModelPreference) =>
+  saved.cwd === live.cwd && saved.provider === live.provider && saved.model === live.model && saved.thinkingLevel === live.thinkingLevel;
 
 /** The fields a saved preference cannot be applied without; the rest decode independently. */
-const SavedPreferenceEssentialsSchema = DirectoryModelPreferenceSchema.mapFields(
-  Struct.omit(["thinkingLevel"]),
-);
+const SavedPreferenceEssentialsSchema = DirectoryModelPreferenceSchema.mapFields(Struct.omit(["thinkingLevel"]));
 
-export type SavedDirectoryModelPreference = Effect.Success<
-  ReturnType<typeof decodeSavedPreference>
->;
+export type SavedDirectoryModelPreference = Effect.Success<ReturnType<typeof decodeSavedPreference>>;
 
 /** Fails only when an essential field is unusable; a bad thinking level is reported instead. */
-export const decodeSavedPreference = Effect.fn("DirectoryModelPreference.decodeSaved")(function* (
-  document: JsonObject,
-) {
+export const decodeSavedPreference = Effect.fn("DirectoryModelPreference.decodeSaved")(function* (document: JsonObject) {
   const essentials = yield* Schema.decodeUnknownEffect(SavedPreferenceEssentialsSchema)(document);
   const saved = document["thinkingLevel"];
   const thinkingLevel = decodeThinkingLevel(saved);
-  return {
-    ...essentials,
-    thinkingLevel,
-    invalidThinkingLevel: saved !== undefined && saved !== null && thinkingLevel === undefined,
-  } as const;
+  return { ...essentials, thinkingLevel, invalidThinkingLevel: saved !== undefined && saved !== null && thinkingLevel === undefined } as const;
 });
 
-/** Drop recovery metadata before comparing against a live preference. */
-export const completeSavedPreference = (saved: SavedDirectoryModelPreference) =>
-  saved.thinkingLevel === undefined
-    ? undefined
-    : directoryModelPreference(saved.cwd, saved.provider, saved.model, saved.thinkingLevel);
-
-export function directoryModelPreference(
-  cwd: string,
-  provider: string,
-  model: string,
-  thinkingLevel: ThinkingLevel,
-): DirectoryModelPreference {
+export function directoryModelPreference(cwd: string, provider: string, model: string, thinkingLevel: ThinkingLevel): DirectoryModelPreference {
   return { version: PREFERENCE_VERSION, cwd, provider, model, thinkingLevel };
 }

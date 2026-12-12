@@ -4,275 +4,91 @@ import * as Exit from "effect/Exit";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import {
-  CrossProcessLock,
-  type CrossProcessLease,
-} from "pi-cosmic-core/platform/cross-process-lock";
-import { type SafeFile } from "pi-cosmic-core/platform/safe-file";
 import { nodeFsPromises as fs, nodePath as path } from "pi-cosmic-core/platform/node-builtins";
-import { isStrictlyInsidePath } from "pi-cosmic-core/platform/paths";
 import { hasControlCharacter } from "pi-cosmic-core/security";
 import type { WorktreeHook } from "../config/schema.ts";
-import {
-  OPEN_WORKSPACE_STATUSES,
-  reopenedWorkspaceRecord,
-  unpreparedWorkspaceRecord,
-  WorkspaceError,
-} from "../workspace/model.ts";
+import * as Model from "../workspace/model.ts";
 import { canonicalizeWriterDirectory } from "./writer-lease.ts";
-import { runWorktreeHook } from "./worktree-hook.ts";
 import { homeDisplayPath } from "../ui/display-path.ts";
-import { worktreeKind, worktreeRemoveHooks } from "./git-worktree-hooks.ts";
-import type {
-  WorkspaceAcquired,
-  WorkspaceHandle,
-  WorkspaceIntegrationTarget,
-  WorkspaceLaunch,
-  WorkspaceListing,
-  WorkspaceOrphanTarget,
-  WorkspacePreparationTarget,
-  WorkspaceRecord,
-  WorkspaceRevision,
-  WorkspaceHookTarget,
-  WorkspaceSettledTarget,
-  WorkspaceTarget,
-  WorkspaceWorkerChanges,
-} from "../workspace/model.ts";
-import {
-  applyConflict,
-  checkDirectory,
-  gitFailure,
-  gitSucceeded,
-  oid,
-  repositoryGit,
-  repositoryGitResult,
-  workspaceFailure,
-  workspaceIO,
-  workspaceRefusal,
-} from "./git-worktree-process.ts";
+import * as Process from "./git-worktree-process.ts";
 import { supportedGitInstallation } from "./git-installation.ts";
-import {
-  inspectSource,
-  refuseHiddenLocalEdits,
-  type SourceCheckout,
-  sourceIdentity,
-} from "./git-repository.ts";
-import {
-  captureTree,
-  changedEntries,
-  changedPaths as changedBetween,
-  commitTree,
-  diffStat,
-  setWorkspaceRef,
-  sourceLeftOut,
-  treeEntries,
-  treeHolds,
-  treeOf,
-  withScratchIndex,
-  workerLeftOut,
-} from "./git-capture.ts";
-import { commitRevisionPatch, revisionText } from "./git-worktree-patch.ts";
-import {
-  copyIncludedFiles,
-  includedLeftOut,
-  matchIncludedFiles,
-  readWorktreeInclude,
-} from "./git-worktree-include.ts";
+import { inspectSource, refuseHiddenLocalEdits, sourceIdentity } from "./git-repository.ts";
+import * as Capture from "./git-capture.ts";
+import * as Include from "./git-worktree-include.ts";
 import { rebaseWorkspace } from "./git-worktree-rebase.ts";
-import { orphanWorkspaceOperations } from "./git-worktree-orphans.ts";
-import {
-  addWorkspaceTree,
-  preparationTree,
-  removePreparation as removePreparationTree,
-  withOutcome,
-  workspaceArtifact,
-  workspaceSubdirectory,
-  workspaceWorker,
-} from "./git-worktree-trees.ts";
-import {
-  initializeWorkspaceStore,
-  newWorkspaceId,
-  readRevisionDiff,
-  readWorkspaceRecord,
-  saveWorkspaceRecord,
-  syncWorkspaceDirectory,
-  validWorkspaceId,
-  workspaceDirectory,
-  ownerLockNamespace,
-  withWorkspaceStoreLock,
-  workspaceLockDirectory,
-} from "./git-worktree-store.ts";
-import {
-  collectWorkspaceRecords,
-  listWorkspaceRecords,
-  removeWorkspaceTrees,
-} from "./git-worktree-recovery.ts";
-import {
-  refuseUntestedTargets,
-  rollbackIntegration,
-  touchedParentDrift,
-  writeChanges,
-} from "./git-worktree-integration.ts";
+import * as Trees from "./git-worktree-trees.ts";
+import * as Store from "./git-worktree-store.ts";
+import { recoveryOperations, removeWorkspaceTrees, discardRecord } from "./git-worktree-recovery.ts";
+import * as Integration from "./git-worktree-integration.ts";
 
-// A checkout leaves a submodule's own repository alone, so freeze refuses submodules that change.
-const isSubmodule = (mode: string) => mode === "160000";
+const { worker, prepared, saveWorkspaceRecord } = Store;
 
 // Files may already hold the proposal, so the record stays mid-integration for discard to undo.
-const stoppedMidIntegration = (error: WorkspaceError) =>
-  withOutcome(
-    error,
-    "The parent checkout may hold part of the proposal; the workspace stays mid-integration. Discard it to put the touched files back.",
-  );
+const stoppedMidIntegration = (error: Model.WorkspaceError) =>
+  Trees.withOutcome(error, "The parent checkout may hold part of the proposal; the workspace stays mid-integration. Discard it to put the touched files back.");
 
 interface CreateWorkspaceInput {
   readonly sourceCwd: string;
   readonly ownerId: string;
-  readonly launch?: WorkspaceLaunch | undefined;
-  readonly onAcquired?: WorkspaceAcquired | undefined;
+  readonly launch?: Model.WorkspaceLaunch | undefined;
+  readonly onAcquired?: Model.WorkspaceAcquired | undefined;
 }
 
-const withinTree = (tree: string, target: string) =>
-  target === tree || Fn.pipe(target, Str.startsWith(`${tree}${path.sep}`));
+const withinTree = (tree: string, target: string) => target === tree || Fn.pipe(target, Str.startsWith(`${tree}${path.sep}`));
 
 /** Serializes this process's workspace operations; WorktreeCreate hooks release it while they run. */
 type WorkspaceOperationGate = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
-const revision = (record: WorkspaceRecord, id: string) => {
+const revision = (record: Model.WorkspaceRecord, id: string) => {
   const current = record.revision;
-  return current?.revisionId === id
-    ? Effect.succeed(current)
-    : Effect.fail(workspaceFailure("revision", "Reviewed revision is stale or unknown."));
+  return current?.revisionId === id ? Effect.succeed(current) : Effect.fail(Process.workspaceFailure("revision", "Reviewed revision is stale or unknown."));
 };
 
+// The parent's captured files with the patch applied, as Git objects: the patch meets the
+// repository's form of each file, whatever filters and line endings checkouts use. Plumbing
+// runs against a temporary index in the workspace's directory, never the real one.
+const combinedTree = (record: Model.WorkspaceRecord, parent: string, patch: Uint8Array, changed: ReadonlyArray<string>) =>
+  Capture.withScratchIndex(record.handle.artifactRoot, (environment) =>
+    Effect.gen(function* () {
+      const { repository } = record;
+      yield* Process.repositoryGit(repository, ["read-tree", parent], { environment });
+      if (patch.length > 0) {
+        const options = { environment, stdin: patch };
+        const checkArgs = ["apply", "--cached", "--check", "--whitespace=nowarn", "-"];
+        const check = yield* Process.repositoryGitResult(repository, checkArgs, options);
+        if (!Process.gitSucceeded(check))
+          return yield* check.code !== null && !check.cleanupUnconfirmed ? Process.applyConflict(check, changed) : Process.gitFailure(checkArgs, check);
+        const apply = ["apply", "--cached", "--whitespace=nowarn", "-"];
+        yield* Process.repositoryGit(repository, apply, options);
+      }
+      return yield* Process.repositoryGit(repository, ["write-tree"], { environment }).pipe(Effect.flatMap(Process.oid));
+    }),
+  );
 // Symlinks are refused below the agent directory, not in the path that leads to it: ~/.pi is often
 // a symlink, and macOS reaches /tmp and /var through one.
 export const workspaceRegistry = (agentDirectory: string) =>
-  Effect.promise(() => fs.realpath(agentDirectory).catch(() => path.resolve(agentDirectory))).pipe(
-    Effect.map((root) => path.join(root, "subagent-worktrees")),
-  );
+  Effect.promise(() => fs.realpath(agentDirectory).catch(() => path.resolve(agentDirectory))).pipe(Effect.map((root) => path.join(root, "subagent-worktrees")));
 
 /**
- * The engine for `registry` (see workspaceRegistry); CrossProcessLock must use its lock directory.
- * The caller serializes every operation with `gate` except WorktreeCreate hooks, which take it
- * for each phase. `worktreeRemove` hooks run before every removal of a tree a workspace handed out.
+ * The engine for `registry` (see workspaceRegistry); CrossProcessLock must use its lock directory. The caller serializes every operation with `gate` except
+ * WorktreeCreate hooks, which take it for each phase. `worktreeRemove` hooks run before every removal of a tree a workspace handed out.
  */
 export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function* (
   registry: string,
   gate: WorkspaceOperationGate,
   options: { readonly worktreeRemove?: ReadonlyArray<WorktreeHook> | undefined } = {},
 ) {
-  const lockDirectory = workspaceLockDirectory(registry);
-  const locks = yield* CrossProcessLock;
-  const owned = new Set<string>();
-  const beforeRemove = worktreeRemoveHooks(options.worktreeRemove ?? []);
-  // Held from this engine's first workspace until its scope closes, so another session can
-  // prove this one ended before discarding a workspace it left behind.
-  let presence: { readonly token: string; readonly lease: CrossProcessLease } | undefined;
-  yield* Effect.addFinalizer(() =>
-    Effect.try({
-      try: () => presence?.lease.release(),
-      catch: () => workspaceFailure("lock", "The workspace owner lease couldn't be released."),
-    }).pipe(Effect.ignore),
-  );
-  // Uninterruptible so a lease acquired while an interrupt waits is recorded for the finalizer.
-  const ownerPresence = Effect.gen(function* () {
-    if (presence) return presence.token;
-    const token = yield* newWorkspaceId;
-    const lease = yield* locks
-      .tryAcquire(ownerLockNamespace(token))
-      .pipe(
-        Effect.mapError(() =>
-          workspaceFailure("lock", "The workspace owner lease couldn't be acquired."),
-        ),
-      );
-    if (!lease)
-      return yield* workspaceFailure("lock", "The workspace owner lease is already held.");
-    presence = { token, lease };
-    return token;
-  }).pipe(Effect.uninterruptible);
-  const directory = (record: WorkspaceRecord) => workspaceArtifact(registry, record);
-  const worker = (record: WorkspaceRecord) => workspaceWorker(registry, record);
-  const prepared = (record: WorkspaceRecord, preparationId: string) =>
-    preparationTree(registry, record, preparationId);
-  // Private trees hold only what a writer made; the source follows its own rule. Neither
-  // captures included files: `checkedOut` is the commit the tree was checked out at.
-  const captureWorker = (
-    record: WorkspaceRecord,
-    root = worker(record),
-    checkedOut = record.baseline,
-  ) =>
-    includedLeftOut(record.repository, checkedOut, record.includedPaths).pipe(
-      Effect.flatMap((included) => captureTree(root, directory(record), workerLeftOut, included)),
-    );
-  const captureSource = (record: WorkspaceRecord) =>
-    captureTree(record.handle.sourceRoot, directory(record), sourceLeftOut, []);
-  const managedRecord = Effect.fn("GitWorkspaceEngine.managedRecord")(function* (
-    workspaceId: string,
-  ) {
-    const record = yield* readWorkspaceRecord(registry, workspaceId);
-    const relative = workspaceSubdirectory(record);
-    if (
-      (relative !== "" &&
-        !isStrictlyInsidePath(record.handle.sourceRoot, record.handle.sourceCwd)) ||
-      record.handle.artifactRoot !== directory(record) ||
-      record.handle.cwd !== path.join(worker(record), relative)
-    )
-      return yield* workspaceFailure(
-        "authorization",
-        "Workspace paths do not match managed identity.",
-      );
-    return record;
-  });
-  const checked = Effect.fn("GitWorkspaceEngine.checked")(function* (
-    target: WorkspaceTarget,
-    requireLiveOwner: boolean = true,
-  ) {
-    const record = yield* managedRecord(target.workspaceId);
-    if (
-      record.handle.ownerId !== target.ownerId ||
-      (requireLiveOwner && !owned.has(target.workspaceId))
-    )
-      return yield* workspaceFailure(
-        "authorization",
-        "Workspace is not owned by this parent and live session.",
-      );
-    return record;
-  });
-  const settled = (target: WorkspaceSettledTarget) =>
-    target.processCleanupConfirmed
-      ? checked(target)
-      : Effect.fail(
-          workspaceFailure("cleanup", "Process cleanup must be independently confirmed."),
-        );
-  // Only trees a workspace handed out run WorktreeRemove; create and prepare roll back their
-  // own half-made trees silently.
-  const removePreparation = (record: WorkspaceRecord, preparationId: string) =>
-    removePreparationTree(registry, record, preparationId, beforeRemove);
-  const removeUnhanded = (record: WorkspaceRecord, preparationId: string) =>
-    removePreparationTree(registry, record, preparationId).pipe(Effect.asVoid);
-  // Lock order: an operation holds at most one store lock, keyed by its record's source
-  // checkout. Owner leases (orphan discard) are only taken inside it.
-  const lockedSource = <A, E, R>(sourceRoot: string, effect: Effect.Effect<A, E, R>) =>
-    withWorkspaceStoreLock(locks, lockDirectory, sourceRoot, effect);
-  // The source root never changes for a record, so reading it before the lock is safe; the
-  // operation itself rereads the record under the lock.
-  const locked = <A, E, R>(effect: Effect.Effect<A, E, R>, target: WorkspaceOrphanTarget) =>
-    readWorkspaceRecord(registry, target.workspaceId).pipe(
-      Effect.flatMap((record) => lockedSource(record.handle.sourceRoot, effect)),
-    );
-
+  const session = yield* Store.workspaceSession(registry);
+  const { checked, settled, locked, lockedSource, owned, ownerPresence } = session;
+  const beforeRemove = Trees.worktreeRemoveHooks(options.worktreeRemove ?? []);
   const createInternal = Effect.fn("GitWorkspaceEngine.createInternal")(function* (
     input: CreateWorkspaceInput,
-    source: SourceCheckout,
+    source: Effect.Success<ReturnType<typeof inspectSource>>,
   ) {
-    if (withinTree(source.sourceRoot, registry))
-      return yield* workspaceFailure(
-        "create",
-        "Private workspaces must be outside the source checkout.",
-      );
-    const workspaceId = yield* newWorkspaceId;
-    const dir = workspaceDirectory(registry, workspaceId);
-    const handle: WorkspaceHandle = {
+    if (withinTree(source.sourceRoot, registry)) return yield* Process.workspaceFailure("create", "Private workspaces must be outside the source checkout.");
+    const workspaceId = yield* Store.newWorkspaceId;
+    const dir = Store.workspaceDirectory(registry, workspaceId);
+    const handle: Model.WorkspaceHandle = {
       workspaceId,
       ownerId: input.ownerId,
       sourceCwd: source.sourceCwd,
@@ -280,7 +96,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
       artifactRoot: dir,
       cwd: path.join(dir, "worker", source.subdirectory),
     };
-    let record: WorkspaceRecord = {
+    let record: Model.WorkspaceRecord = {
       version: 2,
       handle,
       repository: source.repository,
@@ -291,8 +107,8 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
       ...(input.launch && { launch: input.launch }),
     };
     yield* Effect.gen(function* () {
-      yield* workspaceIO("create", () => fs.mkdir(dir, { mode: 0o700 }));
-      yield* syncWorkspaceDirectory(registry);
+      yield* Process.workspaceIO("create", () => fs.mkdir(dir, { mode: 0o700 }));
+      yield* Process.syncWorkspaceDirectory(registry);
       yield* saveWorkspaceRecord(registry, record);
     }).pipe(Effect.uninterruptible);
     // A create that fails or is interrupted before it is acquired removes what it made,
@@ -301,56 +117,22 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
     let handedOver = false;
     const removeCreated = Effect.gen(function* () {
       yield* removeWorkspaceTrees(registry, record);
-      yield* workspaceIO("create-cleanup", () => fs.rm(dir, { recursive: true, force: true }));
+      yield* Process.workspaceIO("create-cleanup", () => fs.rm(dir, { recursive: true, force: true }));
     }).pipe(Effect.uninterruptible);
     return yield* Effect.gen(function* () {
       const { sourceRoot, repository } = source;
-      const identity = yield* sourceIdentity(sourceRoot);
-      const captured = yield* captureSource(record);
-      const baseline = yield* commitTree(repository, captured.tree, [identity.commit], "baseline");
-      if (
-        source.subdirectory !== "" &&
-        !(yield* treeHolds(repository, baseline, source.subdirectory))
-      )
-        return yield* workspaceRefusal(
-          "create",
-          "The session directory has no files a workspace can capture.",
-          {
-            path: source.subdirectory,
-            rule: "the session directory must hold a tracked file or an untracked one Git doesn't ignore; empty and ignored directories are never part of a workspace",
-            remedy:
-              "Start Pi in a directory with tracked or source files, such as the repository root, or use the shared-checkout writer mode.",
-          },
-        );
-      const current = yield* sourceIdentity(sourceRoot);
-      if (current.head !== identity.head || current.index !== identity.index)
-        return yield* workspaceFailure(
-          "create",
-          "Source branch or index changed during snapshot acquisition.",
-        );
-      // Matched before the checkout, so too many matches refuse before it.
-      const patterns = yield* readWorktreeInclude(sourceRoot);
-      const included =
-        patterns.length === 0
-          ? []
-          : yield* matchIncludedFiles(sourceRoot, repository, baseline, patterns);
-      yield* setWorkspaceRef(repository, workspaceId, "baseline", baseline);
+      const baseline = yield* Capture.snapshotBaseline(record, "create");
+      // Matched before checkout, so too many matches refuse before it.
+      const included = yield* Include.matchIncludedFiles(sourceRoot, repository, baseline);
+      yield* Capture.setWorkspaceRef(record, "baseline", baseline);
       record = { ...record, baseline };
       yield* saveWorkspaceRecord(registry, record);
-      yield* addWorkspaceTree(record, sourceRoot, worker(record), baseline);
-      const includedPaths = yield* copyIncludedFiles(
-        "create",
-        sourceRoot,
-        worker(record),
-        included,
-      );
+      const includedPaths = yield* Trees.addWorkspaceTree(record, worker(record), baseline, included);
       if (includedPaths.length > 0) record = { ...record, includedPaths };
-      yield* checkDirectory(handle.cwd);
-      const ready: WorkspaceHandle = {
+      yield* Process.checkDirectory(handle.cwd);
+      const ready: Model.WorkspaceHandle = {
         ...handle,
-        writerCwd: yield* canonicalizeWriterDirectory(handle.cwd).pipe(
-          Effect.mapError((error) => workspaceFailure("create", error.message)),
-        ),
+        writerCwd: yield* canonicalizeWriterDirectory(handle.cwd).pipe(Effect.mapError((error) => Process.workspaceFailure("create", error.message))),
       };
       yield* saveWorkspaceRecord(registry, { ...record, handle: ready, status: "active" }, () => {
         handedOver = true;
@@ -364,23 +146,14 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
         (error) =>
           Effect.isSuccess(removeCreated).pipe(
             Effect.flatMap((removed) =>
-              withOutcome(
-                error,
-                removed
-                  ? "The partial workspace was removed."
-                  : `The partial workspace remains at ${homeDisplayPath(dir)}.`,
-              ),
+              Trees.withOutcome(error, removed ? "The partial workspace was removed." : `The partial workspace remains at ${homeDisplayPath(dir)}.`),
             ),
           ),
       ),
       Effect.onInterrupt(() =>
         handedOver
           ? Effect.void
-          : removeCreated.pipe(
-              Effect.catch((error) =>
-                Effect.logWarning(`Interrupted workspace creation left ${dir}: ${error.message}`),
-              ),
-            ),
+          : removeCreated.pipe(Effect.catch((error) => Effect.logWarning(`Interrupted workspace creation left ${dir}: ${error.message}`))),
       ),
     );
   });
@@ -388,150 +161,60 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
   const create = Effect.fn("GitWorkspaceEngine.create")(function* (input: CreateWorkspaceInput) {
     yield* supportedGitInstallation;
     if (hasControlCharacter(registry))
-      return yield* workspaceRefusal("create", "The agent directory path can't hold workspaces.", {
+      return yield* Process.workspaceRefusal("create", "The agent directory path can't hold workspaces.", {
         path: registry,
         rule: "workspace paths must not contain control characters such as newlines",
         remedy: "Move the Pi agent directory to a path without control characters.",
       });
-    const resolved = yield* workspaceIO("source", () => fs.realpath(input.sourceCwd));
+    const resolved = yield* Process.workspaceIO("source", () => fs.realpath(input.sourceCwd));
     if (withinTree(registry, resolved))
-      return yield* workspaceRefusal(
-        "create",
-        "The session directory is inside private workspace storage.",
-        {
-          path: resolved,
-          rule: "a workspace snapshots a real checkout, never another workspace's tree",
-          remedy: "Start the writer from the real checkout.",
-        },
-      );
+      return yield* Process.workspaceRefusal("create", "The session directory is inside private workspace storage.", {
+        path: resolved,
+        rule: "a workspace snapshots a real checkout, never another workspace's tree",
+        remedy: "Start the writer from the real checkout.",
+      });
     const source = yield* inspectSource(input.sourceCwd);
-    yield* initializeWorkspaceStore(registry);
+    yield* Store.initializeWorkspaceStore(registry);
     return yield* lockedSource(source.sourceRoot, createInternal(input, source));
   });
-  // Captures the active worker tree as the record's revision, committing its patch first.
-  const freezeRecord = Effect.fn("GitWorkspaceEngine.freezeRecord")(function* (
-    record: WorkspaceRecord,
-  ) {
-    const { repository } = record;
-    const { workspaceId } = record.handle;
-    const snapshot = yield* captureWorker(record);
-    const revisionId = yield* commitTree(repository, snapshot.tree, [record.baseline], "revision");
-    yield* setWorkspaceRef(repository, workspaceId, "revision", revisionId);
-    const changes = yield* changedEntries(repository, record.baseline, revisionId);
-    if (Arr.some(changes, (change) => isSubmodule(change.from) || isSubmodule(change.to)))
-      return yield* workspaceFailure(
-        "freeze",
-        "Adding, removing or changing submodules is unsupported. Existing submodules must remain unchanged.",
-      );
-    const changedPaths = Arr.map(changes, (change) => change.path);
-    // The patch is kept beside the record, never inside it.
-    const diff = yield* commitRevisionPatch(registry, record, revisionId, "freeze");
-    const frozen = {
-      revisionId,
-      changedPaths,
-      ...(snapshot.droppedPaths.length > 0 && { uncapturedPaths: snapshot.droppedPaths }),
-    };
-    const { rebasedTree: _rebasedTree, ...unprovisioned } = record;
-    const next: WorkspaceRecord = { ...unprovisioned, status: "frozen", revision: frozen };
-    yield* saveWorkspaceRecord(registry, next);
-    return { record: next, revision: { ...frozen, diff } satisfies WorkspaceRevision };
-  });
-  const freeze = Effect.fn("GitWorkspaceEngine.freeze")(function* (target: WorkspaceSettledTarget) {
+  const freeze = Effect.fn("GitWorkspaceEngine.freeze")(function* (target: Model.WorkspaceSettledTarget) {
     const record = yield* settled(target);
-    if (record.status !== "active")
-      return yield* workspaceFailure(
-        "freeze",
-        "Only active workspaces may be frozen; revise explicitly first.",
-      );
-    return (yield* freezeRecord(record)).revision;
+    if (record.status !== "active") return yield* Process.workspaceFailure("freeze", "Only active workspaces may be frozen; revise explicitly first.");
+    return (yield* Capture.freezeRecord(registry, record)).revision;
   }, locked);
-  const revisionWithDiff = Effect.fn("GitWorkspaceEngine.revisionWithDiff")(function* (
-    record: WorkspaceRecord,
-  ) {
-    const frozen = record.revision;
-    if (frozen === undefined) return undefined;
-    const bytes = yield* readRevisionDiff(registry, record.handle.workspaceId);
-    return { ...frozen, diff: revisionText(bytes) } satisfies WorkspaceRevision;
-  });
-
-  // The parent's captured files with the patch applied, as Git objects: the patch meets the
-  // repository's form of each file, whatever filters and line endings checkouts use. Plumbing
-  // runs against a temporary index in the workspace's directory, never the real one.
-  const combinedTree = (
-    record: WorkspaceRecord,
-    parent: string,
-    patch: Uint8Array,
-    changed: ReadonlyArray<string>,
-  ) =>
-    withScratchIndex(directory(record), (environment) =>
-      Effect.gen(function* () {
-        const { repository } = record;
-        yield* repositoryGit(repository, ["read-tree", parent], { environment });
-        if (patch.length > 0) {
-          const checkArgs = ["apply", "--cached", "--check", "--whitespace=nowarn", "-"];
-          const check = yield* repositoryGitResult(repository, checkArgs, {
-            stdin: patch,
-            environment,
-          });
-          if (!gitSucceeded(check))
-            return yield* check.code !== null && !check.cleanupUnconfirmed
-              ? applyConflict(check, changed)
-              : gitFailure(checkArgs, check);
-          yield* repositoryGit(repository, ["apply", "--cached", "--whitespace=nowarn", "-"], {
-            stdin: patch,
-            environment,
-          });
-        }
-        return yield* repositoryGit(repository, ["write-tree"], { environment }).pipe(
-          Effect.flatMap(oid),
-        );
-      }),
-    );
-  const prepare = Effect.fn("GitWorkspaceEngine.prepare")(function* (
-    target: WorkspacePreparationTarget,
-  ) {
+  const prepare = Effect.fn("GitWorkspaceEngine.prepare")(function* (target: Model.WorkspacePreparationTarget) {
     const record = yield* checked(target);
     const reviewed = yield* revision(record, target.revisionId);
-    if (record.status !== "frozen" && record.status !== "prepared")
-      return yield* workspaceFailure("prepare", "Workspace is not awaiting integration.");
+    if (record.status !== "frozen" && record.status !== "prepared") return yield* Process.workspaceFailure("prepare", "Workspace is not awaiting integration.");
     const selected = reviewed.changedPaths;
     const { repository } = record;
     const { sourceRoot } = record.handle;
     yield* refuseHiddenLocalEdits(sourceRoot, "prepare", selected);
-    const workerTree = yield* captureWorker(record);
-    if (workerTree.tree !== (yield* treeOf(repository, target.revisionId)))
-      return yield* workspaceFailure(
-        "prepare",
-        "Worker changed after review; freeze a new revision.",
-      );
+    const workerTree = yield* Capture.captureWorker(record);
+    if (workerTree.tree !== (yield* Capture.treeOf(repository, target.revisionId)))
+      return yield* Process.workspaceFailure("prepare", "Worker changed after review; freeze a new revision.");
     const identity = yield* sourceIdentity(sourceRoot);
-    const parent = yield* captureSource(record);
-    const parentCommit = yield* commitTree(repository, parent.tree, [identity.commit], "parent");
-    const parentEntries = yield* treeEntries(repository, parentCommit);
-    if (Arr.some(selected, (name) => isSubmodule(parentEntries.get(name)?.mode ?? "")))
-      return yield* workspaceFailure(
-        "prepare",
-        "A changed path is now a source submodule; integration refused.",
-      );
-    const patch = yield* readRevisionDiff(registry, target.workspaceId);
+    const parent = yield* Capture.captureSource(record);
+    const parentCommit = yield* Capture.commitTree(repository, parent.tree, identity.commit, "parent");
+    const parentEntries = yield* Capture.treeEntries(repository, parentCommit);
+    if (Arr.some(selected, (name) => Capture.isSubmodule(parentEntries.get(name) ?? "")))
+      return yield* Process.workspaceFailure("prepare", "A changed path is now a source submodule; integration refused.");
+    const patch = yield* Store.readRevisionDiff(registry, target.workspaceId);
     const combined = yield* combinedTree(record, parentCommit, patch, selected);
-    const preparedCommit = yield* commitTree(repository, combined, [parentCommit], "prepared");
-    yield* setWorkspaceRef(repository, target.workspaceId, "prepared", preparedCommit);
-    const preparationId = yield* newWorkspaceId;
+    const preparedCommit = yield* Capture.commitTree(repository, combined, parentCommit, "prepared");
+    yield* Capture.setWorkspaceRef(record, "prepared", preparedCommit);
+    const preparationId = yield* Store.newWorkspaceId;
     const preparedRoot = prepared(record, preparationId);
     // A failed preparation never becomes integrable, so its copy of the source goes too; a
     // Git process whose cleanup is uncertain keeps the tree for manual recovery.
     let committed = false;
+    // Only trees a workspace handed out run WorktreeRemove; create and prepare roll back
+    // their own half-made trees silently.
+    const removeUnhanded = Trees.removePreparation(registry, record, preparationId).pipe(Effect.asVoid);
     return yield* Effect.gen(function* () {
-      yield* addWorkspaceTree(record, sourceRoot, preparedRoot, preparedCommit);
-      // The parent's current copies, so the tested tree runs with the parent's local files.
-      yield* copyIncludedFiles("prepare", sourceRoot, preparedRoot, record.includedPaths ?? []);
-      const result = {
-        preparationId,
-        revisionId: target.revisionId,
-        cwd: path.join(preparedRoot, workspaceSubdirectory(record)),
-      };
-      yield* checkDirectory(result.cwd);
+      yield* Trees.addWorkspaceTree(record, preparedRoot, preparedCommit);
+      const result = { preparationId, revisionId: target.revisionId, cwd: path.join(preparedRoot, Store.workspaceSubdirectory(record)) };
+      yield* Process.checkDirectory(result.cwd);
       yield* saveWorkspaceRecord(
         registry,
         {
@@ -551,15 +234,13 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
     }).pipe(
       Effect.catchIf(
         (error) => !error.cleanupUnconfirmed,
-        (error) => removeUnhanded(record, preparationId).pipe(Effect.andThen(Effect.fail(error))),
+        (error) => removeUnhanded.pipe(Effect.andThen(Effect.fail(error))),
       ),
-      Effect.onInterrupt(() => (committed ? Effect.void : removeUnhanded(record, preparationId))),
+      Effect.onInterrupt(() => (committed ? Effect.void : removeUnhanded)),
     );
   }, locked);
 
-  const integrate = Effect.fn("GitWorkspaceEngine.integrate")(function* (
-    target: WorkspaceIntegrationTarget,
-  ) {
+  const integrate = Effect.fn("GitWorkspaceEngine.integrate")(function* (target: Model.WorkspaceIntegrationTarget) {
     const record = yield* settled(target);
     const reviewed = yield* revision(record, target.revisionId);
     const preparation = record.preparation;
@@ -567,23 +248,19 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
       record.status !== "prepared" ||
       preparation === undefined ||
       preparation.preparationId !== target.preparationId ||
-      !validWorkspaceId(target.preparationId)
+      !Store.validWorkspaceId(target.preparationId)
     )
-      return yield* workspaceFailure("integrate", "Tested preparation is stale or unknown.");
+      return yield* Process.workspaceFailure("integrate", "Tested preparation is stale or unknown.");
     const { repository } = record;
     const { sourceRoot } = record.handle;
     // Rechecked here, since a bit set after preparation hides edits made since.
     const selected = reviewed.changedPaths;
     yield* refuseHiddenLocalEdits(sourceRoot, "integrate", selected);
-    const reviewedTree = yield* treeOf(repository, target.revisionId);
-    const workerTree = yield* captureWorker(record);
+    const reviewedTree = yield* Capture.treeOf(repository, target.revisionId);
+    const workerTree = yield* Capture.captureWorker(record);
     const preparedRoot = prepared(record, target.preparationId);
-    const preparedCapture = yield* captureWorker(
-      record,
-      preparedRoot,
-      record.preparedTree ?? record.baseline,
-    );
-    const before = yield* captureSource(record);
+    const preparedCapture = yield* Capture.captureWorker(record, preparedRoot, record.preparedTree ?? record.baseline);
+    const before = yield* Capture.captureSource(record);
     const identity = yield* sourceIdentity(sourceRoot);
     const { parentTree, preparedTree } = record;
     if (
@@ -594,255 +271,133 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
       identity.head !== record.sourceHead ||
       identity.index !== record.sourceIndex
     )
-      return yield* workspaceFailure(
-        "integrate",
-        "Worker, test tree, source branch or index changed; review and test again.",
-      );
+      return yield* Process.workspaceFailure("integrate", "Worker, test tree, source branch or index changed; review and test again.");
     // Parent edits to files the proposal doesn't touch are kept as they are; edits to a touched
     // file would be overwritten or merged untested, so they refuse.
-    const drifted =
-      before.tree === parentTree ? [] : yield* changedBetween(repository, parentTree, before.tree);
+    const drifted = before.tree === parentTree ? [] : yield* Capture.changedPaths(repository, parentTree, before.tree);
     const touched = new Set(selected);
     const touchedDrift = Arr.filter(drifted, (name) => touched.has(name));
-    if (touchedDrift.length > 0) return yield* touchedParentDrift(touchedDrift);
+    if (touchedDrift.length > 0) return yield* Integration.touchedParentDrift(touchedDrift);
     const untouchedDriftPaths = Arr.filter(drifted, (name) => !touched.has(name));
     // Only what the tested tree changes in the parent's files is written, through a scratch
     // index, so untouched parent edits and the parent's index stay as they are.
-    const changes = yield* changedEntries(repository, parentTree, preparedTree);
-    yield* refuseUntestedTargets(sourceRoot, changes);
+    const changes = yield* Capture.changedEntries(repository, parentTree, preparedTree);
+    yield* Integration.refuseUntestedTargets(sourceRoot, changes);
     yield* saveWorkspaceRecord(registry, { ...record, status: "integrating" });
-    const integrated: WorkspaceRecord = { ...record, status: "integrated" };
-    yield* writeChanges(record, directory(record), preparedTree, changes).pipe(
+    const integrated: Model.WorkspaceRecord = { ...record, status: "integrated" };
+    yield* Integration.writeChanges(record, preparedTree, changes).pipe(
       Effect.andThen(saveWorkspaceRecord(registry, integrated)),
       Effect.mapError(stoppedMidIntegration),
     );
     const treeRemovalFailed = target.retainTrees
       ? false
-      : yield* removeWorkspaceTrees(registry, integrated, { beforeRemove }).pipe(
+      : yield* removeWorkspaceTrees(registry, integrated, beforeRemove).pipe(
           Effect.tapError((error) =>
-            Effect.logWarning(`Integrated workspace trees remain on disk: ${error.message}`).pipe(
-              Effect.annotateLogs("workspaceId", target.workspaceId),
-            ),
+            Effect.logWarning(`Integrated workspace trees remain on disk: ${error.message}`).pipe(Effect.annotateLogs("workspaceId", target.workspaceId)),
           ),
           Effect.isFailure,
         );
-    return {
-      record: integrated,
-      workerRoot: worker(record),
-      untouchedDriftPaths,
-      treeRemovalFailed,
-    };
+    return { record: integrated, workerRoot: worker(record), untouchedDriftPaths, treeRemovalFailed };
   }, locked);
 
-  const revise = Effect.fn("GitWorkspaceEngine.revise")(function* (target: WorkspaceSettledTarget) {
+  const revise = Effect.fn("GitWorkspaceEngine.revise")(function* (target: Model.WorkspaceSettledTarget) {
     const record = yield* settled(target);
-    if (!OPEN_WORKSPACE_STATUSES.has(record.status))
-      return yield* workspaceFailure(
-        "revise",
-        "Workspace cannot be reopened in its current state.",
-      );
-    const next = reopenedWorkspaceRecord(record);
+    if (!Model.OPEN_WORKSPACE_STATUSES.has(record.status))
+      return yield* Process.workspaceFailure("revise", "Workspace cannot be reopened in its current state.");
+    const next = Model.reopenedWorkspaceRecord(record);
     yield* saveWorkspaceRecord(registry, next);
     return next.handle;
   }, locked);
-  const discard = Effect.fn("GitWorkspaceEngine.discard")(function* (
-    target: WorkspaceSettledTarget,
-  ) {
+  const discard = Effect.fn("GitWorkspaceEngine.discard")(function* (target: Model.WorkspaceSettledTarget) {
     const record = yield* settled(target);
-    // A stopped integration is undone first; until that succeeds the record stays mid-integration.
-    if (record.status === "integrating") yield* rollbackIntegration(record, directory(record));
-    yield* removeWorkspaceTrees(registry, record, { beforeRemove });
-    yield* saveWorkspaceRecord(registry, { ...record, status: "discarded" });
+    yield* discardRecord(registry, record, beforeRemove);
     owned.delete(target.workspaceId);
     return undefined;
   }, locked);
-  const { discardOrphan, adopt, endedOwners, sweepCandidates, sweepOrphan } =
-    orphanWorkspaceOperations({
-      registry,
-      locks,
-      lockDirectory,
-      owned,
-      ownerPresence,
-      managedRecord,
-      workerTree: (record) => captureWorker(record).pipe(Effect.map(({ tree }) => tree)),
-      freezeAnew: (record) =>
-        freezeRecord({ ...unpreparedWorkspaceRecord(record), status: "active" }).pipe(
-          Effect.map((frozen) => frozen.record),
-        ),
-      beforeRemove,
-      locked,
-    });
-  const rebase = Effect.fn("GitWorkspaceEngine.rebase")(function* (target: WorkspaceSettledTarget) {
+  const rebase = Effect.fn("GitWorkspaceEngine.rebase")(function* (target: Model.WorkspaceSettledTarget) {
     return yield* rebaseWorkspace(registry, yield* settled(target), beforeRemove);
   }, locked);
-  const collectGarbage = Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    return yield* collectWorkspaceRecords(registry, {
-      now,
-      owned: (workspaceId) => owned.has(workspaceId),
-      locks,
-      lockDirectory,
-      beforeRemove,
-    });
-  });
   // The tree a WorktreeCreate run targets, checked under the locks before any hook starts.
-  const createHookTree = Effect.fn("GitWorkspaceEngine.createHookTree")(function* (
-    target: WorkspaceHookTarget,
-  ) {
+  const createHookTree = Effect.fn("GitWorkspaceEngine.createHookTree")(function* (target: Model.WorkspaceHookTarget) {
     const record = yield* checked(target);
     const preparation = target.preparationId;
-    if (
-      preparation === undefined
-        ? record.status !== "active"
-        : record.status !== "prepared" || record.preparation?.preparationId !== preparation
-    )
-      return yield* workspaceFailure("hook", "The hook's tree is stale or unavailable.");
-    return {
-      root: preparation === undefined ? worker(record) : prepared(record, preparation),
-      sourceCwd: record.handle.sourceCwd,
-    };
+    if (preparation === undefined ? record.status !== "active" : record.status !== "prepared" || record.preparation?.preparationId !== preparation)
+      return yield* Process.workspaceFailure("hook", "The hook's tree is stale or unavailable.");
+    return { root: preparation === undefined ? worker(record) : prepared(record, preparation), handle: record.handle };
   }, locked);
   // Withdraws a preparation whose WorktreeCreate hooks failed or were interrupted, so its
   // untested tree can never be integrated.
-  const withdrawPreparation = Effect.fn("GitWorkspaceEngine.withdrawPreparation")(function* (
-    target: WorkspaceHookTarget,
-    preparationId: string,
-  ) {
+  const withdrawPreparation = Effect.fn("GitWorkspaceEngine.withdrawPreparation")(function* (target: Model.WorkspaceHookTarget, preparationId: string) {
     const record = yield* checked(target);
-    if (record.status !== "prepared" || record.preparation?.preparationId !== preparationId)
-      return undefined;
+    if (record.status !== "prepared" || record.preparation?.preparationId !== preparationId) return undefined;
     // Failed hooks leave the reviewed revision frozen, with nothing to integrate.
-    const frozen = unpreparedWorkspaceRecord(record);
+    const frozen = Model.unpreparedWorkspaceRecord(record);
     yield* saveWorkspaceRecord(registry, frozen);
-    yield* removePreparation(frozen, preparationId);
+    yield* Trees.removePreparation(registry, frozen, preparationId, beforeRemove);
     return undefined;
   }, locked);
   /**
-   * Runs the WorktreeCreate hooks in order, stopping at the first failure. They can run for up
-   * to an hour each, so they hold neither this process's operation gate nor the checkout's store
-   * lock; the coordinator keeps the workspace busy meanwhile. The runner kills a hook's process
-   * group once it times out or is interrupted, and a group it can't confirm stopped is a logged
-   * warning that fails no hook. A failed or interrupted run in a prepared tree withdraws the
+   * Runs the WorktreeCreate hooks in order, stopping at the first failure. They can run for up to an hour each, so they hold neither this process's operation
+   * gate nor the checkout's store lock; the coordinator keeps the workspace busy meanwhile. The runner kills a hook's process group once it times out or is
+   * interrupted, and a group it can't confirm stopped is a logged warning that fails no hook. A failed or interrupted run in a prepared tree withdraws the
    * preparation.
    */
   const runCreateHooks = Effect.fn("GitWorkspaceEngine.runCreateHooks")(function* (
-    target: WorkspaceHookTarget & {
-      readonly hooks: ReadonlyArray<WorktreeHook>;
-      readonly runId?: string | undefined;
-    },
+    target: Model.WorkspaceHookTarget & { readonly hooks: ReadonlyArray<WorktreeHook>; readonly runId?: string | undefined },
   ) {
-    const run = (root: string, sourceCwd: string) =>
-      Effect.forEach(
-        target.hooks,
-        (hook) =>
-          runWorktreeHook(hook, {
-            event: "WorktreeCreate",
-            workspaceId: target.workspaceId,
-            worktreePath: root,
-            sourceCwd,
-            kind: worktreeKind(root),
-            runId: target.runId,
-          }).pipe(
-            Effect.mapError((error) =>
-              WorkspaceError.make({ operation: "hook", message: error.message }),
-            ),
-          ),
-        { discard: true },
-      );
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const { root, sourceCwd } = yield* restore(gate(createHookTree(target)));
-        const exit = yield* restore(run(root, sourceCwd)).pipe(Effect.exit);
+        const { root, handle } = yield* restore(gate(createHookTree(target)));
+        const exit = yield* restore(Trees.runHooks(target.hooks, "WorktreeCreate", handle, root, target.runId)).pipe(Effect.exit);
         const preparationId = target.preparationId;
         if (Exit.isFailure(exit) && preparationId !== undefined)
           yield* gate(withdrawPreparation(target, preparationId)).pipe(
             Effect.catch((error) =>
-              Effect.logWarning(`A preparation whose hooks failed remains: ${error.message}`).pipe(
-                Effect.annotateLogs("workspaceId", target.workspaceId),
-              ),
+              Effect.logWarning(`A preparation whose hooks failed remains: ${error.message}`).pipe(Effect.annotateLogs("workspaceId", target.workspaceId)),
             ),
           );
         return yield* exit;
       }),
     );
   });
-  // Compares the worker tree with its baseline, storing no commit.
-  const workerChanges = Effect.fn("GitWorkspaceEngine.workerChanges")(function* (
-    record: WorkspaceRecord,
-  ) {
-    const snapshot = yield* captureWorker(record);
-    const changedPaths =
-      snapshot.tree === (yield* treeOf(record.repository, record.baseline))
-        ? []
-        : yield* changedBetween(record.repository, record.baseline, snapshot.tree);
+  // Hooks compare against what was provisioned; inspection compares against the baseline.
+  // A rebuilt worker already includes the reapplied changes, but still uses its baseline
+  // to decide which included files are private.
+  const workerChanges = Effect.fn("GitWorkspaceEngine.workerChanges")(function* (record: Model.WorkspaceRecord, expected?: string, preparation?: string) {
+    const { repository, baseline } = record;
+    const snapshot =
+      preparation === undefined ? yield* Capture.captureWorker(record) : yield* Capture.captureWorker(record, prepared(record, preparation), expected);
+    const unchanged = snapshot.tree === (expected ?? (yield* Capture.treeOf(repository, baseline)));
+    const changedPaths = unchanged ? [] : yield* Capture.changedPaths(repository, expected ?? baseline, snapshot.tree);
     return { snapshot, changedPaths };
   });
   // WorktreeCreate hooks may only add ignored files such as dependencies (or credential files,
   // which captures leave out); anything else would enter the worker's proposal or invalidate
   // the prepared tree.
-  const hookChanges = Effect.fn("GitWorkspaceEngine.hookChanges")(function* (
-    target: WorkspaceHookTarget,
-  ) {
+  const hookChanges = Effect.fn("GitWorkspaceEngine.hookChanges")(function* (target: Model.WorkspaceHookTarget) {
     const record = yield* checked(target);
     const preparation = target.preparationId;
-    if (preparation === undefined) {
-      if (record.status !== "active")
-        return yield* workspaceFailure("hook", "Only an active workspace's worker runs hooks.");
-      if (record.rebasedTree === undefined) return (yield* workerChanges(record)).changedPaths;
-      // A rebuilt worker already differs from its baseline by the reapplied changes.
-      const snapshot = yield* captureWorker(record);
-      if (snapshot.tree === record.rebasedTree) return [];
-      return yield* changedBetween(record.repository, record.rebasedTree, snapshot.tree);
-    }
-    if (
-      record.status !== "prepared" ||
-      record.preparation?.preparationId !== preparation ||
-      record.preparedTree === undefined
-    )
-      return yield* workspaceFailure("hook", "Preparation is stale or unknown.");
-    const snapshot = yield* captureWorker(
-      record,
-      prepared(record, preparation),
-      record.preparedTree,
-    );
-    if (snapshot.tree === record.preparedTree) return [];
-    return yield* changedBetween(record.repository, record.preparedTree, snapshot.tree);
+    if (preparation === undefined && record.status !== "active")
+      return yield* Process.workspaceFailure("hook", "Only an active workspace's worker runs hooks.");
+    if (preparation !== undefined && (record.status !== "prepared" || record.preparation?.preparationId !== preparation || record.preparedTree === undefined))
+      return yield* Process.workspaceFailure("hook", "Preparation is stale or unknown.");
+    const expected = preparation === undefined ? record.rebasedTree : record.preparedTree;
+    return (yield* workerChanges(record, expected, preparation)).changedPaths;
   }, locked);
   // Captures the worker tree like freeze, but records no revision.
-  const inspectWorkerChanges = Effect.fn("GitWorkspaceEngine.inspectWorkerChanges")(function* (
-    target: WorkspaceSettledTarget,
-  ) {
+  const inspectWorkerChanges = Effect.fn("GitWorkspaceEngine.inspectWorkerChanges")(function* (target: Model.WorkspaceSettledTarget) {
     const record = yield* settled(target);
-    if (!OPEN_WORKSPACE_STATUSES.has(record.status))
-      return yield* workspaceFailure("inspect", "The worker tree is no longer available.");
+    if (!Model.OPEN_WORKSPACE_STATUSES.has(record.status)) return yield* Process.workspaceFailure("inspect", "The worker tree is no longer available.");
     const { snapshot, changedPaths } = yield* workerChanges(record);
     return {
       changedPaths,
       uncapturedPaths: snapshot.droppedPaths,
-      diffStat:
-        changedPaths.length === 0
-          ? []
-          : yield* diffStat(record.repository, record.baseline, snapshot.tree),
-    } satisfies WorkspaceWorkerChanges;
+      diffStat: changedPaths.length === 0 ? [] : yield* Capture.diffStat(record.repository, record.baseline, snapshot.tree),
+    } satisfies Model.WorkspaceWorkerChanges;
   }, locked);
-  const inspect = (target: WorkspaceTarget) => checked(target, false);
+  const inspect = (target: Model.WorkspaceTarget) => checked(target, false);
   // Reading takes no lock: freeze commits the patch file before the record that names it.
-  const currentRevision = (target: WorkspaceTarget) =>
-    checked(target, false).pipe(Effect.flatMap(revisionWithDiff));
-  const listRecords = listWorkspaceRecords(registry);
-  const listAll: Effect.Effect<WorkspaceListing, WorkspaceError, SafeFile> = Effect.gen(
-    function* () {
-      const listing = yield* listRecords;
-      const ended = yield* endedOwners(listing.records);
-      return ended.length > 0 ? { ...listing, endedOwners: ended } : listing;
-    },
-  );
-  const list = (input: { readonly ownerId: string }) =>
-    listRecords.pipe(
-      Effect.map(({ records }) =>
-        Arr.filter(records, (record) => record.handle.ownerId === input.ownerId),
-      ),
-    );
+  const currentRevision = (target: Model.WorkspaceTarget) => inspect(target).pipe(Effect.flatMap((record) => Capture.revisionWithDiff(registry, record)));
   return {
     create,
     freeze,
@@ -851,18 +406,11 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
     revise,
     rebase,
     discard,
-    discardOrphan,
-    adopt,
-    sweepCandidates,
-    sweepOrphan,
-    collectGarbage,
+    ...recoveryOperations(session, beforeRemove),
     runCreateHooks,
     hookChanges,
     inspectWorkerChanges,
     inspect,
     revision: currentRevision,
-    list,
-    listRecords,
-    listAll,
   };
 });

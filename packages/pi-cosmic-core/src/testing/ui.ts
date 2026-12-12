@@ -2,9 +2,7 @@ import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { ignore, overlay, unavailable } from "./overlay.ts";
 import { plainTheme } from "./theme.ts";
 
-export const extensionUiFixture = (
-  overrides: Partial<ExtensionUIContext> = {},
-): ExtensionUIContext =>
+export const extensionUiFixture = (overrides: Partial<ExtensionUIContext> = {}): ExtensionUIContext =>
   overlay<ExtensionUIContext>(
     {
       select: () => Promise.resolve(undefined),

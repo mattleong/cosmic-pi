@@ -12,9 +12,7 @@ export const captureRestoreDeclaration = (
   declaration: JsonObject[string] | undefined,
 ): { readonly declaration: JsonObject[string] | undefined } | undefined => {
   if (declaration === undefined) return { declaration: undefined };
-  return decodeDeclaredProfileRoute(declaration)
-    ? { declaration: structuredClone(declaration) }
-    : undefined;
+  return decodeDeclaredProfileRoute(declaration) ? { declaration: structuredClone(declaration) } : undefined;
 };
 
 export const candidateJson = (value: ProfileCandidate): JsonObject => ({
@@ -27,13 +25,10 @@ export const candidateJson = (value: ProfileCandidate): JsonObject => ({
 
 export const routeJson = (route: DeclaredProfileRoute): JsonObject[string] => {
   if (route === "disabled") return route;
-  return Arr.isArray<DeclaredProfileRoute>(route)
-    ? Arr.map(route, (candidate) => candidateJson(candidate))
-    : candidateJson(route);
+  return Arr.isArray<DeclaredProfileRoute>(route) ? Arr.map(route, (candidate) => candidateJson(candidate)) : candidateJson(route);
 };
 
-export const isRecord = (value: JsonObject[string] | undefined): value is JsonObject =>
-  Predicate.isObject(value);
+export const isRecord = (value: JsonObject[string] | undefined): value is JsonObject => Predicate.isObject(value);
 
 export const stableJson = (value: JsonObject[string] | undefined): string => {
   if (Arr.isArray(value))

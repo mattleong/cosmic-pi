@@ -4,28 +4,18 @@ import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import { view } from "../tools/fixtures/tool-harness.ts";
 import { emptyUsage } from "../../src/run/model.ts";
-import {
-  backendHandleFixture,
-  makeTestSettlement,
-  runRecordFixture,
-} from "./fixtures/run-context.ts";
+import { backendHandleFixture, makeTestSettlement, runRecordFixture } from "./fixtures/run-context.ts";
 
 it.effect("process usage rechecks handle ownership inside the mutation lock", () =>
   Effect.gen(function* () {
     const lock = yield* Semaphore.make(1);
     const original = yield* backendHandleFixture({ pid: 1 });
     const replacement = yield* backendHandleFixture({ pid: 2 });
-    const record = yield* runRecordFixture({
-      process: original,
-      stoppedByParent: false,
-      view: view({ state: "running", usage: emptyUsage() }),
-    });
+    const record = yield* runRecordFixture({ process: original, stoppedByParent: false, view: view({ state: "running", usage: emptyUsage() }) });
     const settlement = yield* makeTestSettlement({ withLock: lock.withPermits(1) });
     const charge = { ...emptyUsage(), input: 10, totalTokens: 10 };
     yield* lock.take(1);
-    const pending = yield* settlement
-      .mergeProcessUsage(record, original, charge)
-      .pipe(Effect.forkChild);
+    const pending = yield* settlement.mergeProcessUsage(record, original, charge).pipe(Effect.forkChild);
     yield* Effect.yieldNow;
     record.process = replacement;
     yield* lock.release(1);

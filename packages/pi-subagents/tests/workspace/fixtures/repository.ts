@@ -54,24 +54,17 @@ export const exists = (target: string) =>
       () => false,
     ),
   );
-export const readText = (...parts: ReadonlyArray<string>) =>
-  io(() => fs.readFile(path.join(...parts), "utf8"));
-export const writeFile = (file: string, content: string | Uint8Array) =>
-  io(() => fs.writeFile(file, content));
-export const fails = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.exit(effect).pipe(Effect.map(Exit.isFailure));
-export const failureOf = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.flip(effect).pipe(Effect.orDie);
+export const readText = (...parts: ReadonlyArray<string>) => io(() => fs.readFile(path.join(...parts), "utf8"));
+export const writeFile = (file: string, content: string | Uint8Array) => io(() => fs.writeFile(file, content));
+export const fails = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.exit(effect).pipe(Effect.map(Exit.isFailure));
+export const failureOf = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flip(effect).pipe(Effect.orDie);
 
 /** A workspace service with its own scope, like another Pi session sharing the agent directory. */
 export const openWorkspaceService = (agentDirectory: string) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     const context = yield* Layer.buildWithScope(WorkspaceService.layer({ agentDirectory }), scope);
-    return {
-      service: Context.get(context, WorkspaceService),
-      close: Scope.close(scope, Exit.void),
-    };
+    return { service: Context.get(context, WorkspaceService), close: Scope.close(scope, Exit.void) };
   });
 
 /** A checkout with a session that created workspaces in it, which a test ends with `creator.close`. */
@@ -87,11 +80,7 @@ export const orphanScenario = (prefix: string, files: RepositoryFiles) =>
   });
 
 /** What the root coordinator of a later session sharing the agent directory is built from. */
-export const successorDependencies = (
-  writerLeases: WriterLeaseContract,
-  engine: WorkspaceServiceContract,
-  sourceCwd: string,
-) =>
+export const successorDependencies = (writerLeases: WriterLeaseContract, engine: WorkspaceServiceContract, sourceCwd: string) =>
   Effect.map(
     Effect.scope,
     (ownerScope): WorkspaceControlDependencies => ({
@@ -113,17 +102,13 @@ interface PendingInterrupt {
 }
 
 /** Interrupts `effect` just before a record matching `matches` is renamed into place. */
-export const interruptAtRecordSave = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-  matches: (text: string) => boolean,
-) =>
+export const interruptAtRecordSave = <A, E, R>(effect: Effect.Effect<A, E, R>, matches: (text: string) => boolean) =>
   Effect.gen(function* () {
     const rename = fs.rename;
     const pending: PendingInterrupt = {};
     const spy = vi.spyOn(fs, "rename").mockImplementation((from, to) =>
       fs.readFile(from, "utf8").then((text) => {
-        if (Fn.pipe(String(to), Str.endsWith("record.json")) && matches(text))
-          pending.interrupt?.();
+        if (Fn.pipe(String(to), Str.endsWith("record.json")) && matches(text)) pending.interrupt?.();
         return rename(from, to);
       }),
     );
@@ -134,9 +119,7 @@ export const interruptAtRecordSave = <A, E, R>(
 
 /** The prepared trees a workspace's private directory still holds. */
 export const preparedTrees = (artifact: string) =>
-  io(() => fs.readdir(artifact)).pipe(
-    Effect.map((names) => Arr.filter(names, (name) => Fn.pipe(name, Str.startsWith("prepare-")))),
-  );
+  io(() => fs.readdir(artifact)).pipe(Effect.map((names) => Arr.filter(names, (name) => Fn.pipe(name, Str.startsWith("prepare-")))));
 
 export const workspaceTarget = (handle: WorkspaceHandle) => ({
   workspaceId: handle.workspaceId,
@@ -148,50 +131,28 @@ export const workspaceTarget = (handle: WorkspaceHandle) => ({
 export const prepareIntegration = (service: WorkspaceServiceContract, handle: WorkspaceHandle) =>
   Effect.gen(function* () {
     const revision = yield* service.freeze(workspaceTarget(handle));
-    const prepared = yield* service.prepare({
-      ...workspaceTarget(handle),
-      revisionId: revision.revisionId,
-    });
-    const integration = {
-      ...workspaceTarget(handle),
-      revisionId: revision.revisionId,
-      preparationId: prepared.preparationId,
-    };
+    const prepared = yield* service.prepare({ ...workspaceTarget(handle), revisionId: revision.revisionId });
+    const integration = { ...workspaceTarget(handle), revisionId: revision.revisionId, preparationId: prepared.preparationId };
     return { revision, prepared, integration };
   });
 
 /**
- * Runs `integration` with the removal of `file` from the parent checkout failing, as a crash after
- * the checkout step would: new and changed files already hold the proposal. Returns the failure.
+ * Runs `integration` with the removal of `file` from the parent checkout failing, as a crash after the checkout step would: new and changed files already hold
+ * the proposal. Returns the failure.
  */
-export const integrateFailingRemoval = (
-  service: WorkspaceServiceContract,
-  integration: Parameters<WorkspaceServiceContract["integrate"]>[0],
-  file: string,
-) => {
+export const integrateFailingRemoval = (service: WorkspaceServiceContract, integration: Parameters<WorkspaceServiceContract["integrate"]>[0], file: string) => {
   const rm = fs.rm;
   const spy = vi
     .spyOn(fs, "rm")
     .mockImplementation((target, options) =>
-      String(target) === file
-        ? Promise.reject(Object.assign(new Error("injected"), { code: "EIO" }))
-        : rm(target, options),
+      String(target) === file ? Promise.reject(Object.assign(new Error("injected"), { code: "EIO" })) : rm(target, options),
     );
-  return failureOf(service.integrate(integration)).pipe(
-    Effect.ensuring(Effect.sync(() => spy.mockRestore())),
-  );
+  return failureOf(service.integrate(integration)).pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())));
 };
 
-/**
- * Commits `files`, then untracks `untrack` so those paths stay in history and on disk only. `layer`
- * configures the engine, such as its WorktreeRemove hooks.
- */
+/** Commits `files`, then untracks `untrack` so those paths stay in history and on disk only. `layer` configures the engine, such as its WorktreeRemove hooks. */
 export const workspaceTests =
-  (
-    files: RepositoryFiles,
-    untrack: ReadonlyArray<string> = [],
-    layer: Omit<Parameters<typeof WorkspaceService.layer>[0], "agentDirectory"> = {},
-  ) =>
+  (files: RepositoryFiles, untrack: ReadonlyArray<string> = [], layer: Omit<Parameters<typeof WorkspaceService.layer>[0], "agentDirectory"> = {}) =>
   (
     name: string,
     body: (

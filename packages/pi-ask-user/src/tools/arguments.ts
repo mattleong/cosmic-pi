@@ -9,15 +9,11 @@ import { omitBlankOptionalArguments, toolArgumentPreparer } from "pi-cosmic-core
 import type { TSchema } from "typebox";
 import { AskUserChoiceQuestionSchema } from "../questionnaire/schema.ts";
 
-const decodeArgumentsObject = Schema.decodeUnknownOption(
-  Schema.Record(Schema.String, Schema.MutableJson),
-);
+const decodeArgumentsObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.MutableJson));
 const omitBlankChoiceQuestionOptionals = omitBlankOptionalArguments(AskUserChoiceQuestionSchema);
 
 const isEmpty = (value: JsonValue): boolean =>
-  value === null ||
-  (Predicate.isString(value) && Str.trim(value).length === 0) ||
-  (Arr.isArray(value) && value.length === 0);
+  value === null || (Predicate.isString(value) && Str.trim(value).length === 0) || (Arr.isArray(value) && value.length === 0);
 
 // Blank optionals are dropped only through declared properties, not into the question union, so
 // each question gets the shape its mode selects: text questions ignore empty choices, which they
@@ -32,24 +28,15 @@ const withSelectedQuestionShapes = (args: JsonObject): JsonObject =>
   Arr.isArray(args.questions)
     ? {
         ...args,
-        questions: Arr.map(args.questions, (question) =>
-          Option.match(decodeArgumentsObject(question), {
-            onNone: () => question,
-            onSome: withSelectedShape,
-          }),
-        ),
+        questions: Arr.map(args.questions, (question) => Option.match(decodeArgumentsObject(question), { onNone: () => question, onSome: withSelectedShape })),
       }
     : args;
 
 /**
- * Pi `prepareArguments` hook for a questionnaire tool: drops null and blank optionals, including
- * unused empty choices on text questions, and reports issues only for the shape each question's
- * mode selects.
+ * Pi `prepareArguments` hook for a questionnaire tool: drops null and blank optionals, including unused empty choices on text questions, and reports issues
+ * only for the shape each question's mode selects.
  */
-export const questionnaireArgumentPreparer = <Parameters extends TSchema>(
-  name: string,
-  parameters: Parameters,
-) =>
+export const questionnaireArgumentPreparer = <Parameters extends TSchema>(name: string, parameters: Parameters) =>
   Fn.flow(
     decodeArgumentsObject,
     Option.map(withSelectedQuestionShapes),

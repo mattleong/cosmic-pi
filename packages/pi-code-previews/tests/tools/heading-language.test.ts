@@ -20,15 +20,9 @@ const heading = (name: "read" | "write", args: Record<string, string>) => {
 };
 
 test("the language reports whether the path or only the content gave it", () => {
-  expect(detectPreviewLanguage({ path: "src/a.ts" })).toEqual({
-    language: "typescript",
-    from: "path",
-  });
+  expect(detectPreviewLanguage({ path: "src/a.ts" })).toEqual({ language: "typescript", from: "path" });
   expect(detectPreviewLanguage({ path: ".env", content: "A=1" })?.from).toBe("path");
-  expect(detectPreviewLanguage({ path: "bin/deploy", content: "#!/usr/bin/env bash\n" })).toEqual({
-    language: "bash",
-    from: "content",
-  });
+  expect(detectPreviewLanguage({ path: "bin/deploy", content: "#!/usr/bin/env bash\n" })).toEqual({ language: "bash", from: "content" });
   expect(detectPreviewLanguage({ path: "fixture", content: '{"a":1}' })?.from).toBe("content");
 });
 

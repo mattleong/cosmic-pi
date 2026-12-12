@@ -5,14 +5,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import type { SubagentProjection } from "../../src/run/model.ts";
 import { yieldUntil } from "pi-cosmic-core/testing";
-import {
-  askParent,
-  awaitRuns,
-  localServiceFixture,
-  request,
-  runView,
-  withService,
-} from "./fixtures/service-harness.ts";
+import { askParent, awaitRuns, localServiceFixture, request, runView, withService } from "./fixtures/service-harness.ts";
 import { InvalidSubagentRequestError } from "../../src/run/errors.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -62,12 +55,8 @@ describe("SubagentService", () => {
       expect(conflict).toMatchObject({ code: "completion_claim_conflict" });
 
       yield* Fiber.interrupt(first);
-      const replacement = yield* awaitRuns(service, [run.id], "all_finished").pipe(
-        Effect.forkScoped,
-      );
-      expect(yield* Fiber.join(replacement)).toMatchObject([
-        { state: "completed", finalText: "Exclusively delivered.", reportStatus: "available" },
-      ]);
+      const replacement = yield* awaitRuns(service, [run.id], "all_finished").pipe(Effect.forkScoped);
+      expect(yield* Fiber.join(replacement)).toMatchObject([{ state: "completed", finalText: "Exclusively delivered.", reportStatus: "available" }]);
       const [delivered] = yield* awaitRuns(service, [run.id], "all_finished");
       expect(delivered?.reportStatus).toBe("delivered");
       expect(delivered?.finalText).toBeUndefined();
@@ -82,17 +71,12 @@ describe("SubagentService", () => {
       const run = yield* service.start(request({ name: "redacted-observation" }));
       fake.controls[0]?.settle("Report owned by the first await.");
       const [owned] = yield* awaitRuns(service, [run.id], "all_finished");
-      expect(owned).toMatchObject({
-        finalText: "Report owned by the first await.",
-        reportStatus: "available",
-      });
+      expect(owned).toMatchObject({ finalText: "Report owned by the first await.", reportStatus: "available" });
 
       const [delivered] = yield* awaitRuns(service, [run.id], "all_finished");
       expect(delivered).toMatchObject({ state: "completed", reportStatus: "delivered" });
       expect(delivered?.finalText).toBeUndefined();
-      const assistantTexts = Arr.flatMap(delivered?.sessionEvents ?? [], (event) =>
-        event.type === "assistant" ? [event.text] : [],
-      );
+      const assistantTexts = Arr.flatMap(delivered?.sessionEvents ?? [], (event) => (event.type === "assistant" ? [event.text] : []));
       expect(assistantTexts.length).toBeGreaterThan(0);
       expect(JSON.stringify(assistantTexts)).not.toContain("Report owned by the first await.");
       expect(Object.isFrozen(delivered)).toBe(true);
@@ -109,24 +93,17 @@ describe("SubagentService", () => {
       const run = yield* service.start(request({ name: "await-claim-owner" }));
       const entered = yield* Deferred.make<void>();
       const awaiting = yield* service
-        .withAwaitTerminalObservations([run.id], "all_finished", undefined, () =>
-          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
-        )
+        .withAwaitTerminalObservations([run.id], "all_finished", undefined, () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)))
         .pipe(Effect.forkScoped);
 
       fake.controls[0]?.settle("Owned report text.");
       yield* Deferred.await(entered);
-      yield* service.consumeCompletions([
-        { id: run.id, generation: 1, claimToken: "forged-owner" },
-      ]);
+      yield* service.consumeCompletions([{ id: run.id, generation: 1, claimToken: "forged-owner" }]);
       // Released unconsumed, the report still reaches the parent.
       yield* Fiber.interrupt(awaiting);
       yield* TestClock.adjust("100 millis");
       yield* yieldUntil(() => notifications.length === 1);
-      expect(notifications[0]).toMatchObject({
-        type: "completed",
-        runs: [{ id: run.id, finalText: "Owned report text." }],
-      });
+      expect(notifications[0]).toMatchObject({ type: "completed", runs: [{ id: run.id, finalText: "Owned report text." }] });
     });
   });
 
@@ -138,29 +115,17 @@ describe("SubagentService", () => {
       yield* askParent(fake.controls[0]!, projections, "question-during-await");
 
       const [attention] = yield* Fiber.join(awaiting);
-      expect(attention).toMatchObject({
-        id: run.id,
-        state: "waiting_for_parent",
-        question: { requestId: "question-during-await" },
-      });
+      expect(attention).toMatchObject({ id: run.id, state: "waiting_for_parent", question: { requestId: "question-during-await" } });
     });
   });
 
   it.effect("returns a pool writer's await once it stops while its peer keeps working", () => {
     const { fake, layer } = localServiceFixture();
     return withService(layer, function* (service) {
-      const stopped = yield* service.start(
-        request({ name: "pool-stopped", writeIntent: "writer" }),
-      );
-      const peer = yield* service.start(
-        request({ name: "awaited-pool-peer", writeIntent: "writer" }),
-      );
-      const stoppedAwait = yield* awaitRuns(service, [stopped.id], "all_finished").pipe(
-        Effect.forkScoped,
-      );
-      const peerAwait = yield* awaitRuns(service, [peer.id], "all_finished").pipe(
-        Effect.forkScoped,
-      );
+      const stopped = yield* service.start(request({ name: "pool-stopped", writeIntent: "writer" }));
+      const peer = yield* service.start(request({ name: "awaited-pool-peer", writeIntent: "writer" }));
+      const stoppedAwait = yield* awaitRuns(service, [stopped.id], "all_finished").pipe(Effect.forkScoped);
+      const peerAwait = yield* awaitRuns(service, [peer.id], "all_finished").pipe(Effect.forkScoped);
 
       yield* service.stop(stopped.id);
       expect(yield* Fiber.join(stoppedAwait)).toMatchObject([{ id: stopped.id, state: "stopped" }]);
@@ -177,9 +142,7 @@ describe("SubagentService", () => {
     return withService(layer, function* (service) {
       const first = yield* service.start(request({ name: "await-one" }));
       const second = yield* service.start(request({ name: "await-two" }));
-      const waiting = yield* awaitRuns(service, [first.id, second.id], "all_finished", (runs) =>
-        updates.push(runs),
-      ).pipe(Effect.forkScoped);
+      const waiting = yield* awaitRuns(service, [first.id, second.id], "all_finished", (runs) => updates.push(runs)).pipe(Effect.forkScoped);
       yield* yieldUntil(() => updates.length > 0);
 
       fake.controls[0]?.settle();
@@ -191,11 +154,7 @@ describe("SubagentService", () => {
       expect(Arr.map(completed, (run) => run.state)).toEqual(["completed", "completed"]);
       yield* TestClock.adjust("100 millis");
       expect(notifications).toEqual([]);
-      expect(
-        Option.exists(Arr.last(updates), (runs) =>
-          Arr.every(runs, (run) => run.state === "completed"),
-        ),
-      ).toBe(true);
+      expect(Option.exists(Arr.last(updates), (runs) => Arr.every(runs, (run) => run.state === "completed"))).toBe(true);
     });
   });
 
@@ -204,19 +163,14 @@ describe("SubagentService", () => {
     const updates: SubagentProjection["runs"][] = [];
     return withService(layer, function* (service) {
       const run = yield* service.start(request({ name: "cancelled-await" }));
-      const waiting = yield* awaitRuns(service, [run.id], "all_finished", (runs) =>
-        updates.push(runs),
-      ).pipe(Effect.forkScoped);
+      const waiting = yield* awaitRuns(service, [run.id], "all_finished", (runs) => updates.push(runs)).pipe(Effect.forkScoped);
       yield* yieldUntil(() => updates.length > 0);
       yield* Fiber.interrupt(waiting);
       fake.controls[0]?.settle();
       yield* yieldUntil(() => projections.at(-1)?.runs[0]?.state === "completed");
       yield* TestClock.adjust("100 millis");
       yield* yieldUntil(() => notifications.length === 1);
-      expect(notifications[0]).toMatchObject({
-        type: "completed",
-        runs: [{ id: run.id }],
-      });
+      expect(notifications[0]).toMatchObject({ type: "completed", runs: [{ id: run.id }] });
     });
   });
 
@@ -264,11 +218,7 @@ describe("SubagentService", () => {
       const two = yield* service.start(request({ name: "partial-two" }));
       fake.controls[0]?.settle();
       fake.controls[1]?.settle();
-      yield* yieldUntil(() =>
-        Option.exists(Arr.last(projections), (projection) =>
-          Arr.every(projection.runs, (run) => run.state === "completed"),
-        ),
-      );
+      yield* yieldUntil(() => Option.exists(Arr.last(projections), (projection) => Arr.every(projection.runs, (run) => run.state === "completed")));
       yield* TestClock.adjust("100 millis");
       yield* yieldUntil(() => batches.length === 1);
       expect(batches[0]).toEqual([
@@ -317,9 +267,7 @@ describe("SubagentService", () => {
       yield* yieldUntil(() => notifications.length > 0);
       yield* Effect.yieldNow;
       expect((yield* runView(service, run.id)).state).toBe("completed");
-      expect(
-        Arr.filter(notifications, (notification) => notification.type === "completed"),
-      ).toHaveLength(1);
+      expect(Arr.filter(notifications, (notification) => notification.type === "completed")).toHaveLength(1);
     });
   });
 });

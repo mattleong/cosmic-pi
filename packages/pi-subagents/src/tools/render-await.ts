@@ -37,13 +37,9 @@ interface AwaitHierarchy {
   readonly contextOmitted?: boolean | undefined;
 }
 
-const firstFinishedSummary = (run: AwaitProgressRun): string =>
-  `${sanitizeTerminalLine(run.name)} ${runStateLabel(run.state)} first`;
+const firstFinishedSummary = (run: AwaitProgressRun): string => `${sanitizeTerminalLine(run.name)} ${runStateLabel(run.state)} first`;
 
-const firstFinishedRun = (
-  runs: ReadonlyArray<AwaitProgressRun>,
-  until: SubagentAwaitUntil,
-): AwaitProgressRun | undefined =>
+const firstFinishedRun = (runs: ReadonlyArray<AwaitProgressRun>, until: SubagentAwaitUntil): AwaitProgressRun | undefined =>
   until === "any_finished"
     ? Fn.pipe(
         runs,
@@ -54,10 +50,7 @@ const firstFinishedRun = (
 
 const ACTIVE_STATES = ["starting", "running", "waiting_for_parent", "paused", "stopping"] as const;
 
-const stateCounts = (
-  runs: ReadonlyArray<AwaitProgressRun>,
-  states: ReadonlyArray<AwaitProgressRun["state"]>,
-): string[] =>
+const stateCounts = (runs: ReadonlyArray<AwaitProgressRun>, states: ReadonlyArray<AwaitProgressRun["state"]>): string[] =>
   Arr.flatMap(states, (state) => {
     const count = Arr.countBy(runs, (run) => run.state === state);
     return count > 0 ? [`${count} ${runStateLabel(state)}`] : [];
@@ -65,6 +58,10 @@ const stateCounts = (
 
 /** The states whose counts a compact await heading shows beside how many finished. */
 const HEADING_COUNTED_STATES = ["failed", "stopped"] as const;
+
+/** The compact counter, with the same state vocabulary and ordering as the body. */
+export const awaitedStateCounts = (cards: readonly SubagentRunCard[], total: number) =>
+  joinFacts(`${Arr.countBy(cards, (card) => card.state === "completed")}/${total} finished`, ...stateCounts(cards, HEADING_COUNTED_STATES));
 
 /** What a row's heading drew above an await body. */
 export interface AwaitHeading {
@@ -75,12 +72,10 @@ export interface AwaitHeading {
 }
 
 /**
- * An await body's totals: the first run to finish, how many finished and in which states, usage,
- * and descendants. Counts the row already shows are left out: a single awaited run's glyph is its
- * count, and a compact heading that drew its counter shows how many finished, failed, and stopped.
- * A preview heading, or a compact one too narrow for its counter, shows no counts, so its body
- * keeps the rest; while a wait runs, its run rows are a tree that states each run's own state, so
- * under a preview heading a single run's state count stays there too.
+ * An await body's totals: the first run to finish, how many finished and in which states, usage, and descendants. Counts the row already shows are left out: a
+ * single awaited run's glyph is its count, and a compact heading that drew its counter shows how many finished, failed, and stopped. A preview heading, or a
+ * compact one too narrow for its counter, shows no counts, so its body keeps the rest; while a wait runs, its run rows are a tree that states each run's own
+ * state, so under a preview heading a single run's state count stays there too.
  */
 export const formatAwaitCounters = (
   cards: ReadonlyArray<SubagentRunCard>,
@@ -113,15 +108,9 @@ export const formatAwaitCounters = (
   );
 };
 
-const progressRuns = (
-  runs: ReadonlyArray<AwaitProgressRun>,
-  contextRuns: ReadonlyArray<AwaitProgressRun>,
-) => {
+const progressRuns = (runs: ReadonlyArray<AwaitProgressRun>, contextRuns: ReadonlyArray<AwaitProgressRun>) => {
   const awaitedIds = new Set(Arr.map(runs, (run) => run.id));
-  return {
-    awaitedIds,
-    allRuns: [...runs, ...Arr.filter(contextRuns, (run) => !awaitedIds.has(run.id))],
-  };
+  return { awaitedIds, allRuns: [...runs, ...Arr.filter(contextRuns, (run) => !awaitedIds.has(run.id))] };
 };
 
 /** One line: how many awaited runs finished, their states, usage, and descendants. */
@@ -187,9 +176,7 @@ export const syncAwaitProgressTicker = (
   const shouldAnimate =
     isPartial &&
     (details?.action === "start" ||
-      (details?.action === "await" &&
-        details.cancelled !== true &&
-        Arr.some(details.cards, (run) => run.state === "starting" || run.state === "running")));
+      (details?.action === "await" && details.cancelled !== true && Arr.some(details.cards, (run) => run.state === "starting" || run.state === "running")));
   if (shouldAnimate) {
     context.state.piSubagentsAwaitInvalidate = context.invalidate;
     if (!context.state.piSubagentsAwaitTicker) {
@@ -226,15 +213,10 @@ const LIVE_CHILD_STATUS: Readonly<Record<SubagentRunCard["state"], CompactStatus
 };
 
 /**
- * A wait's run tree as the live calls beneath its collapsed compact row: each run with its state
- * and current tool, descendants marked, in tree order. A run's own problems are the row's issues,
- * so its entry carries none. Elapsed time shows once a run ends, since the row redraws only when
- * the wait reports progress.
+ * A wait's run tree as the live calls beneath its collapsed compact row: each run with its state and current tool, descendants marked, in tree order. A run's
+ * own problems are the row's issues, so its entry carries none. Elapsed time shows once a run ends, since the row redraws only when the wait reports progress.
  */
-export const awaitLiveChildren = (
-  cards: ReadonlyArray<SubagentRunCard>,
-  awaitedRunIds: ReadonlySet<string>,
-): NonNullable<CompactSummary["children"]> => {
+export const awaitLiveChildren = (cards: ReadonlyArray<SubagentRunCard>, awaitedRunIds: ReadonlySet<string>): NonNullable<CompactSummary["children"]> => {
   const entries = Arr.map(projectRunCardTree(cards), ({ run }): CompactChild => {
     const ended = run.endedAt !== undefined && run.startedAt !== undefined;
     return {
@@ -249,8 +231,8 @@ export const awaitLiveChildren = (
 };
 
 /**
- * A wait in progress: the muted totals, then one row per run of the awaited tree with its state,
- * current tool, and timing. Routes and usage per run stay in the settled result's expansion.
+ * A wait in progress: the muted totals, then one row per run of the awaited tree with its state, current tool, and timing. Routes and usage per run stay in the
+ * settled result's expansion.
  */
 export const renderAwaitProgressComponent = (
   cards: ReadonlyArray<SubagentRunCard>,
@@ -265,22 +247,13 @@ export const renderAwaitProgressComponent = (
     const frame = spinnerFrameAt(synchronousNow());
     const counters = formatAwaitCounters(cards, hierarchy, until, { heading: heading?.() });
     return [
-      ...(counters
-        ? factRowLines([[counters, "muted"]], safeWidth, theme, expanded, { wholeFacts: true })
-        : []),
-      ...(hierarchy.contextOmitted
-        ? [clipToWidth(theme.fg("dim", DESCENDANTS_OMITTED), safeWidth)]
-        : []),
+      ...(counters ? factRowLines([[counters, "muted"]], safeWidth, theme, expanded, { wholeFacts: true }) : []),
+      ...(hierarchy.contextOmitted ? [clipToWidth(theme.fg("dim", DESCENDANTS_OMITTED), safeWidth)] : []),
       ...Arr.flatMap(projectRunCardTree(cards), (row) => {
         const run = row.run;
         const branch = runTreeBranch(row);
         const glyph = runStateGlyph(run.state, frame);
-        const status = Fn.pipe(
-          [run.currentTool, runTiming(run)],
-          Arr.filter(isTextFragment),
-          Arr.map(sanitizeTerminalLine),
-          Arr.join(" · "),
-        );
+        const status = Fn.pipe([run.currentTool, runTiming(run)], Arr.filter(isTextFragment), Arr.map(sanitizeTerminalLine), Arr.join(" · "));
         // A wrapped run's facts hang beneath its name.
         return factRowLines(
           [

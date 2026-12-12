@@ -30,11 +30,7 @@ export const SCRIPT = {
   holdTask: "SCRIPT_HOLD_UNTIL_ABORTED",
 } as const;
 
-export const ScriptedObservation = Schema.Struct({
-  prompt: Schema.String,
-  systemPrompt: Schema.String,
-  tools: Schema.Array(Schema.String),
-});
+export const ScriptedObservation = Schema.Struct({ prompt: Schema.String, systemPrompt: Schema.String, tools: Schema.Array(Schema.String) });
 const encodeObservation = Schema.encodeEffect(Schema.fromJsonString(ScriptedObservation));
 
 const messageText = (message: Message): string => {
@@ -54,19 +50,14 @@ const reply = (messages: ReadonlyArray<Message>): Effect.Effect<AssistantMessage
   if (Fn.pipe(prompt, Str.includes(SCRIPT.resumeTask)))
     return Effect.succeed(
       fauxAssistantMessage(
-        Arr.some(messages, (message) =>
-          Fn.pipe(messageText(message), Str.includes(SCRIPT.progressTask)),
-        )
+        Arr.some(messages, (message) => Fn.pipe(messageText(message), Str.includes(SCRIPT.progressTask)))
           ? SCRIPT.resumedWithHistory
           : SCRIPT.resumedWithoutHistory,
       ),
     );
   if (Fn.pipe(prompt, Str.includes(SCRIPT.progressTask)))
     return Effect.succeed(
-      fauxAssistantMessage(
-        fauxToolCall("agent_contact_parent", { kind: "progress", message: SCRIPT.progressMessage }),
-        { stopReason: "toolUse" },
-      ),
+      fauxAssistantMessage(fauxToolCall("agent_contact_parent", { kind: "progress", message: SCRIPT.progressMessage }), { stopReason: "toolUse" }),
     );
   return Effect.succeed(fauxAssistantMessage("Unscripted prompt."));
 };
@@ -82,25 +73,17 @@ const observe = (file: string, messages: ReadonlyArray<Message>) =>
   );
 
 /**
- * Credential-free model for real Pi child processes. Each reply is chosen from the transcript, and
- * each request's prompt, system prompt, and active tools are appended to the agent directory.
+ * Credential-free model for real Pi child processes. Each reply is chosen from the transcript, and each request's prompt, system prompt, and active tools are
+ * appended to the agent directory.
  */
 export default function scriptedPiProvider(pi: ExtensionAPI): void {
   const observations = path.join(getAgentDir(), SCRIPTED_OBSERVATIONS_FILE);
-  const faux = fauxProvider({
-    provider: SCRIPTED_PROVIDER,
-    models: [{ id: "child", reasoning: true }],
-  });
-  const step = (
-    context: { readonly messages: ReadonlyArray<Message> },
-    options?: { readonly signal?: AbortSignal },
-  ) =>
+  const faux = fauxProvider({ provider: SCRIPTED_PROVIDER, models: [{ id: "child", reasoning: true }] });
+  const step = (context: { readonly messages: ReadonlyArray<Message> }, options?: { readonly signal?: AbortSignal }) =>
     Effect.runPromiseExit(
       observe(observations, context.messages).pipe(Effect.andThen(reply(context.messages))),
       options?.signal ? { signal: options.signal } : undefined,
-    ).then((exit) =>
-      Exit.isSuccess(exit) ? exit.value : fauxAssistantMessage("", { stopReason: "aborted" }),
-    );
+    ).then((exit) => (Exit.isSuccess(exit) ? exit.value : fauxAssistantMessage("", { stopReason: "aborted" })));
   faux.setResponses(Array.from({ length: 64 }, () => step));
   pi.registerProvider(faux.provider);
 }

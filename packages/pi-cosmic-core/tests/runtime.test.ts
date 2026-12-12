@@ -12,12 +12,8 @@ it.effect("keeps Effect log output off the TTY console", () =>
       Effect.sync(() => makePiManagedRuntime(extensionApiFixture({}), Layer.empty)),
       (managed) => Effect.promise(() => managed.dispose()),
     );
-    yield* Effect.promise(() =>
-      runtime.run(Effect.logWarning("Subscription usage recovery: refresh_failed.")),
-    );
-    yield* Effect.logWarning("standalone host logger must stay off the TTY").pipe(
-      Effect.provide(piHostLoggerLayer),
-    );
+    yield* Effect.promise(() => runtime.run(Effect.logWarning("Subscription usage recovery: refresh_failed.")));
+    yield* Effect.logWarning("standalone host logger must stay off the TTY").pipe(Effect.provide(piHostLoggerLayer));
     expect(consoleCalls()).toBe(0);
   }),
 );

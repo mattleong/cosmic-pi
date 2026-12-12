@@ -9,16 +9,11 @@ const queries = makeSessionCapabilityProtocol({ version: 1 });
 
 const discoverOpener = (open: () => Promise<boolean> | string) => {
   const { events } = eventBus();
-  events.on(ACTIVITY_VIEW_DISCOVER, (data) =>
-    queries
-      .normalizeQuery(data)
-      ?.respond({ version: 1, sessionId: "session", hostToken: {}, open }),
-  );
+  events.on(ACTIVITY_VIEW_DISCOVER, (data) => queries.normalizeQuery(data)?.respond({ version: 1, sessionId: "session", hostToken: {}, open }));
   return discoverActivityView(events, "session");
 };
 
-const opening = (view: ReturnType<typeof discoverOpener>) =>
-  Effect.tryPromise(() => view?.open("tasks") ?? Promise.resolve(false));
+const opening = (view: ReturnType<typeof discoverOpener>) => Effect.tryPromise(() => view?.open("tasks") ?? Promise.resolve(false));
 
 describe("activity view discovery", () => {
   it.effect("opens through a valid foreign opener", () =>

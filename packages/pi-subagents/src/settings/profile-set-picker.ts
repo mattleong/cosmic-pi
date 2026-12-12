@@ -9,29 +9,14 @@ import { listDetailMotionFromAction } from "pi-cosmic-ui/manager/list-detail";
 import { ListDetailShell } from "pi-cosmic-ui/manager/list-detail-shell";
 import type { SubagentConfigScope } from "../config/store.ts";
 import { isListMotion, nextListMotionIndex } from "pi-cosmic-ui/manager/list-navigation";
-import {
-  SCOPE_LABELS,
-  type PersistentProfileSetRef,
-  type ProfileSettingsInspection,
-} from "./profile-route-editor.ts";
-import {
-  initialProfileSetPickerIndex,
-  isSelectableProfileSetEntry,
-  profileSetPickerEntries,
-  qualifiedProfileSetLabel,
-  type ProfileSetPickerEntry,
-  type SelectableProfileSetEntry,
-} from "./ui/profile-set-picker-model.ts";
+import { SCOPE_LABELS, type PersistentProfileSetRef, type ProfileSettingsInspection } from "./profile-route-editor.ts";
+import * as Picker from "./ui/profile-set-picker-model.ts";
 import type { ProfileEditorModels } from "./ui/profile-workspace-model.ts";
 import type { DashboardPrompt } from "./ui/profile-dashboard-render.ts";
 import { PROFILE_SET_SHORTCUTS, renderProfileSetPicker } from "./ui/profile-set-picker-render.ts";
 import { selectChoice } from "./ui/profile-workspace-selectors.ts";
 import { withoutNavigationKeys } from "./ui/profile-workspace-keys.ts";
-import {
-  SearchableSelectPage,
-  type SearchableSelectPageChoice,
-  type SearchableSelectPageOptions,
-} from "pi-cosmic-ui/manager/searchable-select";
+import { SearchableSelectPage, type SearchableSelectPageChoice } from "pi-cosmic-ui/manager/searchable-select";
 
 export type ProfileSetPickerAction =
   | { readonly action: "use-current"; readonly target: PersistentProfileSetRef }
@@ -59,9 +44,7 @@ const menuChoice = (
   ...(disabledHint && { enabled: false, disabledReason: description, disabledHint }),
 });
 
-const savedSetMenuChoices = (
-  entry: SelectableProfileSetEntry,
-): ReadonlyArray<SearchableSelectPageChoice<ProfileSetPickerAction>> => {
+const savedSetMenuChoices = (entry: Picker.SelectableProfileSetEntry): ReadonlyArray<SearchableSelectPageChoice<ProfileSetPickerAction>> => {
   const project = entry.scope === "project";
   const clearDefault = menuChoice(
     { action: "clear-scope-default", scope: entry.scope },
@@ -77,9 +60,7 @@ const savedSetMenuChoices = (
   const makeDefault = menuChoice(
     { action: "make-default", target },
     "Make default for new sessions",
-    project
-      ? "Use this set in new sessions for this project"
-      : "Use this set in new sessions without a Project default",
+    project ? "Use this set in new sessions for this project" : "Use this set in new sessions without a Project default",
   );
   return [
     ...(entry.scopeDefault ? [clearDefault] : entry.invalid ? [] : [makeDefault]),
@@ -92,65 +73,33 @@ const savedSetMenuChoices = (
     menuChoice(
       { action: "delete", target },
       "Delete",
-      entry.scopeDefault
-        ? "Stop using this set as the default before deleting it"
-        : "Delete this saved set. Current session will not change",
+      entry.scopeDefault ? "Stop using this set as the default before deleting it" : "Delete this saved set. Current session will not change",
       entry.scopeDefault ? "clear default first" : undefined,
     ),
   ];
 };
 
-const savedSetMenuPage = (
-  entry: SelectableProfileSetEntry,
-  host: Omit<
-    SearchableSelectPageOptions<ProfileSetPickerAction>,
-    "breadcrumb" | "title" | "subtitle" | "choices"
-  >,
-): SearchableSelectPage<ProfileSetPickerAction> =>
-  new SearchableSelectPage({
-    ...host,
-    breadcrumb: "Saved profiles › Actions",
-    title:
-      entry.kind === "set"
-        ? `Actions · ${qualifiedProfileSetLabel(entry.ref)}`
-        : `${SCOPE_LABELS[entry.scope]} default`,
-    subtitle:
-      entry.kind === "invalid-default"
-        ? entry.description
-        : entry.scope === "project"
-          ? "New sessions in this project use its default, else Global"
-          : "New sessions without a Project default use Global, else built-ins",
-    choices: savedSetMenuChoices(entry),
-    emptyText: "No matching actions",
-  });
-
 /**
- * The Saved profiles tab: saved sets grouped by scope beside a read-only preview of the selected
- * set. The shared shell owns pane focus, the selection, the preview's scrolling, and the panes'
- * arrangement; Enter edits the selected set from either pane.
+ * The Saved profiles tab: saved sets grouped by scope beside a read-only preview of the selected set. The shared shell owns pane focus, the selection, the
+ * preview's scrolling, and the panes' arrangement; Enter edits the selected set from either pane.
  */
 export class ProfileSetPickerComponent implements Component, Focusable {
-  private allEntries: ReadonlyArray<ProfileSetPickerEntry>;
+  private allEntries: ReadonlyArray<Picker.ProfileSetPickerEntry>;
   private query = "";
   private searching = false;
   private hintsExpanded = false;
   // The preview opens at its first line whenever it shows another set.
   private previewAtTop = true;
   private menu: SearchableSelectPage<ProfileSetPickerAction> | undefined;
-  private message:
-    | { readonly kind: "info" | "warning" | "error"; readonly text: string }
-    | undefined;
+  private message: { readonly kind: "info" | "warning" | "error"; readonly text: string } | undefined;
   private readonly shell = new ListDetailShell();
   private options: ProfileSetPickerOptions;
   private disposed = false;
   private focusState = false;
 
   constructor(options: ProfileSetPickerOptions) {
-    this.options = {
-      ...options,
-      matchesKeybinding: withoutNavigationKeys(options.matchesKeybinding),
-    };
-    this.allEntries = profileSetPickerEntries(options.inspection, options.projectTrusted);
+    this.options = { ...options, matchesKeybinding: withoutNavigationKeys(options.matchesKeybinding) };
+    this.allEntries = Picker.profileSetPickerEntries(options.inspection, options.projectTrusted);
     this.reset();
   }
 
@@ -179,36 +128,32 @@ export class ProfileSetPickerComponent implements Component, Focusable {
   updateInspection(inspection: ProfileSettingsInspection, projectTrusted: boolean): void {
     if (this.disposed) return;
     this.options = { ...this.options, inspection, projectTrusted };
-    this.allEntries = profileSetPickerEntries(inspection, projectTrusted);
+    this.allEntries = Picker.profileSetPickerEntries(inspection, projectTrusted);
     if (this.shell.reconcile(this.ids()).changed) this.previewAtTop = true;
     this.menu = undefined;
   }
 
   /** Entries the filter keeps, notes included, in display order. */
-  private entries(): ReadonlyArray<ProfileSetPickerEntry> {
+  private entries(): ReadonlyArray<Picker.ProfileSetPickerEntry> {
     const query = Fn.pipe(this.query, Str.trim, Str.toLocaleLowerCase());
     if (!query) return this.allEntries;
     return Arr.filter(
       this.allEntries,
       (entry) =>
-        isSelectableProfileSetEntry(entry) &&
-        Fn.pipe(
-          `${entry.label} ${entry.description} ${entry.scope}`,
-          Str.toLocaleLowerCase(),
-          Str.includes(query),
-        ),
+        Picker.isSelectableProfileSetEntry(entry) &&
+        Fn.pipe(`${entry.label} ${entry.description} ${entry.scope}`, Str.toLocaleLowerCase(), Str.includes(query)),
     );
   }
 
-  private selectable(): ReadonlyArray<SelectableProfileSetEntry> {
-    return Arr.filter(this.entries(), isSelectableProfileSetEntry);
+  private selectable(): ReadonlyArray<Picker.SelectableProfileSetEntry> {
+    return Arr.filter(this.entries(), Picker.isSelectableProfileSetEntry);
   }
 
   private ids(): ReadonlyArray<string> {
     return Arr.map(this.selectable(), (entry) => entry.key);
   }
 
-  private selected(): SelectableProfileSetEntry | undefined {
+  private selected(): Picker.SelectableProfileSetEntry | undefined {
     return this.selectable()[this.shell.state.selected];
   }
 
@@ -220,9 +165,8 @@ export class ProfileSetPickerComponent implements Component, Focusable {
   private reset(searching = false): void {
     this.searching = searching;
     this.query = "";
-    this.select(searching ? 0 : initialProfileSetPickerIndex(this.selectable()));
-    if (this.shell.state.pane === "detail")
-      this.shell.applyMotion("back", { rowCount: 0, hasSelection: false });
+    this.select(searching ? 0 : Picker.initialProfileSetPickerIndex(this.selectable()));
+    if (this.shell.state.pane === "detail") this.shell.applyMotion("back", { rowCount: 0, hasSelection: false });
     if (searching) this.message = undefined;
   }
 
@@ -237,27 +181,28 @@ export class ProfileSetPickerComponent implements Component, Focusable {
 
   private activate(action: "edit" | "use-current"): void {
     const entry = this.selected();
-    if (entry?.kind !== "set") {
-      this.openActions();
-      return;
-    }
-    if (entry.invalid && (action === "use-current" || !entry.repairable)) {
-      this.setMessage("warning", entry.description);
-      return;
-    }
+    if (entry?.kind !== "set") return this.openActions();
+    if (entry.invalid && (action === "use-current" || !entry.repairable)) return this.setMessage("warning", entry.description);
     this.options.close({ action, target: entry.ref });
   }
 
   private openActions(): void {
     const entry = this.selected();
-    if (!entry) {
-      this.setMessage("info", "Save the current session as a set first.");
-      return;
-    }
+    if (!entry) return this.setMessage("info", "Save the current session as a set first.");
     this.message = undefined;
     this.shell.keymap.resetChord();
-    this.menu = savedSetMenuPage(entry, {
+    this.menu = new SearchableSelectPage({
       ...this.options,
+      breadcrumb: "Saved profiles › Actions",
+      title: entry.kind === "set" ? `Actions · ${Picker.qualifiedProfileSetLabel(entry.ref)}` : `${SCOPE_LABELS[entry.scope]} default`,
+      subtitle:
+        entry.kind === "invalid-default"
+          ? entry.description
+          : entry.scope === "project"
+            ? "New sessions in this project use its default, else Global"
+            : "New sessions without a Project default use Global, else built-ins",
+      choices: savedSetMenuChoices(entry),
+      emptyText: "No matching actions",
       select: (action) => {
         this.menu = undefined;
         this.options.close(action);
@@ -272,11 +217,8 @@ export class ProfileSetPickerComponent implements Component, Focusable {
   }
 
   private search(data: string): void {
-    const result = this.shell.keymap.resolve(data, {
-      mode: "search",
-      matchesKeybinding: this.options.matchesKeybinding,
-    });
-    if (!Predicate.isTagged(result, "Action")) {
+    const action = this.shell.keymap.action(data, "search", this.options.matchesKeybinding);
+    if (!action) {
       if (data === "\u007f" || data === "\b") this.query = Fn.pipe(this.query, Str.slice(0, -1));
       else {
         const printable = decodeFullScreenPrintable(data);
@@ -287,16 +229,8 @@ export class ProfileSetPickerComponent implements Component, Focusable {
       this.message = undefined;
       return;
     }
-    const { action } = result;
     if (isListMotion(action))
-      this.select(
-        nextListMotionIndex(
-          action,
-          this.shell.state.selected,
-          this.selectable().length,
-          pageSteps(this.options.getHeight() - 8),
-        ),
-      );
+      this.select(nextListMotionIndex(action, this.shell.state.selected, this.selectable().length, pageSteps(this.options.getHeight() - 8)));
     else if (action === "cancel") this.reset();
     else if (action === "confirm") {
       const selected = this.selected();
@@ -338,17 +272,9 @@ export class ProfileSetPickerComponent implements Component, Focusable {
     else if (action === "help") this.hintsExpanded = !this.hintsExpanded;
     else {
       const motion = listDetailMotionFromAction(action);
-      const result = motion
-        ? this.shell.applyMotion(motion, {
-            rowCount: this.selectable().length,
-            hasSelection: this.selected() !== undefined,
-          })
-        : undefined;
-      if (result && Predicate.isTagged(result, "Close")) {
-        this.options.close(undefined);
-        return;
-      }
-      if (result && Predicate.isTagged(result, "Update") && result.movedSelection) {
+      const result = motion ? this.shell.applyMotion(motion, { rowCount: this.selectable().length, hasSelection: this.selected() !== undefined }) : undefined;
+      if (Predicate.isTagged(result, "Close")) return this.options.close(undefined);
+      if (Predicate.isTagged(result, "Update") && result.movedSelection) {
         this.select(result.state.selected);
         this.message = undefined;
       }

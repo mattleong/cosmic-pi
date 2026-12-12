@@ -7,8 +7,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
-const render = (value: readonly CompactIssue[], width = 100, expanded = false) =>
-  Arr.map(renderCompactIssues(value, theme, width, expanded), stripAnsi);
+const render = (value: readonly CompactIssue[], width = 100, expanded = false) => Arr.map(renderCompactIssues(value, theme, width, expanded), stripAnsi);
 const squash = (rows: readonly string[]) => Fn.pipe(Arr.join(rows, ""), Str.replace(/\s/gu, ""));
 
 test("narrow widths wrap messages and details without clipping any text", () => {
@@ -26,9 +25,7 @@ test("narrow widths wrap messages and details without clipping any text", () => 
       const rows = render(long, width, expanded);
       expect(Arr.every(rows, (row) => visibleWidth(row) <= width)).toBe(true);
       const text = squash(rows);
-      for (const expected of expanded
-        ? [long[0]!.message, ...Str.split(long[0]!.detail!, "\n"), long[1]!.message]
-        : [long[0]!.message])
+      for (const expected of expanded ? [long[0]!.message, ...Str.split(long[0]!.detail!, "\n"), long[1]!.message] : [long[0]!.message])
         expect(text).toContain(Fn.pipe(expected, Str.replace(/\s/gu, "")));
       expect(Fn.pipe(text, Str.includes("Continue"))).toBe(expanded);
     }
@@ -37,14 +34,7 @@ test("narrow widths wrap messages and details without clipping any text", () => 
 
 test("untrusted issue text renders as inert single-line messages", () => {
   const rows = renderCompactIssues(
-    [
-      {
-        severity: "warning",
-        code: "hostile",
-        message: "first\nsecond\t\u001b[2Jthird\r",
-        detail: "detail\u001b[2J\r\nnext",
-      },
-    ],
+    [{ severity: "warning", code: "hostile", message: "first\nsecond\t\u001b[2Jthird\r", detail: "detail\u001b[2J\r\nnext" }],
     theme,
     80,
     true,
@@ -55,12 +45,7 @@ test("untrusted issue text renders as inert single-line messages", () => {
 
 test("attention issues show collapsed with the same message as expanded", () => {
   const asks: CompactIssue[] = [
-    {
-      severity: "attention",
-      code: "question",
-      message: "worker asks: Which seed file?",
-      detail: "The whole question",
-    },
+    { severity: "attention", code: "question", message: "worker asks: Which seed file?", detail: "The whole question" },
     { severity: "info", code: "hint", message: "Page 1 of 2" },
   ];
   const collapsed = squash(render(asks));

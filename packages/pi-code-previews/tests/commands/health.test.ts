@@ -19,16 +19,12 @@ afterEach(() => {
 
 const healthReport = Effect.fnUntraced(function* () {
   const notices: string[] = [];
-  const ctx = extensionContextFixture({
-    mode: "rpc",
-    ui: { notify: (message: string) => notices.push(message) },
-  });
+  const ctx = extensionContextFixture({ mode: "rpc", ui: { notify: (message: string) => notices.push(message) } });
   yield* Effect.promise(() => Promise.resolve(healthSubcommand.handler("", ctx)));
   return Str.split(Arr.join(notices, "\n"), "\n");
 });
 
-const toolRow = (lines: readonly string[], tool: string) =>
-  findOrUndefined(lines, (line) => Fn.pipe(Str.trim(line), Str.startsWith(`${tool}:`)));
+const toolRow = (lines: readonly string[], tool: string) => findOrUndefined(lines, (line) => Fn.pipe(Str.trim(line), Str.startsWith(`${tool}:`)));
 
 it.effect("health gives each tool its own row and says which changes wait for a reload", () =>
   Effect.gen(function* () {

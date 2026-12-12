@@ -27,11 +27,8 @@ const SECTION = "diff --git ";
 
 const patchSections = (patch: string) => {
   const starts: number[] = [];
-  for (let at = indexOfFrom(patch, SECTION, 0); at !== -1; at = indexOfFrom(patch, SECTION, at + 1))
-    if (at === 0 || patch[at - 1] === "\n") starts.push(at);
-  return Arr.map(starts, (start, index) =>
-    Fn.pipe(patch, Str.slice(start, starts[index + 1] ?? patch.length)),
-  );
+  for (let at = indexOfFrom(patch, SECTION, 0); at !== -1; at = indexOfFrom(patch, SECTION, at + 1)) if (at === 0 || patch[at - 1] === "\n") starts.push(at);
+  return Arr.map(starts, (start, index) => Fn.pipe(patch, Str.slice(start, starts[index + 1] ?? patch.length)));
 };
 
 const sectionStat = (path: string, section: string): WorkspaceDiffStatFile => {
@@ -47,32 +44,20 @@ const sectionStat = (path: string, section: string): WorkspaceDiffStatFile => {
       if (Fn.pipe(line, Str.startsWith("@@"))) header = false;
       else if (Fn.pipe(line, Str.startsWith("new file mode "))) change = "added";
       else if (Fn.pipe(line, Str.startsWith("deleted file mode "))) change = "deleted";
-      else if (Fn.pipe(line, Str.startsWith("old mode ")))
-        from = Fn.pipe(line, Str.slice("old mode ".length));
-      else if (Fn.pipe(line, Str.startsWith("new mode ")))
-        to = Fn.pipe(line, Str.slice("new mode ".length));
+      else if (Fn.pipe(line, Str.startsWith("old mode "))) from = Fn.pipe(line, Str.slice("old mode ".length));
+      else if (Fn.pipe(line, Str.startsWith("new mode "))) to = Fn.pipe(line, Str.slice("new mode ".length));
       else if (line === "GIT binary patch" || /^Binary files .* differ$/u.test(line)) binary = true;
     } else if (Fn.pipe(line, Str.startsWith("+"))) addedLines += 1;
     else if (Fn.pipe(line, Str.startsWith("-"))) deletedLines += 1;
   }
-  return {
-    path,
-    change,
-    binary,
-    addedLines,
-    deletedLines,
-    ...(from !== undefined && to !== undefined && { modeChange: { from, to } }),
-  };
+  return { path, change, binary, addedLines, deletedLines, ...(from !== undefined && to !== undefined && { modeChange: { from, to } }) };
 };
 
 /**
- * Per-file stats of a revision's patch, in `changedPaths` order, which `git diff` shares with
- * `git diff --name-only`; undefined when the patch's sections don't line up with those paths.
+ * Per-file stats of a revision's patch, in `changedPaths` order, which `git diff` shares with `git diff --name-only`; undefined when the patch's sections don't
+ * line up with those paths.
  */
-export const patchDiffStat = (
-  patch: string,
-  changedPaths: ReadonlyArray<string>,
-): ReadonlyArray<WorkspaceDiffStatFile> | undefined => {
+export const patchDiffStat = (patch: string, changedPaths: ReadonlyArray<string>): ReadonlyArray<WorkspaceDiffStatFile> | undefined => {
   const sections = patchSections(patch);
   if (sections.length !== changedPaths.length) return undefined;
   return Arr.map(changedPaths, (path, index) => sectionStat(path, sections[index] ?? ""));
@@ -91,8 +76,8 @@ export const pathList = (paths: ReadonlyArray<string>, limit: number) =>
   `${Arr.join(paths.slice(0, limit), ", ")}${paths.length > limit ? `, and ${paths.length - limit} more` : ""}`;
 
 /**
- * The deterministic summary that leads a revision's review text: its diffstat and changed files,
- * then the credential files it leaves out. Paging covers the summary and patch as one text.
+ * The deterministic summary that leads a revision's review text: its diffstat and changed files, then the credential files it leaves out. Paging covers the
+ * summary and patch as one text.
  */
 export const revisionSummary = (revision: WorkspaceRevision): string => {
   const stats = patchDiffStat(revision.diff, revision.changedPaths);
@@ -102,13 +87,9 @@ export const revisionSummary = (revision: WorkspaceRevision): string => {
   return Arr.join(
     [
       `SUMMARY: ${files} changed${totals ? `, +${totals.addedLines} -${totals.deletedLines}` : ""}`,
-      ...(stats === undefined
-        ? Arr.map(revision.changedPaths, (path) => `  changed ${path}`)
-        : Arr.map(stats, statLine)),
+      ...(stats === undefined ? Arr.map(revision.changedPaths, (path) => `  changed ${path}`) : Arr.map(stats, statLine)),
       ...(credentials.length > 0
-        ? [
-            `Left out on purpose (credential files the worker created; not part of the proposal): ${pathList(credentials, MAX_SUMMARY_LEFT_OUT_PATHS)}`,
-          ]
+        ? [`Left out on purpose (credential files the worker created; not part of the proposal): ${pathList(credentials, MAX_SUMMARY_LEFT_OUT_PATHS)}`]
         : []),
       "END SUMMARY",
       "",

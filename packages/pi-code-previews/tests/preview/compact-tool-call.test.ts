@@ -14,10 +14,7 @@ test("compact subjects are single-line, inert and width bounded without losing t
       {
         name: "read",
         phase: "running",
-        summary: {
-          subject: Fn.pipe("src/日本語/👩‍💻.ts\nnext\tpart\u001b[2J\r", Str.repeat(20)),
-          metadata: ["optional"],
-        },
+        summary: { subject: Fn.pipe("src/日本語/👩‍💻.ts\nnext\tpart\u001b[2J\r", Str.repeat(20)), metadata: ["optional"] },
         duration: "1.2s",
       },
       theme,
@@ -30,8 +27,7 @@ test("compact subjects are single-line, inert and width bounded without losing t
   }
 });
 
-const offers = (rows: readonly string[]) =>
-  Arr.some(expansionOffers(rows), (label) => label === "prompt" || label === "");
+const offers = (rows: readonly string[]) => Arr.some(expansionOffers(rows), (label) => label === "prompt" || label === "");
 
 test("an affordance that reveals only the subject shows only where the row cuts the subject", () => {
   const prompt = "A watercolor otter floating on a river at dawn";
@@ -61,15 +57,10 @@ test("an affordance that reveals only the subject shows only where the row cuts 
 });
 
 test("a collapsed row whose subject is cut keeps its first metadata where the subject keeps room", () => {
-  const subject =
-    "pnpm vitest run --reporter=dot tests/task-service.test.ts tests/log-buffer.test.ts";
+  const subject = "pnpm vitest run --reporter=dot tests/task-service.test.ts tests/log-buffer.test.ts";
   for (const width of [57, 100]) {
     const [row = ""] = renderCompactToolCall(
-      {
-        name: "background_task",
-        phase: "settled",
-        summary: { subject, outcome: "success", metadata: ["listening on port 5173"] },
-      },
+      { name: "background_task", phase: "settled", summary: { subject, outcome: "success", metadata: ["listening on port 5173"] } },
       theme,
       width,
     );
@@ -81,11 +72,7 @@ test("a collapsed row whose subject is cut keeps its first metadata where the su
   }
   // Too narrow to leave the subject its room, the row keeps the subject instead.
   const [narrow = ""] = renderCompactToolCall(
-    {
-      name: "background_task",
-      phase: "settled",
-      summary: { subject, outcome: "success", metadata: ["listening on port 5173"] },
-    },
+    { name: "background_task", phase: "settled", summary: { subject, outcome: "success", metadata: ["listening on port 5173"] } },
     theme,
     40,
   );
@@ -95,11 +82,7 @@ test("a collapsed row whose subject is cut keeps its first metadata where the su
 test("metadata gives way to the subject when the subject could only be cut inside a word", () => {
   const subject = "https://example.test/docs/getting-started/installation";
   const [row = ""] = renderCompactToolCall(
-    {
-      name: "fetch_content",
-      phase: "settled",
-      summary: { subject, outcome: "success", metadata: ["outcome unknown"] },
-    },
+    { name: "fetch_content", phase: "settled", summary: { subject, outcome: "success", metadata: ["outcome unknown"] } },
     theme,
     70,
   );

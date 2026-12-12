@@ -5,13 +5,7 @@ import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import { turnInputGates } from "../../src/run/turn-input.ts";
 import { view } from "../fixtures/run-view.ts";
-import {
-  makeRunContext,
-  runningAssignment,
-  runRecordFixture,
-  quietDelivery,
-  testSettlement,
-} from "./fixtures/run-context.ts";
+import { makeRunContext, runningAssignment, runRecordFixture, quietDelivery, testSettlement } from "./fixtures/run-context.ts";
 import { yieldTurns } from "./fixtures/service-harness.ts";
 
 describe("turn-input admission", () => {
@@ -42,10 +36,7 @@ describe("turn-input admission", () => {
     Effect.gen(function* () {
       const context = yield* makeRunContext();
       const gates = turnInputGates(context.withLock);
-      const record = yield* runRecordFixture({
-        view: view({ state: "running" }),
-        assignment: runningAssignment(1),
-      });
+      const record = yield* runRecordFixture({ view: view({ state: "running" }), assignment: runningAssignment(1) });
       let claims = 0;
       const settlement = testSettlement(context, {
         delivery: quietDelivery,

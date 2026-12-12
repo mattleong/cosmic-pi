@@ -7,17 +7,12 @@ import * as Option from "effect/Option";
 import { clipText, formatDuration } from "pi-cosmic-core/display";
 import { runBoundedProcessNode } from "pi-cosmic-core/platform/process";
 import { sanitizeDiagnosticContent, stripTerminalControls } from "pi-cosmic-core/security";
-import {
-  DEFAULT_WORKTREE_HOOK_TIMEOUT_SECONDS,
-  type WorktreeHook,
-  type WorktreeHookEvent,
-} from "../config/schema.ts";
+import { DEFAULT_WORKTREE_HOOK_TIMEOUT_SECONDS, type WorktreeHook, type WorktreeHookEvent } from "../config/schema.ts";
 import { withoutGitLocalEnvironment } from "./git-local-environment.ts";
 
-export class WorktreeHookError extends Schema.TaggedError<
-  WorktreeHookError,
-  { readonly brand: unique symbol }
->()("WorktreeHookError", { message: Schema.String }) {}
+export class WorktreeHookError extends Schema.TaggedError<WorktreeHookError, { readonly brand: unique symbol }>()("WorktreeHookError", {
+  message: Schema.String,
+}) {}
 
 /** The JSON object a hook reads on stdin. */
 export interface WorktreeHookInput {
@@ -45,10 +40,9 @@ const REDACTION_WINDOW_CHARS = 16_000;
 
 const lastLine = (stdout: string, stderr: string) => {
   const text = Str.trim(stderr) || Str.trim(stdout);
-  const recent = sanitizeDiagnosticContent(
-    stripTerminalControls(Fn.pipe(text, Str.slice(-REDACTION_WINDOW_CHARS))),
-    { maximumLength: Number.POSITIVE_INFINITY },
-  );
+  const recent = sanitizeDiagnosticContent(stripTerminalControls(Fn.pipe(text, Str.slice(-REDACTION_WINDOW_CHARS))), {
+    maximumLength: Number.POSITIVE_INFINITY,
+  });
   return Fn.pipe(
     Str.split(recent, "\n"),
     Arr.findLast((line) => Str.isNonEmpty(Str.trim(line))),
@@ -58,8 +52,7 @@ const lastLine = (stdout: string, stderr: string) => {
   );
 };
 
-export const describeWorktreeHook = (hook: { readonly command: ReadonlyArray<string> }) =>
-  clipText(Arr.join(hook.command, " "), 80);
+export const describeWorktreeHook = (hook: { readonly command: ReadonlyArray<string> }) => clipText(Arr.join(hook.command, " "), 80);
 
 const stdinPayload = (input: WorktreeHookInput) =>
   new TextEncoder().encode(
@@ -74,32 +67,19 @@ const stdinPayload = (input: WorktreeHookInput) =>
   );
 
 /**
- * Runs one configured hook at `input.worktreePath` without a shell, in its own process group with
- * the user's environment minus Git variables that would redirect it to the parent repository, and
- * the event's JSON object on stdin. A timeout or interruption kills the whole group, SIGTERM then
- * SIGKILL. A group that can't be confirmed stopped is a logged warning naming the workspace and
- * changes no outcome: a hook that exited 0 still succeeds.
+ * Runs one configured hook at `input.worktreePath` without a shell, in its own process group with the user's environment minus Git variables that would
+ * redirect it to the parent repository, and the event's JSON object on stdin. A timeout or interruption kills the whole group, SIGTERM then SIGKILL. A group
+ * that can't be confirmed stopped is a logged warning naming the workspace and changes no outcome: a hook that exited 0 still succeeds.
  */
-export const runWorktreeHook = (
-  hook: WorktreeHook,
-  input: WorktreeHookInput,
-  options: WorktreeHookOptions = {},
-): Effect.Effect<void, WorktreeHookError> => {
+export const runWorktreeHook = (hook: WorktreeHook, input: WorktreeHookInput, options: WorktreeHookOptions = {}): Effect.Effect<void, WorktreeHookError> => {
   const [executable, ...args] = hook.command;
   const label = `${input.event} hook \`${describeWorktreeHook(hook)}\``;
   // The first line names what failed in the user's terms; the hook and its output follow.
   const step = input.event === "WorktreeCreate" ? "Workspace setup" : "Workspace cleanup";
-  if (executable === undefined)
-    return Effect.fail(WorktreeHookError.make({ message: `${input.event} hook has no command.` }));
+  if (executable === undefined) return Effect.fail(WorktreeHookError.make({ message: `${input.event} hook has no command.` }));
   const timeoutSeconds = hook.timeout ?? DEFAULT_WORKTREE_HOOK_TIMEOUT_SECONDS[input.event];
-  const cleanupWarning = Effect.logWarning(
-    `${label}'s process group couldn't be confirmed stopped.`,
-  ).pipe(
-    Effect.annotateLogs({
-      workspaceId: input.workspaceId,
-      tree: input.worktreePath,
-      ...(input.runId !== undefined && { runId: input.runId }),
-    }),
+  const cleanupWarning = Effect.logWarning(`${label}'s process group couldn't be confirmed stopped.`).pipe(
+    Effect.annotateLogs({ workspaceId: input.workspaceId, tree: input.worktreePath, ...(input.runId !== undefined && { runId: input.runId }) }),
   );
   const failed = (message: string) => Effect.fail(WorktreeHookError.make({ message }));
   return runBoundedProcessNode({
@@ -118,31 +98,16 @@ export const runWorktreeHook = (
     Effect.catch((error) => {
       // A hook that never started left nothing behind; any other read failure leaves its group
       // unconfirmed.
-      if (error.operation === "spawn")
-        return failed(
-          `${step} couldn't start.\n${label} couldn't start; check that the command exists on PATH.`,
-        );
-      return cleanupWarning.pipe(
-        Effect.andThen(failed(`${step} failed.\n${label} couldn't be read to completion.`)),
-      );
+      if (error.operation === "spawn") return failed(`${step} couldn't start.\n${label} couldn't start; check that the command exists on PATH.`);
+      return cleanupWarning.pipe(Effect.andThen(failed(`${step} failed.\n${label} couldn't be read to completion.`)));
     }),
     Effect.flatMap((result) => {
       const warned = result.cleanupUnconfirmed ? cleanupWarning : Effect.void;
       if (result.code === 0 && !result.timedOut && !result.overflowed) return warned;
-      const problem = result.timedOut
-        ? `timed out after ${formatDuration(timeoutSeconds * 1000)}`
-        : result.overflowed
-          ? "produced too much output"
-          : undefined;
-      const reason =
-        problem ??
-        `exited with ${result.code === null ? `signal ${result.signal ?? "unknown"}` : `code ${result.code}`}`;
+      const problem = result.timedOut ? `timed out after ${formatDuration(timeoutSeconds * 1000)}` : result.overflowed ? "produced too much output" : undefined;
+      const reason = problem ?? `exited with ${result.code === null ? `signal ${result.signal ?? "unknown"}` : `code ${result.code}`}`;
       const line = lastLine(result.stdout, result.stderr);
-      return warned.pipe(
-        Effect.andThen(
-          failed(`${step} ${problem ?? "failed"}.\n${label} ${reason}${line ? `: ${line}` : "."}`),
-        ),
-      );
+      return warned.pipe(Effect.andThen(failed(`${step} ${problem ?? "failed"}.\n${label} ${reason}${line ? `: ${line}` : "."}`)));
     }),
   );
 };

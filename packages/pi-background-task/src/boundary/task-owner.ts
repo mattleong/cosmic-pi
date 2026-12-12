@@ -11,10 +11,7 @@ import { backgroundTaskOwnerLayer } from "../layer.ts";
 import type { BackgroundTaskNotice, BackgroundTaskProjection } from "../task/model.ts";
 import { type BackgroundTaskService, TaskCallerSignal } from "../task/service.ts";
 
-type TaskHost = {
-  readonly publish: (projection: BackgroundTaskProjection) => void;
-  readonly notify: (notice: BackgroundTaskNotice) => void;
-};
+type TaskHost = { readonly publish: (projection: BackgroundTaskProjection) => void; readonly notify: (notice: BackgroundTaskNotice) => void };
 
 /** This scope owns task monitors, not Pi's API, UI, or the lifetime of any caller. */
 export function taskOwner() {
@@ -34,27 +31,18 @@ export function taskOwner() {
           if (host) host.notify(notice);
           else pending.push(notice);
         },
-      }).pipe(
-        Layer.provide(
-          piHostFileLoggerLayer({ agentDirectory: getAgentDir, packageName: "pi-background-task" }),
-        ),
-      ),
+      }).pipe(Layer.provide(piHostFileLoggerLayer({ agentDirectory: getAgentDir, packageName: "pi-background-task" }))),
     ),
   );
   return {
-    run: <A, E>(
-      effect: Effect.Effect<A, E, BackgroundTaskService | Path.Path>,
-      signal: AbortSignal,
-    ) => runtime.run(effect.pipe(Effect.provideService(TaskCallerSignal, signal)), signal),
+    run: <A, E>(effect: Effect.Effect<A, E, BackgroundTaskService | Path.Path>, signal: AbortSignal) =>
+      runtime.run(effect.pipe(Effect.provideService(TaskCallerSignal, signal)), signal),
     attach: (next: TaskHost) => {
       host = next;
       next.publish(latest);
       for (const notice of pending.splice(0)) {
         if (host !== next) break;
-        next.notify({
-          ...notice,
-          retained: Arr.some(latest.tasks, (task) => task.id === notice.task.id),
-        });
+        next.notify({ ...notice, retained: Arr.some(latest.tasks, (task) => task.id === notice.task.id) });
       }
     },
     detach: () => {
@@ -75,17 +63,11 @@ export interface TaskSessionKey {
   readonly projectTrusted: boolean;
 }
 
-export const taskSessionKey = (
-  ctx: ExtensionContext,
-  cwd: string,
-  projectTrusted: boolean,
-): TaskSessionKey | undefined =>
+export const taskSessionKey = (ctx: ExtensionContext, cwd: string, projectTrusted: boolean): TaskSessionKey | undefined =>
   invokeHostCallback(() => {
     const manager = ctx.sessionManager;
     const sessionId = manager?.getSessionId();
-    return Predicate.isString(sessionId) && sessionId.length > 0
-      ? { manager, sessionId, cwd, projectTrusted }
-      : undefined;
+    return Predicate.isString(sessionId) && sessionId.length > 0 ? { manager, sessionId, cwd, projectTrusted } : undefined;
   }, undefined);
 
 interface ParkedOwner {
@@ -128,13 +110,7 @@ export const parkTaskOwner = (key: TaskSessionKey, owner: TaskOwner): void => {
       owner.dispose().catch(() => undefined);
     }
   };
-  const parked: ParkedOwner = {
-    sessionId,
-    cwd,
-    projectTrusted,
-    owner,
-    cancelExpiry: () => expiry.removeEventListener("abort", expire),
-  };
+  const parked: ParkedOwner = { sessionId, cwd, projectTrusted, owner, cancelExpiry: () => expiry.removeEventListener("abort", expire) };
   leases.set(manager, parked);
   // oxlint-disable-next-line anti-slop/no-manual-abort-listener -- This is an unrefed expiry timer, not cancellation forwarding.
   expiry.addEventListener("abort", expire, { once: true });
@@ -143,12 +119,6 @@ export const parkTaskOwner = (key: TaskSessionKey, owner: TaskOwner): void => {
 export const takeTaskOwner = (key: TaskSessionKey, reload: boolean) => {
   const parked = take(key.manager);
   if (!parked) return {};
-  if (
-    reload &&
-    parked.sessionId === key.sessionId &&
-    parked.cwd === key.cwd &&
-    parked.projectTrusted === key.projectTrusted
-  )
-    return { owner: parked.owner };
+  if (reload && parked.sessionId === key.sessionId && parked.cwd === key.cwd && parked.projectTrusted === key.projectTrusted) return { owner: parked.owner };
   return { cleanup: closeParked(parked.owner) };
 };

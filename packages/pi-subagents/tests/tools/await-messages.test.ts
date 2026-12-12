@@ -11,55 +11,26 @@ import { SUBAGENT_TOOL_NAME } from "../../src/run/tool-policy.ts";
 import { createSubagentCompactSummary } from "../../src/tools/compact-summary.ts";
 import { decodeStartAwaitCardDetails } from "../../src/tools/details-decode.ts";
 import { fakeAgentMain } from "../run/fixtures/agent-main.ts";
-import {
-  awaitObservations,
-  fakeEventBackendLayer,
-  eventBackendRequest,
-  eventBackendServiceFixture,
-  runView,
-} from "../run/fixtures/service-harness.ts";
+import { awaitObservations, fakeEventBackendLayer, eventBackendRequest, eventBackendServiceFixture, runView } from "../run/fixtures/service-harness.ts";
 import { stringContaining } from "../support/matchers.ts";
 import { step } from "../support/effect-test.ts";
 import { subagentServiceDouble } from "./fixtures/subagent-service-double.ts";
-import {
-  captureSubagentTools,
-  executeTool,
-  managedToolHost,
-  observedCall,
-  settledSummary,
-  view,
-} from "./fixtures/tool-harness.ts";
+import { captureSubagentTools, executeTool, managedToolHost, observedCall, settledSummary, view } from "./fixtures/tool-harness.ts";
 
 const rootTools = Effect.gen(function* () {
   const main = fakeAgentMain({ state: "busy" });
-  const fixture = eventBackendServiceFixture(fakeEventBackendLayer(), {
-    agentMain: main.capabilities,
-  });
+  const fixture = eventBackendServiceFixture(fakeEventBackendLayer(), { agentMain: main.capabilities });
   const { tools, runtime, service } = yield* managedToolHost(fixture);
-  const start = (name: string) =>
-    step(() => runtime.run(service.startSessionOwned(eventBackendRequest({ name }))));
-  const send = (from: SubagentRunView, text: string) =>
-    step(() =>
-      runtime.run(service.agentSend({ kind: "run", runId: from.id }, MAIN_AGENT_ID, text)),
-    );
-  const awaitTool = (
-    runIds: ReadonlyArray<string>,
-    ready?: (result: AgentToolResult<unknown>) => boolean,
-  ) =>
-    observedCall(
-      tools.get("agent_await")!,
-      { runIds: [...runIds], until: "all_finished" },
-      { ...(ready && { ready }) },
-    );
+  const start = (name: string) => step(() => runtime.run(service.startSessionOwned(eventBackendRequest({ name }))));
+  const send = (from: SubagentRunView, text: string) => step(() => runtime.run(service.agentSend({ kind: "run", runId: from.id }, MAIN_AGENT_ID, text)));
+  const awaitTool = (runIds: ReadonlyArray<string>, ready?: (result: AgentToolResult<unknown>) => boolean) =>
+    observedCall(tools.get("agent_await")!, { runIds: [...runIds], until: "all_finished" }, { ...(ready && { ready }) });
   return { fixture, main, runtime, service, start, send, awaitTool };
 });
 
 const showsCompleted = (id: string) => (result: AgentToolResult<unknown>) => {
   const details = decodeStartAwaitCardDetails(result.details);
-  return (
-    details?.action === "await" &&
-    Arr.some(details.cards, (card) => card.id === id && card.state === "completed")
-  );
+  return details?.action === "await" && Arr.some(details.cards, (card) => card.id === id && card.state === "completed");
 };
 
 it.live("returns for a message to main without consuming reports, and awaits again", () =>
@@ -77,9 +48,7 @@ it.live("returns for a message to main without consuming reports, and awaits aga
       messagesFrom: [{ id: peer.id, name: "peer" }],
       targets: [{ runId: worker.id, state: "running" }],
     });
-    expect(ended.details).toMatchObject({
-      agentMessages: { count: 1, senders: [{ id: peer.id, name: "peer" }], endedWait: true },
-    });
+    expect(ended.details).toMatchObject({ agentMessages: { count: 1, senders: [{ id: peer.id, name: "peer" }], endedWait: true } });
     expect(ended.content[0]).toMatchObject({ text: stringContaining(peer.id) });
     expect(main.delivered).toHaveLength(1);
     expect((yield* step(() => runtime.run(runView(service, worker.id)))).state).toBe("running");
@@ -88,10 +57,7 @@ it.live("returns for a message to main without consuming reports, and awaits aga
     yield* second.observing;
     fixture.backend.controls[0]!.complete("Worker report.");
     const finished = yield* second.result;
-    expect(finished.structuredContent).toMatchObject({
-      outcome: "finished",
-      targets: [{ runId: worker.id, report: { status: "delivered" } }],
-    });
+    expect(finished.structuredContent).toMatchObject({ outcome: "finished", targets: [{ runId: worker.id, report: { status: "delivered" } }] });
     expect(finished.structuredContent).not.toHaveProperty("messagesFrom");
   }),
 );
@@ -130,35 +96,17 @@ it.live("delivers a finished report once beside the message that ended the wait"
 it.live("summarizes a question that arrived beside a message as the reason the wait ended", () =>
   Effect.gen(function* () {
     const target = view({ id: "agent-1", name: "worker", state: "running" });
-    const asking = view({
-      id: "agent-2",
-      name: "asker",
-      state: "waiting_for_parent",
-      question: { requestId: "q-1", message: "Which API?" },
-    });
-    const messages = {
-      count: 1,
-      arrivals: [{ from: "agent-3", fromName: "peer", text: "Heads up.", truncated: false }],
-    };
+    const asking = view({ id: "agent-2", name: "asker", state: "waiting_for_parent", question: { requestId: "q-1", message: "Which API?" } });
+    const messages = { count: 1, arrivals: [{ from: "agent-3", fromName: "peer", text: "Heads up.", truncated: false }] };
     const awaitWith = (questions: ReadonlyArray<SubagentRunView>) =>
       Effect.gen(function* () {
         const tool = captureSubagentTools(
-          subagentServiceDouble({
-            withAwaitTerminalObservations: (_ids, _until, _onUpdate, use) =>
-              use([{ run: target }], questions, messages),
-          }),
+          subagentServiceDouble({ withAwaitTerminalObservations: (_ids, _until, _onUpdate, use) => use([{ run: target }], questions, messages) }),
         ).get("agent_await")!;
         const args = { runIds: [target.id], until: "all_finished" };
         const result = yield* step(() => executeTool(tool, args));
-        const summary = settledSummary(
-          createSubagentCompactSummary(SUBAGENT_TOOL_NAME.await),
-          args,
-          { details: result.details },
-        );
-        const note = findOrUndefined(
-          summary?.issues ?? [],
-          (issue) => issue.code === "await-agent-message",
-        );
+        const summary = settledSummary(createSubagentCompactSummary(SUBAGENT_TOOL_NAME.await), args, { details: result.details });
+        const note = findOrUndefined(summary?.issues ?? [], (issue) => issue.code === "await-agent-message");
         return { result, summary, note };
       });
 

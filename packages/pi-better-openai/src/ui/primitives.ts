@@ -9,10 +9,7 @@ import { isFastActive, type FastSnapshot } from "../fast/controller.ts";
 import { formatUsageStatus } from "../usage/format.ts";
 import { visibleStatusLine, type OpenAIProjection } from "../usage/projection.ts";
 
-export function fastModeFooterPrimitive(
-  ctx: ExtensionContext,
-  snapshot: FastSnapshot,
-): FooterTextPrimitive | undefined {
+export function fastModeFooterPrimitive(ctx: ExtensionContext, snapshot: FastSnapshot): FooterTextPrimitive | undefined {
   if (!isFastActive(ctx, snapshot)) return undefined;
   const mark = fastModeMark(snapshot.desiredActive);
   return {
@@ -65,7 +62,5 @@ export function openAIUsageStatusText(
 ): string | undefined {
   if (!visibleStatusLine(ctx, cfg, projection)) return undefined;
   const state = MutableRef.get(projection);
-  return state.snapshot
-    ? formatUsageStatus(state.snapshot, cfg.usage, now, usageLabel(state, now))
-    : undefined;
+  return state.snapshot ? formatUsageStatus(state.snapshot, cfg.usage, now, usageLabel(state, now)) : undefined;
 }

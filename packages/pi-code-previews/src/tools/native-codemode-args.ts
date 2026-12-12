@@ -1,21 +1,14 @@
 import * as Schema from "effect/Schema";
-import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
-import {
-  isSensitiveDiagnosticKey,
-  sanitizeDiagnosticContent,
-  sanitizeTerminalLine,
-} from "pi-cosmic-core/security";
+import { isSensitiveDiagnosticKey, sanitizeDiagnosticContent, sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { codeUnitAt } from "pi-cosmic-core/text-scan";
 
-// Bound once: Pi's loader routes each imported-helper call through an interop proxy.
-const codeAt = codeUnitAt;
-
+const decodeString = decodeUnknownOrUndefined(Schema.fromJsonString(Schema.String));
 const Args = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
 const Scalar = Schema.fromJsonString(Schema.Union([Schema.Null, Schema.Boolean, Schema.Finite]));
 const decodeArgs = decodeUnknownOrUndefined(Args);
@@ -36,8 +29,7 @@ function credentialStart(value: string, partial: boolean): number | undefined {
 
 export function safeNativeArgumentText(value: string, partial = false): string {
   const boundary = credentialStart(value, partial);
-  const redacted =
-    boundary !== undefined ? `${Fn.pipe(value, Str.slice(0, boundary))}[REDACTED]` : value;
+  const redacted = boundary !== undefined ? `${Fn.pipe(value, Str.slice(0, boundary))}[REDACTED]` : value;
   return sanitizeTerminalLine(sanitizeDiagnosticContent(redacted, { maximumLength: 4096 }));
 }
 
@@ -52,7 +44,7 @@ export interface NativeArgumentPreview {
 
 interface Value {
   readonly complete: boolean;
-  readonly scalar?: string | number | boolean | null;
+  readonly scalar?: NativeArgumentScalar;
 }
 interface Redaction {
   readonly start: number;
@@ -60,33 +52,7 @@ interface Redaction {
 }
 
 const unfinished = (): Value => ({ complete: false });
-const stringEscapes = new Map([
-  ['"', '"'],
-  ["\\", "\\"],
-  ["/", "/"],
-  ["b", "\b"],
-  ["f", "\f"],
-  ["n", "\n"],
-  ["r", "\r"],
-  ["t", "\t"],
-]);
-
-const whitespace = (value: string | undefined) =>
-  value === " " || value === "\n" || value === "\r" || value === "\t";
-
-function fieldValue(
-  key: string,
-  scalar: string | number | boolean | null,
-  complete: boolean,
-): NativeArgumentScalar {
-  if (isSensitiveDiagnosticKey(key)) return "[REDACTED]";
-  return Predicate.isString(scalar) ? safeNativeArgumentText(scalar, !complete) : scalar;
-}
-
-type EscapeRead =
-  | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "end" }
-  | undefined;
+const whitespace = (value: string | undefined) => value === " " || value === "\n" || value === "\r" || value === "\t";
 
 class ArgumentParser {
   private cursor = 0;
@@ -117,55 +83,40 @@ class ArgumentParser {
     return root;
   }
 
+  // The scanner needs raw offsets for redaction, but Schema owns JSON escaping. A cut receipt
+  // may end inside one escape sequence; remove only a valid unfinished prefix of that sequence.
   private string(isKey = false): Value | undefined {
     const start = this.cursor++;
-    let value = "";
-    while (this.cursor < this.source.length) {
-      const character = this.source[this.cursor++] ?? "";
-      if (character === '"') return this.closedString(value, start, isKey);
-      if (codeAt(character, 0) < 32) return undefined;
-      if (character !== "\\") {
-        value += character;
-        continue;
+    let complete = false;
+    let end = this.source.length;
+    while (!this.atEnd()) {
+      const character = this.source[this.cursor++];
+      if (character === '"') {
+        complete = true;
+        end = this.cursor;
+        break;
       }
-      if (this.atEnd()) break;
-      const escaped = this.escape();
-      if (escaped === undefined) return undefined;
-      if (escaped.kind === "end") break;
-      value += escaped.text;
+      if (character !== "\\") continue;
+      if (
+        this.atEnd() ||
+        (this.source[this.cursor] === "u" && end - this.cursor < 5 && /^u[0-9a-f]{0,3}$/iu.test(Fn.pipe(this.source, Str.slice(this.cursor))))
+      ) {
+        end = this.cursor - 1;
+        this.cursor = this.source.length;
+        break;
+      }
+      this.cursor++;
     }
-    return this.unterminatedString(value, start, isKey);
-  }
-
-  private escape(): EscapeRead {
-    const escape = this.source[this.cursor++] ?? "";
-    if (escape !== "u") {
-      const decodedEscape = stringEscapes.get(escape);
-      return decodedEscape === undefined ? undefined : { kind: "text", text: decodedEscape };
+    if (!complete && !this.truncated) return undefined;
+    const raw = Fn.pipe(this.source, Str.slice(start, end));
+    let scalar = decodeString(complete ? raw : raw + '"');
+    if (scalar === undefined) return undefined;
+    if (!complete) {
+      const last = codeUnitAt(scalar, scalar.length - 1);
+      if (last >= 0xd800 && last <= 0xdbff) scalar = Fn.pipe(scalar, Str.slice(0, -1));
     }
-    const hex = Fn.pipe(this.source, Str.slice(this.cursor, this.cursor + 4));
-    if (!/^[0-9a-f]{0,4}$/iu.test(hex)) return undefined;
-    if (hex.length < 4) {
-      this.cursor = this.source.length;
-      return { kind: "end" };
-    }
-    this.cursor += 4;
-    return { kind: "text", text: String.fromCharCode(Number.parseInt(hex, 16)) };
-  }
-
-  private closedString(value: string, start: number, isKey: boolean): Value {
-    if (!isKey && credentialStart(value, false) !== undefined)
-      this.redactions.push({ start, end: this.cursor });
-    return { complete: true, scalar: value };
-  }
-
-  private unterminatedString(text: string, start: number, isKey: boolean): Value | undefined {
-    if (!this.truncated) return undefined;
-    const last = codeAt(text, text.length - 1);
-    const value = last >= 0xd800 && last <= 0xdbff ? Fn.pipe(text, Str.slice(0, -1)) : text;
-    if (!isKey && credentialStart(value, true) !== undefined)
-      this.redactions.push({ start, end: this.cursor });
-    return { complete: false, scalar: value };
+    if (!isKey && credentialStart(scalar, !complete) !== undefined) this.redactions.push({ start, end: this.cursor });
+    return { complete, scalar };
   }
 
   private objectKey(keys: Set<string>): string | Value | undefined {
@@ -184,9 +135,15 @@ class ArgumentParser {
 
   private recordField(key: string | undefined, depth: number, start: number, item: Value): void {
     if (key === undefined) return;
-    if (isSensitiveDiagnosticKey(key)) this.redactions.push({ start, end: this.cursor });
+    const sensitive = isSensitiveDiagnosticKey(key);
+    if (sensitive) {
+      // JSON value spans are disjoint or nested. A sensitive parent subsumes its children.
+      while ((this.redactions.at(-1)?.start ?? -1) >= start) this.redactions.pop();
+      this.redactions.push({ start, end: this.cursor });
+    }
     if (depth !== 0 || item.scalar === undefined) return;
-    this.fields.set(key, fieldValue(key, item.scalar, item.complete));
+    const value = sensitive ? "[REDACTED]" : item.scalar;
+    this.fields.set(key, Predicate.isString(value) ? safeNativeArgumentText(value, !item.complete) : value);
     if (!item.complete) this.partialFields.add(key);
   }
 
@@ -227,24 +184,17 @@ class ArgumentParser {
     if (this.atEnd()) return unfinished();
     const character = this.source[this.cursor];
     if (character === '"') return this.string();
-    if (character === "{" || character === "[")
-      return this.container(depth, character === "{" ? "}" : "]");
+    if (character === "{" || character === "[") return this.container(depth, character === "{" ? "}" : "]");
     return this.scalar();
   }
 
   private scalar(): Value | undefined {
     const start = this.cursor;
-    while (
-      this.cursor < this.source.length &&
-      !whitespace(this.source[this.cursor]) &&
-      ![",", "}", "]"].includes(this.source[this.cursor] ?? "")
-    )
+    while (this.cursor < this.source.length && !whitespace(this.source[this.cursor]) && ![",", "}", "]"].includes(this.source[this.cursor] ?? ""))
       this.cursor++;
     if (this.atEnd() && this.truncated) {
       const token = Fn.pipe(this.source, Str.slice(start, this.cursor));
-      const literal = Arr.some(["true", "false", "null"], (word) =>
-        Fn.pipe(word, Str.startsWith(token)),
-      );
+      const literal = Arr.some(["true", "false", "null"], (word) => Fn.pipe(word, Str.startsWith(token)));
       const number = /^-$|^-?(?:0|[1-9]\d*)(?:(?:\.\d+)?(?:[eE][+-]?\d*)?|\.\d*)$/u.test(token);
       return literal || number ? unfinished() : undefined;
     }
@@ -253,29 +203,16 @@ class ArgumentParser {
   }
 }
 
-function mergedRedactions(redactions: readonly Redaction[]): Redaction[] {
-  const spans: Redaction[] = [];
-  for (const span of Arr.sortWith(redactions, (redaction) => redaction.start, Order.Number)) {
-    const previous = spans.at(-1);
-    if (previous && span.start <= previous.end)
-      spans[spans.length - 1] = { start: previous.start, end: Math.max(previous.end, span.end) };
-    else spans.push(span);
-  }
-  return spans;
-}
-
 function redactedText(raw: string, redactions: readonly Redaction[]): string {
   let text = raw;
-  for (const span of Arr.reverse(mergedRedactions(redactions)))
-    text = `${Fn.pipe(text, Str.slice(0, span.start))}"[REDACTED]"${Fn.pipe(text, Str.slice(span.end))}`;
+  for (const span of Arr.reverse(redactions)) text = `${Fn.pipe(text, Str.slice(0, span.start))}"[REDACTED]"${Fn.pipe(text, Str.slice(span.end))}`;
   return text;
 }
 
 export function nativeArgumentPreview(raw: string): NativeArgumentPreview | undefined {
   if (!raw || raw.length > 4096) return undefined;
   const decoded = decodeArgs(raw);
-  const truncated =
-    decoded === undefined && raw.length === PREVIEW_LENGTH && Fn.pipe(raw, Str.endsWith("..."));
+  const truncated = decoded === undefined && raw.length === PREVIEW_LENGTH && Fn.pipe(raw, Str.endsWith("..."));
   if (decoded === undefined && !truncated) return undefined;
   const parser = new ArgumentParser(truncated ? Fn.pipe(raw, Str.slice(0, -3)) : raw, truncated);
   const root = parser.root();

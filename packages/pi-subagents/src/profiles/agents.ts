@@ -1,10 +1,6 @@
 import * as Rec from "effect/Record";
-import type { WriterWorkspaceMode } from "../config/schema.ts";
-import type {
-  SubagentContextMode,
-  SubagentEffort,
-  SubagentWriteIntent,
-} from "../domain/routing.ts";
+import type { WriterWorkspaceMode, DecodedSubagentConfig } from "../config/schema.ts";
+import type { SubagentContextMode, SubagentEffort, SubagentWriteIntent } from "../domain/routing.ts";
 import { isProfileId, type ProfileCandidate, type ProfileId } from "./model.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
@@ -20,8 +16,7 @@ export const MAX_CUSTOM_AGENT_TOOL_NAME_CHARS = 128;
 const CUSTOM_AGENT_NAME_PATTERN = /^[a-z][a-z0-9-]{0,47}$/u;
 
 /** Agent names share the start item's namespace with profiles, so they never reuse a profile ID. */
-export const isCustomAgentName = (value: string): boolean =>
-  CUSTOM_AGENT_NAME_PATTERN.test(value) && !isProfileId(value);
+export const isCustomAgentName = (value: string): boolean => CUSTOM_AGENT_NAME_PATTERN.test(value) && !isProfileId(value);
 
 export interface CustomAgentTools {
   /** When present, the child inherits only these root tools. */
@@ -49,8 +44,7 @@ type CustomAgentScope = (typeof CUSTOM_AGENT_SCOPES)[number];
 export const MAX_RESOLVED_CUSTOM_AGENTS = CUSTOM_AGENT_SCOPES.length * MAX_CUSTOM_AGENTS;
 
 /**
- * A resolved agent, frozen into each launch: its instructions replace
- * the routed profile's guidance, and its effort, context, and write intent override every
+ * A resolved agent, frozen into each launch: its instructions replace the routed profile's guidance, and its effort, context, and write intent override every
  * candidate of that profile's route.
  */
 export interface CustomAgent extends CustomAgentDefinition {
@@ -67,9 +61,7 @@ export interface InvalidCustomAgent {
 /** A document's decoded agents and the entries that failed to decode. */
 interface DeclaredCustomAgentLayer {
   readonly scope: CustomAgentScope;
-  readonly agents?: Readonly<Record<string, CustomAgentDefinition>> | undefined;
-  readonly invalidNames: ReadonlyArray<string>;
-  readonly containerInvalid: boolean;
+  readonly decoded: DecodedSubagentConfig;
 }
 
 interface ResolvedCustomAgents {
@@ -78,35 +70,29 @@ interface ResolvedCustomAgents {
 }
 
 /**
- * Layers documents from lowest to highest precedence. A higher entry replaces a same-named lower
- * one wholesale, and an invalid entry fails that name closed rather than revealing the lower one.
- * An invalid `agents` object could have replaced any lower agent, so it hides them all.
+ * Layers documents from lowest to highest precedence. A higher entry replaces a same-named lower one wholesale, and an invalid entry fails that name closed
+ * rather than revealing the lower one. An invalid `agents` object could have replaced any lower agent, so it hides them all.
  */
-export const resolveCustomAgents = (
-  layers: ReadonlyArray<DeclaredCustomAgentLayer>,
-): ResolvedCustomAgents => {
+export const resolveCustomAgents = (layers: ReadonlyArray<DeclaredCustomAgentLayer>): ResolvedCustomAgents => {
   const agents = new Map<string, CustomAgent>();
   const invalidNames = new Map<string, InvalidCustomAgent>();
   const invalidContainers: InvalidCustomAgent[] = [];
-  for (const layer of layers) {
-    if (layer.containerInvalid) {
+  for (const { scope, decoded } of layers) {
+    if (decoded.invalidAgentsContainer) {
       agents.clear();
       invalidNames.clear();
-      invalidContainers.push({ scope: layer.scope });
+      invalidContainers.push({ scope });
     }
-    for (const [name, definition] of Rec.toEntries(layer.agents ?? {})) {
+    for (const [name, definition] of Rec.toEntries(decoded.file.agents ?? {})) {
       invalidNames.delete(name);
-      agents.set(name, { ...definition, name, source: layer.scope });
+      agents.set(name, { ...definition, name, source: scope });
     }
-    for (const name of layer.invalidNames) {
+    for (const name of decoded.invalidAgents) {
       agents.delete(name);
-      invalidNames.set(name, { scope: layer.scope, name });
+      invalidNames.set(name, { scope, name });
     }
   }
-  return {
-    agents: [...agents.values()],
-    invalidAgents: [...invalidContainers, ...invalidNames.values()],
-  };
+  return { agents: [...agents.values()], invalidAgents: [...invalidContainers, ...invalidNames.values()] };
 };
 
 type CustomAgentLookup =
@@ -114,27 +100,20 @@ type CustomAgentLookup =
   | { readonly kind: "invalid"; readonly scope: CustomAgentScope }
   | { readonly kind: "unknown" };
 
-export const lookupCustomAgent = (
-  resolved: ResolvedCustomAgents,
-  name: string,
-): CustomAgentLookup => {
+export const lookupCustomAgent = (resolved: ResolvedCustomAgents, name: string): CustomAgentLookup => {
   const agent = findOrUndefined(resolved.agents, (candidate) => candidate.name === name);
   if (agent) return { kind: "found", agent };
   // An invalid entry, or an invalid `agents` object that may have declared it, fails it closed.
   const invalid =
-    findOrUndefined(resolved.invalidAgents, (entry) => entry.name === name) ??
-    findOrUndefined(resolved.invalidAgents, (entry) => entry.name === undefined);
+    findOrUndefined(resolved.invalidAgents, (entry) => entry.name === name) ?? findOrUndefined(resolved.invalidAgents, (entry) => entry.name === undefined);
   return invalid ? { kind: "invalid", scope: invalid.scope } : { kind: "unknown" };
 };
 
 /**
- * Applies an agent's overrides to one route candidate. They never touch the model or fast mode,
- * the only fields candidate validation checks, so every overridden candidate stays valid.
+ * Applies an agent's overrides to one route candidate. They never touch the model or fast mode, the only fields candidate validation checks, so every
+ * overridden candidate stays valid.
  */
-export const customAgentCandidate = (
-  candidate: ProfileCandidate,
-  agent: CustomAgent,
-): ProfileCandidate => ({
+export const customAgentCandidate = (candidate: ProfileCandidate, agent: CustomAgent): ProfileCandidate => ({
   ...candidate,
   effort: agent.effort ?? candidate.effort,
   context: agent.context ?? candidate.context,

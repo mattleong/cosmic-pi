@@ -11,9 +11,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (
       specifier === "pi-cosmic-core" ||
-      /^(?:effect\/(?:http|process|rpc)\/|@effect\/platform-node\/Node(?:Http|ChildProcess)|undici(?:\/|$))/.test(
-        specifier,
-      )
+      /^(?:effect\/(?:http|process|rpc)\/|@effect\/platform-node\/Node(?:Http|ChildProcess)|undici(?:\/|$))/.test(specifier)
     ) {
       throw new Error(`A narrow entrypoint loaded an unrelated platform: ${specifier}`);
     }
@@ -84,9 +82,7 @@ await Effect.runPromise(
     const document = path.join(directory, "settings.json");
     const store = yield* JsonDocumentStore;
     yield* store.writeObject(document, { retained: true });
-    yield* store.modifyObject(document, (current) =>
-      Effect.succeed({ value: undefined, document: { ...current, updated: true } }),
-    );
+    yield* store.modifyObject(document, (current) => Effect.succeed({ value: undefined, document: { ...current, updated: true } }));
     assert.deepEqual(yield* store.readObject(document), { retained: true, updated: true });
   }).pipe(Effect.provide(nodeFilePlatformLayer), Effect.scoped),
 );

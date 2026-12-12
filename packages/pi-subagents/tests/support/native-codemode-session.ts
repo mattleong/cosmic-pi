@@ -23,21 +23,14 @@ const profilesFor = () =>
     },
   });
 
-export const nativeCodemodeSession = (
-  service: SubagentServiceContract,
-  options: { readonly proxy?: boolean } = {},
-) => {
+export const nativeCodemodeSession = (service: SubagentServiceContract, options: { readonly proxy?: boolean } = {}) => {
   const profiles = profilesFor();
   return fauxCodemodeSession({
     prefix: "subagents-workflow-",
     provider: "workflow-session-test",
     prepareModels: (models) => {
       const listAvailable = models.getAvailableOfType.bind(models);
-      models.getAvailableOfType = <TType extends ModelType>(
-        type: TType,
-        providerId?: string,
-        authOptions?: AuthOperationOptions,
-      ) =>
+      models.getAvailableOfType = <TType extends ModelType>(type: TType, providerId?: string, authOptions?: AuthOperationOptions) =>
         type === "classifier" ? Promise.resolve([]) : listAvailable(type, providerId, authOptions);
     },
     extension: {
@@ -50,10 +43,7 @@ export const nativeCodemodeSession = (
           pi,
           {
             environment: { cwd, projectTrusted: false },
-            ...(options.proxy && {
-              proxyCall: () =>
-                Promise.reject(new Error("Proxy calls are model-only in this fixture.")),
-            }),
+            ...(options.proxy && { proxyCall: () => Promise.reject(new Error("Proxy calls are model-only in this fixture.")) }),
             run: (effect, signal) =>
               Effect.runPromise(
                 effect.pipe(

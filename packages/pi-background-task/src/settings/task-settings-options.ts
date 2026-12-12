@@ -1,12 +1,8 @@
 import * as Arr from "effect/Array";
 import { settingsCommandMetadata } from "pi-cosmic-core/settings-completion";
 import { isInheritedSettingValue } from "pi-cosmic-ui/manager/settings-surface";
-import {
-  BACKGROUND_TASK_SETTINGS,
-  formatSettingValue,
-  type BackgroundTaskSetting,
-} from "../config/options.ts";
-import type { BackgroundTaskConfig, BackgroundTaskSettingId } from "../config/schema.ts";
+import { BACKGROUND_TASK_SETTINGS, formatSettingValue, type BackgroundTaskSetting } from "../config/options.ts";
+import type { BackgroundTaskConfig } from "../config/schema.ts";
 
 export const SCOPES = [
   { name: "global", description: "Every project" },
@@ -16,20 +12,11 @@ export const SCOPES = [
 export const INHERIT = "inherit";
 
 /** A value as settings show it; an empty shell names the shell that applies, Pi's own. */
-export const effectiveDisplayValue = (
-  setting: Pick<BackgroundTaskSetting, "kind">,
-  value: BackgroundTaskConfig[BackgroundTaskSettingId],
-) => formatSettingValue(setting.kind, value) || "Pi's shell";
-
-/** The value this session started with. */
-export const sessionValue = (
-  config: BackgroundTaskConfig,
-  setting: Pick<BackgroundTaskSetting, "id" | "kind">,
-) => effectiveDisplayValue(setting, config[setting.id]);
+export const sessionValue = (config: BackgroundTaskConfig, setting: Pick<BackgroundTaskSetting, "id" | "kind">) =>
+  formatSettingValue(setting.kind, config[setting.id]) || "Pi's shell";
 
 /** `inherit (on)` and other inherited labels mean `inherit` when chosen. */
-export const inheritChoice = (value: string): string =>
-  isInheritedSettingValue(value) ? INHERIT : value;
+export const inheritChoice = (value: string): string => (isInheritedSettingValue(value) ? INHERIT : value);
 
 export const TASK_SETTING_DESCRIPTORS = Arr.map(BACKGROUND_TASK_SETTINGS, (setting) => ({
   id: setting.id,
@@ -42,8 +29,4 @@ export const TASK_SETTING_DESCRIPTORS = Arr.map(BACKGROUND_TASK_SETTINGS, (setti
   currentValue: (config: BackgroundTaskConfig) => sessionValue(config, setting),
 }));
 
-export const TASK_SETTINGS_COMMAND = settingsCommandMetadata(
-  "Task settings",
-  TASK_SETTING_DESCRIPTORS,
-  SCOPES,
-);
+export const TASK_SETTINGS_COMMAND = settingsCommandMetadata("Task settings", TASK_SETTING_DESCRIPTORS, SCOPES);

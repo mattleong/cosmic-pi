@@ -5,13 +5,7 @@ import * as Match from "effect/Match";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 import { resolvePiModelSelector, type PiCatalogModel } from "../run/model-catalog.ts";
-import {
-  clampSubagentEffort,
-  SUBAGENT_EFFORTS,
-  type SubagentContextMode,
-  type SubagentEffort,
-  type SubagentWriteIntent,
-} from "../domain/routing.ts";
+import { clampSubagentEffort, SUBAGENT_EFFORTS, type SubagentContextMode, type SubagentEffort, type SubagentWriteIntent } from "../domain/routing.ts";
 import { customAgentCandidate, type CustomAgent } from "./agents.ts";
 import { PROFILE_DEFINITIONS } from "./definitions.ts";
 import {
@@ -71,39 +65,24 @@ interface ProfileResolutionFailure {
   readonly code: "profile_unknown" | "profile_no_eligible_model" | ForkFailureCode;
   readonly message: string;
   /**
-   * The failure without its subject or closing period, for a row already labeled with the profile
-   * or agent, such as `disabled` or `no eligible options · Pi model … does not support fast mode;
-   * change the route with /subagents profiles worker`.
+   * The failure without its subject or closing period, for a row already labeled with the profile or agent, such as `disabled` or `no eligible options · Pi
+   * model … does not support fast mode; change the route with /subagents profiles worker`.
    */
   readonly problem: string;
   readonly skippedCandidates: ReadonlyArray<SkippedProfileCandidate>;
 }
 
 /** Why a model can't run at an explicitly required effort, naming the efforts it does support. */
-export const unsupportedEffortReason = (
-  model: string,
-  effort: string,
-  supported: ReadonlyArray<string>,
-): string =>
-  `Pi model ${model} doesn't support effort ${effort} (${
-    supported.length > 0 ? `it supports ${Arr.join(supported, ", ")}` : "it has no effort levels"
-  }).`;
+export const unsupportedEffortReason = (model: string, effort: string, supported: ReadonlyArray<string>): string =>
+  `Pi model ${model} doesn't support effort ${effort} (${supported.length > 0 ? `it supports ${Arr.join(supported, ", ")}` : "it has no effort levels"}).`;
 
 /** A sentence as a clause: without its closing period. */
-export const clause = (sentence: string): string =>
-  Fn.pipe(Str.trimEnd(sentence), Str.replace(/\.$/u, ""));
+export const clause = (sentence: string): string => Fn.pipe(Str.trimEnd(sentence), Str.replace(/\.$/u, ""));
 
 export type ProfileResolution = ProfileResolutionPlan | ProfileResolutionFailure;
 
-/**
- * A route candidate as one launch plans it: a custom agent's overrides, then the context the
- * launch chose, which wins over both the agent's and the route's.
- */
-export const launchCandidate = (
-  candidate: ProfileCandidate,
-  agent: CustomAgent | undefined,
-  context: SubagentContextMode | undefined,
-): ProfileCandidate => {
+/** A route candidate as one launch plans it: a custom agent's overrides, then the context the launch chose, which wins over both the agent's and the route's. */
+export const launchCandidate = (candidate: ProfileCandidate, agent: CustomAgent | undefined, context: SubagentContextMode | undefined): ProfileCandidate => {
   const routed = agent ? customAgentCandidate(candidate, agent) : candidate;
   return context === undefined ? routed : { ...routed, context };
 };
@@ -112,34 +91,20 @@ export const launchCandidate = (
 // row already labeled with the profile or agent.
 const FORK_FAILURES = {
   fork_context_unavailable: {
-    message:
-      "can't fork this conversation\n\nForking needs a saved session with at least one message.",
+    message: "can't fork this conversation\n\nForking needs a saved session with at least one message.",
     problem: "copies this conversation, so it needs a saved session with at least one message",
   },
   fork_context_too_large: {
-    message:
-      "can't fork this conversation\n\nIt is too large for every candidate's context window.",
+    message: "can't fork this conversation\n\nIt is too large for every candidate's context window.",
     problem: "copies this conversation, which is too large for every candidate's context window",
   },
-} as const satisfies Record<
-  ForkFailureCode,
-  { readonly message: string; readonly problem: string }
->;
+} as const satisfies Record<ForkFailureCode, { readonly message: string; readonly problem: string }>;
 
 /** The fork failure every skipped candidate shares, if they share one. */
-const sharedForkFailure = (
-  skipped: ReadonlyArray<SkippedProfileCandidate>,
-): ForkFailureCode | undefined =>
-  skipped.length === 0
-    ? undefined
-    : findOrUndefined(FORK_FAILURE_CODES, (code) =>
-        Arr.every(skipped, (candidate) => candidate.code === code),
-      );
+const sharedForkFailure = (skipped: ReadonlyArray<SkippedProfileCandidate>): ForkFailureCode | undefined =>
+  skipped.length === 0 ? undefined : findOrUndefined(FORK_FAILURE_CODES, (code) => Arr.every(skipped, (candidate) => candidate.code === code));
 
-type UnscopedProfileCandidateAttempt = Omit<
-  ProfileCandidateAttempt,
-  "routeSource" | "reason" | "skippedBefore"
->;
+type UnscopedProfileCandidateAttempt = Omit<ProfileCandidateAttempt, "routeSource" | "reason" | "skippedBefore">;
 
 type CandidateResult = UnscopedProfileCandidateAttempt | SkippedProfileCandidate;
 
@@ -164,30 +129,17 @@ const resolveCandidate = (
   profileDefaultEffort: SubagentEffort,
 ): CandidateResult => {
   const hardEffort = candidate.effort === "default" ? undefined : candidate.effort;
-  const skip = (code: string, reason: string): SkippedProfileCandidate => ({
-    candidateIndex,
-    candidate: skippedCandidateRoute(candidate),
-    code,
-    reason,
-  });
+  const skip = (code: string, reason: string): SkippedProfileCandidate => ({ candidateIndex, candidate: skippedCandidateRoute(candidate), code, reason });
   if (candidate.context === "fork" && !environment.forkAvailable)
-    return skip(
-      "fork_context_unavailable",
-      "Copying this conversation needs a saved session with at least one message.",
-    );
+    return skip("fork_context_unavailable", "Copying this conversation needs a saved session with at least one message.");
 
   const parent = candidate.model === "parent";
   const selector = parent ? environment.parentModel : candidate.model;
-  if ((parent && !selector) || selector === undefined)
-    return skip("parent_model_missing", "No active parent model is available.");
+  if ((parent && !selector) || selector === undefined) return skip("parent_model_missing", "No active parent model is available.");
   const resolved = resolvePiModelSelector(selector, environment.availablePiModels);
   if (resolved.kind !== "resolved") {
     const reasons = parent ? PARENT_MODEL_SKIPS : LOCAL_PI_MODEL_SKIPS;
-    if (resolved.kind === "ambiguous")
-      return skip(
-        reasons.ambiguousCode,
-        `${reasons.ambiguous}: ${Arr.join(resolved.candidates, ", ")}.`,
-      );
+    if (resolved.kind === "ambiguous") return skip(reasons.ambiguousCode, `${reasons.ambiguous}: ${Arr.join(resolved.candidates, ", ")}.`);
     const matches = resolved.nearMatches;
     const hint = matches.length ? `; close matches: ${Arr.join(matches, ", ")}` : "";
     return skip(reasons.unresolvedCode, `${reasons.unresolved}${hint}.`);
@@ -195,27 +147,16 @@ const resolveCandidate = (
   const { supportedEfforts, contextWindow } = resolved;
   const model = `${resolved.provider}/${resolved.id}`;
   const inherited = environment.parentContextTokens;
-  if (
-    candidate.context === "fork" &&
-    inherited !== undefined &&
-    contextWindow !== undefined &&
-    inherited > contextWindow * FORK_CONTEXT_HEADROOM
-  )
+  if (candidate.context === "fork" && inherited !== undefined && contextWindow !== undefined && inherited > contextWindow * FORK_CONTEXT_HEADROOM)
     return skip(
       "fork_context_too_large",
       `Pi model ${model} has a ${formatCount(contextWindow)}-token window, too small for the ${formatCount(inherited)}-token conversation a fork inherits.`,
     );
   if (hardEffort !== undefined && supportedEfforts && !supportedEfforts.includes(hardEffort))
-    return skip(
-      "pi_effort_unsupported",
-      unsupportedEffortReason(model, hardEffort, supportedEfforts),
-    );
+    return skip("pi_effort_unsupported", unsupportedEffortReason(model, hardEffort, supportedEfforts));
   const openaiFastMode = candidate.openaiFastMode ?? false;
   if (openaiFastMode && !supportsSubagentFastMode(model, openaiFastMode))
-    return skip(
-      "fast_mode_unsupported",
-      `Pi model ${model} does not support ${openaiFastMode === "ultrafast" ? "ultrafast" : "fast mode"}.`,
-    );
+    return skip("fast_mode_unsupported", `Pi model ${model} does not support ${openaiFastMode === "ultrafast" ? "ultrafast" : "fast mode"}.`);
   return {
     source: parent ? "profile-parent-candidate" : "profile-candidate",
     candidateIndex,
@@ -224,8 +165,7 @@ const resolveCandidate = (
     writeIntent: candidate.writeIntent,
     openaiFastMode,
     // Only profile defaults move to the nearest supported level.
-    effort:
-      hardEffort ?? clampSubagentEffort(profileDefaultEffort, supportedEfforts ?? SUBAGENT_EFFORTS),
+    effort: hardEffort ?? clampSubagentEffort(profileDefaultEffort, supportedEfforts ?? SUBAGENT_EFFORTS),
     effortWasExplicit: hardEffort !== undefined,
   };
 };
@@ -251,32 +191,16 @@ const resolveKnownProfileRoute = (
   let pendingSkipped: SkippedProfileCandidate[] = [];
   Arr.forEach(route.candidates, (candidate, candidateIndex) => {
     // An agent's and the launch's overrides apply to each candidate before planning.
-    const result = resolveCandidate(
-      launchCandidate(candidate, agent, context),
-      candidateIndex,
-      environment,
-      defaultEffort,
-    );
+    const result = resolveCandidate(launchCandidate(candidate, agent, context), candidateIndex, environment, defaultEffort);
     if ("code" in result) {
       skippedCandidates.push(result);
       pendingSkipped.push(result);
       return;
     }
-    attempts.push({
-      ...result,
-      reason: `${subject} selected ${routeLabel} candidate ${candidateIndex + 1}.`,
-      routeSource,
-      skippedBefore: pendingSkipped,
-    });
+    attempts.push({ ...result, reason: `${subject} selected ${routeLabel} candidate ${candidateIndex + 1}.`, routeSource, skippedBefore: pendingSkipped });
     pendingSkipped = [];
   });
-  if (attempts.length > 0)
-    return {
-      kind: "resolved",
-      attempts,
-      skippedCandidates,
-      trailingSkippedCandidates: pendingSkipped,
-    };
+  if (attempts.length > 0) return { kind: "resolved", attempts, skippedCandidates, trailingSkippedCandidates: pendingSkipped };
   const forkFailure = sharedForkFailure(skippedCandidates);
   if (forkFailure)
     return {
@@ -326,31 +250,15 @@ export function resolveProfilePlan(
       problem = `invalid ${scope} route, so it can't start until you repair ${path}`;
       profileMessage = `Profile ${profile} has an ${problem}.`;
     } else if (source === "session") {
-      problem =
-        "temporarily disabled by a session override; clear it in /subagents profiles to reveal the loaded persistent route";
+      problem = "temporarily disabled by a session override; clear it in /subagents profiles to reveal the loaded persistent route";
       profileMessage = `Profile ${profile} is ${problem}.`;
     }
-    const message = agent
-      ? `Agent ${agent.name} routes to profile ${profile}. ${profileMessage}`
-      : profileMessage;
-    return {
-      kind: "failed",
-      code: "profile_no_eligible_model",
-      message,
-      problem,
-      skippedCandidates: [],
-    };
+    const message = agent ? `Agent ${agent.name} routes to profile ${profile}. ${profileMessage}` : profileMessage;
+    return { kind: "failed", code: "profile_no_eligible_model", message, problem, skippedCandidates: [] };
   }
   return resolveKnownProfileRoute(profile, route, source, environment, agent, context);
 }
 
-/**
- * Plans a launch whose only candidate is its per-launch model override, which already carries any
- * agent's defaults and the launch's context.
- */
-export const resolveProfileOverridePlan = (
-  profile: ProfileId,
-  candidate: ProfileCandidate,
-  environment: ProfileResolutionEnvironment,
-): ProfileResolution =>
+/** Plans a launch whose only candidate is its per-launch model override, which already carries any agent's defaults and the launch's context. */
+export const resolveProfileOverridePlan = (profile: ProfileId, candidate: ProfileCandidate, environment: ProfileResolutionEnvironment): ProfileResolution =>
   resolveKnownProfileRoute(profile, { candidates: [candidate] }, "override", environment);

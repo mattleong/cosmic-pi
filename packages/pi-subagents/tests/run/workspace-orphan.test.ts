@@ -3,13 +3,7 @@ import * as Effect from "effect/Effect";
 import type { WorkspaceLaunch, WorkspaceRecord } from "../../src/workspace/model.ts";
 import { workspaceRecord } from "../fixtures/workspace-record.ts";
 import { fakeWriterLeaseLayer, withService } from "./fixtures/service-harness.ts";
-import {
-  heldElsewhere,
-  type LeaseOverride,
-  leasesWith,
-  repoWriter,
-  workspaceFixture as fixture,
-} from "./fixtures/workspace-engine.ts";
+import { heldElsewhere, type LeaseOverride, leasesWith, repoWriter, workspaceFixture as fixture } from "./fixtures/workspace-engine.ts";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
@@ -21,20 +15,10 @@ const orphanCanonicalize: LeaseOverride = (base) => ({
   canonicalize: (cwd) =>
     base
       .canonicalize(cwd)
-      .pipe(
-        Effect.map((identity) =>
-          Fn.pipe(cwd, Str.startsWith("/private/orphan/"))
-            ? { ...identity, digest: ORPHAN_DIGEST }
-            : identity,
-        ),
-      ),
+      .pipe(Effect.map((identity) => (Fn.pipe(cwd, Str.startsWith("/private/orphan/")) ? { ...identity, digest: ORPHAN_DIGEST } : identity))),
 });
 
-const orphan = (
-  workspaceId: string,
-  status: WorkspaceRecord["status"],
-  extra: Partial<Omit<WorkspaceRecord, "handle">> = {},
-): WorkspaceRecord =>
+const orphan = (workspaceId: string, status: WorkspaceRecord["status"], extra: Partial<Omit<WorkspaceRecord, "handle">> = {}): WorkspaceRecord =>
   workspaceRecord(workspaceId, {
     handle: {
       ownerId: "old-session/root",
@@ -42,11 +26,7 @@ const orphan = (
       sourceCwd: "/repo",
       artifactRoot: `/private/${workspaceId}`,
       cwd: `/private/${workspaceId}/worker`,
-      writerCwd: {
-        path: `/private/${workspaceId}/worker`,
-        filesystemIdentity: `dev:1;ino:/private/${workspaceId}/worker`,
-        digest: ORPHAN_DIGEST,
-      },
+      writerCwd: { path: `/private/${workspaceId}/worker`, filesystemIdentity: `dev:1;ino:/private/${workspaceId}/worker`, digest: ORPHAN_DIGEST },
     },
     status,
     ...extra,
@@ -62,10 +42,7 @@ describe("orphaned workspace takeover", () => {
     return withService(f.layer, function* (service) {
       const own = yield* service.start(repoWriter());
       const { orphans } = yield* service.workspaceList();
-      expect(Rec.fromEntries(orphans ?? [])).toEqual({
-        open: "adoptable",
-        integrating: "discard-only",
-      });
+      expect(Rec.fromEntries(orphans ?? [])).toEqual({ open: "adoptable", integrating: "discard-only" });
       expect(orphans?.has(own.workspaceId ?? "")).toBe(false);
     });
   });
@@ -77,9 +54,7 @@ describe("orphaned workspace takeover", () => {
     const { writerCwd: _identity, ...handle } = original.handle;
     f.entries.set("unready", { ...original, handle });
     return withService(f.layer, function* (service) {
-      expect(yield* service.workspaceDiscard("unready").pipe(Effect.flip)).toMatchObject({
-        code: "workspace_process_unsettled",
-      });
+      expect(yield* service.workspaceDiscard("unready").pipe(Effect.flip)).toMatchObject({ code: "workspace_process_unsettled" });
       expect(f.entries.get("unready")?.status).toBe("active");
       expect(f.acquired).toEqual([]);
     });
@@ -90,27 +65,18 @@ describe("orphaned workspace takeover", () => {
     f.hooks.orphanOwnerEnded = true;
     f.entries.set("orphan", orphan("orphan", "active"));
     return withService(f.layer, function* (service) {
-      expect(yield* service.workspaceDiscard("orphan").pipe(Effect.flip)).toMatchObject({
-        code: "workspace_process_unsettled",
-      });
+      expect(yield* service.workspaceDiscard("orphan").pipe(Effect.flip)).toMatchObject({ code: "workspace_process_unsettled" });
       expect(f.entries.get("orphan")?.status).toBe("active");
     });
   });
 
   it.effect("rolls a mid-integration orphan back only while no writer holds the checkout", () => {
     let held = true;
-    const f = fixture({
-      writerLeases: leasesWith((base) => ({
-        ...orphanCanonicalize(base),
-        ...heldElsewhere((cwd) => held && cwd === "/repo")(base),
-      })),
-    });
+    const f = fixture({ writerLeases: leasesWith((base) => ({ ...orphanCanonicalize(base), ...heldElsewhere((cwd) => held && cwd === "/repo")(base) })) });
     f.hooks.orphanOwnerEnded = true;
     f.entries.set("orphan", orphan("orphan", "integrating"));
     return withService(f.layer, function* (service) {
-      expect(yield* service.workspaceDiscard("orphan").pipe(Effect.flip)).toMatchObject({
-        code: "workspace_target_busy",
-      });
+      expect(yield* service.workspaceDiscard("orphan").pipe(Effect.flip)).toMatchObject({ code: "workspace_target_busy" });
       expect(f.entries.get("orphan")?.status).toBe("integrating");
       held = false;
       yield* service.workspaceDiscard("orphan");
@@ -122,14 +88,8 @@ describe("orphaned workspace takeover", () => {
   it.effect("records the profile or custom agent a worktree writer was launched as", () => {
     const f = fixture();
     return withService(f.layer, function* (service) {
-      const run = yield* service.start(
-        repoWriter({ profile: "worker", agent: "auth-fixer", name: "fixer" }),
-      );
-      expect(f.entries.get(run.workspaceId ?? "")?.launch).toEqual({
-        profile: "worker",
-        agent: "auth-fixer",
-        name: "fixer",
-      });
+      const run = yield* service.start(repoWriter({ profile: "worker", agent: "auth-fixer", name: "fixer" }));
+      expect(f.entries.get(run.workspaceId ?? "")?.launch).toEqual({ profile: "worker", agent: "auth-fixer", name: "fixer" });
     });
   });
 
@@ -138,38 +98,24 @@ describe("orphaned workspace takeover", () => {
     f.hooks.orphanOwnerEnded = true;
     f.entries.set(
       "orphan",
-      orphan("orphan", "frozen", {
-        revision: { revisionId: "old-revision", changedPaths: ["file.ts"] },
-        launch: { profile: "worker", name: "fixer" },
-      }),
+      orphan("orphan", "frozen", { revision: { revisionId: "old-revision", changedPaths: ["file.ts"] }, launch: { profile: "worker", name: "fixer" } }),
     );
     const resolved: WorkspaceLaunch[] = [];
     const resolveLaunch = (launch: WorkspaceLaunch, task: string) =>
       Effect.sync(() => {
         resolved.push(launch);
-        return repoWriter({
-          profile: launch.profile === "worker" ? "worker" : undefined,
-          name: launch.name,
-          task,
-        });
+        return repoWriter({ profile: launch.profile === "worker" ? "worker" : undefined, name: launch.name, task });
       });
     return withService(f.layer, function* (service) {
-      expect(
-        yield* service.workspaceRevise("orphan", "Fix the failing test").pipe(Effect.flip),
-      ).toMatchObject({ code: "workspace_launch_unavailable" });
+      expect(yield* service.workspaceRevise("orphan", "Fix the failing test").pipe(Effect.flip)).toMatchObject({ code: "workspace_launch_unavailable" });
       expect(
         yield* service
           .workspaceRevise("orphan", "Fix the failing test", undefined, {
-            resolveLaunch: (launch, task) =>
-              resolveLaunch(launch, task).pipe(
-                Effect.map((request) => ({ ...request, writeIntent: "read-only" as const })),
-              ),
+            resolveLaunch: (launch, task) => resolveLaunch(launch, task).pipe(Effect.map((request) => ({ ...request, writeIntent: "read-only" as const }))),
           })
           .pipe(Effect.flip),
       ).toMatchObject({ code: "workspace_launch_unavailable" });
-      const { run } = yield* service.workspaceRevise("orphan", "Fix the failing test", undefined, {
-        resolveLaunch,
-      });
+      const { run } = yield* service.workspaceRevise("orphan", "Fix the failing test", undefined, { resolveLaunch });
       expect(resolved.at(-1)).toEqual({ profile: "worker", name: "fixer" });
       expect(run).toMatchObject({
         workspaceId: "orphan",
@@ -180,9 +126,7 @@ describe("orphaned workspace takeover", () => {
       });
       expect(f.entries.get("orphan")?.handle.ownerId).toBe("session-1/root");
       // The successor owns the workspace now: it refuses review until it stops.
-      expect(yield* service.workspaceReview("orphan").pipe(Effect.flip)).toMatchObject({
-        code: "workspace_process_unsettled",
-      });
+      expect(yield* service.workspaceReview("orphan").pipe(Effect.flip)).toMatchObject({ code: "workspace_process_unsettled" });
       yield* service.stop(run.id);
       expect((yield* service.workspaceReview("orphan")).revisionId).not.toBe("old-revision");
       // Later revisions extend the successor's request without resolving the launch again.

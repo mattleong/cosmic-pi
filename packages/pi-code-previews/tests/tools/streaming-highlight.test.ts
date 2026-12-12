@@ -7,10 +7,7 @@ import { stripAnsi } from "pi-cosmic-core";
 import { createHighlighter, createJavaScriptRegexEngine } from "shiki";
 import { afterAll, beforeAll, beforeEach, test, vi } from "vitest";
 import { applyPresentationSettings, createToolPresentationHarness } from "../../testing";
-import {
-  clearCodePreviewSessionCapability,
-  installCodePreviewSessionCapability,
-} from "../../src/application/capability";
+import { clearCodePreviewSessionCapability, installCodePreviewSessionCapability } from "../../src/application/capability";
 import { acquireProjectionOwnership } from "../../src/shared/projection-ownership";
 import { clearSyntaxProjection, publishSyntaxProjection } from "../../src/syntax/projection";
 import { getShikiStatus } from "../../src/syntax/render";
@@ -19,18 +16,13 @@ import { builtinRenderers, textResult } from "../support/render";
 import { inertCapability } from "../support/renderer-host";
 
 const owner = acquireProjectionOwnership("streaming-highlight-test");
-const highlighter = await createHighlighter({
-  themes: ["dark-plus"],
-  langs: ["javascript", "typescript"],
-  engine: createJavaScriptRegexEngine(),
-});
+const highlighter = await createHighlighter({ themes: ["dark-plus"], langs: ["javascript", "typescript"], engine: createJavaScriptRegexEngine() });
 
 // Shiki stops tokenizing a line after 500 ms of wall time and colors its rest as one token, which a
 // fully loaded test machine can exceed; these tests compare rows, not that budget.
 const untimedHighlighter: typeof highlighter = {
   ...highlighter,
-  codeToTokensBase: (code, options) =>
-    highlighter.codeToTokensBase(code, { ...options, tokenizeTimeLimit: 0 }),
+  codeToTokensBase: (code, options) => highlighter.codeToTokensBase(code, { ...options, tokenizeTimeLimit: 0 }),
 };
 
 // Each test draws real codemode and builtin rows; under a full parallel run their first draws load
@@ -65,8 +57,7 @@ beforeEach(() =>
 );
 
 // The harness theme is unstyled, so any escape sequence comes from syntax highlighting.
-const highlighted = (rows: readonly string[]) =>
-  Fn.pipe(Arr.join(rows, "\n"), Str.includes("\x1b["));
+const highlighted = (rows: readonly string[]) => Fn.pipe(Arr.join(rows, "\n"), Str.includes("\x1b["));
 
 const program = Arr.join(
   [
@@ -105,10 +96,7 @@ test("a collapsed codemode program shows exactly the first rows of the expanded 
 
 // Pi draws a live row first with the arguments parsed so far, then once per delta with a new object.
 // Compact rows build their expanded body lazily, so each step also draws a frame.
-const deltas = (end: number) =>
-  Arr.map(Arr.range(1, Math.ceil(end / 20)), (step) =>
-    Fn.pipe(program, Str.slice(0, Math.min(step * 20, end))),
-  );
+const deltas = (end: number) => Arr.map(Arr.range(1, Math.ceil(end / 20)), (step) => Fn.pipe(program, Str.slice(0, Math.min(step * 20, end))));
 
 test("streaming codemode arguments render plain until the program is complete", () => {
   const harness = createToolPresentationHarness(codemodeRenderers());
@@ -172,10 +160,7 @@ for (const style of ["preview", "compact"] as const)
       assert.ok(highlighted(harness.render(80)));
     }
     const replay = createToolPresentationHarness(renderers);
-    replay.call(
-      { path: "/project/a.ts", content: program },
-      { expanded: true, argsComplete: false },
-    );
+    replay.call({ path: "/project/a.ts", content: program }, { expanded: true, argsComplete: false });
     replay.result(textResult("Successfully wrote to a.ts"), { expanded: true });
     assert.ok(highlighted(replay.render(80)));
   });
@@ -188,10 +173,7 @@ for (const style of ["preview", "compact"] as const)
       const settled = createToolPresentationHarness(renderers);
       settled.call({ path: "/project/a.ts", content: program }, { expanded });
       const replay = createToolPresentationHarness(renderers);
-      replay.call(
-        { path: "/project/a.ts", content: program },
-        { expanded, argsComplete: false, executionStarted: false, isPartial: true },
-      );
+      replay.call({ path: "/project/a.ts", content: program }, { expanded, argsComplete: false, executionStarted: false, isPartial: true });
       assert.ok(highlighted(replay.render(80)));
       assert.deepEqual(replay.render(80), settled.render(80));
     }

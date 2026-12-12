@@ -23,19 +23,11 @@ export interface HostUiTickerPool {
 }
 
 const scheduleHostUiTicker: HostUiTickerScheduler = (intervalMs, tick) =>
-  Effect.runFork(
-    Effect.sleep(Duration.millis(intervalMs)).pipe(
-      Effect.andThen(Effect.sync(tick)),
-      Effect.forever,
-    ),
-  );
+  Effect.runFork(Effect.sleep(Duration.millis(intervalMs)).pipe(Effect.andThen(Effect.sync(tick)), Effect.forever));
 
-const stopGroup = (group: HostUiTickerGroup): void =>
-  invokeHostCallback(() => group.fiber?.interruptUnsafe(), undefined);
+const stopGroup = (group: HostUiTickerGroup): void => invokeHostCallback(() => group.fiber?.interruptUnsafe(), undefined);
 
-export const createHostUiTickerPool = (
-  schedule: HostUiTickerScheduler = scheduleHostUiTicker,
-): HostUiTickerPool => {
+export const createHostUiTickerPool = (schedule: HostUiTickerScheduler = scheduleHostUiTicker): HostUiTickerPool => {
   const scope = Scope.makeUnsafe("parallel");
   const groups = new Map<number, HostUiTickerGroup>();
   let disposed = false;
@@ -56,10 +48,7 @@ export const createHostUiTickerPool = (
     let group = groups.get(cadence);
 
     if (group === undefined) {
-      const created: HostUiTickerGroup = {
-        intervalMs: cadence,
-        subscriptions: new Set([subscription]),
-      };
+      const created: HostUiTickerGroup = { intervalMs: cadence, subscriptions: new Set([subscription]) };
       groups.set(cadence, created);
       try {
         const fiber = schedule(cadence, () => invokeGroup(created));

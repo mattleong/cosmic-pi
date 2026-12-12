@@ -9,15 +9,7 @@ import * as Str from "effect/String";
 import { clipText, countLabel } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { checkToolArguments } from "pi-cosmic-core/tool-arguments";
-import {
-  invalidRequest,
-  subagentErrorCode,
-  userFailureText,
-  withGuidance,
-  withGuidanceClause,
-  type GuidedText,
-  type SubagentError,
-} from "../run/errors.ts";
+import { invalidRequest, subagentErrorCode, userFailureText, withGuidance, withGuidanceClause, type GuidedText, type SubagentError } from "../run/errors.ts";
 import { getFailedStartRecovery } from "../run/launch.ts";
 import { failureFileText, MAX_NAME_CHARS } from "../run/state.ts";
 import { SubagentService, type SubagentServiceContract } from "../run/service.ts";
@@ -26,61 +18,32 @@ import type { WorkspacePrepared, WorkspaceReview } from "../run/workspace-review
 import type { WorkspaceReviseOptions } from "../run/workspace-launch.ts";
 import type { WorkspaceApplyResult } from "../run/workspace-apply.ts";
 import { UnavailableWorkspaceArtifactSchema, WorkspaceRecordSchema } from "../workspace/model.ts";
-import {
-  MAX_WORKSPACE_CWD_CHARS,
-  MAX_WORKSPACE_LIST_ENTRIES,
-  type WorkspaceToolDetails,
-  type WorkspaceWarning,
-} from "./details-schema.ts";
+import { MAX_WORKSPACE_CWD_CHARS, MAX_WORKSPACE_LIST_ENTRIES, type WorkspaceToolDetails, type WorkspaceWarning } from "./details-schema.ts";
 import { MAX_PROTOCOL_ID_CHARS } from "../run/limits.ts";
 import { joinLines } from "./text-fragments.ts";
 import { failedStartRecoveryAction } from "./format.ts";
-import {
-  WorkspaceParameters,
-  workspaceOperationError,
-  type SubagentWorkspaceInput,
-} from "./schema.ts";
+import { WorkspaceParameters, workspaceOperationError, type SubagentWorkspaceInput } from "./schema.ts";
 
 const result = (
   text: string,
   details: Omit<WorkspaceToolDetails, "version" | "action">,
   warnings: readonly GuidedWarning[] = [],
 ): AgentToolResult<WorkspaceToolDetails> => ({
-  content: [
-    {
-      type: "text",
-      text: joinLines(
-        text,
-        ...Arr.map(warnings, (warning) => `Warning: ${warning.detail.message}`),
-      ),
-    },
-  ],
+  content: [{ type: "text", text: joinLines(text, ...Arr.map(warnings, (warning) => `Warning: ${warning.detail.message}`)) }],
   details: {
     version: 1,
     action: "workspace",
     displayContent: { offset: 0, length: 0 },
     ...details,
-    ...(warnings.length > 0 && {
-      warnings: Arr.map(warnings, ({ detail, ...warning }) => ({
-        ...warning,
-        detail: detail.userMessage,
-      })),
-    }),
+    ...(warnings.length > 0 && { warnings: Arr.map(warnings, ({ detail, ...warning }) => ({ ...warning, detail: detail.userMessage })) }),
   },
 });
 
-const displaySpan = (heading: string, body: string) => ({
-  offset: heading.length + 1,
-  length: body.length,
-});
+const displaySpan = (heading: string, body: string) => ({ offset: heading.length + 1, length: body.length });
 
 const MAX_LISTED_PATHS = 8;
 
-const fileName = (name: string) =>
-  clipText(
-    sanitizeTerminalLine(Fn.pipe(name, Str.replace(/\/+$/u, ""), Str.split("/")).pop() ?? ""),
-    40,
-  ) || "A file";
+const fileName = (name: string) => clipText(sanitizeTerminalLine(Fn.pipe(name, Str.replace(/\/+$/u, ""), Str.split("/")).pop() ?? ""), 40) || "A file";
 
 const listedPaths = (paths: ReadonlyArray<string>) => {
   const listed = Fn.pipe(
@@ -88,8 +51,7 @@ const listedPaths = (paths: ReadonlyArray<string>) => {
     Arr.map((name) => JSON.stringify(clipText(name, 256))),
     Arr.join(", "),
   );
-  const more =
-    paths.length > MAX_LISTED_PATHS ? ` and ${paths.length - MAX_LISTED_PATHS} more` : "";
+  const more = paths.length > MAX_LISTED_PATHS ? ` and ${paths.length - MAX_LISTED_PATHS} more` : "";
   return `${listed}${more}`;
 };
 
@@ -165,11 +127,7 @@ const WorkspaceMetadataSchema = Schema.Struct({
   /** Set on another session's workspace once that session ended. */
   orphan: Schema.optional(Schema.Literals(["adoptable", "discard-only"])),
 });
-const encodeWorkspaceMetadata = Schema.encodeEffect(
-  Schema.fromJsonString(
-    Schema.Union([WorkspaceMetadataSchema, UnavailableWorkspaceArtifactSchema]),
-  ),
-);
+const encodeWorkspaceMetadata = Schema.encodeEffect(Schema.fromJsonString(Schema.Union([WorkspaceMetadataSchema, UnavailableWorkspaceArtifactSchema])));
 
 const ORPHAN_GUIDANCE =
   "orphan=adoptable entries belong to ended sessions: review, prepare, apply, or revise takes one over. orphan=discard-only entries were left mid-integration and can only be discarded, which rolls back the interrupted integration.";
@@ -177,10 +135,7 @@ const ORPHAN_GUIDANCE =
 // Model-facing list output; entries beyond it are counted, not shown.
 const MAX_LIST_CHARS = 32_000;
 
-const executeWorkspaceList = Effect.fn("SubagentTools.workspaceList")(function* (
-  service: SubagentServiceContract,
-  callerRunId: string,
-) {
+const executeWorkspaceList = Effect.fn("SubagentTools.workspaceList")(function* (service: SubagentServiceContract, callerRunId: string) {
   const listing = yield* service.workspaceList(callerRunId);
   const entries = Fn.pipe(
     [
@@ -192,9 +147,7 @@ const executeWorkspaceList = Effect.fn("SubagentTools.workspaceList")(function* 
         sourceCwd: record.handle.sourceCwd,
         ...(record.revision && { revisionId: record.revision.revisionId }),
         ...(record.preparation && { preparationId: record.preparation.preparationId }),
-        ...(listing.orphans?.has(record.handle.workspaceId) && {
-          orphan: listing.orphans.get(record.handle.workspaceId),
-        }),
+        ...(listing.orphans?.has(record.handle.workspaceId) && { orphan: listing.orphans.get(record.handle.workspaceId) }),
       })),
       ...listing.unavailable,
     ],
@@ -208,37 +161,24 @@ const executeWorkspaceList = Effect.fn("SubagentTools.workspaceList")(function* 
   for (const entry of entries) {
     const line = yield* encodeWorkspaceMetadata(entry).pipe(
       Effect.mapError(() =>
-        invalidRequest(
-          "workspace_metadata_invalid",
-          "Worktree metadata could not be encoded safely; inspect private worktree state manually.",
-        ),
+        invalidRequest("workspace_metadata_invalid", "Worktree metadata could not be encoded safely; inspect private worktree state manually."),
       ),
     );
     if (line.length > MAX_LIST_CHARS)
-      return yield* invalidRequest(
-        "workspace_metadata_too_large",
-        "Worktree metadata exceeds the safe output bound; inspect private worktree state manually.",
-      );
+      return yield* invalidRequest("workspace_metadata_too_large", "Worktree metadata exceeds the safe output bound; inspect private worktree state manually.");
     if (chars + line.length > MAX_LIST_CHARS) break;
     chars += line.length;
     lines.push(line);
   }
   const omitted = entries.length - lines.length;
-  const adoptableCount = Arr.countBy(
-    [...(listing.orphans?.values() ?? [])],
-    (disposition) => disposition === "adoptable",
-  );
+  const adoptableCount = Arr.countBy([...(listing.orphans?.values() ?? [])], (disposition) => disposition === "adoptable");
   // The expansion's details list what the model's output listed, up to their own bound.
   const shown = entries.slice(0, Math.min(lines.length, MAX_WORKSPACE_LIST_ENTRIES));
   const listed = Arr.map(shown, (entry) => ({
     workspaceId: clipText(entry.workspaceId, MAX_PROTOCOL_ID_CHARS),
     status: entry.status,
-    ...("revisionId" in entry &&
-      entry.revisionId !== undefined && {
-        revisionId: clipText(entry.revisionId, MAX_PROTOCOL_ID_CHARS),
-      }),
-    ...("sourceCwd" in entry &&
-      entry.sourceCwd.length <= MAX_WORKSPACE_CWD_CHARS && { sourceCwd: entry.sourceCwd }),
+    ...("revisionId" in entry && entry.revisionId !== undefined && { revisionId: clipText(entry.revisionId, MAX_PROTOCOL_ID_CHARS) }),
+    ...("sourceCwd" in entry && entry.sourceCwd.length <= MAX_WORKSPACE_CWD_CHARS && { sourceCwd: entry.sourceCwd }),
     ...("orphan" in entry && entry.orphan !== undefined && { orphan: entry.orphan }),
   }));
   return result(
@@ -246,9 +186,7 @@ const executeWorkspaceList = Effect.fn("SubagentTools.workspaceList")(function* 
       ...lines,
       listing.unavailable.length > 0 &&
         "Incomplete worktree metadata: some recovery records are missing, invalid, or unreadable. Their ownership, source identity, and cleanup are unknown; manual recovery is required.",
-      omitted === 0
-        ? "End of worktree list."
-        : `${countLabel(omitted, "more worktree")} didn't fit the output and ${omitted === 1 ? "was" : "were"} left out.`,
+      omitted === 0 ? "End of worktree list." : `${countLabel(omitted, "more worktree")} didn't fit the output and ${omitted === 1 ? "was" : "were"} left out.`,
       listing.orphans !== undefined && listing.orphans.size > 0 && ORPHAN_GUIDANCE,
     ),
     {
@@ -262,9 +200,7 @@ const executeWorkspaceList = Effect.fn("SubagentTools.workspaceList")(function* 
   );
 });
 
-type WorkspaceReceipt = Pick<WorkspaceToolDetails, "operation" | "writerName"> & {
-  readonly workspaceId: string;
-};
+type WorkspaceReceipt = Pick<WorkspaceToolDetails, "operation" | "writerName"> & { readonly workspaceId: string };
 
 const reviewResult = (receipt: WorkspaceReceipt, review: WorkspaceReview) => {
   const { workspaceId } = receipt;
@@ -301,24 +237,19 @@ const prepareResult = (receipt: WorkspaceReceipt, preparation: WorkspacePrepared
       ...receipt,
       revisionId,
       preparationId,
-      ...(cwd.length <= MAX_WORKSPACE_CWD_CHARS
-        ? { preparedCwd: cwd }
-        : { displayContent: displaySpan(prefix, cwdLine) }),
+      ...(cwd.length <= MAX_WORKSPACE_CWD_CHARS ? { preparedCwd: cwd } : { displayContent: displaySpan(prefix, cwdLine) }),
     },
     leftOutWarnings(preparation.leftOutPaths),
   );
 };
 
 const APPLY_TESTING_LINES = {
-  "parent-tested":
-    "Tested by you: apply integrated the preparation you tested in its combined cwd.",
-  untested:
-    "Untested: apply prepared and integrated in one call, so nothing ran against the combined tree.",
+  "parent-tested": "Tested by you: apply integrated the preparation you tested in its combined cwd.",
+  untested: "Untested: apply prepared and integrated in one call, so nothing ran against the combined tree.",
 } as const;
 
 const applyResult = (receipt: WorkspaceReceipt, applied: WorkspaceApplyResult) => {
-  const { revisionId, preparationId, changedPathCount, changedPaths, testing, preparedCwd } =
-    applied;
+  const { revisionId, preparationId, changedPathCount, changedPaths, testing, preparedCwd } = applied;
   const ids = `worktree ${receipt.workspaceId}, revision ${revisionId}, preparationId=${preparationId}`;
   const missing = changedPathCount - changedPaths.length;
   const files = changedPaths.length > 0 ? listedPaths(changedPaths) : "none listed";
@@ -344,9 +275,8 @@ const applyResult = (receipt: WorkspaceReceipt, applied: WorkspaceApplyResult) =
 };
 
 /**
- * A revision whose successor was admitted and then failed during startup. Its call holds the
- * successor's outcome from a notice, so the failure names the run, its saved failure, and its
- * warning, after a first line without IDs.
+ * A revision whose successor was admitted and then failed during startup. Its call holds the successor's outcome from a notice, so the failure names the run,
+ * its saved failure, and its warning, after a first line without IDs.
  */
 const successorStartFailure = (error: SubagentError): Effect.Effect<never, SubagentError> => {
   const admitted = getFailedStartRecovery(error);
@@ -364,10 +294,7 @@ const successorStartFailure = (error: SubagentError): Effect.Effect<never, Subag
       warning && `Warning: ${warning}`,
     );
   const text = withGuidance(
-    {
-      message: lines(error.message, admitted.warning),
-      userMessage: lines(userFailureText(error), admitted.userWarning ?? admitted.warning),
-    },
+    { message: lines(error.message, admitted.warning), userMessage: lines(userFailureText(error), admitted.userWarning ?? admitted.warning) },
     `Next: ${next}`,
     "\n",
   );
@@ -387,18 +314,13 @@ const workspaceWriterName = (service: SubagentServiceContract, workspaceId: stri
     ),
   );
 
-/**
- * `resolveLaunch` resolves an adopted workspace's recorded launch for its first revision; the
- * host supplies it with its profiles and parent context.
- */
+/** `resolveLaunch` resolves an adopted workspace's recorded launch for its first revision; the host supplies it with its profiles and parent context. */
 export const executeWorkspaceAction = Effect.fn("SubagentTools.workspace")(function* (
   operation: SubagentWorkspaceInput,
   callerRunId: string = SUBAGENT_ROOT_RUN_ID,
   resolveLaunch?: WorkspaceReviseOptions["resolveLaunch"],
 ) {
-  const error = checkToolArguments(WorkspaceParameters, operation)
-    ? workspaceOperationError(operation)
-    : "Worktree arguments failed strict validation.";
+  const error = checkToolArguments(WorkspaceParameters, operation) ? workspaceOperationError(operation) : "Worktree arguments failed strict validation.";
   if (error !== undefined) return yield* invalidRequest("workspace_input_invalid", error);
   const service = yield* SubagentService;
   const workspaceId = operation.workspaceId ?? "";
@@ -411,34 +333,19 @@ export const executeWorkspaceAction = Effect.fn("SubagentTools.workspace")(funct
     case "review":
       return reviewResult(
         receipt,
-        yield* service.workspaceReview(
-          workspaceId,
-          { ...(revisionId !== undefined && { revisionId }), offset: operation.offset ?? 0 },
-          callerRunId,
-        ),
+        yield* service.workspaceReview(workspaceId, { ...(revisionId !== undefined && { revisionId }), offset: operation.offset ?? 0 }, callerRunId),
       );
     case "prepare":
-      return prepareResult(
-        receipt,
-        yield* service.workspacePrepare(workspaceId, revisionId ?? "", callerRunId),
-      );
+      return prepareResult(receipt, yield* service.workspacePrepare(workspaceId, revisionId ?? "", callerRunId));
     case "apply":
-      return applyResult(
-        receipt,
-        yield* service.workspaceApply(workspaceId, { revisionId }, callerRunId),
-      );
+      return applyResult(receipt, yield* service.workspaceApply(workspaceId, { revisionId }, callerRunId));
     case "discard":
       yield* service.workspaceDiscard(workspaceId, callerRunId);
       return result("Discarded the worktree proposal; parent files were not changed.", receipt);
     case "revise": {
       // A successor that fails during startup is this call's failure, so no notice repeats it.
       const revised = yield* service.withStartFailureHold((starts) =>
-        starts
-          .workspaceRevise(workspaceId, operation.message ?? "", callerRunId, {
-            rebase: operation.rebase,
-            resolveLaunch,
-          })
-          .pipe(Effect.result),
+        starts.workspaceRevise(workspaceId, operation.message ?? "", callerRunId, { rebase: operation.rebase, resolveLaunch }).pipe(Effect.result),
       );
       if (Result.isFailure(revised)) return yield* successorStartFailure(revised.failure);
       const { run, rebase } = revised.success;
@@ -453,11 +360,7 @@ export const executeWorkspaceAction = Effect.fn("SubagentTools.workspace")(funct
           `Revision requested; successor runId=${run.id}. Await it, then apply or review its new revision; earlier review and preparation no longer apply.`,
           rebased,
         ),
-        {
-          ...receipt,
-          successorRunId: run.id,
-          ...(rebase && { rebased: true, conflictCount: conflicts.length }),
-        },
+        { ...receipt, successorRunId: run.id, ...(rebase && { rebased: true, conflictCount: conflicts.length }) },
       );
     }
   }

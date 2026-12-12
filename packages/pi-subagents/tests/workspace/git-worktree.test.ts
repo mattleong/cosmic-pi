@@ -37,9 +37,8 @@ const test = workspaceTests(
 
 test("reports and owns a create interrupted while it commits the active record", function* (service, root) {
   const reported: WorkspaceHandle[] = [];
-  const exit = yield* interruptAtRecordSave(
-    service.create({ sourceCwd: root, ownerId: "parent", onAcquired: (h) => reported.push(h) }),
-    (text) => Fn.pipe(text, Str.includes('"status":"active"')),
+  const exit = yield* interruptAtRecordSave(service.create({ sourceCwd: root, ownerId: "parent", onAcquired: (h) => reported.push(h) }), (text) =>
+    Fn.pipe(text, Str.includes('"status":"active"')),
   );
   expect(Exit.hasInterrupts(exit)).toBe(true);
   expect(reported).toHaveLength(1);
@@ -80,15 +79,7 @@ test("applies added, changed, deleted, mode-changed, and symlink paths without t
   yield* io(() => fs.unlink(path.join(worker, "src/alias.md")));
   yield* writeFile(path.join(worker, "src/alias.md"), "regular now\n");
   const { revision, integration } = yield* prepareIntegration(service, handle);
-  expect(revision.changedPaths).toEqual([
-    "CLAUDE.md",
-    "added.ts",
-    "binary.dat",
-    "main-link.ts",
-    "other.txt",
-    "src/alias.md",
-    "src/main.ts",
-  ]);
+  expect(revision.changedPaths).toEqual(["CLAUDE.md", "added.ts", "binary.dat", "main-link.ts", "other.txt", "src/alias.md", "src/main.ts"]);
   yield* service.integrate(integration);
   expect(yield* readText(root, "added.ts")).toBe("added\n");
   expect(yield* readText(root, "src/main.ts")).toBe("changed\n");
@@ -138,10 +129,7 @@ test("snapshots current edits without HEAD secrets and publishes binary/mode/del
   yield* writeFile(path.join(root, "ignored.ts"), "ignored\n");
   const index = yield* io(() => fs.readFile(path.join(root, ".git/index")));
   const head = yield* git(root, ["rev-parse", "HEAD"]);
-  const handle = yield* service.create({
-    sourceCwd: path.join(root, "src"),
-    ownerId: "parent",
-  });
+  const handle = yield* service.create({ sourceCwd: path.join(root, "src"), ownerId: "parent" });
   expect(handle.cwd).not.toContain(root);
   expect(path.basename(handle.cwd)).toBe("src");
   expect(yield* readText(handle.cwd, "main.ts")).toBe("current\n");
@@ -155,19 +143,13 @@ test("snapshots current edits without HEAD secrets and publishes binary/mode/del
   yield* io(() => fs.unlink(path.join(worker, "other.txt")));
   yield* io(() => fs.mkdir(path.join(worker, "feature/nested"), { recursive: true }));
   yield* writeFile(path.join(worker, "feature/nested/new.ts"), "new nested source\n");
-  const {
-    revision: review,
-    prepared: preparation,
-    integration,
-  } = yield* prepareIntegration(service, handle);
+  const { revision: review, prepared: preparation, integration } = yield* prepareIntegration(service, handle);
   expect(review.changedPaths).toContain("binary.dat");
   expect(yield* readText(preparation.cwd, "main.ts")).toBe("worker\n");
   yield* service.integrate(integration);
   expect(yield* readText(root, "src/main.ts")).toBe("worker\n");
   expect(yield* readText(root, "feature/nested/new.ts")).toBe("new nested source\n");
-  expect(yield* io(() => fs.readFile(path.join(root, "binary.dat")))).toEqual(
-    Buffer.from([0, 250, 1, 2]),
-  );
+  expect(yield* io(() => fs.readFile(path.join(root, "binary.dat")))).toEqual(Buffer.from([0, 250, 1, 2]));
   expect((yield* io(() => fs.stat(path.join(root, "src/main.ts")))).mode & 0o111).not.toBe(0);
   expect(yield* exists(path.join(root, "other.txt"))).toBe(false);
   expect(yield* io(() => fs.readFile(path.join(root, ".git/index")))).toEqual(index);
@@ -179,21 +161,15 @@ test("snapshots current edits without HEAD secrets and publishes binary/mode/del
 const stopCheckoutBeforeLast = () => {
   const original = gitProcess.git;
   return vi.spyOn(gitProcess, "git").mockImplementation((cwd, args, options) => {
-    if (args[0] !== "checkout-index" || options?.stdin === undefined)
-      return original(cwd, args, options);
-    const paths = Arr.filter(
-      Str.split(new TextDecoder().decode(options.stdin), "\0"),
-      Str.isNonEmpty,
-    );
+    if (args[0] !== "checkout-index" || options?.stdin === undefined) return original(cwd, args, options);
+    const paths = Arr.filter(Str.split(new TextDecoder().decode(options.stdin), "\0"), Str.isNonEmpty);
     const written = new TextEncoder().encode(
       Arr.join(
         Arr.map(paths.slice(0, -1), (name) => `${name}\0`),
         "",
       ),
     );
-    return original(cwd, args, { ...options, stdin: written }).pipe(
-      Effect.andThen(Effect.fail(gitProcess.workspaceFailure("git", "injected"))),
-    );
+    return original(cwd, args, { ...options, stdin: written }).pipe(Effect.andThen(Effect.fail(gitProcess.workspaceFailure("git", "injected"))));
   });
 };
 
@@ -207,9 +183,7 @@ test("discard puts back the files an integration stopped partway through", funct
   yield* io(() => fs.unlink(path.join(handle.cwd, "binary.dat")));
   const { integration } = yield* prepareIntegration(service, handle);
   const spy = stopCheckoutBeforeLast();
-  const failure = yield* failureOf(service.integrate(integration)).pipe(
-    Effect.ensuring(Effect.sync(() => spy.mockRestore())),
-  );
+  const failure = yield* failureOf(service.integrate(integration)).pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())));
   expect(failure.detail).toContain("mid-integration");
   expect((yield* service.inspect(workspaceTarget(handle))).status).toBe("integrating");
   expect(yield* readText(root, "feature/new.ts")).toBe("new\n");
@@ -223,9 +197,7 @@ test("discard puts back the files an integration stopped partway through", funct
   expect(yield* readText(root, "other.txt")).toBe("other\n");
   expect((yield* io(() => fs.stat(path.join(root, "other.txt")))).mode & 0o111).toBe(0);
   expect(yield* readText(root, "src/main.ts")).toBe("baseline\n");
-  expect(yield* io(() => fs.readFile(path.join(root, "binary.dat")))).toEqual(
-    Buffer.from([0, 255, 13, 10]),
-  );
+  expect(yield* io(() => fs.readFile(path.join(root, "binary.dat")))).toEqual(Buffer.from([0, 255, 13, 10]));
   expect(yield* exists(handle.cwd)).toBe(false);
 });
 
@@ -251,9 +223,7 @@ test("refuses rollback while a touched file holds neither side, then completes i
   yield* service.discard(workspaceTarget(handle));
   expect(yield* readText(root, "src/main.ts")).toBe("baseline\n");
   expect(yield* readText(root, "other.txt")).toBe("other\n");
-  expect(yield* io(() => fs.readFile(path.join(root, "binary.dat")))).toEqual(
-    Buffer.from([0, 255, 13, 10]),
-  );
+  expect(yield* io(() => fs.readFile(path.join(root, "binary.dat")))).toEqual(Buffer.from([0, 255, 13, 10]));
 });
 
 test("publishes over a parent file with a setuid bit, which the new content doesn't keep", function* (service, root) {
@@ -340,8 +310,7 @@ test("leaves ignored dependencies out and carries unignored ones like any other 
   yield* writeFile(path.join(root, ".gitignore"), "ignored.ts\nnode_modules/\n");
   yield* git(root, ["add", "--", ".gitignore"]);
   const handle = yield* service.create({ sourceCwd: root, ownerId: "parent" });
-  for (const directory of ["vendor", "node_modules/left-pad"])
-    yield* io(() => fs.mkdir(path.join(handle.cwd, directory), { recursive: true }));
+  for (const directory of ["vendor", "node_modules/left-pad"]) yield* io(() => fs.mkdir(path.join(handle.cwd, directory), { recursive: true }));
   yield* writeFile(path.join(handle.cwd, "vendor/lib.js"), "vendored\n");
   yield* writeFile(path.join(handle.cwd, "node_modules/left-pad/index.js"), "pad\n");
   const { revision, integration } = yield* prepareIntegration(service, handle);

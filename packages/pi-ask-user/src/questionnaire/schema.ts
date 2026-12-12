@@ -8,20 +8,13 @@ export const MAX_KEY_LENGTH = 32;
 export const MAX_CUSTOM_ANSWER_LENGTH = 4_000;
 export const MAX_NOTE_LENGTH = 2_000;
 
-const requiredText = (maxLength: number, description: string) =>
-  Type.String({ minLength: 1, maxLength, description });
+const requiredText = (maxLength: number, description: string) => Type.String({ minLength: 1, maxLength, description });
 
 const AskUserChoiceSchema = Type.Object({
   value: requiredText(64, "Returned when this choice is selected; unique within the question."),
   label: requiredText(60, "Short label, ideally 1-5 words."),
   description: requiredText(400, "Explains the choice and its trade-offs."),
-  preview: Type.Optional(
-    Type.String({
-      maxLength: 4_000,
-      description:
-        "Optional markdown artifact to compare, such as code, a diagram, or configuration.",
-    }),
-  ),
+  preview: Type.Optional(Type.String({ maxLength: 4_000, description: "Optional markdown artifact to compare, such as code, a diagram, or configuration." })),
 });
 
 const questionFields = {
@@ -38,29 +31,18 @@ const choices = Type.Array(AskUserChoiceSchema, {
 
 export const AskUserChoiceQuestionSchema = Type.Object({
   ...questionFields,
-  mode: Type.Enum(["single", "multiple"] as const, {
-    description: "Whether the user chooses one choice or any number of choices.",
-  }),
+  mode: Type.Enum(["single", "multiple"] as const, { description: "Whether the user chooses one choice or any number of choices." }),
   choices,
 });
 
 const AskUserTextQuestionSchema = Type.Object(
-  {
-    ...questionFields,
-    mode: Type.Enum(["text"] as const, {
-      description: "A required free-text answer. Omit choices.",
-    }),
-  },
+  { ...questionFields, mode: Type.Enum(["text"] as const, { description: "A required free-text answer. Omit choices." }) },
   { additionalProperties: false },
 );
 
 const AskUserQuestionSchema = Type.Union([AskUserChoiceQuestionSchema, AskUserTextQuestionSchema]);
 
-const questionListOptions = {
-  minItems: 1,
-  maxItems: MAX_QUESTIONS,
-  description: "Shown together as one questionnaire.",
-};
+const questionListOptions = { minItems: 1, maxItems: MAX_QUESTIONS, description: "Shown together as one questionnaire." };
 
 export const AskUserParameters = Type.Object({
   questions: Type.Array(AskUserQuestionSchema, questionListOptions),
@@ -78,47 +60,29 @@ export const AskUserParameters = Type.Object({
 const AskUserToolQuestionSchema = Type.Object({
   ...questionFields,
   mode: Type.Enum(["single", "multiple", "text"] as const, {
-    description:
-      "single: choose one; multiple: choose any; text: free-text answer without choices.",
+    description: "single: choose one; multiple: choose any; text: free-text answer without choices.",
   }),
   choices: Type.Optional(choices),
 });
 
-export const AskUserToolParameters = Type.Object({
-  ...AskUserParameters.properties,
-  questions: Type.Array(AskUserToolQuestionSchema, questionListOptions),
-});
+export const AskUserToolParameters = Type.Object({ ...AskUserParameters.properties, questions: Type.Array(AskUserToolQuestionSchema, questionListOptions) });
 
 export const MAX_WORK_DESCRIPTION_LENGTH = 500;
 
 // Nonblank text is checked at admission: providers such as llama.cpp reject `pattern`.
 export const AskUserAsyncParameters = Type.Object({
   ...AskUserParameters.properties,
-  independentWork: requiredText(
-    MAX_WORK_DESCRIPTION_LENGTH,
-    "Specific work you can safely do without these answers.",
-  ),
-  blockedWork: requiredText(
-    MAX_WORK_DESCRIPTION_LENGTH,
-    "Specific decisions or work that must wait for these answers.",
-  ),
+  independentWork: requiredText(MAX_WORK_DESCRIPTION_LENGTH, "Specific work you can safely do without these answers."),
+  blockedWork: requiredText(MAX_WORK_DESCRIPTION_LENGTH, "Specific decisions or work that must wait for these answers."),
 });
 
-export const AskUserAsyncToolParameters = Type.Object({
-  ...AskUserAsyncParameters.properties,
-  ...AskUserToolParameters.properties,
-});
+export const AskUserAsyncToolParameters = Type.Object({ ...AskUserAsyncParameters.properties, ...AskUserToolParameters.properties });
 
 export const ASYNC_CONTROL_ACTIONS = ["status", "await", "cancel"] as const;
 
 export const AskUserAsyncControlParameters = Type.Object({
   action: Type.Enum(ASYNC_CONTROL_ACTIONS),
-  requestId: Type.Optional(
-    requiredText(
-      100,
-      "Required for await and cancel; omit with status to list every retained request without answers.",
-    ),
-  ),
+  requestId: Type.Optional(requiredText(100, "Required for await and cancel; omit with status to list every retained request without answers.")),
 });
 
 export type AskUserAsyncRequest = Static<typeof AskUserAsyncParameters>;

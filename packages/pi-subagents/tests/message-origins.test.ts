@@ -9,17 +9,11 @@ import { registerSubagentChildBridge } from "../src/boundary/host-child.ts";
 import { hostNotifier } from "../src/boundary/host-notifier.ts";
 import subagents from "../src/extension.ts";
 
-type ContextMessage = Parameters<
-  ReturnType<typeof recordingExtensionHost>["modelContext"]
->[1][number];
+type ContextMessage = Parameters<ReturnType<typeof recordingExtensionHost>["modelContext"]>[1][number];
 
 afterEach(() => vi.unstubAllEnvs());
 
-const custom = (
-  customType: string,
-  content: string,
-  details?: Readonly<Record<string, string>>,
-): ContextMessage => ({
+const custom = (customType: string, content: string, details?: Readonly<Record<string, string>>): ContextMessage => ({
   role: "custom",
   customType,
   content,
@@ -30,8 +24,7 @@ const custom = (
 
 const typed: ContextMessage = { role: "user", content: "Next step: commit.", timestamp: 2 };
 
-const contentOf = (message: ContextMessage | undefined): string =>
-  message?.role === "custom" && Predicate.isString(message.content) ? message.content : "";
+const contentOf = (message: ContextMessage | undefined): string => (message?.role === "custom" && Predicate.isString(message.content) ? message.content : "");
 
 const sentMessages = (sendMessage: ReturnType<typeof vi.fn<ExtensionAPI["sendMessage"]>>) =>
   Arr.map(
@@ -57,35 +50,14 @@ describe("pi-subagents message origins", () => {
       const notify = hostNotifier(host.pi);
       notify({
         type: "completed",
-        runs: [
-          {
-            id: "run-1",
-            name: "worker",
-            generation: 1,
-            outcome: "completed",
-            finalText: "Done. Next step: commit and push.",
-          },
-        ],
+        runs: [{ id: "run-1", name: "worker", generation: 1, outcome: "completed", finalText: "Done. Next step: commit and push." }],
       });
-      notify({
-        type: "question",
-        id: "run-2",
-        name: "planner",
-        requestId: "request-1",
-        message: "May I delete the branch?",
-        generation: 1,
-      });
+      notify({ type: "question", id: "run-2", name: "planner", requestId: "request-1", message: "May I delete the branch?", generation: 1 });
       const [completion, question] = sentMessages(sendMessage);
-      const agentMessage = custom("pi-subagents-agent-message", "Message from run-3:\nHi", {
-        from: "run-3",
-        to: "main",
-        messageId: "message-1",
-      });
+      const agentMessage = custom("pi-subagents-agent-message", "Message from run-3:\nHi", { from: "run-3", to: "main", messageId: "message-1" });
       const stored = [typed, completion, question, agentMessage, custom("other", "Untouched.")];
 
-      const sent = yield* Effect.promise(() =>
-        host.modelContext(extensionContextFixture(), Arr.filter(stored, Predicate.isNotUndefined)),
-      );
+      const sent = yield* Effect.promise(() => host.modelContext(extensionContextFixture(), Arr.filter(stored, Predicate.isNotUndefined)));
 
       expect(sent[0]).toEqual(typed);
       expect(sent[4]).toEqual(custom("other", "Untouched."));
@@ -114,9 +86,7 @@ describe("pi-subagents message origins", () => {
         typed,
       ];
 
-      const sent = yield* Effect.promise(() =>
-        host.modelContext(extensionContextFixture(), stored),
-      );
+      const sent = yield* Effect.promise(() => host.modelContext(extensionContextFixture(), stored));
 
       expect(sent[3]).toEqual(typed);
       for (const message of sent.slice(0, 3)) {

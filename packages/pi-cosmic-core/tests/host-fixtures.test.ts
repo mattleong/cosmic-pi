@@ -9,9 +9,7 @@ it.effect("never resolves host credentials from the environment", () =>
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
     const registry = modelRegistryFixture();
     const model = modelFixture({ provider: "openai", id: "gpt-5.5" });
-    expect(yield* Effect.promise(() => registry.getApiKeyAndHeaders(model))).toMatchObject({
-      ok: false,
-    });
+    expect(yield* Effect.promise(() => registry.getApiKeyAndHeaders(model))).toMatchObject({ ok: false });
     expect(registry.hasConfiguredAuth(model)).toBe(false);
   }).pipe(Effect.scoped),
 );

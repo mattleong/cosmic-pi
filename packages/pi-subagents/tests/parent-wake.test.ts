@@ -1,14 +1,5 @@
-import type {
-  AgentBeforeSettleEvent,
-  ExtensionAPI,
-  ExtensionContext,
-  InputEvent,
-} from "@earendil-works/pi-coding-agent";
-import {
-  extensionContextFixture,
-  recordingExtensionHost,
-  yieldUntil,
-} from "pi-cosmic-core/testing";
+import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext, InputEvent } from "@earendil-works/pi-coding-agent";
+import { extensionContextFixture, recordingExtensionHost, yieldUntil } from "pi-cosmic-core/testing";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -20,21 +11,12 @@ import { registerParentWake, WAKE_MESSAGE_TYPE } from "../src/boundary/host-pare
 import type { SubagentProjection } from "../src/run/model.ts";
 import { settleEvent } from "./fixtures/pi-host.ts";
 import { projectionOf, view } from "./fixtures/run-view.ts";
-import {
-  contactParentFrame,
-  localServiceFixture,
-  request,
-  withService,
-} from "./run/fixtures/service-harness.ts";
+import { contactParentFrame, localServiceFixture, request, withService } from "./run/fixtures/service-harness.ts";
 import { stringContaining } from "./support/matchers.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 
-const inputEvent = (source: InputEvent["source"]): InputEvent => ({
-  type: "input",
-  text: "next",
-  source,
-});
+const inputEvent = (source: InputEvent["source"]): InputEvent => ({ type: "input", text: "next", source });
 
 const harness = (initial: SubagentProjection = projectionOf([])) => {
   let projection = initial;
@@ -43,23 +25,16 @@ const harness = (initial: SubagentProjection = projectionOf([])) => {
   const drain = vi.fn(() => Promise.resolve());
   const sendMessage = vi.fn<ExtensionAPI["sendMessage"]>();
   const host = recordingExtensionHost({}, { sendMessage });
-  const wake = registerParentWake(host.pi, {
-    projection: () => projection,
-    drain,
-    isIdle: () => idle,
-    later: (check) => checks.push(check),
-  });
+  const wake = registerParentWake(host.pi, { projection: () => projection, drain, isIdle: () => idle, later: (check) => checks.push(check) });
   const notify = hostNotifier(host.pi, { delivery: wake });
   const notices = vi.fn();
-  const ctx = (mode: ExtensionContext["mode"] = "tui"): ExtensionContext =>
-    extensionContextFixture({ mode, hasUI: mode === "tui", ui: { notify: notices } });
+  const ctx = (mode: ExtensionContext["mode"] = "tui"): ExtensionContext => extensionContextFixture({ mode, hasUI: mode === "tui", ui: { notify: notices } });
   const settle = (context: ExtensionContext, event: AgentBeforeSettleEvent = settleEvent()) => {
     const [handler] = host.handlers.get("agent_before_settle");
     return Promise.resolve(handler?.(event, context));
   };
   const turns = () => Arr.map(sendMessage.mock.calls, ([, options]) => options?.triggerTurn);
-  const wakes = () =>
-    Arr.filter(sendMessage.mock.calls, ([message]) => message.customType === WAKE_MESSAGE_TYPE);
+  const wakes = () => Arr.filter(sendMessage.mock.calls, ([message]) => message.customType === WAKE_MESSAGE_TYPE);
   return {
     ...host,
     wake,
@@ -86,31 +61,25 @@ const harness = (initial: SubagentProjection = projectionOf([])) => {
 const completed = { id: "agent-1", name: "reader", generation: 1, outcome: "completed" } as const;
 
 describe("parent wake policy", () => {
-  it.effect(
-    "appends results without starting a turn after the user interrupts, until their next prompt",
-    () =>
-      Effect.gen(function* () {
-        const test = harness(projectionOf([view({ state: "running" })]));
-        const context = test.ctx();
+  it.effect("appends results without starting a turn after the user interrupts, until their next prompt", () =>
+    Effect.gen(function* () {
+      const test = harness(projectionOf([view({ state: "running" })]));
+      const context = test.ctx();
 
-        yield* Effect.promise(() =>
-          test.emit("agent_settled", context, { type: "agent_settled", aborted: true }),
-        );
-        test.notify({ type: "completed", runs: [completed] });
-        expect(test.notices).toHaveBeenCalledOnce();
+      yield* Effect.promise(() => test.emit("agent_settled", context, { type: "agent_settled", aborted: true }));
+      test.notify({ type: "completed", runs: [completed] });
+      expect(test.notices).toHaveBeenCalledOnce();
 
-        yield* Effect.promise(() => test.emit("input", context, inputEvent("extension")));
-        test.notify({ type: "completed", runs: [{ ...completed, generation: 2 }] });
+      yield* Effect.promise(() => test.emit("input", context, inputEvent("extension")));
+      test.notify({ type: "completed", runs: [{ ...completed, generation: 2 }] });
 
-        yield* Effect.promise(() => test.emit("input", context, inputEvent("interactive")));
-        test.notify({ type: "completed", runs: [{ ...completed, generation: 3 }] });
+      yield* Effect.promise(() => test.emit("input", context, inputEvent("interactive")));
+      test.notify({ type: "completed", runs: [{ ...completed, generation: 3 }] });
 
-        expect(test.turns()).toEqual([false, false, true]);
-        yield* Effect.promise(() =>
-          test.emit("agent_settled", context, { type: "agent_settled", aborted: false }),
-        );
-        expect(test.wakes()).toHaveLength(0);
-      }),
+      expect(test.turns()).toEqual([false, false, true]);
+      yield* Effect.promise(() => test.emit("agent_settled", context, { type: "agent_settled", aborted: false }));
+      expect(test.wakes()).toHaveLength(0);
+    }),
   );
 
   it.effect("holds a notice behind an open dialog and wakes the parent once it closes", () =>
@@ -118,15 +87,11 @@ describe("parent wake policy", () => {
       const test = harness();
       const context = test.ctx();
       const dialog = { reason: "ui_prompt", kind: "confirm" } as const;
-      yield* Effect.promise(() =>
-        test.emit("ui_prompt_start", context, { type: "ui_prompt_start", ...dialog }),
-      );
+      yield* Effect.promise(() => test.emit("ui_prompt_start", context, { type: "ui_prompt_start", ...dialog }));
       expect(test.wake.deliver(() => true)).toBe("held");
       expect(test.wakes()).toHaveLength(0);
 
-      yield* Effect.promise(() =>
-        test.emit("ui_prompt_end", context, { type: "ui_prompt_end", ...dialog }),
-      );
+      yield* Effect.promise(() => test.emit("ui_prompt_end", context, { type: "ui_prompt_end", ...dialog }));
       expect(test.wakes()).toHaveLength(1);
       expect(test.wakes()[0]?.[1]).toMatchObject({ triggerTurn: true });
     }),
@@ -136,14 +101,7 @@ describe("parent wake policy", () => {
     const test = harness();
     test.setIdle(false);
     test.notify({ type: "completed", runs: [completed] });
-    test.notify({
-      type: "question",
-      id: "agent-2",
-      name: "writer",
-      requestId: "q-1",
-      message: "Which file?",
-      generation: 1,
-    });
+    test.notify({ type: "question", id: "agent-2", name: "writer", requestId: "q-1", message: "Which file?", generation: 1 });
     expect(test.turns()).toEqual([false, false]);
   });
 
@@ -157,11 +115,7 @@ describe("parent wake policy", () => {
       fake.controls[0]!.offerIpc(contactParentFrame("direct-question", "question", directQuestion));
       fake.controls[1]!.offerIpc(contactParentFrame("nested-question", "question", nestedQuestion));
       yield* yieldUntil(() =>
-        Option.exists(
-          Arr.last(projections),
-          (projection) =>
-            Arr.filter(projection.runs, (run) => run.question !== undefined).length === 2,
-        ),
+        Option.exists(Arr.last(projections), (projection) => Arr.filter(projection.runs, (run) => run.question !== undefined).length === 2),
       );
       const test = harness(yield* service.projection);
       const context = test.ctx();
@@ -195,10 +149,7 @@ describe("parent wake policy", () => {
   it.effect("continues print drain for a question blocked behind nested delivery", () => {
     const test = harness();
     test.setIdle(false);
-    const { fake, layer, notifications } = localServiceFixture({
-      publish: test.setProjection,
-      notify: test.notify,
-    });
+    const { fake, layer, notifications } = localServiceFixture({ publish: test.setProjection, notify: test.notify });
     return withService(layer, function* (service) {
       test.drain.mockImplementation(() => Effect.runPromise(service.awaitParentDrain));
       const parent = yield* service.start(request({ name: "nested-parent" }));
@@ -207,13 +158,9 @@ describe("parent wake policy", () => {
       const deliveryGate = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() => Deferred.succeed(deliveryGate, undefined));
       fake.controls[0]?.gateNextIpcType("proxy_notification", deliveryGate);
-      fake.controls[1]?.offerIpc(
-        contactParentFrame("nested-question", "question", "Question for the nested parent."),
-      );
+      fake.controls[1]?.offerIpc(contactParentFrame("nested-question", "question", "Question for the nested parent."));
       yield* yieldUntil(() => fake.controls[0]?.sentIpc("proxy_notification") === true);
-      const settling = yield* Effect.promise(() => test.settle(test.ctx("print"))).pipe(
-        Effect.forkScoped,
-      );
+      const settling = yield* Effect.promise(() => test.settle(test.ctx("print"))).pipe(Effect.forkScoped);
       yield* yieldUntil(() => test.drain.mock.calls.length > 0);
       const question = "Question for the root parent.";
       fake.controls[2]?.offerIpc(contactParentFrame("root-question", "question", question));
@@ -221,8 +168,7 @@ describe("parent wake policy", () => {
       const result = yield* Fiber.join(settling);
       expect(result).toMatchObject({ continue: true });
       expect(JSON.stringify(result?.entries)).toContain(question);
-      const rootNotifications = () =>
-        Arr.filter(notifications, (item) => item.type === "question" && item.id === asking.id);
+      const rootNotifications = () => Arr.filter(notifications, (item) => item.type === "question" && item.id === asking.id);
       expect(rootNotifications()).toEqual([]);
       expect(test.sendMessage).not.toHaveBeenCalled();
       // A reminder is not a notifier acknowledgement. An already-reminded question must not

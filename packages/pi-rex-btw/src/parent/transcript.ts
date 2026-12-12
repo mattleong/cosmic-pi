@@ -24,9 +24,7 @@ export const MAX_RESULT_CHARS = 48_000;
 
 /** Clamps a requested message count: absent, zero, or negative reads the default. */
 export const parentMessageCount = (requested: number | undefined): number =>
-  requested === undefined || !Number.isFinite(requested) || requested < 1
-    ? DEFAULT_PARENT_MESSAGES
-    : Math.min(MAX_PARENT_MESSAGES, Math.floor(requested));
+  requested === undefined || !Number.isFinite(requested) || requested < 1 ? DEFAULT_PARENT_MESSAGES : Math.min(MAX_PARENT_MESSAGES, Math.floor(requested));
 
 const ToolUseSchema = Schema.Struct({
   name: Schema.String,
@@ -65,12 +63,7 @@ export type ParentConversation = typeof ParentConversationSchema.Type;
 
 // Pi's session entries, decoded only as far as a reader needs. Anything else is skipped.
 const TextPart = Schema.Struct({ type: Schema.Literal("text"), text: Schema.String });
-const ToolCallPart = Schema.Struct({
-  type: Schema.Literal("toolCall"),
-  id: Schema.String,
-  name: Schema.String,
-  arguments: Schema.optionalKey(Schema.Json),
-});
+const ToolCallPart = Schema.Struct({ type: Schema.Literal("toolCall"), id: Schema.String, name: Schema.String, arguments: Schema.optionalKey(Schema.Json) });
 const OtherPart = Schema.Struct({ type: Schema.String });
 const Part = Schema.Union([TextPart, ToolCallPart, OtherPart]);
 const Content = Schema.Union([Schema.String, Schema.Array(Part)]);
@@ -78,24 +71,14 @@ const Content = Schema.Union([Schema.String, Schema.Array(Part)]);
 const Message = Schema.Union([
   Schema.Struct({ role: Schema.Literal("user"), content: Content }),
   Schema.Struct({ role: Schema.Literal("assistant"), content: Schema.Array(Part) }),
-  Schema.Struct({
-    role: Schema.Literal("toolResult"),
-    toolCallId: Schema.String,
-    content: Content,
-    isError: Schema.optionalKey(Schema.Boolean),
-  }),
+  Schema.Struct({ role: Schema.Literal("toolResult"), toolCallId: Schema.String, content: Content, isError: Schema.optionalKey(Schema.Boolean) }),
   Schema.Struct({
     role: Schema.Literal("bashExecution"),
     command: Schema.String,
     output: Schema.String,
     exitCode: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
   }),
-  Schema.Struct({
-    role: Schema.Literal("custom"),
-    customType: Schema.String,
-    content: Content,
-    display: Schema.Boolean,
-  }),
+  Schema.Struct({ role: Schema.Literal("custom"), customType: Schema.String, content: Content, display: Schema.Boolean }),
 ]);
 
 const Entry = Schema.Struct({
@@ -125,9 +108,7 @@ const contentText = (content: typeof Content.Type): string =>
       );
 
 const clip = (text: string, limit: number): string =>
-  text.length <= limit
-    ? text
-    : `${safeTextPrefix(text, limit)}… (${text.length - limit} more characters)`;
+  text.length <= limit ? text : `${safeTextPrefix(text, limit)}… (${text.length - limit} more characters)`;
 
 const oneLine = (text: string, limit: number): string => {
   const flat = Fn.pipe(text, Str.replace(/\s+/gu, " "), Str.trim);
@@ -140,18 +121,7 @@ const toolInput = (input: Schema.Json | undefined): string => {
 };
 
 // Arguments that name what a call acts on, in the order a person would look for them.
-const SUBJECT_ARGUMENTS = [
-  "command",
-  "path",
-  "file_path",
-  "pattern",
-  "query",
-  "url",
-  "name",
-  "prompt",
-  "message",
-  "task",
-] as const;
+const SUBJECT_ARGUMENTS = ["command", "path", "file_path", "pattern", "query", "url", "name", "prompt", "message", "task"] as const;
 
 /** The call's subject: its first well-known string argument, else its first string argument. */
 const toolSubject = (input: Schema.Json | undefined): string => {
@@ -159,21 +129,14 @@ const toolSubject = (input: Schema.Json | undefined): string => {
   if (!Predicate.isObject(input)) return "";
   for (const key of [...SUBJECT_ARGUMENTS, ...Rec.keys(input)]) {
     const value = input[key];
-    if (Predicate.isString(value) && Str.isNonEmpty(Str.trim(value)))
-      return oneLine(value, MAX_TOOL_SUBJECT_CHARS);
+    if (Predicate.isString(value) && Str.isNonEmpty(Str.trim(value))) return oneLine(value, MAX_TOOL_SUBJECT_CHARS);
   }
   return "";
 };
 
 type ToolResult = Pick<ToolUse, "outcome" | "output">;
 
-const item = (
-  role: ConversationItem["role"],
-  entry: Entry,
-  text: string,
-  tools: ReadonlyArray<ToolUse> = [],
-  source?: string,
-): ConversationItem => ({
+const item = (role: ConversationItem["role"], entry: Entry, text: string, tools: ReadonlyArray<ToolUse> = [], source?: string): ConversationItem => ({
   role,
   ...(source !== undefined && { source }),
   ...(entry.timestamp !== undefined && { at: entry.timestamp }),
@@ -182,19 +145,10 @@ const item = (
 });
 
 /** Walking backwards, a tool's result arrives before the call that needs it. */
-const entryItem = (
-  entry: Entry,
-  results: Map<string, ToolResult>,
-): ConversationItem | undefined => {
+const entryItem = (entry: Entry, results: Map<string, ToolResult>): ConversationItem | undefined => {
   if (entry.type === "custom_message")
-    return entry.display === true && entry.content !== undefined
-      ? item("note", entry, contentText(entry.content), [], entry.customType)
-      : undefined;
-  if (
-    (entry.type === "branch_summary" || entry.type === "compaction") &&
-    entry.summary !== undefined
-  )
-    return item("summary", entry, entry.summary);
+    return entry.display === true && entry.content !== undefined ? item("note", entry, contentText(entry.content), [], entry.customType) : undefined;
+  if ((entry.type === "branch_summary" || entry.type === "compaction") && entry.summary !== undefined) return item("summary", entry, entry.summary);
   if (entry.type !== "message") return undefined;
   const message = decodeMessage(entry.message);
   if (message === undefined) return undefined;
@@ -214,20 +168,12 @@ const entryItem = (
         },
       );
       const text = contentText(message.content);
-      return Str.isNonEmpty(Str.trim(text)) || tools.length > 0
-        ? item("assistant", entry, text, tools)
-        : undefined;
+      return Str.isNonEmpty(Str.trim(text)) || tools.length > 0 ? item("assistant", entry, text, tools) : undefined;
     }
     case "bashExecution":
-      return item(
-        "shell",
-        entry,
-        `$ ${message.command}\n${clip(message.output, MAX_TOOL_OUTPUT_CHARS)}`,
-      );
+      return item("shell", entry, `$ ${message.command}\n${clip(message.output, MAX_TOOL_OUTPUT_CHARS)}`);
     case "custom":
-      return message.display
-        ? item("note", entry, contentText(message.content), [], message.customType)
-        : undefined;
+      return message.display ? item("note", entry, contentText(message.content), [], message.customType) : undefined;
     case "toolResult":
       if (!results.has(message.toolCallId)) {
         results.set(message.toolCallId, {
@@ -242,17 +188,11 @@ const entryItem = (
 };
 
 const itemChars = (entry: ConversationItem): number =>
-  entry.text.length +
-  Arr.reduce(
-    entry.tools,
-    0,
-    (total, tool) => total + tool.input.length + tool.subject.length + tool.output.length,
-  );
+  entry.text.length + Arr.reduce(entry.tools, 0, (total, tool) => total + tool.input.length + tool.subject.length + tool.output.length);
 
 /**
- * Consume contiguous blocks from EOF backwards. A line can span many blocks, even splitting
- * a UTF-8 code point. Keep its fragments as bytes and join them once, only when we reach the
- * preceding LF or the actual file start. The first fragment at a window cutoff is discarded.
+ * Consume contiguous blocks from EOF backwards. A line can span many blocks, even splitting a UTF-8 code point. Keep its fragments as bytes and join them once,
+ * only when we reach the preceding LF or the actual file start. The first fragment at a window cutoff is discarded.
  */
 const reverseJsonl = (accept: (line: string) => boolean) => {
   const decoder = new TextDecoder();
@@ -266,8 +206,7 @@ const reverseJsonl = (accept: (line: string) => boolean) => {
         fragments.push(prefix);
         return false;
       }
-      const line =
-        fragments.length === 0 ? prefix : Buffer.concat([prefix, ...Arr.reverse(fragments)]);
+      const line = fragments.length === 0 ? prefix : Buffer.concat([prefix, ...Arr.reverse(fragments)]);
       fragments.length = 0;
       if (line.length > 0 && accept(decoder.decode(line))) return true;
       end = newline;
@@ -277,9 +216,8 @@ const reverseJsonl = (accept: (line: string) => boolean) => {
 };
 
 /**
- * Follow only the newest entry's parent chain. readBlock returns true to stop reading.
- * Look past the last requested message for another counted message: state, summaries and
- * tool results don't count.
+ * Follow only the newest entry's parent chain. readBlock returns true to stop reading. Look past the last requested message for another counted message: state,
+ * summaries and tool results don't count.
  */
 export const scanParentConversation = (parentId: string, requested: number) => {
   const results = new Map<string, ToolResult>();

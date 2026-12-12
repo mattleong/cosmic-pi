@@ -11,9 +11,7 @@ import { headingShowedSubject } from "../../src/preview/heading-coverage";
 import { previewHeadingText } from "../../src/preview/heading-wrap";
 import { textResult } from "../support/render";
 
-beforeEach(() =>
-  applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }),
-);
+beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }));
 
 const SUBJECT = "a watercolor otter reading a newspaper on a riverbank at dawn";
 const FALLBACK = "SUBJECT AGAIN";
@@ -33,10 +31,7 @@ const tool = (heading: (width: number) => string[]) =>
     },
     {
       compactSummary: () => ({ action: "draw", subject: SUBJECT, outcome: "success" }),
-      expandedContent: {
-        renderCall: (_args, _theme, context) => subjectBody(context.state),
-        renderResult: () => new Text("Everything retained", 0, 0),
-      },
+      expandedContent: { renderCall: (_args, _theme, context) => subjectBody(context.state), renderResult: () => new Text("Everything retained", 0, 0) },
     },
   );
 
@@ -48,10 +43,7 @@ const expandedText = (heading: (width: number) => string[], width: number) => {
 };
 
 const clippedHeading = (width: number) => [clipToWidth(`Image ${SUBJECT}`, width - 4)];
-const wholeHeading = (width: number) =>
-  Arr.map(Arr.chunksOf(Str.split(`Image ${SUBJECT}`, " "), 4), (words) =>
-    clipToWidth(Arr.join(words, " "), width),
-  );
+const wholeHeading = (width: number) => Arr.map(Arr.chunksOf(Str.split(`Image ${SUBJECT}`, " "), 4), (words) => clipToWidth(Arr.join(words, " "), width));
 
 test("a preview heading that ends in an ellipsis keeps the body's copy of the subject", () => {
   applyPresentationSettings({ toolCallCollapsedStyle: "preview" });
@@ -92,8 +84,7 @@ test("a collapsed result body sees what its own preview heading showed on the fi
     withCodePreviewShell(
       {
         ...createReadToolDefinition("/project"),
-        renderCall: (_args, _theme, context) =>
-          previewHeadingText(() => `Ask user ${SUBJECT}`, context.state),
+        renderCall: (_args, _theme, context) => previewHeadingText(() => `Ask user ${SUBJECT}`, context.state),
         renderResult: (_result, _options, _theme, context) => subjectBody(context.state),
       },
       { compactSummary: () => ({ action: "ask", subject: SUBJECT, outcome: "success" }) },

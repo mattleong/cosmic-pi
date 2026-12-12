@@ -11,9 +11,7 @@ export type RemovedDiffLine = DiffLine<"-">;
 export type ParsedDiffLine = AddedDiffLine | RemovedDiffLine | DiffLine<" ">;
 
 export function diffLineNumberWidth(lines: Array<ParsedDiffLine | null>): number {
-  return Arr.reduce(lines, 0, (width, line) =>
-    Math.max(width, line ? Str.trim(line.lineNumber).length : 0),
-  );
+  return Arr.reduce(lines, 0, (width, line) => Math.max(width, line ? Str.trim(line.lineNumber).length : 0));
 }
 
 export function formatDiffLineNumber(lineNumber: string, width: number): string {
@@ -25,8 +23,7 @@ export function parseDiffLine(line: string): ParsedDiffLine | null {
   if (/^ {2,}\.\.\.$/u.test(line)) return null;
   const kind = line[0];
   if (kind !== "+" && kind !== "-" && kind !== " ") return null;
-  const [, lineNumber = "", content = Fn.pipe(line, Str.slice(1))] =
-    /^.(\s*\d+)\s(.*)$/su.exec(line) ?? [];
+  const [, lineNumber = "", content = Fn.pipe(line, Str.slice(1))] = /^.(\s*\d+)\s(.*)$/su.exec(line) ?? [];
   return { kind, lineNumber, content };
 }
 
@@ -47,13 +44,11 @@ export function* diffLineRuns(
   }
 }
 
-export const changedDiffBlocks = (lines: readonly (ParsedDiffLine | null)[]) =>
-  diffLineRuns(lines, (line) => (line.kind === " " ? undefined : "changed"));
+export const changedDiffBlocks = (lines: readonly (ParsedDiffLine | null)[]) => diffLineRuns(lines, (line) => (line.kind === " " ? undefined : "changed"));
 
 /**
- * Pi numbers an edit diff's context lines by their old position and added lines by their new one,
- * so context after an insertion appears to go back in time. Renumber context by its new position;
- * removed lines keep their old numbers.
+ * Pi numbers an edit diff's context lines by their old position and added lines by their new one, so context after an insertion appears to go back in time.
+ * Renumber context by its new position; removed lines keep their old numbers.
  */
 export function withNewContextLineNumbers(diff: string): string {
   let shift = 0;

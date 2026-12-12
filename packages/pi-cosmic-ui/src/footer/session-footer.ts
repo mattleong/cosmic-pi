@@ -16,13 +16,7 @@ export interface SessionFooter {
   /** A mark before the thinking level, such as `⚡` for fast mode. */
   readonly thinkingMark?: string | undefined;
   readonly cwd: string;
-  readonly totals: {
-    readonly input: number;
-    readonly output: number;
-    readonly cacheRead: number;
-    readonly cacheWrite: number;
-    readonly cost: number;
-  };
+  readonly totals: { readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number; readonly cost: number };
   /** The share of the context window in use, when the session reports it. */
   readonly contextPercent?: number | undefined;
 }
@@ -30,16 +24,10 @@ export interface SessionFooter {
 const COMPACT_BELOW_COLUMNS = 72;
 
 /**
- * The footer's own lines for another session: its model and context, its directory, and its
- * usage, laid out by the same code as the host's footer so the two read alike. It shows what the
- * caller knows; the host's settings, repository state, and provider usage belong to the host's
- * footer alone.
+ * The footer's own lines for another session: its model and context, its directory, and its usage, laid out by the same code as the host's footer so the two
+ * read alike. It shows what the caller knows; the host's settings, repository state, and provider usage belong to the host's footer alone.
  */
-export function renderSessionFooter(
-  session: SessionFooter,
-  width: number,
-  theme: CosmicFooterTheme,
-): string[] {
+export function renderSessionFooter(session: SessionFooter, width: number, theme: CosmicFooterTheme): string[] {
   if (width <= 0) return [];
   const builtin = builtinContributions(
     {
@@ -63,36 +51,16 @@ export function renderSessionFooter(
     new Map(),
   );
   const mark: CosmicFooterTextContribution[] = session.thinkingMark
-    ? [
-        {
-          kind: "text",
-          id: "effort.mark",
-          region: "identity",
-          text: session.thinkingMark,
-          decorates: "effort",
-        },
-      ]
+    ? [{ kind: "text", id: "effort.mark", region: "identity", text: session.thinkingMark, decorates: "effort" }]
     : [];
   // A session that doesn't report its context share shows no meter, rather than an unknown one.
-  const known = Arr.filter(
-    builtin,
-    (entry) => entry.id !== "context" || session.contextPercent !== undefined,
-  );
+  const known = Arr.filter(builtin, (entry) => entry.id !== "context" || session.contextPercent !== undefined);
   const text = applyTextDecorations(
     Arr.sort(
       [...known, ...mark],
-      Order.mapInput(
-        Order.Number,
-        (entry: CosmicFooterTextContribution) => entry.order ?? DEFAULT_CONTRIBUTION_ORDER,
-      ),
+      Order.mapInput(Order.Number, (entry: CosmicFooterTextContribution) => entry.order ?? DEFAULT_CONTRIBUTION_ORDER),
     ),
   );
-  const usage =
-    session.contextPercent === undefined
-      ? undefined
-      : { tokens: null, contextWindow: 0, percent: session.contextPercent };
-  return Arr.map(
-    footerLines(text, width, theme, width < COMPACT_BELOW_COLUMNS, usage, undefined),
-    (line) => clipToWidth(line, width, ""),
-  );
+  const usage = session.contextPercent === undefined ? undefined : { tokens: null, contextWindow: 0, percent: session.contextPercent };
+  return Arr.map(footerLines(text, width, theme, width < COMPACT_BELOW_COLUMNS, usage, undefined), (line) => clipToWidth(line, width, ""));
 }

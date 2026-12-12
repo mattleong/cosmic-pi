@@ -3,9 +3,7 @@ import { preferenceFilename } from "../src/config/path-key.ts";
 
 describe("directory preference path keys", () => {
   test("sanitizes unsafe basenames", () => {
-    expect(preferenceFilename("/work/cern", "  cern: detector / software  ")).toMatch(
-      /^cern-detector-software--[a-f0-9]{12}\.json$/,
-    );
+    expect(preferenceFilename("/work/cern", "  cern: detector / software  ")).toMatch(/^cern-detector-software--[a-f0-9]{12}\.json$/);
     expect(preferenceFilename("/work/directory", "...")).toMatch(/^directory--[a-f0-9]{12}\.json$/);
   });
 

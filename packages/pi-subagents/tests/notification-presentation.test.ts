@@ -2,10 +2,7 @@ import { applyPresentationSettings, captureRegistrations } from "pi-code-preview
 import { keybindingHintsFixture, extensionApiFixture, plainTheme } from "pi-cosmic-core/testing";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test, vi } from "vitest";
-import {
-  registerSubagentMessageRenderers,
-  renderSubagentMessage,
-} from "../src/application/messages.ts";
+import { registerSubagentMessageRenderers, renderSubagentMessage } from "../src/application/messages.ts";
 import { hostNotifier } from "../src/boundary/host-notifier.ts";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
@@ -42,39 +39,19 @@ test.each(["compact", "preview"] as const)(
         },
       ],
     });
-    notify({
-      type: "question",
-      id: "PRIVATE_RUN_ID",
-      name: "Worker",
-      requestId: "PRIVATE_REQUEST",
-      generation: 1,
-      message: "AGENT_QUESTION",
-    });
+    notify({ type: "question", id: "PRIVATE_RUN_ID", name: "Worker", requestId: "PRIVATE_REQUEST", generation: 1, message: "AGENT_QUESTION" });
     for (const [message] of sendMessage.mock.calls) {
       const before = JSON.stringify(message);
       expect(renderers.has(message.customType)).toBe(true);
       const render = renderSubagentMessage;
       expect(message.content).toContain("PRIVATE_RUN_ID");
       for (const expanded of [false, true, false, true]) {
-        const component = render(
-          { ...message, role: "custom", timestamp: 0 },
-          { ...keybindingHintsFixture, expanded, outputPad: 0 },
-          plainTheme,
-        );
+        const component = render({ ...message, role: "custom", timestamp: 0 }, { ...keybindingHintsFixture, expanded, outputPad: 0 }, plainTheme);
         const text = Arr.join(component!.render(180), "\n");
         expect(Fn.pipe(text, Str.includes("PRIVATE_RUN_ID"))).toBe(expanded);
         // What agents wrote stays readable expanded, and collapsed in preview style.
         if (expanded || style === "preview")
-          expect(
-            Fn.pipe(
-              text,
-              Str.includes(
-                message.customType === "pi-subagents-completed"
-                  ? "PRIVATE_STACK_TRACE"
-                  : "AGENT_QUESTION",
-              ),
-            ),
-          ).toBe(true);
+          expect(Fn.pipe(text, Str.includes(message.customType === "pi-subagents-completed" ? "PRIVATE_STACK_TRACE" : "AGENT_QUESTION"))).toBe(true);
         if (!expanded) expect(text).not.toMatch(/agent_send|agent_lifecycle|agent_worktree/);
         expect(JSON.stringify(message)).toBe(before);
       }

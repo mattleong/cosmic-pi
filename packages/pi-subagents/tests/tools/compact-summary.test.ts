@@ -7,42 +7,21 @@ import { createSubagentCompactSummary } from "../../src/tools/compact-summary.ts
 import { SUBAGENT_TOOL_NAME } from "../../src/run/tool-policy.ts";
 import { compactToolDetails } from "../../src/tools/details.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
-import type {
-  CompactSubagentToolDetails,
-  SubagentAwaitDetails,
-  SubagentStartDetails,
-  WorkspaceToolDetails,
-} from "../../src/tools/details-schema.ts";
+import type { CompactSubagentToolDetails, SubagentAwaitDetails, SubagentStartDetails, WorkspaceToolDetails } from "../../src/tools/details-schema.ts";
 import { settledSummary, view } from "./fixtures/tool-harness.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
-type SummarizedDetails =
-  | CompactSubagentToolDetails
-  | SubagentAwaitDetails
-  | SubagentStartDetails
-  | WorkspaceToolDetails
-  | Schema.Json
-  | undefined;
+type SummarizedDetails = CompactSubagentToolDetails | SubagentAwaitDetails | SubagentStartDetails | WorkspaceToolDetails | Schema.Json | undefined;
 
 const summarize = (
   action: keyof typeof SUBAGENT_TOOL_NAME,
   details: SummarizedDetails,
-  args: {
-    action?: string;
-    runIds?: string[];
-    profile?: string;
-    agents?: { name: string; profile: string }[];
-  } = {},
+  args: { action?: string; runIds?: string[]; profile?: string; agents?: { name: string; profile: string }[] } = {},
   isError = false,
-) =>
-  settledSummary(createSubagentCompactSummary(SUBAGENT_TOOL_NAME[action]), args, {
-    details,
-    isError,
-    text: "Untrusted success text",
-  });
+) => settledSummary(createSubagentCompactSummary(SUBAGENT_TOOL_NAME[action]), args, { details, isError, text: "Untrusted success text" });
 
 const issueDetails = (issues: readonly CompactIssue[] | undefined) =>
   Arr.join(
@@ -67,45 +46,27 @@ it("treats cleanup quarantine as warning rather than failed work or successful s
     cleanup: {
       disposition: "quarantined",
       recovery: "stop",
-      diagnostic: {
-        phase: "process-group",
-        code: "group_live",
-        message: "Diagnostic evidence sentinel",
-      },
+      diagnostic: { phase: "process-group", code: "group_live", message: "Diagnostic evidence sentinel" },
     },
     writerCleanupQuarantined: true,
   });
   for (const action of ["interrupt", "stop"] as const) {
-    const summary = summarize("lifecycle", compactToolDetails({ action, runs: [run] }), {
-      action,
-    });
+    const summary = summarize("lifecycle", compactToolDetails({ action, runs: [run] }), { action });
     expect(summary?.outcome).toBe("warning");
     assert(summary?.issues !== undefined);
     expect(Arr.some(summary.issues, (issue) => issue.severity === "error")).toBe(false);
-    expect(
-      Arr.flatMap(summary?.issues ?? [], (issue) => issueMessageStyleProblems(issue.message)),
-    ).toEqual([]);
+    expect(Arr.flatMap(summary?.issues ?? [], (issue) => issueMessageStyleProblems(issue.message))).toEqual([]);
     expect(messages(summary?.issues)).not.toContain("Diagnostic evidence sentinel");
     expect(issueDetails(summary?.issues)).toContain("Diagnostic evidence sentinel");
   }
-  const awaited = summarize(
-    "await",
-    awaitReceipt([run], {
-      awaitedRunIds: [run.id],
-      attentionRequired: true,
-    }),
-    { runIds: [run.id] },
-  );
+  const awaited = summarize("await", awaitReceipt([run], { awaitedRunIds: [run.id], attentionRequired: true }), { runIds: [run.id] });
   expect(awaited?.outcome).toBe("warning");
   assert(awaited?.issues !== undefined);
   expect(Arr.some(awaited.issues, (issue) => issue.code === "parent-action")).toBe(false);
   expect(Arr.filter(awaited.issues, (issue) => issue.severity === "warning")).toHaveLength(1);
   const context = summarize(
     "await",
-    awaitReceipt([view({ id: "target", state: "completed" }), { ...run, finalText: undefined }], {
-      awaitedRunIds: ["target"],
-      attentionRequired: true,
-    }),
+    awaitReceipt([view({ id: "target", state: "completed" }), { ...run, finalText: undefined }], { awaitedRunIds: ["target"], attentionRequired: true }),
     { runIds: ["target"] },
   );
   expect(issueDetails(context?.issues)).toContain("Diagnostic evidence sentinel");
@@ -113,53 +74,21 @@ it("treats cleanup quarantine as warning rather than failed work or successful s
   expect(Arr.some(context.issues, (issue) => issue.code === "parent-action")).toBe(false);
   const confirmed = summarize(
     "lifecycle",
-    compactToolDetails({
-      action: "stop",
-      runs: [
-        {
-          ...run,
-          cleanup: { disposition: "confirmed" },
-          writerCleanupQuarantined: false,
-        },
-      ],
-    }),
+    compactToolDetails({ action: "stop", runs: [{ ...run, cleanup: { disposition: "confirmed" }, writerCleanupQuarantined: false }] }),
     { action: "stop" },
   );
   expect(confirmed?.outcome).toBe("success");
 });
 
-const pending = {
-  index: 0,
-  name: "worker",
-  profile: "worker",
-  status: "pending",
-  routeStatus: "resolving",
-};
-const selected = {
-  ...pending,
-  status: "started",
-  routeStatus: "selected",
-  model: "provider/model",
-  effort: "low",
-  openaiFastMode: false,
-};
+const pending = { index: 0, name: "worker", profile: "worker", status: "pending", routeStatus: "resolving" };
+const selected = { ...pending, status: "started", routeStatus: "selected", model: "provider/model", effort: "low", openaiFastMode: false };
 
-const stoppedOf = (...runs: ReadonlyArray<Partial<SubagentRunView>>) =>
-  compactToolDetails({ action: "stop", runs: Arr.map(runs, (run) => view(run)) });
+const stoppedOf = (...runs: ReadonlyArray<Partial<SubagentRunView>>) => compactToolDetails({ action: "stop", runs: Arr.map(runs, (run) => view(run)) });
 
-const awaitReceipt = (
-  runs: ReadonlyArray<SubagentRunView>,
-  extra: Partial<SubagentAwaitDetails> = {},
-) => {
+const awaitReceipt = (runs: ReadonlyArray<SubagentRunView>, extra: Partial<SubagentAwaitDetails> = {}) => {
   const projected = stoppedOf(...runs);
   if (projected.action === "models") throw new Error("Expected cards");
-  return {
-    version: 2,
-    action: "await",
-    cards: projected.cards,
-    awaitUntil: "all_finished",
-    ...extra,
-  };
+  return { version: 2, action: "await", cards: projected.cards, awaitUntil: "all_finished", ...extra };
 };
 
 const worktreeWriter = (workspaceOutcome?: SubagentRunView["workspaceOutcome"]) =>
@@ -171,8 +100,7 @@ const worktreeWriter = (workspaceOutcome?: SubagentRunView["workspaceOutcome"]) 
     workspaceId: "ws-1",
     ...(workspaceOutcome && { workspaceOutcome }),
   });
-const stopSummary = (run: SubagentRunView) =>
-  summarize("lifecycle", stoppedOf(run), { action: "stop", runIds: [run.id] });
+const stopSummary = (run: SubagentRunView) => summarize("lifecycle", stoppedOf(run), { action: "stop", runIds: [run.id] });
 
 describe("worktree writer workspace outcomes", () => {
   it("presents every outcome as information, and only a proposal as changes to review", () => {
@@ -197,11 +125,7 @@ describe("worktree writer workspace outcomes", () => {
 describe("await outcomes", () => {
   it("returns neutrally when the user's message ends the wait", () => {
     const run = view({ id: "agent-1", state: "running" });
-    const summary = summarize(
-      "await",
-      awaitReceipt([run], { awaitedRunIds: [run.id], cancelled: true, endedByUserInput: true }),
-      { runIds: [run.id] },
-    );
+    const summary = summarize("await", awaitReceipt([run], { awaitedRunIds: [run.id], cancelled: true, endedByUserInput: true }), { runIds: [run.id] });
     expect(summary?.outcome).toBe("returned");
   });
 
@@ -210,11 +134,7 @@ describe("await outcomes", () => {
 
   it("notes an agent message beside the recorded reason the wait ended", () => {
     const running = view({ id: "agent-1", state: "running" });
-    const ended = summarize(
-      "await",
-      awaitReceipt([running], { awaitedRunIds: [running.id], agentMessages: messageEnded }),
-      { runIds: [running.id] },
-    );
+    const ended = summarize("await", awaitReceipt([running], { awaitedRunIds: [running.id], agentMessages: messageEnded }), { runIds: [running.id] });
     expect(ended?.outcome).toBe("returned");
     const [issue] = ended?.issues ?? [];
     expect(issue).toMatchObject({ severity: "info" });
@@ -224,11 +144,7 @@ describe("await outcomes", () => {
     // Targets that finished anyway keep the result a success; the message is still noted, though
     // not as the reason the wait ended.
     const done = view({ id: "agent-1", state: "completed", finalText: "Done" });
-    const finished = summarize(
-      "await",
-      awaitReceipt([done], { awaitedRunIds: [done.id], agentMessages }),
-      { runIds: [done.id] },
-    );
+    const finished = summarize("await", awaitReceipt([done], { awaitedRunIds: [done.id], agentMessages }), { runIds: [done.id] });
     expect(finished?.outcome).toBe("success");
     expect(issueDetails(finished?.issues)).toContain("agent-7");
     const noted = agentMessageNote(finished?.issues);
@@ -240,43 +156,25 @@ describe("await outcomes", () => {
     // A pause that arrived with the message ended the wait, so the message is only noted. The
     // pause is a held state, so the wait settled as paused rather than warned.
     const paused = view({ id: "agent-1", state: "paused" });
-    const attention = summarize(
-      "await",
-      awaitReceipt([paused], {
-        awaitedRunIds: [paused.id],
-        attentionRequired: true,
-        agentMessages,
-      }),
-      { runIds: [paused.id] },
-    );
+    const attention = summarize("await", awaitReceipt([paused], { awaitedRunIds: [paused.id], attentionRequired: true, agentMessages }), {
+      runIds: [paused.id],
+    });
     expect(attention?.outcome).toBe("paused");
     expect(agentMessageNote(attention?.issues)).toBe(noted);
 
     // The only projected target finished, but a requested one without a card hadn't.
-    const partial = summarize(
-      "await",
-      awaitReceipt([done], { awaitedRunIds: [done.id], agentMessages: messageEnded }),
-      { runIds: [done.id, "agent-2"] },
-    );
+    const partial = summarize("await", awaitReceipt([done], { awaitedRunIds: [done.id], agentMessages: messageEnded }), { runIds: [done.id, "agent-2"] });
     expect(agentMessageNote(partial?.issues)).toBe(endedNote);
   });
 });
 
-const severities = (issues: readonly CompactIssue[] | undefined) =>
-  Arr.map(issues ?? [], (issue) => issue.severity);
+const severities = (issues: readonly CompactIssue[] | undefined) => Arr.map(issues ?? [], (issue) => issue.severity);
 
 describe("waiting and held runs", () => {
-  const asking = view({
-    id: "agent-1",
-    state: "waiting_for_parent",
-    question: { requestId: "q-1", message: "Should I update db/0007.sql?" },
-  });
+  const asking = view({ id: "agent-1", state: "waiting_for_parent", question: { requestId: "q-1", message: "Should I update db/0007.sql?" } });
   const unavailable = view({ id: "agent-2", state: "waiting_for_parent" });
   const paused = view({ id: "agent-3", state: "paused" });
-  const awaitOf = (run: SubagentRunView) =>
-    summarize("await", awaitReceipt([run], { awaitedRunIds: [run.id], attentionRequired: true }), {
-      runIds: [run.id],
-    });
+  const awaitOf = (run: SubagentRunView) => summarize("await", awaitReceipt([run], { awaitedRunIds: [run.id], attentionRequired: true }), { runIds: [run.id] });
 
   it("asks for attention, not a warning, while a run waits for a reply", () => {
     for (const run of [asking, unavailable]) {
@@ -286,18 +184,10 @@ describe("waiting and held runs", () => {
     }
     // Every surface quotes the question the run asked.
     const question = asking.question?.message ?? "";
-    expect(
-      Arr.some(awaitOf(asking)?.issues ?? [], (issue) =>
-        Fn.pipe(issue.message, Str.includes(question)),
-      ),
-    ).toBe(true);
+    expect(Arr.some(awaitOf(asking)?.issues ?? [], (issue) => Fn.pipe(issue.message, Str.includes(question)))).toBe(true);
     // A question from a run the wait didn't target still reaches the caller as attention.
     const target = view({ id: "target", state: "running" });
-    const beside = summarize(
-      "await",
-      awaitReceipt([target, asking], { awaitedRunIds: ["target"], attentionRequired: true }),
-      { runIds: ["target"] },
-    );
+    const beside = summarize("await", awaitReceipt([target, asking], { awaitedRunIds: ["target"], attentionRequired: true }), { runIds: ["target"] });
     expect(beside?.outcome).toBe("attention");
     expect(severities(beside?.issues)).toEqual(["attention"]);
   });
@@ -306,20 +196,14 @@ describe("waiting and held runs", () => {
     const long = view({
       id: "agent-4",
       state: "waiting_for_parent",
-      question: {
-        requestId: "q-4",
-        message:
-          "The 0007 migration renames sessions.token.\n\nShould I add a compatibility view first?",
-      },
+      question: { requestId: "q-4", message: "The 0007 migration renames sessions.token.\n\nShould I add a compatibility view first?" },
     });
     const cut = awaitOf(long);
     const quote = findOrUndefined(cut?.issues ?? [], (issue) => issue.severity === "attention");
     expect(quote?.message).toMatch(/…$/u);
     expect(cut?.expandLabel).toBe("question");
     const whole = awaitOf(asking);
-    expect(
-      Arr.some(whole?.issues ?? [], (issue) => Fn.pipe(issue.message, Str.endsWith("…"))),
-    ).toBe(false);
+    expect(Arr.some(whole?.issues ?? [], (issue) => Fn.pipe(issue.message, Str.endsWith("…")))).toBe(false);
     expect(whole?.expandLabel).not.toBe("question");
   });
 
@@ -328,11 +212,7 @@ describe("waiting and held runs", () => {
     expect(awaited?.outcome).toBe("paused");
     expect(severities(awaited?.issues)).not.toContain("warning");
     expect(severities(awaited?.issues)).not.toContain("attention");
-    const interrupted = summarize(
-      "lifecycle",
-      compactToolDetails({ action: "interrupt", runs: [paused] }),
-      { action: "interrupt", runIds: [paused.id] },
-    );
+    const interrupted = summarize("lifecycle", compactToolDetails({ action: "interrupt", runs: [paused] }), { action: "interrupt", runIds: [paused.id] });
     expect(interrupted?.outcome).toBe("success");
     expect(severities(interrupted?.issues)).not.toContain("warning");
   });
@@ -352,11 +232,7 @@ describe("waiting and held runs", () => {
         id: "agent-5",
         state: "waiting_for_parent",
         question: { requestId: "q-3", message: "Keep going?" },
-        cleanup: {
-          disposition: "quarantined",
-          recovery: "stop",
-          diagnostic: { phase: "process-group", code: "group_live", message: "Live" },
-        },
+        cleanup: { disposition: "quarantined", recovery: "stop", diagnostic: { phase: "process-group", code: "group_live", message: "Live" } },
       }),
     );
     expect(quarantined?.outcome).toBe("warning");
@@ -365,21 +241,11 @@ describe("waiting and held runs", () => {
 
 describe("subagent compact semantic policy", () => {
   it("never advises resending or retrying an unconfirmed action", () => {
-    for (const code of [
-      "interrupt_outcome_uncertain",
-      "guidance_outcome_uncertain",
-      "stop_cleanup_unconfirmed",
-      "writer_lease_cleanup_unconfirmed",
-    ]) {
-      const summary = summarize(
-        "lifecycle",
-        compactToolDetails({
-          action: "stop",
-          runs: [],
-          actionFailures: [{ id: "target", code, message: "Evidence" }],
-        }),
-        { action: "stop", runIds: ["target"] },
-      );
+    for (const code of ["interrupt_outcome_uncertain", "guidance_outcome_uncertain", "stop_cleanup_unconfirmed", "writer_lease_cleanup_unconfirmed"]) {
+      const summary = summarize("lifecycle", compactToolDetails({ action: "stop", runs: [], actionFailures: [{ id: "target", code, message: "Evidence" }] }), {
+        action: "stop",
+        runIds: ["target"],
+      });
       expect(summary?.issues?.length).toBeGreaterThan(0);
       for (const issue of summary?.issues ?? []) {
         const advice = Fn.pipe(issue.detail ?? "", Str.replace(/Do not resend, retry[^.;]*/g, ""));
@@ -398,32 +264,13 @@ describe("subagent compact semantic policy", () => {
       { state: "stopped" },
       { state: "stopping" },
       { state: "paused" },
-      {
-        state: "waiting_for_parent",
-        question: { message: "Should I update db/0007.sql?", requestId: "q" },
-      },
+      { state: "waiting_for_parent", question: { message: "Should I update db/0007.sql?", requestId: "q" } },
       { state: "waiting_for_parent" },
       { warning: "Could not run the integration tests: docker is not available" },
       { warning: "Context window 91% full", warningSource: "system", systemWarning: "Other" },
       { selection: { ...view().selection, warning: "Protocol 21 is unsupported. Fell back." } },
-      {
-        selection: {
-          ...view().selection,
-          skippedCandidates: [
-            {
-              candidate: { model: "alt", effort: "high" },
-              code: "pi_model_unknown",
-              reason: "Missing",
-            },
-          ],
-        },
-      },
-      {
-        state: "completed",
-        finalText: "Done",
-        writeIntent: "writer",
-        writerWorkspaceMode: "worktree",
-      },
+      { selection: { ...view().selection, skippedCandidates: [{ candidate: { model: "alt", effort: "high" }, code: "pi_model_unknown", reason: "Missing" }] } },
+      { state: "completed", finalText: "Done", writeIntent: "writer", writerWorkspaceMode: "worktree" },
       ...Arr.map(
         [
           { status: "auto-discarded" },
@@ -434,11 +281,7 @@ describe("subagent compact semantic policy", () => {
           {
             status: "proposal",
             changedFileCount: 2,
-            diffStat: {
-              addedLines: 9,
-              deletedLines: 3,
-              files: [{ path: "src/a.ts", addedLines: 9, deletedLines: 3 }],
-            },
+            diffStat: { addedLines: 9, deletedLines: 3, files: [{ path: "src/a.ts", addedLines: 9, deletedLines: 3 }] },
           },
         ] as const,
         (workspaceOutcome) => ({
@@ -454,8 +297,7 @@ describe("subagent compact semantic policy", () => {
     const issues = Arr.flatMap(runs, (overrides) => {
       const run = view({ id, ...overrides });
       return [
-        ...(summarize("lifecycle", stoppedOf(run), { action: "stop", runIds: [run.id] })?.issues ??
-          []),
+        ...(summarize("lifecycle", stoppedOf(run), { action: "stop", runIds: [run.id] })?.issues ?? []),
         ...(summarize("await", awaitReceipt([run], { awaitedRunIds: [id] }))?.issues ?? []),
       ];
     });
@@ -489,12 +331,6 @@ describe("subagent compact semantic policy", () => {
       );
     expect(issues.length).toBeGreaterThan(runs.length);
     for (const issue of issues)
-      expect(
-        issueMessageStyleProblems(issue.message, {
-          forbidden: [id, "ws-7f3a", failurePath],
-          maxLength: 160,
-        }),
-        issue.message,
-      ).toEqual([]);
+      expect(issueMessageStyleProblems(issue.message, { forbidden: [id, "ws-7f3a", failurePath], maxLength: 160 }), issue.message).toEqual([]);
   });
 });

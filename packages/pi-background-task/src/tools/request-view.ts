@@ -7,13 +7,7 @@ import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import {
-  expandedArguments,
-  expandedBody,
-  expandedDetails,
-  expandedFields,
-  type ExpandedField,
-} from "pi-code-previews";
+import { expandedArguments, expandedBody, expandedDetails, expandedFields, type ExpandedField } from "pi-code-previews";
 import { formatDuration } from "pi-cosmic-core/display";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
@@ -24,10 +18,7 @@ import type { BackgroundTaskToolInput } from "./schema.ts";
 /** One labeled request fact; a multi-line command keeps its line breaks. */
 export type LabeledRow = ExpandedField;
 
-const NOTIFY_LABELS = {
-  exit: "when it finishes",
-  failure: "if it fails or times out",
-} as const;
+const NOTIFY_LABELS = { exit: "when it finishes", failure: "if it fails or times out" } as const;
 
 // Renderers receive raw arguments: blanks and nulls mean absent, and numbers may still be strings
 // that Pi's validation would coerce.
@@ -43,9 +34,7 @@ const RequestArgumentsSchema = Schema.Struct({
   id: Text,
   state: Text,
   until: Text,
-  contains: Schema.optionalKey(
-    Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
-  ),
+  contains: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)]))),
   afterCursor: Numeric,
   tailLines: Numeric,
   waitSeconds: Numeric,
@@ -56,16 +45,13 @@ type RequestField = keyof RequestArguments;
 
 const REQUEST_FIELDS = Rec.keys(RequestArgumentsSchema.fields);
 
-const decodeExactRequest = Schema.decodeUnknownOption(RequestArgumentsSchema, {
-  onExcessProperty: "error",
-});
+const decodeExactRequest = Schema.decodeUnknownOption(RequestArgumentsSchema, { onExcessProperty: "error" });
 const decodeKnownRequest = Schema.decodeUnknownOption(RequestArgumentsSchema);
 
 const isPresent = (value: RequestArguments[RequestField]): boolean =>
   value !== undefined && value !== null && !(Predicate.isString(value) && Str.trim(value) === "");
 
-const textValue = (value: string | null | undefined): string | undefined =>
-  Predicate.isString(value) && Str.trim(value) !== "" ? value : undefined;
+const textValue = (value: string | null | undefined): string | undefined => (Predicate.isString(value) && Str.trim(value) !== "" ? value : undefined);
 
 const numberValue = (value: number | string | null | undefined): number | undefined => {
   const number = Predicate.isString(value) && Str.trim(value) !== "" ? Number(value) : value;
@@ -75,20 +61,17 @@ const numberValue = (value: number | string | null | undefined): number | undefi
 const CONTROL_CHARACTER = /\p{Cc}/u;
 
 /**
- * An argument as visible text: each control character becomes a marker instead of being stripped
- * with whatever an escape sequence would have hidden, so expansion never hides input.
+ * An argument as visible text: each control character becomes a marker instead of being stripped with whatever an escape sequence would have hidden, so
+ * expansion never hides input.
  */
 const visibleText = (text: string): string =>
   Arr.join(
-    Arr.map(Array.from(text), (char) =>
-      char === "\t" ? "  " : CONTROL_CHARACTER.test(char) ? "\uFFFD" : char,
-    ),
+    Arr.map(Array.from(text), (char) => (char === "\t" ? "  " : CONTROL_CHARACTER.test(char) ? "\uFFFD" : char)),
     "",
   );
 
 /** A command's display lines, which keep its line breaks. */
-export const commandLines = (text: string): string[] =>
-  Arr.map(Str.split(Fn.pipe(text, Str.replace(/\r\n?/gu, "\n")), "\n"), visibleText);
+export const commandLines = (text: string): string[] => Arr.map(Str.split(Fn.pipe(text, Str.replace(/\r\n?/gu, "\n")), "\n"), visibleText);
 
 /** Whole seconds read as a duration; other values keep their exact number beside it. */
 const secondsText = (seconds: number): string => {
@@ -100,28 +83,23 @@ const secondsText = (seconds: number): string => {
 const row = (label: string, ...lines: string[]): LabeledRow => ({ label, lines });
 
 /**
- * Whether a start's heading subject, its name or else its command, is the command exactly: one the
- * subject had to clip, flatten onto one line, or clean of control characters differs.
+ * Whether a start's heading subject, its name or else its command, is the command exactly: one the subject had to clip, flatten onto one line, or clean of
+ * control characters differs.
  */
 const commandIsSubject = (name: string | undefined, command: string): boolean =>
-  command.length <= BACKGROUND_TASK_FIELD_BOUNDS.maxCommandDisplayChars &&
-  sanitizeTerminalLine(name === undefined ? command : Str.trim(name)) === command;
+  command.length <= BACKGROUND_TASK_FIELD_BOUNDS.maxCommandDisplayChars && sanitizeTerminalLine(name === undefined ? command : Str.trim(name)) === command;
 
 /**
- * A start's Name and Command rows. The Command row is left out only when the heading drew the
- * command whole; equal text alone doesn't prove the heading wasn't cut.
+ * A start's Name and Command rows. The Command row is left out only when the heading drew the command whole; equal text alone doesn't prove the heading wasn't
+ * cut.
  */
 function startRows(args: RequestArguments, subjectShown: boolean): LabeledRow[] {
   const name = textValue(args.name);
   const command = textValue(args.command);
   return [
     // The heading shows the name; only a name it had to sanitize appears again, exactly.
-    ...(name !== undefined && sanitizeTerminalLine(Str.trim(name)) !== visibleText(Str.trim(name))
-      ? [row("Name", visibleText(name))]
-      : []),
-    ...(command === undefined || (subjectShown && commandIsSubject(name, command))
-      ? []
-      : [row("Command", ...commandLines(command))]),
+    ...(name !== undefined && sanitizeTerminalLine(Str.trim(name)) !== visibleText(Str.trim(name)) ? [row("Name", visibleText(name))] : []),
+    ...(command === undefined || (subjectShown && commandIsSubject(name, command)) ? [] : [row("Command", ...commandLines(command))]),
   ];
 }
 
@@ -140,8 +118,8 @@ function waitTarget(args: RequestArguments): string | undefined {
 }
 
 /**
- * Build labeled rows and track which present arguments they account for. Include the raw
- * arguments too if a value didn't fit one of these forms or the object had unknown keys.
+ * Build labeled rows and track which present arguments they account for. Include the raw arguments too if a value didn't fit one of these forms or the object
+ * had unknown keys.
  */
 export function backgroundTaskRequestRows(input: unknown, subjectShown: boolean) {
   const exact = decodeExactRequest(input);
@@ -151,11 +129,7 @@ export function backgroundTaskRequestRows(input: unknown, subjectShown: boolean)
   // The action is in the heading, id in Details, and a false force is the default.
   const shown = new Set<RequestField>(["action", "id", "force", "cwd"]);
   const rows: LabeledRow[] = [];
-  const numeric = (
-    key: "timeoutSeconds" | "tailLines" | "afterCursor" | "waitSeconds",
-    label: string,
-    format: (n: number) => string,
-  ) => {
+  const numeric = (key: "timeoutSeconds" | "tailLines" | "afterCursor" | "waitSeconds", label: string, format: (n: number) => string) => {
     const value = numberValue(args[key]);
     if (value === undefined) return;
     shown.add(key);
@@ -167,16 +141,13 @@ export function backgroundTaskRequestRows(input: unknown, subjectShown: boolean)
   }
   const cwd = textValue(args.cwd);
   if (cwd !== undefined) rows.push(row("Directory", visibleText(formatDisplayPath(cwd, ""))));
-  numeric("timeoutSeconds", "Time limit", (seconds) =>
-    seconds > 0 ? secondsText(seconds) : "none",
-  );
+  numeric("timeoutSeconds", "Time limit", (seconds) => (seconds > 0 ? secondsText(seconds) : "none"));
   if (args.notify === "exit" || args.notify === "failure") {
     shown.add("notify");
     rows.push(row("Notify", NOTIFY_LABELS[args.notify]));
   }
   if (args.action === "list") {
-    if (args.state === "active" || args.state === "completed" || args.state === "all")
-      shown.add("state");
+    if (args.state === "active" || args.state === "completed" || args.state === "all") shown.add("state");
     if (args.state === "all") rows.push(row("Showing", "all tasks"));
   }
   const target = args.action === "wait" ? waitTarget(args) : undefined;
@@ -188,46 +159,25 @@ export function backgroundTaskRequestRows(input: unknown, subjectShown: boolean)
   numeric("afterCursor", "After cursor", String);
   numeric("waitSeconds", "Wait up to", (wait) => (wait > 0 ? secondsText(wait) : "no wait"));
   if (args.force === true) rows.push(row("Force", "immediate termination"));
-  const complete =
-    Option.isSome(exact) &&
-    Arr.every(REQUEST_FIELDS, (key) => shown.has(key) || !isPresent(args[key]));
+  const complete = Option.isSome(exact) && Arr.every(REQUEST_FIELDS, (key) => shown.has(key) || !isPresent(args[key]));
   return { rows, complete };
 }
 
-/**
- * Whether the expanded request states a start's working directory in its Directory row, so the
- * result's Details needn't repeat it.
- */
-export function requestStatesStartDirectory(args: unknown): boolean {
-  const known = decodeKnownRequest(args);
-  return (
-    Option.isSome(known) &&
-    known.value.action === "start" &&
-    textValue(known.value.cwd) !== undefined
-  );
-}
-
-/** The task a request names, as its expanded Details show it. */
-export function requestTaskId(args: unknown): string | undefined {
-  const known = decodeKnownRequest(args);
-  const id = Option.isSome(known) ? textValue(known.value.id) : undefined;
-  return id === undefined ? undefined : visibleText(id);
+/** Technical facts not repeated in the result: requested id and a Directory already stated. */
+export function requestFacts(args: unknown) {
+  const known = Option.getOrUndefined(decodeKnownRequest(args));
+  const id = textValue(known?.id);
+  return { id: id === undefined ? undefined : visibleText(id), directoryStated: known?.action === "start" && textValue(known.cwd) !== undefined };
 }
 
 /**
- * The expanded call: the request in words, plus the raw arguments when words can't show it all.
- * The task ID belongs to Details: the result's once it arrives, the request's until then. The rows
- * are chosen as they draw, after the heading keyed by `headingState` reports what it showed.
+ * The expanded call: the request in words, plus the raw arguments when words can't show it all. The task ID belongs to Details: the result's once it arrives,
+ * the request's until then. The rows are chosen as they draw, after the heading keyed by `headingState` reports what it showed.
  */
-export function renderBackgroundTaskRequest(
-  args: Partial<BackgroundTaskToolInput>,
-  theme: Theme,
-  settled: boolean,
-  headingState?: WeakKey,
-): Component {
+export function renderBackgroundTaskRequest(args: Partial<BackgroundTaskToolInput>, theme: Theme, settled: boolean, headingState?: WeakKey): Component {
   return subjectAwareComponent(headingState, (subjectShown) => {
     const { rows, complete } = backgroundTaskRequestRows(args, subjectShown);
-    const id = settled ? undefined : requestTaskId(args);
+    const id = settled ? undefined : requestFacts(args).id;
     return expandedBody(
       rows.length > 0 ? expandedFields(theme, rows) : undefined,
       complete ? undefined : expandedArguments(theme, args),

@@ -1,16 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import {
-  openOwnedSurface,
-  type OwnedSurfaceComponent,
-  type OwnedSurfaceHost,
-  type OwnedSurfaceOptions,
-} from "../src/boundary/host-surface.ts";
-import {
-  fakeCustomSurfaceHost,
-  type FakeCustomSurfaceHost,
-} from "../src/testing/custom-surface.ts";
+import { openOwnedSurface, type OwnedSurfaceComponent, type OwnedSurfaceHost, type OwnedSurfaceOptions } from "../src/boundary/host-surface.ts";
+import { fakeCustomSurfaceHost, type FakeCustomSurfaceHost } from "../src/testing/custom-surface.ts";
 
 const view = (text = "view"): OwnedSurfaceComponent => ({ render: () => [text], invalidate() {} });
 const open = <A>(h: FakeCustomSurfaceHost, options: OwnedSurfaceOptions<A>) =>
@@ -41,11 +33,7 @@ describe("owned custom surfaces", () => {
         onClose: () => events.push(`revoked after ${h.doneCalls} done calls`),
       });
       h.mount();
-      const dock = yield* open(h, {
-        placement: "dock",
-        closedValue: "cancel",
-        create: () => view(),
-      });
+      const dock = yield* open(h, { placement: "dock", closedValue: "cancel", create: () => view() });
       h.mount();
       const [dockInput] = h.overlays.slice(-1);
       screen.finish("selected");
@@ -127,12 +115,7 @@ describe("owned custom surfaces", () => {
 
       let current = true;
       const screen = capture();
-      const replaced = yield* open(h, {
-        placement: "screen",
-        closedValue: "closed",
-        isCurrent: () => current,
-        create: screen.create,
-      });
+      const replaced = yield* open(h, { placement: "screen", closedValue: "closed", isCurrent: () => current, create: screen.create });
       h.mount();
       current = false;
       screen.finish("selected");
@@ -146,17 +129,9 @@ describe("owned custom surfaces", () => {
       const h = fakeCustomSurfaceHost();
       const first = capture("first");
       const second = capture("second");
-      const lower = yield* open(h, {
-        placement: "inline",
-        closedValue: "closed",
-        create: first.create,
-      });
+      const lower = yield* open(h, { placement: "inline", closedValue: "closed", create: first.create });
       h.mount();
-      const upper = yield* open(h, {
-        placement: "inline",
-        closedValue: "closed",
-        create: second.create,
-      });
+      const upper = yield* open(h, { placement: "inline", closedValue: "closed", create: second.create });
       h.mount();
       expect(h.editor).toBe(second.component);
       yield* Fiber.interrupt(lower);
@@ -203,44 +178,42 @@ describe("owned custom surfaces", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect(
-    "releases a dock component's owned cleanup on completion and pre-mount interruption",
-    () =>
-      Effect.gen(function* () {
-        for (const completed of [true, false]) {
-          const h = fakeCustomSurfaceHost();
-          const resources = new Set<object>();
-          let releases = 0;
-          let finish: (() => void) | undefined;
-          const fiber = yield* open(h, {
-            placement: "dock",
-            closedValue: undefined,
-            create: (host) => {
-              const resource = {};
-              resources.add(resource);
-              finish = () => host.finish(undefined);
-              return {
-                ...view(),
-                dispose: () => {
-                  releases++;
-                  if (!resources.delete(resource)) throw new Error("Resource released twice");
-                },
-              };
-            },
-          });
-          expect(resources.size).toBe(1);
-          if (completed) {
-            h.mount();
-            finish?.();
-            yield* Fiber.join(fiber);
-          } else yield* Fiber.interrupt(fiber);
-          expect(resources.size).toBe(0);
-          expect(h.widgets.size).toBe(0);
+  it.effect("releases a dock component's owned cleanup on completion and pre-mount interruption", () =>
+    Effect.gen(function* () {
+      for (const completed of [true, false]) {
+        const h = fakeCustomSurfaceHost();
+        const resources = new Set<object>();
+        let releases = 0;
+        let finish: (() => void) | undefined;
+        const fiber = yield* open(h, {
+          placement: "dock",
+          closedValue: undefined,
+          create: (host) => {
+            const resource = {};
+            resources.add(resource);
+            finish = () => host.finish(undefined);
+            return {
+              ...view(),
+              dispose: () => {
+                releases++;
+                if (!resources.delete(resource)) throw new Error("Resource released twice");
+              },
+            };
+          },
+        });
+        expect(resources.size).toBe(1);
+        if (completed) {
           h.mount();
-          expect(h.overlays).toEqual([]);
-          expect(releases).toBe(1);
-        }
-      }),
+          finish?.();
+          yield* Fiber.join(fiber);
+        } else yield* Fiber.interrupt(fiber);
+        expect(resources.size).toBe(0);
+        expect(h.widgets.size).toBe(0);
+        h.mount();
+        expect(h.overlays).toEqual([]);
+        expect(releases).toBe(1);
+      }
+    }),
   );
 
   it.effect("releases a dock component returned after reentrant closure during creation", () =>

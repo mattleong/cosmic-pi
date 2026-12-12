@@ -3,49 +3,19 @@ import type { JsonObject } from "pi-cosmic-core";
 import type { ProfileCandidate } from "../src/profiles/model.ts";
 import { ProfileEditVisit } from "../src/settings/profile-edit-visit.ts";
 import { builtinProfileCandidate } from "../src/profiles/definitions.ts";
-import type {
-  ProfileRouteDraft,
-  ProfileWorkspaceTarget,
-} from "../src/settings/profile-route-editor.ts";
-import {
-  jsonObject as json,
-  profileSettingsInspection,
-} from "./fixtures/profile-settings-inspection.ts";
+import type { ProfileRouteDraft, ProfileWorkspaceTarget } from "../src/settings/profile-route-editor.ts";
+import { jsonObject as json, profileSettingsInspection } from "./fixtures/profile-settings-inspection.ts";
 import type { SessionProfileOverrideSeed } from "../src/profiles/session-overrides.ts";
 
-const saved = (name = "one", scope: "global" | "project" = "global"): ProfileWorkspaceTarget => ({
-  kind: "profile-set",
-  set: { scope, name },
-});
+const saved = (name = "one", scope: "global" | "project" = "global"): ProfileWorkspaceTarget => ({ kind: "profile-set", set: { scope, name } });
 const candidate = builtinProfileCandidate("worker");
 const explicit: ProfileRouteDraft = { kind: "explicit", candidates: [candidate] };
 const disabled: ProfileRouteDraft = { kind: "disabled", candidates: [] };
-const inspect = (
-  global: JsonObject = { version: 6, profileSets: { one: { profiles: {} } } },
-  seed?: SessionProfileOverrideSeed,
-  project?: JsonObject,
-) =>
-  profileSettingsInspection(
-    {
-      globalDocument: global,
-      projectDocument: project,
-      projectTrusted: true,
-    },
-    seed,
-  );
+const inspect = (global: JsonObject = { version: 6, profileSets: { one: { profiles: {} } } }, seed?: SessionProfileOverrideSeed, project?: JsonObject) =>
+  profileSettingsInspection({ globalDocument: global, projectDocument: project, projectTrusted: true }, seed);
 type CandidateFixture = Partial<Record<keyof ProfileCandidate, string | boolean | undefined>>;
-const doc = (
-  route: CandidateFixture | ReadonlyArray<CandidateFixture> | "disabled" | undefined,
-  name = "one",
-): JsonObject =>
-  json({
-    version: 6,
-    profileSets: {
-      [name]: {
-        profiles: route === undefined ? {} : { worker: route },
-      },
-    },
-  });
+const doc = (route: CandidateFixture | ReadonlyArray<CandidateFixture> | "disabled" | undefined, name = "one"): JsonObject =>
+  json({ version: 6, profileSets: { [name]: { profiles: route === undefined ? {} : { worker: route } } } });
 
 const save = (
   visit: ProfileEditVisit,
@@ -55,10 +25,7 @@ const save = (
   after: ReturnType<typeof inspect>,
   draft: ProfileRouteDraft,
 ) => {
-  const document =
-    target.kind === "profile-set" && target.set.scope === "project"
-      ? after.projectDocument
-      : after.globalDocument;
+  const document = target.kind === "profile-set" && target.set.scope === "project" ? after.projectDocument : after.globalDocument;
   if (!document) throw new Error("Missing fixture document");
   return visit.recordSave(
     target,
@@ -66,9 +33,7 @@ const save = (
     before,
     after,
     draft,
-    target.kind === "session"
-      ? { kind: "session", snapshot: after.session }
-      : { kind: "saved", document },
+    target.kind === "session" ? { kind: "session", snapshot: after.session } : { kind: "saved", document },
   );
 };
 
@@ -82,9 +47,7 @@ describe("profile editing visit", () => {
     const second = inspect(doc(candidate));
     save(visit, saved(), "worker", first, second, explicit);
     expect(visit.isEdited(saved(), "worker", second)).toBe(true);
-    expect(visit.undoDraft(saved(), "worker", second)).toMatchObject({
-      draft: { kind: "explicit", candidates: route },
-    });
+    expect(visit.undoDraft(saved(), "worker", second)).toMatchObject({ draft: { kind: "explicit", candidates: route } });
     const undo = visit.undoDraft(saved(), "worker", second);
     if (!("draft" in undo)) throw new Error(undo.error);
     expect(undo.draft.candidates).not.toBe(route);

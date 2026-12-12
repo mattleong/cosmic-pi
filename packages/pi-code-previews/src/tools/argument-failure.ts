@@ -16,8 +16,8 @@ const NOT_AN_OBJECT = "Tool arguments must be a JSON object";
 const RECEIVED = "\n\nReceived arguments:\n";
 
 /**
- * Classifies Pi's argument validation failure. The detail keeps Pi's diagnostic; the echoed
- * arguments stay in the raw result text, which expansion already shows in full.
+ * Classifies Pi's argument validation failure. The detail keeps Pi's diagnostic; the echoed arguments stay in the raw result text, which expansion already
+ * shows in full.
  */
 export function argumentFailureIssue(text: string): CompactIssue | undefined {
   const malformed = MALFORMED.exec(text)?.[0];
@@ -25,10 +25,7 @@ export function argumentFailureIssue(text: string): CompactIssue | undefined {
   const prefix = malformed ?? mismatched;
   if (prefix === undefined) return undefined;
   const body = Fn.pipe(text, Str.slice(prefix.length));
-  const received = Option.match(Fn.pipe(body, Str.indexOf(RECEIVED)), {
-    onNone: () => body,
-    onSome: (end) => Fn.pipe(body, Str.slice(0, end)),
-  });
+  const received = Option.match(Fn.pipe(body, Str.indexOf(RECEIVED)), { onNone: () => body, onSome: (end) => Fn.pipe(body, Str.slice(0, end)) });
   const detail = Arr.join(
     Arr.filter(
       Arr.map(Str.split(sanitizeDiagnosticContent(received), "\n"), (line) => Str.trim(line)),
@@ -46,8 +43,8 @@ export function argumentFailureIssue(text: string): CompactIssue | undefined {
 }
 
 /**
- * The arguments Pi echoed with its argument validation failure, which is all the failure's text
- * adds beyond its issue and detail; empty without an echo, and undefined for any other text.
+ * The arguments Pi echoed with its argument validation failure, which is all the failure's text adds beyond its issue and detail; empty without an echo, and
+ * undefined for any other text.
  */
 export function receivedArguments(text: string): string | undefined {
   if (!MALFORMED.test(text) && !MISMATCHED.test(text)) return undefined;
@@ -57,22 +54,12 @@ export function receivedArguments(text: string): string | undefined {
   });
 }
 
-type CallRenderEvidence = Pick<
-  Parameters<NonNullable<ToolRenderers["renderCall"]>>[2],
-  "args" | "isError" | "durationMs"
->;
+type CallRenderEvidence = Pick<Parameters<NonNullable<ToolRenderers["renderCall"]>>[2], "args" | "isError" | "durationMs">;
 
 /**
- * Whether Pi refused to run a call whose arguments are empty, as it does after parsing malformed
- * final JSON as `{}`. A heading built from argument defaults would misdescribe such a call, so it
- * names only the tool. Pi records a duration only for calls that ran, so an executed `{}` call
- * keeps its defaults.
+ * Whether Pi refused to run a call whose arguments are empty, as it does after parsing malformed final JSON as `{}`. A heading built from argument defaults
+ * would misdescribe such a call, so it names only the tool. Pi records a duration only for calls that ran, so an executed `{}` call keeps its defaults.
  */
 export function isRejectedEmptyCall(context: CallRenderEvidence): boolean {
-  return (
-    context.isError &&
-    context.durationMs === undefined &&
-    Predicate.isObject(context.args) &&
-    Rec.keys(context.args).length === 0
-  );
+  return context.isError && context.durationMs === undefined && Predicate.isObject(context.args) && Rec.keys(context.args).length === 0;
 }

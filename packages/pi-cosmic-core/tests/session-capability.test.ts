@@ -2,10 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import {
-  makeSessionCapabilityProtocol,
-  querySessionCapability,
-} from "../src/session-capability.ts";
+import { makeSessionCapabilityProtocol, querySessionCapability } from "../src/session-capability.ts";
 
 const protocol = makeSessionCapabilityProtocol({ version: 1, maxSessionIdChars: 8 });
 const hostile = new Proxy(
@@ -21,12 +18,7 @@ const inertResponder = () => undefined;
 
 describe("session capability queries", () => {
   it("accepts only the protocol version, a bounded non-empty session id, and a function", () => {
-    expect(
-      protocol.normalizeQuery({ version: 1, sessionId: "session", respond: inertResponder }),
-    ).toMatchObject({
-      version: 1,
-      sessionId: "session",
-    });
+    expect(protocol.normalizeQuery({ version: 1, sessionId: "session", respond: inertResponder })).toMatchObject({ version: 1, sessionId: "session" });
     for (const query of [
       { version: 2, sessionId: "session", respond: inertResponder },
       { version: 1, sessionId: "", respond: inertResponder },
@@ -36,13 +28,7 @@ describe("session capability queries", () => {
     ])
       expect(protocol.normalizeQuery(query)).toBeUndefined();
     const unbounded = makeSessionCapabilityProtocol({ version: 1 });
-    expect(
-      unbounded.normalizeQuery({
-        version: 1,
-        sessionId: Fn.pipe("x", Str.repeat(4096)),
-        respond: inertResponder,
-      }),
-    ).toBeDefined();
+    expect(unbounded.normalizeQuery({ version: 1, sessionId: Fn.pipe("x", Str.repeat(4096)), respond: inertResponder })).toBeDefined();
   });
 
   it("delivers candidates to the responder and contains its throws and rejections", () => {
@@ -59,9 +45,7 @@ describe("session capability queries", () => {
       })?.("capability"),
     ).not.toThrow();
     // Vitest fails the run if the rejection escapes unhandled.
-    expect(() =>
-      respondWith(() => Promise.reject(new Error("hostile responder")))?.("capability"),
-    ).not.toThrow();
+    expect(() => respondWith(() => Promise.reject(new Error("hostile responder")))?.("capability")).not.toThrow();
   });
 });
 

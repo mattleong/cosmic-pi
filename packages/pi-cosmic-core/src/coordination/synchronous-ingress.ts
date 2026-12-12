@@ -8,10 +8,9 @@ import type * as Scope from "effect/Scope";
 type SynchronousIngressOverflow = "drop" | "coalesce-latest";
 type SynchronousIngressOfferResult = "accepted" | "dropped" | "coalesced" | "closed";
 
-export class SynchronousIngressError extends Schema.TaggedError<
-  SynchronousIngressError,
-  { readonly brand: unique symbol }
->()("SynchronousIngressError", { message: Schema.String }) {}
+export class SynchronousIngressError extends Schema.TaggedError<SynchronousIngressError, { readonly brand: unique symbol }>()("SynchronousIngressError", {
+  message: Schema.String,
+}) {}
 
 interface SynchronousIngressOptions<A, R> {
   readonly capacity: number;
@@ -29,9 +28,7 @@ export const makeSynchronousIngress = Effect.fn("SynchronousIngress.make")(funct
 ): Effect.fn.Return<SynchronousIngress<A>, SynchronousIngressError, Scope.Scope | R> {
   const capacity = options.capacity;
   if (!(Number.isSafeInteger(capacity) && capacity > 0)) {
-    return yield* SynchronousIngressError.make({
-      message: "Ingress capacity must be a positive safe integer.",
-    });
+    return yield* SynchronousIngressError.make({ message: "Ingress capacity must be a positive safe integer." });
   }
 
   const queue = yield* Queue.dropping<A>(capacity);
@@ -42,10 +39,7 @@ export const makeSynchronousIngress = Effect.fn("SynchronousIngress.make")(funct
     Effect.suspend(() => options.handle(value)).pipe(
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
-        () =>
-          Effect.logWarning(
-            "Synchronous ingress handler raised an unexpected defect; the worker continues.",
-          ),
+        () => Effect.logWarning("Synchronous ingress handler raised an unexpected defect; the worker continues."),
       ),
     );
 
@@ -81,11 +75,7 @@ export const makeSynchronousIngress = Effect.fn("SynchronousIngress.make")(funct
   };
 
   const awaitShutdown = Fiber.await(fiber).pipe(Effect.asVoid);
-  const shutdown = Effect.uninterruptible(
-    Effect.suspend(() =>
-      closed ? awaitShutdown : close().pipe(Effect.andThen(Fiber.interrupt(fiber))),
-    ),
-  );
+  const shutdown = Effect.uninterruptible(Effect.suspend(() => (closed ? awaitShutdown : close().pipe(Effect.andThen(Fiber.interrupt(fiber))))));
 
   return { offer, shutdown };
 });

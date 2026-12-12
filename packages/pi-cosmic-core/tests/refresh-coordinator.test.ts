@@ -3,10 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import {
-  createRefreshCoordinator,
-  type RefreshRequest,
-} from "../src/coordination/refresh-coordinator.ts";
+import { createRefreshCoordinator, type RefreshRequest } from "../src/coordination/refresh-coordinator.ts";
 
 const gated = () =>
   Effect.gen(function* () {
@@ -25,24 +22,22 @@ const gated = () =>
   });
 
 describe("RefreshCoordinator", () => {
-  it.effect(
-    "interrupts joiner waiting without cancelling its owner or losing the merged request",
-    () =>
-      Effect.gen(function* () {
-        const coordinator = yield* createRefreshCoordinator();
-        const { started, release, requests, operation } = yield* gated();
-        const owner = yield* coordinator.run({}, operation).pipe(Effect.forkScoped);
-        yield* Deferred.await(started);
-        const joiner = yield* coordinator.run({ force: true }, operation).pipe(Effect.forkScoped);
-        yield* Effect.yieldNow;
-        yield* Fiber.interrupt(joiner);
-        expect(requests).toEqual([{}]);
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(owner);
-        expect(requests).toEqual([{}, { force: true, notify: false }]);
-        yield* coordinator.run({ notify: true }, operation);
-        expect(requests).toEqual([{}, { force: true, notify: false }, { notify: true }]);
-      }),
+  it.effect("interrupts joiner waiting without cancelling its owner or losing the merged request", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* createRefreshCoordinator();
+      const { started, release, requests, operation } = yield* gated();
+      const owner = yield* coordinator.run({}, operation).pipe(Effect.forkScoped);
+      yield* Deferred.await(started);
+      const joiner = yield* coordinator.run({ force: true }, operation).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(joiner);
+      expect(requests).toEqual([{}]);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(owner);
+      expect(requests).toEqual([{}, { force: true, notify: false }]);
+      yield* coordinator.run({ notify: true }, operation);
+      expect(requests).toEqual([{}, { force: true, notify: false }, { notify: true }]);
+    }),
   );
 
   it.effect("coalesces force and notify into one follow-up", () =>
@@ -77,9 +72,7 @@ describe("RefreshCoordinator", () => {
         });
       const owner = yield* coordinator.run({}, failing).pipe(Effect.exit, Effect.forkScoped);
       yield* Deferred.await(started);
-      const waiter = yield* coordinator
-        .run({ force: true }, failing)
-        .pipe(Effect.exit, Effect.forkScoped);
+      const waiter = yield* coordinator.run({ force: true }, failing).pipe(Effect.exit, Effect.forkScoped);
       yield* Effect.yieldNow;
       yield* Deferred.succeed(release, undefined);
       const ownerExit = yield* Fiber.join(owner);

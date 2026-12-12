@@ -3,24 +3,16 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import {
-  readSessionEntries,
-  sessionEntriesReply,
-  transcriptMessages,
-} from "../src/boundary/session-transcript.ts";
+import { readSessionEntries, sessionEntriesReply, transcriptMessages } from "../src/boundary/session-transcript.ts";
 
 const entry = (id: string, parentId: string | null, role: "user" | "assistant", text: string) => ({
   type: "message",
   id,
   parentId,
   timestamp: "2026-01-01T00:00:00.000Z",
-  message:
-    role === "user"
-      ? { role, content: text, timestamp: 0 }
-      : { role, content: [{ type: "text", text }], stopReason: "stop", timestamp: 0 },
+  message: role === "user" ? { role, content: text, timestamp: 0 } : { role, content: [{ type: "text", text }], stopReason: "stop", timestamp: 0 },
 });
-const line = (value: ReturnType<typeof entry> | { readonly type: "session" }) =>
-  JSON.stringify(value);
+const line = (value: ReturnType<typeof entry> | { readonly type: "session" }) => JSON.stringify(value);
 
 describe("a run's saved conversation", () => {
   it.effect("joins the session file with what the live child holds past it", () =>
@@ -44,14 +36,8 @@ describe("a run's saved conversation", () => {
       const saved = yield* readSessionEntries(file);
       expect(Arr.map(saved, ({ id }) => id)).toEqual(["e1", "e2"]);
 
-      const reply = sessionEntriesReply({
-        entries: [entry("e3", "e2", "user", "more"), entry("e4", "e3", "assistant", "second")],
-        leafId: "e4",
-      });
-      const roles = Arr.map(
-        transcriptMessages([...saved, ...reply.entries], reply.leafId),
-        ({ role }) => role,
-      );
+      const reply = sessionEntriesReply({ entries: [entry("e3", "e2", "user", "more"), entry("e4", "e3", "assistant", "second")], leafId: "e4" });
+      const roles = Arr.map(transcriptMessages([...saved, ...reply.entries], reply.leafId), ({ role }) => role);
       expect(roles).toEqual(["user", "assistant", "user", "assistant"]);
       // Without a leaf, the branch ends at the last entry.
       expect(transcriptMessages(saved, undefined)).toHaveLength(2);

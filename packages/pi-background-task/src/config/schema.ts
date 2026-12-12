@@ -14,8 +14,7 @@ export const BackgroundTaskConfigSchema = Schema.Struct({
 
 export type BackgroundTaskConfig = typeof BackgroundTaskConfigSchema.Type;
 export type BackgroundTaskSettingId = keyof BackgroundTaskConfig;
-export type BackgroundTaskSettingValue<Id extends BackgroundTaskSettingId> =
-  Required<BackgroundTaskConfig>[Id];
+export type BackgroundTaskSettingValue<Id extends BackgroundTaskSettingId> = Required<BackgroundTaskConfig>[Id];
 
 export const DEFAULT_BACKGROUND_TASK_CONFIG: BackgroundTaskConfig = {
   enabled: true,

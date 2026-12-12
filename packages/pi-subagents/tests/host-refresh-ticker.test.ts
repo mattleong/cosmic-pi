@@ -16,11 +16,7 @@ describe("adaptive host refresh ticker", () => {
       };
     });
     const requestRender = vi.fn();
-    const ticker = adaptiveHostRefreshTicker({
-      getCadence: () => cadence,
-      startTicker,
-      requestRender,
-    });
+    const ticker = adaptiveHostRefreshTicker({ getCadence: () => cadence, startTicker, requestRender });
 
     expect(events).toEqual(["start:1000"]);
     ticker.sync();

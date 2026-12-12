@@ -1,46 +1,17 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import {
-  managerActivityGlyph,
-  managerNoticeColor,
-  managerNoticeGlyph,
-  clipToWidth,
-  spinnerFrameAt,
-  type ManagerStatusColor,
-} from "../manager/chrome.ts";
+import { managerActivityGlyph, managerNoticeColor, managerNoticeGlyph, clipToWidth, spinnerFrameAt, type ManagerStatusColor } from "../manager/chrome.ts";
 import { paintFacts } from "../tool/presentation.ts";
 import { activityAttentionLabels, needsYou } from "./attention.ts";
 import { activityPath, isFinished, type ActivityRow } from "./model.ts";
-import {
-  activeWorkLabels,
-  addGroupSummaries,
-  endedWorkLabels,
-  summarizeGroup,
-  type GroupSummary,
-} from "./group-summary.ts";
-import {
-  activityWidgetSections,
-  hiddenWidgetFailures,
-  widgetRows,
-  type ActivityWidgetSection,
-  type WidgetOptions,
-} from "./widget-projection.ts";
+import { activeWorkLabels, addGroupSummaries, endedWorkLabels, summarizeGroup, type GroupSummary } from "./group-summary.ts";
+import { activityWidgetSections, hiddenWidgetFailures, widgetRows, type ActivityWidgetSection, type WidgetOptions } from "./widget-projection.ts";
 import { groupedMemberLines } from "./row-line.ts";
 
-export const activityStartupGlyph = (
-  rows: readonly ActivityRow[],
-  starting: number,
-  now = 0,
-): string =>
-  starting > 0 && !Arr.some(rows, (row) => !isFinished(row))
-    ? managerActivityGlyph("pending", spinnerFrameAt(now))
-    : "";
-export function activityOwnerLabel(
-  rows: readonly ActivityRow[],
-  row: ActivityRow,
-  width: number,
-): string {
+export const activityStartupGlyph = (rows: readonly ActivityRow[], starting: number, now = 0): string =>
+  starting > 0 && !Arr.some(rows, (row) => !isFinished(row)) ? managerActivityGlyph("pending", spinnerFrameAt(now)) : "";
+export function activityOwnerLabel(rows: readonly ActivityRow[], row: ActivityRow, width: number): string {
   const parts = Arr.map(activityPath(rows, row.key), (item) => item.title);
   const full = Arr.join(parts, " › ");
   if (visibleWidth(full) <= width) return full;
@@ -53,8 +24,8 @@ export function activityOwnerLabel(
 }
 
 /**
- * Stands in for rows the widget can't show: `… 9 more · 1 needs your input · 3 running`. As room
- * runs out, ended work goes first, then the live-work breakdown; attention stays longest.
+ * Stands in for rows the widget can't show: `… 9 more · 1 needs your input · 3 running`. As room runs out, ended work goes first, then the live-work breakdown;
+ * attention stays longest.
  */
 const widgetGroupLine = (summary: GroupSummary, width: number, hidden: number): string => {
   const lead = hidden ? `… ${hidden} more` : "…";
@@ -68,13 +39,10 @@ const widgetGroupLine = (summary: GroupSummary, width: number, hidden: number): 
     [...attention, ...activeWorkLabels(summary)],
     [...attention, ...(active ? [`${active} active`] : awaited)],
     attention,
-    attentionTotal
-      ? [`${attentionTotal} ${attentionTotal === 1 ? "needs" : "need"} attention`]
-      : [],
+    attentionTotal ? [`${attentionTotal} ${attentionTotal === 1 ? "needs" : "need"} attention`] : [],
     [],
   ];
-  const line = (facts: readonly string[]) =>
-    facts.length ? `${lead}${hidden ? " · " : " "}${Arr.join(facts, " · ")}` : lead;
+  const line = (facts: readonly string[]) => (facts.length ? `${lead}${hidden ? " · " : " "}${Arr.join(facts, " · ")}` : lead);
   return clipToWidth(
     Option.getOrElse(
       Arr.findFirst(Arr.map(tiers, line), (candidate) => visibleWidth(candidate) <= width),
@@ -90,9 +58,7 @@ const overflowSummary = (
   foldedFailures: readonly ActivityRow[],
   shownInput: readonly ActivityRow[],
 ): GroupSummary => {
-  const total = Arr.reduce(sections, summarizeGroup(foldedFailures), (summary, section) =>
-    addGroupSummaries(summary, section.heading.summary),
-  );
+  const total = Arr.reduce(sections, summarizeGroup(foldedFailures), (summary, section) => addGroupSummaries(summary, section.heading.summary));
   // In overflow no members fit, so the input heading accounts for every user wait.
   return shownInput.length
     ? {
@@ -104,36 +70,18 @@ const overflowSummary = (
     : total;
 };
 
-const sectionLines = (
-  section: ActivityWidgetSection,
-  width: number,
-  options: WidgetOptions,
-  style: (text: string) => string,
-): string[] => {
-  const lines = Arr.flatMap(section.entries, (entry) =>
-    entry.type === "member" ? groupedMemberLines(entry, width, options, "widget") : [],
-  );
-  if (section.omittedRows)
-    lines.push(style(widgetGroupLine(section.heading.summary, width, section.omittedRows)));
+const sectionLines = (section: ActivityWidgetSection, width: number, options: WidgetOptions, style: (text: string) => string): string[] => {
+  const lines = Arr.flatMap(section.entries, (entry) => (entry.type === "member" ? groupedMemberLines(entry, width, options, "widget") : []));
+  if (section.omittedRows) lines.push(style(widgetGroupLine(section.heading.summary, width, section.omittedRows)));
   return lines;
 };
 
 const shownKeys = (sections: readonly ActivityWidgetSection[]): ReadonlySet<string> =>
-  new Set(
-    Arr.flatMap(sections, ({ entries }) =>
-      Arr.flatMap(entries, (entry) => (entry.type === "member" ? [entry.row.key] : [])),
-    ),
-  );
+  new Set(Arr.flatMap(sections, ({ entries }) => Arr.flatMap(entries, (entry) => (entry.type === "member" ? [entry.row.key] : []))));
 
-const paint = (options: WidgetOptions, tone: ManagerStatusColor, text: string): string =>
-  options.theme?.fg(tone, text) ?? text;
+const paint = (options: WidgetOptions, tone: ManagerStatusColor, text: string): string => options.theme?.fg(tone, text) ?? text;
 
-const needsYouLine = (
-  rows: readonly ActivityRow[],
-  waiting: readonly ActivityRow[],
-  width: number,
-  options: WidgetOptions,
-): string | undefined => {
+const needsYouLine = (rows: readonly ActivityRow[], waiting: readonly ActivityRow[], width: number, options: WidgetOptions): string | undefined => {
   const first = waiting[0];
   if (!first) return undefined;
   const glyph = managerNoticeGlyph("attention");
@@ -142,27 +90,16 @@ const needsYouLine = (
   return `${paint(options, managerNoticeColor("attention"), glyph)} ${paint(options, "muted", `${prefix}${label}`)}`;
 };
 
-const failureLine = (
-  failures: readonly ActivityRow[],
-  width: number,
-  options: WidgetOptions,
-): string | undefined => {
+const failureLine = (failures: readonly ActivityRow[], width: number, options: WidgetOptions): string | undefined => {
   const only = failures.length === 1 ? failures[0] : undefined;
   if (!failures.length) return undefined;
   const where = " · /activity";
   // One failure's `✗` says it failed; a count still needs the word.
-  const subject = only
-    ? clipToWidth(only.title, Math.max(4, width - where.length - 4), "…")
-    : `${failures.length} failed`;
+  const subject = only ? clipToWidth(only.title, Math.max(4, width - where.length - 4), "…") : `${failures.length} failed`;
   return `${paint(options, "error", managerActivityGlyph("failed"))} ${paint(options, "muted", `${subject}${where}`)}`;
 };
 
-export function renderActivityWidget(
-  published: readonly ActivityRow[],
-  width: number,
-  maxRows = 8,
-  options: WidgetOptions = {},
-): string[] {
+export function renderActivityWidget(published: readonly ActivityRow[], width: number, maxRows = 8, options: WidgetOptions = {}): string[] {
   if (width <= 0 || maxRows <= 0) return [];
   const rows = widgetRows(published, options.inputDockVisible);
   const urgent = needsYou(rows);
@@ -188,18 +125,13 @@ export function renderActivityWidget(
   if (showHeading) lines.push(heading);
   const foldFailures = overflow && maxRows === 1;
   if (overflow) {
-    const summary = overflowSummary(
-      sections,
-      foldFailures ? failures : [],
-      showHeading ? waiting : [],
-    );
+    const summary = overflowSummary(sections, foldFailures ? failures : [], showHeading ? waiting : []);
     if (summary.items) lines.push(style(widgetGroupLine(summary, width, summary.items)));
   } else {
     for (const section of sections) lines.push(...sectionLines(section, width, options, style));
   }
   const starting = options.starting ?? 0;
-  if (!lines.length && starting > 0 && maxRows > reserved)
-    lines.push(style(`Subagents ${activityStartupGlyph(rows, starting, options.now)}`));
+  if (!lines.length && starting > 0 && maxRows > reserved) lines.push(style(`Subagents ${activityStartupGlyph(rows, starting, options.now)}`));
   const failure = foldFailures ? undefined : failureLine(failures, width, options);
   if (failure) lines.push(failure);
   return Arr.map(lines.slice(0, maxRows), (line) => clipToWidth(line, width, ""));

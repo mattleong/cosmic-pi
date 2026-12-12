@@ -1,54 +1,30 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import {
-  isOriginalWorker,
-  OPEN_WORKSPACE_STATUSES,
-  type WorkspaceError,
-  type WorkspaceHandle,
-  type WorkspaceListing,
-  type WorkspaceRecord,
-  type WorkspaceSwept,
-} from "../workspace/model.ts";
+import * as Model from "../workspace/model.ts";
 import type { WorkspaceServiceContract } from "../workspace/service.ts";
 import { invalidRequest as invalid, type SubagentError } from "./errors.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";
-import {
-  mapWorkspaceError,
-  workspaceErrorText,
-  UNREVIEWED,
-  type WorkspaceBinding,
-  type WorkspaceControlContext,
-} from "./workspace-binding.ts";
+import { mapWorkspaceError, workspaceErrorText, UNREVIEWED, type WorkspaceBinding, type WorkspaceControlContext } from "./workspace-binding.ts";
 import { integrationTarget } from "./workspace-integration.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
-const ORPHAN_UNAVAILABLE =
-  "This session can only adopt or discard an orphaned workspace of its own checkout whose session has ended.";
+const ORPHAN_UNAVAILABLE = "This session can only adopt or discard an orphaned workspace of its own checkout whose session has ended.";
 
 /** Orphans unchanged this long are discarded at root startup, keeping their revision patch. */
 const ORPHAN_SWEEP_AGE = Duration.days(30);
 
-/**
- * What the root may do with another session's unfinished workspace once that session ended:
- * adopt an open one and continue it, or only discard it.
- */
+/** What the root may do with another session's unfinished workspace once that session ended: adopt an open one and continue it, or only discard it. */
 export type OrphanDisposition = "adoptable" | "discard-only";
 
-/**
- * The listing's verdict for one record, from its advisory owner probe; adoption and discard
- * recheck everything under the checkout's lock.
- */
-export const orphanDisposition = (
-  record: WorkspaceRecord,
-  listing: WorkspaceListing,
-): OrphanDisposition | undefined => {
+/** The listing's verdict for one record, from its advisory owner probe; adoption and discard recheck everything under the checkout's lock. */
+export const orphanDisposition = (record: Model.WorkspaceRecord, listing: Model.WorkspaceListing): OrphanDisposition | undefined => {
   const { workspaceId } = record.handle;
   if (!listing.endedOwners?.includes(workspaceId)) return undefined;
   if (record.handle.writerCwd === undefined) return undefined;
-  return OPEN_WORKSPACE_STATUSES.has(record.status) ? "adoptable" : "discard-only";
+  return Model.OPEN_WORKSPACE_STATUSES.has(record.status) ? "adoptable" : "discard-only";
 };
 
-const orphanError = (error: WorkspaceError) => {
+const orphanError = (error: Model.WorkspaceError) => {
   switch (error.operation) {
     case "authorization":
       return invalid("workspace_owner_unavailable", `${error.message}\n${ORPHAN_UNAVAILABLE}`);
@@ -62,22 +38,16 @@ const orphanError = (error: WorkspaceError) => {
 };
 
 /**
- * Lets the root adopt or discard a workspace left by a session that has ended. The engine proves
- * the session ended through its owner lease; holding the writer lease on the worker tree proves no
- * writer is still running there.
+ * Lets the root adopt or discard a workspace left by a session that has ended. The engine proves the session ended through its owner lease; holding the writer
+ * lease on the worker tree proves no writer is still running there.
  */
 export function workspaceOrphanOperations(
   context: WorkspaceControlContext,
-  visibleRecords: (listing: WorkspaceListing) => Effect.Effect<WorkspaceListing, SubagentError>,
+  visibleRecords: (listing: Model.WorkspaceListing) => Effect.Effect<Model.WorkspaceListing, SubagentError>,
 ) {
-  const { requireEngine, writerLeases, operations, state, withLock, ownerFor, excludeTrees } =
-    context;
+  const { requireEngine, writerLeases, phase, state, locked, ownerFor, excludeTrees } = context;
   const checkout = integrationTarget(context);
-  const withStoppedWriter = <A>(
-    workspaceId: string,
-    handle: WorkspaceHandle,
-    use: Effect.Effect<A, SubagentError>,
-  ): Effect.Effect<A, SubagentError> =>
+  const withStoppedWriter = <A>(workspaceId: string, handle: Model.WorkspaceHandle, use: Effect.Effect<A, SubagentError>): Effect.Effect<A, SubagentError> =>
     handle.writerCwd === undefined
       ? Effect.fail(
           invalid(
@@ -88,14 +58,7 @@ export function workspaceOrphanOperations(
       : Effect.acquireUseRelease(
           writerLeases
             .acquire({ cwd: handle.writerCwd, runId: `orphan-discard-${workspaceId}` })
-            .pipe(
-              Effect.mapError((error) =>
-                invalid(
-                  "workspace_process_unsettled",
-                  `A writer may still be running in this workspace.\n${error.message}`,
-                ),
-              ),
-            ),
+            .pipe(Effect.mapError((error) => invalid("workspace_process_unsettled", `A writer may still be running in this workspace.\n${error.message}`))),
           () =>
             writerLeases.canonicalize(handle.cwd).pipe(
               Effect.mapError(() =>
@@ -105,7 +68,7 @@ export function workspaceOrphanOperations(
                 ),
               ),
               Effect.flatMap((current) =>
-                isOriginalWorker(handle, current)
+                Model.isOriginalWorker(handle, current)
                   ? use
                   : Effect.fail(
                       invalid(
@@ -115,129 +78,87 @@ export function workspaceOrphanOperations(
                     ),
               ),
             ),
-          (lease) =>
-            writerLeases
-              .release(lease)
-              .pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning(`Orphan workspace writer lease release: ${error.message}`),
-                ),
-              ),
+          (lease) => writerLeases.release(lease).pipe(Effect.catch((error) => Effect.logWarning(`Orphan workspace writer lease release: ${error.message}`))),
         );
   /** Finds the orphan among this checkout's records. */
   const orphanRecord = Effect.fn("SubagentWorkspace.orphanRecord")(function* (
     service: WorkspaceServiceContract,
     workspaceId: string,
-  ): Effect.fn.Return<WorkspaceRecord, SubagentError> {
-    const listing = yield* service.listAll.pipe(
-      Effect.mapError(mapWorkspaceError),
-      Effect.flatMap(visibleRecords),
-    );
-    const record = findOrUndefined(
-      listing.records,
-      (entry) => entry.handle.workspaceId === workspaceId,
-    );
+  ): Effect.fn.Return<Model.WorkspaceRecord, SubagentError> {
+    const listing = yield* service.listAll.pipe(Effect.mapError(mapWorkspaceError), Effect.flatMap(visibleRecords));
+    const record = findOrUndefined(listing.records, (entry) => entry.handle.workspaceId === workspaceId);
     if (!record) return yield* invalid("workspace_owner_unavailable", ORPHAN_UNAVAILABLE);
     return record;
   });
-  const discardOrphan = Effect.fn("SubagentWorkspace.discardOrphan")(function* (
-    workspaceId: string,
-  ): Effect.fn.Return<void, SubagentError> {
+  const discardOrphan = Effect.fn("SubagentWorkspace.discardOrphan")(function* (workspaceId: string): Effect.fn.Return<void, SubagentError> {
     const service = yield* requireEngine;
     const record = yield* orphanRecord(service, workspaceId);
     const discard = service.discardOrphan({ workspaceId }).pipe(Effect.mapError(orphanError));
     // A mid-integration record stays so until its discard, whose rollback writes the parent's
     // files like integration.
     const { artifactRoot, sourceRoot } = record.handle;
-    return yield* operations.withPermits(1)(
+    return yield* phase(
       withStoppedWriter(
         workspaceId,
         record.handle,
         record.status === "integrating"
-          ? excludeTrees(
-              checkout
-                .requireIdleLocked(sourceRoot)
-                .pipe(Effect.as({ exclusion: { artifactRoot, target: sourceRoot } })),
-              () => checkout.holdTarget(workspaceId, record.handle, discard),
+          ? excludeTrees(checkout.requireIdleLocked(sourceRoot).pipe(Effect.as({ exclusion: { artifactRoot, target: sourceRoot } })), () =>
+              checkout.holdTarget(workspaceId, record.handle, discard),
             ).pipe(Effect.asVoid)
           : discard,
       ),
     );
   });
   /**
-   * Takes over an orphan for the root, which then reviews, applies, revises, or discards it like
-   * its own: the coordinator binds it without a run, unreviewed, with its recorded launch for a
-   * revision successor. Mid-integration orphans stay discard-only.
+   * Takes over an orphan for the root, which then reviews, applies, revises, or discards it like its own: the coordinator binds it without a run, unreviewed,
+   * with its recorded launch for a revision successor. Mid-integration orphans stay discard-only.
    */
-  const adopt = Effect.fn("SubagentWorkspace.adopt")(function* (
-    workspaceId: string,
-  ): Effect.fn.Return<void, SubagentError> {
+  const adopt = Effect.fn("SubagentWorkspace.adopt")(function* (workspaceId: string): Effect.fn.Return<void, SubagentError> {
     const service = yield* requireEngine;
-    yield* operations.withPermits(1)(
+    yield* phase(
       Effect.gen(function* () {
         // An earlier call may have adopted it while this one waited.
-        if (yield* withLock(Effect.sync(() => state.bindings.has(workspaceId)))) return;
+        if (yield* locked.sync(() => state.bindings.has(workspaceId))) return;
         const record = yield* orphanRecord(service, workspaceId);
         const handle = yield* withStoppedWriter(
           workspaceId,
           record.handle,
-          service
-            .adopt({ workspaceId, ownerId: ownerFor(SUBAGENT_ROOT_RUN_ID) })
-            .pipe(Effect.mapError(orphanError)),
+          service.adopt({ workspaceId, ownerId: ownerFor(SUBAGENT_ROOT_RUN_ID) }).pipe(Effect.mapError(orphanError)),
         );
-        yield* withLock(
-          Effect.sync(() => {
-            if (state.bindings.has(workspaceId)) return;
-            const binding: WorkspaceBinding = {
-              handle,
-              state: UNREVIEWED,
-              ...(record.launch && { launch: record.launch }),
-            };
-            state.bindings.set(workspaceId, binding);
-          }),
-        );
+        yield* locked.sync(() => {
+          if (state.bindings.has(workspaceId)) return;
+          const binding: WorkspaceBinding = { handle, state: UNREVIEWED, ...(record.launch && { launch: record.launch }) };
+          state.bindings.set(workspaceId, binding);
+        });
       }),
     );
   });
   /**
-   * Discards this checkout's orphans unchanged for 30 days, skipping any a takeover would refuse.
-   * Each keeps its revision patch beside its record until collection.
+   * Discards this checkout's orphans unchanged for 30 days, skipping any a takeover would refuse. Each keeps its revision patch beside its record until
+   * collection.
    */
-  const sweepOrphans: Effect.Effect<ReadonlyArray<WorkspaceSwept>, SubagentError> = Effect.gen(
-    function* () {
-      const service = yield* requireEngine;
-      const minimumAgeMillis = Duration.toMillis(ORPHAN_SWEEP_AGE);
-      // Only this session's checkout, like the root's listing; other checkouts sweep their own.
-      const candidates = yield* service.sweepCandidates({ minimumAgeMillis }).pipe(
-        Effect.mapError(mapWorkspaceError),
-        Effect.flatMap((records) => visibleRecords({ records, unavailable: [] })),
-        Effect.map((listing) => listing.records),
+  const sweepOrphans: Effect.Effect<ReadonlyArray<Model.WorkspaceSwept>, SubagentError> = Effect.gen(function* () {
+    const service = yield* requireEngine;
+    const minimumAgeMillis = Duration.toMillis(ORPHAN_SWEEP_AGE);
+    // Only this session's checkout, like the root's listing; other checkouts sweep their own.
+    const candidates = yield* service.sweepCandidates({ minimumAgeMillis }).pipe(
+      Effect.mapError(mapWorkspaceError),
+      Effect.flatMap((records) => visibleRecords({ records, unavailable: [] })),
+      Effect.map((listing) => listing.records),
+    );
+    const swept: Model.WorkspaceSwept[] = [];
+    for (const record of candidates) {
+      const { workspaceId } = record.handle;
+      const outcome = yield* phase(
+        withStoppedWriter(workspaceId, record.handle, service.sweepOrphan({ workspaceId, minimumAgeMillis }).pipe(Effect.mapError(orphanError))),
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(`Orphaned workspace was kept: ${error.message}`).pipe(Effect.annotateLogs("workspaceId", workspaceId), Effect.as(undefined)),
+        ),
       );
-      const swept: WorkspaceSwept[] = [];
-      for (const record of candidates) {
-        const { workspaceId } = record.handle;
-        const outcome = yield* operations
-          .withPermits(1)(
-            withStoppedWriter(
-              workspaceId,
-              record.handle,
-              service
-                .sweepOrphan({ workspaceId, minimumAgeMillis })
-                .pipe(Effect.mapError(orphanError)),
-            ),
-          )
-          .pipe(
-            Effect.catch((error) =>
-              Effect.logWarning(`Orphaned workspace was kept: ${error.message}`).pipe(
-                Effect.annotateLogs("workspaceId", workspaceId),
-                Effect.as(undefined),
-              ),
-            ),
-          );
-        if (outcome) swept.push(outcome);
-      }
-      return swept;
-    },
-  );
+      if (outcome) swept.push(outcome);
+    }
+    return swept;
+  });
   return { discardOrphan, adopt, sweepOrphans };
 }

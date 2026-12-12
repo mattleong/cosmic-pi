@@ -1,52 +1,28 @@
 import assert from "node:assert/strict";
-import {
-  defineTool,
-  type ExtensionAPI,
-  type SourceInfo,
-  type ToolDefinition,
-  type ToolInfo,
-} from "@earendil-works/pi-coding-agent";
+import { defineTool, type ExtensionAPI, type SourceInfo, type ToolDefinition, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
-import {
-  extensionApiFixture,
-  extensionContextFixture,
-  provideBuiltLayer,
-} from "pi-cosmic-core/testing";
+import { extensionApiFixture, extensionContextFixture, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { afterEach, test } from "vitest";
-import {
-  clearCodePreviewSessionCapability,
-  installCodePreviewSessionCapability,
-} from "../../src/application/capability";
+import { clearCodePreviewSessionCapability, installCodePreviewSessionCapability } from "../../src/application/capability";
 import { defaultCodePreviewSettings } from "../../src/config/defaults";
 import { setCodePreviewSettings } from "../../src/config/state";
 import { CORE_CODE_PREVIEW_TOOLS, type CodePreviewToolName } from "../../src/tools/names";
-import {
-  createBuiltinPreviewRenderers,
-  registerWritePreviewTool,
-} from "../../src/tools/renderers/registration";
+import { createBuiltinPreviewRenderers, registerWritePreviewTool } from "../../src/tools/renderers/registration";
 import { getEnabledCodePreviewTools } from "../../src/tools/selection";
 import { getCodePreviewToolStatuses } from "../../src/tools/status";
 import { builtinToolInfo, inertCapability } from "../support/renderer-host";
 import * as Match from "effect/Match";
 
-const extensionSource: SourceInfo = {
-  path: "/extensions/code-previews.ts",
-  source: "code-previews",
-  scope: "user",
-  origin: "top-level",
-};
+const extensionSource: SourceInfo = { path: "/extensions/code-previews.ts", source: "code-previews", scope: "user", origin: "top-level" };
 const foreignSource: SourceInfo = { ...extensionSource, path: "/extensions/foreign.ts" };
 const anchor = { name: "code-previews", source: "extension" as const, sourceInfo: extensionSource };
 
 afterEach(() => setCodePreviewSettings(defaultCodePreviewSettings));
 
-const writeFrom = (sourceInfo: SourceInfo): ToolInfo => ({
-  ...builtinToolInfo("write"),
-  sourceInfo,
-});
+const writeFrom = (sourceInfo: SourceInfo): ToolInfo => ({ ...builtinToolInfo("write"), sourceInfo });
 function piFixture(options: Partial<ExtensionAPI> = {}): ExtensionAPI {
   return extensionApiFixture({
     getAllTools: () => [builtinToolInfo("write")],
@@ -62,12 +38,7 @@ function piFixture(options: Partial<ExtensionAPI> = {}): ExtensionAPI {
 function enableOnly(...tools: CodePreviewToolName[]): void {
   setCodePreviewSettings({ ...defaultCodePreviewSettings, tools: [...tools] });
 }
-const presentation = () => ({
-  cwd: "/project",
-  selfShell: true,
-  scheduleAnimation: () => () => undefined,
-  enabledTools: [...getEnabledCodePreviewTools()],
-});
+const presentation = () => ({ cwd: "/project", selfShell: true, scheduleAnimation: () => () => undefined, enabledTools: [...getEnabledCodePreviewTools()] });
 
 test("all enabled core presentations are renderer-only and only write installs an execution hook", () => {
   enableOnly(...CORE_CODE_PREVIEW_TOOLS);
@@ -92,22 +63,13 @@ it.effect.each([
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "preview-native-write-" });
     const hooks: ToolDefinition[] = [];
-    registerWritePreviewTool(
-      piFixture({ registerTool: (tool) => hooks.push(defineTool(tool)) }),
-      directory,
-    );
+    registerWritePreviewTool(piFixture({ registerTool: (tool) => hooks.push(defineTool(tool)) }), directory);
     const [hook] = hooks;
     assert.ok(hook);
     if (session) installCodePreviewSessionCapability(inertCapability());
     yield* Effect.addFinalizer(() => Effect.sync(() => clearCodePreviewSessionCapability()));
     const result = yield* Effect.tryPromise(() =>
-      hook.execute(
-        "native-write",
-        { path: "a.txt", content },
-        undefined,
-        undefined,
-        extensionContextFixture({ cwd: directory }),
-      ),
+      hook.execute("native-write", { path: "a.txt", content }, undefined, undefined, extensionContextFixture({ cwd: directory })),
     );
     assert.equal(yield* fs.readFileString(`${directory}/a.txt`), "next");
     assert.equal(result.details, undefined);
@@ -118,10 +80,7 @@ test.each([false, true])("write registration preserves active selection: %s", (a
   enableOnly("write");
   const definitions: ToolDefinition[] = [];
   registerWritePreviewTool(
-    piFixture({
-      getActiveTools: () => (active ? ["write"] : ["read"]),
-      registerTool: (tool) => definitions.push(defineTool(tool)),
-    }),
+    piFixture({ getActiveTools: () => (active ? ["write"] : ["read"]), registerTool: (tool) => definitions.push(defineTool(tool)) }),
     "/project",
   );
   assert.equal(definitions.length, 1);
@@ -137,73 +96,61 @@ test.each([
   enableOnly("write");
   const ownedTools = new Set<CodePreviewToolName>();
   const installedTools = new Set<CodePreviewToolName>();
-  registerWritePreviewTool(
-    piFixture({
-      getAllTools: () => [...tools],
-      registerTool: () => assert.fail("unexpected registration"),
-    }),
-    "/project",
-    { ownedTools, installedTools },
-  );
+  registerWritePreviewTool(piFixture({ getAllTools: () => [...tools], registerTool: () => assert.fail("unexpected registration") }), "/project", {
+    ownedTools,
+    installedTools,
+  });
   assert.equal(ownedTools.size, 0);
   assert.equal(installedTools.size, 0);
 });
 
-test.each(["discovery", "active selection", "registration"])(
-  "%s failure is bounded and retryable",
-  (boundary) => {
-    enableOnly("write");
-    let failing = true;
-    const installedTools = new Set<CodePreviewToolName>();
-    const fail = () => {
-      if (failing) throw new Error("raw private failure");
-    };
-    const pi = piFixture({
-      getAllTools: () => {
-        if (boundary === "discovery") fail();
-        return [builtinToolInfo("write")];
-      },
-      getActiveTools: () => {
-        if (boundary === "active selection") fail();
-        return ["write"];
-      },
-      registerTool: () => {
-        if (boundary === "registration") fail();
-      },
-    });
-    registerWritePreviewTool(pi, "/project", { installedTools });
-    assert.equal(installedTools.size, 0);
-    assert.deepEqual(getCodePreviewToolStatuses().get("write"), { state: "registration-error" });
-    failing = false;
-    registerWritePreviewTool(pi, "/project", { installedTools });
-    assert.deepEqual(installedTools, new Set(["write"]));
-  },
-);
+test.each(["discovery", "active selection", "registration"])("%s failure is bounded and retryable", (boundary) => {
+  enableOnly("write");
+  let failing = true;
+  const installedTools = new Set<CodePreviewToolName>();
+  const fail = () => {
+    if (failing) throw new Error("raw private failure");
+  };
+  const pi = piFixture({
+    getAllTools: () => {
+      if (boundary === "discovery") fail();
+      return [builtinToolInfo("write")];
+    },
+    getActiveTools: () => {
+      if (boundary === "active selection") fail();
+      return ["write"];
+    },
+    registerTool: () => {
+      if (boundary === "registration") fail();
+    },
+  });
+  registerWritePreviewTool(pi, "/project", { installedTools });
+  assert.equal(installedTools.size, 0);
+  assert.deepEqual(getCodePreviewToolStatuses().get("write"), { state: "registration-error" });
+  failing = false;
+  registerWritePreviewTool(pi, "/project", { installedTools });
+  assert.deepEqual(installedTools, new Set(["write"]));
+});
 
-test.each(["foreign replacement", "missing anchor", "ambiguous anchor", "metadata failure"])(
-  "prior ownership declines %s",
-  (scenario) => {
-    enableOnly("write");
-    const ownedTools = new Set<CodePreviewToolName>(["write"]);
-    const installedTools = new Set<CodePreviewToolName>();
-    registerWritePreviewTool(
-      piFixture({
-        getAllTools: () => [
-          writeFrom(scenario === "foreign replacement" ? foreignSource : extensionSource),
-        ],
-        getCommands: () => {
-          if (scenario === "metadata failure") throw new Error("metadata unavailable");
-          return Match.value(scenario).pipe(
-            Match.when("missing anchor", () => []),
-            Match.when("ambiguous anchor", () => [anchor, anchor]),
-            Match.orElse(() => [anchor]),
-          );
-        },
-        registerTool: () => assert.fail("prior membership is not ownership proof"),
-      }),
-      "/project",
-      { ownedTools, installedTools },
-    );
-    assert.equal(installedTools.size, 0);
-  },
-);
+test.each(["foreign replacement", "missing anchor", "ambiguous anchor", "metadata failure"])("prior ownership declines %s", (scenario) => {
+  enableOnly("write");
+  const ownedTools = new Set<CodePreviewToolName>(["write"]);
+  const installedTools = new Set<CodePreviewToolName>();
+  registerWritePreviewTool(
+    piFixture({
+      getAllTools: () => [writeFrom(scenario === "foreign replacement" ? foreignSource : extensionSource)],
+      getCommands: () => {
+        if (scenario === "metadata failure") throw new Error("metadata unavailable");
+        return Match.value(scenario).pipe(
+          Match.when("missing anchor", () => []),
+          Match.when("ambiguous anchor", () => [anchor, anchor]),
+          Match.orElse(() => [anchor]),
+        );
+      },
+      registerTool: () => assert.fail("prior membership is not ownership proof"),
+    }),
+    "/project",
+    { ownedTools, installedTools },
+  );
+  assert.equal(installedTools.size, 0);
+});

@@ -32,11 +32,7 @@ const handleControl = (control: LocalPiParentControl) =>
       yield* sendContact("fixture-peer", "progress", `peer:${control.message}`);
     } else if (control.type === "parent_reply") {
       replyReceived = true;
-      yield* sendContact(
-        "fixture-reply",
-        "progress",
-        `reply:${control.requestId}:${control.message}`,
-      );
+      yield* sendContact("fixture-reply", "progress", `reply:${control.requestId}:${control.message}`);
     }
     finishWhenAnswered();
   });
@@ -51,7 +47,5 @@ detach = ipc.listen({
 });
 
 Effect.runPromise(
-  sendContact("fixture-ready", "progress", "child-ready").pipe(
-    Effect.andThen(sendContact("fixture-question", "question", "fixture-question")),
-  ),
+  sendContact("fixture-ready", "progress", "child-ready").pipe(Effect.andThen(sendContact("fixture-question", "question", "fixture-question"))),
 ).catch(fail);

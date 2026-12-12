@@ -20,12 +20,7 @@ export interface StreamingHttpResponse {
   readonly discardRawBody: Effect.Effect<void, StreamingHttpError>;
 }
 
-type StreamingJsonBodyCodec<A, E, R> =
-  IsAny<E> extends true
-    ? never
-    : undefined extends E
-      ? never
-      : Schema.ConstraintCodec<A, E, unknown, R>;
+type StreamingJsonBodyCodec<A, E, R> = IsAny<E> extends true ? never : undefined extends E ? never : Schema.ConstraintCodec<A, E, unknown, R>;
 
 interface StreamingHttpClientContract {
   readonly requestJsonRawBytes: <A, E, R>(
@@ -35,65 +30,41 @@ interface StreamingHttpClientContract {
   ) => Effect.Effect<StreamingHttpResponse, StreamingHttpError, R>;
 }
 
-const streamingHttpError = (operation: StreamingHttpError["operation"], message: string) => () =>
-  StreamingHttpError.make({ operation, message });
+const streamingHttpError = (operation: StreamingHttpError["operation"], message: string) => () => StreamingHttpError.make({ operation, message });
 
 export const withStreamingJsonBody =
   (
-    execute: (
-      input: StreamingHttpRequest,
-      body: Schema.Json,
-    ) => Effect.Effect<StreamingHttpResponse, StreamingHttpError>,
+    execute: (input: StreamingHttpRequest, body: Schema.Json) => Effect.Effect<StreamingHttpResponse, StreamingHttpError>,
   ): StreamingHttpClientContract["requestJsonRawBytes"] =>
   (input, bodySchema, body) =>
     Schema.encodeEffect(Schema.encodeTo(Schema.Json)(bodySchema))(body).pipe(
-      Effect.mapError(
-        streamingHttpError(
-          "encode",
-          "Streaming HTTP request body did not match the expected schema.",
-        ),
-      ),
+      Effect.mapError(streamingHttpError("encode", "Streaming HTTP request body did not match the expected schema.")),
       Effect.flatMap((encodedBody) => execute(input, encodedBody)),
     );
 
-export class StreamingHttpClient extends Context.Service<
-  StreamingHttpClient,
-  StreamingHttpClientContract
->()("pi-cosmic-core/platform/streaming-http/StreamingHttpClient") {
+export class StreamingHttpClient extends Context.Service<StreamingHttpClient, StreamingHttpClientContract>()(
+  "pi-cosmic-core/platform/streaming-http/StreamingHttpClient",
+) {
   static readonly layer = Layer.effect(
     this,
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
-      const execute = Effect.fn("StreamingHttpClient.execute")(function* (
-        input: StreamingHttpRequest,
-        body: Schema.Json,
-      ) {
-        const outgoing = yield* HttpClientRequest.bodyJson(
-          HttpClientRequest.make(input.method ?? "GET")(input.url, { headers: input.headers }),
-          body,
-        ).pipe(
-          Effect.mapError(
-            streamingHttpError("encode", "Streaming HTTP request body could not be encoded."),
-          ),
+      const execute = Effect.fn("StreamingHttpClient.execute")(function* (input: StreamingHttpRequest, body: Schema.Json) {
+        const outgoing = yield* HttpClientRequest.bodyJson(HttpClientRequest.make(input.method ?? "GET")(input.url, { headers: input.headers }), body).pipe(
+          Effect.mapError(streamingHttpError("encode", "Streaming HTTP request body could not be encoded.")),
         );
         const response = yield* client.execute(outgoing).pipe(
           Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
           Effect.mapError(streamingHttpError("request", "Streaming HTTP request failed.")),
-          Effect.withSpan("pi-cosmic-core.http.streaming.request", {
-            attributes: { "http.request.method": input.method ?? "GET" },
-          }),
+          Effect.withSpan("pi-cosmic-core.http.streaming.request", { attributes: { "http.request.method": input.method ?? "GET" } }),
         );
-        const rawBody = response.stream.pipe(
-          Stream.mapError(streamingHttpError("stream", "Streaming HTTP response failed.")),
-        );
+        const rawBody = response.stream.pipe(Stream.mapError(streamingHttpError("stream", "Streaming HTTP response failed.")));
         return {
           status: response.status,
           rawBody,
           discardRawBody: rawBody.pipe(
             Stream.runDrain,
-            Effect.withSpan("pi-cosmic-core.http.streaming.discard", {
-              attributes: { "http.response.status_code": response.status },
-            }),
+            Effect.withSpan("pi-cosmic-core.http.streaming.discard", { attributes: { "http.response.status_code": response.status } }),
           ),
         } satisfies StreamingHttpResponse;
       });

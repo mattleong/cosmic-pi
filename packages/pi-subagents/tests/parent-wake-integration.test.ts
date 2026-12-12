@@ -1,8 +1,4 @@
-import {
-  fauxAssistantMessage,
-  type FauxResponseFactory,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, type FauxResponseFactory, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -37,17 +33,9 @@ const parentSession = Effect.gen(function* () {
   bound.session = session;
   const parent = session;
   const deliverReport = () =>
-    notify?.({
-      type: "completed",
-      runs: [
-        { id: "agent-1", name: "reader", generation: 1, outcome: "completed", finalText: REPORT },
-      ],
-    });
+    notify?.({ type: "completed", runs: [{ id: "agent-1", name: "reader", generation: 1, outcome: "completed", finalText: REPORT }] });
   const reportsInTranscript = () =>
-    Arr.filter(
-      parent.messages,
-      (message) => message.role === "custom" && message.customType === "pi-subagents-completed",
-    ).length;
+    Arr.filter(parent.messages, (message) => message.role === "custom" && message.customType === "pi-subagents-completed").length;
   return { session: parent, fake, deliverReport, reportsInTranscript };
 });
 

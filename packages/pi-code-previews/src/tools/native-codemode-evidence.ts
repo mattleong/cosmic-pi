@@ -63,8 +63,7 @@ function readEvidence(value: HostContainer | undefined): NativeCallEvidence {
   const fullOutputPath = ownText(value, "fullOutputPath");
   const recovery = fullOutputPath && Str.trim(fullOutputPath) ? { fullOutputPath } : {};
   const records = ownContainer(value, "calls");
-  if (!invokeHostCallback(() => Arr.isArray(records), false))
-    return { kind: "unavailable", ...recovery };
+  if (!invokeHostCallback(() => Arr.isArray(records), false)) return { kind: "unavailable", ...recovery };
   const recordCount = ownCount(records, "length");
   if (recordCount === undefined) return { kind: "unavailable", ...recovery };
   const inspected = Math.min(recordCount, MAX_CALL_RECORDS);
@@ -75,20 +74,10 @@ function readEvidence(value: HostContainer | undefined): NativeCallEvidence {
   }
   const rejected = inspected - calls.length;
   const uninspected = recordCount - inspected;
-  return {
-    kind: "available",
-    calls,
-    recordCount,
-    inspected,
-    rejected,
-    uninspected,
-    complete: rejected === 0 && uninspected === 0,
-    ...recovery,
-  };
+  return { kind: "available", calls, recordCount, inspected, rejected, uninspected, complete: rejected === 0 && uninspected === 0, ...recovery };
 }
 
-export const nativeEvidenceComplete = (evidence: NativeCallEvidence): boolean =>
-  evidence.kind === "available" && evidence.complete;
+export const nativeEvidenceComplete = (evidence: NativeCallEvidence): boolean => evidence.kind === "available" && evidence.complete;
 
 export function nativeEvidenceCoverage(evidence: NativeCallEvidence): string {
   if (evidence.kind === "unavailable") return "No readable call ledger is available";

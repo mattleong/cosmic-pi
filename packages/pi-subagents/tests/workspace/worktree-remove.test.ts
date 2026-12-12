@@ -7,16 +7,7 @@ import type { WorkspaceHandle } from "../../src/workspace/model.ts";
 import type { WorkspaceServiceContract } from "../../src/workspace/service.ts";
 import { processAlive } from "../support/process-liveness.ts";
 import { unconfirmedShellCleanup } from "../support/unconfirmed-hook-cleanup.ts";
-import {
-  exists,
-  failureOf,
-  io,
-  prepareIntegration,
-  readText,
-  workspaceTarget,
-  workspaceTests,
-  writeFile,
-} from "./fixtures/repository.ts";
+import { exists, failureOf, io, prepareIntegration, readText, workspaceTarget, workspaceTests, writeFile } from "./fixtures/repository.ts";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
@@ -35,22 +26,12 @@ const test = workspaceTests(
     [".gitignore", "scratch/\n"],
   ],
   [],
-  {
-    worktreeRemove: [
-      { command: ["/bin/sh", "-c", 'cat >> "$1"; test ! -e scratch/fail-remove', "sh", log] },
-    ],
-  },
+  { worktreeRemove: [{ command: ["/bin/sh", "-c", 'cat >> "$1"; test ! -e scratch/fail-remove', "sh", log] }] },
 );
 
 const decodeLoggedInput = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    Schema.Struct({
-      event: Schema.String,
-      workspaceId: Schema.String,
-      worktreePath: Schema.String,
-      sourceCwd: Schema.String,
-      kind: Schema.String,
-    }),
+    Schema.Struct({ event: Schema.String, workspaceId: Schema.String, worktreePath: Schema.String, sourceCwd: Schema.String, kind: Schema.String }),
   ),
 );
 
@@ -58,11 +39,7 @@ const decodeLoggedInput = Schema.decodeUnknownEffect(
 const removals = (workspaceId: string) =>
   readText(log).pipe(
     Effect.orElseSucceed(() => ""),
-    Effect.flatMap((text) =>
-      Effect.forEach(Arr.filter(Str.split(text, "\n"), Str.isNonEmpty), (line) =>
-        decodeLoggedInput(line),
-      ),
-    ),
+    Effect.flatMap((text) => Effect.forEach(Arr.filter(Str.split(text, "\n"), Str.isNonEmpty), (line) => decodeLoggedInput(line))),
     Effect.map((inputs) => Arr.filter(inputs, (input) => input.workspaceId === workspaceId)),
     Effect.orDie,
   );
@@ -79,20 +56,8 @@ describe("WorktreeRemove hooks", () => {
     const { prepared } = yield* prepareEdit(service, handle);
     yield* service.discard(workspaceTarget(handle));
     expect(yield* removals(handle.workspaceId)).toEqual([
-      {
-        event: "WorktreeRemove",
-        workspaceId: handle.workspaceId,
-        worktreePath: prepared.cwd,
-        sourceCwd: root,
-        kind: "prepare",
-      },
-      {
-        event: "WorktreeRemove",
-        workspaceId: handle.workspaceId,
-        worktreePath: handle.cwd,
-        sourceCwd: root,
-        kind: "worker",
-      },
+      { event: "WorktreeRemove", workspaceId: handle.workspaceId, worktreePath: prepared.cwd, sourceCwd: root, kind: "prepare" },
+      { event: "WorktreeRemove", workspaceId: handle.workspaceId, worktreePath: handle.cwd, sourceCwd: root, kind: "worker" },
     ]);
     expect(yield* exists(handle.cwd)).toBe(false);
     expect(yield* exists(prepared.cwd)).toBe(false);
@@ -102,10 +67,7 @@ describe("WorktreeRemove hooks", () => {
     const handle = yield* service.create({ sourceCwd: root, ownerId: "parent" });
     const { integration } = yield* prepareEdit(service, handle);
     yield* service.integrate(integration);
-    expect(Arr.map(yield* removals(handle.workspaceId), (input) => input.kind)).toEqual([
-      "prepare",
-      "worker",
-    ]);
+    expect(Arr.map(yield* removals(handle.workspaceId), (input) => input.kind)).toEqual(["prepare", "worker"]);
     expect(yield* readText(root, "src/main.ts")).toBe("worker\n");
     expect(yield* exists(handle.cwd)).toBe(false);
   });
@@ -115,9 +77,7 @@ describe("WorktreeRemove hooks", () => {
     yield* writeFile(path.join(handle.cwd, "src/main.ts"), "worker\n");
     const revision = yield* service.freeze(workspaceTarget(handle));
     yield* writeFile(path.join(root, "src/main.ts"), "parent\n");
-    yield* failureOf(
-      service.prepare({ ...workspaceTarget(handle), revisionId: revision.revisionId }),
-    );
+    yield* failureOf(service.prepare({ ...workspaceTarget(handle), revisionId: revision.revisionId }));
     expect(yield* removals(handle.workspaceId)).toEqual([]);
   });
 
@@ -128,19 +88,14 @@ describe("WorktreeRemove hooks", () => {
     yield* service.discard(workspaceTarget(handle));
     expect(Arr.map(yield* removals(handle.workspaceId), (input) => input.kind)).toEqual(["worker"]);
     expect(yield* exists(handle.cwd)).toBe(false);
-    const record = findOrUndefined(
-      (yield* service.listAll).records,
-      (entry) => entry.handle.workspaceId === handle.workspaceId,
-    );
+    const record = findOrUndefined((yield* service.listAll).records, (entry) => entry.handle.workspaceId === handle.workspaceId);
     expect(record?.status).toBe("discarded");
   });
 
   test("unconfirmed hook cleanup never blocks removal", function* (service, root) {
     const handle = yield* service.create({ sourceCwd: root, ownerId: "parent" });
     const spy = unconfirmedShellCleanup();
-    yield* service
-      .discard(workspaceTarget(handle))
-      .pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())));
+    yield* service.discard(workspaceTarget(handle)).pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())));
     expect(yield* exists(handle.cwd)).toBe(false);
     expect((yield* service.inspect(workspaceTarget(handle))).status).toBe("discarded");
   });
@@ -149,26 +104,16 @@ describe("WorktreeRemove hooks", () => {
     const handle = yield* service.create({ sourceCwd: root, ownerId: "parent" });
     const { revision, prepared } = yield* prepareEdit(service, handle);
     const failure = yield* failureOf(
-      service.runCreateHooks({
-        ...workspaceTarget(handle),
-        preparationId: prepared.preparationId,
-        hooks: [{ command: ["/bin/sh", "-c", "exit 3"] }],
-      }),
+      service.runCreateHooks({ ...workspaceTarget(handle), preparationId: prepared.preparationId, hooks: [{ command: ["/bin/sh", "-c", "exit 3"] }] }),
     );
     expect(failure.cleanupUnconfirmed).not.toBe(true);
-    expect(Arr.map(yield* removals(handle.workspaceId), (input) => input.kind)).toEqual([
-      "prepare",
-    ]);
+    expect(Arr.map(yield* removals(handle.workspaceId), (input) => input.kind)).toEqual(["prepare"]);
     expect(yield* exists(prepared.cwd)).toBe(false);
     const record = yield* service.inspect(workspaceTarget(handle));
     expect(record.status).toBe("frozen");
     expect(record.preparation).toBeUndefined();
     const integration = { ...workspaceTarget(handle), revisionId: revision.revisionId };
-    expect(
-      (yield* failureOf(
-        service.integrate({ ...integration, preparationId: prepared.preparationId }),
-      )).operation,
-    ).toBe("integrate");
+    expect((yield* failureOf(service.integrate({ ...integration, preparationId: prepared.preparationId }))).operation).toBe("integrate");
     expect(yield* readText(root, "src/main.ts")).toBe("baseline\n");
     // The reviewed revision can still be prepared again.
     const again = yield* service.prepare({ ...integration });

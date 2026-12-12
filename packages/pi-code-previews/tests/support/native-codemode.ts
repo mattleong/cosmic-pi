@@ -18,9 +18,7 @@ export const nativeReceipt = (args: Schema.JsonObject): string => {
 export const codemodeSubject = (name: string, args?: Schema.JsonObject) =>
   nativeCodemodeCallSubject(name, args && nativeArgumentPreview(nativeReceipt(args)), "/project");
 
-export const nativeCall = (
-  overrides: Partial<Omit<NativeCodemodeCall, "status">> & { readonly status?: string } = {},
-) => ({
+export const nativeCall = (overrides: Partial<Omit<NativeCodemodeCall, "status">> & { readonly status?: string } = {}) => ({
   id: "private/1",
   name: "read",
   args: '{"path":"/project/a.ts"}',
@@ -28,25 +26,13 @@ export const nativeCall = (
   ...overrides,
 });
 
-export const scriptResult = <Details>(
-  state: string,
-  details: Details,
-  ...output: AgentToolResult<unknown>["content"]
-): AgentToolResult<Details> => ({
+export const scriptResult = <Details>(state: string, details: Details, ...output: AgentToolResult<unknown>["content"]): AgentToolResult<Details> => ({
   content: [{ type: "text", text: `Script ${state}\nWall time 0.1 seconds\nOutput:\n` }, ...output],
   details,
 });
 
-export const settledSummary = (
-  result: AgentToolResult<unknown>,
-  { code = "", isError = false }: { readonly code?: string; readonly isError?: boolean } = {},
-) =>
-  nativeCodemodeSummary("/project")({
-    phase: "settled",
-    args: { code },
-    result,
-    context: renderContextFixture({ isError }),
-  });
+export const settledSummary = (result: AgentToolResult<unknown>, { code = "", isError = false }: { readonly code?: string; readonly isError?: boolean } = {}) =>
+  nativeCodemodeSummary("/project")({ phase: "settled", args: { code }, result, context: renderContextFixture({ isError }) });
 
 export const codemodeRenderers = (scheduleAnimation: CompactAnimationScheduler = () => undefined) =>
   createNativeCodemodeRenderers("/project", { scheduleAnimation });

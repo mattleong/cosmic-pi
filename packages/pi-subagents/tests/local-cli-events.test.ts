@@ -8,35 +8,18 @@ import * as Scope from "effect/Scope";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  capturedTelemetrySnapshot,
-  makeCapturedLogger,
-  yieldUntil,
-  provideBuiltLayer,
-} from "pi-cosmic-core/testing";
+import { capturedTelemetrySnapshot, makeCapturedLogger, yieldUntil, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { piChild, spawnPi } from "./fixtures/backend-launch.ts";
-import {
-  localCliEventIngress,
-  makeLocalCliRawEventOwnership,
-  type LocalCliRawEventOwnership,
-} from "../src/backend/local-cli-events.ts";
+import { localCliEventIngress, makeLocalCliRawEventOwnership, type LocalCliRawEventOwnership } from "../src/backend/local-cli-events.ts";
 import type { RpcCommand } from "../src/backend/local-pi-protocol.ts";
 import type { ChildProcessHandle, ChildWireEvent } from "../src/boundary/child-process.ts";
 import type { ProcessExit, ProcessWireEvent } from "../src/boundary/process-transport.ts";
 import type { BackendEvent } from "../src/backend/model.ts";
 
 const sessionStats = (tokens: number | undefined, cost: number | undefined) =>
-  tokens === undefined
-    ? {}
-    : {
-        tokens: { input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, total: tokens },
-        cost: cost ?? 0,
-      };
+  tokens === undefined ? {} : { tokens: { input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, total: tokens }, cost: cost ?? 0 };
 
-const rpcResponse = (
-  command: RpcCommand,
-  options: { readonly tokens?: number; readonly cost?: number; readonly success?: boolean } = {},
-): ChildWireEvent => ({
+const rpcResponse = (command: RpcCommand, options: { readonly tokens?: number; readonly cost?: number; readonly success?: boolean } = {}): ChildWireEvent => ({
   type: "rpc_message",
   value: {
     type: "response",
@@ -44,12 +27,8 @@ const rpcResponse = (
     command: command.type,
     success: options.success ?? true,
     ...(command.type === "prompt" && { data: { disposition: "started" } }),
-    ...(command.type === "get_state" && {
-      data: { sessionId: "child", thinkingLevel: "high" },
-    }),
-    ...(command.type === "get_session_stats" && {
-      data: sessionStats(options.tokens, options.cost),
-    }),
+    ...(command.type === "get_state" && { data: { sessionId: "child", thinkingLevel: "high" } }),
+    ...(command.type === "get_session_stats" && { data: sessionStats(options.tokens, options.cost) }),
   },
 });
 
@@ -69,9 +48,7 @@ it.effect("Pi reconciles cumulative charges before settlement without blocking R
                   Queue.endUnsafe(childEvents);
                   Deferred.doneUnsafe(exited, Effect.succeed({ exitCode: 0, stderr: "" }));
                 })
-              : Queue.offer(childEvents, rpcResponse(command, { tokens, cost: tokens / 100 })).pipe(
-                  Effect.asVoid,
-                ),
+              : Queue.offer(childEvents, rpcResponse(command, { tokens, cost: tokens / 100 })).pipe(Effect.asVoid),
         }),
       ),
     );
@@ -81,12 +58,7 @@ it.effect("Pi reconciles cumulative charges before settlement without blocking R
       type: "rpc_message",
       value: {
         type: "message_end",
-        message: {
-          role: "assistant",
-          stopReason: "stop",
-          content: [{ type: "text", text: "Final report" }],
-          usage: { input: 999, totalTokens: 999 },
-        },
+        message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Final report" }], usage: { input: 999, totalTokens: 999 } },
       },
     });
     // The message's own usage is never counted; session statistics carry the real figures.
@@ -95,10 +67,7 @@ it.effect("Pi reconciles cumulative charges before settlement without blocking R
     expect(message).not.toHaveProperty("usage");
     tokens = 110;
     yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "agent_settled" } });
-    expect(yield* Queue.take(backend.events)).toMatchObject({
-      type: "usage",
-      usage: { input: 10 },
-    });
+    expect(yield* Queue.take(backend.events)).toMatchObject({ type: "usage", usage: { input: 10 } });
     expect(yield* Queue.take(backend.events)).toMatchObject({
       type: "run_settled",
       assignmentEpoch: 1,
@@ -106,92 +75,67 @@ it.effect("Pi reconciles cumulative charges before settlement without blocking R
     });
     tokens = 115;
     yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "entry_appended" } });
-    expect(yield* Queue.take(backend.events)).toMatchObject({
-      type: "usage",
-      usage: { input: 5 },
-    });
+    expect(yield* Queue.take(backend.events)).toMatchObject({ type: "usage", usage: { input: 5 } });
     yield* backend.controls.start("second", 2);
     tokens = 118;
     yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "compaction_end" } });
-    expect(yield* Queue.take(backend.events)).toMatchObject({
-      type: "usage",
-      usage: { input: 3 },
-    });
+    expect(yield* Queue.take(backend.events)).toMatchObject({ type: "usage", usage: { input: 3 } });
     yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "agent_settled" } });
-    expect(yield* Queue.take(backend.events)).toMatchObject({
-      type: "run_settled",
-      assignmentEpoch: 2,
-    });
+    expect(yield* Queue.take(backend.events)).toMatchObject({ type: "run_settled", assignmentEpoch: 2 });
     closeOnStats = true;
     yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "agent_settled" } });
-    expect(yield* Queue.take(backend.events)).toMatchObject({
-      type: "run_settled",
-      assignmentEpoch: 2,
-    });
+    expect(yield* Queue.take(backend.events)).toMatchObject({ type: "run_settled", assignmentEpoch: 2 });
   }).pipe(Effect.scoped),
 );
 
-it.effect(
-  "Pi retains delayed process usage across assignments and cancels blocked reads on shutdown",
-  () =>
-    Effect.gen(function* () {
-      const scope = yield* Scope.make();
-      const childEvents = yield* Queue.unbounded<ChildWireEvent, Cause.Done>();
-      const requested = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const blocked = yield* Deferred.make<void>();
-      let block = false;
-      let tokens = 100;
-      let delay = false;
-      let prompts = 0;
-      const send: ChildProcessHandle["send"] = (command) =>
-        Effect.gen(function* () {
-          if (command.type === "prompt") prompts++;
-          const snapshot = tokens;
-          if (command.type === "get_session_stats" && block) {
-            yield* Deferred.succeed(blocked, undefined);
-            return yield* Effect.never;
-          }
-          if (command.type === "get_session_stats" && delay) {
-            delay = false;
-            yield* Deferred.succeed(requested, undefined);
-            yield* Deferred.await(release);
-          }
-          yield* Queue.offer(childEvents, rpcResponse(command, { tokens: snapshot }));
-          return undefined;
-        });
-      const backend = yield* spawnPi(Effect.succeed(piChild(childEvents, { send }))).pipe(
-        Effect.provideService(Scope.Scope, scope),
-      );
-      yield* backend.controls.initialize;
-      yield* backend.controls.start("first", 1);
-      tokens = 110;
-      delay = true;
-      yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "entry_appended" } });
-      yield* Deferred.await(requested);
-      const next = yield* backend.controls.start("second", 2).pipe(Effect.forkChild);
-      yield* Fiber.join(next);
-      expect(prompts).toBe(2);
-      yield* Deferred.succeed(release, undefined);
-      expect(yield* Queue.take(backend.events)).toMatchObject({
-        type: "usage",
-        usage: { input: 10 },
+it.effect("Pi retains delayed process usage across assignments and cancels blocked reads on shutdown", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const childEvents = yield* Queue.unbounded<ChildWireEvent, Cause.Done>();
+    const requested = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const blocked = yield* Deferred.make<void>();
+    let block = false;
+    let tokens = 100;
+    let delay = false;
+    let prompts = 0;
+    const send: ChildProcessHandle["send"] = (command) =>
+      Effect.gen(function* () {
+        if (command.type === "prompt") prompts++;
+        const snapshot = tokens;
+        if (command.type === "get_session_stats" && block) {
+          yield* Deferred.succeed(blocked, undefined);
+          return yield* Effect.never;
+        }
+        if (command.type === "get_session_stats" && delay) {
+          delay = false;
+          yield* Deferred.succeed(requested, undefined);
+          yield* Deferred.await(release);
+        }
+        yield* Queue.offer(childEvents, rpcResponse(command, { tokens: snapshot }));
+        return undefined;
       });
-      tokens = 120;
-      yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "agent_settled" } });
-      expect(yield* Queue.take(backend.events)).toMatchObject({
-        type: "usage",
-        usage: { input: 10 },
-      });
-      expect(yield* Queue.take(backend.events)).toMatchObject({
-        type: "run_settled",
-        assignmentEpoch: 2,
-      });
-      block = true;
-      yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "entry_appended" } });
-      yield* Deferred.await(blocked);
-      yield* Scope.close(scope, Exit.void);
-    }),
+    const backend = yield* spawnPi(Effect.succeed(piChild(childEvents, { send }))).pipe(Effect.provideService(Scope.Scope, scope));
+    yield* backend.controls.initialize;
+    yield* backend.controls.start("first", 1);
+    tokens = 110;
+    delay = true;
+    yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "entry_appended" } });
+    yield* Deferred.await(requested);
+    const next = yield* backend.controls.start("second", 2).pipe(Effect.forkChild);
+    yield* Fiber.join(next);
+    expect(prompts).toBe(2);
+    yield* Deferred.succeed(release, undefined);
+    expect(yield* Queue.take(backend.events)).toMatchObject({ type: "usage", usage: { input: 10 } });
+    tokens = 120;
+    yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "agent_settled" } });
+    expect(yield* Queue.take(backend.events)).toMatchObject({ type: "usage", usage: { input: 10 } });
+    expect(yield* Queue.take(backend.events)).toMatchObject({ type: "run_settled", assignmentEpoch: 2 });
+    block = true;
+    yield* Queue.offer(childEvents, { type: "rpc_message", value: { type: "entry_appended" } });
+    yield* Deferred.await(blocked);
+    yield* Scope.close(scope, Exit.void);
+  }),
 );
 
 for (const failure of ["malformed", "rejected", "timeout"] as const)
@@ -223,9 +167,7 @@ for (const failure of ["malformed", "rejected", "timeout"] as const)
       yield* Deferred.await(requested);
       if (failure === "timeout") yield* TestClock.adjust("10 seconds");
       expect(Exit.isFailure(yield* Fiber.join(initializing).pipe(Effect.exit))).toBe(true);
-      expect(
-        Exit.isFailure(yield* backend.controls.start("must not run", 1).pipe(Effect.exit)),
-      ).toBe(true);
+      expect(Exit.isFailure(yield* backend.controls.start("must not run", 1).pipe(Effect.exit))).toBe(true);
       expect(commands).not.toContain("prompt");
       yield* Scope.close(scope, Exit.void);
       expect(released).toBe(true);
@@ -234,14 +176,8 @@ for (const failure of ["malformed", "rejected", "timeout"] as const)
 
 type RawEvent = ProcessWireEvent<never>;
 
-const rawEvent = (id: number): RawEvent => ({
-  type: "protocol_error",
-  message: `raw-${id}`,
-});
-const backendEvent = (epoch: number): BackendEvent => ({
-  type: "activity",
-  assignmentEpoch: epoch,
-});
+const rawEvent = (id: number): RawEvent => ({ type: "protocol_error", message: `raw-${id}` });
+const backendEvent = (epoch: number): BackendEvent => ({ type: "activity", assignmentEpoch: epoch });
 const rawId = (raw: RawEvent): string => (raw.type === "protocol_error" ? raw.message : "");
 
 it.effect("Pi keeps RPC and IPC byte owners until normalized consumption or scope release", () =>
@@ -249,9 +185,9 @@ it.effect("Pi keeps RPC and IPC byte owners until normalized consumption or scop
     const scope = yield* Scope.make();
     const childEvents = yield* Queue.bounded<ChildWireEvent, Cause.Done>(16);
     const acknowledged: ChildWireEvent[] = [];
-    const backend = yield* spawnPi(
-      Effect.succeed(piChild(childEvents, { acknowledge: (raw) => void acknowledged.push(raw) })),
-    ).pipe(Effect.provideService(Scope.Scope, scope));
+    const backend = yield* spawnPi(Effect.succeed(piChild(childEvents, { acknowledge: (raw) => void acknowledged.push(raw) }))).pipe(
+      Effect.provideService(Scope.Scope, scope),
+    );
     const rpc: ChildWireEvent = { type: "rpc_message", value: { type: "agent_start" } };
     yield* Queue.offer(childEvents, rpc);
     const started = yield* Queue.take(backend.events);
@@ -263,13 +199,7 @@ it.effect("Pi keeps RPC and IPC byte owners until normalized consumption or scop
 
     const contact: ChildWireEvent = {
       type: "parent_contact",
-      value: {
-        channel: "pi-subagents",
-        type: "contact_request",
-        kind: "progress",
-        requestId: "contact",
-        message: "working",
-      },
+      value: { channel: "pi-subagents", type: "contact_request", kind: "progress", requestId: "contact", message: "working" },
     };
     yield* Queue.offer(childEvents, contact);
     const normalized = yield* Queue.take(backend.events);
@@ -296,10 +226,7 @@ const withOwnership = <A, E>(
     return Effect.gen(function* () {
       const events = yield* Queue.bounded<BackendEvent, Cause.Done>(capacity);
       const acknowledged: string[] = [];
-      const ownership = makeLocalCliRawEventOwnership(
-        events,
-        (raw: RawEvent) => void acknowledged.push(rawId(raw)),
-      );
+      const ownership = makeLocalCliRawEventOwnership(events, (raw: RawEvent) => void acknowledged.push(rawId(raw)));
       const warnings = () => capturedTelemetrySnapshot({ entries: captured.entries });
       return yield* use({ events, acknowledged, ownership, warnings });
     }).pipe(provideBuiltLayer(captured.layer));
@@ -338,9 +265,7 @@ describe("raw event ownership", () => {
   it.effect("coalesces an activity burst behind a stalled consumer without reordering", () =>
     Effect.gen(function* () {
       const acknowledged: string[] = [];
-      const ingress = yield* localCliEventIngress(
-        (raw: RawEvent) => void acknowledged.push(rawId(raw)),
-      );
+      const ingress = yield* localCliEventIngress((raw: RawEvent) => void acknowledged.push(rawId(raw)));
       let offered = false;
       yield* Effect.forEach(
         Array.from({ length: 10_000 }, (_, id) => id),
@@ -358,13 +283,7 @@ describe("raw event ownership", () => {
       expect(acknowledged).toHaveLength(9_999);
       expect(acknowledged).not.toContain("raw-0");
 
-      const finished: BackendEvent = {
-        type: "tool_finished",
-        assignmentEpoch: 1,
-        toolCallId: "call",
-        toolName: "edit",
-        isError: false,
-      };
+      const finished: BackendEvent = { type: "tool_finished", assignmentEpoch: 1, toolCallId: "call", toolName: "edit", isError: false };
       yield* ingress.offer(finished, rawEvent(10_000));
       const pending = yield* Queue.take(ingress.events);
       expect(pending.type).toBe("activity");

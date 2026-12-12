@@ -1,11 +1,5 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import {
-  defineTool,
-  type AgentToolResult,
-  type ExtensionAPI,
-  type ExtensionToolContext,
-  type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import { defineTool, type AgentToolResult, type ExtensionAPI, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -18,11 +12,7 @@ import type { SubagentNotification } from "../../../src/boundary/host-notifier.t
 import { SubagentBackendRegistry } from "../../../src/backend/service.ts";
 import { resolveSubagentConfig } from "../../../src/config/options.ts";
 import { decodeSubagentConfig, type SubagentNestingPolicy } from "../../../src/config/schema.ts";
-import {
-  SubagentProfileService,
-  subagentProfileServiceLayerFor,
-  type SubagentProfileServiceContract,
-} from "../../../src/profiles/service.ts";
+import { SubagentProfileService, subagentProfileServiceLayerFor, type SubagentProfileServiceContract } from "../../../src/profiles/service.ts";
 import type { ProfileCandidate, ProfileId } from "../../../src/profiles/model.ts";
 import type { SessionProfileOverrideSeed } from "../../../src/profiles/session-overrides.ts";
 import type { StartSubagentRequest } from "../../../src/run/model.ts";
@@ -32,12 +22,7 @@ import type { SubagentToolRuntime } from "../../../src/tools/execute.ts";
 import { registerSubagentTools } from "../../../src/tools/subagent.ts";
 import { subagentServiceDouble } from "./subagent-service-double.ts";
 import { makePiManagedRuntime, type JsonValue } from "pi-cosmic-core";
-import {
-  extensionApiFixture,
-  extensionContextFixture,
-  modelFixture,
-  recordingExtensionHost,
-} from "pi-cosmic-core/testing";
+import { extensionApiFixture, extensionContextFixture, modelFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { view } from "../../fixtures/run-view.ts";
 import { inertDriver } from "../../run/fixtures/run-context.ts";
 import type { eventBackendServiceFixture } from "../../run/fixtures/service-harness.ts";
@@ -52,14 +37,10 @@ type CapturedToolResult = Omit<Awaited<ReturnType<NativeExecute>>, "content"> & 
   readonly content: ReadonlyArray<{ readonly type: "text"; readonly text: string }>;
 };
 
-type CapturedTool = Omit<RegisteredTool, "execute"> & {
-  readonly execute: (...args: Parameters<NativeExecute>) => Promise<CapturedToolResult>;
-};
+type CapturedTool = Omit<RegisteredTool, "execute"> & { readonly execute: (...args: Parameters<NativeExecute>) => Promise<CapturedToolResult> };
 
 interface ProfileDocumentInput {
-  readonly profiles?: Partial<
-    Readonly<Record<ProfileId, ProfileCandidate | ReadonlyArray<ProfileCandidate> | JsonValue>>
-  >;
+  readonly profiles?: Partial<Readonly<Record<ProfileId, ProfileCandidate | ReadonlyArray<ProfileCandidate> | JsonValue>>>;
   readonly nesting?: SubagentNestingPolicy;
   readonly agents?: JsonValue;
 }
@@ -67,14 +48,7 @@ interface ProfileDocumentInput {
 const profileDocument = (input: ProfileDocumentInput | undefined) => {
   if (input === undefined) return { version: 6 };
   const { profiles, ...rest } = input;
-  return {
-    version: 6,
-    ...rest,
-    ...(profiles !== undefined && {
-      defaultProfileSet: "default",
-      profileSets: { default: { profiles } },
-    }),
-  };
+  return { version: 6, ...rest, ...(profiles !== undefined && { defaultProfileSet: "default", profileSets: { default: { profiles } } }) };
 };
 
 export const profileServiceFor = (
@@ -119,14 +93,9 @@ export const provideToolServices =
     {
       profiles = fallbackProfileService,
       registry = inertDriver,
-    }: {
-      readonly profiles?: SubagentProfileServiceContract;
-      readonly registry?: BackendDriver;
-    } = {},
+    }: { readonly profiles?: SubagentProfileServiceContract; readonly registry?: BackendDriver } = {},
   ) =>
-  <A, E>(
-    effect: Effect.Effect<A, E, SubagentService | SubagentProfileService | SubagentBackendRegistry>,
-  ): Effect.Effect<A, E> =>
+  <A, E>(effect: Effect.Effect<A, E, SubagentService | SubagentProfileService | SubagentBackendRegistry>): Effect.Effect<A, E> =>
     effect.pipe(
       Effect.provideService(SubagentService, service),
       Effect.provideService(SubagentProfileService, profiles),
@@ -140,8 +109,7 @@ const textResult = <Details>(result: AgentToolResult<Details>): CapturedToolResu
 
 const capturedTool = (tool: RegisteredTool): CapturedTool => ({
   ...tool,
-  execute: (id, params, signal, onUpdate, ctx) =>
-    tool.execute(id, params, signal, onUpdate, ctx).then(textResult),
+  execute: (id, params, signal, onUpdate, ctx) => tool.execute(id, params, signal, onUpdate, ctx).then(textResult),
 });
 
 export const captureSubagentTools = (
@@ -181,53 +149,33 @@ export const captureSubagentTools = (
   return tools;
 };
 
-/**
- * A tool registered without a service behind it, for tests that only render. `panel` says whether
- * the Activity panel draws a running wait's hierarchy.
- */
-export const renderOnlyTool = (
-  name: string,
-  { panel }: { readonly panel?: boolean } = {},
-): CapturedTool =>
+/** A tool registered without a service behind it, for tests that only render. `panel` says whether the Activity panel draws a running wait's hierarchy. */
+export const renderOnlyTool = (name: string, { panel }: { readonly panel?: boolean } = {}): CapturedTool =>
   captureSubagentTools(subagentServiceDouble({}), {
     environment: { cwd: "/project", projectTrusted: false },
     ...(panel !== undefined && {
       startUiTicker: () => () => undefined,
-      toolPresentation: {
-        beginStart: () => () => undefined,
-        beginAwait: () => () => undefined,
-        isLiveHierarchyAvailable: () => panel,
-      },
+      toolPresentation: { beginStart: () => () => undefined, beginAwait: () => () => undefined, isLiveHierarchyAvailable: () => panel },
     }),
   }).get(name)!;
 
 /**
- * A recording host with the subagent tools registered on a managed runtime that runs `fixture`'s
- * service and backend until scope close. `overrides` replaces parts of the tools' runtime, given
- * the default runner and the service.
+ * A recording host with the subagent tools registered on a managed runtime that runs `fixture`'s service and backend until scope close. `overrides` replaces
+ * parts of the tools' runtime, given the default runner and the service.
  */
 export const managedToolHost = (
   fixture: Pick<ReturnType<typeof eventBackendServiceFixture>, "layer" | "backend">,
-  overrides: (host: {
-    readonly run: SubagentToolRuntime["run"];
-    readonly service: SubagentServiceContract;
-  }) => Partial<SubagentToolRuntime> = () => ({}),
+  overrides: (host: { readonly run: SubagentToolRuntime["run"]; readonly service: SubagentServiceContract }) => Partial<SubagentToolRuntime> = () => ({}),
 ) =>
   Effect.gen(function* () {
     const { pi, tools } = recordingExtensionHost();
     const runtime = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        makePiManagedRuntime(pi, Layer.merge(fixture.layer, fixture.backend.layer)),
-      ),
+      Effect.sync(() => makePiManagedRuntime(pi, Layer.merge(fixture.layer, fixture.backend.layer))),
       (owned) => step(() => owned.dispose()),
     );
     const service = yield* step(() => runtime.run(SubagentService));
     const run: SubagentToolRuntime["run"] = (effect, signal) => runtime.run(effect, signal);
-    registerSubagentTools(pi, {
-      environment: { cwd: "/project", projectTrusted: true },
-      run,
-      ...overrides({ run, service }),
-    });
+    registerSubagentTools(pi, { environment: { cwd: "/project", projectTrusted: true }, run, ...overrides({ run, service }) });
     return { tools, runtime, service };
   });
 
@@ -243,9 +191,7 @@ export const context: ExtensionToolContext = extensionContextFixture({
   cwd: "/project",
   mode: "tui" as const,
   hasUI: true,
-  ui: {
-    confirm: () => Promise.resolve(true),
-  },
+  ui: { confirm: () => Promise.resolve(true) },
   model: parentModel,
   modelRegistry: {
     find: () => parentModel,
@@ -258,13 +204,7 @@ export const context: ExtensionToolContext = extensionContextFixture({
   sessionManager: {
     getSessionFile: () => "/sessions/parent.jsonl",
     getSessionId: () => "parent-session",
-    getLeafEntry: () => ({
-      type: "message",
-      id: "assistant-1",
-      parentId: "user-1",
-      timestamp: "2026-01-01T00:00:00.000Z",
-      message: fauxAssistantMessage(""),
-    }),
+    getLeafEntry: () => ({ type: "message", id: "assistant-1", parentId: "user-1", timestamp: "2026-01-01T00:00:00.000Z", message: fauxAssistantMessage("") }),
   },
   scopedModels: [],
   thinkingLevel: "high" as const,
@@ -287,32 +227,16 @@ type InvocationOptions = {
 };
 
 export const executeTool = <Result>(
-  tool: {
-    readonly execute: (...args: Parameters<NativeExecute>) => Promise<Result>;
-  },
+  tool: { readonly execute: (...args: Parameters<NativeExecute>) => Promise<Result> },
   params: Parameters<NativeExecute>[1],
   options: InvocationOptions = {},
-) =>
-  tool.execute(
-    options.callID ?? "call",
-    params,
-    options.signal,
-    options.update,
-    options.context ?? context,
-  );
+) => tool.execute(options.callID ?? "call", params, options.signal, options.update, options.context ?? context);
 
-/**
- * Starts a call whose `observing` resolves once a progress update satisfies `ready`, so a test can
- * act while the call is still running.
- */
+/** Starts a call whose `observing` resolves once a progress update satisfies `ready`, so a test can act while the call is still running. */
 export const observedCall = <Result>(
   tool: { readonly execute: (...args: Parameters<NativeExecute>) => Promise<Result> },
   params: Parameters<NativeExecute>[1],
-  {
-    ready = () => true,
-    update,
-    ...options
-  }: InvocationOptions & { readonly ready?: (result: AgentToolResult<unknown>) => boolean } = {},
+  { ready = () => true, update, ...options }: InvocationOptions & { readonly ready?: (result: AgentToolResult<unknown>) => boolean } = {},
 ) => {
   const observing = Deferred.makeUnsafe<void>();
   const pending = executeTool(tool, params, {
@@ -325,11 +249,8 @@ export const observedCall = <Result>(
   return { observing: Deferred.await(observing), pending, result: step(() => pending) };
 };
 
-export const invokeOptionalTool = (
-  tool: CapturedTool | undefined,
-  params: Parameters<NativeExecute>[1],
-  options: InvocationOptions = {},
-) => maybe(() => (tool ? executeTool(tool, params, options) : undefined));
+export const invokeOptionalTool = (tool: CapturedTool | undefined, params: Parameters<NativeExecute>[1], options: InvocationOptions = {}) =>
+  maybe(() => (tool ? executeTool(tool, params, options) : undefined));
 
 export const startCapturingService = (requests: StartSubagentRequest[]) =>
   subagentServiceDouble({
@@ -358,38 +279,22 @@ export const decodeStartDetails = Schema.decodeUnknownSync(SubagentStartDetailsS
 export const startToolFor = (requests: StartSubagentRequest[], options?: CaptureOptions) =>
   captureSubagentTools(startCapturingService(requests), options).get("agent_start");
 
-export const resultText = (result: { readonly content: Parameters<typeof getTextContent>[0] }) =>
-  getTextContent(result.content);
+export const resultText = (result: { readonly content: Parameters<typeof getTextContent>[0] }) => getTextContent(result.content);
 
 /** A finished run's completion claim, as an await observes it. */
 export const receiptFor = (id: string) => ({ id, generation: 1, claimToken: `claim-${id}` });
 
 /** The runs completion notices delivered. */
 export const noticedRuns = (notifications: ReadonlyArray<SubagentNotification>) =>
-  Arr.flatMap(notifications, (notification) =>
-    notification.type === "completed" ? notification.runs : [],
-  );
+  Arr.flatMap(notifications, (notification) => (notification.type === "completed" ? notification.runs : []));
 
 /** A settled result's compact summary, from the details its producer wrote. */
 export const settledSummary = (
   provider: CompactSummaryProvider,
   args: Parameters<CompactSummaryProvider>[0]["args"],
-  {
-    details,
-    isError = false,
-    text = "",
-  }: { readonly details: unknown; readonly isError?: boolean; readonly text?: string },
-) =>
-  provider({
-    phase: "settled",
-    args,
-    result: { content: [{ type: "text", text }], details },
-    context: renderContextFixture({ isError }),
-  });
+  { details, isError = false, text = "" }: { readonly details: unknown; readonly isError?: boolean; readonly text?: string },
+) => provider({ phase: "settled", args, result: { content: [{ type: "text", text }], details }, context: renderContextFixture({ isError }) });
 
 /** The style problems of every issue message a summary raises. */
-export const issueStyle = (
-  summary: ReturnType<typeof settledSummary>,
-  options?: Parameters<typeof issueMessageStyleProblems>[1],
-) =>
+export const issueStyle = (summary: ReturnType<typeof settledSummary>, options?: Parameters<typeof issueMessageStyleProblems>[1]) =>
   Arr.flatMap(summary?.issues ?? [], (issue) => issueMessageStyleProblems(issue.message, options));

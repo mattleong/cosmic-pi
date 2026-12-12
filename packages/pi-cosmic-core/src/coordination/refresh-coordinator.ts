@@ -12,32 +12,22 @@ interface State<E> {
   readonly queued: RefreshRequest | undefined;
 }
 
-const mergeRefreshRequest = (
-  current: RefreshRequest | undefined,
-  next: RefreshRequest,
-): RefreshRequest => ({
+const mergeRefreshRequest = (current: RefreshRequest | undefined, next: RefreshRequest): RefreshRequest => ({
   notify: current?.notify === true || next.notify === true,
   force: current?.force === true || next.force === true,
 });
 
-export const createRefreshCoordinator = Effect.fn("RefreshCoordinator.create")(function* <
-  E = never,
->() {
+export const createRefreshCoordinator = Effect.fn("RefreshCoordinator.create")(function* <E = never>() {
   const idle: State<E> = { active: undefined, queued: undefined };
   const state = yield* Ref.make(idle);
 
-  const run = <R>(
-    request: RefreshRequest,
-    operation: (request: RefreshRequest) => Effect.Effect<void, E, R>,
-  ): Effect.Effect<void, E, R> =>
+  const run = <R>(request: RefreshRequest, operation: (request: RefreshRequest) => Effect.Effect<void, E, R>): Effect.Effect<void, E, R> =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const candidate = yield* Deferred.make<void, E>();
         const claimed = { active: candidate, queued: undefined };
         const done = yield* Ref.modify(state, ({ active, queued }) =>
-          active
-            ? ([active, { active, queued: mergeRefreshRequest(queued, request) }] as const)
-            : ([candidate, claimed] as const),
+          active ? ([active, { active, queued: mergeRefreshRequest(queued, request) }] as const) : ([candidate, claimed] as const),
         );
         if (done !== candidate) return yield* restore(Deferred.await(done));
 
@@ -53,10 +43,7 @@ export const createRefreshCoordinator = Effect.fn("RefreshCoordinator.create")(f
         });
         return yield* restore(work).pipe(
           Effect.onExit((exit) =>
-            Ref.update(state, (current) => (current.active === candidate ? idle : current)).pipe(
-              Effect.andThen(Deferred.done(candidate, exit)),
-              Effect.asVoid,
-            ),
+            Ref.update(state, (current) => (current.active === candidate ? idle : current)).pipe(Effect.andThen(Deferred.done(candidate, exit)), Effect.asVoid),
           ),
         );
       }),

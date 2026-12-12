@@ -21,24 +21,14 @@ type Role = keyof typeof ROLE_VIEWS;
 const fleet = Effect.sync(() => {
   const records = new Map<string, RunRecord>();
   const received = new Map<string, Array<string>>();
-  const add = (
-    id: string,
-    role: Role,
-    overrides: Partial<SubagentRunView> = {},
-  ): Effect.Effect<RunRecord> =>
+  const add = (id: string, role: Role, overrides: Partial<SubagentRunView> = {}): Effect.Effect<RunRecord> =>
     Effect.gen(function* () {
       const notices: Array<string> = [];
       received.set(id, notices);
       const handle = yield* backendHandleFixture();
       const record = yield* runRecordFixture({
         view: view({ id, name: id, task: `Task of ${id}`, ...ROLE_VIEWS[role], ...overrides }),
-        process: {
-          ...handle,
-          controls: {
-            ...handle.controls,
-            notifyPeers: (message) => Effect.sync(() => void notices.push(message)),
-          },
-        },
+        process: { ...handle, controls: { ...handle.controls, notifyPeers: (message) => Effect.sync(() => void notices.push(message)) } },
       });
       records.set(id, record);
       return record;

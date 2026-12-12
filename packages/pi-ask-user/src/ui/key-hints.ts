@@ -10,10 +10,7 @@ export interface EditorKeyLabels {
   readonly externalEditor: string | undefined;
 }
 
-const firstKey = (
-  keybindings: EditorKeybindings,
-  id: "tui.input.submit" | "tui.input.newLine" | "app.editor.external",
-): string | undefined => {
+const firstKey = (keybindings: EditorKeybindings, id: "tui.input.submit" | "tui.input.newLine" | "app.editor.external"): string | undefined => {
   const [key] = keybindings.getKeys(id);
   return key === undefined ? undefined : formatKeyIds([key]);
 };

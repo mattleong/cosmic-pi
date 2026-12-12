@@ -14,16 +14,7 @@ import {
   type FullScreenSelectionKeybindingId,
 } from "./keymap.ts";
 import { clipToWidth } from "./chrome.ts";
-import {
-  joinKeyHints,
-  keyHint,
-  keyHintBar,
-  moveKeyHint,
-  keyHintRows,
-  piSelectHintKeys,
-  settingAffordanceHint,
-  type SettingAffordance,
-} from "./key-labels.ts";
+import { joinKeyHints, keyHint, keyHintBar, moveKeyHint, keyHintRows, piSelectHintKeys, settingAffordanceHint, type SettingAffordance } from "./key-labels.ts";
 
 /** A settings row as the shared surface reads it, independent of pi-tui's private fields. */
 const SettingRowShape = Schema.Struct({
@@ -36,20 +27,13 @@ type SettingRowShape = typeof SettingRowShape.Type;
 const isSettingRow = Schema.is(SettingRowShape);
 
 // pi-tui keeps selection private; the shared surface reads it only to label Enter honestly.
-const SettingsListSelection = Schema.Struct({
-  selectedIndex: Schema.Int,
-  filteredItems: Schema.Array(Schema.Unknown),
-});
+const SettingsListSelection = Schema.Struct({ selectedIndex: Schema.Int, filteredItems: Schema.Array(Schema.Unknown) });
 const decodeSettingsListSelection = decodeUnknownOrUndefined(SettingsListSelection);
 
-const BOOLEAN_VALUE_SETS: ReadonlyArray<ReadonlySet<string>> = [
-  new Set(["on", "off"]),
-  new Set(["true", "false"]),
-];
+const BOOLEAN_VALUE_SETS: ReadonlyArray<ReadonlySet<string>> = [new Set(["on", "off"]), new Set(["true", "false"])];
 
 export const isBooleanSettingValues = (values: ReadonlyArray<string>): boolean =>
-  values.length === 2 &&
-  Arr.some(BOOLEAN_VALUE_SETS, (set) => Arr.every(values, (value) => set.has(value)));
+  values.length === 2 && Arr.some(BOOLEAN_VALUE_SETS, (set) => Arr.every(values, (value) => set.has(value)));
 
 /** Booleans toggle in place, other value lists open a choice list, and submenus open. */
 export const settingRowAffordance = (row: SettingRowShape): SettingAffordance | undefined => {
@@ -61,9 +45,7 @@ export const settingRowAffordance = (row: SettingRowShape): SettingAffordance | 
 };
 
 // Any open submenu; `settingsHint` is optional and lets the submenu own the hint line.
-const SettingsSubmenu = Schema.Struct({
-  settingsHint: Schema.optional(ForeignCallable<[expanded: boolean]>()),
-});
+const SettingsSubmenu = Schema.Struct({ settingsHint: Schema.optional(ForeignCallable<[expanded: boolean]>()) });
 type SettingsSubmenu = typeof SettingsSubmenu.Type;
 const isSettingsSubmenu = Schema.is(SettingsSubmenu);
 
@@ -94,8 +76,8 @@ export interface SettingsHintOptions {
 }
 
 /**
- * A component shown inside a settings surface may implement `settingsHint(expanded)` to own the
- * single hint line while it is active. Components without it get a generic nested hint.
+ * A component shown inside a settings surface may implement `settingsHint(expanded)` to own the single hint line while it is active. Components without it get
+ * a generic nested hint.
  */
 export interface SettingsHintSource {
   readonly settingsHint: (expanded: boolean) => string;
@@ -132,8 +114,7 @@ export const settingsListHint = (list: Component, options: SettingsHintOptions):
   const enter = affordance && settingAffordanceHint(affordance);
   const keys = piSelectHintKeys();
   const move = moveKeyHint(keys.move);
-  if (options.searching)
-    return joinKeyHints(["Type to filter", move, enter, keyHint(keys.cancel, "Clear")]);
+  if (options.searching) return joinKeyHints(["Type to filter", move, enter, keyHint(keys.cancel, "Clear")]);
   if (options.filtered)
     return keyHintBar(
       {
@@ -145,12 +126,7 @@ export const settingsListHint = (list: Component, options: SettingsHintOptions):
   return keyHintBar(
     {
       hints: [move, enter, options.filterable === true && keyHint("/", "Filter")],
-      more: [
-        keyHint("j/k", "Move"),
-        keyHint("gg/G", "Ends"),
-        keyHint("PgUp/PgDn/C-u/C-d", "Page"),
-        affordance && settingAffordanceHint(affordance, "Space/l"),
-      ],
+      more: [keyHint("j/k", "Move"), keyHint("gg/G", "Ends"), keyHint("PgUp/PgDn/C-u/C-d", "Page"), affordance && settingAffordanceHint(affordance, "Space/l")],
       exit: options.level,
       exitKey: keys.cancel,
       exitAliases: [...keys.cancelAliases, "h", "q"],
@@ -163,21 +139,11 @@ const SETTINGS_PAGE_ROWS = 8;
 const UP = "\u001b[A";
 const DOWN = "\u001b[B";
 
-/**
- * pi-tui's SettingsList only understands single-row moves, so ends and pages are replayed as
- * row moves. Returns false when the list's position can't be read.
- */
-export const moveSettingsList = (
-  list: Component,
-  motion: ListMotion,
-  pageRows = SETTINGS_PAGE_ROWS,
-): boolean => {
+/** pi-tui's SettingsList only understands single-row moves, so ends and pages are replayed as row moves. Returns false when the list's position can't be read. */
+export const moveSettingsList = (list: Component, motion: ListMotion, pageRows = SETTINGS_PAGE_ROWS): boolean => {
   const position = settingsListFocus(list);
   if (!position?.count) return false;
-  const target = nextListMotionIndex(motion, position.index, position.count, {
-    page: pageRows,
-    half: pageRows,
-  });
+  const target = nextListMotionIndex(motion, position.index, position.count, { page: pageRows, half: pageRows });
   const step = target < position.index ? UP : DOWN;
   for (let moved = 0; moved < Math.abs(target - position.index); moved++) list.handleInput?.(step);
   return true;
@@ -218,10 +184,7 @@ const SETTINGS_ACTION_INPUT = {
   "pending-first": [],
   "previous-pane": [],
   search: [],
-} satisfies Record<
-  FullScreenAction,
-  readonly [input?: string, id?: FullScreenSelectionKeybindingId]
->;
+} satisfies Record<FullScreenAction, readonly [input?: string, id?: FullScreenSelectionKeybindingId]>;
 
 const isTextCallback = Schema.is(ForeignCallable<[text: string]>());
 
@@ -285,60 +248,38 @@ export class VimSettingsAdapter implements Component, Focusable {
     return id && this.options.matchesKeybinding?.(data, id) ? data : input;
   }
 
-  private handleSearchInput(data: string, action: FullScreenAction | undefined): void {
-    if (action === "cancel") {
-      this.mode = "navigation";
-      this.keymap.resetChord();
-      clearSettingsFilter(this.child);
-      return;
-    }
-    this.child.handleInput?.((action && this.forwardSelection(data, action)) ?? data);
-    if (action === "confirm") {
-      this.mode = "navigation";
-      this.keymap.resetChord();
-    }
-  }
-
   // A filter left applied after typing ends is cleared by Esc before Esc closes the surface.
   private filterApplied(): boolean {
-    return openSettingsSubmenu(this.child) === undefined && Boolean(searchFilterText(this.child));
+    return !openSettingsSubmenu(this.child) && Boolean(searchFilterText(this.child));
   }
-
-  private handleNavigationInput(data: string, action: FullScreenAction | undefined): boolean {
-    if (action === "help") this.helpExpanded = !this.helpExpanded;
+  handleInput(data: string): void {
+    const { child, keymap, options } = this;
+    const action = keymap.action(data, this.mode, options.matchesKeybinding);
+    if (this.mode === "search") {
+      if (action !== "cancel") child.handleInput?.((action && this.forwardSelection(data, action)) ?? data);
+      if (action === "cancel" || action === "confirm") {
+        this.mode = "navigation";
+        keymap.resetChord();
+        if (action === "cancel") clearSettingsFilter(child);
+      }
+    } else if (action === "help") this.helpExpanded = !this.helpExpanded;
     else if (action === "cancel" && this.filterApplied()) {
-      clearSettingsFilter(this.child);
+      clearSettingsFilter(child);
       this.helpExpanded = false;
     } else if (action === "search") {
       this.mode = "search";
       this.helpExpanded = false;
-      this.keymap.resetChord();
-    } else if (action !== undefined) {
-      if (
-        isListMotion(action) &&
-        action !== "up" &&
-        action !== "down" &&
-        openSettingsSubmenu(this.child) === undefined &&
-        moveSettingsList(this.child, action)
-      )
-        return true;
-      const translated = this.forwardSelection(data, action);
-      if (translated !== undefined) this.child.handleInput?.(translated);
-    } else if (decodeFullScreenPrintable(data) === " ") this.child.handleInput?.(" ");
-    else return false;
-    return true;
-  }
-
-  handleInput(data: string): void {
-    const resolution = this.keymap.resolve(data, {
-      mode: this.mode,
-      matchesKeybinding: this.options.matchesKeybinding,
-    });
-    const action = Predicate.isTagged(resolution, "Action") ? resolution.action : undefined;
-    if (this.mode === "search") this.handleSearchInput(data, action);
-    else if (!this.handleNavigationInput(data, action)) return;
+      keymap.resetChord();
+    } else if (action) {
+      const page = isListMotion(action) && action !== "up" && action !== "down";
+      if (!page || openSettingsSubmenu(child) || !moveSettingsList(child, action)) {
+        const translated = this.forwardSelection(data, action);
+        if (translated !== undefined) child.handleInput?.(translated);
+      }
+    } else if (decodeFullScreenPrintable(data) === " ") child.handleInput?.(" ");
+    else return;
     this.syncChildFocus();
-    this.options.requestRender?.();
+    options.requestRender?.();
   }
 
   render(width: number): string[] {
@@ -357,15 +298,8 @@ export class VimSettingsAdapter implements Component, Focusable {
         })
       : "";
     const rendered = this.child.render(safeWidth);
-    const idleSearch =
-      this.mode === "navigation" &&
-      openSettingsSubmenu(this.child) === undefined &&
-      searchFilterText(this.child) === "";
-    const lines = trimTrailingBlankLines(
-      Arr.map(idleSearch ? Arr.drop(rendered, 2) : rendered, (line) =>
-        clipToWidth(line, safeWidth, ""),
-      ),
-    );
+    const idleSearch = this.mode === "navigation" && openSettingsSubmenu(this.child) === undefined && searchFilterText(this.child) === "";
+    const lines = trimTrailingBlankLines(Arr.map(idleSearch ? Arr.drop(rendered, 2) : rendered, (line) => clipToWidth(line, safeWidth, "")));
     if (!styleHint) return lines;
     // The trailing blank row keeps the surface off whatever Pi renders below it, such as the footer.
     return hint ? [...lines, "", ...keyHintRows(hint, safeWidth, styleHint), ""] : [...lines, ""];
@@ -382,11 +316,7 @@ export interface SettingsSurfaceBridgeOptions {
   readonly afterInput?: (() => void) | undefined;
 }
 
-export const settingsSurfaceBridge = (
-  adapter: VimSettingsAdapter,
-  container: Component,
-  options: SettingsSurfaceBridgeOptions = {},
-): Component & Focusable => {
+export const settingsSurfaceBridge = (adapter: VimSettingsAdapter, container: Component, options: SettingsSurfaceBridgeOptions = {}): Component & Focusable => {
   const invoke = options.invoke ?? (<A>(callback: () => A, _fallback: A): A => callback());
   return {
     get focused(): boolean {
@@ -398,10 +328,7 @@ export const settingsSurfaceBridge = (
     render: (width: number): string[] => {
       const safeWidth = Math.max(0, Math.floor(width));
       if (safeWidth === 0) return [];
-      return invoke(
-        () => Arr.map(container.render(safeWidth), (line) => clipToWidth(line, safeWidth, "")),
-        [],
-      );
+      return invoke(() => Arr.map(container.render(safeWidth), (line) => clipToWidth(line, safeWidth, "")), []);
     },
     invalidate: (): void => invoke(() => container.invalidate(), undefined),
     handleInput: (data: string): void => {

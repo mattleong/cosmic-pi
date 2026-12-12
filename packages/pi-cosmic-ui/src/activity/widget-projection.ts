@@ -25,79 +25,49 @@ export interface ActivityWidgetSection {
   readonly omittedRows: number;
 }
 
-const isFailedEntry = (entry: GroupedActivityRow): boolean =>
-  entry.type === "member" && entry.row.status === "failed";
+const isFailedEntry = (entry: GroupedActivityRow): boolean => entry.type === "member" && entry.row.status === "failed";
 
-const checklist = Fn.memoize((rows: readonly ActivityRow[]): readonly GroupedActivityRow[] =>
-  groupedActivityTree(rows, { hideHistory: true }),
-);
+const checklist = Fn.memoize((rows: readonly ActivityRow[]): readonly GroupedActivityRow[] => groupedActivityTree(rows, { hideHistory: true }));
 
 /** A question open on screen offers no way back to it, unlike a hidden one that offers Resume. */
 const onScreenQuestion = (row: ActivityRow): boolean =>
-  row.kind === "question" &&
-  activityAttention(row) === "user" &&
-  !Arr.some(row.actions ?? [], (action) => action.id === "resume");
+  row.kind === "question" && activityAttention(row) === "user" && !Arr.some(row.actions ?? [], (action) => action.id === "resume");
 
-const offScreenRows = Fn.memoize((rows: readonly ActivityRow[]): readonly ActivityRow[] =>
-  Arr.filter(rows, (row) => !onScreenQuestion(row)),
-);
+const offScreenRows = Fn.memoize((rows: readonly ActivityRow[]): readonly ActivityRow[] => Arr.filter(rows, (row) => !onScreenQuestion(row)));
 /** The rows the widget shows; those an input dock already presents are left to it. */
-export const widgetRows = (
-  rows: readonly ActivityRow[],
-  inputDockVisible: boolean | undefined,
-): readonly ActivityRow[] =>
+export const widgetRows = (rows: readonly ActivityRow[], inputDockVisible: boolean | undefined): readonly ActivityRow[] =>
   inputDockVisible && Arr.some(rows, onScreenQuestion) ? offScreenRows(rows) : rows;
 
 const RECENT_FAILURE_MS = 10 * 60_000;
 
 /** Identifies one outcome of an item, so a later failure of the same item counts as new. */
-export const activityInspectionKey = (row: ActivityRow): string =>
-  `${row.key}\u0000${row.generation}\u0000${row.revision}`;
+export const activityInspectionKey = (row: ActivityRow): string => `${row.key}\u0000${row.generation}\u0000${row.revision}`;
 
 const recentFailure = (row: ActivityRow, now: number | undefined): boolean =>
   now === undefined || now - (row.endedAt ?? row.updatedAt ?? now) < RECENT_FAILURE_MS;
 
 /**
- * Failures the live checklist no longer lists because their work has finished. They stay
- * countable until the user inspects them in Activity, or for ten minutes, so a failure never
- * silently disappears from view.
+ * Failures the live checklist no longer lists because their work has finished. They stay countable until the user inspects them in Activity, or for ten
+ * minutes, so a failure never silently disappears from view.
  */
-export const hiddenWidgetFailures = (
-  rows: readonly ActivityRow[],
-  now: number | undefined,
-  inspected?: ReadonlySet<string>,
-): readonly ActivityRow[] => {
-  const listed = new Set(
-    Arr.flatMap(checklist(rows), (entry) => (entry.type === "member" ? [entry.row.key] : [])),
-  );
+export const hiddenWidgetFailures = (rows: readonly ActivityRow[], now: number | undefined, inspected?: ReadonlySet<string>): readonly ActivityRow[] => {
+  const listed = new Set(Arr.flatMap(checklist(rows), (entry) => (entry.type === "member" ? [entry.row.key] : [])));
   return Arr.filter(
     rows,
-    (row) =>
-      row.status === "failed" &&
-      !listed.has(row.key) &&
-      recentFailure(row, now) &&
-      inspected?.has(activityInspectionKey(row)) !== true,
+    (row) => row.status === "failed" && !listed.has(row.key) && recentFailure(row, now) && inspected?.has(activityInspectionKey(row)) !== true,
   );
 };
 
 /** Whether a clock step from `previous` to `now` retires a failure line, needing a repaint. */
-export const widgetFailuresExpire = (
-  rows: readonly ActivityRow[],
-  previous: number,
-  now: number,
-): boolean =>
-  Arr.some(
-    rows,
-    (row) => row.status === "failed" && recentFailure(row, previous) && !recentFailure(row, now),
-  );
+export const widgetFailuresExpire = (rows: readonly ActivityRow[], previous: number, now: number): boolean =>
+  Arr.some(rows, (row) => row.status === "failed" && recentFailure(row, previous) && !recentFailure(row, now));
 
 export function activityWidgetHeight(rows: readonly ActivityRow[], terminalRows: number): number {
   const failures = Arr.countBy(checklist(rows), isFailedEntry);
   return Math.max(1, Math.min(Math.floor(terminalRows / 2), Math.max(8, failures + 4)));
 }
 
-const inSection = (heading: GroupedActivityRow) => (entry: GroupedActivityRow) =>
-  entry.type !== "section" && entry.section === heading.section;
+const inSection = (heading: GroupedActivityRow) => (entry: GroupedActivityRow) => entry.type !== "section" && entry.section === heading.section;
 
 export function activityWidgetSections(
   rows: readonly ActivityRow[],

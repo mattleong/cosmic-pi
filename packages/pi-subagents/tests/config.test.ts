@@ -30,16 +30,8 @@ describe("nesting configuration", () => {
   it("merges each declared field over the scope below it", () => {
     const global = { version: 6, nesting: { maxDepth: 5 } };
     const project = { version: 6, nesting: { maxActiveRuns: 8 } };
-    expect(resolve(global, project).nesting).toEqual({
-      maxDirectChildren: 12,
-      maxDepth: 5,
-      maxActiveRuns: 8,
-    });
-    expect(resolve(global, project, false).nesting).toEqual({
-      maxDirectChildren: 12,
-      maxDepth: 5,
-      maxActiveRuns: 16,
-    });
+    expect(resolve(global, project).nesting).toEqual({ maxDirectChildren: 12, maxDepth: 5, maxActiveRuns: 8 });
+    expect(resolve(global, project, false).nesting).toEqual({ maxDirectChildren: 12, maxDepth: 5, maxActiveRuns: 16 });
   });
 
   it("fails an invalid nesting limit closed with a diagnostic", () => {
@@ -47,23 +39,14 @@ describe("nesting configuration", () => {
       // A fraction is floored.
       [{ maxActiveRuns: 2.5 }, { maxActiveRuns: 2 }, ["global.nesting.maxActiveRuns"]],
       // A value that isn't a number takes the field's most restrictive bound.
-      [
-        { maxDepth: "2", maxActiveRuns: 8 },
-        { maxDepth: 0, maxActiveRuns: 8 },
-        ["global.nesting.maxDepth"],
-      ],
+      [{ maxDepth: "2", maxActiveRuns: 8 }, { maxDepth: 0, maxActiveRuns: 8 }, ["global.nesting.maxDepth"]],
       [{ maxDirectChildren: null }, { maxDirectChildren: 1 }, ["global.nesting.maxDirectChildren"]],
       ["deep", { maxDirectChildren: 1, maxDepth: 0, maxActiveRuns: 1 }, ["global.nesting"]],
       // An unknown key is ignored.
       [{ maxActiveRuns: 8, depth: 2 }, { maxActiveRuns: 8 }, ["global.nesting.<unknown>"]],
     ] as const) {
       const config = resolve({ version: 6, nesting });
-      expect(config.nesting).toEqual({
-        maxDirectChildren: 12,
-        maxDepth: 3,
-        maxActiveRuns: 16,
-        ...expected,
-      });
+      expect(config.nesting).toEqual({ maxDirectChildren: 12, maxDepth: 3, maxActiveRuns: 16, ...expected });
       expect(config.diagnostics).toEqual(diagnostics);
     }
   });
@@ -85,16 +68,8 @@ describe("worktree hook configuration", () => {
       WorktreeRemove: [{ ...prune, scope: "project" }],
       invalidWorktreeCreate: [],
     });
-    expect(resolve(global, project, false).hooks).toEqual({
-      WorktreeCreate: [{ ...install, scope: "global" }],
-      WorktreeRemove: [],
-      invalidWorktreeCreate: [],
-    });
-    expect(resolve({ version: 6 }).hooks).toEqual({
-      WorktreeCreate: [],
-      WorktreeRemove: [],
-      invalidWorktreeCreate: [],
-    });
+    expect(resolve(global, project, false).hooks).toEqual({ WorktreeCreate: [{ ...install, scope: "global" }], WorktreeRemove: [], invalidWorktreeCreate: [] });
+    expect(resolve({ version: 6 }).hooks).toEqual({ WorktreeCreate: [], WorktreeRemove: [], invalidWorktreeCreate: [] });
   });
 
   const malformedHooks = [
@@ -110,10 +85,7 @@ describe("worktree hook configuration", () => {
   it("drops a malformed WorktreeRemove hook while keeping the valid hooks beside it", () => {
     for (const scope of ["global", "project"])
       for (const hook of malformedHooks) {
-        const decoded = subagentConfigDecoder(scope)({
-          version: 6,
-          hooks: { WorktreeRemove: [hook, prune] },
-        });
+        const decoded = subagentConfigDecoder(scope)({ version: 6, hooks: { WorktreeRemove: [hook, prune] } });
         expect(decoded.file.hooks).toEqual({ WorktreeRemove: [prune] });
         expect(decoded.diagnostics).toContain(`${scope}.hooks.WorktreeRemove[0]`);
         expect(decoded.invalidWorktreeCreate).toEqual([]);
@@ -123,20 +95,14 @@ describe("worktree hook configuration", () => {
   it("blocks WorktreeCreate setup on any malformed declaration", () => {
     for (const scope of ["global", "project"])
       for (const hook of malformedHooks) {
-        const decoded = subagentConfigDecoder(scope)({
-          version: 6,
-          hooks: { WorktreeCreate: [install, hook] },
-        });
+        const decoded = subagentConfigDecoder(scope)({ version: 6, hooks: { WorktreeCreate: [install, hook] } });
         expect(decoded.invalidWorktreeCreate).toEqual([`${scope}.hooks.WorktreeCreate[1]`]);
         expect(decoded.diagnostics).toContain(`${scope}.hooks.WorktreeCreate[1]`);
       }
     for (const [hooks, invalid] of [
       ["pnpm install", "global.hooks"],
       [{ WorktreeCreate: install }, "global.hooks.WorktreeCreate"],
-      [
-        { WorktreeCreate: Array.from({ length: 17 }, () => install) },
-        "global.hooks.WorktreeCreate[16+]",
-      ],
+      [{ WorktreeCreate: Array.from({ length: 17 }, () => install) }, "global.hooks.WorktreeCreate[16+]"],
     ] as const) {
       const decoded = subagentConfigDecoder("global")({ version: 6, hooks });
       expect(decoded.invalidWorktreeCreate).toEqual([invalid]);

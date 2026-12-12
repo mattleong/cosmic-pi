@@ -24,9 +24,8 @@ const RecordedUsage = Schema.Struct({
 const decodeRecordedUsage = Schema.decodeUnknownOption(RecordedUsage);
 
 /**
- * Sums every subagent usage entry in the session file, on every /tree branch, as Pi's own totals
- * do: navigating back does not refund what subagents already spent. A forked session keeps the
- * entries on its forked path.
+ * Sums every subagent usage entry in the session file, on every /tree branch, as Pi's own totals do: navigating back does not refund what subagents already
+ * spent. A forked session keeps the entries on its forked path.
  */
 export const restoreSessionUsage = (ctx: ExtensionContext): SubagentUsage =>
   invokeHostCallback(() => {
@@ -47,16 +46,10 @@ const perMillion = (rate: number, tokens: number): number => {
 };
 
 /**
- * Pi's usage cost: components are catalog estimates and the total is the best known figure. A
- * child reports only its total, so components come from the model's base catalog rates, or are
- * zero for a model the catalog doesn't know.
+ * Pi's usage cost: components are catalog estimates and the total is the best known figure. A child reports only its total, so components come from the model's
+ * base catalog rates, or are zero for a model the catalog doesn't know.
  */
-const usageCost = (
-  ctx: ExtensionContext,
-  provider: string,
-  model: string,
-  usage: SubagentUsage,
-): PiUsage["cost"] => {
+const usageCost = (ctx: ExtensionContext, provider: string, model: string, usage: SubagentUsage): PiUsage["cost"] => {
   const rates = invokeHostCallback(() => ctx.modelRegistry.find(provider, model)?.cost, undefined);
   return {
     input: rates ? perMillion(rates.input, usage.input) : 0,
@@ -68,22 +61,15 @@ const usageCost = (
 };
 
 /**
- * Appends settled usage to the session it was spent in as Pi usage entries, which Pi's footer,
- * session stats, and per-model breakdown count. A replaced or reloaded extension context throws,
- * and a write for another session is dropped rather than misattributed.
+ * Appends settled usage to the session it was spent in as Pi usage entries, which Pi's footer, session stats, and per-model breakdown count. A replaced or
+ * reloaded extension context throws, and a write for another session is dropped rather than misattributed.
  */
-export const sessionUsageRecorder = (
-  pi: ExtensionAPI,
-  ctx: ExtensionContext,
-): ((charge: SessionUsageCharge) => void) => {
+export const sessionUsageRecorder = (pi: ExtensionAPI, ctx: ExtensionContext): ((charge: SessionUsageCharge) => void) => {
   const sessionId = invokeHostCallback(() => ctx.sessionManager.getSessionId(), undefined);
   return ({ model: selector, note, usage }) =>
     invokeHostCallback(() => {
       if (sessionId === undefined || ctx.sessionManager.getSessionId() !== sessionId) return;
-      const { provider, model } = splitPiModelSelector(selector) ?? {
-        provider: "unknown",
-        model: selector,
-      };
+      const { provider, model } = splitPiModelSelector(selector) ?? { provider: "unknown", model: selector };
       pi.appendUsage({
         kind: SUBAGENT_USAGE_KIND,
         provider,

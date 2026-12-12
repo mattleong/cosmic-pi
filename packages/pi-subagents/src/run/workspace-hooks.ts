@@ -10,39 +10,30 @@ import { mapWorkspaceError, workspaceErrorText } from "./workspace-binding.ts";
 const MAX_LISTED_CHANGES = 5;
 
 /**
- * Runs the WorktreeCreate hooks at the root of an isolated tree, then requires that they changed
- * only ignored or credential files so dependencies never become part of a proposal or test tree.
- * Setup with an invalid declaration fails before any hook runs, so no tree skips a setup step.
+ * Runs the WorktreeCreate hooks at the root of an isolated tree, then requires that they changed only ignored or credential files so dependencies never become
+ * part of a proposal or test tree. Setup with an invalid declaration fails before any hook runs, so no tree skips a setup step.
  */
-export const runWorktreeCreateHooks = Effect.fn("SubagentWorkspace.runWorktreeCreateHooks")(
-  function* (
-    service: WorkspaceServiceContract,
-    setup: WorktreeCreateSetup,
-    handle: WorkspaceHandle,
-    tree: { readonly preparationId?: string | undefined; readonly runId?: string | undefined },
-  ): Effect.fn.Return<void, SubagentError> {
-    if ("invalid" in setup)
-      return yield* invalid(
-        "workspace_hook_failed",
-        `Workspace setup is misconfigured; fix it and run /reload.\nWorktreeCreate hooks are invalid in the subagents configuration (${Arr.join(setup.invalid, ", ")}).`,
-      );
-    const hooks = setup;
-    if (hooks.length === 0) return undefined;
-    const target = {
-      workspaceId: handle.workspaceId,
-      ownerId: handle.ownerId,
-      preparationId: tree.preparationId,
-    };
-    yield* service
-      .runCreateHooks({ ...target, hooks, runId: tree.runId })
-      .pipe(
-        Effect.mapError((error) => invalid("workspace_hook_failed", workspaceErrorText(error))),
-      );
-    const changed = yield* service.hookChanges(target).pipe(Effect.mapError(mapWorkspaceError));
-    if (changed.length === 0) return undefined;
+export const runWorktreeCreateHooks = Effect.fn("SubagentWorkspace.runWorktreeCreateHooks")(function* (
+  service: WorkspaceServiceContract,
+  setup: WorktreeCreateSetup,
+  handle: WorkspaceHandle,
+  tree: { readonly preparationId?: string | undefined; readonly runId?: string | undefined },
+): Effect.fn.Return<void, SubagentError> {
+  if ("invalid" in setup)
     return yield* invalid(
       "workspace_hook_failed",
-      `Workspace setup changed project files; add its outputs to .gitignore.\nWorktreeCreate hooks changed ${pathList(changed, MAX_LISTED_CHANGES)}.`,
+      `Workspace setup is misconfigured; fix it and run /reload.\nWorktreeCreate hooks are invalid in the subagents configuration (${Arr.join(setup.invalid, ", ")}).`,
     );
-  },
-);
+  const hooks = setup;
+  if (hooks.length === 0) return undefined;
+  const target = { workspaceId: handle.workspaceId, ownerId: handle.ownerId, preparationId: tree.preparationId };
+  yield* service
+    .runCreateHooks({ ...target, hooks, runId: tree.runId })
+    .pipe(Effect.mapError((error) => invalid("workspace_hook_failed", workspaceErrorText(error))));
+  const changed = yield* service.hookChanges(target).pipe(Effect.mapError(mapWorkspaceError));
+  if (changed.length === 0) return undefined;
+  return yield* invalid(
+    "workspace_hook_failed",
+    `Workspace setup changed project files; add its outputs to .gitignore.\nWorktreeCreate hooks changed ${pathList(changed, MAX_LISTED_CHANGES)}.`,
+  );
+});

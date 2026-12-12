@@ -9,19 +9,9 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-import {
-  JsonDocumentStore,
-  JsonObjectFromString,
-  type JsonDocumentStoreContract,
-  type JsonObject,
-} from "../platform/json-document.ts";
+import { JsonDocumentStore, JsonObjectFromString, type JsonDocumentStoreContract, type JsonObject } from "../platform/json-document.ts";
 import { JsonDocumentError, type StreamingHttpError } from "../platform/errors.ts";
-import {
-  StreamingHttpClient,
-  type StreamingHttpRequest,
-  type StreamingHttpResponse,
-  withStreamingJsonBody,
-} from "../platform/streaming-http.ts";
+import { StreamingHttpClient, type StreamingHttpRequest, type StreamingHttpResponse, withStreamingJsonBody } from "../platform/streaming-http.ts";
 
 interface InMemoryDocumentMap {
   readonly get: (path: string) => JsonObject | undefined;
@@ -35,14 +25,8 @@ export interface InMemoryDocuments {
   readonly layer: Layer.Layer<JsonDocumentStore>;
   readonly operations: readonly string[];
   readonly injectBeforeNextUpdate: (update: (current: JsonObject) => JsonObject) => void;
-  readonly blockNextUpdateBeforeCommit: (
-    started: Deferred.Deferred<void>,
-    release: Deferred.Deferred<void>,
-  ) => void;
-  readonly blockNextUpdateAtCommit: (
-    started: Deferred.Deferred<void>,
-    release: Deferred.Deferred<void>,
-  ) => void;
+  readonly blockNextUpdateBeforeCommit: (started: Deferred.Deferred<void>, release: Deferred.Deferred<void>) => void;
+  readonly blockNextUpdateAtCommit: (started: Deferred.Deferred<void>, release: Deferred.Deferred<void>) => void;
 }
 
 interface JsonDocumentUpdateGate {
@@ -68,24 +52,17 @@ const documentView = (stored: Map<string, JsonObject>): InMemoryDocumentMap => (
 const cloneDocument = (operation: string, path: string, document: JsonObject) =>
   Schema.encodeUnknownEffect(JsonObjectFromString)(document).pipe(
     Effect.flatMap((source) => Schema.decodeEffect(JsonObjectFromString)(source)),
-    Effect.mapError(() =>
-      JsonDocumentError.make({ operation, path, message: "Unable to clone JSON document." }),
-    ),
+    Effect.mapError(() => JsonDocumentError.make({ operation, path, message: "Unable to clone JSON document." })),
   );
 
-export function makeInMemoryDocuments(
-  initial: Readonly<Record<string, JsonObject>> = {},
-): InMemoryDocuments {
-  const storedDocuments = new Map(
-    Arr.map(Rec.toEntries(initial), ([path, document]) => [path, cloneInitialDocument(document)]),
-  );
+export function makeInMemoryDocuments(initial: Readonly<Record<string, JsonObject>> = {}): InMemoryDocuments {
+  const storedDocuments = new Map(Arr.map(Rec.toEntries(initial), ([path, document]) => [path, cloneInitialDocument(document)]));
   const documents = documentView(storedDocuments);
   const pathSemaphores = new Map<string, Semaphore.Semaphore>();
   let beforeNextUpdate: ((current: JsonObject) => JsonObject) | undefined;
   let nextUpdateGate: JsonDocumentUpdateGate | undefined;
   const operations: string[] = [];
-  const record = (operation: string, path: string) =>
-    Effect.sync(() => void operations.push(`${operation}:${path}`));
+  const record = (operation: string, path: string) => Effect.sync(() => void operations.push(`${operation}:${path}`));
   const semaphoreFor = (path: string): Semaphore.Semaphore => {
     const existing = pathSemaphores.get(path);
     if (existing !== undefined) return existing;
@@ -97,8 +74,7 @@ export function makeInMemoryDocuments(
     semaphoreFor(path).withPermit(
       Effect.gen(function* () {
         const current = storedDocuments.get(path);
-        const isolated: JsonObject =
-          current === undefined ? {} : yield* cloneDocument("read", path, current);
+        const isolated: JsonObject = current === undefined ? {} : yield* cloneDocument("read", path, current);
         const injected = beforeNextUpdate;
         beforeNextUpdate = undefined;
         const atomicCurrent = injected ? injected(isolated) : isolated;
@@ -123,8 +99,7 @@ export function makeInMemoryDocuments(
       }),
     );
   const service: JsonDocumentStoreContract = {
-    exists: (path) =>
-      record("exists", path).pipe(Effect.andThen(Effect.sync(() => storedDocuments.has(path)))),
+    exists: (path) => record("exists", path).pipe(Effect.andThen(Effect.sync(() => storedDocuments.has(path)))),
     readObject: Effect.fnUntraced(function* (path) {
       yield* record("read", path);
       const value = storedDocuments.get(path);
@@ -134,23 +109,14 @@ export function makeInMemoryDocuments(
     writeObject: (path, document) =>
       record("write", path).pipe(
         Effect.andThen(
-          semaphoreFor(path).withPermit(
-            cloneDocument("write", path, document).pipe(
-              Effect.map((stored) => void storedDocuments.set(path, stored)),
-            ),
-          ),
+          semaphoreFor(path).withPermit(cloneDocument("write", path, document).pipe(Effect.map((stored) => void storedDocuments.set(path, stored)))),
         ),
       ),
     removeObjectIfUnchanged: (path, expected) =>
       semaphoreFor(path).withPermit(
-        record("remove", path).pipe(
-          Effect.map(
-            () => Equal.equals(storedDocuments.get(path), expected) && storedDocuments.delete(path),
-          ),
-        ),
+        record("remove", path).pipe(Effect.map(() => Equal.equals(storedDocuments.get(path), expected) && storedDocuments.delete(path))),
       ),
-    modifyObject: (path, modify) =>
-      record("modify", path).pipe(Effect.andThen(modifyObject(path, modify))),
+    modifyObject: (path, modify) => record("modify", path).pipe(Effect.andThen(modifyObject(path, modify))),
   };
   return {
     documents,
@@ -174,20 +140,13 @@ export interface StreamingHttpTestRequest extends StreamingHttpRequest {
 }
 
 export const streamingHttpTestLayer = (
-  handle: (
-    input: StreamingHttpTestRequest,
-  ) => Effect.Effect<StreamingHttpResponse, StreamingHttpError>,
+  handle: (input: StreamingHttpTestRequest) => Effect.Effect<StreamingHttpResponse, StreamingHttpError>,
 ): Layer.Layer<StreamingHttpClient> => {
-  const requestJsonRawBytes = withStreamingJsonBody((input, encodedJsonBody) =>
-    handle({ ...input, encodedJsonBody }),
-  );
+  const requestJsonRawBytes = withStreamingJsonBody((input, encodedJsonBody) => handle({ ...input, encodedJsonBody }));
   return Layer.succeed(StreamingHttpClient, StreamingHttpClient.of({ requestJsonRawBytes }));
 };
 
-export const streamingHttpResponse = (
-  status: number,
-  rawBody: StreamingHttpResponse["rawBody"],
-): StreamingHttpResponse => ({
+export const streamingHttpResponse = (status: number, rawBody: StreamingHttpResponse["rawBody"]): StreamingHttpResponse => ({
   status,
   rawBody,
   discardRawBody: rawBody.pipe(Stream.runDrain),
@@ -200,10 +159,7 @@ interface LifecycleProbe {
   readonly layer: Layer.Layer<never>;
 }
 
-export function makeLifecycleProbe(
-  acquiredEvent = "acquired",
-  releasedEvent = "released",
-): LifecycleProbe {
+export function makeLifecycleProbe(acquiredEvent = "acquired", releasedEvent = "released"): LifecycleProbe {
   const events: string[] = [];
   let acquiredCount = 0;
   let releasedCount = 0;
@@ -220,12 +176,7 @@ export function makeLifecycleProbe(
         }),
     ),
   );
-  return {
-    events,
-    acquired: () => acquiredCount,
-    released: () => releasedCount,
-    layer,
-  };
+  return { events, acquired: () => acquiredCount, released: () => releasedCount, layer };
 }
 
 interface CapturedLogger {
@@ -258,14 +209,5 @@ export function makeCapturedTracer(): CapturedTracer {
   return { spans, layer: Layer.succeed(Tracer.Tracer, tracer) };
 }
 
-export const capturedTelemetrySnapshot = (capture: {
-  readonly entries?: readonly unknown[];
-  readonly spans?: readonly Tracer.NativeSpan[];
-}): string =>
-  JSON.stringify({
-    entries: capture.entries ?? [],
-    spans: Arr.map(capture.spans ?? [], (span) => ({
-      name: span.name,
-      attributes: [...span.attributes],
-    })),
-  });
+export const capturedTelemetrySnapshot = (capture: { readonly entries?: readonly unknown[]; readonly spans?: readonly Tracer.NativeSpan[] }): string =>
+  JSON.stringify({ entries: capture.entries ?? [], spans: Arr.map(capture.spans ?? [], (span) => ({ name: span.name, attributes: [...span.attributes] })) });

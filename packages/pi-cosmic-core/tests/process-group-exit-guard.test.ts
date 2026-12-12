@@ -9,18 +9,12 @@ import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 import { vi } from "vitest";
-import {
-  confirmProcessGroupExit,
-  guardProcessGroupAtHostExit,
-  signalProcessGroup,
-} from "../index.ts";
+import { confirmProcessGroupExit, guardProcessGroupAtHostExit, signalProcessGroup } from "../index.ts";
 import { spawnIpcChild } from "../src/testing/ipc-child.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
 
-const childScript = fileURLToPath(
-  new URL("./fixtures/process-group-exit-guard-child.ts", import.meta.url),
-);
+const childScript = fileURLToPath(new URL("./fixtures/process-group-exit-guard-child.ts", import.meta.url));
 
 const hostExit = (mode: "guarded" | "released") =>
   Effect.gen(function* () {

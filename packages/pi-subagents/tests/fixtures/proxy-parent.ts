@@ -8,36 +8,24 @@ import { vi } from "vitest";
 import { registerSubagentApplication } from "../../src/application/register.ts";
 import type { BackendDriver, BackendEvent, BackendLaunchRequest } from "../../src/backend/model.ts";
 import { SubagentBackendRegistry } from "../../src/backend/service.ts";
-import type {
-  LocalPiChildIpcChannel,
-  LocalPiChildIpcHandlers,
-} from "../../src/boundary/local-pi-ipc.ts";
+import type { LocalPiChildIpcChannel, LocalPiChildIpcHandlers } from "../../src/boundary/local-pi-ipc.ts";
 import * as ApplicationLayers from "../../src/layer.ts";
 import { SubagentService, type SubagentServiceOptions } from "../../src/run/service.ts";
 import { fakeWriterLeaseLayer, profileLayerFor } from "../run/fixtures/service-harness.ts";
 
 /**
- * Registers the root application on `host` and starts `ctx`'s session, returning the layer options
- * it activated with. The scope's close shuts the session down, then restores the layer.
+ * Registers the root application on `host` and starts `ctx`'s session, returning the layer options it activated with. The scope's close shuts the session down,
+ * then restores the layer.
  */
-export const activateRoot = (
-  host: Pick<ReturnType<typeof recordingExtensionHost>, "pi" | "emit">,
-  ctx: ExtensionContext,
-  directory: string,
-) =>
+export const activateRoot = (host: Pick<ReturnType<typeof recordingExtensionHost>, "pi" | "emit">, ctx: ExtensionContext, directory: string) =>
   Effect.gen(function* () {
     const captured: ApplicationLayers.SubagentLayerOptions[] = [];
     const makeLayer = ApplicationLayers.subagentApplicationLayer;
-    const capture = vi
-      .spyOn(ApplicationLayers, "subagentApplicationLayer")
-      .mockImplementation((options) => {
-        captured.push(options);
-        return makeLayer(options);
-      });
-    registerSubagentApplication(host.pi, {
-      loadSettings: () => Promise.resolve(),
-      getAgentDirectory: () => directory,
+    const capture = vi.spyOn(ApplicationLayers, "subagentApplicationLayer").mockImplementation((options) => {
+      captured.push(options);
+      return makeLayer(options);
     });
+    registerSubagentApplication(host.pi, { loadSettings: () => Promise.resolve(), getAgentDirectory: () => directory });
     yield* Effect.addFinalizer(() =>
       Effect.tryPromise(() => Promise.resolve(host.emit("session_shutdown", ctx))).pipe(
         Effect.ignore,
@@ -50,10 +38,7 @@ export const activateRoot = (
     return activation;
   });
 
-/**
- * A child's IPC channel that offers each proxy request to its run's backend events, answering
- * whichever listener is attached when the response arrives.
- */
+/** A child's IPC channel that offers each proxy request to its run's backend events, answering whichever listener is attached when the response arrives. */
 export const proxyIpcChannel = (offer: (event: BackendEvent) => void): LocalPiChildIpcChannel => {
   let listener: LocalPiChildIpcHandlers | undefined;
   return {
@@ -70,13 +55,7 @@ export const proxyIpcChannel = (offer: (event: BackendEvent) => void): LocalPiCh
           ...contact,
           respond: (ok, payloadJson) =>
             Effect.sync(() => {
-              listener?.onControl({
-                channel: "pi-subagents",
-                type: "proxy_response",
-                requestId: contact.requestId,
-                ok,
-                payloadJson,
-              });
+              listener?.onControl({ channel: "pi-subagents", type: "proxy_response", requestId: contact.requestId, ok, payloadJson });
             }),
         });
       }),
@@ -84,19 +63,12 @@ export const proxyIpcChannel = (offer: (event: BackendEvent) => void): LocalPiCh
 };
 
 /**
- * A backend whose runs are inert live Pi children: each reports `run_started`, records its
- * steering input, and lets the test offer events on its authenticated channel.
+ * A backend whose runs are inert live Pi children: each reports `run_started`, records its steering input, and lets the test offer events on its authenticated
+ * channel.
  */
-export const proxyBackend = (
-  sessionFor: (launch: BackendLaunchRequest, index: number) => SessionManager = (launch) =>
-    SessionManager.inMemory(launch.cwd),
-) => {
+export const proxyBackend = (sessionFor: (launch: BackendLaunchRequest, index: number) => SessionManager = (launch) => SessionManager.inMemory(launch.cwd)) => {
   const launches: BackendLaunchRequest[] = [];
-  const controls: Array<{
-    readonly runId: string;
-    readonly steered: string[];
-    readonly offer: (event: BackendEvent) => void;
-  }> = [];
+  const controls: Array<{ readonly runId: string; readonly steered: string[]; readonly offer: (event: BackendEvent) => void }> = [];
   const driver: BackendDriver = {
     preflight: () => Effect.void,
     spawn: (launch) =>
@@ -104,11 +76,7 @@ export const proxyBackend = (
         Effect.gen(function* () {
           const events = yield* Queue.unbounded<BackendEvent, Cause.Done>();
           const session = sessionFor(launch, launches.length);
-          const control = {
-            runId: launch.runId,
-            steered: new Array<string>(),
-            offer: (event: BackendEvent) => void Queue.offerUnsafe(events, event),
-          };
+          const control = { runId: launch.runId, steered: new Array<string>(), offer: (event: BackendEvent) => void Queue.offerUnsafe(events, event) };
           launches.push(launch);
           controls.push(control);
           return {
@@ -124,8 +92,7 @@ export const proxyBackend = (
                 sessionId: session.getSessionId(),
                 sessionFile: session.getSessionFile(),
               }),
-              start: (_message: string, assignmentEpoch: number) =>
-                Effect.sync(() => control.offer({ type: "run_started", assignmentEpoch })),
+              start: (_message: string, assignmentEpoch: number) => Effect.sync(() => control.offer({ type: "run_started", assignmentEpoch })),
               steer: (message: string) => Effect.sync(() => void control.steered.push(message)),
               interrupt: Effect.void,
               reply: () => Effect.void,
@@ -140,13 +107,5 @@ export const proxyBackend = (
 };
 
 /** The run service over a proxy backend, as a root session composes it. */
-export const proxyServiceLayer = (
-  options: SubagentServiceOptions,
-  backend: ReturnType<typeof proxyBackend>,
-  profiles = profileLayerFor({}),
-) =>
-  SubagentService.layer(options).pipe(
-    Layer.provideMerge(backend.layer),
-    Layer.provideMerge(profiles),
-    Layer.provide(fakeWriterLeaseLayer()),
-  );
+export const proxyServiceLayer = (options: SubagentServiceOptions, backend: ReturnType<typeof proxyBackend>, profiles = profileLayerFor({})) =>
+  SubagentService.layer(options).pipe(Layer.provideMerge(backend.layer), Layer.provideMerge(profiles), Layer.provide(fakeWriterLeaseLayer()));

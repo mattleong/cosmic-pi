@@ -38,16 +38,8 @@ describe("questionnaire reducer", () => {
   it("builds stable choice and custom answer details", () => {
     let state = createQuestionnaireState(request);
     state = reduceQuestionnaire(state, { type: "select-one", question: 0, choice: 1 });
-    state = reduceQuestionnaire(state, {
-      type: "set-note",
-      question: 0,
-      note: "Prefer its timezone API.",
-    });
-    state = reduceQuestionnaire(state, {
-      type: "set-custom",
-      question: 1,
-      text: "Run the smoke suite.",
-    });
+    state = reduceQuestionnaire(state, { type: "set-note", question: 0, note: "Prefer its timezone API." });
+    state = reduceQuestionnaire(state, { type: "set-custom", question: 1, text: "Run the smoke suite." });
 
     expect(isQuestionnaireComplete(state)).toBe(true);
     expect(Arr.map(state.drafts, (draft) => draft.answer)).toEqual([
@@ -57,13 +49,7 @@ describe("questionnaire reducer", () => {
     expect(submitQuestionnaire(state)).toEqual({
       outcome: "submitted",
       answers: [
-        {
-          key: "library",
-          kind: "choices",
-          values: ["luxon"],
-          labels: ["Luxon"],
-          note: "Prefer its timezone API.",
-        },
+        { key: "library", kind: "choices", values: ["luxon"], labels: ["Luxon"], note: "Prefer its timezone API." },
         { key: "checks", kind: "custom", text: "Run the smoke suite." },
       ],
     });
@@ -72,18 +58,11 @@ describe("questionnaire reducer", () => {
   it("tracks multi-select order by authored choice order and retains a separate note", () => {
     let state = createQuestionnaireState(request);
     state = reduceQuestionnaire(state, { type: "select-one", question: 0, choice: 0 });
-    state = reduceQuestionnaire(state, {
-      type: "set-note",
-      question: 1,
-      note: "Run both in CI.",
-    });
+    state = reduceQuestionnaire(state, { type: "set-note", question: 1, note: "Run both in CI." });
     state = reduceQuestionnaire(state, { type: "toggle-many", question: 1, choice: 1 });
     state = reduceQuestionnaire(state, { type: "toggle-many", question: 1, choice: 0 });
     expect(isQuestionnaireComplete(state)).toBe(true);
-    expect(state.drafts[1]?.answer).toEqual({
-      kind: "choices",
-      values: ["unit", "integration"],
-    });
+    expect(state.drafts[1]?.answer).toEqual({ kind: "choices", values: ["unit", "integration"] });
     expect(submitQuestionnaire(state)?.answers[1]).toEqual({
       key: "checks",
       kind: "choices",
@@ -95,18 +74,11 @@ describe("questionnaire reducer", () => {
     state = reduceQuestionnaire(state, { type: "toggle-many", question: 1, choice: 0 });
     expect(isQuestionnaireComplete(state)).toBe(false);
     state = reduceQuestionnaire(state, { type: "toggle-many", question: 1, choice: 0 });
-    expect(submitQuestionnaire(state)?.answers[1]).toMatchObject({
-      values: ["unit"],
-      note: "Run both in CI.",
-    });
+    expect(submitQuestionnaire(state)?.answers[1]).toMatchObject({ values: ["unit"], note: "Run both in CI." });
   });
 
   it("requires every question and discards drafts on cancellation", () => {
-    const state = reduceQuestionnaire(createQuestionnaireState(request), {
-      type: "select-one",
-      question: 0,
-      choice: 0,
-    });
+    const state = reduceQuestionnaire(createQuestionnaireState(request), { type: "select-one", question: 0, choice: 0 });
     expect(isQuestionnaireComplete(state)).toBe(false);
     expect(submitQuestionnaire(state)).toBeUndefined();
     expect(cancelQuestionnaire()).toEqual({ outcome: "cancelled", answers: [] });

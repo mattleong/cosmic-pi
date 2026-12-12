@@ -3,9 +3,7 @@ import { maskIdentifier } from "pi-cosmic-core/security";
 import { formatTimestampOrNever, USAGE_URL } from "./format.ts";
 import type { OpenAIProjection } from "./projection.ts";
 
-/**
- * Usage diagnostics as `Name: value` facts; its settings and the current model show elsewhere.
- */
+/** Usage diagnostics as `Name: value` facts; its settings and the current model show elsewhere. */
 export function usageDiagnosticLines(state: OpenAIProjection, cwd: string): string[] {
   return [
     `Model eligible: ${state.eligible ? "yes" : "no"}`,

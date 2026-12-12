@@ -9,18 +9,8 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
 const cases = [
-  {
-    name: "bash",
-    args: { command: "printf 'FIRST_COMMAND\\n'\nprintf 'LAST_COMMAND\\n'" },
-    output: "first log\nlast log",
-    retained: "last log",
-  },
-  {
-    name: "read",
-    args: { path: "/project/source.ts" },
-    output: "const first = 1;\nconst last = 2;",
-    retained: "const last",
-  },
+  { name: "bash", args: { command: "printf 'FIRST_COMMAND\\n'\nprintf 'LAST_COMMAND\\n'" }, output: "first log\nlast log", retained: "last log" },
+  { name: "read", args: { path: "/project/source.ts" }, output: "const first = 1;\nconst last = 2;", retained: "const last" },
   {
     name: "write",
     args: { path: "/project/source.ts", content: "const first = 1;\nconst last = 2;" },
@@ -29,36 +19,16 @@ const cases = [
   },
   {
     name: "edit",
-    args: {
-      path: "/project/source.ts",
-      edits: Array.from({ length: 5 }, (_, index) => ({
-        oldText: `OLD_${index}`,
-        newText: `NEW_${index}`,
-      })),
-    },
+    args: { path: "/project/source.ts", edits: Array.from({ length: 5 }, (_, index) => ({ oldText: `OLD_${index}`, newText: `NEW_${index}` })) },
     output: "Successfully replaced text in /project/source.ts.",
     retained: "NEW_4",
   },
-  {
-    name: "grep",
-    args: { pattern: "needle", path: "/project", context: 2 },
-    output: "source.ts:1:needle\nsource.ts:2:tail",
-    retained: "tail",
-  },
-  {
-    name: "find",
-    args: { pattern: "*.ts", path: "/project" },
-    output: "src/first.ts\nsrc/last.ts",
-    retained: "last.ts",
-  },
+  { name: "grep", args: { pattern: "needle", path: "/project", context: 2 }, output: "source.ts:1:needle\nsource.ts:2:tail", retained: "tail" },
+  { name: "find", args: { pattern: "*.ts", path: "/project" }, output: "src/first.ts\nsrc/last.ts", retained: "last.ts" },
   { name: "ls", args: { path: "/project" }, output: "first.ts\nlast.ts", retained: "last.ts" },
 ] as const;
 
-function builtin(
-  name: BuiltinCompactTool,
-  mode: "off" | "on" | "border" = "off",
-  style: "compact" | "preview" = "compact",
-) {
+function builtin(name: BuiltinCompactTool, mode: "off" | "on" | "border" = "off", style: "compact" | "preview" = "compact") {
   applyPresentationSettings({ toolCallBackground: mode, toolCallCollapsedStyle: style });
   const renderers = builtinRenderers(name, true);
   return createToolPresentationHarness(renderers!);
@@ -90,12 +60,8 @@ describe("registered builtin presentation", () => {
           harness.result(textResult(fixture.output, {}), { expanded });
           const text = plain(harness.render(100));
           expect(Fn.pipe(text, Str.includes(fixture.retained))).toBe(expanded);
-          for (const marker of sourceMarkers(fixture.name))
-            expect(!expanded || Fn.pipe(text, Str.includes(marker))).toBe(true);
-          for (const width of [16, 40])
-            expect(Arr.every(harness.render(width), (line) => visibleWidth(line) <= width)).toBe(
-              true,
-            );
+          for (const marker of sourceMarkers(fixture.name)) expect(!expanded || Fn.pipe(text, Str.includes(marker))).toBe(true);
+          for (const width of [16, 40]) expect(Arr.every(harness.render(width), (line) => visibleWidth(line) <= width)).toBe(true);
           harness.invalidate();
         }
       }
@@ -111,10 +77,7 @@ describe("registered builtin presentation", () => {
     for (const style of ["compact", "preview"] as const) {
       const harness = builtin("read", "off", style);
       const image = { type: "image" as const, data: "NATIVE_IMAGE_BYTES", mimeType: "image/png" };
-      const value = {
-        content: [{ type: "text" as const, text: "image companion" }, image],
-        details: {},
-      };
+      const value = { content: [{ type: "text" as const, text: "image companion" }, image], details: {} };
       harness.call({ path: "photo.png" }, { expanded: true });
       harness.result(value, { expanded: true });
       const text = plain(harness.render());

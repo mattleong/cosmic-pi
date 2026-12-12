@@ -6,10 +6,7 @@ import { stripTerminalControls } from "pi-cosmic-core/security";
 // A heading's tag: two or more blank columns, then `▸` and an optional label, ending the row.
 const HEADING_TAG = /\s{2,}▸(?: (?<label>[^▸]+))?$/u;
 
-/**
- * The tag that ends a drawn row: its label, `""` for a bare `▸`, or undefined when the row has
- * none. Rows that start with `▸` are stand-ins, not tags.
- */
+/** The tag that ends a drawn row: its label, `""` for a bare `▸`, or undefined when the row has none. Rows that start with `▸` are stand-ins, not tags. */
 export function expansionTag(row: string): string | undefined {
   const text = Str.trimEnd(stripTerminalControls(row));
   if (Fn.pipe(Str.trim(text), Str.startsWith("▸"))) return undefined;
@@ -17,10 +14,7 @@ export function expansionTag(row: string): string | undefined {
   return match ? Str.trim(match.groups?.["label"] ?? "") : undefined;
 }
 
-/**
- * Every place drawn rows offer expansion, as the label each names (`""` for a bare `▸`): a
- * heading's tag, or a `▸ label` row such as a clipped body's stand-in.
- */
+/** Every place drawn rows offer expansion, as the label each names (`""` for a bare `▸`): a heading's tag, or a `▸ label` row such as a clipped body's stand-in. */
 export function expansionOffers(rows: readonly string[]): string[] {
   const lines: string[] = Arr.flatMap(rows, (row) => Str.split(row, "\n"));
   return Arr.flatMap(lines, (row): string[] => {

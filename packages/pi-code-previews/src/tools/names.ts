@@ -3,21 +3,9 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
-export const CORE_CODE_PREVIEW_TOOLS = [
-  "bash",
-  "read",
-  "write",
-  "edit",
-  "grep",
-  "find",
-  "ls",
-] as const;
+export const CORE_CODE_PREVIEW_TOOLS = ["bash", "read", "write", "edit", "grep", "find", "ls"] as const;
 
-export const ALL_CODE_PREVIEW_TOOLS = [
-  ...CORE_CODE_PREVIEW_TOOLS,
-  "codemode",
-  "tool_search",
-] as const;
+export const ALL_CODE_PREVIEW_TOOLS = [...CORE_CODE_PREVIEW_TOOLS, "codemode", "tool_search"] as const;
 
 export type CodePreviewToolName = (typeof ALL_CODE_PREVIEW_TOOLS)[number];
 
@@ -30,15 +18,11 @@ export function toolToggleId(tool: CodePreviewToolName): string {
 }
 
 export function parseToolToggleId(id: string): CodePreviewToolName | undefined {
-  const tool = Fn.pipe(id, Str.startsWith(CODE_PREVIEW_TOOL_TOGGLE_ID_PREFIX))
-    ? Fn.pipe(id, Str.slice(CODE_PREVIEW_TOOL_TOGGLE_ID_PREFIX.length))
-    : "";
+  const tool = Fn.pipe(id, Str.startsWith(CODE_PREVIEW_TOOL_TOGGLE_ID_PREFIX)) ? Fn.pipe(id, Str.slice(CODE_PREVIEW_TOOL_TOGGLE_ID_PREFIX.length)) : "";
   return isCodePreviewToolName(tool) ? tool : undefined;
 }
 
-export function parseCodePreviewTools(
-  raw: string | undefined,
-): Set<CodePreviewToolName> | undefined {
+export function parseCodePreviewTools(raw: string | undefined): Set<CodePreviewToolName> | undefined {
   const trimmed = raw && Str.trim(raw);
   if (!trimmed) return undefined;
   if (Str.toLowerCase(trimmed) === "none") return new Set();

@@ -1,17 +1,9 @@
 import assert from "node:assert/strict";
-import type {
-  AgentToolResult,
-  ExtensionAPI,
-  ToolInfo,
-  ToolRenderers,
-} from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionAPI, ToolInfo, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { afterEach, it } from "vitest";
 import { extensionApiFixture, plainTheme } from "pi-cosmic-core/testing";
-import {
-  answerToolRendererLookups,
-  lookupToolRenderers,
-} from "../../src/application/renderer-lookup";
+import { answerToolRendererLookups, lookupToolRenderers } from "../../src/application/renderer-lookup";
 import {
   CodePreviewPresentationOwner,
   createCodePreviewRendererLookup,
@@ -23,20 +15,12 @@ import { defaultCodePreviewSettings } from "../../src/config/defaults";
 import { setCodePreviewSettings } from "../../src/config/state";
 import { getCodePreviewToolStatuses } from "../../src/tools/status";
 import { createToolPresentationHarness, renderContextFixture } from "../../testing";
-import {
-  builtinToolInfo as info,
-  inertScheduler as scheduler,
-  presentationResolver,
-  setPlainPreviewSettings,
-} from "../support/renderer-host";
+import { builtinToolInfo as info, inertScheduler as scheduler, presentationResolver, setPlainPreviewSettings } from "../support/renderer-host";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
-const downstream: ToolRenderers = {
-  renderCall: () => new Text("DOWNSTREAM CALL", 0, 0),
-  renderResult: () => new Text("DOWNSTREAM RESULT", 0, 0),
-};
+const downstream: ToolRenderers = { renderCall: () => new Text("DOWNSTREAM CALL", 0, 0), renderResult: () => new Text("DOWNSTREAM RESULT", 0, 0) };
 const manager: ReturnType<ExtensionAPI["getCommands"]>[number] = {
   name: "mcp",
   source: "extension",
@@ -46,14 +30,9 @@ const manager: ReturnType<ExtensionAPI["getCommands"]>[number] = {
 afterEach(() => setCodePreviewSettings(defaultCodePreviewSettings));
 
 it("keeps foreign and unrelated renderers, calls next once, and never inspects execution fields", () => {
-  const { resolver } = presentationResolver(
-    {
-      getAllTools: () => [
-        { ...info("read"), sourceInfo: { ...info("read").sourceInfo, source: "foreign" } },
-      ],
-    },
-    ["read"],
-  );
+  const { resolver } = presentationResolver({ getAllTools: () => [{ ...info("read"), sourceInfo: { ...info("read").sourceInfo, source: "foreign" } }] }, [
+    "read",
+  ]);
   const foreign = Object.defineProperty({ ...downstream }, "execute", {
     get: () => {
       throw new Error("private definition access");
@@ -91,12 +70,7 @@ it("native tool search rejects foreign, misspelled, inline, duplicate, and missi
     [info("tool_search", "builtin:tool_search")],
     [info("tool_search", "builtin:tool-search/extra")],
     [{ ...native, sourceInfo: { ...native.sourceInfo, source: "foreign" } }],
-    [
-      {
-        ...native,
-        sourceInfo: { ...native.sourceInfo, source: "inline", path: "<inline:tool-search>" },
-      },
-    ],
+    [{ ...native, sourceInfo: { ...native.sourceInfo, source: "inline", path: "<inline:tool-search>" } }],
     [native, native],
   ]) {
     tools = rejected;
@@ -113,40 +87,23 @@ it("native tool search rejects foreign, misspelled, inline, duplicate, and missi
   publishPreviewToolStatuses(capturePreviewHostTools(pi), new Set(["tool_search"]), new Set());
   assert.equal(getCodePreviewToolStatuses().get("tool_search")?.state, "installed");
   setCodePreviewSettings({ ...defaultCodePreviewSettings, tools: [] });
-  assert.notEqual(
-    resolver("tool_search", () => downstream)?.renderCall,
-    downstream.renderCall,
-    "selection remains captured until replacement",
-  );
+  assert.notEqual(resolver("tool_search", () => downstream)?.renderCall, downstream.renderCall, "selection remains captured until replacement");
   owner.retire();
   const excluded = new CodePreviewPresentationOwner();
   excluded.publish("/next", new Set(), scheduler);
-  assert.equal(
-    createCodePreviewRendererResolver(
-      pi,
-      () => excluded,
-      new Set(),
-    )("tool_search", () => downstream)?.renderCall,
-    downstream.renderCall,
-  );
+  assert.equal(createCodePreviewRendererResolver(pi, () => excluded, new Set())("tool_search", () => downstream)?.renderCall, downstream.renderCall);
   excluded.retire();
 });
 
 it("requires exact native sources and a unique builtin MCP manager for missing history", () => {
   let tools = [info("codemode", "builtin:other"), info("mcp__docs__lookup", "builtin:other")];
   let commands = [manager];
-  const { resolver } = presentationResolver({
-    getAllTools: () => tools,
-    getCommands: () => commands,
-  });
+  const { resolver } = presentationResolver({ getAllTools: () => tools, getCommands: () => commands });
   assert.equal(resolver("codemode", () => downstream)?.renderCall, downstream.renderCall);
   assert.equal(resolver("mcp__docs__lookup", () => downstream)?.renderCall, downstream.renderCall);
   assert.equal(resolver("mcp__missing__history", () => downstream)?.renderShell, "self");
   commands = [manager, manager];
-  assert.equal(
-    resolver("mcp__missing__history", () => downstream)?.renderCall,
-    downstream.renderCall,
-  );
+  assert.equal(resolver("mcp__missing__history", () => downstream)?.renderCall, downstream.renderCall);
   tools = [info("codemode")];
   assert.equal(resolver("codemode", () => downstream)?.renderShell, "self");
 });
@@ -156,12 +113,8 @@ it("claims registered MCP definitions only from the exact builtin MCP source", (
   let tools: ToolInfo[] = [];
   let commands = [manager];
   for (const ready of [false, true]) {
-    const { owner, resolver } = presentationResolver(
-      { getAllTools: () => tools, getCommands: () => commands },
-      ready ? [] : undefined,
-    );
-    const claims = (toolName: string) =>
-      resolver(toolName, () => downstream)?.renderCall !== downstream.renderCall;
+    const { owner, resolver } = presentationResolver({ getAllTools: () => tools, getCommands: () => commands }, ready ? [] : undefined);
+    const claims = (toolName: string) => resolver(toolName, () => downstream)?.renderCall !== downstream.renderCall;
     for (const [source, path] of [
       ["foreign", "builtin:mcp"],
       ["foreign", "<inline:foreign>"],
@@ -186,31 +139,17 @@ it("claims registered MCP definitions only from the exact builtin MCP source", (
 });
 
 it("compact/off ready rows keep output when each slot is resolved separately", () => {
-  setPlainPreviewSettings({
-    toolCallCollapsedStyle: "compact",
-    toolCallBackground: "off",
-    tools: ["bash"],
-  });
+  setPlainPreviewSettings({ toolCallCollapsedStyle: "compact", toolCallBackground: "off", tools: ["bash"] });
   const { owner, resolver } = presentationResolver({ getAllTools: () => [info("bash")] }, ["bash"]);
   const args = { command: "echo exact" };
   const state = {};
-  const call = resolver("bash", () => downstream)!.renderCall!(
-    args,
-    plainTheme,
-    renderContextFixture({ args, state, executionStarted: true }),
-  );
+  const call = resolver("bash", () => downstream)!.renderCall!(args, plainTheme, renderContextFixture({ args, state, executionStarted: true }));
   call.render(100);
   const result = resolver("bash", () => downstream)!.renderResult!(
     { content: [{ type: "text", text: "COMPLETE OUTPUT" }], details: {} },
     { expanded: true, isPartial: false },
     plainTheme,
-    renderContextFixture({
-      args,
-      state,
-      executionStarted: true,
-      expanded: true,
-      isPartial: false,
-    }),
+    renderContextFixture({ args, state, executionStarted: true, expanded: true, isPartial: false }),
   );
   assert.match(Arr.join(result.render(100), "\n"), /COMPLETE OUTPUT/);
   owner.retire();
@@ -219,12 +158,7 @@ it("compact/off ready rows keep output when each slot is resolved separately", (
 it("a lookup draws a previewed builtin without Pi's resolver, and declines foreign or retired owners", () => {
   setPlainPreviewSettings({ tools: ["bash"] });
   const { pi, owner } = presentationResolver(
-    {
-      getAllTools: () => [
-        info("bash"),
-        { ...info("read"), sourceInfo: { ...info("read").sourceInfo, source: "foreign" } },
-      ],
-    },
+    { getAllTools: () => [info("bash"), { ...info("read"), sourceInfo: { ...info("read").sourceInfo, source: "foreign" } }] },
     ["bash", "read"],
   );
   answerToolRendererLookups(
@@ -246,34 +180,16 @@ it("a lookup draws a previewed builtin without Pi's resolver, and declines forei
 });
 
 it("new rows keep origin-owner appearance and tool selection until the next session", () => {
-  setPlainPreviewSettings({
-    toolCallCollapsedStyle: "compact",
-    toolCallBackground: "off",
-    tools: ["bash", "codemode"],
-  });
+  setPlainPreviewSettings({ toolCallCollapsedStyle: "compact", toolCallBackground: "off", tools: ["bash", "codemode"] });
   const pi = extensionApiFixture({
-    getAllTools: () => [
-      info("bash"),
-      info("codemode"),
-      { ...info("mcp__docs__lookup"), namespace: { name: "mcp__docs" } },
-    ],
+    getAllTools: () => [info("bash"), info("codemode"), { ...info("mcp__docs__lookup"), namespace: { name: "mcp__docs" } }],
     getCommands: () => [],
   });
   let owner = new CodePreviewPresentationOwner();
   owner.publish("/project", new Set(["bash", "codemode"]), scheduler);
   const resolver = createCodePreviewRendererResolver(pi, () => owner, new Set());
-  const fixtures: Array<{
-    name: string;
-    args: object;
-    result: AgentToolResult<unknown>;
-    marker: string;
-  }> = [
-    {
-      name: "bash",
-      args: { command: "echo exact" },
-      result: { content: [{ type: "text", text: "COMPLETE OUTPUT" }], details: {} },
-      marker: "COMPLETE OUTPUT",
-    },
+  const fixtures: Array<{ name: string; args: object; result: AgentToolResult<unknown>; marker: string }> = [
+    { name: "bash", args: { command: "echo exact" }, result: { content: [{ type: "text", text: "COMPLETE OUTPUT" }], details: {} }, marker: "COMPLETE OUTPUT" },
     {
       name: "codemode",
       args: { code: "text('EXACT_SOURCE');" },
@@ -289,10 +205,7 @@ it("new rows keep origin-owner appearance and tool selection until the next sess
     {
       name: "mcp__docs__lookup",
       args: { query: "guide" },
-      result: {
-        content: [{ type: "text", text: "COMPLETE MCP OUTPUT" }],
-        details: { server: "docs", tool: "lookup" },
-      },
+      result: { content: [{ type: "text", text: "COMPLETE MCP OUTPUT" }], details: { server: "docs", tool: "lookup" } },
       marker: "COMPLETE MCP OUTPUT",
     },
   ];
@@ -302,17 +215,10 @@ it("new rows keep origin-owner appearance and tool selection until the next sess
     harness.result(fixture.result);
     return harness;
   });
-  setPlainPreviewSettings({
-    toolCallCollapsedStyle: "preview",
-    toolCallBackground: "border",
-    tools: ["codemode"],
-  });
+  setPlainPreviewSettings({ toolCallCollapsedStyle: "preview", toolCallBackground: "border", tools: ["codemode"] });
   for (const [index, fixture] of fixtures.entries()) {
     old[index]!.invalidate();
-    assert.equal(
-      Fn.pipe(Arr.join(old[index]!.render(120), "\n"), Str.includes(fixture.marker)),
-      false,
-    );
+    assert.equal(Fn.pipe(Arr.join(old[index]!.render(120), "\n"), Str.includes(fixture.marker)), false);
     const fresh = createToolPresentationHarness(resolver(fixture.name, () => downstream)!);
     fresh.call(fixture.args);
     fresh.result(fixture.result);

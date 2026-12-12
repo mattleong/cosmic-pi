@@ -5,19 +5,12 @@ import * as Layer from "effect/Layer";
 import * as MutableRef from "effect/MutableRef";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import {
-  runBoundedProcessNode,
-  type BoundedProcessError,
-  type BoundedProcessResult,
-} from "pi-cosmic-core/platform/process";
+import { runBoundedProcessNode, type BoundedProcessError, type BoundedProcessResult } from "pi-cosmic-core/platform/process";
 
-export class SharpError extends Schema.TaggedError<SharpError, { readonly brand: unique symbol }>()(
-  "SharpError",
-  {
-    operation: Schema.Literals(["decode", "unavailable"]),
-    message: Schema.String,
-  },
-) {}
+export class SharpError extends Schema.TaggedError<SharpError, { readonly brand: unique symbol }>()("SharpError", {
+  operation: Schema.Literals(["decode", "unavailable"]),
+  message: Schema.String,
+}) {}
 
 interface SharpMetadata {
   readonly format?: string;
@@ -29,40 +22,26 @@ export interface SharpAdapterContract {
 
 const maximumInputBytes = 60 * 1024 * 1024;
 const maximumOutputBytes = 128;
-const metadataSchema = Schema.fromJsonString(
-  Schema.Struct({ format: Schema.Literals(["png", "jpeg", "jpg", "webp", "gif"]) }),
-);
+const metadataSchema = Schema.fromJsonString(Schema.Struct({ format: Schema.Literals(["png", "jpeg", "jpg", "webp", "gif"]) }));
 const decodeMetadata = Schema.decodeUnknownEffect(metadataSchema, { onExcessProperty: "error" });
-const decodeError = () =>
-  SharpError.make({ operation: "decode", message: "Image data is not readable." });
+const decodeError = () => SharpError.make({ operation: "decode", message: "Image data is not readable." });
 const unavailableError = () =>
-  SharpError.make({
-    operation: "unavailable",
-    message:
-      "Image decoding is disabled until Pi restarts: a previous decoder did not confirm exit.",
-  });
+  SharpError.make({ operation: "unavailable", message: "Image decoding is disabled until Pi restarts: a previous decoder did not confirm exit." });
 
 /**
- * One decoder runs at a time; later calls wait interruptibly for the permit. A decoder whose
- * cleanup was unconfirmed disables decoding, because its child may still hold resources.
- * Production adapters share one process-wide admission.
+ * One decoder runs at a time; later calls wait interruptibly for the permit. A decoder whose cleanup was unconfirmed disables decoding, because its child may
+ * still hold resources. Production adapters share one process-wide admission.
  */
 export interface SharpAdmission {
   readonly permit: Semaphore.Semaphore;
   readonly disabled: MutableRef.MutableRef<boolean>;
 }
 
-export const createSharpAdmission = (): SharpAdmission => ({
-  permit: Semaphore.makeUnsafe(1),
-  disabled: MutableRef.make(false),
-});
+export const createSharpAdmission = (): SharpAdmission => ({ permit: Semaphore.makeUnsafe(1), disabled: MutableRef.make(false) });
 
 const processAdmission = createSharpAdmission();
 
-export type SharpProcessRunner = (
-  bytes: Uint8Array,
-  onCleanup: (confirmed: boolean) => void,
-) => Effect.Effect<BoundedProcessResult, BoundedProcessError>;
+export type SharpProcessRunner = (bytes: Uint8Array, onCleanup: (confirmed: boolean) => void) => Effect.Effect<BoundedProcessResult, BoundedProcessError>;
 
 const runDecoder: SharpProcessRunner = (bytes, onCleanup) =>
   runBoundedProcessNode({
@@ -77,10 +56,7 @@ const runDecoder: SharpProcessRunner = (bytes, onCleanup) =>
     onCleanup,
   });
 
-export const makeSharpAdapter = (
-  run: SharpProcessRunner = runDecoder,
-  { permit, disabled }: SharpAdmission = processAdmission,
-): SharpAdapterContract => ({
+export const makeSharpAdapter = (run: SharpProcessRunner = runDecoder, { permit, disabled }: SharpAdmission = processAdmission): SharpAdapterContract => ({
   decode: (bytes) =>
     bytes.byteLength > maximumInputBytes || bytes.byteLength === 0
       ? Effect.fail(decodeError())
@@ -118,8 +94,6 @@ export const makeSharpAdapter = (
         }).pipe(permit.withPermits(1)),
 });
 
-export class SharpAdapter extends Context.Service<SharpAdapter, SharpAdapterContract>()(
-  "pi-better-openai/boundary/sharp/SharpAdapter",
-) {
+export class SharpAdapter extends Context.Service<SharpAdapter, SharpAdapterContract>()("pi-better-openai/boundary/sharp/SharpAdapter") {
   static readonly layer = Layer.succeed(this, this.of(makeSharpAdapter()));
 }

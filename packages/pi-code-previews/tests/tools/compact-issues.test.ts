@@ -1,15 +1,7 @@
 import { describe, expect, test } from "vitest";
-import {
-  compactIssueSeverity,
-  mergeCompactIssues,
-  type CompactIssue,
-} from "../../src/tools/compact-issues";
+import { compactIssueSeverity, mergeCompactIssues, type CompactIssue } from "../../src/tools/compact-issues";
 import { issueMessageStyleProblems } from "../../src/testing/issue-messages";
-import {
-  compactStatus,
-  resolveCompactSummary,
-  type CompactSummary,
-} from "../../src/tools/compact-summary";
+import { compactStatus, resolveCompactSummary, type CompactSummary } from "../../src/tools/compact-summary";
 import * as Str from "effect/String";
 
 const issue = (overrides: Partial<CompactIssue> = {}): CompactIssue => ({
@@ -20,11 +12,7 @@ const issue = (overrides: Partial<CompactIssue> = {}): CompactIssue => ({
 });
 const info = issue({ severity: "info", code: "hint", message: "Page 1 of 2" });
 const warning = issue({ severity: "warning", code: "cleanup", message: "Cleanup is unconfirmed" });
-const attention = issue({
-  severity: "attention",
-  code: "question",
-  message: "worker asks: Which API?",
-});
+const attention = issue({ severity: "attention", code: "question", message: "worker asks: Which API?" });
 
 describe("issue merging", () => {
   test("coalesces equal evidence in first-seen order and keeps every distinct detail line", () => {
@@ -32,11 +20,7 @@ describe("issue merging", () => {
     const repeat = issue({ detail: "Keep the log.\nDo not replay." });
     const sources = [[first, warning], undefined, [repeat, info]] as const;
     const before = JSON.stringify(sources);
-    expect(mergeCompactIssues(...sources)).toEqual([
-      { ...first, detail: "Inspect state.\nKeep the log.\nDo not replay." },
-      warning,
-      info,
-    ]);
+    expect(mergeCompactIssues(...sources)).toEqual([{ ...first, detail: "Inspect state.\nKeep the log.\nDo not replay." }, warning, info]);
     expect(JSON.stringify(sources)).toBe(before);
     expect(mergeCompactIssues([issue()], [issue()])).toEqual([issue()]);
   });
@@ -64,20 +48,12 @@ test("the style guard flags machine text and accepts human messages", () => {
 });
 
 test("the style guard flags an error that says what failed before its cause", () => {
-  for (const message of [
-    "Image generation failed: OpenAI gave no reason",
-    "The questionnaire failed, so no answer was recorded",
-  ]) {
+  for (const message of ["Image generation failed: OpenAI gave no reason", "The questionnaire failed, so no answer was recorded"]) {
     expect(issueMessageStyleProblems(message), message).not.toEqual([]);
     // A warning or info issue isn't under a `✗`, so it may say what failed.
     expect(issueMessageStyleProblems(message, { severity: "warning" })).toEqual([]);
   }
-  for (const message of [
-    "OpenAI gave no reason",
-    "Exit 1: does-not-exist.txt not found",
-    "The script failed",
-    "2 failed: auth, billing",
-  ])
+  for (const message of ["OpenAI gave no reason", "Exit 1: does-not-exist.txt not found", "The script failed", "2 failed: auth, billing"])
     expect(issueMessageStyleProblems(message), message).toEqual([]);
 });
 
@@ -86,28 +62,15 @@ describe("summary resolution", () => {
 
   test("a Pi error overrides claimed success and explains itself with its first line", () => {
     for (const outcome of ["success", "returned", "warning", "error"] as const) {
-      const resolved = resolveCompactSummary(
-        { ...base, outcome, issues: [info] },
-        "settled",
-        true,
-        "\nRejected by host\nInternal stack",
-      )!;
+      const resolved = resolveCompactSummary({ ...base, outcome, issues: [info] }, "settled", true, "\nRejected by host\nInternal stack")!;
       expect(resolved.outcome).toBe("error");
-      expect(resolved.issues?.[0]).toMatchObject({
-        severity: "error",
-        message: "Rejected by host",
-      });
+      expect(resolved.issues?.[0]).toMatchObject({ severity: "error", message: "Rejected by host" });
       expect(resolved.issues?.slice(1)).toEqual([info]);
       expect(JSON.stringify(resolved)).not.toContain("Internal stack");
       expect(compactStatus("settled", resolved)).toBe("error");
     }
     // A question awaiting a reply never explains or hides the failure.
-    const asking = resolveCompactSummary(
-      { ...base, issues: [attention] },
-      "settled",
-      true,
-      "Rejected by host",
-    )!;
+    const asking = resolveCompactSummary({ ...base, issues: [attention] }, "settled", true, "Rejected by host")!;
     expect(asking.outcome).toBe("error");
     expect(asking.issues?.[0]).toMatchObject({ severity: "error", message: "Rejected by host" });
     expect(asking.issues).toContainEqual(attention);
@@ -149,11 +112,7 @@ describe("status precedence", () => {
     expect(status("success", [attention, issue()])).toBe("error");
     expect(status("uncertain", [attention])).toBe("uncertain");
     expect(status("cancelled", [attention])).toBe("cancelled");
-    const resolved = resolveCompactSummary(
-      { subject: "work", outcome: "success", issues: [attention] },
-      "settled",
-      false,
-    );
+    const resolved = resolveCompactSummary({ subject: "work", outcome: "success", issues: [attention] }, "settled", false);
     expect(resolved?.outcome).toBe("success");
   });
 });

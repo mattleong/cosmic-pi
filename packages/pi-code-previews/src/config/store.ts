@@ -10,19 +10,11 @@ import * as Str from "effect/String";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import {
-  hasCodePreviewSessionCapability,
-  runCodePreviewSessionEffect,
-} from "../application/capability";
+import { hasCodePreviewSessionCapability, runCodePreviewSessionEffect } from "../application/capability";
 import { runOneShotSettingsEffect } from "../boundary/settings-one-shot";
 import { nextSettingsAdmission, type SettingsAdmission } from "./coordinator";
 import type { CodePreviewSettings } from "./schema";
-import {
-  CodePreviewSettingsService,
-  CodePreviewSettingsSuperseded,
-  type LoadSettingsOptions,
-  type SettingsLoadProblem,
-} from "./service";
+import { CodePreviewSettingsService, CodePreviewSettingsSuperseded, type LoadSettingsOptions, type SettingsLoadProblem } from "./service";
 import { cloneCodePreviewSettings } from "./state";
 
 export {
@@ -34,21 +26,13 @@ export {
 } from "./service";
 
 function runSettingsEffect<A, E>(effect: Effect.Effect<A, E, CodePreviewSettingsService>) {
-  return hasCodePreviewSessionCapability()
-    ? runCodePreviewSessionEffect(effect)
-    : runOneShotSettingsEffect(effect);
+  return hasCodePreviewSessionCapability() ? runCodePreviewSessionEffect(effect) : runOneShotSettingsEffect(effect);
 }
 
 const inFlightLoads = new Map<string, Promise<CodePreviewSettings>>();
 
-export function loadCodePreviewSettings(
-  projectCwd?: string,
-  projectTrusted = false,
-  signal?: AbortSignal,
-): Promise<CodePreviewSettings> {
-  const options: LoadSettingsOptions = projectTrusted
-    ? { projectCwd: projectCwd ?? process.cwd(), projectTrusted }
-    : {};
+export function loadCodePreviewSettings(projectCwd?: string, projectTrusted = false, signal?: AbortSignal): Promise<CodePreviewSettings> {
+  const options: LoadSettingsOptions = projectTrusted ? { projectCwd: projectCwd ?? process.cwd(), projectTrusted } : {};
   const execute = (admission: SettingsAdmission): Promise<CodePreviewSettings> => {
     const effect = CodePreviewSettingsService.use((service) => service.load(admission, options));
     if (!hasCodePreviewSessionCapability()) return runOneShotSettingsEffect(effect, signal);
@@ -89,17 +73,13 @@ export function queueSettingsSave(
     ...(previous && { previous: cloneCodePreviewSettings(previous) }),
     ...(editedKeys && { editedKeys: [...editedKeys] }),
   };
-  return runSettingsEffect(
-    CodePreviewSettingsService.use((service) => service.save(next, admission, options)),
-  );
+  return runSettingsEffect(CodePreviewSettingsService.use((service) => service.save(next, admission, options)));
 }
 
 export function queueSettingsReset(loadOptions: LoadSettingsOptions = {}): Promise<void> {
   const admission = nextSettingsAdmission();
   const options = hasCodePreviewSessionCapability() ? {} : { rehydrate: loadOptions };
-  return runSettingsEffect(
-    CodePreviewSettingsService.use((service) => service.reset(admission, options)),
-  );
+  return runSettingsEffect(CodePreviewSettingsService.use((service) => service.reset(admission, options)));
 }
 
 export function flushSettingsSaveQueue(): Promise<void> {
@@ -130,14 +110,11 @@ const SAVE_CAUSES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
- * A failed save in words: the cause when Node's code is a common one, the settings file as notices
- * show paths, and what to do next. Node's raw text, such as `EACCES: …`, never reaches the notice.
+ * A failed save in words: the cause when Node's code is a common one, the settings file as notices show paths, and what to do next. Node's raw text, such as
+ * `EACCES: …`, never reaches the notice.
  */
 export function formatSettingsSaveError(cause: unknown, cwd = ""): string {
-  const facts: typeof SaveFailureFacts.Type = Option.getOrElse(
-    decodeSaveFailure(cause),
-    () => ({}),
-  );
+  const facts: typeof SaveFailureFacts.Type = Option.getOrElse(decodeSaveFailure(cause), () => ({}));
   const message = failureMessage(facts.message ?? "", "unknown error");
   if (isSuperseded(cause)) return `${SAVE_LEAD}: ${message}`;
   const code = facts.code ?? NODE_CODE.exec(Str.trim(facts.message ?? ""))?.[1];
@@ -148,18 +125,12 @@ export function formatSettingsSaveError(cause: unknown, cwd = ""): string {
       ? `${SAVE_LEAD}: another process was saving them\nTry again in a moment`
       : `${SAVE_LEAD}: ${message}`;
   if (reason === undefined && facts.operation === undefined) return `${SAVE_LEAD}: ${message}`;
-  const path =
-    facts.path === undefined || Str.isEmpty(Str.trim(facts.path)) ? getSettingsPath() : facts.path;
+  const path = facts.path === undefined || Str.isEmpty(Str.trim(facts.path)) ? getSettingsPath() : facts.path;
   const shown = sanitizeTerminalLine(formatDisplayPath(path, cwd));
-  if (facts.operation === "decode")
-    return `${SAVE_LEAD}: ${shown} doesn't hold a settings object\nFix or remove it, then try again`;
+  if (facts.operation === "decode") return `${SAVE_LEAD}: ${shown} doesn't hold a settings object\nFix or remove it, then try again`;
   const next = Match.value(code).pipe(
     Match.when("ENOSPC", () => "Free some disk space, then try again"),
-    Match.when(
-      "ENOENT",
-      () =>
-        `Check that ${sanitizeTerminalLine(formatDisplayPath(nodePath.dirname(path), cwd))}/ exists`,
-    ),
+    Match.when("ENOENT", () => `Check that ${sanitizeTerminalLine(formatDisplayPath(nodePath.dirname(path), cwd))}/ exists`),
     Match.orElse(() => `Check that you can write to ${shown}`),
   );
   return `${SAVE_LEAD}${reason === undefined ? "" : `: ${reason}`}\n${next}`;

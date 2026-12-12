@@ -1,23 +1,10 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-  getCapabilities,
-  getOsc8LinkAtColumn,
-  resetCapabilitiesCache,
-  setCapabilities,
-  stripTerminalSequences,
-  visibleWidth,
-} from "@earendil-works/pi-tui";
+import { getCapabilities, getOsc8LinkAtColumn, resetCapabilitiesCache, setCapabilities, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, expect, it } from "vitest";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import {
-  extensionApiFixture,
-  extensionContextFixture,
-  footerDataFixture,
-  modelFixture,
-  plainTheme,
-} from "pi-cosmic-core/testing";
+import { extensionApiFixture, extensionContextFixture, footerDataFixture, modelFixture, plainTheme } from "pi-cosmic-core/testing";
 import { defaultResolvedCosmicUiConfig } from "../src/config/schema.ts";
 import { compactLocation } from "../src/footer/builtin-contributions.ts";
 import { createFooterComponent } from "../src/footer/component.ts";
@@ -28,11 +15,7 @@ const footerContext = (reasoning: boolean, getContextUsage: ExtensionContext["ge
   extensionContextFixture({
     model: modelFixture({ id: "model", provider: "provider", reasoning, contextWindow: 200_000 }),
     modelRegistry: { isUsingOAuth: () => false },
-    sessionManager: {
-      getCwd: () => "/project",
-      getLeafId: () => null,
-      getSessionName: () => undefined,
-    },
+    sessionManager: { getCwd: () => "/project", getLeafId: () => null, getSessionName: () => undefined },
     getContextUsage,
   });
 
@@ -47,10 +30,7 @@ const footer = (options: {
   return createFooterComponent({
     pi: extensionApiFixture({ getThinkingLevel: () => "off" }),
     ctx: () => ctx,
-    footerData: footerDataFixture({
-      getGitBranch: () => options.branch ?? null,
-      getAvailableProviderCount: () => 1,
-    }),
+    footerData: footerDataFixture({ getGitBranch: () => options.branch ?? null, getAvailableProviderCount: () => 1 }),
     theme: plainTheme,
     registry: { snapshot: () => ({ contributions: options.contributions }) },
     config: options.config,
@@ -64,48 +44,37 @@ const footer = (options: {
   });
 };
 
-const supportHyperlinks = (hyperlinks: boolean) =>
-  setCapabilities({ ...getCapabilities(), hyperlinks });
+const supportHyperlinks = (hyperlinks: boolean) => setCapabilities({ ...getCapabilities(), hyperlinks });
 
 const links = (lines: readonly string[]) =>
-  Arr.flatMap(lines, (line) =>
-    Array.from({ length: visibleWidth(line) }, (_, column) => getOsc8LinkAtColumn(line, column)),
-  );
+  Arr.flatMap(lines, (line) => Array.from({ length: visibleWidth(line) }, (_, column) => getOsc8LinkAtColumn(line, column)));
 
 afterEach(resetCapabilitiesCache);
 
-it.each([true, false])(
-  "links a fitted PR only when the terminal supports links (%s)",
-  (supported) => {
-    const url = "https://git.example.test/team/project/pull/1742";
-    supportHyperlinks(supported);
-    const render = (link: string | undefined) =>
-      footer({
-        contributions: [],
-        branch: "branch",
-        pullRequest: { number: 1742, url: link },
-        config: defaultResolvedCosmicUiConfig,
-        contextUsage: () => undefined,
-      }).render(120);
-    const lines = render(url);
-    expect(links(lines).includes(url)).toBe(supported);
-    expect(Arr.join(lines, "\n") === Arr.join(render(undefined), "\n")).toBe(!supported);
-  },
-);
+it.each([true, false])("links a fitted PR only when the terminal supports links (%s)", (supported) => {
+  const url = "https://git.example.test/team/project/pull/1742";
+  supportHyperlinks(supported);
+  const render = (link: string | undefined) =>
+    footer({
+      contributions: [],
+      branch: "branch",
+      pullRequest: { number: 1742, url: link },
+      config: defaultResolvedCosmicUiConfig,
+      contextUsage: () => undefined,
+    }).render(120);
+  const lines = render(url);
+  expect(links(lines).includes(url)).toBe(supported);
+  expect(Arr.join(lines, "\n") === Arr.join(render(undefined), "\n")).toBe(!supported);
+});
 
 it("does not link a partially clipped PR or leak into following right-aligned text", () => {
   supportHyperlinks(true);
   const defaults = defaultResolvedCosmicUiConfig();
   const component = footer({
-    contributions: [
-      { kind: "text", id: "git.trailing", region: "identity", text: "+4L", align: "right" },
-    ],
+    contributions: [{ kind: "text", id: "git.trailing", region: "identity", text: "+4L", align: "right" }],
     branch: "branch",
     pullRequest: { number: 1742, url: "https://git.example.test/team/project/pull/1742" },
-    config: () => ({
-      ...defaults,
-      footer: { ...defaults.footer, hidden: ["branch", "location", "model", "context"] },
-    }),
+    config: () => ({ ...defaults, footer: { ...defaults.footer, hidden: ["branch", "location", "model", "context"] } }),
     contextUsage: () => undefined,
   });
   let clippedLines = 0;
@@ -115,28 +84,22 @@ it("does not link a partially clipped PR or leak into following right-aligned te
       if (Fn.pipe(text, Str.includes("PR"))) clippedLines++;
       expect(text).not.toContain("PR #1742");
       expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-      for (let column = 0; column <= visibleWidth(line) + 1; column++)
-        expect(getOsc8LinkAtColumn(`${line} x`, column)).toBeUndefined();
+      for (let column = 0; column <= visibleWidth(line) + 1; column++) expect(getOsc8LinkAtColumn(`${line} x`, column)).toBeUndefined();
     }
   }
   expect(clippedLines).toBeGreaterThan(0);
 });
 
-it.each([
-  "https://git.example.test/team/project/pull/1742\x1b]52;c;payload\x07",
-  "javascript:alert(1742)",
-])("keeps an unsafe projected URL %j out of terminal output", (url) => {
-  supportHyperlinks(true);
-  const options = {
-    contributions: [],
-    branch: "branch",
-    config: defaultResolvedCosmicUiConfig,
-    contextUsage: () => undefined,
-  };
-  expect(footer({ ...options, pullRequest: { number: 1742, url } }).render(120)).toEqual(
-    footer({ ...options, pullRequest: { number: 1742, url: undefined } }).render(120),
-  );
-});
+it.each(["https://git.example.test/team/project/pull/1742\x1b]52;c;payload\x07", "javascript:alert(1742)"])(
+  "keeps an unsafe projected URL %j out of terminal output",
+  (url) => {
+    supportHyperlinks(true);
+    const options = { contributions: [], branch: "branch", config: defaultResolvedCosmicUiConfig, contextUsage: () => undefined };
+    expect(footer({ ...options, pullRequest: { number: 1742, url } }).render(120)).toEqual(
+      footer({ ...options, pullRequest: { number: 1742, url: undefined } }).render(120),
+    );
+  },
+);
 
 it("re-renders host changes behind unchanged identities, and the theme after invalidation", () => {
   let thinking: ReturnType<ExtensionAPI["getThinkingLevel"]> = "off";
@@ -156,11 +119,7 @@ it("re-renders host changes behind unchanged identities, and the theme after inv
   const component = createFooterComponent({
     pi: extensionApiFixture({ getThinkingLevel: () => thinking }),
     ctx: () => ctx,
-    footerData: footerDataFixture({
-      getGitBranch: () => branch,
-      getAvailableProviderCount: () => 1,
-      getExtensionStatuses: () => statuses,
-    }),
+    footerData: footerDataFixture({ getGitBranch: () => branch, getAvailableProviderCount: () => 1, getExtensionStatuses: () => statuses }),
     theme: { fg: (_color, value) => `${marker}${value}` },
     registry: { snapshot: () => snapshot },
     config: () => config,

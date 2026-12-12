@@ -10,14 +10,10 @@ export type IndexedChangedLine<T extends AddedDiffLine | RemovedDiffLine> = {
   tokens?: WordEmphasisToken[];
 };
 
-export function normalizedChangedContent(
-  line: IndexedChangedLine<AddedDiffLine | RemovedDiffLine>,
-): string {
+export function normalizedChangedContent(line: IndexedChangedLine<AddedDiffLine | RemovedDiffLine>): string {
   return (line.normalizedContent ??= escapeControlChars(expandPreviewTabs(line.line.content)));
 }
 
-export function changedLineTokens(
-  line: IndexedChangedLine<AddedDiffLine | RemovedDiffLine>,
-): WordEmphasisToken[] {
+export function changedLineTokens(line: IndexedChangedLine<AddedDiffLine | RemovedDiffLine>): WordEmphasisToken[] {
   return (line.tokens ??= wordEmphasisTokens(normalizedChangedContent(line)));
 }

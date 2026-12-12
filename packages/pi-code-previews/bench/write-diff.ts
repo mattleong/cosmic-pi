@@ -2,25 +2,11 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { summarizeDiff } from "../src/diff/summary";
 import { createSimpleDiff } from "../src/diff/structured";
-import {
-  benchLog,
-  benchTable,
-  formatDuration,
-  isEnabled,
-  printBenchHeader,
-  printLayerSummary,
-  printResults,
-  runBench,
-  timeOnce,
-} from "./helpers";
+import { benchLog, benchTable, formatDuration, isEnabled, printBenchHeader, printLayerSummary, printResults, runBench, timeOnce } from "./helpers";
 
 let sink = 0;
 
-type DiffInputCase = {
-  name: string;
-  before: string;
-  after: string;
-};
+type DiffInputCase = { name: string; before: string; after: string };
 
 printBenchHeader("write/edit diff generation");
 const cases = makeCases();
@@ -36,14 +22,9 @@ for (const benchCase of cases) {
   );
 
   results.push(
-    runBench(
-      benchCase.name,
-      "summarizeDiff",
-      `${diffLineCount(precomputedDiff)} diff lines`,
-      () => {
-        sink += summarizeDiff(precomputedDiff).totalLines;
-      },
-    ),
+    runBench(benchCase.name, "summarizeDiff", `${diffLineCount(precomputedDiff)} diff lines`, () => {
+      sink += summarizeDiff(precomputedDiff).totalLines;
+    }),
   );
 
   results.push(
@@ -69,31 +50,17 @@ function makeCases(): DiffInputCase[] {
   const scatteredBefore = fileLines("const stable", 5_000);
   const rewriteBefore = fileLines("export const before", 2_000);
   return [
-    {
-      name: "append-only file",
-      before: appendBefore,
-      after: `${appendBefore}${fileLines("const appended", 200)}`,
-    },
-    {
-      name: "single middle edit",
-      before: middleBefore,
-      after: replaceLine(middleBefore, 5_000, "const value5000 = computeReplacement(input5000);"),
-    },
+    { name: "append-only file", before: appendBefore, after: `${appendBefore}${fileLines("const appended", 200)}` },
+    { name: "single middle edit", before: middleBefore, after: replaceLine(middleBefore, 5_000, "const value5000 = computeReplacement(input5000);") },
     {
       name: "many scattered hunks",
       before: scatteredBefore,
       after: Arr.join(
-        Arr.map(Str.split(scatteredBefore, "\n"), (line, index) =>
-          index % 35 === 0 ? `${line} // changed ${index}` : line,
-        ),
+        Arr.map(Str.split(scatteredBefore, "\n"), (line, index) => (index % 35 === 0 ? `${line} // changed ${index}` : line)),
         "\n",
       ),
     },
-    {
-      name: "whole-file rewrite",
-      before: rewriteBefore,
-      after: fileLines("export const after", 2_000),
-    },
+    { name: "whole-file rewrite", before: rewriteBefore, after: fileLines("export const after", 2_000) },
   ];
 }
 
@@ -111,12 +78,7 @@ function printLargeOneShotTimings(): void {
   benchLog("");
   benchLog("100k-line one-shot timings");
   benchTable([
-    {
-      case: "single middle edit",
-      createSimpleDiff: formatDuration(createMs),
-      summarizeDiff: formatDuration(summaryMs),
-      "diff lines": diffLineCount(diff),
-    },
+    { case: "single middle edit", createSimpleDiff: formatDuration(createMs), summarizeDiff: formatDuration(summaryMs), "diff lines": diffLineCount(diff) },
   ]);
 }
 

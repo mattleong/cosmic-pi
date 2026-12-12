@@ -6,33 +6,12 @@ import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { stripTerminalControls } from "pi-cosmic-core/security";
-import {
-  fuzzyFilter,
-  Input,
-  visibleWidth,
-  type Component,
-  type Focusable,
-  type SelectItem,
-  wrapTextWithAnsi,
-} from "@earendil-works/pi-tui";
+import { fuzzyFilter, Input, visibleWidth, type Component, type Focusable, type SelectItem, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { clipToWidth, INLINE_SEPARATOR } from "./chrome.ts";
-import {
-  FRAME_GUTTER,
-  firstLines,
-  framedBodyWithHints,
-  framedFill,
-  framedGutter,
-  framedScreen,
-  listDetailFrame,
-} from "./list-detail-shell.ts";
+import { FRAME_GUTTER, firstLines, framedBodyWithHints, framedFill, framedGutter, framedScreen, listDetailFrame } from "./list-detail-shell.ts";
 import { listWindowStart } from "./list-detail.ts";
 import { isListMotion, nextListMotionIndex } from "./list-navigation.ts";
-import {
-  FULL_SCREEN_NAVIGATION_SHORTCUTS,
-  FullScreenKeymap,
-  pageSteps,
-  type FullScreenSelectionKeybindingId,
-} from "./keymap.ts";
+import { FULL_SCREEN_NAVIGATION_SHORTCUTS, FullScreenKeymap, pageSteps, type FullScreenSelectionKeybindingId } from "./keymap.ts";
 import {
   configuredKeyLabels,
   framedKeyHintBar,
@@ -67,9 +46,8 @@ export interface SearchableSelectPageChoice<A> {
   readonly disabledHint?: string | undefined;
   readonly tone?: Parameters<Theme["fg"]>[0] | undefined;
   /**
-   * The heading this choice is listed under, such as a model's provider. Choices of one group are
-   * listed together under one heading, in the order their groups first appear; ungrouped choices,
-   * such as an inherit row, come first with no heading. Headings can't be selected or counted.
+   * The heading this choice is listed under, such as a model's provider. Choices of one group are listed together under one heading, in the order their groups
+   * first appear; ungrouped choices, such as an inherit row, come first with no heading. Headings can't be selected or counted.
    */
   readonly group?: string | undefined;
 }
@@ -80,12 +58,8 @@ type ListRow = string | number;
 export interface SearchableSelectHostOptions {
   readonly getHeight: () => number;
   readonly requestRender: () => void;
-  readonly matchesKeybinding?:
-    | ((data: string, id: FullScreenSelectionKeybindingId) => boolean)
-    | undefined;
-  readonly keybindingLabel?:
-    | ((id: FullScreenSelectionKeybindingId, fallback: string) => string)
-    | undefined;
+  readonly matchesKeybinding?: ((data: string, id: FullScreenSelectionKeybindingId) => boolean) | undefined;
+  readonly keybindingLabel?: ((id: FullScreenSelectionKeybindingId, fallback: string) => string) | undefined;
 }
 
 export interface SearchableSelectPageOptions<A> extends SearchableSelectHostOptions {
@@ -96,10 +70,7 @@ export interface SearchableSelectPageOptions<A> extends SearchableSelectHostOpti
   readonly choices: ReadonlyArray<SearchableSelectPageChoice<A>>;
   /** The row focused on opening. */
   readonly current?: string | undefined;
-  /**
-   * A value picker's current value. When set, every row carries a single-select marker and this
-   * value reads `(•)`. Action and navigation lists leave it unset.
-   */
+  /** A value picker's current value. When set, every row carries a single-select marker and this value reads `(•)`. Action and navigation lists leave it unset. */
   readonly markedValue?: string | undefined;
   readonly notice?: string | undefined;
   readonly emptyText?: string | undefined;
@@ -118,9 +89,8 @@ interface SearchableSelectSearchState {
 }
 
 /**
- * A searchable choice list. `render` draws it as a full-screen framed page. A host can instead
- * place it inside one pane of its own frame: `renderBody` draws the rows without a frame and
- * `keyHints` returns the bar for the host's border, while `handleInput` works the same.
+ * A searchable choice list. `render` draws it as a full-screen framed page. A host can instead place it inside one pane of its own frame: `renderBody` draws
+ * the rows without a frame and `keyHints` returns the bar for the host's border, while `handleInput` works the same.
  */
 export class SearchableSelectPage<A> implements Component, Focusable {
   private readonly input = new Input();
@@ -140,8 +110,7 @@ export class SearchableSelectPage<A> implements Component, Focusable {
 
   constructor(options: SearchableSelectPageOptions<A>) {
     this.options = options;
-    for (const { group } of options.choices)
-      if (group !== undefined && !this.groups.has(group)) this.groups.set(group, this.groups.size);
+    for (const { group } of options.choices) if (group !== undefined && !this.groups.has(group)) this.groups.set(group, this.groups.size);
     this.query = options.initialQuery ?? "";
     this.filtered = options.choices;
     const height = options.getHeight();
@@ -172,34 +141,23 @@ export class SearchableSelectPage<A> implements Component, Focusable {
 
   // Stable sorting keeps fuzzy rank within each group; ungrouped choices always come first.
   private grouped(choices: readonly SearchableSelectPageChoice<A>[]) {
-    return this.groups.size === 0
-      ? choices
-      : Arr.sortWith(
-          choices,
-          ({ group }) => (group === undefined ? -1 : (this.groups.get(group) ?? 0)),
-          Order.Number,
-        );
+    return this.groups.size === 0 ? choices : Arr.sortWith(choices, ({ group }) => (group === undefined ? -1 : (this.groups.get(group) ?? 0)), Order.Number);
   }
 
   private refilter(): void {
-    this.filtered = this.grouped(
-      fuzzyFilter([...this.options.choices], this.query, (choice) => choice.searchText),
-    );
+    this.filtered = this.grouped(fuzzyFilter([...this.options.choices], this.query, (choice) => choice.searchText));
     this.rows = [];
     for (const [index, { group }] of this.filtered.entries()) {
       if (group !== undefined && group !== this.filtered[index - 1]?.group) this.rows.push(group);
       this.rows.push(index);
     }
-    const preferred = this.selectedIdentity
-      ? Arr.findFirstIndex(this.filtered, (choice) => choice.value === this.selectedIdentity)
-      : Option.none();
+    const preferred = this.selectedIdentity ? Arr.findFirstIndex(this.filtered, (choice) => choice.value === this.selectedIdentity) : Option.none();
     this.selectedIndex = Option.getOrElse(preferred, () => 0);
   }
 
   private rowLabel(choice: SearchableSelectPageChoice<A>): string {
     const marked = this.options.markedValue;
-    const marker =
-      marked === undefined ? "" : `${selectionMarker("single", choice.value === marked)} `;
+    const marker = marked === undefined ? "" : `${selectionMarker("single", choice.value === marked)} `;
     const label = stripTerminalControls(choice.item.label || choice.item.value);
     const hint = choice.enabled === false && choice.disabledHint ? ` · ${choice.disabledHint}` : "";
     return `${marker}${label}${hint}`;
@@ -208,17 +166,11 @@ export class SearchableSelectPage<A> implements Component, Focusable {
   // `? More` adds each row's description in a second column when there is room for it.
   private rowColumns(choice: SearchableSelectPageChoice<A>, width: number) {
     const label = this.rowLabel(choice);
-    const description =
-      this.alternateHelp && choice.item.description
-        ? singleLine(stripTerminalControls(choice.item.description))
-        : "";
+    const description = this.alternateHelp && choice.item.description ? singleLine(stripTerminalControls(choice.item.description)) : "";
     const column = Math.min(PRIMARY_COLUMN, width - 4);
     if (description && column > 2 && width - column > MIN_DESCRIPTION_WIDTH) {
       const shown = clipToWidth(label, column - 2, "…");
-      return {
-        label: `${shown}${Fn.pipe(" ", Str.repeat(column - visibleWidth(shown)))}`,
-        description: clipToWidth(description, width - column, "…"),
-      };
+      return { label: `${shown}${Fn.pipe(" ", Str.repeat(column - visibleWidth(shown)))}`, description: clipToWidth(description, width - column, "…") };
     }
     return { label: clipToWidth(label, Math.max(1, width), "…"), description: "" };
   }
@@ -243,12 +195,7 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     const start = listWindowStart(this.rows.length, selected, height);
     const shown = this.rows.slice(start, start + height);
     const [first, second] = shown;
-    if (
-      start > 0 &&
-      selected !== start &&
-      Predicate.isNumber(first) &&
-      Predicate.isNumber(second)
-    ) {
+    if (start > 0 && selected !== start && Predicate.isNumber(first) && Predicate.isNumber(second)) {
       const group = this.filtered[first]?.group;
       if (group !== undefined && group === this.filtered[second]?.group) shown[0] = group;
     }
@@ -261,23 +208,18 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     if (!total) return [theme.fg("warning", clipToWidth(`  ${emptyText}`, width))];
     const scrolls = this.rows.length > this.listHeight && this.listHeight > 1;
     const lines = Arr.map(this.windowRows(this.listHeight - Number(scrolls)), (row) => {
-      if (Predicate.isString(row))
-        return theme.fg("muted", theme.bold(clipToWidth(stripTerminalControls(row), width)));
+      if (Predicate.isString(row)) return theme.fg("muted", theme.bold(clipToWidth(stripTerminalControls(row), width)));
       const choice = this.filtered[row];
       return choice ? this.renderRow(choice, row === this.selectedIndex, width) : "";
     });
-    if (scrolls)
-      lines.push(theme.fg("dim", clipToWidth(`  ${this.selectedIndex + 1} of ${total}`, width)));
+    if (scrolls) lines.push(theme.fg("dim", clipToWidth(`  ${this.selectedIndex + 1} of ${total}`, width)));
     return lines;
   }
 
   private choose(): void {
     const choice = this.filtered[this.selectedIndex];
-    if (!choice)
-      this.feedback = `${this.options.emptyText ?? "No matching options"}; change the search or go back.`;
-    else if (choice.enabled === false)
-      this.feedback =
-        choice.disabledReason ?? `${choice.item.label || choice.value} is unavailable.`;
+    if (!choice) this.feedback = `${this.options.emptyText ?? "No matching options"}; change the search or go back.`;
+    else if (choice.enabled === false) this.feedback = choice.disabledReason ?? `${choice.item.label || choice.value} is unavailable.`;
     else {
       this.selectedIdentity = choice.value;
       this.options.select(choice.payload);
@@ -285,11 +227,7 @@ export class SearchableSelectPage<A> implements Component, Focusable {
   }
 
   handleInput(data: string): void {
-    const resolution = this.keymap.resolve(data, {
-      mode: this.searchMode ? "search" : "navigation",
-      matchesKeybinding: this.options.matchesKeybinding,
-    });
-    const action = Predicate.isTagged(resolution, "Action") ? resolution.action : undefined;
+    const action = this.keymap.action(data, this.searchMode ? "search" : "navigation", this.options.matchesKeybinding);
     if (!action) {
       if (!this.searchMode) return;
       this.input.handleInput(data);
@@ -301,13 +239,7 @@ export class SearchableSelectPage<A> implements Component, Focusable {
       }
     } else if (isListMotion(action)) {
       if (this.filtered.length) {
-        this.selectedIndex = nextListMotionIndex(
-          action,
-          this.selectedIndex,
-          this.filtered.length,
-          pageSteps(this.listHeight - 1),
-          true,
-        );
+        this.selectedIndex = nextListMotionIndex(action, this.selectedIndex, this.filtered.length, pageSteps(this.listHeight - 1), true);
         this.selectedIdentity = this.filtered[this.selectedIndex]?.value ?? this.selectedIdentity;
       }
       this.feedback = undefined;
@@ -334,10 +266,7 @@ export class SearchableSelectPage<A> implements Component, Focusable {
   }
 
   private keys() {
-    return configuredKeyLabels(
-      this.options.keybindingLabel,
-      this.searchMode ? TEXT_INPUT_KEY_LABELS : FULL_SCREEN_NAVIGATION_SHORTCUTS,
-    );
+    return configuredKeyLabels(this.options.keybindingLabel, this.searchMode ? TEXT_INPUT_KEY_LABELS : FULL_SCREEN_NAVIGATION_SHORTCUTS);
   }
 
   private searchCancel(): string {
@@ -346,10 +275,9 @@ export class SearchableSelectPage<A> implements Component, Focusable {
   }
 
   /**
-   * The page's key hints for a border `inner` columns wide: the border text and the pairs that
-   * overflow it. A host embedding the page puts these in its own border, wrapping the overflow
-   * with `keyHintRows`. Default bars name only the primary configured keys; cancel aliases such as
-   * `C-c` join the expanded exit pair.
+   * The page's key hints for a border `inner` columns wide: the border text and the pairs that overflow it. A host embedding the page puts these in its own
+   * border, wrapping the overflow with `keyHintRows`. Default bars name only the primary configured keys; cancel aliases such as `C-c` join the expanded exit
+   * pair.
    */
   keyHints(inner: number): FramedKeyHints {
     const { key, binding, primary, movement } = this.keys();
@@ -357,22 +285,12 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     const move = keyHint(movement ?? "↑↓", "Move");
     const select = keyHint(primary("tui.select.confirm", "Enter"), "Select");
     const extra = this.options.hints ?? [];
-    if (this.searchMode)
-      return framedKeyHints(
-        ["Type to filter", move, select, ...extra],
-        [this.searchCancel()],
-        inner,
-      );
+    if (this.searchMode) return framedKeyHints(["Type to filter", move, select, ...extra], [this.searchCancel()], inner);
     const pages = `${key("tui.select.pageUp", "PgUp")}/${key("tui.select.pageDown", "PgDn")}`;
     return framedKeyHintBar(
       {
         hints: [move, select, keyHint("/", "Filter"), ...extra],
-        more: [
-          keyHint("j/k", "Move"),
-          keyHint(`${pages}/C-u/C-d`, "Page"),
-          keyHint("gg/G", "Ends"),
-          keyHint("l", "Select"),
-        ],
+        more: [keyHint("j/k", "Move"), keyHint(`${pages}/C-u/C-d`, "Page"), keyHint("gg/G", "Ends"), keyHint("l", "Select")],
         exit: "nested",
         exitKey: cancel.key,
         exitAliases: [...cancel.aliases, "h", "q"],
@@ -388,18 +306,14 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     const { title, subtitle } = this.options;
     const titleLine = theme.fg("accent", theme.bold(title));
     if (!subtitle) return [titleLine];
-    if (
-      visibleWidth(`${title}${INLINE_SEPARATOR}${subtitle}`) <=
-      Math.min(width, SHARED_HEADING_WIDTH)
-    )
+    if (visibleWidth(`${title}${INLINE_SEPARATOR}${subtitle}`) <= Math.min(width, SHARED_HEADING_WIDTH))
       return [`${titleLine}${theme.fg("dim", `${INLINE_SEPARATOR}${subtitle}`)}`];
     return [titleLine, theme.fg("dim", clipToWidth(subtitle, width, "…"))];
   }
 
   /**
-   * The page without a frame: heading, notice, query, and list for a pane `width` columns wide
-   * (its text width, inside any gutters) and `height` rows tall. Short panes drop the subtitle and
-   * spacing first. Put `keyHints` in the host's border.
+   * The page without a frame: heading, notice, query, and list for a pane `width` columns wide (its text width, inside any gutters) and `height` rows tall.
+   * Short panes drop the subtitle and spacing first. Put `keyHints` in the host's border.
    */
   renderBody(width: number, height: number): string[] {
     const safeWidth = Math.max(0, Math.floor(width));
@@ -409,16 +323,9 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     const notice = this.feedback ?? this.options.notice;
     const compact = safeHeight < COMPACT_BELOW;
     const notices = notice
-      ? Arr.map(
-          compact
-            ? [clipToWidth(notice, safeWidth)]
-            : firstLines(wrapTextWithAnsi(notice, safeWidth), 2, safeWidth),
-          (line) => theme.fg("warning", line),
-        )
+      ? Arr.map(compact ? [clipToWidth(notice, safeWidth)] : firstLines(wrapTextWithAnsi(notice, safeWidth), 2, safeWidth), (line) => theme.fg("warning", line))
       : [];
-    const search = this.searchMode
-      ? Arr.map(this.input.render(safeWidth), (line) => theme.fg("accent", line))
-      : [];
+    const search = this.searchMode ? Arr.map(this.input.render(safeWidth), (line) => theme.fg("accent", line)) : [];
     const header: string[] = [];
     if (compact) {
       if (safeHeight === 1) {
@@ -438,8 +345,7 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     const safeWidth = Math.max(0, Math.floor(width));
     const height = Math.max(0, Math.floor(this.options.getHeight()));
     if (safeWidth === 0 || height === 0) return [];
-    if (safeWidth < 4)
-      return Array.from({ length: height }, () => Fn.pipe(" ", Str.repeat(safeWidth)));
+    if (safeWidth < 4) return Array.from({ length: height }, () => Fn.pipe(" ", Str.repeat(safeWidth)));
     const inner = safeWidth - 2;
     const textWidth = Math.max(1, inner - 2 * FRAME_GUTTER);
     const title = clipToWidth(` ${this.options.breadcrumb} `, inner, "");

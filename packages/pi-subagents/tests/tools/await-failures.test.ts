@@ -1,11 +1,7 @@
 import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import {
-  applyPresentationSettings,
-  createToolPresentationHarness,
-  issueMessageStyleProblems,
-} from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness, issueMessageStyleProblems } from "pi-code-previews/testing";
 import { stripAnsi } from "pi-cosmic-core";
 import { beforeEach, expect } from "vitest";
 import { callerNotRegistered, codedFailure, runNotFound } from "../../src/run/errors.ts";
@@ -14,18 +10,12 @@ import { createSubagentCompactSummary } from "../../src/tools/compact-summary.ts
 import { eventBackendServiceFixture } from "../run/fixtures/service-harness.ts";
 import { executeTool, managedToolHost, settledSummary } from "./fixtures/tool-harness.ts";
 
-beforeEach(() =>
-  applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }),
-);
+beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }));
 
 const MISSING = "agent-0123456789";
 
 const settledIssue = (args: { readonly runIds: ReadonlyArray<string> }, text: string) =>
-  settledSummary(createSubagentCompactSummary(SUBAGENT_TOOL_NAME.await), args, {
-    details: {},
-    isError: true,
-    text,
-  })?.issues?.[0];
+  settledSummary(createSubagentCompactSummary(SUBAGENT_TOOL_NAME.await), args, { details: {}, isError: true, text })?.issues?.[0];
 
 it.live("names an unknown awaited run without its ID until the call is expanded", () =>
   Effect.gen(function* () {
@@ -66,9 +56,7 @@ it("tells a caller that is no longer registered apart from a missing target", ()
   const missingCaller = settledIssue(args, codedFailure(callerNotRegistered(caller)).message);
   expect(missingCaller).toMatchObject({ severity: "error", code: "agent:caller_not_registered" });
   expect(missingCaller?.message).not.toBe(missingTarget?.message);
-  expect(issueMessageStyleProblems(missingCaller?.message ?? "", { forbidden: [caller] })).toEqual(
-    [],
-  );
+  expect(issueMessageStyleProblems(missingCaller?.message ?? "", { forbidden: [caller] })).toEqual([]);
   expect(missingCaller?.detail).toContain(caller);
   expect(missingCaller?.detail).not.toContain("agent_read");
 });

@@ -2,22 +2,11 @@ import type { DiffWordEmphasis } from "../../config/schema";
 import { refinedRangesForChangedTokens } from "./range-refinement";
 import { filterLowSignalWordEmphasis } from "./smart-filter";
 import { changedTokenGaps } from "./token-alignment";
-import {
-  hasWordChangeRanges,
-  type ConfidentWordChangeRanges,
-  type WordChangeConfidence,
-} from "./types";
+import { hasWordChangeRanges, type ConfidentWordChangeRanges, type WordChangeConfidence } from "./types";
 import { wordEmphasisTokens, type WordEmphasisToken } from "./tokens";
 
-export function shouldEmphasizeChangedPair(
-  ranges: ConfidentWordChangeRanges,
-  lineConfidence: WordChangeConfidence,
-): boolean {
-  return (
-    hasWordChangeRanges(ranges) &&
-    lineConfidence !== "low" &&
-    (ranges.confidence !== "low" || lineConfidence === "high")
-  );
+export function shouldEmphasizeChangedPair(ranges: ConfidentWordChangeRanges, lineConfidence: WordChangeConfidence): boolean {
+  return hasWordChangeRanges(ranges) && lineConfidence !== "low" && (ranges.confidence !== "low" || lineConfidence === "high");
 }
 
 export function changedRangesWithConfidence(
@@ -30,8 +19,7 @@ export function changedRangesWithConfidence(
   if (wordEmphasis === "off") return { removed: [], added: [], confidence: "low" };
 
   const { gaps, confidence } = changedTokenGaps(beforeTokens, afterTokens);
-  const ranges = refinedRangesForChangedTokens(before, beforeTokens, after, afterTokens, gaps);
-  const shown =
-    wordEmphasis === "smart" ? filterLowSignalWordEmphasis(before, after, ranges) : ranges;
+  const ranges = refinedRangesForChangedTokens(before, after, gaps);
+  const shown = wordEmphasis === "smart" ? filterLowSignalWordEmphasis(before, after, ranges) : ranges;
   return { ...shown, confidence: hasWordChangeRanges(shown) ? confidence : "low" };
 }

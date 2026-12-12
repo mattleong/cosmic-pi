@@ -5,103 +5,33 @@ import * as Struct from "effect/Struct";
 import * as Rec from "effect/Record";
 import * as Predicate from "effect/Predicate";
 import { safeTextPrefix } from "pi-cosmic-core/text";
-import {
-  sanitizeDiagnosticContent,
-  sanitizeTerminalLine,
-  stripTerminalControls,
-} from "pi-cosmic-core/security";
+import { sanitizeDiagnosticContent, sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
 import { SUBAGENT_EFFORTS } from "../domain/routing.ts";
-import {
-  MAX_CUSTOM_AGENT_DESCRIPTION_CHARS,
-  MAX_CUSTOM_AGENT_NAME_CHARS,
-  MAX_RESOLVED_CUSTOM_AGENTS,
-} from "../profiles/agents.ts";
-import {
-  MAX_PROFILE_CANDIDATES,
-  MAX_PROFILE_MODEL_SELECTOR_CHARS,
-  PROFILE_IDS,
-  type SubagentModelOverride,
-} from "../profiles/model.ts";
-import {
-  MAX_OUTCOME_DIFFSTAT_FILES,
-  type SubagentReportArchive,
-  type SubagentRunView,
-} from "../run/model.ts";
-import {
-  MAX_OUTCOME_FILE_PATH_CHARS,
-  MAX_PROTOCOL_ID_CHARS,
-  MAX_TARGET_RUNS,
-} from "../run/limits.ts";
+import { MAX_CUSTOM_AGENT_DESCRIPTION_CHARS, MAX_CUSTOM_AGENT_NAME_CHARS, MAX_RESOLVED_CUSTOM_AGENTS } from "../profiles/agents.ts";
+import { MAX_PROFILE_CANDIDATES, MAX_PROFILE_MODEL_SELECTOR_CHARS, PROFILE_IDS, type SubagentModelOverride } from "../profiles/model.ts";
+import { MAX_OUTCOME_DIFFSTAT_FILES, type SubagentReportArchive, type SubagentRunView } from "../run/model.ts";
+import { MAX_OUTCOME_FILE_PATH_CHARS, MAX_PROTOCOL_ID_CHARS, MAX_TARGET_RUNS } from "../run/limits.ts";
 import { agentMessageSenders, type AgentMessageArrivals } from "../run/message-watches.ts";
 import { userRunText } from "../run/warnings.ts";
-import {
-  MAX_ERROR_CHARS,
-  MAX_FINAL_TEXT_CHARS,
-  MAX_NAME_CHARS,
-  sanitizeName,
-} from "../run/state.ts";
-import {
-  MAX_CLEANUP_DIAGNOSTIC_CODE_CHARS,
-  MAX_CLEANUP_DIAGNOSTIC_MESSAGE_CHARS,
-  MAX_CARD_DIFFSTAT_PATH_CHARS,
-  MAX_CARD_MODEL_CHARS,
-  MAX_CARD_PATH_CHARS,
-  MAX_CARD_PROVENANCE_CHARS,
-  MAX_CARD_QUESTION_CHARS,
-  MAX_CARD_SKIPS,
-  MAX_ACTION_FAILURE_CODE_CHARS,
-  MAX_ACTION_FAILURE_ID_CHARS,
-  MAX_ACTION_FAILURE_MESSAGE_CHARS,
-  MAX_CURRENT_TOOL_CHARS,
-  MAX_FAILURE_CODE_CHARS,
-  MAX_FAILURE_MESSAGE_CHARS,
-  MAX_PROFILE_CANDIDATE_REASON_CHARS,
-  MAX_PROFILE_CHARS,
-  MAX_PROFILE_DESCRIPTION_CHARS,
-  MAX_PROGRESS_CHARS,
-  MAX_INVALID_AGENT_ENTRIES,
-  MAX_WARNING_CHARS,
-  type AwaitAgentMessagesCard,
-  type CompactToolActionFailure,
-  type InvalidAgentCard,
-  type ModelOverrideCard,
-  type SubagentAgentRouteCard,
-  type SubagentCardFailure,
-  type SubagentProfileCandidateCard,
-  type SubagentProfileRouteCard,
-  type SubagentRunCard,
-  type SubagentStartEntry,
-} from "./details-schema.ts";
-import type {
-  ProfileCandidateDiscovery,
-  SubagentActionFailure,
-  SubagentAgentView,
-  SubagentInvalidAgentView,
-  SubagentProfileView,
-  SubagentStartFailure,
-} from "./model.ts";
+import { MAX_ERROR_CHARS, MAX_FINAL_TEXT_CHARS, MAX_NAME_CHARS, sanitizeName } from "../run/state.ts";
+import * as Details from "./details-schema.ts";
+import type * as Model from "./model.ts";
 
 // Collapsed issue messages quote at most 120 characters, so condensed text keeps them complete.
 const CONDENSED_TEXT_CHARS = 256;
 
-const clean = (value: string, maximum: number): string =>
-  safeTextPrefix(Fn.pipe(stripTerminalControls(value), Str.replaceAll("\u0000", "")), maximum);
-const requiredText = (value: string, maximum: number, fallback: string): string =>
-  Str.trim(clean(value, maximum)) || fallback;
+const clean = (value: string, maximum: number): string => safeTextPrefix(Fn.pipe(stripTerminalControls(value), Str.replaceAll("\u0000", "")), maximum);
+const requiredText = (value: string, maximum: number, fallback: string): string => Str.trim(clean(value, maximum)) || fallback;
 const optionalText = (value: string | undefined, maximum: number): string | undefined => {
   if (value === undefined) return undefined;
   const projected = clean(value, maximum);
   return projected.length > 0 ? projected : undefined;
 };
-const nonNegative = (value: number): number =>
-  Number.isFinite(value) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, value)) : 0;
+const nonNegative = (value: number): number => (Number.isFinite(value) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, value)) : 0);
 const nonNegativeInteger = (value: number): number => Math.floor(nonNegative(value));
 
 /** The agent messages delivered during a wait: how many, their distinct senders, and whether they ended it. */
-export const projectAgentMessages = (
-  messages: AgentMessageArrivals,
-  endedWait: boolean,
-): AwaitAgentMessagesCard => ({
+export const projectAgentMessages = (messages: AgentMessageArrivals, endedWait: boolean): Details.AwaitAgentMessagesCard => ({
   count: Math.max(1, nonNegativeInteger(messages.count)),
   senders: Arr.map(agentMessageSenders(messages).slice(0, MAX_TARGET_RUNS), ({ id, name }) => ({
     id: requiredText(id, MAX_PROTOCOL_ID_CHARS, "agent"),
@@ -122,100 +52,56 @@ export const optionalFields = <T extends object>(fields: T) => {
 
 const projectUsage = (usage: SubagentRunView["usage"]) => {
   const { input, output, cacheRead, cacheWrite, totalTokens, cost } = usage;
-  return {
-    ...Rec.map({ input, output, cacheRead, cacheWrite, totalTokens }, nonNegative),
-    ...(cost !== undefined && { cost: nonNegative(cost) }),
-  };
+  return { ...Rec.map({ input, output, cacheRead, cacheWrite, totalTokens }, nonNegative), ...(cost !== undefined && { cost: nonNegative(cost) }) };
 };
 
-const modelName = (model: string) => requiredText(model, MAX_CARD_MODEL_CHARS, "unknown-model");
+const modelName = (model: string) => requiredText(model, Details.MAX_CARD_MODEL_CHARS, "unknown-model");
 
-const projectSelection = (
-  selection: SubagentRunView["selection"],
-): SubagentRunCard["selection"] => {
-  const warning = optionalText(selection.warning, MAX_CARD_PROVENANCE_CHARS);
-  return {
-    source: selection.source,
-    reason: requiredText(
-      selection.reason,
-      MAX_CARD_PROVENANCE_CHARS,
-      "Route selection detail unavailable.",
-    ),
-    skippedCandidates: Arr.map(
-      selection.skippedCandidates.slice(0, MAX_CARD_SKIPS),
-      ({ candidate, code, reason }) => ({
-        candidate: {
-          model: requiredText(
-            candidate.model,
-            Math.min(MAX_CARD_PROVENANCE_CHARS, MAX_CARD_MODEL_CHARS),
-            "unknown-model",
-          ),
-          effort: candidate.effort,
-        },
-        code: requiredText(code, MAX_FAILURE_CODE_CHARS, "unavailable"),
-        reason: requiredText(reason, MAX_CARD_PROVENANCE_CHARS, "Unavailable."),
-      }),
-    ),
-    ...(selection.candidateIndex !== undefined && {
-      candidateIndex: nonNegativeInteger(selection.candidateIndex),
-    }),
-    ...(warning !== undefined && { warning }),
-  };
-};
+const candidateFields = ({ candidateIndex, warning }: Pick<SubagentRunView["selection"], "candidateIndex" | "warning">) =>
+  optionalFields({
+    candidateIndex: candidateIndex === undefined ? undefined : nonNegativeInteger(candidateIndex),
+    warning: optionalText(warning, Details.MAX_CARD_PROVENANCE_CHARS),
+  });
 
-export const projectModelOverride = (
-  override: SubagentModelOverride | undefined,
-): { readonly modelOverride?: ModelOverrideCard } =>
-  override === undefined
-    ? {}
-    : {
-        modelOverride: {
-          model: modelName(override.model),
-          ...(override.effort !== undefined && { effort: override.effort }),
-        },
-      };
+const projectSelection = (selection: SubagentRunView["selection"]): Details.SubagentRunCard["selection"] => ({
+  source: selection.source,
+  reason: requiredText(selection.reason, Details.MAX_CARD_PROVENANCE_CHARS, "Route selection detail unavailable."),
+  skippedCandidates: Arr.map(selection.skippedCandidates.slice(0, Details.MAX_CARD_SKIPS), ({ candidate, code, reason }) => ({
+    candidate: { model: modelName(candidate.model), effort: candidate.effort },
+    code: requiredText(code, Details.MAX_FAILURE_CODE_CHARS, "unavailable"),
+    reason: requiredText(reason, Details.MAX_CARD_PROVENANCE_CHARS, "Unavailable."),
+  })),
+  ...candidateFields(selection),
+});
 
-type WorkspaceFields = Partial<
-  Pick<SubagentRunView, "writerWorkspaceMode" | "workspaceId" | "cwd" | "sourceCwd">
->;
-const projectCwd = (cwd: string | undefined) =>
-  cwd === undefined ? undefined : requiredText(cwd, 1_024, "unknown-cwd");
+export const projectModelOverride = (override: SubagentModelOverride | undefined): { readonly modelOverride?: Details.ModelOverrideCard } =>
+  optionalFields({ modelOverride: override === undefined ? undefined : { model: modelName(override.model), ...optionalFields({ effort: override.effort }) } });
 
-const projectWorkspaceFields = ({
-  writerWorkspaceMode,
-  workspaceId,
-  cwd,
-  sourceCwd,
-}: WorkspaceFields) =>
+type WorkspaceFields = Partial<Pick<SubagentRunView, "writerWorkspaceMode" | "workspaceId" | "cwd" | "sourceCwd">>;
+const projectCwd = (cwd: string | undefined) => (cwd === undefined ? undefined : requiredText(cwd, 1_024, "unknown-cwd"));
+
+const projectWorkspaceFields = ({ writerWorkspaceMode, workspaceId, cwd, sourceCwd }: WorkspaceFields) =>
   optionalFields({
     writerWorkspaceMode,
-    workspaceId:
-      workspaceId === undefined
-        ? undefined
-        : requiredText(workspaceId, MAX_PROTOCOL_ID_CHARS, "unknown-workspace"),
+    workspaceId: workspaceId === undefined ? undefined : requiredText(workspaceId, MAX_PROTOCOL_ID_CHARS, "unknown-workspace"),
     cwd: writerWorkspaceMode === undefined ? undefined : projectCwd(cwd),
     sourceCwd: projectCwd(sourceCwd),
   });
 
-const lineCounts = ({ addedLines, deletedLines }: { addedLines: number; deletedLines: number }) =>
-  Rec.map({ addedLines, deletedLines }, nonNegativeInteger);
+const lineCounts = ({ addedLines, deletedLines }: { addedLines: number; deletedLines: number }) => Rec.map({ addedLines, deletedLines }, nonNegativeInteger);
 
-const projectWorkspaceOutcome = (
-  outcome: SubagentRunView["workspaceOutcome"],
-): SubagentRunCard["workspaceOutcome"] => {
+const projectWorkspaceOutcome = (outcome: SubagentRunView["workspaceOutcome"]): Details.SubagentRunCard["workspaceOutcome"] => {
   if (outcome?.status !== "proposal") return outcome && { status: outcome.status };
   const stat = outcome.diffStat;
   return {
     status: "proposal",
     changedFileCount: nonNegativeInteger(outcome.changedFileCount),
-    ...(outcome.uncapturedFileCount !== undefined && {
-      uncapturedFileCount: nonNegativeInteger(outcome.uncapturedFileCount),
-    }),
+    ...(outcome.uncapturedFileCount !== undefined && { uncapturedFileCount: nonNegativeInteger(outcome.uncapturedFileCount) }),
     ...(stat !== undefined && {
       diffStat: {
         ...lineCounts(stat),
         files: Arr.map(stat.files.slice(0, MAX_OUTCOME_DIFFSTAT_FILES), (file) => ({
-          path: requiredText(file.path, MAX_CARD_DIFFSTAT_PATH_CHARS, "unknown-path"),
+          path: requiredText(file.path, Details.MAX_CARD_DIFFSTAT_PATH_CHARS, "unknown-path"),
           ...lineCounts(file),
           ...(file.binary && { binary: true as const }),
         })),
@@ -224,30 +110,25 @@ const projectWorkspaceOutcome = (
   };
 };
 
-const cleanDiagnostic = (text: string, maximumLength: number) =>
-  Str.trim(sanitizeDiagnosticContent(text, { maximumLength }));
+const cleanDiagnostic = (text: string, maximumLength: number) => Str.trim(sanitizeDiagnosticContent(text, { maximumLength }));
 
 // Keep complete bounded cleanup evidence, even when condensed; it gates safe recovery.
-export const projectRunCleanup = (
-  cleanup: SubagentRunView["cleanup"],
-): SubagentRunCard["cleanup"] => {
+export const projectRunCleanup = (cleanup: SubagentRunView["cleanup"]): Details.SubagentRunCard["cleanup"] => {
   if (cleanup === undefined) return undefined;
-  const diagnostic = cleanup.diagnostic;
-  const code =
-    diagnostic?.code === undefined
-      ? undefined
-      : cleanDiagnostic(diagnostic.code, MAX_CLEANUP_DIAGNOSTIC_CODE_CHARS);
+  const { disposition, recovery, diagnostic } = cleanup;
+  const code = diagnostic?.code === undefined ? undefined : cleanDiagnostic(diagnostic.code, Details.MAX_CLEANUP_DIAGNOSTIC_CODE_CHARS);
   return {
-    disposition: cleanup.disposition,
-    ...(cleanup.recovery !== undefined && { recovery: cleanup.recovery }),
-    ...(diagnostic !== undefined && {
-      diagnostic: {
-        phase: diagnostic.phase,
-        ...(code && { code }),
-        message:
-          cleanDiagnostic(diagnostic.message, MAX_CLEANUP_DIAGNOSTIC_MESSAGE_CHARS) ||
-          "Cleanup verification detail unavailable.",
-      },
+    disposition,
+    ...optionalFields({
+      recovery,
+      diagnostic:
+        diagnostic === undefined
+          ? undefined
+          : {
+              phase: diagnostic.phase,
+              ...(code && { code }),
+              message: cleanDiagnostic(diagnostic.message, Details.MAX_CLEANUP_DIAGNOSTIC_MESSAGE_CHARS) || "Cleanup verification detail unavailable.",
+            },
     }),
   };
 };
@@ -255,15 +136,11 @@ export const projectRunCleanup = (
 /** A saved report's file, as cards and the tool contract carry it; a clipped path names no file. */
 export const projectReportFile = (
   archive: SubagentReportArchive | undefined,
+  maximum: number = Details.MAX_CARD_PATH_CHARS,
 ): SubagentReportArchive | undefined => {
   const path = archive === undefined ? "" : sanitizeTerminalLine(archive.path);
-  return archive !== undefined && path && path.length <= MAX_CARD_PATH_CHARS
-    ? {
-        path,
-        chars: nonNegativeInteger(archive.chars),
-        lines: nonNegativeInteger(archive.lines),
-        complete: archive.complete,
-      }
+  return archive !== undefined && path && path.length <= Math.min(maximum, Details.MAX_CARD_PATH_CHARS)
+    ? { path, chars: nonNegativeInteger(archive.chars), lines: nonNegativeInteger(archive.lines), complete: archive.complete }
     : undefined;
 };
 
@@ -273,11 +150,8 @@ const projectReportCardFields = (run: SubagentRunView, shownError: string | unde
   const truncation = run.finalTextTruncation;
   // Capture may already have cut the report before this projection bounds it again.
   const finalTextTruncated =
-    run.finalText !== undefined &&
-    (run.finalTextTruncation !== undefined ||
-      finalText?.length !== stripTerminalControls(run.finalText).length);
-  const errorTruncated =
-    shownError !== undefined && error?.length !== stripTerminalControls(shownError).length;
+    run.finalText !== undefined && (run.finalTextTruncation !== undefined || finalText?.length !== stripTerminalControls(run.finalText).length);
+  const errorTruncated = shownError !== undefined && error?.length !== stripTerminalControls(shownError).length;
   return {
     ...optionalFields({ finalText, error }),
     ...(finalTextTruncated && { finalTextTruncated: true as const }),
@@ -294,11 +168,11 @@ const projectReportCardFields = (run: SubagentRunView, shownError: string | unde
   };
 };
 
-export const projectSubagentRunCard = (run: SubagentRunView): SubagentRunCard => {
+export const projectSubagentRunCard = (run: SubagentRunView): Details.SubagentRunCard => {
   const profile = run.profile && PROFILE_IDS.includes(run.profile) ? run.profile : undefined;
   // Cards are the user's view, so failures and warnings omit procedures for the agent.
   const shown = userRunText(run);
-  const message = optionalText(run.question?.message, MAX_CARD_QUESTION_CHARS);
+  const message = optionalText(run.question?.message, Details.MAX_CARD_QUESTION_CHARS);
   const parentRunId = optionalText(run.parentRunId, MAX_PROTOCOL_ID_CHARS);
   return {
     id: requiredText(run.id, MAX_PROTOCOL_ID_CHARS, "unknown-run"),
@@ -323,14 +197,11 @@ export const projectSubagentRunCard = (run: SubagentRunView): SubagentRunCard =>
     }),
     ...projectWorkspaceFields(run),
     ...optionalFields({
-      currentTool: optionalText(run.currentTool, MAX_CURRENT_TOOL_CHARS),
-      progress: optionalText(run.progress, MAX_PROGRESS_CHARS),
-      warning: optionalText(shown.warning, MAX_WARNING_CHARS),
-      warningSource:
-        run.warningSource === "child" || run.warningSource === "system"
-          ? run.warningSource
-          : undefined,
-      systemWarning: optionalText(shown.systemWarning, MAX_WARNING_CHARS),
+      currentTool: optionalText(run.currentTool, Details.MAX_CURRENT_TOOL_CHARS),
+      progress: optionalText(run.progress, Details.MAX_PROGRESS_CHARS),
+      warning: optionalText(shown.warning, Details.MAX_WARNING_CHARS),
+      warningSource: run.warningSource === "child" || run.warningSource === "system" ? run.warningSource : undefined,
+      systemWarning: optionalText(shown.systemWarning, Details.MAX_WARNING_CHARS),
       endedAt: run.endedAt === undefined ? undefined : nonNegative(run.endedAt),
       question: message === undefined ? undefined : { message },
     }),
@@ -345,33 +216,19 @@ export const projectSubagentRunCard = (run: SubagentRunView): SubagentRunCard =>
   };
 };
 
-export const omitReports = (card: SubagentRunCard): SubagentRunCard => {
+export const omitReports = (card: Details.SubagentRunCard): Details.SubagentRunCard => {
   const { finalText, error, ...summary } = card;
-  return {
-    ...summary,
-    ...(finalText !== undefined && { finalTextTruncated: true as const }),
-    ...(error !== undefined && { errorTruncated: true as const }),
-  };
+  return { ...summary, ...(finalText !== undefined && { finalTextTruncated: true as const }), ...(error !== undefined && { errorTruncated: true as const }) };
 };
 
 const condensed = (text: string): string => safeTextPrefix(text, CONDENSED_TEXT_CHARS);
 
 /**
- * The report-free fallback when bounded cards still do not fit: drops live activity, skipped
- * route candidates, and diffstat path lists, and shortens issue text.
- * IDs, counts, admission evidence, cleanup, and workspace recovery fields stay complete.
+ * The report-free fallback when bounded cards still do not fit: drops live activity, skipped route candidates, and diffstat path lists, and shortens issue
+ * text. IDs, counts, admission evidence, cleanup, and workspace recovery fields stay complete.
  */
-export const condenseRunCard = (card: SubagentRunCard): SubagentRunCard => {
-  const {
-    currentTool: _currentTool,
-    progress: _progress,
-    selection,
-    warning,
-    systemWarning,
-    question,
-    workspaceOutcome,
-    ...essential
-  } = omitReports(card);
+export const condenseRunCard = (card: Details.SubagentRunCard): Details.SubagentRunCard => {
+  const { currentTool: _currentTool, progress: _progress, selection, warning, systemWarning, question, workspaceOutcome, ...essential } = omitReports(card);
   return {
     ...essential,
     ...(workspaceOutcome !== undefined && {
@@ -393,100 +250,64 @@ export const condenseRunCard = (card: SubagentRunCard): SubagentRunCard => {
   };
 };
 
-// A failure file stays in a start's details only while its path fits the bound text lines use.
-const projectFailureFile = (
-  archive: SubagentReportArchive | undefined,
-): SubagentReportArchive | undefined => {
-  const file = projectReportFile(archive);
-  return file && file.path.length <= MAX_OUTCOME_FILE_PATH_CHARS ? file : undefined;
-};
-
 /** A failed launch as the user reads it: its failure and warning without agent procedures. */
-export const projectFailure = (failure: SubagentStartFailure): SubagentCardFailure => {
+export const projectFailure = (failure: Model.SubagentStartFailure): Details.SubagentCardFailure => {
   const name = optionalText(failure.name, MAX_NAME_CHARS);
-  const code = optionalText(failure.code, MAX_FAILURE_CODE_CHARS);
-  const message = requiredText(
-    failure.userMessage ?? failure.message,
-    MAX_FAILURE_MESSAGE_CHARS,
-    "Launch failed.",
-  );
+  const code = optionalText(failure.code, Details.MAX_FAILURE_CODE_CHARS);
+  const message = requiredText(failure.userMessage ?? failure.message, Details.MAX_FAILURE_MESSAGE_CHARS, "Launch failed.");
   const recovery = failure.admittedRun;
   const next = recovery?.nextCandidate;
-  const failureFile = recovery && projectFailureFile(recovery.failureFile);
-  const warning = optionalText(recovery?.userWarning ?? recovery?.warning, MAX_WARNING_CHARS);
-  const admittedRun = recovery
-    ? {
+  const admittedRun = !recovery
+    ? undefined
+    : {
         runId: requiredText(recovery.runId, MAX_PROTOCOL_ID_CHARS, "unknown-run"),
         cleanupDisposition: recovery.cleanupDisposition,
-        ...(next !== undefined && {
-          nextCandidate:
-            next === "none"
-              ? next
-              : {
-                  model: modelName(next.model),
-                  effort: next.effort,
-                },
+        ...optionalFields({
+          nextCandidate: next === undefined || next === "none" ? next : { model: modelName(next.model), effort: next.effort },
+          // The failure file path must also fit the bound the text lines use.
+          failureFile: projectReportFile(recovery.failureFile, MAX_OUTCOME_FILE_PATH_CHARS),
+          warning: optionalText(recovery.userWarning ?? recovery.warning, Details.MAX_WARNING_CHARS),
         }),
-        ...optionalFields({ failureFile, warning }),
-      }
-    : undefined;
-  return {
-    index: nonNegativeInteger(failure.index),
-    ...(name !== undefined && { name }),
-    message,
-    ...optionalFields({ code, admittedRun }),
-  };
+      };
+  return { index: nonNegativeInteger(failure.index), ...(name !== undefined && { name }), message, ...optionalFields({ code, admittedRun }) };
 };
 
 /** Condensed details keep a failed start's recovery but leave its file and warning to the text. */
-export const condenseFailure = (failure: SubagentCardFailure): SubagentCardFailure => {
+export const condenseFailure = (failure: Details.SubagentCardFailure): Details.SubagentCardFailure => {
   const condensedFailure = { ...failure, message: condensed(failure.message) };
   if (!failure.admittedRun) return condensedFailure;
   const { failureFile: _failureFile, warning: _warning, ...admittedRun } = failure.admittedRun;
   return { ...condensedFailure, admittedRun };
 };
 
-export const projectStartEntry = (entry: SubagentStartEntry): SubagentStartEntry => {
+export const projectStartEntry = (entry: Details.SubagentStartEntry): Details.SubagentStartEntry => {
   const agent = optionalText(entry.agent, MAX_CUSTOM_AGENT_NAME_CHARS);
   const identity = {
     index: nonNegativeInteger(entry.index),
     name: requiredText(entry.name, MAX_NAME_CHARS, "launch"),
-    profile: requiredText(entry.profile, MAX_PROFILE_CHARS, "unknown"),
+    profile: requiredText(entry.profile, Details.MAX_PROFILE_CHARS, "unknown"),
     ...(agent !== undefined && { agent }),
   };
-  if (entry.status === "pending")
-    return { ...identity, status: "pending", routeStatus: "resolving" };
-  if (entry.routeStatus === "unavailable")
-    return { ...identity, status: "failed", routeStatus: "unavailable" };
-  const warning = optionalText(entry.warning, MAX_CARD_PROVENANCE_CHARS);
+  if (entry.status === "pending") return { ...identity, status: "pending", routeStatus: "resolving" };
+  if (entry.routeStatus === "unavailable") return { ...identity, status: "failed", routeStatus: "unavailable" };
   const selectedFields = {
     ...projectWorkspaceFields(entry),
     routeStatus: "selected" as const,
     model: modelName(entry.model),
     effort: entry.effort,
     openaiFastMode: entry.openaiFastMode,
-    ...(entry.candidateIndex !== undefined && {
-      candidateIndex: nonNegativeInteger(entry.candidateIndex),
-    }),
-    ...(warning !== undefined && { warning }),
+    ...candidateFields(entry),
     ...projectModelOverride(entry.modelOverride),
   };
   return entry.status === "started"
-    ? {
-        ...identity,
-        status: "started",
-        ...selectedFields,
-        runId: requiredText(entry.runId, MAX_PROTOCOL_ID_CHARS, "unknown-run"),
-      }
+    ? { ...identity, status: "started", ...selectedFields, runId: requiredText(entry.runId, MAX_PROTOCOL_ID_CHARS, "unknown-run") }
     : { ...identity, status: "failed", ...selectedFields };
 };
 
-export const condenseStartEntry = (entry: SubagentStartEntry): SubagentStartEntry =>
-  entry.routeStatus === "selected" && entry.warning !== undefined
-    ? { ...entry, warning: condensed(entry.warning) }
-    : entry;
+export const condenseStartEntry = (entry: Details.SubagentStartEntry): Details.SubagentStartEntry =>
+  entry.routeStatus === "selected" && entry.warning !== undefined ? { ...entry, warning: condensed(entry.warning) } : entry;
 
-const projectCandidateCards = (candidates: ReadonlyArray<ProfileCandidateDiscovery>) =>
+const projectCandidateCards = (candidates: ReadonlyArray<Model.ProfileCandidateDiscovery>) =>
   Arr.map(candidates.slice(0, MAX_PROFILE_CANDIDATES), (candidate) => ({
     model: requiredText(candidate.model, MAX_PROFILE_MODEL_SELECTOR_CHARS, "omitted-model"),
     effort: candidate.effort,
@@ -494,16 +315,12 @@ const projectCandidateCards = (candidates: ReadonlyArray<ProfileCandidateDiscove
     writeIntent: candidate.writeIntent,
     openaiFastMode: candidate.openaiFastMode ?? false,
     status: candidate.status,
-    reason: requiredText(
-      candidate.reason,
-      MAX_PROFILE_CANDIDATE_REASON_CHARS,
-      "Route detail omitted.",
-    ),
+    reason: requiredText(candidate.reason, Details.MAX_PROFILE_CANDIDATE_REASON_CHARS, "Route detail omitted."),
   }));
 
-const projectProfileRouteCard = (profile: SubagentProfileView): SubagentProfileRouteCard => ({
+const projectProfileRouteCard = (profile: Model.SubagentProfileView): Details.SubagentProfileRouteCard => ({
   id: profile.id,
-  description: requiredText(profile.description, MAX_PROFILE_DESCRIPTION_CHARS, "Profile route."),
+  description: requiredText(profile.description, Details.MAX_PROFILE_DESCRIPTION_CHARS, "Profile route."),
   source: profile.source,
   defaultContext: profile.defaultContext,
   defaultWriteIntent: profile.defaultWriteIntent,
@@ -511,7 +328,7 @@ const projectProfileRouteCard = (profile: SubagentProfileView): SubagentProfileR
   defaultEffort: profile.defaultEffort,
 });
 
-const projectAgentRouteCard = (agent: SubagentAgentView): SubagentAgentRouteCard => ({
+const projectAgentRouteCard = (agent: Model.SubagentAgentView): Details.SubagentAgentRouteCard => ({
   name: requiredText(agent.name, MAX_CUSTOM_AGENT_NAME_CHARS, "agent"),
   description: requiredText(agent.description, MAX_CUSTOM_AGENT_DESCRIPTION_CHARS, "Custom agent."),
   profile: agent.profile,
@@ -527,62 +344,41 @@ const projectAgentRouteCard = (agent: SubagentAgentView): SubagentAgentRouteCard
   candidates: projectCandidateCards(agent.candidates),
 });
 
-export const projectSubagentAgentRoutes = (
-  agents: ReadonlyArray<SubagentAgentView>,
-): ReadonlyArray<SubagentAgentRouteCard> =>
+export const projectSubagentAgentRoutes = (agents: ReadonlyArray<Model.SubagentAgentView>): ReadonlyArray<Details.SubagentAgentRouteCard> =>
   Arr.map(agents.slice(0, MAX_RESOLVED_CUSTOM_AGENTS), projectAgentRouteCard);
 
-export const projectInvalidAgents = (
-  invalid: ReadonlyArray<SubagentInvalidAgentView>,
-): ReadonlyArray<InvalidAgentCard> =>
-  Arr.map(invalid.slice(0, MAX_INVALID_AGENT_ENTRIES), (entry) => {
+export const projectInvalidAgents = (invalid: ReadonlyArray<Model.SubagentInvalidAgentView>): ReadonlyArray<Details.InvalidAgentCard> =>
+  Arr.map(invalid.slice(0, Details.MAX_INVALID_AGENT_ENTRIES), (entry) => {
     const name = optionalText(entry.name, MAX_CUSTOM_AGENT_NAME_CHARS);
     return name === undefined ? { scope: entry.scope } : { scope: entry.scope, name };
   });
 
 /** The caller's model as `agent_profiles` details keep it, when one is known. */
-export const projectParentModel = (model: string | undefined): string | undefined =>
-  optionalText(model, MAX_PROFILE_MODEL_SELECTOR_CHARS);
+export const projectParentModel = (model: string | undefined): string | undefined => optionalText(model, MAX_PROFILE_MODEL_SELECTOR_CHARS);
 
-export const projectSubagentProfileRoutes = (
-  profiles: ReadonlyArray<SubagentProfileView>,
-): ReadonlyArray<SubagentProfileRouteCard> =>
+export const projectSubagentProfileRoutes = (profiles: ReadonlyArray<Model.SubagentProfileView>): ReadonlyArray<Details.SubagentProfileRouteCard> =>
   Arr.map(profiles.slice(0, PROFILE_IDS.length), projectProfileRouteCard);
 
 /** A profile or agent route with its description and candidate reasons condensed. */
-export const condenseRoute = <
-  Route extends {
-    readonly description: string;
-    readonly candidates: ReadonlyArray<SubagentProfileCandidateCard>;
-  },
->(
-  route: Route,
-): Route => ({
+export const condenseRoute = <Route extends Details.SubagentProfileRouteCard | Details.SubagentAgentRouteCard>(route: Route): Route => ({
   ...route,
   description: condensed(route.description),
-  candidates: Arr.map(route.candidates, (candidate) => ({
-    ...candidate,
-    reason: condensed(candidate.reason),
-  })),
+  candidates: Arr.map(route.candidates, (candidate) => ({ ...candidate, reason: condensed(candidate.reason) })),
 });
 
 /** A target the call couldn't act on, with its failure as the user reads it. */
-const projectActionFailure = (failure: SubagentActionFailure): CompactToolActionFailure => {
-  const code = optionalText(failure.code, MAX_ACTION_FAILURE_CODE_CHARS);
+const projectActionFailure = (failure: Model.SubagentActionFailure): Details.CompactToolActionFailure => {
+  const code = optionalText(failure.code, Details.MAX_ACTION_FAILURE_CODE_CHARS);
   return {
-    id: requiredText(failure.id, MAX_ACTION_FAILURE_ID_CHARS, "unknown-run"),
+    id: requiredText(failure.id, Details.MAX_ACTION_FAILURE_ID_CHARS, "unknown-run"),
     ...(code !== undefined && { code }),
-    message: requiredText(
-      failure.userMessage ?? failure.message,
-      MAX_ACTION_FAILURE_MESSAGE_CHARS,
-      "Action failed.",
-    ),
+    message: requiredText(failure.userMessage ?? failure.message, Details.MAX_ACTION_FAILURE_MESSAGE_CHARS, "Action failed."),
   };
 };
 
 export const projectActionFailures = (
-  failures: ReadonlyArray<SubagentActionFailure> | undefined,
-): ReadonlyArray<CompactToolActionFailure> | undefined => {
+  failures: ReadonlyArray<Model.SubagentActionFailure> | undefined,
+): ReadonlyArray<Details.CompactToolActionFailure> | undefined => {
   if (!failures || failures.length === 0) return undefined;
   return Arr.map(failures.slice(0, MAX_TARGET_RUNS), projectActionFailure);
 };

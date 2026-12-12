@@ -1,108 +1,33 @@
-import type { WordChangeConfidence } from "./types";
+export const MIN_ANCHOR_SCORE = 0.45;
+export const MIN_POSITIONAL_SCORE = 0.28;
+export const MIN_CROSSING_SCORE = 0.72;
 
-export type ChangedLineScoreAt = (removedPosition: number, addedPosition: number) => number;
+export function ambiguous(score: number, rival: number) {
+  return rival >= MIN_POSITIONAL_SCORE && (score - rival <= 0.06 || rival >= score * 0.92);
+}
 
-type ChangedLinePositions = { removedPosition: number; addedPosition: number };
+export function highConfidence(score: number, rival: number) {
+  return score >= MIN_CROSSING_SCORE && score - rival >= 0.12 && rival <= score * 0.85;
+}
 
-export type ChangedLinePositionMatch = ChangedLinePositions & { confidence: WordChangeConfidence };
-
-type TopTwoCandidateValues = { best: number; second: number };
-
-export const MIN_CHANGED_LINE_PAIR_SCORE = 0.45;
-export const MIN_POSITIONAL_FALLBACK_PAIR_SCORE = 0.28;
-export const MIN_HIGH_CONFIDENCE_CROSSING_PAIR_SCORE = 0.72;
-const CHANGED_LINE_PAIR_AMBIGUITY_MARGIN = 0.06;
-const CHANGED_LINE_PAIR_AMBIGUITY_RATIO = 0.92;
-const HIGH_CONFIDENCE_CROSSING_PAIR_MARGIN = 0.12;
-const HIGH_CONFIDENCE_CROSSING_PAIR_RATIO = 0.85;
-
-export type CompetingChangedLineScoreAt = (
-  removedPosition: number,
-  addedPosition: number,
-  usedRemoved?: ReadonlySet<number>,
-  usedAdded?: ReadonlySet<number>,
-) => number;
-
-export const competingChangedLineScores =
-  (
-    removedLength: number,
-    addedLength: number,
-    scoreAt: ChangedLineScoreAt,
-  ): CompetingChangedLineScoreAt =>
-  (removedPosition, addedPosition, usedRemoved, usedAdded) => {
-    let competingScore = 0;
-    for (let candidate = 0; candidate < addedLength; candidate++) {
-      if (candidate === addedPosition || usedAdded?.has(candidate)) continue;
-      competingScore = Math.max(competingScore, scoreAt(removedPosition, candidate));
+// The strongest *other* candidate for either line, including ties.
+// Two maxima per axis suffice; no scan per candidate on large changes.
+export function competingValues<T extends { i: number; j: number }>(candidates: T[], value: (candidate: T) => number) {
+  const competitors = (axis: "i" | "j") => {
+    const best = new Map<number, [number, number]>();
+    for (const candidate of candidates) {
+      const position = candidate[axis];
+      const [first, second] = best.get(position) ?? [0, 0];
+      const score = value(candidate);
+      if (score >= first) best.set(position, [score, first]);
+      else if (score > second) best.set(position, [first, score]);
     }
-    for (let candidate = 0; candidate < removedLength; candidate++) {
-      if (candidate === removedPosition || usedRemoved?.has(candidate)) continue;
-      competingScore = Math.max(competingScore, scoreAt(candidate, addedPosition));
-    }
-    return competingScore;
+    return (candidate: T) => {
+      const [first, second] = best.get(candidate[axis]) ?? [0, 0];
+      return first === value(candidate) ? second : first;
+    };
   };
-
-export function isAmbiguousChangedLinePairScore(score: number, competingScore: number): boolean {
-  return (
-    competingScore >= MIN_POSITIONAL_FALLBACK_PAIR_SCORE &&
-    (score - competingScore <= CHANGED_LINE_PAIR_AMBIGUITY_MARGIN ||
-      competingScore >= score * CHANGED_LINE_PAIR_AMBIGUITY_RATIO)
-  );
-}
-
-export function isReciprocalBestChangedLinePair(score: number, competingScore: number): boolean {
-  return score > competingScore && !isAmbiguousChangedLinePairScore(score, competingScore);
-}
-
-export function linePairConfidence(score: number, competingScore: number): WordChangeConfidence {
-  if (
-    score >= MIN_HIGH_CONFIDENCE_CROSSING_PAIR_SCORE &&
-    score - competingScore >= HIGH_CONFIDENCE_CROSSING_PAIR_MARGIN &&
-    competingScore <= score * HIGH_CONFIDENCE_CROSSING_PAIR_RATIO
-  )
-    return "high";
-  return "medium";
-}
-
-export function competingCandidateValues<T extends ChangedLinePositions>(
-  candidates: T[],
-  value: (candidate: T) => number,
-): (candidate: T) => number {
-  const removed = topTwoCandidateValues(
-    candidates,
-    (candidate) => candidate.removedPosition,
-    value,
-  );
-  const added = topTwoCandidateValues(candidates, (candidate) => candidate.addedPosition, value);
-  return (candidate) =>
-    Math.max(
-      competingCandidateValue(removed.get(candidate.removedPosition), value(candidate)),
-      competingCandidateValue(added.get(candidate.addedPosition), value(candidate)),
-    );
-}
-
-function topTwoCandidateValues<T>(
-  candidates: T[],
-  position: (candidate: T) => number,
-  value: (candidate: T) => number,
-): Map<number, TopTwoCandidateValues> {
-  const values = new Map<number, TopTwoCandidateValues>();
-  for (const candidate of candidates) {
-    const current = values.get(position(candidate)) ?? { best: 0, second: 0 };
-    const candidateValue = value(candidate);
-    if (candidateValue >= current.best) {
-      current.second = current.best;
-      current.best = candidateValue;
-    } else if (candidateValue > current.second) current.second = candidateValue;
-    values.set(position(candidate), current);
-  }
-  return values;
-}
-
-function competingCandidateValue(
-  values: TopTwoCandidateValues | undefined,
-  candidateValue: number,
-): number {
-  if (!values) return 0;
-  return candidateValue === values.best ? values.second : values.best;
+  const row = competitors("i");
+  const column = competitors("j");
+  return (candidate: T) => Math.max(row(candidate), column(candidate));
 }

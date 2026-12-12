@@ -10,11 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import { deferredPromise, yieldUntil } from "pi-cosmic-core/testing";
-import {
-  ActivityService,
-  type ActivityActionRequest,
-  type ActivityServiceOptions,
-} from "../src/activity/service.ts";
+import { ActivityService, type ActivityActionRequest, type ActivityServiceOptions } from "../src/activity/service.ts";
 import {
   ACTIVITY_LIMITS,
   ActivityEnvelopeSchema,
@@ -55,12 +51,7 @@ const registration = <Detail>(overrides: Partial<Registration<Detail>> = {}): Ac
     acknowledge: () => undefined,
     ...overrides,
   });
-const action = (row: ActivityRow): ActivityActionRequest => ({
-  key: row.key,
-  generation: row.generation,
-  revision: row.revision,
-  actionId: "stop",
-});
+const action = (row: ActivityRow): ActivityActionRequest => ({ key: row.key, generation: row.generation, revision: row.revision, actionId: "stop" });
 const recordingService = (connect?: ActivityServiceOptions["connect"]) =>
   Effect.gen(function* () {
     let rows: readonly ActivityRow[] = [];
@@ -80,56 +71,43 @@ const recordingService = (connect?: ActivityServiceOptions["connect"]) =>
           available = next;
         },
       });
-    return {
-      service,
-      rows: () => rows,
-      starting: () => starting,
-      available: () => available,
-      register,
-    };
+    return { service, rows: () => rows, starting: () => starting, available: () => available, register };
   });
 const near = (limit: number) => `${Fn.pipe("a", Str.repeat(limit - 8))} token=x`;
 
 describe("activity service", () => {
-  it.effect(
-    "replaces an existing provider at capacity while rejecting an additional provider",
-    () =>
-      Effect.gen(function* () {
-        const { service, rows } = yield* recordingService();
-        const original = registration({ providerId: "provider-0" });
-        yield* service.receive(original);
-        const originalAction = action(rows()[0]!);
-        for (let index = 1; index < 32; index++)
-          yield* service.receive(registration({ providerId: `provider-${index}` }));
-        yield* service.receive(registration({ providerId: "additional" }));
-        expect(rows()).toHaveLength(32);
-        expect(Arr.some(rows(), (row) => row.providerId === "additional")).toBe(false);
-        let replacementAvailable = false;
-        let invoked = false;
-        yield* service.receive(
-          envelope({
-            ...original,
-            token: {},
-            acknowledge: (available: boolean) => {
-              replacementAvailable = available;
-            },
-            invoke: () => {
-              invoked = true;
-              return Promise.resolve();
-            },
-          }),
-        );
-        expect(replacementAvailable).toBe(true);
-        expect(rows()).toHaveLength(32);
-        expect(yield* service.invoke(originalAction).pipe(Effect.flip)).toMatchObject({
-          reason: "stale",
-        });
-        const replacement = Option.getOrThrow(
-          Arr.findFirst(rows(), (row) => row.providerId === original.providerId),
-        );
-        yield* service.invoke(action(replacement));
-        expect(invoked).toBe(true);
-      }),
+  it.effect("replaces an existing provider at capacity while rejecting an additional provider", () =>
+    Effect.gen(function* () {
+      const { service, rows } = yield* recordingService();
+      const original = registration({ providerId: "provider-0" });
+      yield* service.receive(original);
+      const originalAction = action(rows()[0]!);
+      for (let index = 1; index < 32; index++) yield* service.receive(registration({ providerId: `provider-${index}` }));
+      yield* service.receive(registration({ providerId: "additional" }));
+      expect(rows()).toHaveLength(32);
+      expect(Arr.some(rows(), (row) => row.providerId === "additional")).toBe(false);
+      let replacementAvailable = false;
+      let invoked = false;
+      yield* service.receive(
+        envelope({
+          ...original,
+          token: {},
+          acknowledge: (available: boolean) => {
+            replacementAvailable = available;
+          },
+          invoke: () => {
+            invoked = true;
+            return Promise.resolve();
+          },
+        }),
+      );
+      expect(replacementAvailable).toBe(true);
+      expect(rows()).toHaveLength(32);
+      expect(yield* service.invoke(originalAction).pipe(Effect.flip)).toMatchObject({ reason: "stale" });
+      const replacement = Option.getOrThrow(Arr.findFirst(rows(), (row) => row.providerId === original.providerId));
+      yield* service.invoke(action(replacement));
+      expect(invoked).toBe(true);
+    }),
   );
   it.effect("withdraws a snapshot that throws while it is decoded", () =>
     Effect.gen(function* () {
@@ -150,17 +128,7 @@ describe("activity service", () => {
   it.effect("keeps each cleaned field within its own limit after redaction lengthens it", () =>
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();
-      yield* service.receive(
-        registration({
-          items: [
-            {
-              ...item(),
-              title: near(ACTIVITY_LIMITS.title),
-              profile: near(ACTIVITY_LIMITS.profile),
-            },
-          ],
-        }),
-      );
+      yield* service.receive(registration({ items: [{ ...item(), title: near(ACTIVITY_LIMITS.title), profile: near(ACTIVITY_LIMITS.profile) }] }));
       const [row] = rows();
       assert.ok(row);
       assert.ok(row.profile);
@@ -192,37 +160,32 @@ describe("activity service", () => {
       expect(rows()[0]!.key).toBe(activityKey("tasks", "one"));
     }),
   );
-  it.effect(
-    "publishes a republished snapshot only when its content changed, whatever its revisions",
-    () =>
-      Effect.gen(function* () {
-        const published: Array<readonly ActivityRow[]> = [];
-        const service = yield* ActivityService.make({
-          publish: (rows) => void published.push(rows),
-        });
-        const other = { ...item(), id: "two", title: "Other" };
-        const event = registration({ items: [item(), other] });
-        const publish = (items: readonly ActivityItem[], starting?: number) =>
-          service.receive({ ...event, operation: "publish", items, starting });
-        yield* service.receive(event);
-        const accepted = published.length;
-        const [first] = published.at(-1) ?? [];
+  it.effect("publishes a republished snapshot only when its content changed, whatever its revisions", () =>
+    Effect.gen(function* () {
+      const published: Array<readonly ActivityRow[]> = [];
+      const service = yield* ActivityService.make({ publish: (rows) => void published.push(rows) });
+      const other = { ...item(), id: "two", title: "Other" };
+      const event = registration({ items: [item(), other] });
+      const publish = (items: readonly ActivityItem[], starting?: number) => service.receive({ ...event, operation: "publish", items, starting });
+      yield* service.receive(event);
+      const accepted = published.length;
+      const [first] = published.at(-1) ?? [];
 
-        yield* publish([item(), { ...other, actions: [{ id: "stop", label: "Stop" }] }]);
-        expect(published).toHaveLength(accepted);
+      yield* publish([item(), { ...other, actions: [{ id: "stop", label: "Stop" }] }]);
+      expect(published).toHaveLength(accepted);
 
-        const renamed = { ...other, title: "Renamed" };
-        const halted = { ...renamed, actions: [{ id: "stop", label: "Halt" }] };
-        for (const changed of [renamed, halted]) {
-          yield* publish([item(), changed]);
-          expect(published.at(-1)?.[1]).toMatchObject({ title: "Renamed", revision: "1" });
-        }
-        expect(published.at(-1)?.[1]?.actions).toEqual(halted.actions);
-        yield* publish([item(), halted], 1);
-        expect(published).toHaveLength(accepted + 3);
-        // The unchanged row is shared rather than copied into each publication.
-        expect(published.at(-1)?.[0]).toBe(first);
-      }),
+      const renamed = { ...other, title: "Renamed" };
+      const halted = { ...renamed, actions: [{ id: "stop", label: "Halt" }] };
+      for (const changed of [renamed, halted]) {
+        yield* publish([item(), changed]);
+        expect(published.at(-1)?.[1]).toMatchObject({ title: "Renamed", revision: "1" });
+      }
+      expect(published.at(-1)?.[1]?.actions).toEqual(halted.actions);
+      yield* publish([item(), halted], 1);
+      expect(published).toHaveLength(accepted + 3);
+      // The unchanged row is shared rather than copied into each publication.
+      expect(published.at(-1)?.[0]).toBe(first);
+    }),
   );
   it.effect("restores availability for a valid republish matching its withdrawn snapshot", () =>
     Effect.gen(function* () {
@@ -342,18 +305,10 @@ describe("activity service", () => {
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();
       yield* service.receive(registration({ getDetail: () => 42 }));
-      expect(yield* Effect.flip(service.detail(action(rows()[0]!)))).toMatchObject({
-        reason: "invalid",
-      });
-      yield* service.receive(
-        registration({ invoke: throwingCallback, getDetail: throwingCallback }),
-      );
-      expect(yield* Effect.flip(service.detail(action(rows()[0]!)))).toMatchObject({
-        reason: "failed",
-      });
-      expect(yield* Effect.flip(service.invoke(action(rows()[0]!)))).toMatchObject({
-        reason: "failed",
-      });
+      expect(yield* Effect.flip(service.detail(action(rows()[0]!)))).toMatchObject({ reason: "invalid" });
+      yield* service.receive(registration({ invoke: throwingCallback, getDetail: throwingCallback }));
+      expect(yield* Effect.flip(service.detail(action(rows()[0]!)))).toMatchObject({ reason: "failed" });
+      expect(yield* Effect.flip(service.invoke(action(rows()[0]!)))).toMatchObject({ reason: "failed" });
       yield* service.receive(registration({ getDetail: () => "Ready" }));
       expect(yield* service.detail(action(rows()[0]!))).toEqual({ sections: [{ body: "Ready" }] });
     }),
@@ -386,9 +341,7 @@ describe("activity service", () => {
   it.effect("cannot revive a revoked token and contains rejected producer actions", () =>
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();
-      const event = registration({
-        invoke: () => Promise.reject(new Error("private producer error")),
-      });
+      const event = registration({ invoke: () => Promise.reject(new Error("private producer error")) });
       yield* service.receive(event);
       yield* Effect.flip(service.invoke(action(rows()[0]!)));
       yield* service.receive({ ...event, operation: "revoke" });
@@ -399,9 +352,7 @@ describe("activity service", () => {
   it.live("contains a rejected acknowledgement", () =>
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();
-      const event = registration({
-        acknowledge: () => Promise.reject(new Error("private producer error")),
-      });
+      const event = registration({ acknowledge: () => Promise.reject(new Error("private producer error")) });
       yield* service.receive(event);
       expect(rows()).toHaveLength(1);
       yield* service.receive({ ...event, operation: "revoke" });

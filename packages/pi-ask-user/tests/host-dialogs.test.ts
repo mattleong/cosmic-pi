@@ -19,23 +19,9 @@ import type { AskUserRequest } from "../src/questionnaire/schema.ts";
 
 const isHostError = Schema.is(AskUserHostError);
 
-const request = {
-  questions: [
-    {
-      ...defaultQuestion,
-      key: "library",
-      title: "Library",
-      prompt: "Which library?",
-    },
-  ],
-} satisfies AskUserRequest;
+const request = { questions: [{ ...defaultQuestion, key: "library", title: "Library", prompt: "Which library?" }] } satisfies AskUserRequest;
 const multiple: AskUserRequest = { questions: [{ ...request.questions[0]!, mode: "multiple" }] };
-const chooseB = {
-  key: "library",
-  kind: "choices",
-  values: ["b"],
-  labels: ["B"],
-} satisfies AskUserAnswer;
+const chooseB = { key: "library", kind: "choices", values: ["b"], labels: ["B"] } satisfies AskUserAnswer;
 
 const run = (
   ctx: ExtensionContext,
@@ -47,26 +33,12 @@ const run = (
     options?.signal ? { signal: options.signal } : undefined,
   );
 
-const rpc = (
-  ui: Partial<ExtensionUIContext>,
-  selectedRequest: AskUserRequest = request,
-  options?: Parameters<typeof run>[2],
-) =>
-  run(
-    extensionContextFixture({
-      mode: "rpc",
-      hasUI: true,
-      ui: { select: vi.fn(), input: vi.fn(), notify: vi.fn(), ...ui },
-    }),
-    selectedRequest,
-    options,
-  );
+const rpc = (ui: Partial<ExtensionUIContext>, selectedRequest: AskUserRequest = request, options?: Parameters<typeof run>[2]) =>
+  run(extensionContextFixture({ mode: "rpc", hasUI: true, ui: { select: vi.fn(), input: vi.fn(), notify: vi.fn(), ...ui } }), selectedRequest, options);
 
 const scriptedSelect = (...indexes: number[]) => {
   let call = 0;
-  return vi.fn((_title: string, options: string[], _opts?: { signal?: AbortSignal }) =>
-    Promise.resolve(options.at(indexes[call++] ?? 0)),
-  );
+  return vi.fn((_title: string, options: string[], _opts?: { signal?: AbortSignal }) => Promise.resolve(options.at(indexes[call++] ?? 0)));
 };
 
 describe("RPC questionnaire boundary", () => {
@@ -75,33 +47,27 @@ describe("RPC questionnaire boundary", () => {
     return rpc({ select }).then((outcome) => {
       expect(outcome).toEqual(submitted(chooseB));
       expect(select).toHaveBeenCalledTimes(3);
-      expect(Arr.every(select.mock.calls, (call) => call[2]?.signal instanceof AbortSignal)).toBe(
-        true,
-      );
+      expect(Arr.every(select.mock.calls, (call) => call[2]?.signal instanceof AbortSignal)).toBe(true);
       return undefined;
     });
   });
 
-  effectIt.effect(
-    "aborts the pending native dialog when RPC questionnaire execution is interrupted",
-    () =>
-      Effect.gen(function* () {
-        let nativeSignal: AbortSignal | undefined;
-        const select = vi.fn(
-          (_title: string, _options: string[], opts?: { signal?: AbortSignal }) => {
-            nativeSignal = opts?.signal;
-            return Effect.runPromise(Effect.never, opts?.signal ? { signal: opts.signal } : {});
-          },
-        );
-        const controller = new AbortController();
-        const pending = rpc({ select }, request, { signal: controller.signal });
+  effectIt.effect("aborts the pending native dialog when RPC questionnaire execution is interrupted", () =>
+    Effect.gen(function* () {
+      let nativeSignal: AbortSignal | undefined;
+      const select = vi.fn((_title: string, _options: string[], opts?: { signal?: AbortSignal }) => {
+        nativeSignal = opts?.signal;
+        return Effect.runPromise(Effect.never, opts?.signal ? { signal: opts.signal } : {});
+      });
+      const controller = new AbortController();
+      const pending = rpc({ select }, request, { signal: controller.signal });
 
-        yield* eventually(() => expect(nativeSignal).toBeInstanceOf(AbortSignal));
-        controller.abort();
+      yield* eventually(() => expect(nativeSignal).toBeInstanceOf(AbortSignal));
+      controller.abort();
 
-        yield* Effect.promise(() => expect(pending).rejects.toBeDefined());
-        expect(nativeSignal?.aborted).toBe(true);
-      }),
+      yield* Effect.promise(() => expect(pending).rejects.toBeDefined());
+      expect(nativeSignal?.aborted).toBe(true);
+    }),
   );
 
   it.each([
@@ -124,9 +90,7 @@ describe("RPC questionnaire boundary", () => {
     const trimmed = "Keep this wording.";
     const input = vi.fn(() => Promise.resolve(tooLong));
     const editor = vi.fn((_title: string, _prefill?: string) => Promise.resolve(trimmed));
-    const wording: AskUserRequest = {
-      questions: [{ key: "wording", title: "Wording", prompt: "What wording?", mode: "text" }],
-    };
+    const wording: AskUserRequest = { questions: [{ key: "wording", title: "Wording", prompt: "What wording?", mode: "text" }] };
     return rpc({ select: scriptedSelect(0, 0), input, editor }, wording).then((outcome) => {
       expect(outcome).toEqual(submitted({ key: "wording", kind: "text", text: trimmed }));
       expect(input).toHaveBeenCalledOnce();
@@ -141,9 +105,7 @@ describe("RPC questionnaire boundary", () => {
       const editor = vi.fn(() => deferredPromise<string | undefined>().promise);
       const input = vi.fn(() => Promise.resolve(Fn.pipe("x", Str.repeat(4_001))));
       const controller = new AbortController();
-      const pending = rpc({ select: scriptedSelect(2), input, editor }, request, {
-        signal: controller.signal,
-      });
+      const pending = rpc({ select: scriptedSelect(2), input, editor }, request, { signal: controller.signal });
 
       yield* eventually(() => expect(editor).toHaveBeenCalledOnce());
       controller.abort();
@@ -166,15 +128,11 @@ describe("RPC questionnaire boundary", () => {
       for (const stage of ["answer-mode", "note", "review"] as const) {
         const invalidAt = { "answer-mode": 0, note: 1, review: 2 }[stage];
         let selectCall = 0;
-        const select = vi.fn((_title: string, options: string[]) =>
-          Promise.resolve(selectCall++ === invalidAt ? "unexpected option" : options[0]),
-        );
+        const select = vi.fn((_title: string, options: string[]) => Promise.resolve(selectCall++ === invalidAt ? "unexpected option" : options[0]));
         const input = vi.fn(() => Promise.resolve("1"));
         const selectedRequest = stage === "answer-mode" ? multiple : request;
 
-        yield* Effect.promise(() =>
-          expect(rpc({ select, input }, selectedRequest)).resolves.toEqual(cancelled),
-        );
+        yield* Effect.promise(() => expect(rpc({ select, input }, selectedRequest)).resolves.toEqual(cancelled));
       }
     }),
   );

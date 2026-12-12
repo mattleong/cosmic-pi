@@ -3,24 +3,12 @@ import * as Effect from "effect/Effect";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import type { ChildWarningReport } from "../../src/boundary/child-warning-log.ts";
 import type { SubagentProjection } from "../../src/run/model.ts";
-import {
-  eventBackendRequest,
-  eventBackendServiceFixture,
-  fakeEventBackendLayer,
-  runView,
-  withService,
-} from "./fixtures/service-harness.ts";
+import { eventBackendRequest, eventBackendServiceFixture, fakeEventBackendLayer, runView, withService } from "./fixtures/service-harness.ts";
 
 const latest = (projections: ReadonlyArray<SubagentProjection>) => projections.at(-1)?.runs[0];
 
 const contact = (kind: "progress" | "warning" | "question", message: string) =>
-  ({
-    type: "supervisor_contact",
-    assignmentEpoch: 1,
-    requestId: `${kind}-${message.length}`,
-    kind,
-    message,
-  }) as const;
+  ({ type: "supervisor_contact", assignmentEpoch: 1, requestId: `${kind}-${message.length}`, kind, message }) as const;
 
 describe("child warning record", () => {
   it.effect("keeps each delivered warning with its run's facts, and no other contact", () => {
@@ -64,9 +52,7 @@ describe("child warning record", () => {
       control.offer(contact("warning", "A tool failed without an error."));
       control.offer(contact("progress", "Still working."));
       yield* yieldUntil(() => latest(projections)?.progress === "Still working.");
-      expect((yield* runView(service, run.id)).childWarning).toBe(
-        "A tool failed without an error.",
-      );
+      expect((yield* runView(service, run.id)).childWarning).toBe("A tool failed without an error.");
     });
   });
 });

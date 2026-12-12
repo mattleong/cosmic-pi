@@ -1,23 +1,20 @@
 // @ts-check
 
 /**
- * The launcher of a Rex-hosted subagent. The root spawns it where it would spawn a headless Pi,
- * with the same pipes, so the root's process transport, backpressure, and cleanup evidence apply
- * unchanged. It starts Pi interactively in a detached Rex block and carries the conversation
- * between the root's pipes and the child half's socket:
+ * The launcher of a Rex-hosted subagent. The root spawns it where it would spawn a headless Pi, with the same pipes, so the root's process transport,
+ * backpressure, and cleanup evidence apply unchanged. It starts Pi interactively in a detached Rex block and carries the conversation between the root's pipes
+ * and the child half's socket:
  *
- *   stdout / stdin   backend events and commands (`R` frames)
- *   process IPC      parent-contact messages (`C` frames)
+ * - stdout / stdin: backend events and commands (`R` frames)
+ * - process IPC: parent-contact messages (`C` frames)
  *
- * It also carries a questionnaire the root shows the user in the session's open pane (`Q`
- * frames), and takes it back when the pane leaves its window, which only Rex can tell.
+ * It also carries a questionnaire the root shows the user in the session's open pane (`Q` frames), and takes it back when the pane leaves its window, which
+ * only Rex can tell.
  *
- * It exits when the session ends, and it ends the session when the root ends it or goes away:
- * its exit is the root's evidence that the block's Pi is gone. The one exception is parking, where
- * the root asks it to leave an open pane's session alive on the root's own socket.
+ * It exits when the session ends, and it ends the session when the root ends it or goes away: its exit is the root's evidence that the block's Pi is gone. The
+ * one exception is parking, where the root asks it to leave an open pane's session alive on the root's own socket.
  *
- * It runs under plain Node, outside Pi and Effect, so it stays small and imports nothing heavier
- * than a predicate.
+ * It runs under plain Node, outside Pi and Effect, so it stays small and imports nothing heavier than a predicate.
  */
 
 import { execFile } from "node:child_process";
@@ -35,14 +32,14 @@ import {
   REX_SOCKET_ENV,
   REX_TOKEN_ENV,
   rexFrame,
-  splitRexFrames,
+  listenRexFrames,
 } from "./rex-session-frames.mjs";
 
 const CONNECT_TIMEOUT_MS = 30_000;
 const EXIT_WAIT_MS = 5_000;
 /**
- * The root's process transport kills this launcher's whole group 2 seconds after its SIGTERM, Rex
- * CLI calls included, so a session that ending signals must be gone before then.
+ * The root's process transport kills this launcher's whole group 2 seconds after its SIGTERM, Rex CLI calls included, so a session that ending signals must be
+ * gone before then.
  */
 const SIGNALED_EXIT_WAIT_MS = 1_500;
 const EXIT_POLL_MS = 50;
@@ -54,8 +51,7 @@ const TERMINAL_FLAVOR = "com.superlogical.terminal.shell";
 const NOTE = { block: "pi_subagents_rex_block", listening: "pi_subagents_rex_listening" };
 const PARK_COMMAND = "pi_subagents_park";
 /** The terminal's own variables are Rex's to set for the block; the root's would mislead it. */
-const TERMINAL_ENVIRONMENT =
-  /^(?:REX_.*|TERM|TERM_PROGRAM.*|COLORTERM|COLUMNS|LINES|TERMINFO.*|PWD|OLDPWD|SHLVL|_)$/u;
+const TERMINAL_ENVIRONMENT = /^(?:REX_.*|TERM|TERM_PROGRAM.*|COLORTERM|COLUMNS|LINES|TERMINFO.*|PWD|OLDPWD|SHLVL|_)$/u;
 const SHELL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 /**
@@ -75,15 +71,13 @@ const parseJson = (text) => {
  * @param {string} key
  * @returns {string | undefined}
  */
-const stringField = (value, key) =>
-  Predicate.hasProperty(value, key) && Predicate.isString(value[key]) ? value[key] : undefined;
+const stringField = (value, key) => (Predicate.hasProperty(value, key) && Predicate.isString(value[key]) ? value[key] : undefined);
 
 /**
  * @param {unknown} value
  * @returns {string[]}
  */
-const stringList = (value) =>
-  Array.isArray(value) ? value.filter((entry) => Predicate.isString(entry)) : [];
+const stringList = (value) => (Array.isArray(value) ? value.filter((entry) => Predicate.isString(entry)) : []);
 
 const rawConfig = parseJson(process.argv[2] ?? "");
 const config = {
@@ -137,6 +131,7 @@ const rex = (args, timeout = REX_TIMEOUT_MS) =>
 
 /**
  * Settles with `promise`, or once `deadline` passes.
+ *
  * @param {Promise<unknown>} promise
  * @param {number} deadline
  * @returns {Promise<unknown>}
@@ -164,6 +159,7 @@ const alive = (pid) => {
 
 /**
  * Resolves once `pid` is gone, killing it when it outlasts the deadline.
+ *
  * @param {number} pid
  * @param {number} deadline
  * @returns {Promise<void>}
@@ -182,8 +178,9 @@ const gone = (pid, deadline) => {
 };
 
 /**
- * Closes the block and waits for its Pi to be gone, which is what this process's exit attests. A
- * block Rex is still creating is waited for, so that it can be closed too.
+ * Closes the block and waits for its Pi to be gone, which is what this process's exit attests. A block Rex is still creating is waited for, so that it can be
+ * closed too.
+ *
  * @param {number} deadline
  */
 const endSession = (deadline) =>
@@ -194,10 +191,7 @@ const endSession = (deadline) =>
         child?.destroy();
         return undefined;
       }
-      return rex(
-        ["block", "close", "-s", config.session, block],
-        Math.max(1, Math.min(REX_TIMEOUT_MS, deadline - Date.now())),
-      ).catch(() => undefined);
+      return rex(["block", "close", "-s", config.session, block], Math.max(1, Math.min(REX_TIMEOUT_MS, deadline - Date.now()))).catch(() => undefined);
     })
     .then(() => (childPid === undefined ? undefined : gone(childPid, deadline)));
 
@@ -228,29 +222,20 @@ const quoted = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 const writeEnvironment = () => {
   const file = path.join(directory, "env");
-  const lines = Object.entries({
-    ...process.env,
-    [REX_SOCKET_ENV]: socketPath,
-    [REX_TOKEN_ENV]: token,
-  }).flatMap(([name, value]) =>
-    value !== undefined && SHELL_NAME.test(name) && !TERMINAL_ENVIRONMENT.test(name)
-      ? [`export ${name}=${quoted(value)}`]
-      : [],
+  const lines = Object.entries({ ...process.env, [REX_SOCKET_ENV]: socketPath, [REX_TOKEN_ENV]: token }).flatMap(([name, value]) =>
+    value !== undefined && SHELL_NAME.test(name) && !TERMINAL_ENVIRONMENT.test(name) ? [`export ${name}=${quoted(value)}`] : [],
   );
   fs.writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
   return file;
 };
 
 /**
- * What the block runs: `rex session environment pi...`. The environment reaches Pi through a
- * private file a subshell reads and removes, never through the block's command line, which every
- * process on the machine can read. Rex keeps a block whose program exits quickly, and may create
- * this one after the launcher ended without hearing of it, its file gone and its Pi unable to
- * connect. So the block's own shell, which no signal to the launcher's process group reaches,
+ * What the block runs: `rex session environment pi...`. The environment reaches Pi through a private file a subshell reads and removes, never through the
+ * block's command line, which every process on the machine can read. Rex keeps a block whose program exits quickly, and may create this one after the launcher
+ * ended without hearing of it, its file gone and its Pi unable to connect. So the block's own shell, which no signal to the launcher's process group reaches,
  * closes the block once Pi is gone or never started.
  */
-const BLOCK_SCRIPT =
-  '(. "$3" && rm -f "$3" && shift 3 && exec "$@"); exec "$1" block close -s "$2" "$REX_BLOCK"';
+const BLOCK_SCRIPT = '(. "$3" && rm -f "$3" && shift 3 && exec "$@"); exec "$1" block close -s "$2" "$REX_BLOCK"';
 
 const startBlock = () =>
   rex([
@@ -264,16 +249,7 @@ const startBlock = () =>
       options: {
         shell: "none",
         cwd: config.cwd,
-        command: [
-          "/bin/sh",
-          "-c",
-          BLOCK_SCRIPT,
-          "pi-subagent",
-          config.rex,
-          config.session,
-          writeEnvironment(),
-          ...config.command,
-        ],
+        command: ["/bin/sh", "-c", BLOCK_SCRIPT, "pi-subagent", config.rex, config.session, writeEnvironment(), ...config.command],
       },
     }),
   ]).then((output) => {
@@ -289,13 +265,7 @@ const withdrawAsk = (id) => {
   if (!asking.has(id) || withdrawing.has(id)) return;
   child?.write(rexFrame(REX_FRAME.ask, { id, withdraw: true }));
   // If the connected Pi no longer responds, end its session before anyone reopens the ask.
-  withdrawing.set(
-    id,
-    setTimeout(
-      () => finish(1, "The subagent's pane did not release its questionnaire."),
-      REX_HANDOFF_TIMEOUT_MS,
-    ).unref(),
-  );
+  withdrawing.set(id, setTimeout(() => finish(1, "The subagent's pane did not release its questionnaire."), REX_HANDOFF_TIMEOUT_MS).unref());
 };
 
 /** Whether a window shows the block now; true when Rex couldn't say. */
@@ -304,10 +274,7 @@ const paneOpen = () =>
     (output) => {
       const listed = parseJson(output);
       /** @type {unknown[]} */
-      const blocks =
-        Predicate.hasProperty(listed, "blocks") && Array.isArray(listed.blocks)
-          ? listed.blocks
-          : [];
+      const blocks = Predicate.hasProperty(listed, "blocks") && Array.isArray(listed.blocks) ? listed.blocks : [];
       const own = blocks.find((entry) => stringField(entry, "block_id") === block);
       return own === undefined || stringField(own, "placement") === "placed";
     },
@@ -315,8 +282,8 @@ const paneOpen = () =>
   );
 
 /**
- * A questionnaire in a pane no window shows can't be answered, and only Rex knows when the user
- * hides one. While any is pending, the pane is checked, and they go back to the root when it left.
+ * A questionnaire in a pane no window shows can't be answered, and only Rex knows when the user hides one. While any is pending, the pane is checked, and they
+ * go back to the root when it left.
  */
 const watchPane = () => {
   if (watching || asking.size === 0) return;
@@ -357,12 +324,7 @@ const fromRoot = (line) => {
   if (line.startsWith(`{"type":"${PARK_COMMAND}"`)) {
     const target = parseJson(line);
     parking = true;
-    child?.write(
-      rexFrame(REX_FRAME.park, {
-        socket: stringField(target, "socket"),
-        token: stringField(target, "token"),
-      }),
-    );
+    child?.write(rexFrame(REX_FRAME.park, { socket: stringField(target, "socket"), token: stringField(target, "token") }));
     setTimeout(() => {
       parking = false;
       finish(0);
@@ -402,13 +364,7 @@ const fromChild = (socket, kind, body) => {
   }
   // The user asked, inside the session, to hide its pane: the block leaves its window and runs on.
   else if (kind === REX_FRAME.hide) {
-    if (block)
-      rex([
-        "api",
-        "call",
-        "session.detach_block",
-        JSON.stringify({ session_id: config.session, block_id: block }),
-      ]).catch(() => undefined);
+    if (block) rex(["api", "call", "session.detach_block", JSON.stringify({ session_id: config.session, block_id: block })]).catch(() => undefined);
   }
   // The child now waits on the root's socket; its block stays, and this launcher's part is over.
   else if (kind === REX_FRAME.park && parking && !ending) {
@@ -420,6 +376,7 @@ const fromChild = (socket, kind, body) => {
 
 /**
  * The child's first frame names it; anything else, or a second child, is turned away.
+ *
  * @param {string} kind
  * @param {string} body
  * @returns {number | undefined} The child's process ID.
@@ -427,39 +384,27 @@ const fromChild = (socket, kind, body) => {
 const greeting = (kind, body) => {
   const hello = kind === REX_FRAME.hello ? parseJson(body) : undefined;
   if (child || ending || stringField(hello, "token") !== token) return undefined;
-  return Predicate.hasProperty(hello, "pid") && Predicate.isNumber(hello.pid)
-    ? hello.pid
-    : undefined;
+  return Predicate.hasProperty(hello, "pid") && Predicate.isNumber(hello.pid) ? hello.pid : undefined;
 };
 
 const server = net.createServer((socket) => {
-  let buffered = "";
   let greeted = false;
-  socket.setEncoding("utf8");
-  socket.on("data", (chunk) => {
-    const { frames, rest } = splitRexFrames(buffered + String(chunk));
-    buffered = rest;
-    for (const frame of frames) {
-      if (greeted) {
-        fromChild(socket, frame.kind, frame.body);
-        continue;
-      }
-      const pid = greeting(frame.kind, frame.body);
-      if (pid === undefined) {
-        socket.destroy();
-        return;
-      }
-      greeted = true;
-      child = socket;
-      childPid = pid;
-      socket.write(rexFrame(REX_FRAME.accept, { ok: true }));
-      for (const line of pending.splice(0)) socket.write(`${REX_FRAME.rpc}${line}\n`);
+  listenRexFrames(socket, (kind, body) => {
+    if (greeted) return fromChild(socket, kind, body);
+    const pid = greeting(kind, body);
+    if (pid === undefined) {
+      socket.destroy();
+      return false;
     }
+    greeted = true;
+    child = socket;
+    childPid = pid;
+    socket.write(rexFrame(REX_FRAME.accept, { ok: true }));
+    for (const line of pending.splice(0)) socket.write(`${REX_FRAME.rpc}${line}\n`);
+    return undefined;
   });
-  socket.on("error", () => undefined);
   socket.on("close", () => {
-    if (socket === child && !parked)
-      finish(ending ? 0 : 1, "The subagent's Pi session ended; its Rex pane may have been closed.");
+    if (socket === child && !parked) finish(ending ? 0 : 1, "The subagent's Pi session ended; its Rex pane may have been closed.");
   });
 });
 
@@ -482,8 +427,7 @@ process.on("disconnect", rootLeft);
 process.on("SIGTERM", rootSignaled);
 process.on("SIGINT", rootSignaled);
 process.on("message", (message) => {
-  if (stringField(message, "type") === REX_ASK_MESSAGE)
-    askFromRoot(Predicate.hasProperty(message, "ask") ? message.ask : undefined);
+  if (stringField(message, "type") === REX_ASK_MESSAGE) askFromRoot(Predicate.hasProperty(message, "ask") ? message.ask : undefined);
   else child?.write(rexFrame(REX_FRAME.contact, message));
 });
 
@@ -496,7 +440,5 @@ server.listen(socketPath, () => {
   creating = block ? Promise.resolve(block) : startBlock();
   creating
     .then((blockId) => (ending ? undefined : note({ type: NOTE.block, blockId })))
-    .catch((/** @type {unknown} */ error) =>
-      finish(1, `Rex could not start the subagent's block: ${String(error)}`),
-    );
+    .catch((/** @type {unknown} */ error) => finish(1, `Rex could not start the subagent's block: ${String(error)}`));
 });

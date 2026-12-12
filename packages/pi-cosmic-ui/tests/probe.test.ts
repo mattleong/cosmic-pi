@@ -2,18 +2,12 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import {
-  capturedTelemetrySnapshot,
-  makeCapturedTracer,
-  provideBuiltLayer,
-} from "pi-cosmic-core/testing";
+import { capturedTelemetrySnapshot, makeCapturedTracer, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { PiExec, type PiExecContract } from "../src/boundary/host-exec.ts";
 import { RepositoryProbe } from "../src/probe/repository-probe.ts";
 
 const probeWith = (exec: PiExecContract["exec"]) =>
-  RepositoryProbe.pipe(
-    Effect.provide(RepositoryProbe.layer.pipe(Layer.provide(Layer.succeed(PiExec, { exec })))),
-  );
+  RepositoryProbe.pipe(Effect.provide(RepositoryProbe.layer.pipe(Layer.provide(Layer.succeed(PiExec, { exec })))));
 
 describe("repository probe", () => {
   it.effect("parses Git status/diff and captures redacted probe spans", () => {
@@ -32,19 +26,10 @@ describe("repository probe", () => {
     );
     return Effect.gen(function* () {
       const { git, pullRequest } = yield* probe;
-      expect(yield* git("/secret/project/not-recorded", () => true)).toMatchObject({
-        modified: 1,
-        linesAdded: 4,
-        linesRemoved: 1,
-      });
-      expect(yield* pullRequest("/secret/project/not-recorded")).toEqual({
-        number: 17,
-        url: "https://git.private.example/team/project/pull/17",
-      });
+      expect(yield* git("/secret/project/not-recorded", () => true)).toMatchObject({ modified: 1, linesAdded: 4, linesRemoved: 1 });
+      expect(yield* pullRequest("/secret/project/not-recorded")).toEqual({ number: 17, url: "https://git.private.example/team/project/pull/17" });
       const telemetry = capturedTelemetrySnapshot(captured);
-      expect(Arr.map(captured.spans, (span) => span.name)).toEqual(
-        expect.arrayContaining(["pi-cosmic-ui.probe.git", "pi-cosmic-ui.probe.pull-request"]),
-      );
+      expect(Arr.map(captured.spans, (span) => span.name)).toEqual(expect.arrayContaining(["pi-cosmic-ui.probe.git", "pi-cosmic-ui.probe.pull-request"]));
       expect(telemetry).not.toContain("secret");
       expect(telemetry).not.toContain("not-recorded");
       expect(telemetry).not.toContain("git.private.example");
@@ -53,10 +38,7 @@ describe("repository probe", () => {
 
   it.effect.each([
     "not JSON",
-    ...Arr.map(
-      ["javascript:alert(17)", "https://github.com/team/project/pull/17\x1b]52;c;payload\x07"],
-      (url) => JSON.stringify({ number: 17, url }),
-    ),
+    ...Arr.map(["javascript:alert(17)", "https://github.com/team/project/pull/17\x1b]52;c;payload\x07"], (url) => JSON.stringify({ number: 17, url })),
   ])("ignores malformed or unsafe PR output %j", (stdout) =>
     Effect.gen(function* () {
       const probe = yield* probeWith(() => Effect.succeed({ stdout, stderr: "", code: 0 }));
@@ -72,11 +54,7 @@ describe("repository probe", () => {
           current = false;
           return { stdout: "", stderr: "failed", code: 1 };
         }
-        return {
-          stdout: "## main...origin/main\n M file.ts\n",
-          stderr: "",
-          code: 0,
-        };
+        return { stdout: "## main...origin/main\n M file.ts\n", stderr: "", code: 0 };
       }),
     );
 

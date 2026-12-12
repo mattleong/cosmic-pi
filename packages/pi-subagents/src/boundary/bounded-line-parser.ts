@@ -4,10 +4,7 @@ import * as Str from "effect/String";
 interface BoundedLineInput {
   on(event: "data", listener: (value: Buffer | string) => void): void;
   once(event: "end" | "close", listener: () => void): void;
-  off(
-    event: "data" | "end" | "close",
-    listener: ((value: Buffer | string) => void) | (() => void),
-  ): void;
+  off(event: "data" | "end" | "close", listener: ((value: Buffer | string) => void) | (() => void)): void;
 }
 
 /** A line longer than the parser keeps, summarized by its ends so a reader can classify it. */
@@ -37,11 +34,8 @@ interface SkippedLine {
 }
 
 const withTail = (tail: Buffer, segment: Buffer): Buffer => {
-  if (segment.length >= OVERSIZED_LINE_SUFFIX_BYTES)
-    return Buffer.from(segment.subarray(segment.length - OVERSIZED_LINE_SUFFIX_BYTES));
-  const kept = tail.subarray(
-    Math.max(0, tail.length - OVERSIZED_LINE_SUFFIX_BYTES + segment.length),
-  );
+  if (segment.length >= OVERSIZED_LINE_SUFFIX_BYTES) return Buffer.from(segment.subarray(segment.length - OVERSIZED_LINE_SUFFIX_BYTES));
+  const kept = tail.subarray(Math.max(0, tail.length - OVERSIZED_LINE_SUFFIX_BYTES + segment.length));
   return Buffer.concat([kept, segment]);
 };
 
@@ -50,10 +44,7 @@ const lineText = (bytes: Buffer): string => {
   return Fn.pipe(text, Str.endsWith("\r")) ? Fn.pipe(text, Str.slice(0, -1)) : text;
 };
 
-export function attachBoundedLineParser(
-  stream: BoundedLineInput,
-  options: BoundedLineParserOptions,
-): () => void {
+export function attachBoundedLineParser(stream: BoundedLineInput, options: BoundedLineParserOptions): () => void {
   const chunks: Buffer[] = [];
   let queuedBytes = 0;
   let line: Buffer[] = [];
@@ -94,11 +85,7 @@ export function attachBoundedLineParser(
     const parts = [...line, segment];
     const bytes = lineBytes + segment.length;
     const suffix = Arr.reduce(parts, Buffer.alloc(0), withTail);
-    skipped = {
-      prefix: Buffer.concat(parts, Math.min(bytes, OVERSIZED_LINE_PREFIX_BYTES)),
-      suffix,
-      bytes,
-    };
+    skipped = { prefix: Buffer.concat(parts, Math.min(bytes, OVERSIZED_LINE_PREFIX_BYTES)), suffix, bytes };
     line = [];
     lineBytes = 0;
   };
@@ -107,11 +94,7 @@ export function attachBoundedLineParser(
     const oversized = skipped;
     if (oversized) {
       skipped = undefined;
-      options.onOversizedLine({
-        prefix: oversized.prefix.toString("utf8"),
-        suffix: lineText(oversized.suffix),
-        bytes: oversized.bytes,
-      });
+      options.onOversizedLine({ prefix: oversized.prefix.toString("utf8"), suffix: lineText(oversized.suffix), bytes: oversized.bytes });
       return;
     }
     if (lineBytes === 0) return;

@@ -16,25 +16,16 @@ interface DiagnosticFacts {
   readonly compactionUnavailable: string | undefined;
 }
 
-const section = (title: string, lines: ReadonlyArray<string>): string[] =>
-  lines.length === 0 ? [] : [title, ...Arr.map(lines, (line) => `  ${line}`)];
+const section = (title: string, lines: ReadonlyArray<string>): string[] => (lines.length === 0 ? [] : [title, ...Arr.map(lines, (line) => `  ${line}`)]);
 
 /**
- * The facts no setting row shows, as `Name: value` lines under section titles. They follow the
- * rows in `/openai settings status` and fill Diagnostics' Debug info.
+ * The facts no setting row shows, as `Name: value` lines under section titles. They follow the rows in `/openai settings status` and fill Diagnostics' Debug
+ * info.
  */
 export const diagnosticLines = (facts: DiagnosticFacts): ReadonlyArray<string> => [
   `Current model: ${currentModelKey(facts.ctx)}`,
   `Config: ${formatDisplayPath(facts.configPath, facts.ctx.cwd)}`,
   ...section("Fast mode", fastDiagnosticLines(facts.ctx, facts.fast, facts.ownsFastMode)),
-  ...section("Usage", [
-    `Footer: ${facts.footerUsageVisible ? "auto" : "off"} (/cosmic-ui settings)`,
-    ...usageDiagnosticLines(facts.usage, facts.ctx.cwd),
-  ]),
-  ...section(
-    "Compaction",
-    facts.compactionUnavailable === undefined
-      ? []
-      : [`Unavailable: ${facts.compactionUnavailable}`],
-  ),
+  ...section("Usage", [`Footer: ${facts.footerUsageVisible ? "auto" : "off"} (/cosmic-ui settings)`, ...usageDiagnosticLines(facts.usage, facts.ctx.cwd)]),
+  ...section("Compaction", facts.compactionUnavailable === undefined ? [] : [`Unavailable: ${facts.compactionUnavailable}`]),
 ];

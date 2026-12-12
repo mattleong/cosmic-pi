@@ -2,11 +2,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { beforeEach, expect, test } from "vitest";
-import {
-  applyPresentationSettings,
-  createToolPresentationHarness,
-  expansionOffers,
-} from "../../../testing";
+import { applyPresentationSettings, createToolPresentationHarness, expansionOffers } from "../../../testing";
 import { builtinRenderers, occurrences, stripAnsi, textResult } from "../../support/render";
 
 const limit = 4;
@@ -30,11 +26,7 @@ for (const name of ["read", "write"] as const) {
   const preview = (content: string) => {
     const harness = createToolPresentationHarness(builtinRenderers(name, true)!);
     harness.call(name === "read" ? { path } : { path, content });
-    harness.result(
-      name === "read"
-        ? textResult(content)
-        : textResult(`Successfully wrote to ${path}`, { codePreviewBeforeWrite: undefined }),
-    );
+    harness.result(name === "read" ? textResult(content) : textResult(`Successfully wrote to ${path}`, { codePreviewBeforeWrite: undefined }));
     return harness;
   };
 
@@ -77,16 +69,11 @@ for (const name of ["edit", "write"] as const) {
   test(`${name} keeps a suffix-only change when its diff replaces the requested text`, () => {
     const oldText = `${source}BEFORE`;
     const newText = `${source}AFTER`;
-    const args =
-      name === "edit" ? { path, edits: [{ oldText, newText }] } : { path, content: newText };
+    const args = name === "edit" ? { path, edits: [{ oldText, newText }] } : { path, content: newText };
     const result =
       name === "edit"
-        ? textResult(`Successfully replaced text in ${path}.`, {
-            diff: `-1 ${oldText}\n+1 ${newText}`,
-          })
-        : textResult(`Successfully wrote to ${path}`, {
-            codePreviewBeforeWrite: { kind: "content", content: oldText },
-          });
+        ? textResult(`Successfully replaced text in ${path}.`, { diff: `-1 ${oldText}\n+1 ${newText}` })
+        : textResult(`Successfully wrote to ${path}`, { codePreviewBeforeWrite: { kind: "content", content: oldText } });
     for (const style of ["preview", "compact"] as const) {
       applyPresentationSettings({ toolCallCollapsedStyle: style });
       const harness = createToolPresentationHarness(builtinRenderers(name, true)!);

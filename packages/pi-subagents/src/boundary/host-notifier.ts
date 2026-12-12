@@ -11,15 +11,7 @@ import type { SubagentRunView, SubagentUsage } from "../run/model.ts";
 import { indentQuestionLines, proposalGuidance, runResourceFacts } from "../tools/format.ts";
 import { completionNoticeRuns, reportPartlySaved } from "../ui/notice-facts.ts";
 import { displayName, noticeName, noticeText, type NoticeDetails } from "../ui/notice-details.ts";
-import {
-  formatRunBlocks,
-  nextCandidateAction,
-  userGuidanceAction,
-  wholeSavedReport,
-  withInlineReports,
-  type InlineReport,
-  type RunBlock,
-} from "../tools/run-block.ts";
+import * as Block from "../tools/run-block.ts";
 
 export interface SubagentCompletionNotification extends Pick<
   SubagentRunView,
@@ -51,10 +43,7 @@ export interface SubagentCompletionNotification extends Pick<
 }
 
 export type SubagentNotification =
-  | {
-      readonly type: "completed";
-      readonly runs: ReadonlyArray<SubagentCompletionNotification>;
-    }
+  | { readonly type: "completed"; readonly runs: ReadonlyArray<SubagentCompletionNotification> }
   | {
       readonly type: "question";
       readonly id: string;
@@ -72,28 +61,21 @@ export interface SubagentNotificationDelivery {
   readonly recipientRunId?: string | undefined;
 }
 
-export type SubagentNotifier = (
-  notification: SubagentNotification,
-) => SubagentNotificationDelivery | undefined;
+export type SubagentNotifier = (notification: SubagentNotification) => SubagentNotificationDelivery | undefined;
 
-const sanitizeNotificationContent = (
-  value: string,
-  maximumLength = Number.POSITIVE_INFINITY,
-): string => Str.trim(sanitizeDiagnosticContent(value, { maximumLength }));
+const sanitizeNotificationContent = (value: string, maximumLength = Number.POSITIVE_INFINITY): string =>
+  Str.trim(sanitizeDiagnosticContent(value, { maximumLength }));
 
-const clip = (value: string, maximumLength = MAX_NOTIFICATION_CHARS): string =>
-  clipText(sanitizeNotificationContent(value, maximumLength + 2), maximumLength);
+const clip = (value: string, maximumLength = MAX_NOTIFICATION_CHARS): string => clipText(sanitizeNotificationContent(value, maximumLength + 2), maximumLength);
 
 const workspaceAction = (run: SubagentCompletionNotification): string | undefined => {
   const { workspaceId, workspaceOutcome } = run;
   if (workspaceId === undefined) return undefined;
-  return run.outcome === "failed"
-    ? `Workspace: ${workspaceId} is kept.`
-    : `Workspace: ${proposalGuidance(workspaceId, workspaceOutcome)}`;
+  return run.outcome === "failed" ? `Workspace: ${workspaceId} is kept.` : `Workspace: ${proposalGuidance(workspaceId, workspaceOutcome)}`;
 };
 
 /** A finished run's block, the same bounded block an await shows. */
-export const completionBlock = (run: SubagentCompletionNotification): RunBlock => {
+export const completionBlock = (run: SubagentCompletionNotification): Block.RunBlock => {
   const warning = Str.trim(run.warning ?? "");
   const error = Str.trim(run.error ?? "");
   return {
@@ -102,41 +84,26 @@ export const completionBlock = (run: SubagentCompletionNotification): RunBlock =
     facts: [
       ...runResourceFacts(run.outcome, run.duration, run.usage),
       run.profile,
-      run.generation > 1
-        ? `${run.outcome === "failed" ? "outcome" : "report"} ${run.generation}`
-        : undefined,
+      run.generation > 1 ? `${run.outcome === "failed" ? "outcome" : "report"} ${run.generation}` : undefined,
     ],
     outcome:
       run.outcome === "failed"
-        ? {
-            kind: "failure",
-            text: error || "Run failed without an error report.",
-            archive: run.errorArchive,
-          }
-        : {
-            kind: "report",
-            text: run.finalText,
-            archive: run.reportArchive,
-            truncation: run.finalTextTruncation,
-          },
+        ? { kind: "failure", text: error || "Run failed without an error report.", archive: run.errorArchive }
+        : { kind: "report", text: run.finalText, archive: run.reportArchive, truncation: run.finalTextTruncation },
     actions: {
-      candidate: nextCandidateAction(run.nextCandidate),
+      candidate: Block.nextCandidateAction(run.nextCandidate),
       workspace: workspaceAction(run),
       warning: warning && warning !== error ? warning : undefined,
-      user: userGuidanceAction(run.userGuidance),
+      user: Block.userGuidanceAction(run.userGuidance),
     },
   };
 };
 
 /** A completed run's whole retained report, which a notice repeats when it fits. */
-export const inlineCompletionReport = (
-  run: SubagentCompletionNotification,
-): InlineReport | undefined => (run.outcome === "completed" ? wholeSavedReport(run) : undefined);
+export const inlineCompletionReport = (run: SubagentCompletionNotification): Block.InlineReport | undefined =>
+  run.outcome === "completed" ? Block.wholeSavedReport(run) : undefined;
 
-/**
- * One notice for the whole batch: every run's block fits, so nothing is chunked or cut, and the
- * whole reports that fit what remains follow.
- */
+/** One notice for the whole batch: every run's block fits, so nothing is chunked or cut, and the whole reports that fit what remains follow. */
 const completionContent = (runs: ReadonlyArray<SubagentCompletionNotification>): string => {
   const failed = Arr.filter(runs, (run) => run.outcome === "failed").length;
   const completed = runs.length - failed;
@@ -145,21 +112,11 @@ const completionContent = (runs: ReadonlyArray<SubagentCompletionNotification>):
     runs.length === 1 && single !== undefined
       ? `Background subagent ${single.outcome}.`
       : `${runs.length} background subagents finished · ${Arr.join(
-          Arr.filter(
-            [
-              completed > 0 ? `${completed} completed` : undefined,
-              failed > 0 ? `${failed} failed` : undefined,
-            ],
-            Predicate.isNotUndefined,
-          ),
+          Arr.filter([completed > 0 ? `${completed} completed` : undefined, failed > 0 ? `${failed} failed` : undefined], Predicate.isNotUndefined),
           " · ",
         )}.`;
   return clip(
-    withInlineReports(
-      formatRunBlocks([heading], Arr.map(runs, completionBlock)),
-      Arr.map(runs, inlineCompletionReport),
-      MAX_NOTIFICATION_CHARS,
-    ),
+    Block.withInlineReports(Block.formatRunBlocks([heading], Arr.map(runs, completionBlock)), Arr.map(runs, inlineCompletionReport), MAX_NOTIFICATION_CHARS),
   );
 };
 
@@ -170,48 +127,35 @@ export const canAskUser = (pi: Pick<ExtensionAPI, "getActiveTools">): boolean =>
   invokeHostCallback(() => pi.getActiveTools().includes(ASK_USER_TOOL_NAME), false);
 
 /**
- * What the parent does with a question only the user can decide: the questionnaire names the
- * subagent by its ID, so it shows whose question it is, and opens in the subagent's own pane when
- * the user has that open. The parent passes the answer on.
+ * What the parent does with a question only the user can decide: the questionnaire names the subagent by its ID, so it shows whose question it is, and opens in
+ * the subagent's own pane when the user has that open. The parent passes the answer on.
  */
 export const userDecisionStep = (askUser: boolean, askerId?: string): string =>
   askUser
     ? `If only the user can decide it, don't decide for them: ask them with ${ASK_USER_TOOL_NAME}, ${
-        askerId === undefined
-          ? "setting askedBy to the subagent's ID"
-          : `setting askedBy to ${JSON.stringify(askerId)}`
+        askerId === undefined ? "setting askedBy to the subagent's ID" : `setting askedBy to ${JSON.stringify(askerId)}`
       }, then send their answer on with agent_send.`
     : "If only the user can decide it, don't decide for them: ask the user, then send their answer on with agent_send.";
 
-const questionContent = (
-  notification: Extract<SubagentNotification, { readonly type: "question" }>,
-  askUser: boolean,
-): string => {
+const questionContent = (notification: Extract<SubagentNotification, { readonly type: "question" }>, askUser: boolean): string => {
   const reply = `agent_send({ to: "${notification.id}", message: "..." })`;
   return `Subagent ${notification.name} (${notification.id}) is waiting for a parent reply.\n\nQuestion:\n${indentQuestionLines(notification.message, "  ")}\n\nIf it isn't answered yet, reply with ${reply}, then call agent_await again. ${userDecisionStep(askUser, notification.id)}`;
 };
 
 /** A completion notice's display receipt: counts for its heading, and each run's words. */
-export const completionNoticeDetails = (
-  runs: ReadonlyArray<SubagentCompletionNotification>,
-): NoticeDetails => ({
+export const completionNoticeDetails = (runs: ReadonlyArray<SubagentCompletionNotification>): NoticeDetails => ({
   version: 1,
   kind: "completed",
   ids: Arr.map(runs, (run) => run.id),
   total: runs.length,
   failed: Arr.filter(runs, (run) => run.outcome === "failed").length,
-  warnings: Arr.filter(
-    runs,
-    (run) => Boolean(Str.trim(run.warning ?? "")) || reportPartlySaved(run),
-  ).length,
+  warnings: Arr.filter(runs, (run) => Boolean(Str.trim(run.warning ?? "")) || reportPartlySaved(run)).length,
   ...(runs.length === 1 && runs[0] !== undefined && { name: displayName(runs[0].name) }),
   runs: completionNoticeRuns(runs),
 });
 
 /** A question notice's display receipt: who asks, and a bounded copy of the question. */
-export const questionNoticeDetails = (
-  notification: Extract<SubagentNotification, { readonly type: "question" }>,
-): NoticeDetails => {
+export const questionNoticeDetails = (notification: Extract<SubagentNotification, { readonly type: "question" }>): NoticeDetails => {
   const question = noticeText(sanitizeNotificationContent(notification.message));
   return {
     version: 1,
@@ -227,11 +171,7 @@ export const questionNoticeDetails = (
 export const COMPLETION_MESSAGE_TYPE = "pi-subagents-completed";
 export const QUESTION_MESSAGE_TYPE = "pi-subagents-question";
 
-const sendNotice = (
-  pi: ExtensionAPI,
-  message: Omit<Parameters<ExtensionAPI["sendMessage"]>[0], "display">,
-  triggerTurn: boolean,
-): boolean =>
+const sendNotice = (pi: ExtensionAPI, message: Omit<Parameters<ExtensionAPI["sendMessage"]>[0], "display">, triggerTurn: boolean): boolean =>
   invokeHostCallback(() => {
     pi.sendMessage({ ...message, display: true }, { deliverAs: "steer", triggerTurn });
     return true;
@@ -243,44 +183,27 @@ export interface NoticeDelivery {
   readonly deliver: (send: (startTurn: boolean) => boolean) => SessionWakeDelivery;
 }
 
-const STARTS_TURN: NoticeDelivery = {
-  deliver: (send) => (send(true) ? "woken" : "refused"),
-};
+const STARTS_TURN: NoticeDelivery = { deliver: (send) => (send(true) ? "woken" : "refused") };
 
 interface HostNotifierOptions {
   /** The parent wake policy; without one every notice starts or steers a turn. */
   readonly delivery?: NoticeDelivery;
 }
 
-export function hostNotifier(
-  pi: ExtensionAPI,
-  options: HostNotifierOptions = {},
-): SubagentNotifier {
+export function hostNotifier(pi: ExtensionAPI, options: HostNotifierOptions = {}): SubagentNotifier {
   const delivery = options.delivery ?? STARTS_TURN;
   return (notification) => {
     let accepted = false;
     const outcome = delivery.deliver((startTurn) => {
       const message =
         notification.type === "completed"
-          ? {
-              customType: COMPLETION_MESSAGE_TYPE,
-              content: completionContent(notification.runs),
-              details: completionNoticeDetails(notification.runs),
-            }
-          : {
-              customType: QUESTION_MESSAGE_TYPE,
-              details: questionNoticeDetails(notification),
-              content: clip(questionContent(notification, canAskUser(pi))),
-            };
+          ? { customType: COMPLETION_MESSAGE_TYPE, content: completionContent(notification.runs), details: completionNoticeDetails(notification.runs) }
+          : { customType: QUESTION_MESSAGE_TYPE, details: questionNoticeDetails(notification), content: clip(questionContent(notification, canAskUser(pi))) };
       accepted = sendNotice(pi, message, startTurn);
       return accepted;
     });
     // Completions need the actual send receipt; a question can also be accepted for later.
     if (notification.type === "question") return { actionAccepted: outcome !== "refused" };
-    return {
-      deliveredCompletionKeys: accepted
-        ? Arr.map(notification.runs, (run) => `${run.id}:${run.generation}`)
-        : [],
-    };
+    return { deliveredCompletionKeys: accepted ? Arr.map(notification.runs, (run) => `${run.id}:${run.generation}`) : [] };
   };
 }

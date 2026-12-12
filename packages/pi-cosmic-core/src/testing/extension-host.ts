@@ -38,23 +38,13 @@ const hostHandler =
     Promise.resolve(handler(event as ExtensionEventNamed<Name>, ctx as ExtensionContext));
 
 export interface RecordedEmit {
-  <Name extends DefaultedEventName>(
-    name: Name,
-    ctx: ExtensionContext,
-    event?: ExtensionEventNamed<Name>,
-  ): Promise<void>;
-  <Name extends ExtensionEventName>(
-    name: Name,
-    ctx: ExtensionContext,
-    event: ExtensionEventNamed<Name>,
-  ): Promise<void>;
+  <Name extends DefaultedEventName>(name: Name, ctx: ExtensionContext, event?: ExtensionEventNamed<Name>): Promise<void>;
+  <Name extends ExtensionEventName>(name: Name, ctx: ExtensionContext, event: ExtensionEventNamed<Name>): Promise<void>;
 }
 
 export interface RecordedHandlers {
   readonly has: (name: ExtensionEventName) => boolean;
-  readonly get: <Name extends ExtensionEventName>(
-    name: Name,
-  ) => ReadonlyArray<RecordedHandler<Name>>;
+  readonly get: <Name extends ExtensionEventName>(name: Name) => ReadonlyArray<RecordedHandler<Name>>;
 }
 
 interface RecordingExtensionHostOptions {
@@ -62,17 +52,9 @@ interface RecordingExtensionHostOptions {
   readonly toolSource?: SourceInfo;
 }
 
-const defaultSource: SourceInfo = {
-  source: "local",
-  path: "/extensions/test/index.ts",
-  scope: "user",
-  origin: "top-level",
-};
+const defaultSource: SourceInfo = { source: "local", path: "/extensions/test/index.ts", scope: "user", origin: "top-level" };
 
-export const recordingExtensionHost = (
-  options: RecordingExtensionHostOptions = {},
-  overrides: Partial<ExtensionAPI> = {},
-) => {
+export const recordingExtensionHost = (options: RecordingExtensionHostOptions = {}, overrides: Partial<ExtensionAPI> = {}) => {
   const source = options.source ?? defaultSource;
   const table = emptyHandlerTable();
   const commands = new Map<string, Command>();
@@ -90,19 +72,14 @@ export const recordingExtensionHost = (
       if (index >= 0) registered.splice(index, 1);
     };
   };
-  const handlers: RecordedHandlers = {
-    has: (name) => table[name].length > 0,
-    get: (name) => table[name],
-  };
+  const handlers: RecordedHandlers = { has: (name) => table[name].length > 0, get: (name) => table[name] };
   const pi = overlay(
     extensionApiFixture({
       on,
       registerCommand: (name: string, command: Command) => {
         commands.set(name, command);
       },
-      registerTool: <TParams extends ToolSchema, TDetails, TState>(
-        definition: ToolDefinition<TParams, TDetails, TState>,
-      ) => {
+      registerTool: <TParams extends ToolSchema, TDetails, TState>(definition: ToolDefinition<TParams, TDetails, TState>) => {
         if (rejectTools) throw new Error("stale extension handle");
         const tool: ToolDefinition = defineTool(definition);
         const fresh = !tools.has(tool.name) && tool.defaultActive !== false;
@@ -140,39 +117,26 @@ export const recordingExtensionHost = (
   const resolve = (name: string, base?: ToolRenderers): ToolRenderers | undefined => {
     const next = (index: number): ToolRenderers | undefined => {
       const resolver = toolRenderers[index];
-      return resolver === undefined
-        ? (base ?? tools.get(name))
-        : resolver(name, () => next(index + 1));
+      return resolver === undefined ? (base ?? tools.get(name)) : resolver(name, () => next(index + 1));
     };
     return next(0);
   };
-  const emit: RecordedEmit = <Name extends ExtensionEventName>(
-    name: Name,
-    ctx: ExtensionContext,
-    event?: ExtensionEventNamed<Name>,
-  ): Promise<void> => {
+  const emit: RecordedEmit = <Name extends ExtensionEventName>(name: Name, ctx: ExtensionContext, event?: ExtensionEventNamed<Name>): Promise<void> => {
     const delivered = event ?? defaultEvent(name);
-    if (delivered === undefined)
-      return Promise.reject(new Error(`Emitting ${name} requires an event.`));
+    if (delivered === undefined) return Promise.reject(new Error(`Emitting ${name} requires an event.`));
     const registered = table[name];
     const run = (index: number): Promise<void> => {
       const handler = registered[index];
-      return handler === undefined
-        ? Promise.resolve()
-        : Promise.resolve(handler(delivered, ctx)).then(() => run(index + 1));
+      return handler === undefined ? Promise.resolve() : Promise.resolve(handler(delivered, ctx)).then(() => run(index + 1));
     };
     return run(0);
   };
   /**
-   * The messages Pi's own `ExtensionRunner` sends to the model after the recorded `context` and
-   * `context_with_system` handlers, including how Pi copies the transcript and restores system
-   * messages. `messages` stands in for the stored transcript; handlers receive `ctx`. Rejects when
-   * a handler threw, which Pi would only report.
+   * The messages Pi's own `ExtensionRunner` sends to the model after the recorded `context` and `context_with_system` handlers, including how Pi copies the
+   * transcript and restores system messages. `messages` stands in for the stored transcript; handlers receive `ctx`. Rejects when a handler threw, which Pi
+   * would only report.
    */
-  const modelContext = (
-    ctx: ExtensionContext,
-    messages: ContextEvent["messages"],
-  ): Promise<ContextEvent["messages"]> => {
+  const modelContext = (ctx: ExtensionContext, messages: ContextEvent["messages"]): Promise<ContextEvent["messages"]> => {
     const runner = new ExtensionRunner(
       [
         {
@@ -199,11 +163,7 @@ export const recordingExtensionHost = (
     runner.createContext = () => ctx;
     const errors: string[] = [];
     runner.onError((error) => errors.push(`${error.event}: ${error.error}`));
-    return runner
-      .emitContext(messages)
-      .then((sent) =>
-        errors.length === 0 ? sent : Promise.reject(new Error(Arr.join(errors, "\n"))),
-      );
+    return runner.emitContext(messages).then((sent) => (errors.length === 0 ? sent : Promise.reject(new Error(Arr.join(errors, "\n")))));
   };
   return {
     pi,

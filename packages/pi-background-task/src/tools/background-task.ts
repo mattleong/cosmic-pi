@@ -1,8 +1,4 @@
-import {
-  defineTool,
-  type AgentToolResult,
-  type ExtensionAPI,
-} from "@earendil-works/pi-coding-agent";
+import { defineTool, type AgentToolResult, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -20,10 +16,7 @@ import {
   withCodePreviewShell,
   type CompactAnimationScheduler,
 } from "pi-code-previews";
-import {
-  sanitizeTerminalLine,
-  stripTerminalControls as sanitizeTerminalText,
-} from "pi-cosmic-core/security";
+import { sanitizeTerminalLine, stripTerminalControls as sanitizeTerminalText } from "pi-cosmic-core/security";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { toPiToolOutputSchema } from "pi-cosmic-core/schema/tool-output";
 import { composeToolComponent, renderToolHeader, toolRunningLine } from "pi-cosmic-ui/tool";
@@ -48,18 +41,11 @@ import {
 import { BackgroundTaskContractSchema, encodeBackgroundTaskContract } from "./contract-schema.ts";
 import { renderBackgroundTaskPreview, type BackgroundTaskPreviewInput } from "./preview.ts";
 import { renderBackgroundTaskRequest } from "./request-view.ts";
-import {
-  BackgroundTaskParameters,
-  prepareBackgroundTaskArguments,
-  type BackgroundTaskToolInput,
-} from "./schema.ts";
+import { BackgroundTaskParameters, prepareBackgroundTaskArguments, type BackgroundTaskToolInput } from "./schema.ts";
 
 export interface BackgroundTaskToolRunner {
   readonly scheduleAnimation?: CompactAnimationScheduler;
-  readonly run: <A, E>(
-    effect: Effect.Effect<A, E, BackgroundTaskService | Path.Path>,
-    signal?: AbortSignal,
-  ) => Promise<A>;
+  readonly run: <A, E>(effect: Effect.Effect<A, E, BackgroundTaskService | Path.Path>, signal?: AbortSignal) => Promise<A>;
 }
 
 export interface BackgroundTaskToolOptions {
@@ -67,8 +53,8 @@ export interface BackgroundTaskToolOptions {
   /** Registers in a subagent's own Pi session, whose tasks stop when its run ends. */
   readonly subagentChild?: boolean;
   /**
-   * The wait cap the activation's task service applies. Settings change only with a new
-   * activation, which registers the tool again, so the guideline can state it.
+   * The wait cap the activation's task service applies. Settings change only with a new activation, which registers the tool again, so the guideline can state
+   * it.
    */
   readonly maxWaitSeconds?: number;
   /** How much of each task's output the activation's task service keeps, stated the same way. */
@@ -97,49 +83,31 @@ const logRetention = (logBufferBytesPerTask: number | undefined): string =>
     ? "Logs keep each task's newest output."
     : `Logs keep each task's newest ${formatSettingValue("bytes", logBufferBytesPerTask)} of output.`;
 
-const headingSubtitle = (
-  args: Partial<BackgroundTaskToolInput>,
-  resultSubject: string | undefined,
-): string => {
+const headingSubtitle = (args: Partial<BackgroundTaskToolInput>, resultSubject: string | undefined): string => {
   if (!args.action) return "";
   const subject = resultSubject?.length ? resultSubject : backgroundTaskCallSubject(args);
-  return Arr.join(
-    Arr.filter([backgroundTaskActionLabel(args.action), subject], Str.isNonEmpty),
-    " ",
-  );
+  return Arr.join(Arr.filter([backgroundTaskActionLabel(args.action), subject], Str.isNonEmpty), " ");
 };
 
 /** A named start's command; an unnamed start's heading already shows it. */
 const pendingStartCommand = (args: Partial<BackgroundTaskToolInput>): string | undefined => {
-  if (args.action !== "start" || !Predicate.isString(args.name) || Str.trim(args.name) === "")
-    return undefined;
+  if (args.action !== "start" || !Predicate.isString(args.name) || Str.trim(args.name) === "") return undefined;
   const command = Predicate.isString(args.command) ? sanitizeTerminalLine(args.command) : "";
   return Str.trim(command) === "" ? undefined : command;
 };
 
 const OUTPUT_SCHEMA = toPiToolOutputSchema(BackgroundTaskContractSchema);
 
-const CONTRACT_UNAVAILABLE =
-  "Background task result is unavailable; the action may have taken effect";
+const CONTRACT_UNAVAILABLE = "Background task result is unavailable; the action may have taken effect";
 
 type BackgroundTaskResultDetails = BackgroundTaskToolDetails | BackgroundTaskFailureDetails;
 
-const backgroundTaskToolResult = (
-  result: BackgroundTaskContractResult | BackgroundTaskFailureResult,
-): AgentToolResult<BackgroundTaskResultDetails> => {
+const backgroundTaskToolResult = (result: BackgroundTaskContractResult | BackgroundTaskFailureResult): AgentToolResult<BackgroundTaskResultDetails> => {
   // An expected failure keeps the error text; an encoding error keeps the action's receipt.
   const { details } = result;
-  const structuredContent =
-    "contract" in result ? encodeBackgroundTaskContract(result.contract) : undefined;
-  const text =
-    "contract" in result && structuredContent === undefined
-      ? `${CONTRACT_UNAVAILABLE}\n${result.text}`
-      : result.text;
-  return {
-    content: [{ type: "text", text }],
-    details,
-    ...(structuredContent === undefined ? { isError: true } : { structuredContent }),
-  };
+  const structuredContent = "contract" in result ? encodeBackgroundTaskContract(result.contract) : undefined;
+  const text = "contract" in result && structuredContent === undefined ? `${CONTRACT_UNAVAILABLE}\n${result.text}` : result.text;
+  return { content: [{ type: "text", text }], details, ...(structuredContent === undefined ? { isError: true } : { structuredContent }) };
 };
 
 const previewInput = (
@@ -148,9 +116,7 @@ const previewInput = (
   expanded: boolean,
   isError: boolean,
 ): BackgroundTaskPreviewInput => ({
-  details: decodeBackgroundTaskDetails(result.details).pipe(
-    Option.filter((decoded) => decoded.action === args.action),
-  ),
+  details: decodeBackgroundTaskDetails(result.details).pipe(Option.filter((decoded) => decoded.action === args.action)),
   failure: isError ? decodeBackgroundTaskFailure(result.details) : Option.none(),
   text: sanitizeTerminalText(getTextContent(result.content)),
   args,
@@ -161,18 +127,9 @@ const previewInput = (
 export function registerBackgroundTaskTool(
   pi: ExtensionAPI,
   runner: BackgroundTaskToolRunner,
-  {
-    shell = withCodePreviewShell,
-    subagentChild = false,
-    maxWaitSeconds,
-    logBufferBytesPerTask,
-  }: BackgroundTaskToolOptions = {},
+  { shell = withCodePreviewShell, subagentChild = false, maxWaitSeconds, logBufferBytesPerTask }: BackgroundTaskToolOptions = {},
 ): void {
-  const tool = defineTool<
-    typeof BackgroundTaskParameters,
-    BackgroundTaskResultDetails,
-    BackgroundTaskRenderState
-  >({
+  const tool = defineTool<typeof BackgroundTaskParameters, BackgroundTaskResultDetails, BackgroundTaskRenderState>({
     name: "background_task",
     label: "Background task",
     description: `Start and manage session-scoped local background commands, run in Pi's shell (bash by default) with stdin open but never written, so a command that may prompt or read stdin waits until stopped or timed out: give it </dev/null or non-interactive flags. Actions: start, list, status, logs, wait, stop, stop_all, clear. Task IDs are opaque and come only from a start result, so a call that names a new task must wait for it. Start with notify to get a message when the task finishes; none follows a stop you made, or a finish you already saw in a tool result. Each action accepts only its own parameters. ${logRetention(logBufferBytesPerTask)} Each task's process group is terminated when the Pi session is replaced or closes, but processes that start their own session or process group, such as daemons, escape that cleanup, so run services in the foreground.`,
@@ -190,40 +147,26 @@ export function registerBackgroundTaskTool(
     execute(_toolCallId, input, signal, _onUpdate, ctx) {
       return runner.run(
         executeBackgroundTaskCommand(input, ctx.cwd).pipe(
-          Effect.match({
-            onSuccess: backgroundTaskToolResult,
-            onFailure: Fn.flow(backgroundTaskFailure, backgroundTaskToolResult),
-          }),
+          Effect.match({ onSuccess: backgroundTaskToolResult, onFailure: Fn.flow(backgroundTaskFailure, backgroundTaskToolResult) }),
         ),
         signal,
       );
     },
     renderCall(args, theme, context) {
       const { state, executionStarted, isPartial } = context;
-      const heading = previewHeadingText(() =>
-        renderToolHeader(
-          { title: TITLE, subtitle: headingSubtitle(args, state.backgroundTaskSubject) },
-          theme,
-        ),
-      );
+      const heading = previewHeadingText(() => renderToolHeader({ title: TITLE, subtitle: headingSubtitle(args, state.backgroundTaskSubject) }, theme));
       const { expanded } = context;
       const progress = composeToolComponent((width) => {
         if (width < 1 || !isPartial) return [];
         const lines: string[] = [];
-        if (executionStarted && state.backgroundTaskSubject === undefined)
-          lines.push(toolRunningLine(theme));
+        if (executionStarted && state.backgroundTaskSubject === undefined) lines.push(toolRunningLine(theme));
         // Until a named start reports, show its command beneath the collapsed heading.
         const command = expanded ? undefined : pendingStartCommand(args);
         if (command !== undefined) lines.push(clipToWidth(theme.fg("dim", command), width));
         return lines;
       });
       // This preview heading reports nothing to the shell, so expansion always shows the command.
-      return expandedBody(
-        heading,
-        previewIssuesSlot(context),
-        progress,
-        expanded ? renderBackgroundTaskRequest(args, theme, !isPartial) : undefined,
-      );
+      return expandedBody(heading, previewIssuesSlot(context), progress, expanded ? renderBackgroundTaskRequest(args, theme, !isPartial) : undefined);
     },
     renderResult(result, { isPartial, expanded }, theme, context) {
       if (isPartial) return new Container();
@@ -239,22 +182,14 @@ export function registerBackgroundTaskTool(
     shell(tool, {
       compactSummary: backgroundTaskCompactSummary,
       expandedContent: {
-        renderCall: (args, theme, context) =>
-          renderBackgroundTaskRequest(args, theme, !context.isPartial, context.state),
+        renderCall: (args, theme, context) => renderBackgroundTaskRequest(args, theme, !context.isPartial, context.state),
         renderResult(result, _options, theme, context) {
           const input = previewInput(result, context.args, true, context.isError);
           if (Option.isSome(input.details) || Option.isSome(input.failure))
-            return renderBackgroundTaskPreview(
-              { ...input, headingShowsState: true, headingState: context.state },
-              theme,
-            );
+            return renderBackgroundTaskPreview({ ...input, headingShowsState: true, headingState: context.state }, theme);
           // Without decodable details, the raw result is the only evidence left to show.
           const text = Fn.pipe(input.text, Str.replace(/\n+$/u, ""));
-          return expandedSection(
-            theme,
-            "Raw result",
-            new Text(theme.fg("toolOutput", text || "(empty)"), 0, 0),
-          );
+          return expandedSection(theme, "Raw result", new Text(theme.fg("toolOutput", text || "(empty)"), 0, 0));
         },
       },
       scheduleAnimation: runner.scheduleAnimation,

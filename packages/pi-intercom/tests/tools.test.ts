@@ -19,24 +19,12 @@ import { issueMessageStyleProblems } from "pi-code-previews/testing";
 import { nodeFilePlatformLayer, synchronousRandomHex } from "pi-cosmic-core";
 import { afterEach, describe, test, vi } from "vitest";
 import { frameMessage, INTERCOM_MESSAGE_TYPE } from "../src/delivery.ts";
-import {
-  contractEnvelope,
-  decodeSessionToolDetails,
-  SESSION_TOOL,
-  ToolRefusalCodeSchema,
-  type SessionToolDetails,
-} from "../src/tools/contract.ts";
+import { contractEnvelope, decodeSessionToolDetails, SESSION_TOOL, ToolRefusalCodeSchema, type SessionToolDetails } from "../src/tools/contract.ts";
 import { OwnerLiveness } from "../src/registry/store.ts";
 import { DESCRIBE_DEADLINE } from "../src/transport/client.ts";
 import { IntercomRefused, MAX_MESSAGE_CHARS } from "../src/transport/protocol.ts";
 import { IntercomInbound, serveIntercom } from "../src/transport/server.ts";
-import {
-  listSessions,
-  readSession,
-  RELOAD_RETRY_DELAY,
-  sendToSession,
-  SessionToolRefusal,
-} from "../src/tools/sessions.ts";
+import { listSessions, readSession, RELOAD_RETRY_DELAY, sendToSession, SessionToolRefusal } from "../src/tools/sessions.ts";
 import { refusalIssue, uncertainIssue } from "../src/tools/summary.ts";
 import {
   assistantEntry,
@@ -74,15 +62,8 @@ const twoSessions = Effect.gen(function* () {
 
 const unnamedSession = (sessionId: string) => ({ sessionId, name: undefined, cwd: "/project" });
 
-/**
- * A clock whose retry wait reports that it began and lasts until `release` is done; every other
- * sleep, such as a call's deadline, passes through to `base`.
- */
-const heldRetryClock = (
-  base: Clock.Clock,
-  waiting: Deferred.Deferred<void>,
-  release: Deferred.Deferred<void>,
-): Clock.Clock => ({
+/** A clock whose retry wait reports that it began and lasts until `release` is done; every other sleep, such as a call's deadline, passes through to `base`. */
+const heldRetryClock = (base: Clock.Clock, waiting: Deferred.Deferred<void>, release: Deferred.Deferred<void>): Clock.Clock => ({
   currentTimeMillisUnsafe: () => base.currentTimeMillisUnsafe(),
   currentTimeMillis: base.currentTimeMillis,
   currentTimeNanosUnsafe: () => base.currentTimeNanosUnsafe(),
@@ -115,14 +96,7 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
       expect(result.structuredContent).toEqual(details);
       if (details.tool !== SESSION_TOOL.list) throw new Error("Expected a listing.");
       // Only sessions that answered can be addressed, so only they count as duplicates.
-      expect(
-        Arr.map(details.sessions, ({ sessionId, name, state, duplicate }) => ({
-          sessionId,
-          name,
-          state,
-          duplicate,
-        })),
-      ).toEqual([
+      expect(Arr.map(details.sessions, ({ sessionId, name, state, duplicate }) => ({ sessionId, name, state, duplicate }))).toEqual([
         { sessionId: "silent", name: undefined, state: "unreachable", duplicate: false },
         { sessionId: "twin", name: undefined, state: "unreachable", duplicate: false },
         { sessionId: "twin", name: undefined, state: "unreachable", duplicate: false },
@@ -168,10 +142,7 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
       yield* writeForeignRecord(shared, "stuck", { socket });
       yield* writeForeignRecord(shared, "gone");
       // Each call's deadline runs on the test clock, moved once every describe has connected.
-      const pastDeadline = <X, E>(
-        effect: Effect.Effect<X, E, SessionRuntimeServices>,
-        connections: number,
-      ) =>
+      const pastDeadline = <X, E>(effect: Effect.Effect<X, E, SessionRuntimeServices>, connections: number) =>
         Effect.gen(function* () {
           const fiber = yield* effect.pipe(
             Effect.provideService(OwnerLiveness, () => Effect.succeed("alive")),
@@ -192,9 +163,7 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
         { sessionId: "stuck", state: "unresponsive", duplicate: false },
         { sessionId: "stuck", state: "unresponsive", duplicate: false },
       ]);
-      expect(Result.isFailure(sent) && sent.failure).toMatchObject({
-        code: "session_unresponsive",
-      });
+      expect(Result.isFailure(sent) && sent.failure).toMatchObject({ code: "session_unresponsive" });
     }),
   );
 
@@ -227,17 +196,12 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
       expect(Arr.sort(asked, Order.Number)).toEqual([silentPid, deadPid]);
 
       asked.length = 0;
-      expect(yield* fromA(sendToSession("session-b", "Hello."))).toMatchObject({
-        outcome: "delivered",
-      });
+      expect(yield* fromA(sendToSession("session-b", "Hello."))).toMatchObject({ outcome: "delivered" });
       expect(yield* fromA(readSession("session-b"))).toMatchObject({ text: "From b." });
       expect(asked).toEqual([]);
 
       // A session that seems gone is tried once more after a short wait on the live clock.
-      const refusal = yield* fromA(sendToSession("dead", "Hello.")).pipe(
-        TestClock.withLive,
-        Effect.flip,
-      );
+      const refusal = yield* fromA(sendToSession("dead", "Hello.")).pipe(TestClock.withLive, Effect.flip);
       expect(refusal).toBeInstanceOf(SessionToolRefusal);
       expect(refusal).toMatchObject({ code: "session_not_found" });
       expect(Arr.dedupe(asked)).toEqual([deadPid]);
@@ -248,17 +212,13 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
     Effect.gen(function* () {
       const shared = yield* sharedAgentDirectory();
       const a = yield* sessionRuntime(unnamedSession("session-a"), "From a.", shared);
-      const start = (sessionId: string, replyText: string) =>
-        sessionRuntime(unnamedSession(sessionId), replyText, shared);
+      const start = (sessionId: string, replyText: string) => sessionRuntime(unnamedSession(sessionId), replyText, shared);
 
       /**
-       * Runs `operation` from `a` while its target reloads: nothing answers for the target until
-       * the first attempt has been refused, and `reload` then brings the replacement up.
+       * Runs `operation` from `a` while its target reloads: nothing answers for the target until the first attempt has been refused, and `reload` then brings
+       * the replacement up.
        */
-      const duringReload = <X, E, Y, F>(
-        operation: Effect.Effect<X, E, SessionRuntimeServices>,
-        reload: Effect.Effect<Y, F, Scope.Scope>,
-      ) =>
+      const duringReload = <X, E, Y, F>(operation: Effect.Effect<X, E, SessionRuntimeServices>, reload: Effect.Effect<Y, F, Scope.Scope>) =>
         Effect.gen(function* () {
           const waiting = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
@@ -281,20 +241,14 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
       const replaced = yield* Scope.make();
       const old = yield* start("session-b", "From the old b.").pipe(Scope.provide(replaced));
       yield* Scope.close(replaced, Exit.void);
-      const sent = yield* duringReload(
-        sendToSession("session-b", "Hello."),
-        start("session-b", "From the new b."),
-      );
+      const sent = yield* duringReload(sendToSession("session-b", "Hello."), start("session-b", "From the new b."));
       expect(sent.result).toMatchObject({ outcome: "delivered" });
       expect(old.sendMessage).not.toHaveBeenCalled();
       expect(sent.replacement.sendMessage).toHaveBeenCalledOnce();
 
       // A record whose listener has already closed, as the old one is during a reload.
       yield* writeForeignRecord(shared, "session-c");
-      const read = yield* duringReload(
-        readSession("session-c"),
-        start("session-c", "From the new c."),
-      );
+      const read = yield* duringReload(readSession("session-c"), start("session-c", "From the new c."));
       expect(read.result).toMatchObject({ text: "From the new c." });
 
       // The old runtime is still listening but closing, so it refuses before it is replaced.
@@ -321,19 +275,12 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
       expect(detailsOf(woken)).toMatchObject({ outcome: "delivered", disposition: "woken" });
       const [sent, options] = b.sendMessage.mock.calls[0] ?? [];
       expect(options).toMatchObject({ triggerTurn: true });
-      expect(sent).toMatchObject({
-        customType: INTERCOM_MESSAGE_TYPE,
-        display: true,
-        details: { from, text },
-      });
+      expect(sent).toMatchObject({ customType: INTERCOM_MESSAGE_TYPE, display: true, details: { from, text } });
       // The model reads the frame alone; the display text rides in details.
       expect(sent?.content).toBe(frameMessage({ from, messageId: "unused", text }));
 
       b.setIdle(false);
-      const queued = yield* a.callTool(SESSION_TOOL.send, {
-        to: "session-b",
-        message: "Also lint.",
-      });
+      const queued = yield* a.callTool(SESSION_TOOL.send, { to: "session-b", message: "Also lint." });
       expect(detailsOf(queued)).toMatchObject({ outcome: "delivered", disposition: "queued" });
       expect(b.sendMessage.mock.calls[1]?.[1]).toMatchObject({ triggerTurn: false });
     }),
@@ -343,11 +290,7 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
     Effect.gen(function* () {
       const shared = yield* sharedAgentDirectory();
       const a = yield* sessionRuntime(unnamedSession("session-a"), "From a.", shared);
-      yield* sessionRuntime(
-        { sessionId: "session-b", name: "web work", cwd: "/project" },
-        "From b.",
-        shared,
-      );
+      yield* sessionRuntime({ sessionId: "session-b", name: "web work", cwd: "/project" }, "From b.", shared);
       const resolved: Array<{ readonly sessionId: string; readonly name?: string }> = [];
       const remember = (session: { readonly sessionId: string; readonly name?: string }) => {
         resolved.push(session);
@@ -429,9 +372,7 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
 
       const listed = detailsOf(yield* a.callTool(SESSION_TOOL.list, {}));
       const listedDescribes = described;
-      const sent = detailsOf(
-        yield* a.callTool(SESSION_TOOL.send, { to: "reloading", message: "Hi." }),
-      );
+      const sent = detailsOf(yield* a.callTool(SESSION_TOOL.send, { to: "reloading", message: "Hi." }));
       const read = detailsOf(yield* a.callTool(SESSION_TOOL.read, { to: "reloading" }));
 
       if (listed.tool !== SESSION_TOOL.list) throw new Error("Expected a listing.");
@@ -456,17 +397,9 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
       const { a, b } = yield* twoSessions;
       const paths = yield* Path.Path;
       const socket = paths.join(a.shared.base, "drop.sock");
-      const recipient = yield* onlyRecord(
-        Effect.map(b.records, (records) =>
-          Arr.filter(records, ({ sessionId }) => sessionId === "session-b"),
-        ),
-      );
+      const recipient = yield* onlyRecord(Effect.map(b.records, (records) => Arr.filter(records, ({ sessionId }) => sessionId === "session-b")));
       // The relay drops both ends once a `Deliver` request goes out, as a recipient dying would.
-      yield* relay(
-        socket,
-        recipient.socket,
-        (data) => !Fn.pipe(data, Str.includes('"tag":"Deliver"')),
-      );
+      yield* relay(socket, recipient.socket, (data) => !Fn.pipe(data, Str.includes('"tag":"Deliver"')));
       yield* writeForeignRecord(a, "flaky", { socket, token: recipient.token });
 
       const result = yield* a.callTool(SESSION_TOOL.send, { to: "flaky", message: "Hello." });
@@ -496,12 +429,8 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
   it.effect("prepares arguments leniently and refuses an overlong message without cutting it", () =>
     Effect.gen(function* () {
       const { a, b } = yield* twoSessions;
-      const prepare = (name: string, args: Readonly<Record<string, string>>) =>
-        a.tool(name).prepareArguments?.(args);
-      const overlong = {
-        to: "session-b",
-        message: Fn.pipe("x", Str.repeat(MAX_MESSAGE_CHARS + 1)),
-      };
+      const prepare = (name: string, args: Readonly<Record<string, string>>) => a.tool(name).prepareArguments?.(args);
+      const overlong = { to: "session-b", message: Fn.pipe("x", Str.repeat(MAX_MESSAGE_CHARS + 1)) };
       const longest = { to: "session-b", message: Fn.pipe("y", Str.repeat(MAX_MESSAGE_CHARS)) };
 
       // Preparation leaves the length to the tool, whose refusal tells the model to shorten it.
@@ -513,9 +442,7 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
       expect(detailsOf(delivered)).toMatchObject({ outcome: "delivered" });
       expect(b.sendMessage.mock.calls[0]?.[0].content).toContain(longest.message);
 
-      expect(() => prepare(SESSION_TOOL.send, { sessionId: "session-b", message: "Hi." })).toThrow(
-        "sessionId",
-      );
+      expect(() => prepare(SESSION_TOOL.send, { sessionId: "session-b", message: "Hi." })).toThrow("sessionId");
       expect(() => prepare(SESSION_TOOL.read, { to: " " })).toThrow();
     }),
   );
@@ -549,10 +476,7 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
       controller.abort();
 
       // Cancellation settles before the live runtime's describe deadline.
-      yield* Effect.promise(() => Promise.resolve(pending)).pipe(
-        Effect.timeout("1 second"),
-        TestClock.withLive,
-      );
+      yield* Effect.promise(() => Promise.resolve(pending)).pipe(Effect.timeout("1 second"), TestClock.withLive);
       expect(a.notify).not.toHaveBeenCalled();
     }),
   );
@@ -582,23 +506,10 @@ describe("intercom session tool issues", () => {
     const issues = [
       ...Arr.flatMap(ToolRefusalCodeSchema.literals, (code) =>
         Arr.map([SESSION_TOOL.send, SESSION_TOOL.read], (tool) =>
-          refusalIssue({
-            ...contractEnvelope,
-            tool,
-            outcome: "refused",
-            code,
-            to: "session-b",
-            session,
-          }),
+          refusalIssue({ ...contractEnvelope, tool, outcome: "refused", code, to: "session-b", session }),
         ),
       ),
-      uncertainIssue({
-        ...contractEnvelope,
-        tool: SESSION_TOOL.send,
-        outcome: "uncertain",
-        session,
-        reason: "timeout",
-      }),
+      uncertainIssue({ ...contractEnvelope, tool: SESSION_TOOL.send, outcome: "uncertain", session, reason: "timeout" }),
     ];
     expect(Arr.flatMap(issues, ({ message }) => issueMessageStyleProblems(message))).toEqual([]);
   });

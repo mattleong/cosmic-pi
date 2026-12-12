@@ -20,8 +20,7 @@ export const makeLocalCliRawEventOwnership = <Raw>(
   const pendingActivity = new Map<number, BackendEvent>();
   const release = (raw: Raw): Effect.Effect<void> => Effect.sync(() => acknowledgeRaw(raw));
   const acknowledge = (event: BackendEvent): void => {
-    if (event.type === "activity" && pendingActivity.get(event.assignmentEpoch) === event)
-      pendingActivity.delete(event.assignmentEpoch);
+    if (event.type === "activity" && pendingActivity.get(event.assignmentEpoch) === event) pendingActivity.delete(event.assignmentEpoch);
     const raw = rawOwners.get(event);
     if (!raw) return;
     rawOwners.delete(event);
@@ -33,9 +32,7 @@ export const makeLocalCliRawEventOwnership = <Raw>(
     pendingActivity.clear();
   };
   const dropDiagnostic = (event: BackendEvent): Effect.Effect<void> =>
-    Effect.logWarning(
-      `Subagent local-Pi event ingress overflowed; dropped a ${event.type} event.`,
-    ).pipe(Effect.andThen(Effect.sync(() => acknowledge(event))));
+    Effect.logWarning(`Subagent local-Pi event ingress overflowed; dropped a ${event.type} event.`).pipe(Effect.andThen(Effect.sync(() => acknowledge(event))));
   const offer = (event: BackendEvent, raw?: Raw): Effect.Effect<void> =>
     Effect.suspend(() => {
       if (event.type === "activity") {
@@ -51,9 +48,7 @@ export const makeLocalCliRawEventOwnership = <Raw>(
   return { offer, release, acknowledge, acknowledgeAll };
 };
 
-export const localCliEventIngress = Effect.fn("LocalCliEvents.ingress")(function* <Raw>(
-  acknowledgeRaw: (raw: Raw) => void,
-) {
+export const localCliEventIngress = Effect.fn("LocalCliEvents.ingress")(function* <Raw>(acknowledgeRaw: (raw: Raw) => void) {
   const events = yield* Queue.bounded<BackendEvent, Cause.Done>(512);
   const ownership = makeLocalCliRawEventOwnership(events, acknowledgeRaw);
   yield* Effect.addFinalizer(() =>

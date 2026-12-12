@@ -13,34 +13,16 @@ import * as Semaphore from "effect/Semaphore";
 import * as Str from "effect/String";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import {
-  AskUserAsyncError,
-  AskUserHostError,
-  AskUserRuntimeClosedError,
-  AskUserValidationError,
-  asyncBusy,
-} from "./errors.ts";
+import { AskUserAsyncError, AskUserHostError, AskUserRuntimeClosedError, AskUserValidationError, asyncBusy } from "./errors.ts";
 import { cancelQuestionnaire } from "./reducer.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
-import {
-  MAX_RETAINED_REQUESTS,
-  PendingPresentationSchema,
-  type AsyncQuestionnaireSnapshot,
-  type PendingPresentation,
-} from "./async-model.ts";
-import {
-  MAX_WORK_DESCRIPTION_LENGTH,
-  type AskUserAsyncControl,
-  type AskUserAsyncRequest,
-  type AskUserRequest,
-} from "./schema.ts";
+import { MAX_RETAINED_REQUESTS, PendingPresentationSchema, type AsyncQuestionnaireSnapshot, type PendingPresentation } from "./async-model.ts";
+import { MAX_WORK_DESCRIPTION_LENGTH, type AskUserAsyncControl, type AskUserAsyncRequest, type AskUserRequest } from "./schema.ts";
 import type { QuestionnaireQueue, QuestionnaireTicket } from "./queue.ts";
 import type { AskUserHost, QuestionnaireActivity } from "./service.ts";
 import { normalizeAskUserRequest, validateAskUserRequest } from "./validation.ts";
 
-export type AsyncDelivery = (
-  snapshot: AsyncQuestionnaireSnapshot,
-) => Effect.Effect<void, AskUserHostError>;
+export type AsyncDelivery = (snapshot: AsyncQuestionnaireSnapshot) => Effect.Effect<void, AskUserHostError>;
 
 interface Entry {
   readonly snapshot: AsyncQuestionnaireSnapshot;
@@ -56,16 +38,12 @@ type PresentationObserver = (presentation: PendingPresentation) => Effect.Effect
 const isPendingPresentation = Schema.is(PendingPresentationSchema);
 
 /** Where a pending questionnaire stands for the user; opening and settled ones report nothing. */
-const pendingPresentationOf = (
-  snapshot: AsyncQuestionnaireSnapshot | undefined,
-): PendingPresentation | undefined => {
-  if (snapshot?.status !== "pending") return undefined;
-  const { presentation } = snapshot;
-  return isPendingPresentation(presentation) ? presentation : undefined;
-};
+const pendingPresentationOf = (snapshot: AsyncQuestionnaireSnapshot | undefined) =>
+  snapshot?.status === "pending" && isPendingPresentation(snapshot.presentation) ? snapshot.presentation : undefined;
 
-const findEntry = (entries: ReadonlyArray<Entry>, id: string): Entry | undefined =>
-  findOrUndefined(entries, (item) => item.snapshot.requestId === id);
+const findEntry = (entries: ReadonlyArray<Entry>, id: string): Entry | undefined => findOrUndefined(entries, (item) => item.snapshot.requestId === id);
+
+const evictable = ({ waiter, snapshot }: Entry) => !waiter && snapshot.status !== "pending" && ["sent", "waiter"].includes(snapshot.delivery);
 
 const notFound = () =>
   AskUserAsyncError.make({
@@ -96,9 +74,7 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
     admission.withPermit(
       Effect.gen(function* () {
         yield* Ref.set(closed, true);
-        const error = AskUserRuntimeClosedError.make({
-          message: "The questionnaire session closed before this questionnaire finished.",
-        });
+        const error = AskUserRuntimeClosedError.make({ message: "The questionnaire session closed before this questionnaire finished." });
         for (const entry of yield* SubscriptionRef.get(state)) {
           yield* Deferred.fail(entry.opened, error);
           yield* Deferred.fail(entry.completed, error);
@@ -114,52 +90,35 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
         return entry ? Effect.succeed(entry) : Effect.fail(notFound());
       }),
     );
-  const update = (id: string, f: (entry: Entry) => Entry) =>
-    SubscriptionRef.update(state, (entries) =>
-      Arr.map(entries, (entry) => (entry.snapshot.requestId === id ? f(entry) : entry)),
-    );
-  const patch = (
-    id: string,
-    change: (entry: Entry) => Partial<AsyncQuestionnaireSnapshot> | undefined,
-  ) =>
-    update(id, (entry) => {
-      const next = change(entry);
-      return next ? { ...entry, snapshot: { ...entry.snapshot, ...next } } : entry;
-    });
-
-  const deliver = Effect.fn("AskUserService.deliverAsync")(function* (
-    id: string,
-  ): Effect.fn.Return<void> {
-    if (!delivery || (yield* Ref.get(closed))) return;
-    const claimed = yield* SubscriptionRef.modify(state, (entries) => {
+  // Delivery and waiters compete for a single entry. Read and install the claim
+  // in one transition, returning the new owner (or the reason no claim was made).
+  const claim = (id: string, take: (entry: Entry) => Entry | undefined) =>
+    SubscriptionRef.modify(state, (entries): readonly [Entry | "busy" | "missing", ReadonlyArray<Entry>] => {
       const entry = findEntry(entries, id);
-      if (
-        !entry ||
-        entry.waiter ||
-        entry.snapshot.status === "pending" ||
-        entry.snapshot.delivery !== "pending"
-      )
-        return [undefined, entries] as const;
-      const next: Entry = {
-        ...entry,
-        snapshot: { ...entry.snapshot, delivery: "sending" },
-        deliveryAttempts: entry.deliveryAttempts + 1,
-      };
-      return [next, Arr.map(entries, (item) => (item === entry ? next : item))] as const;
+      if (!entry) return ["missing", entries];
+      const next = entry.waiter ? undefined : take(entry);
+      if (!next) return ["busy", entries];
+      return [next, Arr.map(entries, (item) => (item === entry ? next : item))];
     });
-    if (!claimed) return;
+  const update = (id: string, f: (entry: Entry) => Entry) =>
+    SubscriptionRef.update(state, (entries) => Arr.map(entries, (entry) => (entry.snapshot.requestId === id ? f(entry) : entry)));
+  const patch = (id: string, change: Partial<AsyncQuestionnaireSnapshot>, when: (entry: Entry) => boolean = () => true) =>
+    update(id, (entry) => (when(entry) ? { ...entry, snapshot: { ...entry.snapshot, ...change } } : entry));
+
+  const deliver = Effect.fn("AskUserService.deliverAsync")(function* (id: string): Effect.fn.Return<void> {
+    if (!delivery || (yield* Ref.get(closed))) return;
+    const claimed = yield* claim(id, (entry) => {
+      const { snapshot } = entry;
+      if (snapshot.status === "pending" || snapshot.delivery !== "pending") return undefined;
+      return { ...entry, snapshot: { ...snapshot, delivery: "sending" }, deliveryAttempts: entry.deliveryAttempts + 1 };
+    });
+    if (Predicate.isString(claimed)) return;
     const result = yield* Effect.exit(delivery(claimed.snapshot));
-    yield* patch(id, () => ({ delivery: Exit.isSuccess(result) ? "sent" : "failed" }));
+    yield* patch(id, { delivery: Exit.isSuccess(result) ? "sent" : "failed" });
     if (Exit.isFailure(result) && claimed.deliveryAttempts < 3 && !(yield* Ref.get(closed))) {
       yield* Effect.forkIn(
         Effect.sleep("1 second").pipe(
-          Effect.andThen(
-            patch(id, (entry) =>
-              entry.snapshot.delivery === "failed" && !entry.waiter
-                ? { delivery: "pending" }
-                : undefined,
-            ),
-          ),
+          Effect.andThen(patch(id, { delivery: "pending" }, (entry) => entry.snapshot.delivery === "failed" && !entry.waiter)),
           Effect.andThen(deliver(id)),
         ),
         scope,
@@ -174,44 +133,32 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
   ): Effect.fn.Return<void> {
     const id = entry.snapshot.requestId;
     const show = Effect.gen(function* () {
-      yield* patch(id, () => ({ presentation: "opening" }));
+      yield* patch(id, { presentation: "opening" });
       yield* activity.presenting(id);
       const visibility = yield* Queue.unbounded<"open" | "hidden">();
       yield* Effect.forkChild(
         Queue.take(visibility).pipe(
-          Effect.flatMap((presentation) =>
-            patch(id, (current) =>
-              current.snapshot.status === "pending" ? { presentation } : undefined,
-            ),
-          ),
+          Effect.flatMap((presentation) => patch(id, { presentation }, (current) => current.snapshot.status === "pending")),
           Effect.forever,
         ),
       );
       return yield* host(request, { opened: entry.opened, visibility }, !ticket.immediate);
     });
     const result = yield* Effect.exit(
-      Effect.raceFirst(
-        ticket.run(show),
-        Deferred.await(entry.cancel).pipe(Effect.as(cancelQuestionnaire())),
-      ).pipe(Effect.ensuring(ticket.close)),
+      Effect.raceFirst(ticket.run(show), Deferred.await(entry.cancel).pipe(Effect.as(cancelQuestionnaire()))).pipe(Effect.ensuring(ticket.close)),
     );
     const outcome = Exit.isSuccess(result) ? result.value : undefined;
-    yield* patch(id, () =>
+    yield* patch(
+      id,
       outcome
         ? { status: outcome.outcome, presentation: "settled", delivery: "pending", outcome }
         : { status: "failed", presentation: "settled", delivery: "none" },
     );
     yield* activity.settled(id, outcome?.outcome ?? "failed");
-    const closedError = Exit.isFailure(result)
-      ? Option.getOrUndefined(Cause.findErrorOption(result.cause))
-      : undefined;
+    const closedError = Exit.isFailure(result) ? Option.getOrUndefined(Cause.findErrorOption(result.cause)) : undefined;
     yield* Deferred.fail(
       entry.opened,
-      closedError ??
-        AskUserHostError.make({
-          operation: "open",
-          message: "The questionnaire closed before its overlay opened.",
-        }),
+      closedError ?? AskUserHostError.make({ operation: "open", message: "The questionnaire closed before its overlay opened." }),
     );
     // Queue closure can release this presenter before the shutdown finalizer reaches its entry;
     // its waiters still observe the same closed error.
@@ -225,15 +172,8 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
     const normalized = normalizeAskUserRequest(request);
     const validationError = validateAskUserRequest(normalized);
     if (validationError) return yield* validationError;
-    if (
-      Arr.some(
-        [request.independentWork, request.blockedWork],
-        (text) => !Str.trim(text) || text.length > MAX_WORK_DESCRIPTION_LENGTH,
-      )
-    ) {
-      return yield* AskUserValidationError.make({
-        message: `Work descriptions must be nonblank and at most ${MAX_WORK_DESCRIPTION_LENGTH} characters.`,
-      });
+    if (Arr.some([request.independentWork, request.blockedWork], (text) => !Str.trim(text) || text.length > MAX_WORK_DESCRIPTION_LENGTH)) {
+      return yield* AskUserValidationError.make({ message: `Work descriptions must be nonblank and at most ${MAX_WORK_DESCRIPTION_LENGTH} characters.` });
     }
     const admittedRequest = yield* admission.withPermit(
       Effect.uninterruptible(
@@ -259,36 +199,19 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
             deliveryAttempts: 0,
           };
           const admitted = yield* SubscriptionRef.modify(state, (entries) => {
-            const evict =
-              entries.length >= MAX_RETAINED_REQUESTS
-                ? findOrUndefined(
-                    entries,
-                    (item) =>
-                      !item.waiter &&
-                      item.snapshot.status !== "pending" &&
-                      ["sent", "waiter"].includes(item.snapshot.delivery),
-                  )
-                : undefined;
-            if (entries.length >= MAX_RETAINED_REQUESTS && !evict)
-              return [undefined, entries] as const;
-            return [
-              { evicted: evict?.snapshot.requestId },
-              [...Arr.filter(entries, (item) => item !== evict), entry],
-            ] as const;
+            const full = entries.length >= MAX_RETAINED_REQUESTS;
+            const evict = full ? findOrUndefined(entries, evictable) : undefined;
+            if (full && !evict) return [undefined, entries] as const;
+            const kept = evict ? Arr.filter(entries, (item) => item !== evict) : entries;
+            return [{ evicted: evict?.snapshot.requestId }, [...kept, entry]] as const;
           });
           if (!admitted) {
             yield* ticket.close;
             return yield* asyncBusy();
           }
           if (admitted.evicted) yield* activity.removed(admitted.evicted);
-          yield* activity.admitted(
-            requestId,
-            normalized,
-            Effect.asVoid(Deferred.succeed(entry.cancel, undefined)),
-          );
-          yield* Effect.forkIn(present(entry, normalized, ticket), scope, {
-            startImmediately: true,
-          });
+          yield* activity.admitted(requestId, normalized, Effect.asVoid(Deferred.succeed(entry.cancel, undefined)));
+          yield* Effect.forkIn(present(entry, normalized, ticket), scope, { startImmediately: true });
           return entry;
         }),
       ),
@@ -313,42 +236,18 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
       const owner = Symbol();
       return Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const claimed = yield* SubscriptionRef.modify(
-            state,
-            (entries): readonly [Entry | "busy" | "missing", ReadonlyArray<Entry>] => {
-              const entry = findEntry(entries, id);
-              if (!entry || entry.waiter) return [entry ? "busy" : "missing", entries] as const;
-              return [
-                entry,
-                Arr.map(entries, (item) => (item === entry ? { ...item, waiter: owner } : item)),
-              ] as const;
-            },
-          );
-          if (claimed === "busy") {
-            if (!cancel) return yield* asyncBusy();
-            const entry = yield* get(id);
-            yield* Deferred.succeed(entry.cancel, undefined);
-            yield* restore(Deferred.await(entry.completed));
-            return { requests: [(yield* get(id)).snapshot] };
-          }
+          const claimed = yield* claim(id, (entry) => ({ ...entry, waiter: owner }));
           if (claimed === "missing") return yield* notFound();
-          if (cancel) yield* Deferred.succeed(claimed.cancel, undefined);
-          const completed = Deferred.await(claimed.completed);
-          yield* restore(
-            observe && !cancel
-              ? Effect.raceFirst(
-                  completed,
-                  followPresentation(id, observe).pipe(Effect.andThen(Effect.never)),
-                )
-              : completed,
-          );
+          if (claimed === "busy" && !cancel) return yield* asyncBusy();
+          // Cancellation can still join a pending await, but never takes its receipt.
+          const entry = claimed === "busy" ? yield* get(id) : claimed;
+          if (cancel) yield* Deferred.succeed(entry.cancel, undefined);
+          const completed = Deferred.await(entry.completed);
+          yield* restore(observe && !cancel ? Effect.raceFirst(completed, followPresentation(id, observe).pipe(Effect.andThen(Effect.never))) : completed);
           const { snapshot } = yield* get(id);
-          const acknowledge = ["pending", "failed", "none"].includes(snapshot.delivery);
-          return {
-            requests: [
-              { ...snapshot, delivery: acknowledge ? ("waiter" as const) : snapshot.delivery },
-            ],
-          };
+          if (claimed === "busy") return { requests: [snapshot] };
+          const receipt = ["pending", "failed", "none"].includes(snapshot.delivery) ? ("waiter" as const) : snapshot.delivery;
+          return { requests: [{ ...snapshot, delivery: receipt }] };
         }),
       ).pipe(
         Effect.onExit((exit) =>
@@ -357,15 +256,9 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
               update(id, (current) => {
                 if (current.waiter !== owner) return current;
                 const { waiter: _waiter, ...rest } = current;
-                return acknowledge
-                  ? { ...rest, snapshot: { ...rest.snapshot, delivery: "waiter" } }
-                  : rest;
+                return acknowledge ? { ...rest, snapshot: { ...rest.snapshot, delivery: "waiter" } } : rest;
               });
-            const completion = Exit.isFailure(exit)
-              ? exit
-              : yield* Effect.exit(
-                  Effect.interruptible(release(exit.value.requests[0]?.delivery === "waiter")),
-                );
+            const completion = Exit.isFailure(exit) ? exit : yield* Effect.exit(Effect.interruptible(release(exit.value.requests[0]?.delivery === "waiter")));
             if (Exit.isFailure(completion)) yield* release(false);
             if (!(yield* Ref.get(closed))) yield* Effect.forkIn(deliver(id), scope);
           }),
@@ -374,10 +267,7 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
     });
 
   /** `observe` follows an await's questionnaire: open, hidden, or queued behind others. */
-  const control = Effect.fn("AskUserService.controlAsync")(function* (
-    input: AskUserAsyncControl,
-    observe?: PresentationObserver,
-  ) {
+  const control = Effect.fn("AskUserService.controlAsync")(function* (input: AskUserAsyncControl, observe?: PresentationObserver) {
     if (input.action === "status") {
       return {
         requests: input.requestId
@@ -388,11 +278,7 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
             }),
       };
     }
-    if (!input.requestId)
-      return yield* AskUserAsyncError.make({
-        reason: "invalid-control",
-        message: "await and cancel require a requestId.",
-      });
+    if (!input.requestId) return yield* AskUserAsyncError.make({ reason: "invalid-control", message: "await and cancel require a requestId." });
     return yield* wait(input.requestId, input.action === "cancel", observe);
   });
   return { start, control };

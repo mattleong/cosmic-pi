@@ -1,9 +1,7 @@
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
-export function mergeHeaders(
-  ...sources: ReadonlyArray<Readonly<Record<string, string | null>> | undefined>
-): Record<string, string> {
+export function mergeHeaders(...sources: ReadonlyArray<Readonly<Record<string, string | null>> | undefined>): Record<string, string> {
   const resolved = new Map<string, { readonly name: string; readonly value: string }>();
   for (const source of sources) {
     if (!source) continue;
@@ -13,7 +11,5 @@ export function mergeHeaders(
       else resolved.set(normalized, { name, value });
     }
   }
-  return Rec.fromEntries(
-    Array.from(resolved.values(), ({ name, value }) => [name, value] as const),
-  );
+  return Rec.fromEntries(Array.from(resolved.values(), ({ name, value }) => [name, value] as const));
 }

@@ -6,9 +6,7 @@ import { localPiBackendDriver } from "../../src/backend/local-pi.ts";
 import type { BackendHandle, BackendLaunchRequest } from "../../src/backend/model.ts";
 import type { ChildProcessHandle } from "../../src/boundary/child-process.ts";
 
-export const backendLaunch = (
-  overrides: Partial<BackendLaunchRequest> = {},
-): BackendLaunchRequest => ({
+export const backendLaunch = (overrides: Partial<BackendLaunchRequest> = {}): BackendLaunchRequest => ({
   runId: "agent-fixture",
   name: "fixture",
   cwd: process.cwd(),
@@ -26,10 +24,7 @@ export const backendLaunch = (
 });
 
 /** An inert Pi child process over `events`; a test overrides the members it observes. */
-export const piChild = (
-  events: ChildProcessHandle["events"],
-  overrides: Partial<ChildProcessHandle> = {},
-): ChildProcessHandle => ({
+export const piChild = (events: ChildProcessHandle["events"], overrides: Partial<ChildProcessHandle> = {}): ChildProcessHandle => ({
   pid: 4242,
   events,
   awaitExit: Effect.never,
@@ -42,19 +37,12 @@ export const piChild = (
 
 /** The local Pi backend's handle over a fixture child. */
 export const spawnPi = (child: Effect.Effect<ChildProcessHandle, never, Scope.Scope>) =>
-  localPiBackendDriver({ spawn: () => child, reclaimRunState: () => Effect.void }).spawn(
-    backendLaunch(),
-  );
+  localPiBackendDriver({ spawn: () => child, reclaimRunState: () => Effect.void }).spawn(backendLaunch());
 
-export const takeBackendEvent = (
-  backend: Pick<BackendHandle, "events" | "acknowledge">,
-  options: { readonly acknowledge?: boolean } = {},
-) =>
+export const takeBackendEvent = (backend: Pick<BackendHandle, "events" | "acknowledge">, options: { readonly acknowledge?: boolean } = {}) =>
   Queue.take(backend.events).pipe(
     Effect.timeoutOption("5 seconds"),
-    Effect.flatMap((event) =>
-      Option.isSome(event) ? Effect.succeed(event.value) : Effect.die("fixture event timeout"),
-    ),
+    Effect.flatMap((event) => (Option.isSome(event) ? Effect.succeed(event.value) : Effect.die("fixture event timeout"))),
     Effect.tap((event) =>
       Effect.sync(() => {
         if (options.acknowledge) backend.acknowledge(event);

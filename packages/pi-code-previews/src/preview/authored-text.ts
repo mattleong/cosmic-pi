@@ -45,19 +45,12 @@ export const authoredText = (text: string | undefined): string =>
 const MARKDOWN_CACHE_ENTRIES = 64;
 const markdownRows = Fn.memoize(() => new Map<string, ReadonlyArray<string>>());
 
-const markdownLines = (
-  text: string,
-  width: number,
-  theme: AuthoredTextTheme,
-  color: AuthoredTextColor,
-): ReadonlyArray<string> => {
+const markdownLines = (text: string, width: number, theme: AuthoredTextTheme, color: AuthoredTextColor): ReadonlyArray<string> => {
   const cache = markdownRows(theme);
   const key = `${color}\u0000${width}\u0000${text}`;
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
-  const rows = new Markdown(text, 0, 0, markdownTheme(theme), {
-    color: (value) => theme.fg(color, value),
-  }).render(width);
+  const rows = new Markdown(text, 0, 0, markdownTheme(theme), { color: (value) => theme.fg(color, value) }).render(width);
   if (cache.size >= MARKDOWN_CACHE_ENTRIES) {
     const oldest = cache.keys().next();
     if (oldest.done !== true) cache.delete(oldest.value);
@@ -67,16 +60,10 @@ const markdownLines = (
 };
 
 /**
- * Words an agent or session wrote, laid out as Pi lays out assistant markdown, wrapped to `width`
- * with their line breaks and indented. A collapsed view keeps about ten rows and ends with the
- * shared expansion affordance; an expanded view keeps all of it.
+ * Words an agent or session wrote, laid out as Pi lays out assistant markdown, wrapped to `width` with their line breaks and indented. A collapsed view keeps
+ * about ten rows and ends with the shared expansion affordance; an expanded view keeps all of it.
  */
-export const authoredTextLines = (
-  text: string | undefined,
-  width: number,
-  theme: AuthoredTextTheme,
-  options: AuthoredTextOptions,
-): string[] => {
+export const authoredTextLines = (text: string | undefined, width: number, theme: AuthoredTextTheme, options: AuthoredTextOptions): string[] => {
   if (width <= 0) return [];
   const indent = Math.min(options.indent ?? 2, Math.max(0, width - 1));
   const inner = Math.max(1, width - indent);
@@ -84,9 +71,7 @@ export const authoredTextLines = (
   const words = authoredText(text);
   if (words === "") return [];
   const rows = options.verbatim
-    ? Arr.flatMap(Str.split(words, "\n"), (line) =>
-        line === "" ? [""] : Arr.map(wrapIndentedLine(line, inner), (row) => theme.fg(color, row)),
-      )
+    ? Arr.flatMap(Str.split(words, "\n"), (line) => (line === "" ? [""] : Arr.map(wrapIndentedLine(line, inner), (row) => theme.fg(color, row))))
     : Arr.map(markdownLines(words, inner, theme, color), (row) => Str.trimEnd(row));
   if (rows.length === 0 || (rows.length === 1 && rows[0] === "")) return [];
   const limit = options.rows ?? COLLAPSED_AUTHORED_TEXT_ROWS;
@@ -96,9 +81,6 @@ export const authoredTextLines = (
   if (options.expanded || rows.length <= limit + 1) return Arr.map(rows, indented);
   return [
     ...Arr.map(rows.slice(0, limit), indented),
-    clipToWidth(
-      `${prefix}${renderExpansionAffordance(countLabel(rows.length - limit, "more line"), false, theme)}`,
-      width,
-    ),
+    clipToWidth(`${prefix}${renderExpansionAffordance(countLabel(rows.length - limit, "more line"), false, theme)}`, width),
   ];
 };

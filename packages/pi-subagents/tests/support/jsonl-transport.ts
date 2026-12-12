@@ -1,9 +1,6 @@
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
-import {
-  acquireProcessTransport,
-  type ProcessTransportRuntime,
-} from "../../src/boundary/process-transport.ts";
+import { acquireProcessTransport, type ProcessTransportRuntime } from "../../src/boundary/process-transport.ts";
 import { processCauseError } from "../../src/run/errors.ts";
 
 type JsonlMessage = { readonly type: "message"; readonly value: Schema.Json };
@@ -17,19 +14,10 @@ interface JsonlTransportRequest {
 }
 
 /** A bare JSONL child on the shared process transport, without Pi's RPC and IPC layers. */
-export const acquireJsonlTransport = (
-  request: JsonlTransportRequest,
-  runtime?: ProcessTransportRuntime,
-) =>
+export const acquireJsonlTransport = (request: JsonlTransportRequest, runtime?: ProcessTransportRuntime) =>
   acquireProcessTransport<JsonlMessage, unknown, { readonly detach: () => void }>(
     {
-      spawn: (spawn) =>
-        spawn(request.executable, [...request.args], {
-          cwd: request.cwd,
-          detached: true,
-          env: request.env,
-          stdio: ["pipe", "pipe", "pipe"],
-        }),
+      spawn: (spawn) => spawn(request.executable, [...request.args], { cwd: request.cwd, detached: true, env: request.env, stdio: ["pipe", "pipe", "pipe"] }),
       label: "Fixture",
       error: (operation, cause, code) =>
         processCauseError(

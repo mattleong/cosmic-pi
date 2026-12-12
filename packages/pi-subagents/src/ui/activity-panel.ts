@@ -9,29 +9,11 @@ import * as Order from "effect/Order";
 import * as Str from "effect/String";
 import { MAIN_AGENT_ID } from "../run/agent-messaging.ts";
 import { runStall, runStallLabel } from "../run/stall.ts";
-import {
-  managerDensity,
-  type ManagerDensity,
-  type ManagerStatusColor,
-  clipToWidth,
-  SPINNER_FRAME_MS,
-  spinnerFrameAt,
-} from "pi-cosmic-ui/manager";
+import { managerDensity, type ManagerDensity, type ManagerStatusColor, clipToWidth, SPINNER_FRAME_MS, spinnerFrameAt } from "pi-cosmic-ui/manager";
 import { paintFacts } from "pi-cosmic-ui/tool";
-import {
-  isActiveRunState,
-  isTerminalRunState,
-  type SubagentProjection,
-  type SubagentRunView,
-} from "../run/model.ts";
+import { isActiveRunState, isTerminalRunState, type SubagentProjection, type SubagentRunView } from "../run/model.ts";
 import { aggregateUsage } from "./metrics.ts";
-import {
-  duplicateRunNames,
-  formatSessionAge,
-  projectRunModel,
-  projectRunRoutePresentation,
-  shortRunId,
-} from "./run-presentation.ts";
+import { duplicateRunNames, formatSessionAge, projectRunModel, projectRunRoutePresentation, shortRunId } from "./run-presentation.ts";
 import { projectFleetTree, runTreeBranch, type FleetTreeRow } from "./run-tree-rows.ts";
 import { runLiveActivity, runNameLookup, type RunNameLookup } from "./run-live-activity.ts";
 import { runRowStateLabel, runStateColor, runStateGlyph } from "./run-state.ts";
@@ -40,20 +22,14 @@ export type SubagentActivityAwaitMode = "all_finished" | "any_finished";
 
 export interface SubagentActivityPresentationSnapshot {
   readonly starts: ReadonlyArray<{ readonly requestedCount: number }>;
-  readonly awaits: ReadonlyArray<{
-    readonly runIds: ReadonlyArray<string>;
-    readonly until: SubagentActivityAwaitMode;
-  }>;
+  readonly awaits: ReadonlyArray<{ readonly runIds: ReadonlyArray<string>; readonly until: SubagentActivityAwaitMode }>;
 }
 
-export const EMPTY_ACTIVITY_PRESENTATION: SubagentActivityPresentationSnapshot = Object.freeze({
-  starts: [],
-  awaits: [],
-});
+export const EMPTY_ACTIVITY_PRESENTATION: SubagentActivityPresentationSnapshot = Object.freeze({ starts: [], awaits: [] });
 
 /**
- * How long a run's latest agent message replaces its tool activity. Eight seconds leaves time to
- * read a one-line preview across several refreshes without hiding tool activity for long.
+ * How long a run's latest agent message replaces its tool activity. Eight seconds leaves time to read a one-line preview across several refreshes without
+ * hiding tool activity for long.
  */
 export const RECENT_MESSAGE_WINDOW_MS = 8_000;
 const MESSAGE_PREVIEW_CHARS = 240;
@@ -88,19 +64,10 @@ export interface SubagentActivityPanelProjection {
   readonly presentation: SubagentActivityPresentationSnapshot;
 }
 
-const latestMessagePreview = (
-  run: SubagentRunView,
-  runsById: ReadonlyMap<string, SubagentRunView>,
-): RunMessagePreview | undefined => {
-  const event = Option.getOrUndefined(
-    Arr.findLast(
-      run.sessionEvents,
-      (candidate) => candidate.type === "notice" && candidate.kind === "message",
-    ),
-  );
+const latestMessagePreview = (run: SubagentRunView, runsById: ReadonlyMap<string, SubagentRunView>): RunMessagePreview | undefined => {
+  const event = Option.getOrUndefined(Arr.findLast(run.sessionEvents, (candidate) => candidate.type === "notice" && candidate.kind === "message"));
   if (event?.type !== "notice" || event.kind !== "message") return undefined;
-  const peer =
-    event.peer === MAIN_AGENT_ID ? MAIN_AGENT_ID : (runsById.get(event.peer)?.name ?? event.peer);
+  const peer = event.peer === MAIN_AGENT_ID ? MAIN_AGENT_ID : (runsById.get(event.peer)?.name ?? event.peer);
   return {
     direction: event.direction,
     peer: sanitizeTerminalLine(peer),
@@ -109,67 +76,62 @@ const latestMessagePreview = (
   };
 };
 
-const projectRunMessages = (
-  runs: ReadonlyArray<SubagentRunView>,
-  runsById: ReadonlyMap<string, SubagentRunView>,
-): ReadonlyMap<string, RunMessageSummary> => {
-  const messages = new Map<string, RunMessageSummary>();
+/** The number of active runs beneath each run, counted once per ancestor. */
+export const activeDescendantCounts = (runs: ReadonlyArray<SubagentRunView>): ReadonlyMap<string, number> => {
+  const parents = new Map(Arr.map(runs, (run) => [run.id, run.parentRunId] as const));
+  const counts = new Map<string, number>();
   for (const run of runs) {
-    const latest = latestMessagePreview(run, runsById);
-    const count = run.messageCount ?? 0;
-    if (count > 0 || latest) messages.set(run.id, { count, ...(latest && { latest }) });
+    if (!isActiveRunState(run.state)) continue;
+    const seen = new Set([run.id]);
+    let parent = parents.get(run.id);
+    while (parent !== undefined && parent !== "root" && !seen.has(parent)) {
+      seen.add(parent);
+      counts.set(parent, (counts.get(parent) ?? 0) + 1);
+      parent = parents.get(parent);
+    }
   }
-  return messages;
+  return counts;
 };
 
+export const activityWaits = (presentation: SubagentActivityPresentationSnapshot) => new Set(Arr.flatMap(presentation.awaits, (lease) => lease.runIds));
+
 /** The run's latest message while it is recent; small clock differences count as recent. */
-export const recentRunMessage = (
-  panel: SubagentActivityPanelProjection,
-  runId: string,
-  now: number,
-): RunMessagePreview | undefined => {
+export const recentRunMessage = (panel: SubagentActivityPanelProjection, runId: string, now: number): RunMessagePreview | undefined => {
   const latest = panel.messages.get(runId)?.latest;
   return latest && Math.abs(now - latest.createdAt) < RECENT_MESSAGE_WINDOW_MS ? latest : undefined;
 };
 
-export const runMessageCount = (panel: SubagentActivityPanelProjection, runId: string): number =>
-  panel.messages.get(runId)?.count ?? 0;
+export const runMessageCount = (panel: SubagentActivityPanelProjection, runId: string): number => panel.messages.get(runId)?.count ?? 0;
 
 export const projectSubagentActivityPanel = (
   projection: SubagentProjection,
   presentation: SubagentActivityPresentationSnapshot = EMPTY_ACTIVITY_PRESENTATION,
 ): SubagentActivityPanelProjection => {
   const trackedRuns = Arr.filter(projection.runs, (run) => isActiveRunState(run.state));
-  const includedIds = new Set(Arr.map(trackedRuns, (run) => run.id));
+  const trackedRunIds = new Set(Arr.map(trackedRuns, (run) => run.id));
+  const descendants = activeDescendantCounts(projection.runs);
   const runsById = new Map(Arr.map(projection.runs, (run) => [run.id, run]));
-
-  for (const run of trackedRuns) {
-    const visited = new Set<string>([run.id]);
-    let parentId = run.parentRunId;
-    while (parentId && parentId !== "root" && !visited.has(parentId)) {
-      visited.add(parentId);
-      const parent = runsById.get(parentId);
-      if (!parent) break;
-      includedIds.add(parent.id);
-      parentId = parent.parentRunId;
-    }
-  }
-
   const includedRuns = Fn.pipe(
     projection.runs,
-    Arr.filter((run) => includedIds.has(run.id)),
+    Arr.filter((run) => trackedRunIds.has(run.id) || descendants.has(run.id)),
     // The sort is stable, so runs started together keep the projection's admission order.
     Arr.sortWith((run) => run.startedAt, Order.Number),
   );
-  const awaitedRunIds = new Set(Arr.flatMap(presentation.awaits, (awaiting) => awaiting.runIds));
+  const awaitedRunIds = activityWaits(presentation);
+  const messages = new Map<string, RunMessageSummary>();
+  for (const run of includedRuns) {
+    const latest = latestMessagePreview(run, runsById);
+    const count = run.messageCount ?? 0;
+    if (count > 0 || latest) messages.set(run.id, { count, ...(latest && { latest }) });
+  }
   return {
     rows: projectFleetTree(includedRuns, "root").rows,
     trackedRuns,
-    trackedRunIds: new Set(Arr.map(trackedRuns, (run) => run.id)),
+    trackedRunIds,
     awaitedRunIds,
     awaitedRuns: Arr.filter(projection.runs, (run) => awaitedRunIds.has(run.id)),
     nameOf: runNameLookup(projection.runs),
-    messages: projectRunMessages(includedRuns, runsById),
+    messages,
     presentation,
   };
 };
@@ -177,174 +139,73 @@ export const projectSubagentActivityPanel = (
 export const hasSubagentActivityPanelContent = (
   projection: SubagentProjection,
   presentation: SubagentActivityPresentationSnapshot = EMPTY_ACTIVITY_PRESENTATION,
-): boolean =>
-  Arr.some(projection.runs, (run) => isActiveRunState(run.state)) ||
-  presentation.starts.length > 0 ||
-  presentation.awaits.length > 0;
+): boolean => Arr.some(projection.runs, (run) => isActiveRunState(run.state)) || presentation.starts.length > 0 || presentation.awaits.length > 0;
 
 export type SubagentUiRefreshCadence = typeof SPINNER_FRAME_MS | 1_000;
 
 // Recent messages need no cadence of their own: only tracked runs show them, and every tracked
 // state refreshes at least once a second, so a message leaves its row within a second of expiring.
-export const subagentActivityPanelCadence = ({
-  trackedRuns,
-}: SubagentActivityPanelProjection): SubagentUiRefreshCadence | undefined => {
-  if (Arr.some(trackedRuns, (run) => run.state === "starting" || run.state === "running"))
-    return SPINNER_FRAME_MS;
-  if (
-    Arr.some(
-      trackedRuns,
-      (run) =>
-        run.state === "waiting_for_parent" || run.state === "stopping" || run.state === "paused",
-    )
-  )
-    return 1_000;
+export const subagentActivityPanelCadence = ({ trackedRuns }: SubagentActivityPanelProjection): SubagentUiRefreshCadence | undefined => {
+  if (Arr.some(trackedRuns, (run) => run.state === "starting" || run.state === "running")) return SPINNER_FRAME_MS;
+  if (Arr.some(trackedRuns, (run) => isActiveRunState(run.state))) return 1_000;
   return undefined;
 };
 
-const runElapsed = (run: SubagentRunView, now: number): string =>
-  formatSessionAge(run.endedAt ?? now, run.startedAt);
+const runElapsed = (run: SubagentRunView, now: number): string => formatSessionAge(run.endedAt ?? now, run.startedAt);
 
 /**
- * What a run is doing, phrased as the shared Activity row phrases it: `running bash · sleep 25`. A
- * pause is its `‖` alone; `waiting for reply` stays beside the shared `?`.
+ * What a run is doing, phrased as the shared Activity row phrases it: `running bash · sleep 25`. A pause is its `‖` alone; `waiting for reply` stays beside the
+ * shared `?`.
  */
 const runActivity = (run: SubagentRunView, panel: SubagentActivityPanelProjection): string => {
-  if (run.state === "waiting_for_parent" || run.state === "paused")
-    return runRowStateLabel(run.state) ?? "";
+  if (run.state === "waiting_for_parent" || run.state === "paused") return runRowStateLabel(run.state) ?? "";
   return sanitizeTerminalLine(runLiveActivity(run, panel.nameOf) ?? "");
 };
 
-interface HeaderPart {
-  readonly color: ManagerStatusColor;
-  readonly text: string;
-}
-
-interface OptionalHeaderPart extends HeaderPart {
-  readonly priority: number;
-  /** A shorter form tried before the part is dropped, such as `84k tok` for `84k tokens`. */
-  readonly narrow?: string | undefined;
-}
-
-const HEADER_TITLE: HeaderPart = { color: "success", text: "Subagents" };
-const HEADER_COMMAND: HeaderPart = { color: "dim", text: "/subagents" };
-
-const renderHeaderParts = (parts: ReadonlyArray<HeaderPart>, theme: Theme): string => {
-  const separator = theme.fg("dim", " · ");
-  return Fn.pipe(
-    parts,
-    Arr.map((part) => theme.fg(part.color, part.text)),
-    Arr.join(separator),
-  );
-};
-
-const fitPanelHeader = (
-  parts: ReadonlyArray<OptionalHeaderPart | false>,
-  width: number,
-  theme: Theme,
-): string => {
-  const remaining = Arr.filter(parts, (part) => part !== false);
-  for (;;) {
-    const rendered = renderHeaderParts([HEADER_TITLE, ...remaining, HEADER_COMMAND], theme);
-    if (visibleWidth(rendered) <= width) return rendered;
-    if (remaining.length === 0)
-      return clipToWidth(theme.fg(HEADER_COMMAND.color, HEADER_COMMAND.text), width, "");
-    const lowest = Math.max(...Arr.map(remaining, (part) => part.priority));
-    const index = Option.getOrElse(
-      Arr.findLastIndex(remaining, (part) => part.priority === lowest),
-      () => -1,
+const panelHeader = ({ trackedRuns, awaitedRuns, presentation: { awaits, starts } }: SubagentActivityPanelProjection, width: number, theme: Theme): string => {
+  const parts: { priority: number; text: string; narrow?: string | undefined }[] = [];
+  // Higher priorities give way first. Try a shorter form (84k tok) before dropping a fact.
+  const add = (priority: number, tone: ManagerStatusColor, text: string, narrow?: string) =>
+    parts.push({ priority, text: theme.fg(tone, text), narrow: narrow === undefined ? undefined : theme.fg(tone, narrow) });
+  const finishedIds = new Set(Arr.flatMap(awaitedRuns, (run) => (isTerminalRunState(run.state) ? [run.id] : [])));
+  if (awaits.length > 1) add(2, "accent", `${awaits.length} waits`);
+  for (const awaiting of awaits) {
+    const runIds = [...new Set(awaiting.runIds)];
+    const finished = Arr.filter(runIds, (runId) => finishedIds.has(runId)).length;
+    add(
+      1,
+      "accent",
+      awaiting.until === "any_finished"
+        ? `first of ${runIds.length}`
+        : awaits.length === 1
+          ? `${finished}/${runIds.length} awaited`
+          : `all ${finished}/${runIds.length}`,
     );
-    const part = remaining[index];
-    if (part?.narrow !== undefined)
-      remaining.splice(index, 1, { ...part, text: part.narrow, narrow: undefined });
-    else remaining.splice(index, 1);
   }
-};
-
-const panelHeader = (
-  panel: SubagentActivityPanelProjection,
-  width: number,
-  theme: Theme,
-): string => {
-  const { trackedRuns, presentation } = panel;
-  const { awaits } = presentation;
-  const active = Arr.filter(
-    trackedRuns,
-    (run) => run.state === "starting" || run.state === "running" || run.state === "stopping",
-  ).length;
+  const launching = Arr.reduce(starts, 0, (n, lease) => n + lease.requestedCount);
   const waiting = Arr.filter(trackedRuns, (run) => run.state === "waiting_for_parent").length;
   const paused = Arr.filter(trackedRuns, (run) => run.state === "paused").length;
+  const active = trackedRuns.length - waiting - paused;
+  if (launching > 0) add(1, "accent", `launching ${launching}`);
+  if (active > 0) add(2, "muted", `${active} active`);
+  if (waiting) add(0, runStateColor("waiting_for_parent"), `${waiting} waiting for reply`);
+  if (paused) add(0, runStateColor("paused"), `${paused} paused`);
   const usage = aggregateUsage(trackedRuns);
-  const finishedIds = new Set(
-    Arr.flatMap(panel.awaitedRuns, (run) => (isTerminalRunState(run.state) ? [run.id] : [])),
-  );
-  const startCount = Arr.reduce(
-    presentation.starts,
-    0,
-    (total, starting) => total + starting.requestedCount,
-  );
-  return fitPanelHeader(
-    [
-      awaits.length > 1 && { color: "accent", text: `${awaits.length} waits`, priority: 2 },
-      ...Arr.map(awaits, (awaiting): OptionalHeaderPart => {
-        const runIds = [...new Set(awaiting.runIds)];
-        const finished = Arr.filter(runIds, (runId) => finishedIds.has(runId)).length;
-        return {
-          color: "accent",
-          text:
-            awaiting.until === "any_finished"
-              ? `first of ${runIds.length}`
-              : awaits.length === 1
-                ? `${finished}/${runIds.length} awaited`
-                : `all ${finished}/${runIds.length}`,
-          priority: 1,
-        };
-      }),
-      startCount > 0 && { color: "accent", text: `launching ${startCount}`, priority: 1 },
-      active > 0 && { color: "muted", text: `${active} active`, priority: 2 },
-      waiting > 0 && {
-        color: runStateColor("waiting_for_parent"),
-        text: `${waiting} waiting for reply`,
-        priority: 0,
-      },
-      paused > 0 && { color: runStateColor("paused"), text: `${paused} paused`, priority: 0 },
-      usage !== "" && {
-        color: "muted",
-        text: usage,
-        narrow: aggregateUsage(trackedRuns, "compact"),
-        priority: 4,
-      },
-    ],
-    width,
-    theme,
-  );
-};
+  if (usage) add(4, "muted", usage, aggregateUsage(trackedRuns, "compact"));
 
-interface RunIdentityForms {
-  /** `profile → provider/model:effort ⚡ (fallback)`. */
-  readonly full: string;
-  /** `profile → provider/model`, once the model's qualifiers no longer fit. */
-  readonly short: string;
-  /** `provider/model` alone, the last thing a narrow row gives up. */
-  readonly model: string;
-}
-
-/** A run's profile and the model it runs on, in the forms the shared Activity widget shows. */
-const renderRunIdentity = (
-  run: SubagentRunView,
-  theme: Theme,
-  dimmed: boolean,
-): RunIdentityForms => {
-  const tone = dimmed ? "dim" : "muted";
-  const { profile } = projectRunRoutePresentation(run);
-  const { model, detail } = projectRunModel(run);
-  const routed = (text: string) =>
-    `${theme.fg(tone, profile)}${theme.fg("dim", " → ")}${paintFacts(theme, text, tone)}`;
-  return {
-    full: routed(detail ? `${model}:${detail}` : model),
-    short: routed(model),
-    model: theme.fg(tone, model),
-  };
+  const title = theme.fg("success", "Subagents");
+  const command = theme.fg("dim", "/subagents");
+  const separator = theme.fg("dim", " · ");
+  for (;;) {
+    const line = Arr.join([title, ...Arr.map(parts, (part) => part.text), command], separator);
+    if (visibleWidth(line) <= width) return line;
+    if (!parts.length) return clipToWidth(command, width, "");
+    const priority = Math.max(...Arr.map(parts, (part) => part.priority));
+    const index = Option.getOrThrow(Arr.findLastIndex(parts, (part) => part.priority === priority));
+    const part = parts[index];
+    if (part?.narrow !== undefined) parts.splice(index, 1, { priority, text: part.narrow });
+    else parts.splice(index, 1);
+  }
 };
 
 const activityIdentity = (
@@ -361,122 +222,14 @@ const activityIdentity = (
   const awaited = panel.awaitedRunIds.has(run.id) ? "◎ " : "";
   const name = sanitizeTerminalLine(run.name);
   const stateIdentity = `${awaited}${runStateGlyph(run.state, spinnerFrameAt(now))} ${name}`;
-  const id = duplicates.has(run.name)
-    ? `${theme.fg("dim", " · ")}${theme.fg(
-        ancestorOnly ? "dim" : "muted",
-        shortRunId(sanitizeTerminalLine(run.id)),
-      )}`
-    : "";
+  const id = duplicates.has(run.name) ? `${theme.fg("dim", " · ")}${theme.fg(ancestorOnly ? "dim" : "muted", shortRunId(sanitizeTerminalLine(run.id)))}` : "";
   return `${theme.fg("success", branch)}${theme.fg(identityColor, stateIdentity)}${id}`;
 };
 
 /** The latest message: `→` to the peer it was sent to, `←` from the peer it came from. */
-const messageActivity = (message: RunMessagePreview): string =>
-  `${message.direction === "out" ? "→" : "←"} ${message.peer}: "${message.text}"`;
-
-interface ActivityMetadataVariant {
-  readonly parts: ReadonlyArray<string>;
-  /** Right-aligned elapsed time, as the shared Activity widget shows it. */
-  readonly elapsed?: string | undefined;
-  /** The last part may be clipped with `…` when at least this many columns remain for it. */
-  readonly clipLastAt?: number | undefined;
-}
+const messageActivity = (message: RunMessagePreview): string => `${message.direction === "out" ? "→" : "←"} ${message.peer}: "${message.text}"`;
 
 const ELAPSED_GAP = 2;
-
-const activityMetadataVariants = (
-  run: FleetTreeRow["run"],
-  panel: SubagentActivityPanelProjection,
-  identity: RunIdentityForms,
-  theme: Theme,
-  now: number,
-  ancestorOnly: boolean,
-): ActivityMetadataVariant[] => {
-  const stall = ancestorOnly ? undefined : runStall(run, now);
-  const message = stall || ancestorOnly ? undefined : recentRunMessage(panel, run.id, now);
-  const activity = stall
-    ? runStallLabel(stall)
-    : message
-      ? messageActivity(message)
-      : ancestorOnly
-        ? ""
-        : runActivity(run, panel);
-  const tone =
-    stall !== undefined
-      ? "warning"
-      : message === undefined && (run.state === "waiting_for_parent" || run.state === "paused")
-        ? runStateColor(run.state)
-        : "accent";
-  const themedActivity = activity ? theme.fg(tone, activity) : "";
-  const age = ancestorOnly ? "" : runElapsed(run, now);
-  const themedElapsed = age ? theme.fg("dim", age) : undefined;
-  const messageCount = ancestorOnly ? 0 : runMessageCount(panel, run.id);
-  const messages = messageCount > 0 ? theme.fg("muted", countLabel(messageCount, "message")) : "";
-  // As in the shared Activity widget, the activity text clips with `…` first, then the model's
-  // qualifiers go, then the activity, then the profile; `provider/model` and elapsed time stay.
-  const { full, short, model } = identity;
-  const variants: ActivityMetadataVariant[] = [];
-  const add = (words: string[], elapsed: string | undefined, clipLastAt?: number) => {
-    const parts = Arr.filter(words, Str.isNonEmpty);
-    if (parts.length > 0) variants.push({ parts, elapsed, clipLastAt });
-  };
-  add([full, themedActivity, messages], themedElapsed);
-  // Only activity text clips; a row without any keeps its route whole or drops to the model.
-  if (themedActivity)
-    for (const route of [full, short])
-      add([route, themedActivity], themedElapsed, MIN_CLIPPED_ACTIVITY_WIDTH);
-  // A stall warning or recent message outranks the route when the row is too narrow for both.
-  if (stall || message) {
-    add([themedActivity], themedElapsed, MIN_CLIPPED_MESSAGE_WIDTH);
-    add([themedActivity], undefined, MIN_CLIPPED_MESSAGE_WIDTH);
-  }
-  for (const route of [full, short, model]) add([route], themedElapsed);
-  add([model], undefined);
-  return variants;
-};
-
-const fitActivityMetadata = (
-  identity: string,
-  variant: ActivityMetadataVariant,
-  width: number,
-  separator: string,
-): string | undefined => {
-  const metadata = Arr.join(variant.parts, separator);
-  const prefix = `${identity}${separator}`;
-  const elapsedWidth = variant.elapsed ? visibleWidth(variant.elapsed) + ELAPSED_GAP : 0;
-  const rightAligned = (left: string): string =>
-    variant.elapsed
-      ? `${left}${Fn.pipe(" ", Str.repeat(Math.max(ELAPSED_GAP, width - visibleWidth(left) - visibleWidth(variant.elapsed))))}${variant.elapsed}`
-      : left;
-  if (visibleWidth(prefix + metadata) + elapsedWidth <= width)
-    return rightAligned(prefix + metadata);
-  if (variant.clipLastAt === undefined) return undefined;
-  const kept = Arr.join(
-    Arr.map(Arr.dropRight(variant.parts, 1), (part) => `${part}${separator}`),
-    "",
-  );
-  const last = Arr.last(variant.parts).pipe(Option.getOrElse(() => ""));
-  const available = width - visibleWidth(prefix + kept) - elapsedWidth;
-  return available >= variant.clipLastAt
-    ? rightAligned(`${prefix}${kept}${clipToWidth(last, available)}`)
-    : undefined;
-};
-
-const clippedActivityRow = (
-  identity: string,
-  compactRoute: string,
-  width: number,
-  density: ManagerDensity,
-  separator: string,
-): string => {
-  if (width < 12) return clipToWidth(identity, width, "");
-  const minimumIdentityWidth = density === "narrow" ? 6 : 8;
-  const maximumRouteWidth = width - minimumIdentityWidth - visibleWidth(separator);
-  if (maximumRouteWidth < 8) return clipToWidth(identity, width, "");
-  const routeWidth = Math.min(visibleWidth(compactRoute), maximumRouteWidth);
-  const identityWidth = width - routeWidth - visibleWidth(separator);
-  return `${clipToWidth(identity, identityWidth, "")}${separator}${clipToWidth(compactRoute, routeWidth, "")}`;
-};
 
 const renderActivityRow = (
   row: FleetTreeRow,
@@ -490,35 +243,80 @@ const renderActivityRow = (
   const { run } = row;
   const ancestorOnly = !panel.trackedRunIds.has(run.id);
   const identity = activityIdentity(row, panel, theme, now, duplicates, ancestorOnly);
-  const route = renderRunIdentity(run, theme, ancestorOnly);
   const separator = theme.fg("dim", " · ");
-  for (const variant of activityMetadataVariants(run, panel, route, theme, now, ancestorOnly)) {
-    const fitted = fitActivityMetadata(identity, variant, width, separator);
-    if (fitted !== undefined) return fitted;
-  }
-  return clippedActivityRow(identity, route.model, width, density, separator);
+  const color = ancestorOnly ? "dim" : "muted";
+  const { profile } = projectRunRoutePresentation(run);
+  const { model, detail } = projectRunModel(run);
+  const routed = (text: string) => `${theme.fg(color, profile)}${theme.fg("dim", " → ")}${paintFacts(theme, text, color)}`;
+  const full = routed(detail ? `${model}:${detail}` : model);
+  const short = routed(model);
+  const compact = theme.fg(color, model);
+  const stall = ancestorOnly ? undefined : runStall(run, now);
+  const message = stall || ancestorOnly ? undefined : recentRunMessage(panel, run.id, now);
+  const activity = stall ? runStallLabel(stall) : message ? messageActivity(message) : ancestorOnly ? "" : runActivity(run, panel);
+  const tone =
+    stall !== undefined
+      ? "warning"
+      : message === undefined && (run.state === "waiting_for_parent" || run.state === "paused")
+        ? runStateColor(run.state)
+        : "accent";
+  const themedActivity = activity ? theme.fg(tone, activity) : "";
+  const age = ancestorOnly ? "" : runElapsed(run, now);
+  const themedElapsed = age ? theme.fg("dim", age) : undefined;
+  const messageCount = ancestorOnly ? 0 : runMessageCount(panel, run.id);
+  const messages = messageCount > 0 ? theme.fg("muted", countLabel(messageCount, "message")) : "";
+  // As in the shared Activity widget, the activity text clips with `…` first, then the model's
+  // qualifiers go, then the activity, then the profile; `provider/model` and elapsed time stay.
+
+  const fit = (parts: string[], elapsed: string | undefined, clipLastAt?: number) => {
+    const fields = Arr.filter(parts, Str.isNonEmpty);
+    const last = fields.pop();
+    if (!last) return undefined;
+    const prefix = Arr.join([identity, ...fields, ""], separator);
+    const right = elapsed ? visibleWidth(elapsed) : 0;
+    const available = width - visibleWidth(prefix) - (elapsed ? right + ELAPSED_GAP : 0);
+    let left = prefix + last;
+    if (visibleWidth(left) > width - (elapsed ? right + ELAPSED_GAP : 0)) {
+      if (clipLastAt === undefined || available < clipLastAt) return undefined;
+      left = prefix + clipToWidth(last, available);
+    }
+    if (!elapsed) return left;
+    const gap = Math.max(ELAPSED_GAP, width - visibleWidth(left) - right);
+    return left + Fn.pipe(" ", Str.repeat(gap)) + elapsed;
+  };
+  const withActivity = (route: string) => (themedActivity ? fit([route, themedActivity], themedElapsed, MIN_CLIPPED_ACTIVITY_WIDTH) : undefined);
+  // A stall warning or recent message outranks the route when the row is too narrow for both.
+  const urgent = (elapsed?: string) => (stall || message ? fit([themedActivity], elapsed, MIN_CLIPPED_MESSAGE_WIDTH) : undefined);
+  const fitted =
+    fit([full, themedActivity, messages], themedElapsed) ??
+    withActivity(full) ??
+    withActivity(short) ??
+    urgent(themedElapsed) ??
+    urgent() ??
+    fit([full], themedElapsed) ??
+    fit([short], themedElapsed) ??
+    fit([compact], themedElapsed) ??
+    fit([compact], undefined);
+  if (fitted !== undefined) return fitted;
+  if (width < 12) return clipToWidth(identity, width, "");
+  const minimumIdentityWidth = density === "narrow" ? 6 : 8;
+  const maximumRouteWidth = width - minimumIdentityWidth - visibleWidth(separator);
+  if (maximumRouteWidth < 8) return clipToWidth(identity, width, "");
+  const routeWidth = Math.min(visibleWidth(compact), maximumRouteWidth);
+  const identityWidth = width - routeWidth - visibleWidth(separator);
+  return `${clipToWidth(identity, identityWidth, "")}${separator}${clipToWidth(compact, routeWidth, "")}`;
 };
 
-export const renderProjectedSubagentActivityPanel = (
-  panel: SubagentActivityPanelProjection,
-  width: number,
-  theme: Theme,
-  now: number,
-): string[] => {
+export const renderProjectedSubagentActivityPanel = (panel: SubagentActivityPanelProjection, width: number, theme: Theme, now: number): string[] => {
   const safeWidth = Math.max(0, Math.floor(width));
   const { starts, awaits } = panel.presentation;
-  if (safeWidth === 0 || (panel.rows.length === 0 && starts.length === 0 && awaits.length === 0))
-    return [];
+  if (safeWidth === 0 || (panel.rows.length === 0 && starts.length === 0 && awaits.length === 0)) return [];
   const inset = safeWidth > 1 ? " " : "";
   const contentWidth = safeWidth - visibleWidth(inset);
   const density = managerDensity(safeWidth);
   const duplicates = duplicateRunNames(Arr.map(panel.rows, ({ run }) => run));
   return [
     `${inset}${panelHeader(panel, contentWidth, theme)}`,
-    ...Arr.map(
-      panel.rows,
-      (row) =>
-        `${inset}${renderActivityRow(row, panel, contentWidth, density, theme, now, duplicates)}`,
-    ),
+    ...Arr.map(panel.rows, (row) => `${inset}${renderActivityRow(row, panel, contentWidth, density, theme, now, duplicates)}`),
   ];
 };

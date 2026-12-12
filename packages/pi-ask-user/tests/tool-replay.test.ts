@@ -4,12 +4,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 import type { CodePreviewSettings } from "pi-code-previews";
-import {
-  applyPresentationSettings,
-  drawToolRow,
-  hostToolRow,
-  toolRowFrames,
-} from "pi-code-previews/testing";
+import { applyPresentationSettings, drawToolRow, hostToolRow, toolRowFrames } from "pi-code-previews/testing";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { deferredPromise, extensionContextFixture } from "pi-cosmic-core/testing";
 import { afterEach, beforeAll, expect, vi } from "vitest";
@@ -39,16 +34,9 @@ const history = {
   ask_user: {
     args: { questions: [defaultQuestion] },
     text: "Choice: A\nFULL_ANSWER recovery /tmp/answer.txt",
-    details: {
-      outcome: "submitted",
-      answers: [{ key: "choice", kind: "choices", values: ["a"], labels: ["A"] }],
-    },
+    details: { outcome: "submitted", answers: [{ key: "choice", kind: "choices", values: ["a"], labels: ["A"] }] },
   },
-  ask_user_async: {
-    args: asyncRequest,
-    text: "Request request-1 is pending.\nFULL_RECEIPT guidance /tmp/receipt.txt",
-    details: snapshot,
-  },
+  ask_user_async: { args: asyncRequest, text: "Request request-1 is pending.\nFULL_RECEIPT guidance /tmp/receipt.txt", details: snapshot },
   ask_user_async_control: {
     args: { action: "status", requestId: "request-1" },
     text: "Request request-1 is pending.\nFULL_STATUS guidance /tmp/status.txt",
@@ -60,13 +48,7 @@ withoutRelayMarker();
 afterEach(restoreSettings);
 
 const context = (mode: "tui" | "rpc" | "print") =>
-  extensionContextFixture({
-    cwd: process.cwd(),
-    hasUI: mode !== "print",
-    mode,
-    ui: { notify: vi.fn() },
-    isProjectTrusted: () => false,
-  });
+  extensionContextFixture({ cwd: process.cwd(), hasUI: mode !== "print", mode, ui: { notify: vi.fn() }, isProjectTrusted: () => false });
 
 const loads = (settings: Partial<CodePreviewSettings>) => () => {
   applyPresentationSettings(settings);
@@ -78,10 +60,7 @@ const host = (load: () => Promise<void>) =>
     const extension = yield* startExtension(load);
     const row = (name: HistoryName) => {
       const { args, text, details } = history[name];
-      return hostToolRow(name, args, extension.resolve(name), {
-        id: `${name}-call`,
-        result: { content: [{ type: "text", text }], details, isError: false },
-      });
+      return hostToolRow(name, args, extension.resolve(name), { id: `${name}-call`, result: { content: [{ type: "text", text }], details, isError: false } });
     };
     return { ...extension, row };
   });
@@ -89,13 +68,7 @@ const host = (load: () => Promise<void>) =>
 layer(nodeFilePlatformLayer)("ask-user history replay", (it) => {
   it.effect("TUI history from before startup adopts each questionnaire tool", () =>
     Effect.gen(function* () {
-      const h = yield* host(
-        loads({
-          toolCallCollapsedStyle: "compact",
-          toolCallBackground: "border",
-          toolCallTiming: false,
-        }),
-      );
+      const h = yield* host(loads({ toolCallCollapsedStyle: "compact", toolCallBackground: "border", toolCallTiming: false }));
       const rows = Arr.map(names, (name) => ({ name, row: h.row(name) }));
       const cold = Arr.map(rows, ({ row }) => drawToolRow(row));
       yield* Effect.promise(() => h.emit("session_start", context("tui")));
@@ -126,8 +99,7 @@ layer(nodeFilePlatformLayer)("ask-user history replay", (it) => {
         });
         const row = h.row("ask_user");
         const cold = toolRowFrames(row);
-        if (failure === "no UI")
-          yield* Effect.promise(() => h.emit("session_start", context("print")));
+        if (failure === "no UI") yield* Effect.promise(() => h.emit("session_start", context("print")));
         else {
           const first = h.emit("session_start", context("tui"));
           yield* Effect.promise(() => entered.promise);

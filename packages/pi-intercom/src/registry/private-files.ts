@@ -1,10 +1,5 @@
 import * as Effect from "effect/Effect";
-import {
-  isOwnedByCurrentUser,
-  PrivateFileError,
-  replacePrivateFile,
-  tryPrivateFileOperation as attempt,
-} from "pi-cosmic-core/platform/private-file";
+import { isOwnedByCurrentUser, PrivateFileError, replacePrivateFile, tryPrivateFileOperation as attempt } from "pi-cosmic-core/platform/private-file";
 import { nodeFsPromises as fs } from "pi-cosmic-core/platform/node-builtins";
 
 // The shared no-follow private-file mechanism lives in core; this module keeps the registry's own
@@ -33,61 +28,40 @@ export interface EntryIdentity {
 
 type EntryKind = (info: { isDirectory(): boolean; isFile(): boolean }) => boolean;
 
-const ownEntry = (
-  path: string,
-  isKind: EntryKind,
-): Effect.Effect<EntryIdentity, PrivateFileError> =>
+const ownEntry = (path: string, isKind: EntryKind): Effect.Effect<EntryIdentity, PrivateFileError> =>
   attempt(() => fs.lstat(path)).pipe(
     Effect.flatMap((info) =>
-      isKind(info) && isOwnedByCurrentUser(info)
-        ? Effect.succeed({ device: info.dev, inode: info.ino, modifiedMillis: info.mtimeMs })
-        : unsafe(),
+      isKind(info) && isOwnedByCurrentUser(info) ? Effect.succeed({ device: info.dev, inode: info.ino, modifiedMillis: info.mtimeMs }) : unsafe(),
     ),
   );
 
 /** The identity of a real directory of this user at `path`, without following a link. */
-export const ownDirectory = (path: string): Effect.Effect<EntryIdentity, PrivateFileError> =>
-  ownEntry(path, (info) => info.isDirectory());
+export const ownDirectory = (path: string): Effect.Effect<EntryIdentity, PrivateFileError> => ownEntry(path, (info) => info.isDirectory());
 
 /** The identity of a regular file of this user at `path`, without following a link. */
-export const ownFile = (path: string): Effect.Effect<EntryIdentity, PrivateFileError> =>
-  ownEntry(path, (info) => info.isFile());
+export const ownFile = (path: string): Effect.Effect<EntryIdentity, PrivateFileError> => ownEntry(path, (info) => info.isFile());
 
-export const sameEntry = (left: EntryIdentity, right: EntryIdentity): boolean =>
-  left.device === right.device && left.inode === right.inode;
+export const sameEntry = (left: EntryIdentity, right: EntryIdentity): boolean => left.device === right.device && left.inode === right.inode;
 
 /**
- * Writes `source` and a final newline to `target` as a 0600 file through an exclusively created
- * temporary file in the same directory, replacing `target` only by the final rename. The temporary
- * file is removed unless the rename committed it; an entry that was already at its path is never
- * this write's.
+ * Writes `source` and a final newline to `target` as a 0600 file through an exclusively created temporary file in the same directory, replacing `target` only
+ * by the final rename. The temporary file is removed unless the rename committed it; an entry that was already at its path is never this write's.
  */
-export const writePrivateFile = (
-  target: string,
-  temporary: string,
-  source: string,
-): Effect.Effect<void, PrivateFileError> => replacePrivateFile(target, temporary, `${source}\n`);
+export const writePrivateFile = (target: string, temporary: string, source: string): Effect.Effect<void, PrivateFileError> =>
+  replacePrivateFile(target, temporary, `${source}\n`);
 
 /** Removes an empty directory; one that still holds anything stays. */
-export const removeEmptyDirectory = (path: string): Effect.Effect<void, PrivateFileError> =>
-  attempt(() => fs.rmdir(path));
+export const removeEmptyDirectory = (path: string): Effect.Effect<void, PrivateFileError> => attempt(() => fs.rmdir(path));
 
-export const listEntries = (path: string): Effect.Effect<ReadonlyArray<string>, PrivateFileError> =>
-  attempt(() => fs.readdir(path));
+export const listEntries = (path: string): Effect.Effect<ReadonlyArray<string>, PrivateFileError> => attempt(() => fs.readdir(path));
 
-export const renameEntry = (from: string, to: string): Effect.Effect<void, PrivateFileError> =>
-  attempt(() => fs.rename(from, to));
+export const renameEntry = (from: string, to: string): Effect.Effect<void, PrivateFileError> => attempt(() => fs.rename(from, to));
 
 /** Links `to` to `from`'s file; fails when `to` already exists. */
-export const linkEntry = (from: string, to: string): Effect.Effect<void, PrivateFileError> =>
-  attempt(() => fs.link(from, to));
+export const linkEntry = (from: string, to: string): Effect.Effect<void, PrivateFileError> => attempt(() => fs.link(from, to));
 
 /** Restricts a bound socket of this user to 0600, refusing anything else at the path. */
 export const restrictSocket = (path: string): Effect.Effect<void, PrivateFileError> =>
   attempt(() => fs.lstat(path)).pipe(
-    Effect.flatMap((info) =>
-      info.isSocket() && isOwnedByCurrentUser(info)
-        ? attempt(() => fs.chmod(path, 0o600))
-        : unsafe(),
-    ),
+    Effect.flatMap((info) => (info.isSocket() && isOwnedByCurrentUser(info) ? attempt(() => fs.chmod(path, 0o600)) : unsafe())),
   );

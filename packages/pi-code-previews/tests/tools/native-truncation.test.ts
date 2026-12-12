@@ -14,38 +14,25 @@ const header = NATIVE_TRUNCATION_HEADER;
 const saved = "\n\n[Full output: /tmp/full.txt (read with offset/limit)]";
 const unsaved = "\n\n[Could not save the full output: ENOSPC: disk full]";
 
-const recovery = (fullOutputPath: string | undefined) =>
-  fullOutputPath === undefined ? {} : { fullOutputPath };
+const recovery = (fullOutputPath: string | undefined) => (fullOutputPath === undefined ? {} : { fullOutputPath });
 
 const codemode = (text: string, fullOutputPath?: string) =>
-  settledSummary(
-    scriptResult("completed", { calls: [], ...recovery(fullOutputPath) }, { type: "text", text }),
-  );
+  settledSummary(scriptResult("completed", { calls: [], ...recovery(fullOutputPath) }, { type: "text", text }));
 
 function mcp(text: string, fullOutputPath?: string) {
   const identity = nativeMcpIdentity("mcp__docs__lookup", { namespace: { name: "mcp__docs" } });
   return nativeMcpSummary(identity)({
     phase: "settled",
     args: {},
-    result: {
-      content: [{ type: "text", text }],
-      details: { server: "docs", tool: "lookup", ...recovery(fullOutputPath) },
-    },
+    result: { content: [{ type: "text", text }], details: { server: "docs", tool: "lookup", ...recovery(fullOutputPath) } },
     context: renderContextFixture({ isPartial: false, executionStarted: true }),
   });
 }
 
 const clipping = (summary: CompactSummary | undefined) =>
   Arr.map(
-    Arr.filter(summary?.issues ?? [], (issue) =>
-      /-output-(truncated|save-failed)$/.test(issue.code),
-    ),
-    (issue) => ({
-      kind: Fn.pipe(issue.code, Str.replace(/^(native|mcp)-/, "")),
-      severity: issue.severity,
-      message: issue.message,
-      detail: issue.detail ?? "",
-    }),
+    Arr.filter(summary?.issues ?? [], (issue) => /-output-(truncated|save-failed)$/.test(issue.code)),
+    (issue) => ({ kind: Fn.pipe(issue.code, Str.replace(/^(native|mcp)-/, "")), severity: issue.severity, message: issue.message, detail: issue.detail ?? "" }),
   );
 
 test("codemode and MCP read Pi's truncation envelope the same way", () => {
@@ -54,16 +41,8 @@ test("codemode and MCP read Pi's truncation envelope the same way", () => {
     ["output-save-failed", "warning"],
   ];
   for (const { text, path, expected } of [
-    {
-      text: `${header}HEAD…TAIL${saved}`,
-      path: "/tmp/full.txt",
-      expected: [["output-truncated", "info"]],
-    },
-    {
-      text: `${header}HEAD${unsaved}\nTAIL${saved}`,
-      path: "/tmp/full.txt",
-      expected: [["output-truncated", "info"]],
-    },
+    { text: `${header}HEAD…TAIL${saved}`, path: "/tmp/full.txt", expected: [["output-truncated", "info"]] },
+    { text: `${header}HEAD${unsaved}\nTAIL${saved}`, path: "/tmp/full.txt", expected: [["output-truncated", "info"]] },
     { text: `${header}HEAD${saved}\nTAIL${unsaved}`, path: undefined, expected: lost },
     { text: `${header}HEAD…TAIL${unsaved}`, path: "/tmp/stale.txt", expected: lost },
     { text: `${header}HEAD…TAIL${unsaved}`, path: undefined, expected: lost },
@@ -83,10 +62,8 @@ test("codemode and MCP read Pi's truncation envelope the same way", () => {
       );
       for (const issue of projected) {
         assert.deepEqual(issueMessageStyleProblems(issue.message), []);
-        if (issue.kind === "output-save-failed")
-          assert.ok(Fn.pipe(issue.detail, Str.includes("ENOSPC")));
-        if (issue.severity === "info")
-          assert.ok(Fn.pipe(issue.detail, Str.includes("/tmp/full.txt")));
+        if (issue.kind === "output-save-failed") assert.ok(Fn.pipe(issue.detail, Str.includes("ENOSPC")));
+        if (issue.severity === "info") assert.ok(Fn.pipe(issue.detail, Str.includes("/tmp/full.txt")));
       }
     }
   }

@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { beforeEach, test } from "vitest";
-import {
-  applyPresentationSettings,
-  createToolPresentationHarness,
-  renderContextFixture,
-} from "../../testing";
+import { applyPresentationSettings, createToolPresentationHarness, renderContextFixture } from "../../testing";
 import { codemodeRenderers } from "../support/native-codemode";
 import { nativeCodemodeSummary } from "../../src/tools/native-codemode-summary";
 import { compactStatus } from "../../src/tools/compact-summary";
@@ -14,13 +10,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
-beforeEach(() =>
-  applyPresentationSettings({
-    syntaxHighlighting: false,
-    toolCallTiming: false,
-    toolCallBackground: "off",
-  }),
-);
+beforeEach(() => applyPresentationSettings({ syntaxHighlighting: false, toolCallTiming: false, toolCallBackground: "off" }));
 
 for (const style of ["compact", "preview"] as const)
   test(`native ${style} keeps failed and active calls visible without expansion`, () => {
@@ -64,8 +54,7 @@ for (const style of ["compact", "preview"] as const)
     }
     const collapsed = stripAnsi(Arr.join(h.render(160), "\n"));
     assert.ok(Fn.pipe(collapsed, Str.includes("FAILURE_RETAINED")));
-    for (let index = 0; index < 5; index++)
-      assert.ok(Fn.pipe(collapsed, Str.includes(`active-${index}.ts`)));
+    for (let index = 0; index < 5; index++) assert.ok(Fn.pipe(collapsed, Str.includes(`active-${index}.ts`)));
     h.call(args, { expanded: true, isPartial: true });
     h.result(result, { expanded: true, isPartial: true });
     const expanded = stripAnsi(Arr.join(h.render(160), "\n"));

@@ -18,10 +18,7 @@ export const ACTIVITY_HOST = "cosmic-ui:activity:host:v1";
 const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(ACTIVITY_LIMITS.id));
 const Text = Schema.String.check(Schema.isMaxLength(ACTIVITY_LIMITS.text));
 const Timestamp = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-export const ActivityStartingSchema = Schema.Int.check(
-  Schema.isGreaterThanOrEqualTo(0),
-  Schema.isLessThanOrEqualTo(ACTIVITY_LIMITS.starting),
-);
+export const ActivityStartingSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(ACTIVITY_LIMITS.starting));
 const ActivityFields = {
   id: Id,
   kind: Schema.Literals(["agent", "command", "question"]),
@@ -47,8 +44,8 @@ const ActivityFields = {
         confirmation: Schema.optional(Text),
         handoff: Schema.optional(Schema.Boolean),
         /**
-         * `section`: the action acts on the item's whole section, such as clearing every finished
-         * task. Activity offers it on the section heading rather than among the row's own actions.
+         * `section`: the action acts on the item's whole section, such as clearing every finished task. Activity offers it on the section heading rather than
+         * among the row's own actions.
          */
         scope: Schema.optional(Schema.Literal("section")),
       }),
@@ -66,47 +63,34 @@ const ActivityItemSchema = Schema.Union([
     ...ActivityFields,
     status: Schema.Literal("blocked"),
     inputTarget: Schema.optional(Schema.Never),
-    blockedReason: Schema.optional(
-      Schema.Literals(["parent-review", "file-access-review", "file-access", "write-containment"]),
-    ),
+    blockedReason: Schema.optional(Schema.Literals(["parent-review", "file-access-review", "file-access", "write-containment"])),
   }),
   Schema.Struct({
     ...ActivityFields,
-    status: Schema.Literals([
-      "pending",
-      "running",
-      "paused",
-      "stopping",
-      "done",
-      "failed",
-      "cancelled",
-    ]),
+    status: Schema.Literals(["pending", "running", "paused", "stopping", "done", "failed", "cancelled"]),
     inputTarget: Schema.optional(Schema.Never),
     blockedReason: Schema.optional(Schema.Never),
   }),
 ]);
 export type ActivityItem = typeof ActivityItemSchema.Type;
-export const ActivitySnapshotSchema = Schema.Array(ActivityItemSchema).check(
-  Schema.isMaxLength(ACTIVITY_LIMITS.items),
-);
-export const activityKey = (providerId: string, itemId: string): string =>
-  JSON.stringify([providerId, itemId]);
+export const ActivitySnapshotSchema = Schema.Array(ActivityItemSchema).check(Schema.isMaxLength(ACTIVITY_LIMITS.items));
+export const activityKey = (providerId: string, itemId: string): string => JSON.stringify([providerId, itemId]);
 
 /**
- * Lazily loaded detail. Sections lead with what the user came for (cause, result, output);
- * `technical` holds identity and diagnostics shown only behind Activity's Technical toggle.
+ * Lazily loaded detail. Sections lead with what the user came for (cause, result, output); `technical` holds identity and diagnostics shown only behind
+ * Activity's Technical toggle.
  */
 export interface ActivityDetailSection {
   readonly title?: string | undefined;
   readonly body: string;
   /**
-   * A fuller body shown in place of `body` once the item is inspected, such as tool calls with
-   * their output where `body` lists one line per call. It counts toward the detail limit too.
+   * A fuller body shown in place of `body` once the item is inspected, such as tool calls with their output where `body` lists one line per call. It counts
+   * toward the detail limit too.
    */
   readonly expandedBody?: string | undefined;
   /**
-   * Agent-authored prose renders as Markdown, and a line of `·`-joined facts, such as a worktree's
-   * `Proposal: 3 files, +12 −4`, as facts; everything else, such as logs, stays verbatim.
+   * Agent-authored prose renders as Markdown, and a line of `·`-joined facts, such as a worktree's `Proposal: 3 files, +12 −4`, as facts; everything else, such
+   * as logs, stays verbatim.
    */
   readonly format?: "plain" | "markdown" | "facts" | undefined;
 }
@@ -127,17 +111,8 @@ export interface ActivityProviderOptions {
   readonly providerId: string;
   readonly snapshot: () => readonly ActivityItem[];
   readonly starting?: () => number;
-  readonly invoke: (
-    itemId: string,
-    actionId: string,
-    revision: string,
-    signal: AbortSignal,
-  ) => Promise<void>;
-  readonly getDetail?: (
-    itemId: string,
-    revision: string,
-    signal: AbortSignal,
-  ) => Promise<ActivityDetailContent>;
+  readonly invoke: (itemId: string, actionId: string, revision: string, signal: AbortSignal) => Promise<void>;
+  readonly getDetail?: (itemId: string, revision: string, signal: AbortSignal) => Promise<ActivityDetailContent>;
   readonly onAvailability?: (available: boolean) => void;
 }
 export interface ActivityProviderRegistration {
@@ -155,10 +130,7 @@ export const ActivityEnvelopeSchema = Schema.Struct({
   items: Schema.optional(Schema.Unknown),
   starting: Schema.optional(Schema.Unknown),
   invoke: Schema.optional(ForeignCallable<Parameters<ActivityProviderOptions["invoke"]>>()),
-  getDetail:
-    Schema.optional(
-      ForeignCallable<Parameters<NonNullable<ActivityProviderOptions["getDetail"]>>>(),
-    ),
+  getDetail: Schema.optional(ForeignCallable<Parameters<NonNullable<ActivityProviderOptions["getDetail"]>>>()),
   acknowledge: Schema.optional(ForeignCallable<[available: boolean]>()),
 });
 export type ActivityEnvelope = typeof ActivityEnvelopeSchema.Type;
@@ -168,29 +140,19 @@ type PublishedActivityEnvelope = Omit<ActivityEnvelope, "invoke" | "getDetail" |
   readonly getDetail?: ActivityProviderOptions["getDetail"];
   readonly acknowledge?: (available: boolean) => void;
 };
-const ActivityHostSchema = Schema.Struct({
-  version: Schema.Literal(1),
-  sessionId: Id,
-  hostToken: Schema.ObjectKeyword,
-  available: Schema.Boolean,
-});
+const ActivityHostSchema = Schema.Struct({ version: Schema.Literal(1), sessionId: Id, hostToken: Schema.ObjectKeyword, available: Schema.Boolean });
 const isActivityHost = Schema.is(ActivityHostSchema);
 
 const detachedSummaries = (items: readonly ActivityItem[]): readonly ActivityItem[] =>
   Arr.map(items.slice(0, ACTIVITY_LIMITS.items), (item) =>
     detachActivityItem(item, (detail) =>
-      sanitizeDiagnosticContent(Fn.pipe(detail, Str.slice(0, ACTIVITY_LIMITS.detail)), {
-        maximumLength: ACTIVITY_LIMITS.detail,
-      }),
+      sanitizeDiagnosticContent(Fn.pipe(detail, Str.slice(0, ACTIVITY_LIMITS.detail)), { maximumLength: ACTIVITY_LIMITS.detail }),
     ),
   );
 
 const unavailable = () => Promise.reject(new Error("Activity provider unavailable."));
 
-export function registerActivityProvider(
-  events: ActivityEvents,
-  options: ActivityProviderOptions,
-): ActivityProviderRegistration {
+export function registerActivityProvider(events: ActivityEvents, options: ActivityProviderOptions): ActivityProviderRegistration {
   const token = {};
   let disposed = false;
   let available = false;
@@ -206,8 +168,7 @@ export function registerActivityProvider(
     if (disposed || !hostToken) return;
     const registrationHost = hostToken;
     const { getDetail } = options;
-    const usable = (signal: AbortSignal) =>
-      !disposed && available && hostToken === registrationHost && !signal.aborted;
+    const usable = (signal: AbortSignal) => !disposed && available && hostToken === registrationHost && !signal.aborted;
     try {
       events.emit(ACTIVITY_EVENT, {
         version: ACTIVITY_VERSION,
@@ -216,10 +177,7 @@ export function registerActivityProvider(
         token,
         hostToken: registrationHost,
         operation,
-        ...(operation !== "revoke" && {
-          items: detachedSummaries(options.snapshot()),
-          starting: options.starting?.() ?? 0,
-        }),
+        ...(operation !== "revoke" && { items: detachedSummaries(options.snapshot()), starting: options.starting?.() ?? 0 }),
         ...(operation === "register" && {
           invoke: (itemId: string, actionId: string, revision: string, signal: AbortSignal) =>
             usable(signal) ? options.invoke(itemId, actionId, revision, signal) : unavailable(),
@@ -227,8 +185,7 @@ export function registerActivityProvider(
             if (hostToken === registrationHost) acknowledge(next);
           },
           ...(getDetail && {
-            getDetail: (itemId: string, revision: string, signal: AbortSignal) =>
-              usable(signal) ? getDetail(itemId, revision, signal) : unavailable(),
+            getDetail: (itemId: string, revision: string, signal: AbortSignal) => (usable(signal) ? getDetail(itemId, revision, signal) : unavailable()),
           }),
         }),
       } satisfies PublishedActivityEnvelope);
@@ -268,30 +225,19 @@ interface RevisionedActivityProviderOptions {
   readonly isCurrent: () => boolean;
   readonly items: () => readonly ActivityItem[];
   readonly detail: (item: ActivityItem) => ActivityDetailContent;
-  readonly act: (
-    item: ActivityItem,
-    actionId: string,
-    signal: AbortSignal,
-    invocationCurrent: () => boolean,
-  ) => Promise<void>;
+  readonly act: (item: ActivityItem, actionId: string, signal: AbortSignal, invocationCurrent: () => boolean) => Promise<void>;
   readonly subscriptions: ReadonlyArray<(publish: () => void) => () => void>;
   readonly starting?: () => number;
   readonly onAvailability?: (available: boolean, current: () => boolean) => void;
 }
 
-export function registerRevisionedActivityProvider(
-  events: ActivityEvents,
-  options: RevisionedActivityProviderOptions,
-): () => void {
+export function registerRevisionedActivityProvider(events: ActivityEvents, options: RevisionedActivityProviderOptions): () => void {
   let live = true;
   let availabilityGeneration = 0;
   const current = () => live && options.isCurrent();
   const lookup = (id: string, revision: string, signal: AbortSignal) => {
     if (!current() || signal.aborted) throw new Error("Activity provider is unavailable.");
-    const item = findOrUndefined(
-      options.items(),
-      (candidate) => candidate.id === id && candidate.revision === revision,
-    );
+    const item = findOrUndefined(options.items(), (candidate) => candidate.id === id && candidate.revision === revision);
     if (!item) throw new Error("Activity item changed.");
     return item;
   };
@@ -301,20 +247,14 @@ export function registerRevisionedActivityProvider(
     providerId: options.providerId,
     snapshot: () => (current() ? options.items() : []),
     ...(starting && { starting: () => (current() ? starting() : 0) }),
-    getDetail: (id, revision, signal) =>
-      Promise.resolve().then(() => options.detail(lookup(id, revision, signal))),
+    getDetail: (id, revision, signal) => Promise.resolve().then(() => options.detail(lookup(id, revision, signal))),
     invoke: (id, action, revision, signal) => {
       const generation = availabilityGeneration;
-      const invocationCurrent = () =>
-        current() &&
-        !signal.aborted &&
-        registration.isAvailable() &&
-        generation === availabilityGeneration;
+      const invocationCurrent = () => current() && !signal.aborted && registration.isAvailable() && generation === availabilityGeneration;
       return Promise.resolve().then(() => {
         if (!invocationCurrent()) throw new Error("Activity provider is unavailable.");
         const item = lookup(id, revision, signal);
-        if (!item.actions || !Arr.some(item.actions, (allowed) => allowed.id === action))
-          throw new Error("Activity action is unavailable.");
+        if (!item.actions || !Arr.some(item.actions, (allowed) => allowed.id === action)) throw new Error("Activity action is unavailable.");
         return options.act(item, action, signal, invocationCurrent);
       });
     },
@@ -323,9 +263,7 @@ export function registerRevisionedActivityProvider(
       onAvailability?.(available, current);
     },
   });
-  const unsubscribes = Arr.map(options.subscriptions, (subscribe) =>
-    subscribe(() => registration.publish()),
-  );
+  const unsubscribes = Arr.map(options.subscriptions, (subscribe) => subscribe(() => registration.publish()));
   registration.publish();
   return () => {
     live = false;

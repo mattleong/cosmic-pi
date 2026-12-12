@@ -24,17 +24,11 @@ resetCodePreviewToolStatuses(new Set());
 
 export function resetCodePreviewToolStatuses(configuredTools: Set<CodePreviewToolName>): void {
   for (const tool of ALL_CODE_PREVIEW_TOOLS) {
-    toolStatuses.set(
-      tool,
-      configuredTools.has(tool) ? { state: "pending" } : { state: "disabled-by-config" },
-    );
+    toolStatuses.set(tool, configuredTools.has(tool) ? { state: "pending" } : { state: "disabled-by-config" });
   }
 }
 
-export function setCodePreviewToolStatus(
-  tool: CodePreviewToolName,
-  status: CodePreviewToolStatus,
-): void {
+export function setCodePreviewToolStatus(tool: CodePreviewToolName, status: CodePreviewToolStatus): void {
   toolStatuses.set(tool, status);
 }
 

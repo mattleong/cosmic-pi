@@ -6,11 +6,7 @@ import * as Predicate from "effect/Predicate";
 import * as NativeCrypto from "pi-cosmic-core/platform/native-crypto";
 import { hostNotifier } from "../src/boundary/host-notifier.ts";
 import { nodeFsPromises as fs, nodePath as path } from "./support/node-builtins.ts";
-import {
-  sessionReportArchive,
-  pruneReportArchive,
-  reportArchiveRoot,
-} from "../src/boundary/report-archive.ts";
+import { sessionReportArchive, pruneReportArchive, reportArchiveRoot } from "../src/boundary/report-archive.ts";
 import { extensionApiFixture } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
 import { MAX_OUTCOME_FILE_PATH_CHARS } from "../src/run/limits.ts";
@@ -48,11 +44,7 @@ describe("subagent report archive", () => {
             outcome: "completed",
             // The run retains only the start of a report this long.
             finalText: Fn.pipe(report, Str.slice(0, MAX_FINAL_TEXT_CHARS)),
-            finalTextTruncation: {
-              retainedChars: MAX_FINAL_TEXT_CHARS,
-              originalChars: report.length,
-              originalLines: 2_000,
-            },
+            finalTextTruncation: { retainedChars: MAX_FINAL_TEXT_CHARS, originalChars: report.length, originalLines: 2_000 },
             reportArchive,
           },
         ],
@@ -78,19 +70,12 @@ describe("subagent report archive", () => {
   it.effect("saves nothing under a path that a report reference can't name verbatim", () =>
     Effect.gen(function* () {
       const agent = path.join(yield* temporaryAgent, "two  spaces");
-      const spaced = yield* sessionReportArchive(agent, "session-1")
-        .save({ id: "agent-1", generation: 1, text: "report" })
-        .pipe(Effect.flip);
+      const spaced = yield* sessionReportArchive(agent, "session-1").save({ id: "agent-1", generation: 1, text: "report" }).pipe(Effect.flip);
       expect(spaced.reason).toBe("path_unrepresentable");
       expect(yield* exists(reportArchiveRoot(agent))).toBe(false);
       // Each run's model-facing block has room for a path of bounded length only.
-      const deep = path.join(
-        yield* temporaryAgent,
-        Fn.pipe("d", Str.repeat(MAX_OUTCOME_FILE_PATH_CHARS)),
-      );
-      const long = yield* sessionReportArchive(deep, "session-1")
-        .save({ id: "agent-1", generation: 1, text: "report" })
-        .pipe(Effect.flip);
+      const deep = path.join(yield* temporaryAgent, Fn.pipe("d", Str.repeat(MAX_OUTCOME_FILE_PATH_CHARS)));
+      const long = yield* sessionReportArchive(deep, "session-1").save({ id: "agent-1", generation: 1, text: "report" }).pipe(Effect.flip);
       expect(long.reason).toBe("path_unrepresentable");
     }).pipe(Effect.scoped),
   );
@@ -108,11 +93,7 @@ describe("subagent report archive", () => {
           generation: 1,
           outcome: "completed",
           finalText: report,
-          finalTextTruncation: {
-            retainedChars: report.length,
-            originalChars: 90_000,
-            originalLines: 1,
-          },
+          finalTextTruncation: { retainedChars: report.length, originalChars: 90_000, originalLines: 1 },
           warning,
         },
       ],
@@ -131,12 +112,7 @@ describe("subagent report archive", () => {
       const agent = yield* temporaryAgent;
       const archive = sessionReportArchive(agent, "session-1");
       const failure = `Build failed.\n${Fn.pipe("detail ", Str.repeat(500))}`;
-      const saved = yield* archive.save({
-        id: "agent-1",
-        generation: 1,
-        kind: "failure",
-        text: failure,
-      });
+      const saved = yield* archive.save({ id: "agent-1", generation: 1, kind: "failure", text: failure });
       expect(saved.path).toContain("failure");
       expect(yield* Effect.promise(() => fs.readFile(saved.path, "utf8"))).toBe(failure);
     }).pipe(Effect.scoped),
@@ -149,17 +125,12 @@ describe("subagent report archive", () => {
       const entry = { id: "agent-0000000001", generation: 1, text: "original" };
       const original = yield* archive.save(entry);
       const repeated = yield* archive.save({ ...entry, text: "repeated" });
-      const replacement = yield* sessionReportArchive(agent, "session-1").save({
-        ...entry,
-        text: "replacement owner",
-      });
+      const replacement = yield* sessionReportArchive(agent, "session-1").save({ ...entry, text: "replacement owner" });
 
       expect(new Set([original.path, repeated.path, replacement.path]).size).toBe(3);
       expect(yield* Effect.promise(() => fs.readFile(original.path, "utf8"))).toBe("original");
       expect(yield* Effect.promise(() => fs.readFile(repeated.path, "utf8"))).toBe("repeated");
-      expect(yield* Effect.promise(() => fs.readFile(replacement.path, "utf8"))).toBe(
-        "replacement owner",
-      );
+      expect(yield* Effect.promise(() => fs.readFile(replacement.path, "utf8"))).toBe("replacement owner");
     }).pipe(Effect.scoped),
   );
 
@@ -167,22 +138,12 @@ describe("subagent report archive", () => {
     Effect.gen(function* () {
       const agent = yield* temporaryAgent;
       const archive = sessionReportArchive(agent, "session-1");
-      const uuid = vi
-        .spyOn(NativeCrypto, "synchronousRandomUuid")
-        .mockReturnValue("fixed-archive-identity");
+      const uuid = vi.spyOn(NativeCrypto, "synchronousRandomUuid").mockReturnValue("fixed-archive-identity");
       try {
-        const original = yield* archive.save({
-          id: "agent-0000000001",
-          generation: 1,
-          text: "original secret",
-        });
-        const collision = yield* archive
-          .save({ id: "agent-0000000001", generation: 1, text: "replacement" })
-          .pipe(Effect.flip);
+        const original = yield* archive.save({ id: "agent-0000000001", generation: 1, text: "original secret" });
+        const collision = yield* archive.save({ id: "agent-0000000001", generation: 1, text: "replacement" }).pipe(Effect.flip);
         expect(collision.reason).toBe("file_exists");
-        expect(yield* Effect.promise(() => fs.readFile(original.path, "utf8"))).toBe(
-          "original secret",
-        );
+        expect(yield* Effect.promise(() => fs.readFile(original.path, "utf8"))).toBe("original secret");
       } finally {
         uuid.mockRestore();
       }
@@ -219,18 +180,8 @@ describe("subagent report archive", () => {
     Effect.gen(function* () {
       const agent = yield* temporaryAgent;
       const archive = sessionReportArchive(agent, "session-1");
-      const whole = yield* archive.save({
-        id: "agent-1",
-        generation: 1,
-        text: "whole",
-        originalChars: 5,
-      });
-      const bounded = yield* archive.save({
-        id: "agent-1",
-        generation: 2,
-        text: "start",
-        originalChars: 9_000,
-      });
+      const whole = yield* archive.save({ id: "agent-1", generation: 1, text: "whole", originalChars: 5 });
+      const bounded = yield* archive.save({ id: "agent-1", generation: 2, text: "start", originalChars: 9_000 });
 
       expect(whole.complete).toBe(true);
       expect(yield* Effect.promise(() => fs.readFile(whole.path, "utf8"))).toBe("whole");
@@ -263,16 +214,8 @@ describe("subagent report archive", () => {
   it.live("keeps pruning past unreadable entries and removes emptied session directories", () =>
     Effect.gen(function* () {
       const agent = yield* temporaryAgent;
-      const expired = yield* sessionReportArchive(agent, "session-1").save({
-        id: "agent-1",
-        generation: 1,
-        text: "old",
-      });
-      const fresh = yield* sessionReportArchive(agent, "session-2").save({
-        id: "agent-2",
-        generation: 1,
-        text: "fresh",
-      });
+      const expired = yield* sessionReportArchive(agent, "session-1").save({ id: "agent-1", generation: 1, text: "old" });
+      const fresh = yield* sessionReportArchive(agent, "session-2").save({ id: "agent-2", generation: 1, text: "fresh" });
       const dangling = path.join(reportArchiveRoot(agent), "session-2", "dangling.md");
       yield* Effect.promise(() => fs.symlink(path.join(agent, "missing"), dangling));
       const now = yield* Clock.currentTimeMillis;

@@ -8,11 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { spawnIpcChild } from "pi-cosmic-core/testing";
 import type { LocalPiContact, LocalPiParentControl } from "../src/backend/local-pi-protocol.ts";
 import type { NodeChildProcess } from "./support/node-builtins.ts";
-import {
-  attachLocalPiParentIpc,
-  localPiParentIpcChannel,
-  type LocalPiIpcPort,
-} from "../src/boundary/local-pi-ipc.ts";
+import { attachLocalPiParentIpc, localPiParentIpcChannel, type LocalPiIpcPort } from "../src/boundary/local-pi-ipc.ts";
 import * as Arr from "effect/Array";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
@@ -77,10 +73,8 @@ const progressContact = (message = "Still working."): LocalPiContact => ({
 
 const ignoreParent = { onContact: () => {}, onProtocolError: () => {} };
 
-const isQuestion = (contact: LocalPiContact) =>
-  contact.type === "contact_request" && contact.kind === "question";
-const hasMessage = (message: string) => (contact: LocalPiContact) =>
-  contact.type === "contact_request" && contact.message === message;
+const isQuestion = (contact: LocalPiContact) => contact.type === "contact_request" && contact.kind === "question";
+const hasMessage = (message: string) => (contact: LocalPiContact) => contact.type === "contact_request" && contact.message === message;
 
 describe("Local Pi IPC boundary", () => {
   it("decodes child contacts before exposing them and rejects malformed envelopes", () => {
@@ -118,9 +112,7 @@ describe("Local Pi IPC boundary", () => {
       expect(fake.sent).toEqual([parentReply()]);
 
       fake.setConnected(false);
-      const disconnected = yield* channel
-        .sendControl(parentReply("Disconnected"))
-        .pipe(Effect.flip);
+      const disconnected = yield* channel.sendControl(parentReply("Disconnected")).pipe(Effect.flip);
       expect(disconnected.code).toBe("transport_not_sent");
 
       fake.setConnected(true);
@@ -139,9 +131,7 @@ describe("Local Pi IPC boundary", () => {
       const fake = fakePort<LocalPiParentControl>();
       fake.setBehavior("pending");
       const channel = localPiParentIpcChannel(fake.port, ignoreParent);
-      const sending = yield* channel
-        .sendControl(parentReply())
-        .pipe(Effect.flip, Effect.forkScoped);
+      const sending = yield* channel.sendControl(parentReply()).pipe(Effect.flip, Effect.forkScoped);
       yield* Effect.yieldNow;
       yield* TestClock.adjust("10 seconds");
       const failure = yield* Fiber.join(sending);
@@ -176,21 +166,10 @@ describe("Local Pi IPC boundary", () => {
 
       const initial = yield* takeUntil(hasMessage("child-ready"), isQuestion);
       const question = findOrUndefined(initial, isQuestion);
-      if (question?.type !== "contact_request")
-        return yield* Effect.die(new Error("The real IPC child did not ask its question."));
+      if (question?.type !== "contact_request") return yield* Effect.die(new Error("The real IPC child did not ask its question."));
 
-      yield* ipc.sendControl({
-        channel: "pi-subagents",
-        type: "peer_notice",
-        message: "peer-live",
-      });
-      yield* ipc.sendControl({
-        channel: "pi-subagents",
-        type: "parent_reply",
-        requestId: question.requestId,
-        ackId: "reply-live-ack",
-        message: "reply-live",
-      });
+      yield* ipc.sendControl({ channel: "pi-subagents", type: "peer_notice", message: "peer-live" });
+      yield* ipc.sendControl({ channel: "pi-subagents", type: "parent_reply", requestId: question.requestId, ackId: "reply-live-ack", message: "reply-live" });
 
       const isPeer = hasMessage("peer:peer-live");
       const isReply = hasMessage(`reply:${question.requestId}:reply-live`);

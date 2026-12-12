@@ -11,36 +11,17 @@ import {
   type CodePreviewSettings,
 } from "pi-code-previews";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
-import {
-  captureSessionHost,
-  invokeHostCallback,
-  isProjectTrusted,
-  notifyAtHostBoundary,
-} from "pi-cosmic-core/host-session";
+import { captureSessionHost, invokeHostCallback, isProjectTrusted, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { isSubagentChildProcess } from "pi-cosmic-core/host-environment";
 import { makePiManagedRuntime } from "pi-cosmic-core/runtime";
-import {
-  makePiSessionRuntimeSlot,
-  PiSessionRuntimeError,
-} from "pi-cosmic-core/runtime/session-runtime";
+import { makePiSessionRuntimeSlot, PiSessionRuntimeError } from "pi-cosmic-core/runtime/session-runtime";
 import { registerBackgroundTaskActivity } from "./boundary/host-activity.ts";
-import {
-  registerSubagentTaskNoticeDelivery,
-  registerTaskMessageOrigins,
-  registerTaskNoticeDelivery,
-} from "./boundary/host-notice.ts";
+import { registerSubagentTaskNoticeDelivery, registerTaskMessageOrigins, registerTaskNoticeDelivery } from "./boundary/host-notice.ts";
 import { readHostShellSettings } from "./boundary/host-shell.ts";
 import { discoverActivityView } from "pi-cosmic-ui/activity/view";
 import { taskProjectionBridge } from "./boundary/host-ui.ts";
 import type { HostShellSettings } from "./boundary/local-process.ts";
-import {
-  parkTaskOwner,
-  takeTaskOwner,
-  taskOwner,
-  taskSessionKey,
-  type TaskOwner,
-  type TaskSessionKey,
-} from "./boundary/task-owner.ts";
+import { parkTaskOwner, takeTaskOwner, taskOwner, taskSessionKey, type TaskOwner, type TaskSessionKey } from "./boundary/task-owner.ts";
 import { BackgroundTaskConfigStore, BackgroundTaskSettingsFiles } from "./config/store.ts";
 import type { BackgroundTaskConfig } from "./config/schema.ts";
 import { isActiveTaskState } from "./task/model.ts";
@@ -75,11 +56,7 @@ const REPLACED = "The background tasks session was replaced";
 const CANCELLED = "Opening background tasks was cancelled";
 
 export interface BackgroundTaskApplicationBoundaries {
-  readonly loadSettings: (
-    cwd: string,
-    projectTrusted: boolean,
-    signal: AbortSignal,
-  ) => PromiseLike<CodePreviewSettings | void>;
+  readonly loadSettings: (cwd: string, projectTrusted: boolean, signal: AbortSignal) => PromiseLike<CodePreviewSettings | void>;
 }
 
 export function registerBackgroundTaskApplication(
@@ -103,9 +80,7 @@ export function registerBackgroundTaskApplication(
   // projection follows every task state change and is empty once the activation retires.
   const subagentChild = isSubagentChildProcess();
   const deliverNotice = subagentChild
-    ? registerSubagentTaskNoticeDelivery(pi, {
-        activeTasks: () => Arr.filter(bridge.get().tasks, (task) => isActiveTaskState(task.state)),
-      })
+    ? registerSubagentTaskNoticeDelivery(pi, { activeTasks: () => Arr.filter(bridge.get().tasks, (task) => isActiveTaskState(task.state)) })
     : registerTaskNoticeDelivery(pi, {
         isIdle: () => invokeHostCallback(() => idleHost?.isIdle() ?? false, false),
         later: (check) => {
@@ -117,18 +92,14 @@ export function registerBackgroundTaskApplication(
   let currentConfig: BackgroundTaskConfig | undefined;
   // The Activity widget lists running tasks, so the footer line is only a fallback without it.
   let activityPresentsTasks = false;
-  const syncFooter = () =>
-    bridge.setFooterEnabled((currentConfig?.showFooterStatus ?? false) && !activityPresentsTasks);
+  const syncFooter = () => bridge.setFooterEnabled((currentConfig?.showFooterStatus ?? false) && !activityPresentsTasks);
 
   const slot = makePiSessionRuntimeSlot<
     BackgroundTaskSessionActivation,
     Layer.Success<HostLayer>,
     PiSessionRuntimeError,
     Layer.Error<HostLayer>,
-    {
-      readonly config: BackgroundTaskConfig;
-      readonly scheduler: CodePreviewSchedulerServiceContract;
-    }
+    { readonly config: BackgroundTaskConfig; readonly scheduler: CodePreviewSchedulerServiceContract }
   >({
     makeRuntime: (input) => {
       const runtime = makePiManagedRuntime(pi, backgroundTaskHostLayer(input));
@@ -149,9 +120,7 @@ export function registerBackgroundTaskApplication(
       };
     },
     startup: Effect.fn("BackgroundTaskApplication.startup")(function* (input) {
-      yield* bestEffortHostBootstrap("pi-background-task.preview-settings", (signal) =>
-        boundaries.loadSettings(input.cwd, input.projectTrusted, signal),
-      );
+      yield* bestEffortHostBootstrap("pi-background-task.preview-settings", (signal) => boundaries.loadSettings(input.cwd, input.projectTrusted, signal));
       const config = yield* BackgroundTaskConfigStore;
       const scheduler = yield* CodePreviewSchedulerService;
       // Leave the lease's expiry armed while preview settings and the host layer load.
@@ -179,15 +148,9 @@ export function registerBackgroundTaskApplication(
         pi,
         {
           run: (effect, signal) => runTask(input, isCurrent, effect, signal),
-          scheduleAnimation: (interval, tick) =>
-            isCurrent() ? prepared.scheduler.schedule(interval, tick) : undefined,
+          scheduleAnimation: (interval, tick) => (isCurrent() ? prepared.scheduler.schedule(interval, tick) : undefined),
         },
-        {
-          shell: replay.shell,
-          subagentChild,
-          maxWaitSeconds: prepared.config.maxWaitSeconds,
-          logBufferBytesPerTask: prepared.config.logBufferBytesPerTask,
-        },
+        { shell: replay.shell, subagentChild, maxWaitSeconds: prepared.config.maxWaitSeconds, logBufferBytesPerTask: prepared.config.logBufferBytesPerTask },
       );
       if (publishesReplay) replay.publish();
       const sessionId = input.key?.sessionId;
@@ -197,18 +160,15 @@ export function registerBackgroundTaskApplication(
       bridge.setContext(ctx);
       openActivity = (signal) => {
         // A retired activation explains the failure even when its signal was also aborted.
-        const interruption = (retired: string) =>
-          !slot.isCurrent(token) ? retired : signal?.aborted ? CANCELLED : undefined;
+        const interruption = (retired: string) => (!slot.isCurrent(token) ? retired : signal?.aborted ? CANCELLED : undefined);
         const unavailable = interruption(UNAVAILABLE);
         if (unavailable) return Promise.reject(new Error(unavailable));
         const capability = sessionId ? discoverActivityView(pi.events, sessionId) : undefined;
-        return Promise.resolve(capability ? capability.open("tasks", signal) : false).then(
-          (opened) => {
-            const interrupted = interruption(REPLACED);
-            if (interrupted) throw new Error(interrupted);
-            return opened;
-          },
-        );
+        return Promise.resolve(capability ? capability.open("tasks", signal) : false).then((opened) => {
+          const interrupted = interruption(REPLACED);
+          if (interrupted) throw new Error(interrupted);
+          return opened;
+        });
       };
       if (sessionId)
         releaseActivity = registerBackgroundTaskActivity({
@@ -256,11 +216,7 @@ export function registerBackgroundTaskApplication(
       bridge.clear();
     },
     onStartFailure: ({ ctx }) => {
-      notifyAtHostBoundary(
-        ctx,
-        "Background tasks couldn't start; run /reload to try again",
-        "warning",
-      );
+      notifyAtHostBoundary(ctx, "Background tasks couldn't start; run /reload to try again", "warning");
     },
   });
 
@@ -270,8 +226,7 @@ export function registerBackgroundTaskApplication(
     effect: Effect.Effect<A, E, TaskEnvironment>,
     signal?: AbortSignal,
   ): Promise<A> => {
-    if (!input?.owner || !isCurrent())
-      return Promise.reject(PiSessionRuntimeError.make({ operation: "run", message: UNAVAILABLE }));
+    if (!input?.owner || !isCurrent()) return Promise.reject(PiSessionRuntimeError.make({ operation: "run", message: UNAVAILABLE }));
     const callers = input.callers.signal;
     const call = input.owner.run(effect, signal ? AbortSignal.any([callers, signal]) : callers);
     const tracked = call.finally(() => {
@@ -283,12 +238,10 @@ export function registerBackgroundTaskApplication(
   registerTasksCommand(pi, {
     captureAuthority: slot.captureAuthority,
     isAvailable: slot.isActive,
-    openActivity: (signal) =>
-      openActivity ? openActivity(signal) : Promise.reject(new Error(UNAVAILABLE)),
+    openActivity: (signal) => (openActivity ? openActivity(signal) : Promise.reject(new Error(UNAVAILABLE))),
     config: () => currentConfig,
     read: (location) => slot.run(BackgroundTaskSettingsFiles.use((files) => files.read(location))),
-    write: (location, id, value) =>
-      slot.run(BackgroundTaskSettingsFiles.use((files) => files.write(location, id, value))),
+    write: (location, id, value) => slot.run(BackgroundTaskSettingsFiles.use((files) => files.write(location, id, value))),
   });
 
   const startSession = (ctx: ExtensionContext, publishesReplay: boolean, reload = false) => {
@@ -318,9 +271,7 @@ export function registerBackgroundTaskApplication(
       .then(() => undefined);
   };
 
-  pi.on("session_start", (event, ctx) =>
-    startSession(ctx, true, event.reason === "reload").finally(replay.finishStartup),
-  );
+  pi.on("session_start", (event, ctx) => startSession(ctx, true, event.reason === "reload").finally(replay.finishStartup));
   pi.on("session_tree", (_event, ctx) => startSession(ctx, false));
 
   pi.on("turn_end", (_event, ctx) => {

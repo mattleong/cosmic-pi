@@ -1,11 +1,5 @@
 import { routeRequest as request } from "./support/questionnaire.ts";
-import {
-  eventually,
-  foreign,
-  makeTuiHost as hostFixture,
-  openPresentation,
-  waitMounted,
-} from "./support/host.ts";
+import { eventually, foreign, makeTuiHost as hostFixture, openPresentation, waitMounted } from "./support/host.ts";
 import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -24,10 +18,7 @@ import type { QuestionnairePresence } from "../src/questionnaire/service.ts";
 
 // Opening a TUI questionnaire lazily imports the dialog graph. Load it once so the first test's
 // mount wait observes the host, not a cold module transform.
-beforeAll(
-  () => Promise.all([import("../src/boundary/host-tui.ts"), import("../src/ui/dialog.ts")]),
-  60_000,
-);
+beforeAll(() => Promise.all([import("../src/boundary/host-tui.ts"), import("../src/ui/dialog.ts")]), 60_000);
 
 const open = (h: ReturnType<typeof hostFixture>, presence?: QuestionnairePresence) =>
   openPresentation(h, (bridge) => askUserHost(h.ctx, bridge)(request, presence));
@@ -68,24 +59,22 @@ it.effect("cancelling a hidden questionnaire preserves an unrelated overlay moun
   }),
 );
 
-it.effect(
-  "abort before mounting never pops a foreign overlay and late mount cleans only its owner",
-  () =>
-    Effect.gen(function* () {
-      const h = hostFixture();
-      h.showOverlay(foreign);
-      const { bridge, controller, pending } = yield* open(h);
-      controller.abort();
-      yield* Effect.promise(() => expect(pending).rejects.toBeDefined());
-      expect(h.done).not.toHaveBeenCalled();
-      expect(h.stack).toEqual([foreign]);
-      expect(h.widgets.size).toBe(0);
-      h.mount!();
-      expect(h.widgets.size).toBe(0);
-      expect(h.stack).toEqual([foreign]);
-      expect(h.done).toHaveBeenCalledOnce();
-      expect(bridge.resume()).toBe(false);
-    }),
+it.effect("abort before mounting never pops a foreign overlay and late mount cleans only its owner", () =>
+  Effect.gen(function* () {
+    const h = hostFixture();
+    h.showOverlay(foreign);
+    const { bridge, controller, pending } = yield* open(h);
+    controller.abort();
+    yield* Effect.promise(() => expect(pending).rejects.toBeDefined());
+    expect(h.done).not.toHaveBeenCalled();
+    expect(h.stack).toEqual([foreign]);
+    expect(h.widgets.size).toBe(0);
+    h.mount!();
+    expect(h.widgets.size).toBe(0);
+    expect(h.stack).toEqual([foreign]);
+    expect(h.done).toHaveBeenCalledOnce();
+    expect(bridge.resume()).toBe(false);
+  }),
 );
 
 it.effect("a failed close rejects yet ends the host prompt so the next questionnaire opens", () =>
@@ -97,12 +86,8 @@ it.effect("a failed close rejects yet ends the host prompt so the next questionn
     const queue = yield* acquireQuestionnaireQueue;
     const first = yield* queue.admit;
     const second = yield* queue.admit;
-    const firstFiber = yield* first
-      .run(host(request))
-      .pipe(Effect.ensuring(first.close), Effect.exit, Effect.forkChild);
-    const secondFiber = yield* second
-      .run(host(request, undefined, true))
-      .pipe(Effect.ensuring(second.close), Effect.forkChild);
+    const firstFiber = yield* first.run(host(request)).pipe(Effect.ensuring(first.close), Effect.exit, Effect.forkChild);
+    const secondFiber = yield* second.run(host(request, undefined, true)).pipe(Effect.ensuring(second.close), Effect.forkChild);
     yield* waitMounted(h);
     h.mount!();
     const oldComponent = h.component!;
@@ -119,12 +104,7 @@ it.effect("a failed close rejects yet ends the host prompt so the next questionn
       const error = Cause.squash(result.cause);
       expect(error).toBeInstanceOf(AskUserHostError);
       expect(String(error)).not.toContain("secret");
-      expect(error).toEqual(
-        AskUserHostError.make({
-          operation: "render",
-          message: "Couldn't show the questionnaire.",
-        }),
-      );
+      expect(error).toEqual(AskUserHostError.make({ operation: "render", message: "Couldn't show the questionnaire." }));
     }
     expect(h.stack).toEqual([foreign]);
     expect(h.done).toHaveBeenCalledOnce();
@@ -146,10 +126,7 @@ for (const fail of [false, true]) {
   it.effect(`a pre-mount answer finishes only after handle acquisition (failure: ${fail})`, () =>
     Effect.gen(function* () {
       const h = hostFixture();
-      const pending = yield* askUserHost(
-        h.ctx,
-        createAskUserDialogBridge(),
-      )(request).pipe(Effect.exit, Effect.forkChild);
+      const pending = yield* askUserHost(h.ctx, createAskUserDialogBridge())(request).pipe(Effect.exit, Effect.forkChild);
       yield* waitMounted(h);
       h.showOverlay(foreign);
       h.component!.handleInput?.("1");
@@ -164,8 +141,7 @@ for (const fail of [false, true]) {
       const result = yield* Fiber.join(pending);
       if (fail) {
         expect(Exit.isFailure(result)).toBe(true);
-        if (Exit.isFailure(result))
-          expect(Cause.squash(result.cause)).toBeInstanceOf(AskUserHostError);
+        if (Exit.isFailure(result)) expect(Cause.squash(result.cause)).toBeInstanceOf(AskUserHostError);
       } else {
         expect(Exit.isSuccess(result)).toBe(true);
         if (Exit.isSuccess(result)) expect(result.value.outcome).toBe("submitted");
@@ -180,107 +156,89 @@ for (const [editorCleanup, failFinish] of [
   ["clean", false],
   ["failing", true],
 ] as const) {
-  it.effect(
-    `finish (${failFinish ? "failure" : "success"}) joins admitted editor cleanup before FIFO progress (${editorCleanup} cleanup)`,
-    () =>
-      Effect.gen(function* () {
-        const h = hostFixture();
-        const bridge = createAskUserDialogBridge();
-        const host = askUserHost(h.ctx, bridge);
-        const terminated = yield* Deferred.make<void>();
-        const restored = yield* Deferred.make<void>();
-        const cleanup: string[] = [];
-        let editorInterrupted = false;
-        const edit = vi.spyOn(externalEditor, "editWithExternalEditor").mockImplementation(() =>
-          Effect.never.pipe(
-            Effect.onInterrupt(() =>
-              Effect.sync(() => {
-                editorInterrupted = true;
-              }).pipe(
-                Effect.andThen(Deferred.await(terminated)),
-                Effect.andThen(Effect.sync(() => cleanup.push("process", "file"))),
-                Effect.andThen(Deferred.await(restored)),
-                Effect.andThen(Effect.sync(() => cleanup.push("tui"))),
-                Effect.andThen(
-                  editorCleanup === "failing" ? Effect.die("editor cleanup failure") : Effect.void,
-                ),
-              ),
+  it.effect(`finish (${failFinish ? "failure" : "success"}) joins admitted editor cleanup before FIFO progress (${editorCleanup} cleanup)`, () =>
+    Effect.gen(function* () {
+      const h = hostFixture();
+      const bridge = createAskUserDialogBridge();
+      const host = askUserHost(h.ctx, bridge);
+      const terminated = yield* Deferred.make<void>();
+      const restored = yield* Deferred.make<void>();
+      const cleanup: string[] = [];
+      let editorInterrupted = false;
+      const edit = vi.spyOn(externalEditor, "editWithExternalEditor").mockImplementation(() =>
+        Effect.never.pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              editorInterrupted = true;
+            }).pipe(
+              Effect.andThen(Deferred.await(terminated)),
+              Effect.andThen(Effect.sync(() => cleanup.push("process", "file"))),
+              Effect.andThen(Deferred.await(restored)),
+              Effect.andThen(Effect.sync(() => cleanup.push("tui"))),
+              Effect.andThen(editorCleanup === "failing" ? Effect.die("editor cleanup failure") : Effect.void),
             ),
           ),
-        );
-        yield* Effect.addFinalizer(() => Effect.sync(() => edit.mockRestore()));
-        yield* Effect.gen(function* () {
-          const queue = yield* acquireQuestionnaireQueue;
-          const first = yield* queue.admit;
-          const second = yield* queue.admit;
-          const firstFiber = yield* first
-            .run(host(request))
-            .pipe(Effect.ensuring(first.close), Effect.exit, Effect.forkChild);
-          const secondFiber = yield* second
-            .run(host(request))
-            .pipe(Effect.ensuring(second.close), Effect.forkChild);
-          yield* waitMounted(h);
-          h.mount!();
-          const oldComponent = h.component!;
-          oldComponent.handleInput?.("n");
-          oldComponent.handleInput?.("external");
-          expect(editorInterrupted).toBe(false);
-          oldComponent.handleInput?.("\u001b");
-          if (failFinish)
-            h.done.mockImplementationOnce(() => {
-              throw new Error("finish failure");
-            });
-          // Choosing the only question's answer submits it.
-          expect(() => oldComponent.handleInput?.("1")).not.toThrow();
-          yield* eventually(() => expect(editorInterrupted).toBe(true));
-          yield* eventually(() => expect(bridge.resume()).toBe(false));
-          expect(h.customCalls).toBe(1);
-          yield* Deferred.succeed(terminated, undefined);
-          yield* eventually(() => expect(cleanup).toEqual(["process", "file"]));
-          expect(h.customCalls).toBe(1);
-          yield* Deferred.succeed(restored, undefined);
-          const firstResult = yield* Fiber.join(firstFiber);
-          expect(Exit.isFailure(firstResult)).toBe(failFinish);
-          if (Exit.isSuccess(firstResult)) expect(firstResult.value.outcome).toBe("submitted");
-          expect(cleanup).toEqual(["process", "file", "tui"]);
-          yield* eventually(() => expect(h.customCalls).toBe(2));
-          oldComponent.handleInput?.("h");
-          oldComponent.handleInput?.("n");
-          oldComponent.handleInput?.("external");
-          expect(edit).toHaveBeenCalledOnce();
-          h.mount!();
-          h.component!.handleInput?.("1");
-          h.component!.handleInput?.("\r");
-          expect((yield* Fiber.join(secondFiber)).outcome).toBe("submitted");
-          expect(h.done).toHaveBeenCalledTimes(2);
-        }).pipe(
-          Effect.ensuring(
-            Deferred.succeed(terminated, undefined).pipe(
-              Effect.andThen(Deferred.succeed(restored, undefined)),
-            ),
-          ),
-        );
-      }),
+        ),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => edit.mockRestore()));
+      yield* Effect.gen(function* () {
+        const queue = yield* acquireQuestionnaireQueue;
+        const first = yield* queue.admit;
+        const second = yield* queue.admit;
+        const firstFiber = yield* first.run(host(request)).pipe(Effect.ensuring(first.close), Effect.exit, Effect.forkChild);
+        const secondFiber = yield* second.run(host(request)).pipe(Effect.ensuring(second.close), Effect.forkChild);
+        yield* waitMounted(h);
+        h.mount!();
+        const oldComponent = h.component!;
+        oldComponent.handleInput?.("n");
+        oldComponent.handleInput?.("external");
+        expect(editorInterrupted).toBe(false);
+        oldComponent.handleInput?.("\u001b");
+        if (failFinish)
+          h.done.mockImplementationOnce(() => {
+            throw new Error("finish failure");
+          });
+        // Choosing the only question's answer submits it.
+        expect(() => oldComponent.handleInput?.("1")).not.toThrow();
+        yield* eventually(() => expect(editorInterrupted).toBe(true));
+        yield* eventually(() => expect(bridge.resume()).toBe(false));
+        expect(h.customCalls).toBe(1);
+        yield* Deferred.succeed(terminated, undefined);
+        yield* eventually(() => expect(cleanup).toEqual(["process", "file"]));
+        expect(h.customCalls).toBe(1);
+        yield* Deferred.succeed(restored, undefined);
+        const firstResult = yield* Fiber.join(firstFiber);
+        expect(Exit.isFailure(firstResult)).toBe(failFinish);
+        if (Exit.isSuccess(firstResult)) expect(firstResult.value.outcome).toBe("submitted");
+        expect(cleanup).toEqual(["process", "file", "tui"]);
+        yield* eventually(() => expect(h.customCalls).toBe(2));
+        oldComponent.handleInput?.("h");
+        oldComponent.handleInput?.("n");
+        oldComponent.handleInput?.("external");
+        expect(edit).toHaveBeenCalledOnce();
+        h.mount!();
+        h.component!.handleInput?.("1");
+        h.component!.handleInput?.("\r");
+        expect((yield* Fiber.join(secondFiber)).outcome).toBe("submitted");
+        expect(h.done).toHaveBeenCalledTimes(2);
+      }).pipe(Effect.ensuring(Deferred.succeed(terminated, undefined).pipe(Effect.andThen(Deferred.succeed(restored, undefined)))));
+    }),
   );
 }
 
-it.effect(
-  "a competing prompt during lazy loading prevents custom mounting without taking focus",
-  () =>
-    Effect.gen(function* () {
-      const h = hostFixture();
-      const gate = createAskUserPromptGate();
-      h.showOverlay(foreign);
-      expect(gate.canOpen()).toBe(true);
-      const pending = Effect.runPromise(
-        askUserHost(h.ctx, createAskUserDialogBridge(), gate)(request),
-      );
-      gate.started();
-      yield* Effect.promise(() => expect(pending).rejects.toBeInstanceOf(AskUserHostError));
-      expect(h.mount).toBeUndefined();
-      expect(h.stack).toEqual([foreign]);
-      expect(gate.canOpen()).toBe(false);
-      gate.ended();
-      expect(gate.canOpen()).toBe(true);
-    }),
+it.effect("a competing prompt during lazy loading prevents custom mounting without taking focus", () =>
+  Effect.gen(function* () {
+    const h = hostFixture();
+    const gate = createAskUserPromptGate();
+    h.showOverlay(foreign);
+    expect(gate.canOpen()).toBe(true);
+    const pending = Effect.runPromise(askUserHost(h.ctx, createAskUserDialogBridge(), gate)(request));
+    gate.started();
+    yield* Effect.promise(() => expect(pending).rejects.toBeInstanceOf(AskUserHostError));
+    expect(h.mount).toBeUndefined();
+    expect(h.stack).toEqual([foreign]);
+    expect(gate.canOpen()).toBe(false);
+    gate.ended();
+    expect(gate.canOpen()).toBe(true);
+  }),
 );

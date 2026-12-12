@@ -32,26 +32,18 @@ import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
 const steerMessages = (control: FakeChildControl | undefined): ReadonlyArray<string> =>
-  Arr.flatMap(control?.commands ?? [], (command) =>
-    command.type === "prompt" && command.streamingBehavior === "steer" ? [command.message] : [],
-  );
+  Arr.flatMap(control?.commands ?? [], (command) => (command.type === "prompt" && command.streamingBehavior === "steer" ? [command.message] : []));
 
 const promptMessages = (control: FakeChildControl | undefined): ReadonlyArray<string> =>
-  Arr.flatMap(control?.commands ?? [], (command) =>
-    command.type === "prompt" && command.streamingBehavior === undefined ? [command.message] : [],
-  );
+  Arr.flatMap(control?.commands ?? [], (command) => (command.type === "prompt" && command.streamingBehavior === undefined ? [command.message] : []));
 
 const messageNotices = (run: SubagentRunView | undefined) =>
   Arr.flatMap(run?.sessionEvents ?? [], (event) =>
-    event.type === "notice" && event.kind === "message"
-      ? [{ direction: event.direction, peer: event.peer, text: event.text }]
-      : [],
+    event.type === "notice" && event.kind === "message" ? [{ direction: event.direction, peer: event.peer, text: event.text }] : [],
   );
 
 const parentNotices = (run: SubagentRunView | undefined) =>
-  Arr.flatMap(run?.sessionEvents ?? [], (event) =>
-    event.type === "notice" && event.kind === "parent" ? [event.text] : [],
-  );
+  Arr.flatMap(run?.sessionEvents ?? [], (event) => (event.type === "notice" && event.kind === "parent" ? [event.text] : []));
 
 describe("agent messaging", () => {
   it.effect("reaches agents outside the caller's subtree under the caller's own identity", () => {
@@ -59,24 +51,17 @@ describe("agent messaging", () => {
     return withService(layer, function* (service) {
       const alpha = yield* service.start(request({ name: "alpha", nestingPolicy: nesting }));
       const beta = yield* service.start(request({ name: "beta", nestingPolicy: nesting }));
-      const child = yield* service.startSessionOwnedFrom(
-        alpha.id,
-        request({ name: "alpha-child", nestingPolicy: nesting }),
-      );
+      const child = yield* service.startSessionOwnedFrom(alpha.id, request({ name: "alpha-child", nestingPolicy: nesting }));
 
       const toSibling = yield* service.agentSend(asRun(alpha), beta.id, "Check the schema.");
       expect(toSibling).toMatchObject({ to: beta.id, disposition: "guided" });
       expect(steerMessages(fake.controls[1])).toEqual([stringContaining(alpha.id)]);
       expect(steerMessages(fake.controls[1])[0]).toContain("Check the schema.");
 
-      expect((yield* service.agentSend(asRun(beta), child.id, "Use the cache.")).disposition).toBe(
-        "guided",
-      );
+      expect((yield* service.agentSend(asRun(beta), child.id, "Use the cache.")).disposition).toBe("guided");
       expect(steerMessages(fake.controls[2])[0]).toContain(beta.id);
 
-      expect(messageNotices(latest(projections, alpha.id))).toEqual([
-        { direction: "out", peer: beta.id, text: "Check the schema." },
-      ]);
+      expect(messageNotices(latest(projections, alpha.id))).toEqual([{ direction: "out", peer: beta.id, text: "Check the schema." }]);
       expect(messageNotices(latest(projections, beta.id))).toEqual([
         { direction: "in", peer: alpha.id, text: "Check the schema." },
         { direction: "out", peer: child.id, text: "Use the cache." },
@@ -85,16 +70,12 @@ describe("agent messaging", () => {
       expect(latest(projections, beta.id)?.messageCount).toBe(2);
       expect(latest(projections, child.id)?.messageCount).toBe(1);
 
-      const forged = yield* service
-        .agentSend({ kind: "run", runId: "agent-forged-1" }, beta.id, "Pretend to be main.")
-        .pipe(Effect.flip);
+      const forged = yield* service.agentSend({ kind: "run", runId: "agent-forged-1" }, beta.id, "Pretend to be main.").pipe(Effect.flip);
       expect(forged).toMatchObject({ code: "caller_not_registered" });
       expect(steerMessages(fake.controls[1])).toHaveLength(1);
 
       const listing = yield* service.agentList(asRun(child));
-      expect(Arr.map(listing.agents, (agent) => agent.id)).toEqual(
-        expect.arrayContaining([MAIN_AGENT_ID, alpha.id, beta.id, child.id]),
-      );
+      expect(Arr.map(listing.agents, (agent) => agent.id)).toEqual(expect.arrayContaining([MAIN_AGENT_ID, alpha.id, beta.id, child.id]));
       expect(findOrUndefined(listing.agents, (agent) => agent.self)?.id).toBe(child.id);
     });
   });
@@ -104,10 +85,7 @@ describe("agent messaging", () => {
     return withService(layer, function* (service) {
       const parent = yield* service.start(request({ name: "parent", nestingPolicy: nesting }));
       const sibling = yield* service.start(request({ name: "sibling", nestingPolicy: nesting }));
-      const child = yield* service.startSessionOwnedFrom(
-        parent.id,
-        request({ name: "child", nestingPolicy: nesting }),
-      );
+      const child = yield* service.startSessionOwnedFrom(parent.id, request({ name: "child", nestingPolicy: nesting }));
       const childControl = fake.controls[2]!;
       yield* askParent(childControl, projections, "question-1", undefined, child.id);
 
@@ -120,103 +98,65 @@ describe("agent messaging", () => {
       const fromParent = yield* service.agentSend(asRun(parent), child.id, "Use the public API.");
       expect(fromParent).toMatchObject({ disposition: "answered", run: { state: "running" } });
       expect(fromParent.parked).toBeUndefined();
-      expect(
-        childControl.sentIpc("parent_reply", (reply) => reply.message === "Use the public API."),
-      ).toBe(true);
+      expect(childControl.sentIpc("parent_reply", (reply) => reply.message === "Use the public API.")).toBe(true);
       expect(steerMessages(childControl)).toHaveLength(1);
 
       yield* askParent(childControl, projections, "question-2", undefined, child.id);
-      expect(yield* service.agentSend(MAIN, child.id, "Use v2.")).toMatchObject({
-        disposition: "answered",
-        run: { state: "running" },
-      });
-      expect(childControl.sentIpc("parent_reply", (reply) => reply.message === "Use v2.")).toBe(
-        true,
-      );
+      expect(yield* service.agentSend(MAIN, child.id, "Use v2.")).toMatchObject({ disposition: "answered", run: { state: "running" } });
+      expect(childControl.sentIpc("parent_reply", (reply) => reply.message === "Use v2.")).toBe(true);
     });
   });
 
   it.effect("lets the ancestor a question reached answer it once the parent finished", () => {
     const { fake, projections, notifications, layer } = localServiceFixture({
-      notify: (notification) =>
-        notification.type === "completed"
-          ? acknowledgeCompletions(notification)
-          : { actionAccepted: true },
+      notify: (notification) => (notification.type === "completed" ? acknowledgeCompletions(notification) : { actionAccepted: true }),
     });
     return withService(layer, function* (service) {
       const parent = yield* service.start(request({ name: "parent", nestingPolicy: nesting }));
-      const child = yield* service.startSessionOwnedFrom(
-        parent.id,
-        request({ name: "child", nestingPolicy: nesting }),
-      );
+      const child = yield* service.startSessionOwnedFrom(parent.id, request({ name: "child", nestingPolicy: nesting }));
       yield* completeLocalRun(service, fake.controls[0]!, parent.id, "Parent done.");
       const childControl = fake.controls[1]!;
       yield* askParent(childControl, projections, "question-routed", undefined, child.id);
       yield* TestClock.adjust("200 millis");
       yield* yieldUntil(() => Arr.some(notifications, (notice) => notice.type === "question"));
-      expect(findOrUndefined(notifications, (notice) => notice.type === "question")).toMatchObject({
-        id: child.id,
-      });
+      expect(findOrUndefined(notifications, (notice) => notice.type === "question")).toMatchObject({ id: child.id });
 
-      expect(yield* service.agentSend(MAIN, child.id, "Use v2.")).toMatchObject({
-        disposition: "answered",
-        run: { state: "running" },
-      });
-      expect(childControl.sentIpc("parent_reply", (reply) => reply.message === "Use v2.")).toBe(
-        true,
-      );
+      expect(yield* service.agentSend(MAIN, child.id, "Use v2.")).toMatchObject({ disposition: "answered", run: { state: "running" } });
+      expect(childControl.sentIpc("parent_reply", (reply) => reply.message === "Use v2.")).toBe(true);
     });
   });
 
-  it.effect(
-    "resumes a finished Pi run only for its ancestors, and it reports to its parent",
-    () => {
-      const { fake, projections, notifications, layer } = localServiceFixture({
-        notify: acknowledgeCompletions,
+  it.effect("resumes a finished Pi run only for its ancestors, and it reports to its parent", () => {
+    const { fake, projections, notifications, layer } = localServiceFixture({ notify: acknowledgeCompletions });
+    return withService(layer, function* (service) {
+      const worker = yield* service.start(request({ name: "worker" }));
+      const peer = yield* service.start(request({ name: "peer" }));
+      yield* completeLocalRun(service, fake.controls[0]!, worker.id, "First report.");
+      yield* TestClock.adjust("100 millis");
+      yield* yieldUntil(() => notifications.length === 1);
+
+      // A sibling is outside the worker's ancestry, so it can't give the worker a new assignment.
+      expect(yield* service.agentSend(asRun(peer), worker.id, "Also cover retries.").pipe(Effect.flip)).toMatchObject({
+        code: "agent_unavailable",
+        message: stringContaining("ancestors"),
       });
-      return withService(layer, function* (service) {
-        const worker = yield* service.start(request({ name: "worker" }));
-        const peer = yield* service.start(request({ name: "peer" }));
-        yield* completeLocalRun(service, fake.controls[0]!, worker.id, "First report.");
-        yield* TestClock.adjust("100 millis");
-        yield* yieldUntil(() => notifications.length === 1);
+      expect(yield* runView(service, worker.id)).toMatchObject({ state: "completed", assignmentEpoch: 1 });
+      expect(fake.controls).toHaveLength(2);
+      expect(messageNotices(latest(projections, peer.id))).toEqual([]);
 
-        // A sibling is outside the worker's ancestry, so it can't give the worker a new assignment.
-        expect(
-          yield* service.agentSend(asRun(peer), worker.id, "Also cover retries.").pipe(Effect.flip),
-        ).toMatchObject({ code: "agent_unavailable", message: stringContaining("ancestors") });
-        expect(yield* runView(service, worker.id)).toMatchObject({
-          state: "completed",
-          assignmentEpoch: 1,
-        });
-        expect(fake.controls).toHaveLength(2);
-        expect(messageNotices(latest(projections, peer.id))).toEqual([]);
+      const resumed = yield* service.agentSend(MAIN, worker.id, "Also cover retries.");
+      expect(resumed).toMatchObject({ disposition: "resumed", run: { id: worker.id, state: "running", assignmentEpoch: 2 } });
+      const resumedControl = fake.controls[2]!;
+      expect(resumedControl.launch.resumeSessionFile).toBe("/tmp/child-session.jsonl");
+      expect(promptMessages(resumedControl)).toEqual([stringContaining("Also cover retries.")]);
+      expect(messageNotices(latest(projections, worker.id))).toContainEqual({ direction: "in", peer: MAIN_AGENT_ID, text: "Also cover retries." });
 
-        const resumed = yield* service.agentSend(MAIN, worker.id, "Also cover retries.");
-        expect(resumed).toMatchObject({
-          disposition: "resumed",
-          run: { id: worker.id, state: "running", assignmentEpoch: 2 },
-        });
-        const resumedControl = fake.controls[2]!;
-        expect(resumedControl.launch.resumeSessionFile).toBe("/tmp/child-session.jsonl");
-        expect(promptMessages(resumedControl)).toEqual([stringContaining("Also cover retries.")]);
-        expect(messageNotices(latest(projections, worker.id))).toContainEqual({
-          direction: "in",
-          peer: MAIN_AGENT_ID,
-          text: "Also cover retries.",
-        });
-
-        yield* completeLocalRun(service, resumedControl, worker.id, "Second report.");
-        yield* TestClock.adjust("100 millis");
-        yield* yieldUntil(() => notifications.length === 2);
-        expect(notifications[1]?.type === "completed" && notifications[1].runs[0]).toMatchObject({
-          id: worker.id,
-          generation: 2,
-          finalText: "Second report.",
-        });
-      });
-    },
-  );
+      yield* completeLocalRun(service, resumedControl, worker.id, "Second report.");
+      yield* TestClock.adjust("100 millis");
+      yield* yieldUntil(() => notifications.length === 2);
+      expect(notifications[1]?.type === "completed" && notifications[1].runs[0]).toMatchObject({ id: worker.id, generation: 2, finalText: "Second report." });
+    });
+  });
 
   it.effect("refuses finished native runs and runs being removed from the session", () => {
     const { backend, projections, layer } = eventBackendServiceFixture();
@@ -226,12 +166,8 @@ describe("agent messaging", () => {
       expect(backend.controls[0]?.prompts.at(-1)).toContain("Keep going.");
       backend.controls[0]?.complete("Native report.");
       yield* yieldUntil(() => latest(projections, native.id)?.state === "completed");
-      expect(
-        yield* service.agentSend(MAIN, native.id, "One more thing.").pipe(Effect.flip),
-      ).toMatchObject({ code: "backend_resume_unavailable" });
-      expect(
-        yield* service.agentSend(MAIN, "agent-missing-1", "Hello.").pipe(Effect.flip),
-      ).toMatchObject({ code: "agent_not_found" });
+      expect(yield* service.agentSend(MAIN, native.id, "One more thing.").pipe(Effect.flip)).toMatchObject({ code: "backend_resume_unavailable" });
+      expect(yield* service.agentSend(MAIN, "agent-missing-1", "Hello.").pipe(Effect.flip)).toMatchObject({ code: "agent_not_found" });
     });
   });
 
@@ -253,14 +189,10 @@ describe("agent messaging", () => {
       const evicting = yield* service.start(request({ name: "evictor" })).pipe(Effect.forkScoped);
       yield* yieldUntil(() => fake.reclaimedRunIds.length === 1);
       const evicted = fake.reclaimedRunIds[0]!;
-      expect(yield* service.agentSend(MAIN, evicted, "Resume?").pipe(Effect.flip)).toMatchObject({
-        code: "agent_unavailable",
-      });
+      expect(yield* service.agentSend(MAIN, evicted, "Resume?").pipe(Effect.flip)).toMatchObject({ code: "agent_unavailable" });
       yield* Deferred.succeed(gate, undefined);
       yield* Fiber.join(evicting);
-      expect(yield* service.agentSend(MAIN, evicted, "Resume?").pipe(Effect.flip)).toMatchObject({
-        code: "agent_not_found",
-      });
+      expect(yield* service.agentSend(MAIN, evicted, "Resume?").pipe(Effect.flip)).toMatchObject({ code: "agent_not_found" });
     });
   });
 
@@ -273,67 +205,50 @@ describe("agent messaging", () => {
         [MAIN, MAIN_AGENT_ID],
         [asRun(run), run.id],
       ] as const)
-        expect(yield* service.agentSend(caller, to, "Hi.").pipe(Effect.flip)).toMatchObject({
-          code: "agent_self_target",
-        });
+        expect(yield* service.agentSend(caller, to, "Hi.").pipe(Effect.flip)).toMatchObject({ code: "agent_self_target" });
       expect(main.delivered).toEqual([]);
     });
   });
 
-  it.effect(
-    "wakes an idle main agent, queues for a busy one, and refuses a replaced session",
-    () => {
-      const main = fakeAgentMain();
-      const { layer } = localServiceFixture({ agentMain: main.capabilities });
-      return withService(layer, function* (service) {
-        const run = yield* service.start(request({ name: "reporter" }));
-        const send = (text: string) => service.agentSend(asRun(run), MAIN_AGENT_ID, text);
-        for (const text of ["one", "two"])
-          expect(yield* send(text)).toMatchObject({ disposition: "guided", mainState: "idle" });
-        expect(Arr.every(main.delivered, (delivery) => delivery.startTurn)).toBe(true);
-        expect(main.delivered[0]?.frame).toMatchObject({ from: run.id, to: MAIN_AGENT_ID });
-        expect(main.delivered[0]?.frame.content).toContain("one");
+  it.effect("wakes an idle main agent, queues for a busy one, and refuses a replaced session", () => {
+    const main = fakeAgentMain();
+    const { layer } = localServiceFixture({ agentMain: main.capabilities });
+    return withService(layer, function* (service) {
+      const run = yield* service.start(request({ name: "reporter" }));
+      const send = (text: string) => service.agentSend(asRun(run), MAIN_AGENT_ID, text);
+      for (const text of ["one", "two"]) expect(yield* send(text)).toMatchObject({ disposition: "guided", mainState: "idle" });
+      expect(Arr.every(main.delivered, (delivery) => delivery.startTurn)).toBe(true);
+      expect(main.delivered[0]?.frame).toMatchObject({ from: run.id, to: MAIN_AGENT_ID });
+      expect(main.delivered[0]?.frame.content).toContain("one");
 
-        main.control.state = "busy";
-        expect((yield* send("three")).mainState).toBe("busy");
-        main.control.held = true;
-        expect((yield* send("four")).mainState).toBe("held");
+      main.control.state = "busy";
+      expect((yield* send("three")).mainState).toBe("busy");
+      main.control.held = true;
+      expect((yield* send("four")).mainState).toBe("held");
 
-        main.control.retired = true;
-        expect(yield* send("five").pipe(Effect.flip)).toMatchObject({ code: "agent_unavailable" });
-      });
-    },
-  );
+      main.control.retired = true;
+      expect(yield* send("five").pipe(Effect.flip)).toMatchObject({ code: "agent_unavailable" });
+    });
+  });
 
-  it.effect(
-    "resumes a finished child from its parent's messages as often as it is sent one",
-    () => {
-      const { fake, layer } = localServiceFixture();
-      return withService(layer, function* (service) {
-        const parent = yield* service.start(request({ name: "parent", nestingPolicy: nesting }));
-        const child = yield* service.startSessionOwnedFrom(
-          parent.id,
-          request({ name: "child", nestingPolicy: nesting }),
-        );
-        yield* completeLocalRun(service, fake.controls[1]!, child.id);
-        for (let round = 0; round < 2; round += 1) {
-          expect((yield* service.agentSend(asRun(parent), child.id, "Again.")).disposition).toBe(
-            "resumed",
-          );
-          yield* completeLocalRun(service, fake.controls.at(-1)!, child.id);
-        }
-      });
-    },
-  );
+  it.effect("resumes a finished child from its parent's messages as often as it is sent one", () => {
+    const { fake, layer } = localServiceFixture();
+    return withService(layer, function* (service) {
+      const parent = yield* service.start(request({ name: "parent", nestingPolicy: nesting }));
+      const child = yield* service.startSessionOwnedFrom(parent.id, request({ name: "child", nestingPolicy: nesting }));
+      yield* completeLocalRun(service, fake.controls[1]!, child.id);
+      for (let round = 0; round < 2; round += 1) {
+        expect((yield* service.agentSend(asRun(parent), child.id, "Again.")).disposition).toBe("resumed");
+        yield* completeLocalRun(service, fake.controls.at(-1)!, child.id);
+      }
+    });
+  });
 
   it.effect("guides runs up, down, and across the tree", () => {
     const { layer } = localServiceFixture();
     return withService(layer, function* (service) {
       const parent = yield* service.start(request({ name: "parent", nestingPolicy: nesting }));
-      const child = yield* service.startSessionOwnedFrom(
-        parent.id,
-        request({ name: "child", nestingPolicy: nesting }),
-      );
+      const child = yield* service.startSessionOwnedFrom(parent.id, request({ name: "child", nestingPolicy: nesting }));
       const peer = yield* service.start(request({ name: "peer" }));
       for (const [caller, to] of [
         [MAIN, child.id],
@@ -347,49 +262,30 @@ describe("agent messaging", () => {
 
   it.effect("reads last messages without claiming reports before their parent delivery", () => {
     const main = fakeAgentMain({ state: "busy", text: "Main's latest reply." });
-    const { fake, projections, notifications, layer } = localServiceFixture({
-      agentMain: main.capabilities,
-    });
+    const { fake, projections, notifications, layer } = localServiceFixture({ agentMain: main.capabilities });
     return withService(layer, function* (service) {
       const live = yield* service.start(request({ name: "live" }));
       const done = yield* service.start(request({ name: "done" }));
       fake.controls[0]!.offer(assistantMessageEndFrame("Halfway there."));
       yield* yieldUntil(() =>
-        Option.exists(Option.fromUndefinedOr(latest(projections, live.id)), (run) =>
-          Arr.some(run.sessionEvents, (event) => event.type === "assistant"),
-        ),
+        Option.exists(Option.fromUndefinedOr(latest(projections, live.id)), (run) => Arr.some(run.sessionEvents, (event) => event.type === "assistant")),
       );
       yield* completeLocalRun(service, fake.controls[1]!, done.id, "Done report.");
 
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const read = yield* service.agentRead(asRun(live), [MAIN_AGENT_ID, live.id, done.id]);
         expect(read.agents).toEqual([
-          objectContaining({
-            id: MAIN_AGENT_ID,
-            state: "busy",
-            text: "Main's latest reply.",
-          }),
+          objectContaining({ id: MAIN_AGENT_ID, state: "busy", text: "Main's latest reply." }),
           objectContaining({ id: live.id, source: "assistant", text: "Halfway there." }),
-          objectContaining({
-            id: done.id,
-            state: "completed",
-            source: "report",
-            text: stringContaining("Done report."),
-            reportGeneration: 1,
-          }),
+          objectContaining({ id: done.id, state: "completed", source: "report", text: stringContaining("Done report."), reportGeneration: 1 }),
         ]);
       }
       expect(notifications).toEqual([]);
 
       yield* TestClock.adjust("100 millis");
       yield* yieldUntil(() => notifications.length === 1);
-      expect(notifications[0]).toMatchObject({
-        type: "completed",
-        runs: [{ id: done.id, generation: 1, finalText: "Done report." }],
-      });
-      expect((yield* service.agentRead(MAIN, ["agent-missing-1", done.id])).missingIds).toEqual([
-        "agent-missing-1",
-      ]);
+      expect(notifications[0]).toMatchObject({ type: "completed", runs: [{ id: done.id, generation: 1, finalText: "Done report." }] });
+      expect((yield* service.agentRead(MAIN, ["agent-missing-1", done.id])).missingIds).toEqual(["agent-missing-1"]);
     });
   });
 
@@ -397,31 +293,20 @@ describe("agent messaging", () => {
     const { fake, projections, layer } = localServiceFixture();
     return withService(layer, function* (service) {
       const parent = yield* service.start(request({ name: "parent", nestingPolicy: nesting }));
-      const finished = yield* service.startSessionOwnedFrom(
-        parent.id,
-        request({ name: "finished", nestingPolicy: nesting }),
-      );
-      const running = yield* service.startSessionOwnedFrom(
-        parent.id,
-        request({ name: "running", nestingPolicy: nesting }),
-      );
+      const finished = yield* service.startSessionOwnedFrom(parent.id, request({ name: "finished", nestingPolicy: nesting }));
+      const running = yield* service.startSessionOwnedFrom(parent.id, request({ name: "running", nestingPolicy: nesting }));
       yield* completeLocalRun(service, fake.controls[1]!, finished.id, "Finished report.");
       const release = yield* Deferred.make<void>();
       fake.controls[2]!.gateRelease(release);
       const stopping = yield* service.stop(parent.id).pipe(Effect.forkScoped);
       yield* yieldUntil(() => latest(projections, running.id)?.state === "stopping");
 
-      expect(
-        yield* service.agentSend(MAIN, finished.id, "Keep going.").pipe(Effect.flip),
-      ).toMatchObject({ code: "agent_unavailable" });
+      expect(yield* service.agentSend(MAIN, finished.id, "Keep going.").pipe(Effect.flip)).toMatchObject({ code: "agent_unavailable" });
       expect(latest(projections, finished.id)?.state).toBe("completed");
 
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(stopping);
-      expect(yield* service.agentSend(MAIN, finished.id, "Keep going.")).toMatchObject({
-        disposition: "resumed",
-        run: { state: "running" },
-      });
+      expect(yield* service.agentSend(MAIN, finished.id, "Keep going.")).toMatchObject({ disposition: "resumed", run: { state: "running" } });
     });
   });
 
@@ -430,9 +315,7 @@ describe("agent messaging", () => {
     return withService(layer, function* (service) {
       const run = yield* service.start(request({ name: "worker" }));
       yield* completeLocalRun(service, fake.controls[0]!, run.id, "First assignment succeeded.");
-      expect((yield* service.agentSend(MAIN, run.id, "Second assignment.")).disposition).toBe(
-        "resumed",
-      );
+      expect((yield* service.agentSend(MAIN, run.id, "Second assignment.")).disposition).toBe("resumed");
       fake.controls[1]!.exit(1);
       yield* yieldUntil(() => latest(projections, run.id)?.state === "failed");
 
@@ -443,19 +326,13 @@ describe("agent messaging", () => {
   });
 
   it.effect("fails a send whose guidance wasn't delivered", () => {
-    const failure = SubagentProcessError.make({
-      operation: "steer",
-      code: "guidance_not_delivered",
-      message: "Guidance delivery failed.",
-    });
+    const failure = SubagentProcessError.make({ operation: "steer", code: "guidance_not_delivered", message: "Guidance delivery failed." });
     const backend = fakeEventBackendLayer({ steer: () => Effect.fail(failure) });
     const { projections, layer } = eventBackendServiceFixture(backend);
     return withService(layer, function* (service) {
       const sender = yield* service.start(eventBackendRequest({ name: "sender" }));
       const receiver = yield* service.start(eventBackendRequest({ name: "receiver" }));
-      const sent = yield* service
-        .agentSend(asRun(sender), receiver.id, "Check the schema.")
-        .pipe(Effect.flip);
+      const sent = yield* service.agentSend(asRun(sender), receiver.id, "Check the schema.").pipe(Effect.flip);
       expect(sent).toMatchObject({ operation: "steer", message: "Guidance delivery failed." });
       expect(messageNotices(latest(projections, receiver.id))).toEqual([]);
     });
@@ -466,9 +343,7 @@ describe("agent messaging", () => {
     const { layer } = localServiceFixture({ agentMain: main.capabilities });
     return withService(layer, function* (service) {
       const run = yield* service.start(request({ name: "reporter" }));
-      expect((yield* service.agentSend(asRun(run), ` ${MAIN_AGENT_ID} `, "Hi.")).to).toBe(
-        MAIN_AGENT_ID,
-      );
+      expect((yield* service.agentSend(asRun(run), ` ${MAIN_AGENT_ID} `, "Hi.")).to).toBe(MAIN_AGENT_ID);
       expect(main.delivered).toHaveLength(1);
       const read = yield* service.agentRead(MAIN, [` ${run.id}`, `${MAIN_AGENT_ID} `]);
       expect(Arr.map(read.agents, (agent) => agent.id)).toEqual([run.id, MAIN_AGENT_ID]);
@@ -483,19 +358,13 @@ describe("agent messaging", () => {
       const target = yield* service.start(request({ name: "target" }));
       const gate = yield* Deferred.make<void>();
       fake.controls[1]!.gateNextSend("steer", gate);
-      const sending = yield* service
-        .agentSend(asRun(sender), target.id, "Finish the migration.")
-        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const sending = yield* service.agentSend(asRun(sender), target.id, "Finish the migration.").pipe(Effect.forkScoped({ startImmediately: true }));
       yield* yieldUntil(() => fake.controls[1]!.sent("steer"));
       yield* Fiber.interrupt(sending).pipe(Effect.forkScoped({ startImmediately: true }));
       yield* Deferred.succeed(gate, undefined);
       yield* yieldUntil(() => messageNotices(latest(projections, sender.id)).length === 1);
-      expect(messageNotices(latest(projections, target.id))).toEqual([
-        { direction: "in", peer: sender.id, text: "Finish the migration." },
-      ]);
-      expect(messageNotices(latest(projections, sender.id))).toEqual([
-        { direction: "out", peer: target.id, text: "Finish the migration." },
-      ]);
+      expect(messageNotices(latest(projections, target.id))).toEqual([{ direction: "in", peer: sender.id, text: "Finish the migration." }]);
+      expect(messageNotices(latest(projections, sender.id))).toEqual([{ direction: "out", peer: target.id, text: "Finish the migration." }]);
     });
   });
 });
@@ -508,11 +377,7 @@ describe("the user's messages", () => {
       const working = yield* service.start(request({ name: "working", task: "Review tests" }));
       yield* askParent(fake.controls[0]!, projections, "question-1", undefined, asking.id);
 
-      const outcomes = yield* Effect.forEach(
-        [asking.id, working.id],
-        (id) => service.send(id, "Use the public API."),
-        { concurrency: 2 },
-      );
+      const outcomes = yield* Effect.forEach([asking.id, working.id], (id) => service.send(id, "Use the public API."), { concurrency: 2 });
       expect(outcomes).toMatchObject([
         { disposition: "answered", run: { id: asking.id, state: "running" } },
         { disposition: "guided", run: { id: working.id, state: "running" } },
@@ -528,9 +393,7 @@ describe("the user's messages", () => {
       expect(fake.controls[1]?.sentIpc("parent_reply")).toBe(false);
       expect(steerMessages(fake.controls[1])).toEqual(["Use the public API."]);
       expect(parentNotices(latest(projections, asking.id))).toEqual(["Reply: Use the public API."]);
-      expect(parentNotices(latest(projections, working.id))).toEqual([
-        "Guidance: Use the public API.",
-      ]);
+      expect(parentNotices(latest(projections, working.id))).toEqual(["Guidance: Use the public API."]);
       expect(messageNotices(latest(projections, working.id))).toEqual([]);
       expect(latest(projections, working.id)?.messageCount).toBeUndefined();
     });
@@ -549,14 +412,8 @@ describe("the user's messages", () => {
           code: "agent_unavailable",
           message: stringContaining("resume it"),
         });
-      expect(yield* runView(service, paused.id)).toMatchObject({
-        state: "paused",
-        assignmentEpoch: 1,
-      });
-      expect(yield* runView(service, finished.id)).toMatchObject({
-        state: "completed",
-        assignmentEpoch: 1,
-      });
+      expect(yield* runView(service, paused.id)).toMatchObject({ state: "paused", assignmentEpoch: 1 });
+      expect(yield* runView(service, finished.id)).toMatchObject({ state: "completed", assignmentEpoch: 1 });
       expect(fake.controls).toHaveLength(2);
       expect(promptMessages(fake.controls[0])).not.toContain("Keep going.");
     });
@@ -569,9 +426,7 @@ describe("the user's messages", () => {
       const expected = captureSubagentControlExpectation(yield* runView(service, run.id));
       yield* askParent(fake.controls[0]!, projections, "question-later", undefined, run.id);
 
-      expect(
-        yield* service.send(run.id, "Old guidance.", expected).pipe(Effect.flip),
-      ).toMatchObject({ code: "run_control_changed" });
+      expect(yield* service.send(run.id, "Old guidance.", expected).pipe(Effect.flip)).toMatchObject({ code: "run_control_changed" });
       expect(fake.controls[0]?.sent("steer")).toBe(false);
       expect(fake.controls[0]?.sentIpc("parent_reply")).toBe(false);
     });
@@ -579,9 +434,7 @@ describe("the user's messages", () => {
 
   it.effect("refuse another message while a reply is in flight", () => {
     const receipts: string[] = [];
-    const { fake, projections, layer } = localServiceFixture({
-      recordQuestionAnswer: (id) => void receipts.push(id),
-    });
+    const { fake, projections, layer } = localServiceFixture({ recordQuestionAnswer: (id) => void receipts.push(id) });
     return withService(layer, function* (service) {
       const run = yield* service.start(request({ name: "reply-in-flight" }));
       yield* askParent(fake.controls[0]!, projections, "question-in-flight", undefined, run.id);
@@ -589,14 +442,10 @@ describe("the user's messages", () => {
       assert(first);
       const replyGate = yield* Deferred.make<void>();
       fake.controls[0]?.gateNextIpcType("parent_reply", replyGate);
-      const replying = yield* service
-        .send(run.id, "Proceed.")
-        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const replying = yield* service.send(run.id, "Proceed.").pipe(Effect.forkScoped({ startImmediately: true }));
       yield* yieldUntil(() => fake.controls[0]?.sentIpc("parent_reply") === true);
 
-      expect(yield* service.send(run.id, "Proceed again.").pipe(Effect.flip)).toMatchObject({
-        code: "reply_in_flight",
-      });
+      expect(yield* service.send(run.id, "Proceed again.").pipe(Effect.flip)).toMatchObject({ code: "reply_in_flight" });
       expect(fake.controls[0]?.sent("steer")).toBe(false);
 
       expect(receipts).toEqual([]);
@@ -625,24 +474,15 @@ describe("the user's messages", () => {
       yield* askParent(fake.controls[0]!, projections, "unsent-question", undefined, run.id);
 
       fake.controls[0]?.failNextIpc("transport_not_sent");
-      expect(yield* service.send(run.id, "Proceed.").pipe(Effect.flip)).toMatchObject({
-        code: "reply_send_failed",
-      });
+      expect(yield* service.send(run.id, "Proceed.").pipe(Effect.flip)).toMatchObject({ code: "reply_send_failed" });
       const status = yield* runView(service, run.id);
       expect(status.state).toBe("waiting_for_parent");
       expect(status.question).toMatchObject({ requestId: "unsent-question" });
       expect(status.warning).toBeUndefined();
 
-      expect(yield* service.send(run.id, "Proceed.")).toMatchObject({
-        disposition: "answered",
-        run: { state: "running" },
-      });
+      expect(yield* service.send(run.id, "Proceed.")).toMatchObject({ disposition: "answered", run: { state: "running" } });
       assert(fake.controls[0] !== undefined);
-      expect(
-        Arr.flatMap(fake.controls[0].ipc, (message) =>
-          message.type === "parent_reply" ? [[message.requestId, message.message]] : [],
-        ),
-      ).toEqual([
+      expect(Arr.flatMap(fake.controls[0].ipc, (message) => (message.type === "parent_reply" ? [[message.requestId, message.message]] : []))).toEqual([
         ["unsent-question", "Proceed."],
         ["unsent-question", "Proceed."],
       ]);
@@ -653,15 +493,10 @@ describe("the user's messages", () => {
     const { fake, layer } = localServiceFixture();
     return withService(layer, function* (service) {
       const run = yield* service.start(request({ name: "bounded-message" }));
-      for (const send of [
-        service.send(run.id, Fn.pipe("x", Str.repeat(65_537))),
-        service.agentSend(MAIN, run.id, Fn.pipe("x", Str.repeat(65_537))),
-      ])
+      for (const send of [service.send(run.id, Fn.pipe("x", Str.repeat(65_537))), service.agentSend(MAIN, run.id, Fn.pipe("x", Str.repeat(65_537)))])
         expect(yield* send.pipe(Effect.flip)).toMatchObject({ code: "message_too_large" });
       expect(fake.controls[0]?.sent("steer")).toBe(false);
-      expect((yield* service.send(run.id, Fn.pipe("x", Str.repeat(65_536)))).disposition).toBe(
-        "guided",
-      );
+      expect((yield* service.send(run.id, Fn.pipe("x", Str.repeat(65_536)))).disposition).toBe("guided");
     });
   });
 });
@@ -683,9 +518,7 @@ describe("message bounds", () => {
       expect(promptMessages(fake.controls[0]).at(-1)).toContain(assignment);
 
       expect((yield* service.interrupt(run.id)).state).toBe("paused");
-      expect(
-        yield* service.agentSend(MAIN, run.id, Fn.pipe("y", Str.repeat(131_073))).pipe(Effect.flip),
-      ).toMatchObject({ code: "message_too_large" });
+      expect(yield* service.agentSend(MAIN, run.id, Fn.pipe("y", Str.repeat(131_073))).pipe(Effect.flip)).toMatchObject({ code: "message_too_large" });
     });
   });
 });
@@ -693,27 +526,17 @@ describe("message bounds", () => {
 describe("messages to a starting run", () => {
   it.effect("wait for it to start, then deliver", () => {
     const initialStartGate = Deferred.makeUnsafe<void>();
-    const { backend, projections, layer } = eventBackendServiceFixture(
-      fakeEventBackendLayer({ initialStartGate }),
-    );
+    const { backend, projections, layer } = eventBackendServiceFixture(fakeEventBackendLayer({ initialStartGate }));
     return withService(layer, function* (service) {
-      yield* service
-        .startSessionOwned(eventBackendRequest({ name: "slow-start" }))
-        .pipe(Effect.forkScoped);
+      yield* service.startSessionOwned(eventBackendRequest({ name: "slow-start" })).pipe(Effect.forkScoped);
       yield* yieldUntil(() => backend.controls[0]?.assignmentEpochs[0] === 1);
       const id = projections.at(-1)?.runs[0]?.id ?? "";
       expect(latest(projections, id)?.state).toBe("starting");
 
-      const sending = yield* service
-        .agentSend(MAIN, id, "Check the schema first.")
-        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const sending = yield* service.agentSend(MAIN, id, "Check the schema first.").pipe(Effect.forkScoped({ startImmediately: true }));
       yield* TestClock.adjust("1 second");
       assert(backend.controls[0] !== undefined);
-      expect(
-        Arr.some(backend.controls[0].prompts, (prompt) =>
-          Fn.pipe(prompt, Str.startsWith("steer:")),
-        ),
-      ).toBe(false);
+      expect(Arr.some(backend.controls[0].prompts, (prompt) => Fn.pipe(prompt, Str.startsWith("steer:")))).toBe(false);
       yield* Deferred.succeed(initialStartGate, undefined);
 
       expect(yield* Fiber.join(sending)).toMatchObject({ disposition: "guided" });
@@ -723,19 +546,13 @@ describe("messages to a starting run", () => {
 
   it.effect("refuse a message that can't be delivered without waiting", () => {
     const initialStartGate = Deferred.makeUnsafe<void>();
-    const { backend, projections, layer } = eventBackendServiceFixture(
-      fakeEventBackendLayer({ initialStartGate }),
-    );
+    const { backend, projections, layer } = eventBackendServiceFixture(fakeEventBackendLayer({ initialStartGate }));
     return withService(layer, function* (service) {
-      yield* service
-        .startSessionOwned(eventBackendRequest({ name: "slow-start" }))
-        .pipe(Effect.forkScoped);
+      yield* service.startSessionOwned(eventBackendRequest({ name: "slow-start" })).pipe(Effect.forkScoped);
       yield* yieldUntil(() => backend.controls[0]?.assignmentEpochs[0] === 1);
       const id = projections.at(-1)?.runs[0]?.id ?? "";
 
-      expect(
-        yield* service.agentSend(MAIN, id, Fn.pipe("x", Str.repeat(65_537))).pipe(Effect.flip),
-      ).toMatchObject({ code: "message_too_large" });
+      expect(yield* service.agentSend(MAIN, id, Fn.pipe("x", Str.repeat(65_537))).pipe(Effect.flip)).toMatchObject({ code: "message_too_large" });
       expect(latest(projections, id)?.state).toBe("starting");
       yield* Deferred.succeed(initialStartGate, undefined);
     });
@@ -743,24 +560,15 @@ describe("messages to a starting run", () => {
 
   it.effect("refuse once it is still starting after the wait", () => {
     const initialStartGate = Deferred.makeUnsafe<void>();
-    const { backend, projections, layer } = eventBackendServiceFixture(
-      fakeEventBackendLayer({ initialStartGate }),
-    );
+    const { backend, projections, layer } = eventBackendServiceFixture(fakeEventBackendLayer({ initialStartGate }));
     return withService(layer, function* (service) {
-      yield* service
-        .startSessionOwned(eventBackendRequest({ name: "stuck-start" }))
-        .pipe(Effect.forkScoped);
+      yield* service.startSessionOwned(eventBackendRequest({ name: "stuck-start" })).pipe(Effect.forkScoped);
       yield* yieldUntil(() => backend.controls[0]?.assignmentEpochs[0] === 1);
       const id = projections.at(-1)?.runs[0]?.id ?? "";
 
-      const sending = yield* service
-        .agentSend(MAIN, id, "Hello?")
-        .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      const sending = yield* service.agentSend(MAIN, id, "Hello?").pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
       yield* TestClock.adjust("5 seconds");
-      expect(yield* Fiber.join(sending)).toMatchObject({
-        code: "agent_unavailable",
-        message: stringContaining("starting"),
-      });
+      expect(yield* Fiber.join(sending)).toMatchObject({ code: "agent_unavailable", message: stringContaining("starting") });
       yield* Deferred.succeed(initialStartGate, undefined);
     });
   });

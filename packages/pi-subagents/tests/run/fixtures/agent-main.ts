@@ -1,10 +1,4 @@
-import type {
-  AgentCaller,
-  AgentMainCapabilities,
-  AgentMainDelivery,
-  AgentMainState,
-  AgentMessageFrame,
-} from "../../../src/run/agent-messaging.ts";
+import type { AgentCaller, AgentMainCapabilities, AgentMainDelivery, AgentMainState, AgentMessageFrame } from "../../../src/run/agent-messaging.ts";
 import type { SubagentRunView } from "../../../src/run/model.ts";
 
 export const MAIN: AgentCaller = { kind: "main" };
@@ -23,24 +17,10 @@ export interface FakeAgentMainControl {
   continuing: boolean;
 }
 
-/**
- * A main agent double following the shared session wake: idle sessions wake, busy ones queue for a
- * continuation, and held messages only append.
- */
-export function fakeAgentMain(
-  initial: {
-    readonly state?: AgentMainState;
-    readonly text?: string;
-  } = {},
-) {
+/** A main agent double following the shared session wake: idle sessions wake, busy ones queue for a continuation, and held messages only append. */
+export function fakeAgentMain(initial: { readonly state?: AgentMainState; readonly text?: string } = {}) {
   const delivered: Array<{ readonly frame: AgentMessageFrame; readonly startTurn: boolean }> = [];
-  const control: FakeAgentMainControl = {
-    state: initial.state ?? "idle",
-    text: initial.text ?? "",
-    held: false,
-    retired: false,
-    continuing: false,
-  };
+  const control: FakeAgentMainControl = { state: initial.state ?? "idle", text: initial.text ?? "", held: false, retired: false, continuing: false };
   const capabilities: AgentMainCapabilities = {
     deliver: (frame): AgentMainDelivery => {
       if (control.retired) return "unavailable";

@@ -5,10 +5,7 @@ import * as Fn from "effect/Function";
 import * as Match from "effect/Match";
 import { assert, describe, expect, vi } from "vitest";
 import { effectTest, step } from "../support/effect-test.ts";
-import {
-  resolveProfileStart,
-  type SubagentProfileStartSpec,
-} from "../../src/boundary/host-profile-resolution.ts";
+import { resolveProfileStart, type SubagentProfileStartSpec } from "../../src/boundary/host-profile-resolution.ts";
 import { SubagentBackendRegistry } from "../../src/backend/service.ts";
 import { type ProfileCandidate } from "../../src/profiles/model.ts";
 import { SubagentProfileService } from "../../src/profiles/service.ts";
@@ -16,10 +13,7 @@ import { SubagentProcessError } from "../../src/run/errors.ts";
 import type { StartSubagentRequest } from "../../src/run/model.ts";
 import { MAX_NAME_CHARS } from "../../src/run/state.ts";
 import { executeSubagentActionEffect } from "../../src/tools/execute.ts";
-import {
-  decodeSubagentProxyResult,
-  encodeSubagentProxyPayload,
-} from "../../src/tools/proxy-protocol.ts";
+import { decodeSubagentProxyResult, encodeSubagentProxyPayload } from "../../src/tools/proxy-protocol.ts";
 import { decodeSubagentContract } from "../../src/tools/contract-schema.ts";
 import { subagentServiceDouble } from "./fixtures/subagent-service-double.ts";
 import {
@@ -53,14 +47,7 @@ describe("subagent tool", () => {
     const requests: StartSubagentRequest[] = [];
     const service = subagentServiceDouble({
       captureLaunchParent: () =>
-        Effect.succeed({
-          cwd: "/child-project",
-          parentContext: {
-            sessionId: "child-session",
-            model: "openai-codex/gpt-5.6-sol",
-            effort: "medium",
-          },
-        }),
+        Effect.succeed({ cwd: "/child-project", parentContext: { sessionId: "child-session", model: "openai-codex/gpt-5.6-sol", effort: "medium" } }),
       startSessionOwnedFrom: (callerRunId, request) =>
         Effect.sync(() => {
           callers.push([callerRunId, request.profile]);
@@ -69,10 +56,7 @@ describe("subagent tool", () => {
         }),
     });
     const proxied = yield* executeSubagentActionEffect(
-      extensionApiFixture({
-        getThinkingLevel: () => "high",
-        getActiveTools: () => ["read"],
-      }),
+      extensionApiFixture({ getThinkingLevel: () => "high", getActiveTools: () => ["read"] }),
       { cwd: "/project", projectTrusted: true },
       {
         tool: "agent_start",
@@ -91,11 +75,7 @@ describe("subagent tool", () => {
       ["authenticated-caller", "explorer"],
       ["authenticated-caller", "reviewer"],
     ]);
-    expect(requests[1]).toMatchObject({
-      cwd: "/child-project",
-      effort: "high",
-      parentSessionId: "child-session",
-    });
+    expect(requests[1]).toMatchObject({ cwd: "/child-project", effort: "high", parentSessionId: "child-session" });
     expect(proxied.usage).toBeUndefined();
     expect(decodeSubagentProxyResult(encodeSubagentProxyPayload(proxied) ?? "")).toBeDefined();
   });
@@ -111,94 +91,55 @@ describe("subagent tool", () => {
       ],
     });
     // A read-only run still holds write-capable tools, so a requested worktree fails closed.
-    expect(result?.details).toMatchObject({
-      startFailures: [{ index: 2, code: "isolation_requires_writer" }],
-    });
-    expect(Arr.map(requests, (request) => request.writerWorkspaceModeOverride)).toEqual([
-      "worktree",
-      undefined,
-      undefined,
-    ]);
-    expect(Arr.map(requests, (request) => request.writeIntent)).toEqual([
-      "writer",
-      "writer",
-      "read-only",
-    ]);
-    expect(Arr.map(requests, (request) => request.selection?.warning)).toEqual([
-      undefined,
-      undefined,
-      expect.stringContaining("isolation"),
-    ]);
+    expect(result?.details).toMatchObject({ startFailures: [{ index: 2, code: "isolation_requires_writer" }] });
+    expect(Arr.map(requests, (request) => request.writerWorkspaceModeOverride)).toEqual(["worktree", undefined, undefined]);
+    expect(Arr.map(requests, (request) => request.writeIntent)).toEqual(["writer", "writer", "read-only"]);
+    expect(Arr.map(requests, (request) => request.selection?.warning)).toEqual([undefined, undefined, expect.stringContaining("isolation")]);
   });
 
   effectTest("rejects an invalid route before readiness or service start", function* () {
     const requests: StartSubagentRequest[] = [];
     const profiles = profileServiceFor({
-      profiles: {
-        reviewer: {
-          host: "local",
-          model: "openai/opus",
-          effort: "high",
-          context: "fresh",
-          writeIntent: "read-only",
-        },
-      },
+      profiles: { reviewer: { host: "local", model: "openai/opus", effort: "high", context: "fresh", writeIntent: "read-only" } },
     });
     const preflight = vi.fn(() => Effect.void);
     const registry = { ...inertDriver, preflight };
-    const result = yield* invokeOptionalTool(startToolFor(requests, { profiles, registry }), {
-      agents: [{ profile: "reviewer", task: "Review" }],
-    });
+    const result = yield* invokeOptionalTool(startToolFor(requests, { profiles, registry }), { agents: [{ profile: "reviewer", task: "Review" }] });
     expect(requests).toEqual([]);
     expect(preflight).not.toHaveBeenCalled();
-    expect(result?.details).toMatchObject({
-      startFailures: [{ code: "profile_no_eligible_model" }],
-    });
+    expect(result?.details).toMatchObject({ startFailures: [{ code: "profile_no_eligible_model" }] });
   });
 
-  effectTest(
-    "does not fall through to another candidate after the selected start reaches the service",
-    function* () {
-      const profiles = profileServiceFor({
-        profiles: { reviewer: [route({ model: "openai-codex/gpt-5.6-sol" }), route()] },
-      });
-      let starts = 0;
-      const failStart = () => {
-        starts += 1;
-        return Effect.fail(
-          SubagentProcessError.make({
-            operation: "spawn",
-            code: "post_selection_start_failed",
-            message: "Selected candidate failed after start ownership began.",
-          }),
-        );
-      };
-      const service = subagentServiceDouble({ start: failStart, startSessionOwned: failStart });
-      const result = yield* invokeOptionalTool(
-        captureSubagentTools(service, { profiles }).get("agent_start"),
-        { agents: [{ profile: "reviewer", task: "Review" }] },
+  effectTest("does not fall through to another candidate after the selected start reaches the service", function* () {
+    const profiles = profileServiceFor({ profiles: { reviewer: [route({ model: "openai-codex/gpt-5.6-sol" }), route()] } });
+    let starts = 0;
+    const failStart = () => {
+      starts += 1;
+      return Effect.fail(
+        SubagentProcessError.make({
+          operation: "spawn",
+          code: "post_selection_start_failed",
+          message: "Selected candidate failed after start ownership began.",
+        }),
       );
-      expect(starts).toBe(1);
-      expect(result?.details).toMatchObject({
-        startFailures: [{ code: "post_selection_start_failed" }],
-      });
-    },
-  );
+    };
+    const service = subagentServiceDouble({ start: failStart, startSessionOwned: failStart });
+    const result = yield* invokeOptionalTool(captureSubagentTools(service, { profiles }).get("agent_start"), {
+      agents: [{ profile: "reviewer", task: "Review" }],
+    });
+    expect(starts).toBe(1);
+    expect(result?.details).toMatchObject({ startFailures: [{ code: "post_selection_start_failed" }] });
+  });
 
   effectTest("rejects per-launch routing overrides before side effects", function* () {
     const requests: StartSubagentRequest[] = [];
     const tool = startToolFor(requests)!;
 
-    for (const fields of [
-      { execution: "foreground" },
-      { writeIntent: "writer" },
-      { openaiFastMode: true },
-      { effort: "high" },
-    ])
+    for (const fields of [{ execution: "foreground" }, { writeIntent: "writer" }, { openaiFastMode: true }, { effort: "high" }])
       yield* step(() =>
-        expect(
-          executeTool(tool, { agents: [{ profile: "reviewer", task: "Review auth", ...fields }] }),
-        ).rejects.toMatchObject({ code: "launch_override_not_allowed" }),
+        expect(executeTool(tool, { agents: [{ profile: "reviewer", task: "Review auth", ...fields }] })).rejects.toMatchObject({
+          code: "launch_override_not_allowed",
+        }),
       );
     expect(requests).toEqual([]);
   });
@@ -215,9 +156,7 @@ describe("subagent tool", () => {
     });
     const tool = captureSubagentTools(service).get("agent_start");
 
-    const result = yield* invokeOptionalTool(tool, {
-      agents: [{ profile: "reviewer", task: "Review auth" }],
-    });
+    const result = yield* invokeOptionalTool(tool, { agents: [{ profile: "reviewer", task: "Review auth" }] });
 
     expect(sessionOwnedStarts).toBe(1);
     expect(result?.content[0]?.text).toContain("agent-1");
@@ -240,18 +179,14 @@ describe("subagent tool", () => {
       ["Map auth", undefined],
       ["Map billing", undefined],
     ]);
-    expect(result?.structuredContent).toMatchObject({
-      launches: [{ status: "started" }, { status: "started" }],
-    });
+    expect(result?.structuredContent).toMatchObject({ launches: [{ status: "started" }, { status: "started" }] });
   });
 
   effectTest("cuts a long display name instead of rejecting the launch", function* () {
     const requests: StartSubagentRequest[] = [];
     const tool = startToolFor(requests)!;
     const name = `${Fn.pipe("long-name-", Str.repeat(30))}end`;
-    const prepared = tool.prepareArguments?.({
-      agents: [{ profile: "explorer", task: "Map auth", name }],
-    });
+    const prepared = tool.prepareArguments?.({ agents: [{ profile: "explorer", task: "Map auth", name }] });
 
     const result = yield* invokeOptionalTool(tool, prepared);
 
@@ -269,40 +204,24 @@ describe("subagent tool", () => {
     expect(Fn.pipe(contract.launches[0].name, Str.startsWith("long-name-"))).toBe(true);
   });
 
-  effectTest(
-    "requires a profile or agent and rejects forged routing fields at the host boundary",
-    function* () {
-      const pi = extensionApiFixture({
-        getThinkingLevel: () => "high",
-        getActiveTools: () => ["read"],
-      });
-      const reject = (input: SubagentProfileStartSpec) =>
-        resolveProfileStart(pi, input, context, {
-          cwd: "/project",
-          projectTrusted: true,
-        }).pipe(
-          Effect.provideService(SubagentProfileService, fallbackProfileService),
-          Effect.provideService(SubagentBackendRegistry, inertDriver),
-          Effect.flip,
-          Effect.orDie,
-        );
+  effectTest("requires a profile or agent and rejects forged routing fields at the host boundary", function* () {
+    const pi = extensionApiFixture({ getThinkingLevel: () => "high", getActiveTools: () => ["read"] });
+    const reject = (input: SubagentProfileStartSpec) =>
+      resolveProfileStart(pi, input, context, { cwd: "/project", projectTrusted: true }).pipe(
+        Effect.provideService(SubagentProfileService, fallbackProfileService),
+        Effect.provideService(SubagentBackendRegistry, inertDriver),
+        Effect.flip,
+        Effect.orDie,
+      );
 
-      expect(yield* reject({ task: "Probe" })).toMatchObject({ code: "profile_required" });
-      expect(
-        yield* reject({ task: "Probe", profile: " ", model: { model: "parent" } }),
-      ).toMatchObject({ code: "profile_required" });
+    expect(yield* reject({ task: "Probe" })).toMatchObject({ code: "profile_required" });
+    expect(yield* reject({ task: "Probe", profile: " ", model: { model: "parent" } })).toMatchObject({ code: "profile_required" });
 
-      for (const forged of [
-        { effort: "high" },
-        { backend: "local-cli" },
-        { routeContinuation: {} },
-        { supersedes: {} },
-      ]) {
-        const spec = { profile: "reviewer", task: "Probe", ...forged };
-        expect(yield* reject(spec)).toMatchObject({ code: "launch_override_not_allowed" });
-      }
-    },
-  );
+    for (const forged of [{ effort: "high" }, { backend: "local-cli" }, { routeContinuation: {} }, { supersedes: {} }]) {
+      const spec = { profile: "reviewer", task: "Probe", ...forged };
+      expect(yield* reject(spec)).toMatchObject({ code: "launch_override_not_allowed" });
+    }
+  });
 
   effectTest("publishes request-ordered partial receipts for out-of-order launches", function* () {
     const slowLaunch = Deferred.makeUnsafe<void>();
@@ -314,53 +233,32 @@ describe("subagent tool", () => {
     const service = subagentServiceDouble({
       startSessionOwned: (input: StartSubagentRequest) =>
         Match.value(input.name).pipe(
-          Match.when("launch-1", () =>
-            Deferred.await(slowLaunch).pipe(
-              Effect.as(view({ id: "agent-slow", name: "launch-1" })),
-            ),
-          ),
-          Match.when("launch-2", () =>
-            Effect.fail(
-              SubagentProcessError.make({ operation: "start", message: "simulated failure" }),
-            ),
-          ),
+          Match.when("launch-1", () => Deferred.await(slowLaunch).pipe(Effect.as(view({ id: "agent-slow", name: "launch-1" })))),
+          Match.when("launch-2", () => Effect.fail(SubagentProcessError.make({ operation: "start", message: "simulated failure" }))),
           Match.orElse(() => Effect.sync(() => view({ id: "agent-fast", name: "launch-3" }))),
         ),
     });
     const tool = captureSubagentTools(service).get("agent_start")!;
-    const agents = Arr.map(["launch-1", "launch-2", "launch-3"], (name) => ({
-      profile: "reviewer",
-      task: "Review",
-      name,
-    }));
+    const agents = Arr.map(["launch-1", "launch-2", "launch-3"], (name) => ({ profile: "reviewer", task: "Review", name }));
 
     const execution = executeTool(tool, { agents }, { update: recordUpdate });
     yield* step(() =>
       vi.waitFor(() => {
-        if (!Arr.some(updates, (update) => Fn.pipe(update.text, Str.includes("Processed 1 of 3"))))
-          throw new Error("Waiting for the first partial receipt.");
+        if (!Arr.some(updates, (update) => Fn.pipe(update.text, Str.includes("Processed 1 of 3")))) throw new Error("Waiting for the first partial receipt.");
       }),
     );
     Deferred.doneUnsafe(slowLaunch, Effect.void);
     const result = yield* step(() => execution);
 
     const partial = updates[0]!;
-    for (const update of updates)
-      expect(
-        Arr.map(decodeStartDetails(update.details).startEntries, (entry) => entry.index),
-      ).toEqual([0, 1, 2]);
+    for (const update of updates) expect(Arr.map(decodeStartDetails(update.details).startEntries, (entry) => entry.index)).toEqual([0, 1, 2]);
     const partialReceipt = decodeStartDetails(partial.details);
     expect(partialReceipt.startEntries[0]).toMatchObject({ status: "pending" });
-    expect(partialReceipt.startEntries[1]).toMatchObject({
-      status: "failed",
-      routeStatus: "selected",
-    });
+    expect(partialReceipt.startEntries[1]).toMatchObject({ status: "failed", routeStatus: "selected" });
     expect(partialReceipt.startEntries[2]).toMatchObject({ status: "pending" });
 
     const final = decodeStartDetails(updates.at(-1)!.details);
-    expect(
-      Arr.map(final.startEntries, (entry) => ("runId" in entry ? entry.runId : undefined)),
-    ).toEqual(["agent-slow", undefined, "agent-fast"]);
+    expect(Arr.map(final.startEntries, (entry) => ("runId" in entry ? entry.runId : undefined))).toEqual(["agent-slow", undefined, "agent-fast"]);
     assert(final.startFailures !== undefined);
     expect(Arr.map(final.startFailures, (failure) => failure.index)).toEqual([1]);
     expect(result.content[0]?.text).toContain("agent-slow");

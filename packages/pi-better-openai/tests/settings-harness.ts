@@ -27,12 +27,7 @@ export function settingsHarnessWith(config: ResolvedConfig, options: SettingsHar
   const notify = vi.fn();
   const surface = fakeCustomSurfaceHost();
   const surfaceUi = surface.ctx.ui;
-  const baseContext = extensionContextFixture({
-    ...surface.ctx,
-    cwd: "/tmp",
-    signal: undefined,
-    ui: { custom: surfaceUi.custom.bind(surfaceUi), notify },
-  });
+  const baseContext = extensionContextFixture({ ...surface.ctx, cwd: "/tmp", signal: undefined, ui: { custom: surfaceUi.custom.bind(surfaceUi), notify } });
   const ctx = {
     ...baseContext,
     get signal() {
@@ -44,8 +39,7 @@ export function settingsHarnessWith(config: ResolvedConfig, options: SettingsHar
     Layer.succeed(OpenAIConfigService, {
       get: Effect.succeed(config),
       observe: () => Effect.void,
-      updateSetting: () =>
-        options.updateSetting ? Effect.promise(options.updateSetting) : Effect.void,
+      updateSetting: () => (options.updateSetting ? Effect.promise(options.updateSetting) : Effect.void),
       persistFast: (_desiredActive, afterCommit) => afterCommit,
       readConfigDocument: Effect.sync(() => options.configDocument ?? {}),
     }),
@@ -59,24 +53,20 @@ export function settingsHarnessWith(config: ResolvedConfig, options: SettingsHar
     }),
   );
 
-  registerSettingsController(
-    registerExtensionCommand(host.pi, { name: "openai", description: "" }),
-    {
-      config: () => config,
-      updateContext: vi.fn(),
-      updateFooter: vi.fn(),
-      diagnosticLines: options.diagnosticLines ?? (() => ["Current model: none"]),
-      ownsFastMode: true,
-      fastProjection: MutableRef.make(initialFastSnapshot()),
-      resetFastRoutingTransport: vi.fn(),
-      run: (effect, signal) => Effect.runPromise(effect.pipe(Effect.provide(services)), { signal }),
-      captureAuthority: options.captureAuthority ?? (() => () => true),
-      ...(options.loadMenu && { loadMenu: options.loadMenu }),
-    },
-  );
+  registerSettingsController(registerExtensionCommand(host.pi, { name: "openai", description: "" }), {
+    config: () => config,
+    updateContext: vi.fn(),
+    updateFooter: vi.fn(),
+    diagnosticLines: options.diagnosticLines ?? (() => ["Current model: none"]),
+    ownsFastMode: true,
+    fastProjection: MutableRef.make(initialFastSnapshot()),
+    resetFastRoutingTransport: vi.fn(),
+    run: (effect, signal) => Effect.runPromise(effect.pipe(Effect.provide(services)), { signal }),
+    captureAuthority: options.captureAuthority ?? (() => () => true),
+    ...(options.loadMenu && { loadMenu: options.loadMenu }),
+  });
 
-  const invoke = (args: string) =>
-    Promise.resolve(host.commands.get("openai")!.handler(`settings ${args}`, ctx));
+  const invoke = (args: string) => Promise.resolve(host.commands.get("openai")!.handler(`settings ${args}`, ctx));
   const open = Effect.gen(function* () {
     const closed = invoke("");
     yield* waitUntil(() => {
@@ -93,8 +83,4 @@ export function settingsHarnessWith(config: ResolvedConfig, options: SettingsHar
   return { invoke, open, selectedComponent, notify, surface };
 }
 
-export const input = {
-  down: "\u001b[B",
-  enter: "\r",
-  escape: "\u001b",
-};
+export const input = { down: "\u001b[B", enter: "\r", escape: "\u001b" };

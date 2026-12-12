@@ -9,17 +9,14 @@ import { formatAsyncSnapshot } from "../questionnaire/format.ts";
 
 export const ASYNC_MESSAGE_TYPE = "pi-ask-user-async-answer";
 export const ASYNC_RECEIPT_TYPE = "pi-ask-user-async-delivery";
-const Metadata = Schema.Struct({
-  generation: Schema.String.check(Schema.isMaxLength(100)),
-  deliveryId: Schema.String.check(Schema.isMaxLength(120)),
-});
+const Metadata = Schema.Struct({ generation: Schema.String.check(Schema.isMaxLength(100)), deliveryId: Schema.String.check(Schema.isMaxLength(120)) });
 const Receipt = Schema.Struct({ version: Schema.Literal(1), ...Metadata.fields });
 const decodeReceipt = decodeUnknownOrUndefined(Receipt);
 const decodeMetadata = decodeUnknownOrUndefined(Metadata);
 
 /**
- * Marks delivered results in model requests. Submitted answers are the user's own words, relayed;
- * a cancelled or failed questionnaire's result is the extension's.
+ * Marks delivered results in model requests. Submitted answers are the user's own words, relayed; a cancelled or failed questionnaire's result is the
+ * extension's.
  */
 export const registerAskUserMessageOrigins = (pi: ExtensionAPI): void =>
   registerMessageOrigins(pi, {
@@ -54,18 +51,11 @@ export const acceptsAsyncMessage = (
 ): boolean => {
   if (message.role !== "custom" || message.customType !== ASYNC_MESSAGE_TYPE) return true;
   const data = decodeMetadata(message.details);
-  return (
-    data !== undefined &&
-    (data.generation === generation || historical.has(`${data.generation}/${data.deliveryId}`))
-  );
+  return data !== undefined && (data.generation === generation || historical.has(`${data.generation}/${data.deliveryId}`));
 };
 
 const unconfirmedDelivery = () =>
-  AskUserHostError.make({
-    operation: "deliver",
-    message:
-      "Answer delivery was not confirmed. Retrieve the retained result with ask_user_async_control.",
-  });
+  AskUserHostError.make({ operation: "deliver", message: "Answer delivery was not confirmed. Retrieve the retained result with ask_user_async_control." });
 
 export const hostAsyncDelivery =
   (pi: ExtensionAPI, generation: string, isCurrent: () => boolean): AsyncDelivery =>
@@ -75,11 +65,7 @@ export const hostAsyncDelivery =
     Effect.try({
       try: () => {
         if (!isCurrent()) return false;
-        pi.appendEntry(ASYNC_RECEIPT_TYPE, {
-          version: 1,
-          generation,
-          deliveryId: snapshot.deliveryId,
-        });
+        pi.appendEntry(ASYNC_RECEIPT_TYPE, { version: 1, generation, deliveryId: snapshot.deliveryId });
         pi.sendMessage(
           {
             customType: ASYNC_MESSAGE_TYPE,
@@ -98,6 +84,4 @@ export const hostAsyncDelivery =
         return true;
       },
       catch: unconfirmedDelivery,
-    }).pipe(
-      Effect.flatMap((delivered) => (delivered ? Effect.void : Effect.fail(unconfirmedDelivery()))),
-    );
+    }).pipe(Effect.flatMap((delivered) => (delivered ? Effect.void : Effect.fail(unconfirmedDelivery()))));

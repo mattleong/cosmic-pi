@@ -7,23 +7,20 @@ import { JsonDocumentStore } from "pi-cosmic-core/platform/json-document";
 import { nodeFilePlatformLayer } from "pi-cosmic-core/platform/node-file";
 import { runBoundedProcessNode } from "pi-cosmic-core/platform/process";
 
-it.live.each(["native", "jiti"])(
-  "uses narrow source entrypoints without HTTP, RPC, or process runners (%s)",
-  (loader) =>
-    Effect.gen(function* () {
-      const loaderArgs =
-        loader === "jiti" ? ["--import", "jiti/register"] : ["--experimental-strip-types"];
-      const result = yield* runBoundedProcessNode({
-        executable: process.execPath,
-        args: [...loaderArgs, "tests/fixtures/narrow-entrypoints.ts"],
-        stdoutLimitBytes: 1_024,
-        stderrLimitBytes: 8_192,
-        timeoutMillis: 10_000,
-      });
-      expect(result.code, result.stderr).toBe(0);
-      expect(result.stdout).toContain("narrow-entrypoints-ok");
-      expect(result.timedOut).toBe(false);
-    }),
+it.live.each(["native", "jiti"])("uses narrow source entrypoints without HTTP, RPC, or process runners (%s)", (loader) =>
+  Effect.gen(function* () {
+    const loaderArgs = loader === "jiti" ? ["--import", "jiti/register"] : ["--experimental-strip-types"];
+    const result = yield* runBoundedProcessNode({
+      executable: process.execPath,
+      args: [...loaderArgs, "tests/fixtures/narrow-entrypoints.ts"],
+      stdoutLimitBytes: 1_024,
+      stderrLimitBytes: 8_192,
+      timeoutMillis: 10_000,
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toContain("narrow-entrypoints-ok");
+    expect(result.timedOut).toBe(false);
+  }),
 );
 
 it.live("shares document service ownership between root and narrow consumers", () =>
@@ -36,9 +33,7 @@ it.live("shares document service ownership between root and narrow consumers", (
     const root = yield* RootDocumentStore;
     expect(root).toBe(narrow);
     yield* narrow.writeObject(document, { retained: true });
-    yield* root.modifyObject(document, (current) =>
-      Effect.succeed({ value: undefined, document: { ...current, updated: true } }),
-    );
+    yield* root.modifyObject(document, (current) => Effect.succeed({ value: undefined, document: { ...current, updated: true } }));
     expect(yield* narrow.readObject(document)).toEqual({ retained: true, updated: true });
   }).pipe(Effect.provide(nodeFilePlatformLayer)),
 );

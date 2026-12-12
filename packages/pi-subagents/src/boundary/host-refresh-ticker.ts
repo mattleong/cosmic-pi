@@ -12,9 +12,7 @@ interface AdaptiveHostRefreshTickerOptions {
   readonly requestRender: () => void;
 }
 
-export const adaptiveHostRefreshTicker = (
-  options: AdaptiveHostRefreshTickerOptions,
-): AdaptiveHostRefreshTicker => {
+export const adaptiveHostRefreshTicker = (options: AdaptiveHostRefreshTickerOptions): AdaptiveHostRefreshTicker => {
   let cadence: SubagentUiRefreshCadence | undefined;
   let stopTicker: (() => void) | undefined;
   let disposed = false;

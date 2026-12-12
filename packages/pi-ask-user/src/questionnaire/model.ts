@@ -8,9 +8,7 @@ type DraftAnswerContent =
   | { readonly kind: "custom"; readonly text: string }
   | { readonly kind: "text"; readonly text: string };
 
-export type AskUserAnswerDraft = DraftAnswerContent & {
-  readonly note?: string;
-};
+export type AskUserAnswerDraft = DraftAnswerContent & { readonly note?: string };
 
 export type AskUserAnswer = Extract<AskUserOutcome, { outcome: "submitted" }>["answers"][number];
 

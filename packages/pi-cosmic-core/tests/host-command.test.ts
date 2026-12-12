@@ -5,11 +5,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { vi } from "vitest";
-import {
-  extensionCommandOverview,
-  registerExtensionCommand,
-  type ExtensionSubcommand,
-} from "../src/host-command.ts";
+import { extensionCommandOverview, registerExtensionCommand, type ExtensionSubcommand } from "../src/host-command.ts";
 import { extensionApiFixture, extensionContextFixture } from "../src/testing/host.ts";
 
 type Command = Parameters<ExtensionAPI["registerCommand"]>[1];
@@ -33,10 +29,8 @@ const harness = (options: Partial<Parameters<typeof registerExtensionCommand>[1]
   );
   const notify = vi.fn<(message: string, level?: string) => void>();
   const ctx = extensionContextFixture({ hasUI: true, ui: { notify } });
-  const run = (args: string) =>
-    Effect.promise(() => Promise.resolve(registered?.handler(args, ctx)));
-  const complete = (prefix: string) =>
-    Effect.promise(() => Promise.resolve(registered?.getArgumentCompletions?.(prefix)));
+  const run = (args: string) => Effect.promise(() => Promise.resolve(registered?.handler(args, ctx)));
+  const complete = (prefix: string) => Effect.promise(() => Promise.resolve(registered?.getArgumentCompletions?.(prefix)));
   return { command, notify, ctx, run, complete };
 };
 
@@ -52,20 +46,14 @@ describe("registered extension command", () => {
       yield* h.run("nope");
       expect(h.notify).toHaveBeenLastCalledWith(expect.stringContaining("nope"), "warning");
       // The overview follows, so the user sees every command they could have meant.
-      expect(h.notify).toHaveBeenLastCalledWith(
-        expect.stringContaining("usage description"),
-        "warning",
-      );
+      expect(h.notify).toHaveBeenLastCalledWith(expect.stringContaining("usage description"), "warning");
     }),
   );
 
   it.effect("shows the overview for help, listing what the bare command does first", () =>
     Effect.gen(function* () {
       const bare = vi.fn();
-      const h = harness({
-        bare: { handler: bare, description: "Open the demo" },
-        subcommands: [subcommand("usage")],
-      });
+      const h = harness({ bare: { handler: bare, description: "Open the demo" }, subcommands: [subcommand("usage")] });
       yield* h.run("help");
       expect(bare).not.toHaveBeenCalled();
       const [text = "", level] = h.notify.mock.lastCall ?? [];
@@ -77,10 +65,7 @@ describe("registered extension command", () => {
       expect(body[1]).toContain("usage description");
       // Unknown words still warn, and the overview they show lists the bare action too.
       yield* h.run("nope");
-      expect(h.notify).toHaveBeenLastCalledWith(
-        expect.stringContaining("Open the demo"),
-        "warning",
-      );
+      expect(h.notify).toHaveBeenLastCalledWith(expect.stringContaining("Open the demo"), "warning");
     }),
   );
 
@@ -115,11 +100,7 @@ describe("registered extension command", () => {
       h.command.add(subcommand("settings"));
       const replacement = subcommand("image");
       h.command.add(replacement);
-      const names = Option.getOrUndefined(
-        Option.map(Option.fromNullishOr(yield* h.complete("")), (choices) =>
-          Arr.map(choices, (choice) => choice.value),
-        ),
-      );
+      const names = Option.getOrUndefined(Option.map(Option.fromNullishOr(yield* h.complete("")), (choices) => Arr.map(choices, (choice) => choice.value)));
       expect(names).toEqual(["usage", "image", "settings", "help"]);
       yield* h.run("image an otter");
       expect(first.handler).not.toHaveBeenCalled();
@@ -151,17 +132,7 @@ describe("bare command overview", () => {
         { name: "health", description: "Short" },
       ],
     ],
-    [
-      "subagents",
-      "Manage subagents",
-      [
-        {
-          name: "settings",
-          arguments: "[session|global|project] <id> <value>",
-          description: "Change one setting",
-        },
-      ],
-    ],
+    ["subagents", "Manage subagents", [{ name: "settings", arguments: "[session|global|project] <id> <value>", description: "Change one setting" }]],
   ];
 
   for (const [name, description, subcommands, notes = []] of overviews)
@@ -173,10 +144,7 @@ describe("bare command overview", () => {
           Arr.join(
             [
               `/${name}: ${description}`,
-              ...Arr.flatMap(subcommands, (entry) => [
-                `/${name} ${entry.name} ${entry.arguments ?? ""}`,
-                entry.description,
-              ]),
+              ...Arr.flatMap(subcommands, (entry) => [`/${name} ${entry.name} ${entry.arguments ?? ""}`, entry.description]),
               ...notes,
             ],
             " ",

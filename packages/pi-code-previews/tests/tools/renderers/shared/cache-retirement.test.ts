@@ -25,37 +25,35 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
 for (const transition of ["shutdown", "replacement"] as const)
-  it.effect(
-    `retained previews remain readable when ${transition} cancels their pending render`,
-    () =>
-      Effect.gen(function* () {
-        const preview = yield* CodePreviewSchedulerService.use((scheduler) =>
-          Effect.sync(() => {
-            installCodePreviewSessionCapability(inertCapability(scheduler));
-            return cachedDeferredPreview(
-              {},
-              "preview",
-              ["source"],
-              20_000,
-              "loading",
-              plainTheme,
-              () => new Text("retained source"),
-              () => assert.fail("a retired preview cannot invalidate its host"),
-              captureCodePreviewSessionCapability(),
-            );
-          }),
-        ).pipe(provideBuiltLayer(CodePreviewSchedulerService.layer));
-        clearCodePreviewSessionCapability();
-        if (transition === "replacement")
-          installCodePreviewSessionCapability(
-            inertCapability({
-              defer: () => assert.fail("a retained row cannot borrow its replacement's scheduler"),
-              schedule: () => assert.fail("a retained row cannot animate through its replacement"),
-            }),
+  it.effect(`retained previews remain readable when ${transition} cancels their pending render`, () =>
+    Effect.gen(function* () {
+      const preview = yield* CodePreviewSchedulerService.use((scheduler) =>
+        Effect.sync(() => {
+          installCodePreviewSessionCapability(inertCapability(scheduler));
+          return cachedDeferredPreview(
+            {},
+            "preview",
+            ["source"],
+            20_000,
+            "loading",
+            plainTheme,
+            () => new Text("retained source"),
+            () => assert.fail("a retired preview cannot invalidate its host"),
+            captureCodePreviewSessionCapability(),
           );
-        for (let turn = 0; turn < 10; turn++) yield* Effect.yieldNow;
-        assert.match(Arr.join(preview.render(80), "\n"), /retained source/u);
-      }).pipe(Effect.ensuring(Effect.sync(() => clearCodePreviewSessionCapability()))),
+        }),
+      ).pipe(provideBuiltLayer(CodePreviewSchedulerService.layer));
+      clearCodePreviewSessionCapability();
+      if (transition === "replacement")
+        installCodePreviewSessionCapability(
+          inertCapability({
+            defer: () => assert.fail("a retained row cannot borrow its replacement's scheduler"),
+            schedule: () => assert.fail("a retained row cannot animate through its replacement"),
+          }),
+        );
+      for (let turn = 0; turn < 10; turn++) yield* Effect.yieldNow;
+      assert.match(Arr.join(preview.render(80), "\n"), /retained source/u);
+    }).pipe(Effect.ensuring(Effect.sync(() => clearCodePreviewSessionCapability()))),
   );
 
 for (const scenario of ["active", "oversized", "shutdown", "replacement"] as const)
@@ -78,10 +76,7 @@ for (const scenario of ["active", "oversized", "shutdown", "replacement"] as con
       const renderers = builtinRenderers("grep");
       assert.ok(renderers);
       const harness = createToolPresentationHarness(renderers);
-      const matches = Fn.pipe(
-        "source.ts:1: const match = 1;\n",
-        Str.repeat(scenario === "oversized" ? 3_000 : 400),
-      );
+      const matches = Fn.pipe("source.ts:1: const match = 1;\n", Str.repeat(scenario === "oversized" ? 3_000 : 400));
       harness.call({ pattern: "match" }, { expanded: true });
       harness.result(textResult(`${matches}source.ts:2: const matchEnd = 2;`));
       const draw = () => Arr.join(harness.render(), "\n");
@@ -110,80 +105,55 @@ for (const { kind, draw, owned } of [
   { kind: "edit-call", draw: false, owned: false },
   { kind: "write-call", draw: false, owned: false },
 ] as const)
-  it.effect(
-    `${owned ? "retired" : "unowned"} ${kind} (${draw ? "pending" : "undrawn"}) preserves its source without using replacement syntax`,
-    () => {
-      const syntaxOwner = acquireProjectionOwnership("replacement");
-      return Effect.gen(function* () {
-        setCodePreviewSettings({
-          ...defaultCodePreviewSettings,
-          writeCollapsedLines: 100,
-          editCollapsedLines: "all",
-        });
-        const oldText = `${Fn.pipe("const oldValue = 1;\n", Str.repeat(500))}OLD_END\n`;
-        const newText = `${Fn.pipe("const newValue = 2;\n", Str.repeat(500))}NEW_END\n`;
-        const context = renderContextFixture({
-          args: { path: "/project/source.ts", content: newText, edits: [{ oldText, newText }] },
-          isPartial: false,
-          invalidate: () => assert.fail("retired diff invalidated its original host"),
-        });
-        const preview = yield* CodePreviewSchedulerService.use((scheduler) =>
-          Effect.sync(() => {
-            if (owned) installCodePreviewSessionCapability(inertCapability(scheduler));
-            else clearCodePreviewSessionCapability();
-            const renderers =
-              kind === "write-result" || kind === "write-call"
-                ? writePreviewRenderers("/project")
-                : editPreviewRenderers("/project");
-            const result = {
-              content: [],
-              details: {
-                diff: createSimpleDiff(oldText, newText),
-                codePreviewBeforeWrite: { kind: "content", content: oldText },
-              },
-            };
-            const component =
-              kind === "edit-call" || kind === "write-call"
-                ? renderers.renderCall?.(context.args, plainTheme, context)
-                : renderers.renderResult?.(
-                    result,
-                    { expanded: false, isPartial: false },
-                    plainTheme,
-                    context,
-                  );
-            assert.ok(component);
-            if (draw) component.render(100);
-            return component;
-          }),
-        ).pipe(provideBuiltLayer(CodePreviewSchedulerService.layer));
-        installCodePreviewSessionCapability(
-          inertCapability({
-            defer: () => assert.fail("retained diff borrowed replacement scheduler"),
-            schedule: () => assert.fail("retained diff borrowed replacement animation"),
-          }),
-        );
-        let syntaxRequests = 0;
-        const request = () => {
-          syntaxRequests++;
-        };
-        installSyntaxRequests(syntaxOwner, { initialize: request, language: request });
-        setCodePreviewSettings({
-          ...defaultCodePreviewSettings,
-          writeCollapsedLines: 1,
-          editCollapsedLines: 1,
-        });
-        const rendered = Arr.join(preview.render(100), "\n");
-        assert.match(rendered, kind === "write-call" ? /newValue/u : /oldValue/u);
-        if (kind !== "write-result") assert.match(rendered, /NEW_END/u);
-        assert.equal(syntaxRequests, 0);
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            clearCodePreviewSessionCapability();
-            clearSyntaxProjection(syntaxOwner);
-            setCodePreviewSettings(defaultCodePreviewSettings);
-          }),
-        ),
+  it.effect(`${owned ? "retired" : "unowned"} ${kind} (${draw ? "pending" : "undrawn"}) preserves its source without using replacement syntax`, () => {
+    const syntaxOwner = acquireProjectionOwnership("replacement");
+    return Effect.gen(function* () {
+      setCodePreviewSettings({ ...defaultCodePreviewSettings, writeCollapsedLines: 100, editCollapsedLines: "all" });
+      const oldText = `${Fn.pipe("const oldValue = 1;\n", Str.repeat(500))}OLD_END\n`;
+      const newText = `${Fn.pipe("const newValue = 2;\n", Str.repeat(500))}NEW_END\n`;
+      const context = renderContextFixture({
+        args: { path: "/project/source.ts", content: newText, edits: [{ oldText, newText }] },
+        isPartial: false,
+        invalidate: () => assert.fail("retired diff invalidated its original host"),
+      });
+      const preview = yield* CodePreviewSchedulerService.use((scheduler) =>
+        Effect.sync(() => {
+          if (owned) installCodePreviewSessionCapability(inertCapability(scheduler));
+          else clearCodePreviewSessionCapability();
+          const renderers = kind === "write-result" || kind === "write-call" ? writePreviewRenderers("/project") : editPreviewRenderers("/project");
+          const result = { content: [], details: { diff: createSimpleDiff(oldText, newText), codePreviewBeforeWrite: { kind: "content", content: oldText } } };
+          const component =
+            kind === "edit-call" || kind === "write-call"
+              ? renderers.renderCall?.(context.args, plainTheme, context)
+              : renderers.renderResult?.(result, { expanded: false, isPartial: false }, plainTheme, context);
+          assert.ok(component);
+          if (draw) component.render(100);
+          return component;
+        }),
+      ).pipe(provideBuiltLayer(CodePreviewSchedulerService.layer));
+      installCodePreviewSessionCapability(
+        inertCapability({
+          defer: () => assert.fail("retained diff borrowed replacement scheduler"),
+          schedule: () => assert.fail("retained diff borrowed replacement animation"),
+        }),
       );
-    },
-  );
+      let syntaxRequests = 0;
+      const request = () => {
+        syntaxRequests++;
+      };
+      installSyntaxRequests(syntaxOwner, { initialize: request, language: request });
+      setCodePreviewSettings({ ...defaultCodePreviewSettings, writeCollapsedLines: 1, editCollapsedLines: 1 });
+      const rendered = Arr.join(preview.render(100), "\n");
+      assert.match(rendered, kind === "write-call" ? /newValue/u : /oldValue/u);
+      if (kind !== "write-result") assert.match(rendered, /NEW_END/u);
+      assert.equal(syntaxRequests, 0);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          clearCodePreviewSessionCapability();
+          clearSyntaxProjection(syntaxOwner);
+          setCodePreviewSettings(defaultCodePreviewSettings);
+        }),
+      ),
+    );
+  });

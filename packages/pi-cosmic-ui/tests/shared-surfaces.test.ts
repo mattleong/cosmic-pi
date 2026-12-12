@@ -5,20 +5,9 @@ import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { plainTheme } from "pi-cosmic-core/testing";
-import {
-  framedKeyHintBar,
-  framedKeyHints,
-  joinKeyHints,
-  keyHintBar,
-  keyHintRows,
-  wrapKeyHints,
-} from "../src/manager/key-labels.ts";
+import { framedKeyHintBar, framedKeyHints, joinKeyHints, keyHintBar, keyHintRows, wrapKeyHints } from "../src/manager/key-labels.ts";
 import { TextPanelComponent } from "../src/manager/panel.ts";
-import {
-  createSettingsGroupSubmenu,
-  managerSettingsTheme,
-  withSettingsGroupChildren,
-} from "../src/manager/settings-surface.ts";
+import { createSettingsGroupSubmenu, managerSettingsTheme, withSettingsGroupChildren } from "../src/manager/settings-surface.ts";
 import { managerTable } from "../src/manager/table.ts";
 import { surfaceFor } from "./support/settings-surface.ts";
 
@@ -72,9 +61,7 @@ describe("shared settings surface", () => {
           id: "group:session",
           label: "Session",
           currentValue: "inherit all",
-          children: [
-            { id: "session:depth", label: "Depth", currentValue: "3", values: ["1", "3"] },
-          ],
+          children: [{ id: "session:depth", label: "Depth", currentValue: "3", values: ["1", "3"] }],
           summary: () => "depth 1",
         },
       ],
@@ -107,14 +94,7 @@ describe("shared settings surface", () => {
         submenu: (_value, done) =>
           createSettingsGroupSubmenu({
             title: "Advanced group",
-            items: () => [
-              {
-                id: "mode",
-                label: "Mode",
-                currentValue: values.get("mode") ?? "auto",
-                values: ["auto", "fast"],
-              },
-            ],
+            items: () => [{ id: "mode", label: "Mode", currentValue: values.get("mode") ?? "auto", values: ["auto", "fast"] }],
             onChange: groupChanges,
             done,
             listTheme: managerSettingsTheme(plainTheme),
@@ -132,15 +112,8 @@ describe("shared settings surface", () => {
 });
 
 const textPanel = (lines: string[], done = () => {}, height?: number) =>
-  new TextPanelComponent({
-    title: "Panel",
-    theme: plainTheme,
-    lines,
-    done,
-    maxHeight: height === undefined ? undefined : () => height,
-  });
-const bodyOf = (line: string) =>
-  Arr.map(textPanel([line]).render(57), (row) => Str.trim(Fn.pipe(row, Str.replace(/│/gu, ""))));
+  new TextPanelComponent({ title: "Panel", theme: plainTheme, lines, done, maxHeight: height === undefined ? undefined : () => height });
+const bodyOf = (line: string) => Arr.map(textPanel([line]).render(57), (row) => Str.trim(Fn.pipe(row, Str.replace(/│/gu, ""))));
 
 describe("text panel", () => {
   it("returns to the settings list when closed from a settings row", () => {
@@ -150,13 +123,7 @@ describe("text panel", () => {
         label: "Debug info",
         currentValue: "open",
         submenu: (_value, done) =>
-          new TextPanelComponent({
-            title: "Debug panel",
-            theme: plainTheme,
-            lines: ["Status: ready"],
-            done: () => done(),
-            exit: "nested",
-          }),
+          new TextPanelComponent({ title: "Debug panel", theme: plainTheme, lines: ["Status: ready"], done: () => done(), exit: "nested" }),
       },
     ]);
     press("\r");
@@ -254,9 +221,7 @@ describe("manager table", () => {
     );
     expect(table.header).toContain("Effort");
     expect(table.header).not.toContain("Fallbacks");
-    expect(Fn.pipe(table.header ?? "", Str.indexOf("Effort"))).toEqual(
-      Fn.pipe(table.row(cells[0]!), Str.indexOf("high")),
-    );
+    expect(Fn.pipe(table.header ?? "", Str.indexOf("Effort"))).toEqual(Fn.pipe(table.row(cells[0]!), Str.indexOf("high")));
     expect(managerTable(cells, [{ minWidth: 4, priority: 1 }], 48).header).toBeUndefined();
   });
 });
@@ -272,43 +237,25 @@ describe("key hints", () => {
   it("keeps every pair, including the exit, when a bar wraps at a narrow width", () => {
     const hint = joinKeyHints(["↑↓ Move", "Enter Inspect", "x Stop", "Esc Close", "? More"]);
     const shown = Arr.join(keyHintRows(hint, 20), " ");
-    for (const pair of ["↑↓ Move", "Enter Inspect", "x Stop", "Esc Close", "? More"])
-      expect(shown).toContain(pair);
+    for (const pair of ["↑↓ Move", "Enter Inspect", "x Stop", "Esc Close", "? More"]) expect(shown).toContain(pair);
   });
 
   it("keeps every default hint when help expands", () => {
-    const bar = {
-      hints: ["↑↓ Move", "Enter Inspect"],
-      more: ["j/k Move"],
-      exit: "top" as const,
-      exitAliases: ["q"],
-    };
+    const bar = { hints: ["↑↓ Move", "Enter Inspect"], more: ["j/k Move"], exit: "top" as const, exitAliases: ["q"] };
     const collapsed = hintPairs(keyHintBar(bar, false));
     const expanded = hintPairs(keyHintBar(bar, true));
     // Every default pair keeps its keys under the same verb, and aliases join it as one pair;
     // only the help toggle changes its verb.
     for (const pair of Arr.filter(collapsed, (entry) => entry.keys !== "?"))
-      expect(
-        Arr.some(
-          expanded,
-          (shown) => shown.verb === pair.verb && Fn.pipe(shown.keys, Str.includes(pair.keys)),
-        ),
-      ).toBe(true);
+      expect(Arr.some(expanded, (shown) => shown.verb === pair.verb && Fn.pipe(shown.keys, Str.includes(pair.keys)))).toBe(true);
     const verbs = Arr.map(expanded, (pair) => pair.verb);
     expect(Arr.dedupe(verbs)).toEqual(verbs);
-    expect(
-      Arr.some(expanded, (pair) => pair.verb === "Move" && Fn.pipe(pair.keys, Str.includes("j/k"))),
-    ).toBe(true);
-    expect(
-      Arr.some(expanded, (pair) => pair.verb === "Close" && Fn.pipe(pair.keys, Str.includes("q"))),
-    ).toBe(true);
+    expect(Arr.some(expanded, (pair) => pair.verb === "Move" && Fn.pipe(pair.keys, Str.includes("j/k")))).toBe(true);
+    expect(Arr.some(expanded, (pair) => pair.verb === "Close" && Fn.pipe(pair.keys, Str.includes("q")))).toBe(true);
   });
 
   it("merges a more pair that names the exit's verb into the exit", () => {
-    const expanded = keyHintBar(
-      { hints: ["↑↓ Move"], more: ["q Close", "h Back"], exit: "top", exitAliases: ["C-c"] },
-      true,
-    );
+    const expanded = keyHintBar({ hints: ["↑↓ Move"], more: ["q Close", "h Back"], exit: "top", exitAliases: ["C-c"] }, true);
     const closes = Arr.filter(Str.split(expanded, " · "), Str.endsWith(" Close"));
     expect(closes).toHaveLength(1);
     expect(closes[0]).toContain("C-c");
@@ -328,13 +275,7 @@ describe("key hints", () => {
   });
 
   it("names every exit alias in one pair and keeps it in the border while help is expanded", () => {
-    const bar = {
-      hints: ["↑↓ Scroll"],
-      more: ["j/k Scroll", "PgUp/PgDn Page", "gg/G Ends"],
-      exit: "top" as const,
-      exitKey: "Esc",
-      exitAliases: ["C-c", "q"],
-    };
+    const bar = { hints: ["↑↓ Scroll"], more: ["j/k Scroll", "PgUp/PgDn Page", "gg/G Ends"], exit: "top" as const, exitKey: "Esc", exitAliases: ["C-c", "q"] };
     for (const inner of [30, 55, 178]) {
       const { border, overflow } = framedKeyHintBar(bar, true, inner);
       expect(border).toContain("Esc/C-c/q Close");
@@ -350,8 +291,7 @@ describe("key hints", () => {
     for (const width of [10, 20, 30, 80]) {
       const wrapped = wrapKeyHints(hint, width);
       expect(Arr.join(wrapped, " · ")).toBe(hint);
-      for (const row of wrapped)
-        for (const part of Str.split(row, " · ")) expect(pairs).toContain(Fn.pipe(part, Str.trim));
+      for (const row of wrapped) for (const part of Str.split(row, " · ")) expect(pairs).toContain(Fn.pipe(part, Str.trim));
     }
   });
 });

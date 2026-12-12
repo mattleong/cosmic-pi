@@ -14,24 +14,18 @@ interface SubagentSessionFooter {
 }
 
 /**
- * Shows Current Session's profile set and delegation mode in the Cosmic UI footer, or as a
- * plain Pi status entry when Cosmic UI is not active. Hidden footer items stay hidden in both.
+ * Shows Current Session's profile set and delegation mode in the Cosmic UI footer, or as a plain Pi status entry when Cosmic UI is not active. Hidden footer
+ * items stay hidden in both.
  */
-export const subagentSessionFooter = (
-  events: ExtensionAPI["events"] | undefined,
-): SubagentSessionFooter => {
+export const subagentSessionFooter = (events: ExtensionAPI["events"] | undefined): SubagentSessionFooter => {
   const client = createCosmicFooterClient(events, OWNER);
   const setStatus = makeSetStatusSafely(OWNER);
-  let shown:
-    | { readonly ctx: ExtensionContext; readonly snapshot: SessionProfileSnapshot }
-    | undefined;
+  let shown: { readonly ctx: ExtensionContext; readonly snapshot: SessionProfileSnapshot } | undefined;
   const paint = () => {
     if (!shown) return;
     const { ctx, snapshot } = shown;
     client.query();
-    const contribution = client.isVisible(SESSION_FOOTER_ID)
-      ? sessionFooterContribution(snapshot)
-      : undefined;
+    const contribution = client.isVisible(SESSION_FOOTER_ID) ? sessionFooterContribution(snapshot) : undefined;
     const terminal = hasTerminalUI(ctx);
     if (terminal && client.installed) {
       if (contribution) client.upsert(contribution);

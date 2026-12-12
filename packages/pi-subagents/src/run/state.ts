@@ -4,11 +4,7 @@ import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { countLabel, clipText, formatCount } from "pi-cosmic-core/display";
 import { safeTextPrefix, safeTextSuffix, utf8ByteLength, utf8Prefix } from "pi-cosmic-core/text";
-import {
-  sanitizeDiagnosticError,
-  sanitizeTerminalLine,
-  stripTerminalControls,
-} from "pi-cosmic-core/security";
+import { sanitizeDiagnosticError, sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
 import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import { guidedText, type GuidedText } from "./errors.ts";
 import type { SubagentReportArchive, SubagentReportTruncation, SubagentUsage } from "./model.ts";
@@ -16,8 +12,8 @@ import type { SubagentReportArchive, SubagentReportTruncation, SubagentUsage } f
 export const MAX_NAME_CHARS = 80;
 export const MAX_TASK_CHARS = 128 * 1024;
 /**
- * The report text each run keeps in memory and in saved details, for human rendering and for
- * `agent_read`, which returns it whole when no report file was saved.
+ * The report text each run keeps in memory and in saved details, for human rendering and for `agent_read`, which returns it whole when no report file was
+ * saved.
  */
 export const MAX_FINAL_TEXT_CHARS = 16 * 1024;
 /** The most of one report the archive saves; the parent reads reports from that file. */
@@ -25,9 +21,7 @@ export const MAX_ARCHIVED_REPORT_CHARS = 1024 * 1024;
 export const MAX_ERROR_CHARS = 8 * 1024;
 
 export const clipWithMarker = (value: string, maximum: number, marker: string): string =>
-  value.length <= maximum
-    ? value
-    : `${safeTextPrefix(value, Math.max(0, maximum - marker.length))}${marker}`;
+  value.length <= maximum ? value : `${safeTextPrefix(value, Math.max(0, maximum - marker.length))}${marker}`;
 
 export const clipUtf8Text = (value: string, maximumBytes: number): string => {
   if (utf8ByteLength(value) <= maximumBytes) return value;
@@ -39,10 +33,7 @@ export const clipUtf8Text = (value: string, maximumBytes: number): string => {
 export const sanitizeName = (value: string): string => {
   let sanitized = "";
   for (const character of value) {
-    const control = Option.exists(
-      Str.charCodeAt(character, 0),
-      (code) => code < 32 || (code >= 127 && code <= 159),
-    );
+    const control = Option.exists(Str.charCodeAt(character, 0), (code) => code < 32 || (code >= 127 && code <= 159));
     sanitized += control ? " " : character;
   }
   return safeTextPrefix(Fn.pipe(sanitized, Str.replace(/\s+/g, " "), Str.trim), MAX_NAME_CHARS);
@@ -54,15 +45,9 @@ export const sanitizeDiagnosticText = (value: string, limit: number): string => 
 };
 
 /** Both copies of guided text, each sanitized and bounded like a diagnostic. */
-export const sanitizeGuidedDiagnostic = (
-  text: string | GuidedText,
-  limit = MAX_ERROR_CHARS,
-): GuidedText => {
+export const sanitizeGuidedDiagnostic = (text: string | GuidedText, limit = MAX_ERROR_CHARS): GuidedText => {
   const { message, userMessage } = guidedText(text);
-  return {
-    message: sanitizeDiagnosticText(message, limit),
-    userMessage: sanitizeDiagnosticText(userMessage, limit),
-  };
+  return { message: sanitizeDiagnosticText(message, limit), userMessage: sanitizeDiagnosticText(userMessage, limit) };
 };
 
 export const sanitizeStreamDiagnostic = (value: string, limit: number): string => {
@@ -74,8 +59,7 @@ export const sanitizeStreamDiagnostic = (value: string, limit: number): string =
   return `${Str.trimEnd(safeTextPrefix(sanitized, head))}${marker}${Str.trimStart(safeTextSuffix(sanitized, budget - head))}`;
 };
 
-export const sanitizeOutputText = (value: string, limit: number): string =>
-  clipText(stripTerminalControls(value), limit);
+export const sanitizeOutputText = (value: string, limit: number): string => clipText(stripTerminalControls(value), limit);
 
 /** The size of output text before the archive cap cut it. */
 export interface OriginalTextSize {
@@ -103,68 +87,41 @@ const nextIndexOf = indexOfFrom;
 /** The number of lines in `value`, without splitting it. */
 export const lineCount = (value: string): number => {
   let lines = 1;
-  for (
-    let index = nextIndexOf(value, "\n", 0);
-    index !== -1;
-    index = nextIndexOf(value, "\n", index + 1)
-  )
-    lines += 1;
+  for (let index = nextIndexOf(value, "\n", 0); index !== -1; index = nextIndexOf(value, "\n", index + 1)) lines += 1;
   return lines;
 };
 
-/**
- * Backends sanitize and bound assistant output once, where it enters, so no event or settlement
- * they hold carries more than the archive cap.
- */
+/** Backends sanitize and bound assistant output once, where it enters, so no event or settlement they hold carries more than the archive cap. */
 export const boundOutputText = (value: string): BoundedOutputText => {
   const text = Str.trim(stripTerminalControls(value));
   if (text.length <= MAX_ARCHIVED_REPORT_CHARS) return { text };
-  return {
-    text: safeTextPrefix(text, MAX_ARCHIVED_REPORT_CHARS),
-    originalSize: { chars: text.length, lines: lineCount(text) },
-  };
+  return { text: safeTextPrefix(text, MAX_ARCHIVED_REPORT_CHARS), originalSize: { chars: text.length, lines: lineCount(text) } };
 };
 
 /** Splits bounded output into the run's retained text and, when that is cut, its archive copy. */
-export const captureOutputText = ({
-  text,
-  originalSize,
-}: BoundedOutputText): CapturedOutputText | undefined => {
+export const captureOutputText = ({ text, originalSize }: BoundedOutputText): CapturedOutputText | undefined => {
   if (!text) return undefined;
   const originalChars = originalSize?.chars ?? text.length;
   if (originalChars <= MAX_FINAL_TEXT_CHARS) return { text };
   const retained = clipText(text, MAX_FINAL_TEXT_CHARS);
   return {
     text: retained,
-    truncation: {
-      retainedChars: retained.length,
-      originalChars,
-      originalLines: originalSize?.lines ?? lineCount(text),
-    },
+    truncation: { retainedChars: retained.length, originalChars, originalLines: originalSize?.lines ?? lineCount(text) },
     fullText: text,
   };
 };
 
 /** A saved file's size, such as `152,310 characters, 3,172 lines`. */
-export const savedFileSize = (archive: SubagentReportArchive): string =>
-  `${countLabel(archive.chars, "character")}, ${countLabel(archive.lines, "line")}`;
+export const savedFileSize = (archive: SubagentReportArchive): string => `${countLabel(archive.chars, "character")}, ${countLabel(archive.lines, "line")}`;
 
-const savedFileText = (label: string, archive: SubagentReportArchive): string =>
-  `${label}: ${sanitizeTerminalLine(archive.path)} (${savedFileSize(archive)})`;
+const savedFileText = (label: string, archive: SubagentReportArchive): string => `${label}: ${sanitizeTerminalLine(archive.path)} (${savedFileSize(archive)})`;
 
-/**
- * The one pointer to a saved report, wherever a report reaches a parent, such as
- * `Read the full report: <path> (5,120 characters, 120 lines)`.
- */
+/** The one pointer to a saved report, wherever a report reaches a parent, such as `Read the full report: <path> (5,120 characters, 120 lines)`. */
 export const reportFileText = (archive: SubagentReportArchive): string =>
-  savedFileText(
-    archive.complete ? "Read the full report" : "Read the report, cut at the 1 MB archive limit",
-    archive,
-  );
+  savedFileText(archive.complete ? "Read the full report" : "Read the report, cut at the 1 MB archive limit", archive);
 
 /** The pointer to a failure too long to preview, such as `Read the full failure: <path> (…)`. */
-export const failureFileText = (archive: SubagentReportArchive): string =>
-  savedFileText("Read the full failure", archive);
+export const failureFileText = (archive: SubagentReportArchive): string => savedFileText("Read the full failure", archive);
 
 /** How much of a cut report the run kept in memory, such as `16,384 of 90,000 characters kept`. */
 export const reportTruncationText = (truncation: SubagentReportTruncation): string =>
@@ -175,18 +132,12 @@ export const unsavedReportNote = (truncation: SubagentReportTruncation | undefin
   `[No report file was saved, so the report is inline${truncation ? `; ${reportTruncationText(truncation)}` : ""}.]`;
 
 const isValidUsage = (usage: SubagentUsage): boolean =>
-  Arr.every(
-    [usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.totalTokens],
-    (value) => Number.isSafeInteger(value) && value >= 0,
-  ) &&
+  Arr.every([usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.totalTokens], (value) => Number.isSafeInteger(value) && value >= 0) &&
   (usage.cost === undefined || (Number.isFinite(usage.cost) && usage.cost >= 0));
 
 export const addUsage = (left: SubagentUsage, right: SubagentUsage): SubagentUsage => {
   if (!isValidUsage(right)) return left;
-  const cost =
-    left.cost === undefined && right.cost === undefined
-      ? undefined
-      : (left.cost ?? 0) + (right.cost ?? 0);
+  const cost = left.cost === undefined && right.cost === undefined ? undefined : (left.cost ?? 0) + (right.cost ?? 0);
   const combined: SubagentUsage = {
     input: left.input + right.input,
     output: left.output + right.output,
@@ -194,9 +145,7 @@ export const addUsage = (left: SubagentUsage, right: SubagentUsage): SubagentUsa
     cacheWrite: left.cacheWrite + right.cacheWrite,
     totalTokens: left.totalTokens + right.totalTokens,
     ...(cost !== undefined && { cost }),
-    ...((right.contextPercent ?? left.contextPercent) !== undefined && {
-      contextPercent: right.contextPercent ?? left.contextPercent,
-    }),
+    ...((right.contextPercent ?? left.contextPercent) !== undefined && { contextPercent: right.contextPercent ?? left.contextPercent }),
   };
   return isValidUsage(combined) ? combined : left;
 };

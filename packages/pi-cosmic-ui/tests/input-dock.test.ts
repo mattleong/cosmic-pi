@@ -2,12 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createInputDock } from "../src/boundary/host-input-dock.ts";
 import { fakeCustomSurfaceHost } from "../src/testing/custom-surface.ts";
 
-const component = () => ({
-  focused: false,
-  render: () => ["panel"],
-  invalidate: vi.fn(),
-  handleInput: vi.fn(),
-});
+const component = () => ({ focused: false, render: () => ["panel"], invalidate: vi.fn(), handleInput: vi.fn() });
 
 describe("input dock ownership", () => {
   it("forwards keyboard focus while drawing only in the widget", () => {

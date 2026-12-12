@@ -3,31 +3,17 @@ import * as Match from "effect/Match";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import { getSettingsListTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import {
-  createSettingsChoiceSubmenu,
-  createSettingsGroupSubmenu,
-  managerSettingsTheme,
-} from "pi-cosmic-ui/manager/settings-surface";
+import { createSettingsChoiceSubmenu, createSettingsGroupSubmenu, managerSettingsTheme } from "pi-cosmic-ui/manager/settings-surface";
 import { type Component, type SettingItem } from "@earendil-works/pi-tui";
 import { bundledThemes } from "shiki/themes";
 import { ON_OFF_VALUES, formatOnOff } from "../../config/values";
-import {
-  ALL_CODE_PREVIEW_TOOLS,
-  parseToolToggleId,
-  toolToggleId,
-  type CodePreviewToolName,
-} from "../../tools/names";
+import { ALL_CODE_PREVIEW_TOOLS, parseToolToggleId, toolToggleId, type CodePreviewToolName } from "../../tools/names";
 import type { ToolPreviewSetting } from "../../tools/policy";
 import { SETTING_ITEM_DEFINITIONS } from "./registry";
-import {
-  formatToolOwner,
-  getCodePreviewToolStatuses,
-  type CodePreviewToolStatus,
-} from "../../tools/status";
+import { formatToolOwner, getCodePreviewToolStatuses, type CodePreviewToolStatus } from "../../tools/status";
 
 /** A submenu's list theme: the surface's own when it has one, else the host's. */
-export const settingsListTheme = (theme: Theme | undefined) =>
-  theme ? managerSettingsTheme(theme) : getSettingsListTheme();
+export const settingsListTheme = (theme: Theme | undefined) => (theme ? managerSettingsTheme(theme) : getSettingsListTheme());
 
 /** The `Enabled tools` list: a toggle per tool, read-only where a setting or owner decides. */
 export function createToolPreviewSettingsSubmenu(
@@ -57,17 +43,6 @@ export function createToolPreviewSettingsSubmenu(
 
 export const ENABLED_TOOLS_LABEL = "Enabled tools";
 
-/** Whether a tool's preview is in effect: owned elsewhere it's off, and needed by a setting it's on. */
-function toolPreviewInEffect(
-  tool: CodePreviewToolName,
-  enabledTools: ReadonlySet<CodePreviewToolName>,
-  statuses: ReadonlyMap<CodePreviewToolName, CodePreviewToolStatus>,
-  required: ReadonlyMap<CodePreviewToolName, ToolPreviewSetting>,
-): boolean {
-  if (statuses.get(tool)?.state === "skipped-conflict") return false;
-  return required.has(tool) || enabledTools.has(tool);
-}
-
 /** The `Enabled tools` value: how many tool previews are in effect, as the list shows them. */
 export function enabledToolsSummary(
   enabledTools: ReadonlySet<CodePreviewToolName>,
@@ -75,8 +50,9 @@ export function enabledToolsSummary(
   required: ReadonlyMap<CodePreviewToolName, ToolPreviewSetting>,
 ): string {
   const total = ALL_CODE_PREVIEW_TOOLS.length;
-  const count = Arr.filter(ALL_CODE_PREVIEW_TOOLS, (tool) =>
-    toolPreviewInEffect(tool, enabledTools, statuses, required),
+  const count = Arr.filter(
+    ALL_CODE_PREVIEW_TOOLS,
+    (tool) => statuses.get(tool)?.state !== "skipped-conflict" && (required.has(tool) || enabledTools.has(tool)),
   ).length;
   return count === 0 ? "none" : count === total ? "all" : `${count} of ${total}`;
 }
@@ -104,12 +80,7 @@ function createToolToggleItems(
     const status = statuses.get(tool);
     if (status?.state === "skipped-conflict") {
       const owner = formatToolOwner(status.owner);
-      return {
-        id,
-        label: tool,
-        description: `${owner} owns this tool, so its preview stays off.`,
-        currentValue: `off (${owner})`,
-      };
+      return { id, label: tool, description: `${owner} owns this tool, so its preview stays off.`, currentValue: `off (${owner})` };
     }
     const setting = required.get(tool);
     if (setting !== undefined) {
@@ -126,21 +97,11 @@ function createToolToggleItems(
       Match.when("unavailable", () => "Tool is not available; previews never enable it."),
       Match.orElse(() => TOOL_PREVIEW_PURPOSES[tool]),
     );
-    return {
-      id,
-      label: tool,
-      description,
-      currentValue: formatOnOff(enabledTools.has(tool)),
-      values: [...ON_OFF_VALUES],
-    };
+    return { id, label: tool, description, currentValue: formatOnOff(enabledTools.has(tool)), values: [...ON_OFF_VALUES] };
   });
 }
 
-export function createThemeSelectSubmenu(
-  currentTheme: string,
-  done: (selectedValue?: string) => void,
-  theme: Theme | undefined,
-): Component {
+export function createThemeSelectSubmenu(currentTheme: string, done: (selectedValue?: string) => void, theme: Theme | undefined): Component {
   return createSettingsChoiceSubmenu({
     title: "Syntax theme",
     description: "Shiki theme for code previews.",

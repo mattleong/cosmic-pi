@@ -1,23 +1,12 @@
 import { fileURLToPath } from "node:url";
-import {
-  createAgentSession,
-  createCodemodeExtension,
-  SessionManager,
-  type ExtensionUIContext,
-} from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createCodemodeExtension, SessionManager, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import { step } from "pi-cosmic-core/testing";
-import {
-  fauxAssistantMessage,
-  fauxModels,
-  fauxToolCall,
-  quietLoader,
-  quietSettings,
-} from "pi-cosmic-core/testing/sdk";
+import { fauxAssistantMessage, fauxModels, fauxToolCall, quietLoader, quietSettings } from "pi-cosmic-core/testing/sdk";
 import { vi } from "vitest";
 
 // Pi resolves the package directory through package.json's `pi.extensions`, as for an installed
@@ -25,13 +14,10 @@ import { vi } from "vitest";
 const packageDirectory = fileURLToPath(new URL("../..", import.meta.url));
 
 /**
- * A TUI-mode Pi session with native codemode and this package loaded from its directory. Call
- * `withoutRelayMarker` in the test file, since a subagent child's session has no questionnaire
- * tools; its env cleanup also restores the agent directory stubbed here.
+ * A TUI-mode Pi session with native codemode and this package loaded from its directory. Call `withoutRelayMarker` in the test file, since a subagent child's
+ * session has no questionnaire tools; its env cleanup also restores the agent directory stubbed here.
  */
-export const installedCodemodeSession = Effect.fn("installedCodemodeSession")(function* (
-  uiContext: ExtensionUIContext,
-) {
+export const installedCodemodeSession = Effect.fn("installedCodemodeSession")(function* (uiContext: ExtensionUIContext) {
   const fs = yield* FileSystem.FileSystem;
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "pi-ask-user-installed-" });
   vi.stubEnv("PI_CODING_AGENT_DIR", directory);
@@ -58,28 +44,19 @@ export const installedCodemodeSession = Effect.fn("installedCodemodeSession")(fu
     ),
     ({ session: created }) =>
       step(() => created.abort()).pipe(
-        Effect.andThen(
-          step(() => created.extensionRunner.emit({ type: "session_shutdown", reason: "quit" })),
-        ),
+        Effect.andThen(step(() => created.extensionRunner.emit({ type: "session_shutdown", reason: "quit" }))),
         Effect.ensuring(Effect.sync(() => created.dispose())),
       ),
   );
   yield* step(() => session.bindExtensions({ mode: "tui", uiContext }));
   // One model turn that runs `code` as a codemode script and returns its tool result.
   const run = Effect.fn("installedCodemodeSession.run")(function* (code: string) {
-    fake.setResponses([
-      fauxAssistantMessage(fauxToolCall("codemode", { code }), { stopReason: "toolUse" }),
-      fauxAssistantMessage("Script finished"),
-    ]);
+    fake.setResponses([fauxAssistantMessage(fauxToolCall("codemode", { code }), { stopReason: "toolUse" }), fauxAssistantMessage("Script finished")]);
     yield* step(() => session.prompt("Run the script"));
     const message = Option.getOrUndefined(
-      Arr.findLast(
-        session.agent.state.messages,
-        (candidate) => candidate.role === "toolResult" && candidate.toolName === "codemode",
-      ),
+      Arr.findLast(session.agent.state.messages, (candidate) => candidate.role === "toolResult" && candidate.toolName === "codemode"),
     );
-    if (message?.role !== "toolResult")
-      return yield* Effect.die(new Error("The agent loop returned no codemode result."));
+    if (message?.role !== "toolResult") return yield* Effect.die(new Error("The agent loop returned no codemode result."));
     const text = Fn.pipe(
       message.content,
       Arr.filter((part) => part.type === "text"),

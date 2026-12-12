@@ -11,8 +11,8 @@ import { runIdFixture, view } from "../fixtures/run-view.ts";
 import { renderOnlyTool } from "./fixtures/tool-harness.ts";
 
 /**
- * Compact style's collapsed rule: a row is its heading, then one line per error, warning, or
- * pending question, and everything else waits for expansion, which shows each fact once.
+ * Compact style's collapsed rule: a row is its heading, then one line per error, warning, or pending question, and everything else waits for expansion, which
+ * shows each fact once.
  */
 
 const REPORT = "REPORT_SENTINEL: three stale references\n- docs/auth.md:42";
@@ -27,24 +27,9 @@ afterEach(() => restore());
 
 const tool = (name: string, panel = false) => renderOnlyTool(name, { panel });
 
-const finished = view({
-  id: runIdFixture(1),
-  name: "auth-review",
-  state: "completed",
-  finalText: REPORT,
-  startedAt: 1,
-  endedAt: 2,
-});
-const failed = view({
-  id: runIdFixture(2),
-  name: "db-migration",
-  state: "failed",
-  error: FAILURE,
-  startedAt: 1,
-  endedAt: 2,
-});
-const running = (id: number, name: string): SubagentRunView =>
-  view({ id: runIdFixture(id), name, state: "running", startedAt: 1 });
+const finished = view({ id: runIdFixture(1), name: "auth-review", state: "completed", finalText: REPORT, startedAt: 1, endedAt: 2 });
+const failed = view({ id: runIdFixture(2), name: "db-migration", state: "failed", error: FAILURE, startedAt: 1, endedAt: 2 });
+const running = (id: number, name: string): SubagentRunView => view({ id: runIdFixture(id), name, state: "running", startedAt: 1 });
 
 const occurrences = (text: string, part: string): number => Str.split(text, part).length - 1;
 
@@ -75,29 +60,18 @@ const settledRow = (
 const text = (value: string): RowResult["content"] => [{ type: "text", text: value }];
 
 /** The rows beneath a collapsed heading, each led by a problem's glyph. */
-const problemLines = (rows: ReadonlyArray<string>): ReadonlyArray<string> =>
-  Arr.map(rows.slice(1), (row) => Str.trim(row));
+const problemLines = (rows: ReadonlyArray<string>): ReadonlyArray<string> => Arr.map(rows.slice(1), (row) => Str.trim(row));
 
 describe("collapsed compact tool rows", () => {
   it("settle a wait to one row and one line per failed or asking run, its reports behind expansion", () => {
-    const asking = view({
-      id: runIdFixture(3),
-      name: "schema-check",
-      state: "waiting_for_parent",
-      question: { requestId: "q-1", message: QUESTION },
-    });
+    const asking = view({ id: runIdFixture(3), name: "schema-check", state: "waiting_for_parent", question: { requestId: "q-1", message: QUESTION } });
     const runs = [finished, failed, asking];
     const { collapsed, expanded } = settledRow(
       "agent_await",
       { runIds: Arr.map(runs, (run) => run.id) },
       {
         content: text("await output"),
-        details: awaitDetails({
-          runs,
-          awaitedRunIds: Arr.map(runs, (run) => run.id),
-          awaitUntil: "all_finished",
-          attentionRequired: true,
-        }),
+        details: awaitDetails({ runs, awaitedRunIds: Arr.map(runs, (run) => run.id), awaitUntil: "all_finished", attentionRequired: true }),
       },
     );
     expect(collapsed).toHaveLength(3);
@@ -118,19 +92,10 @@ describe("collapsed compact tool rows", () => {
     const args = { runIds: Arr.map(runs, (run) => run.id) };
     const progress = (panel: boolean, state: "running" | "completed") => {
       const harness = createToolPresentationHarness(tool("agent_await", panel), { width: 140 });
-      const shown = Arr.map(runs, (run) =>
-        state === "completed" ? { ...run, state, finalText: "Done.", endedAt: 2 } : run,
-      );
+      const shown = Arr.map(runs, (run) => (state === "completed" ? { ...run, state, finalText: "Done.", endedAt: 2 } : run));
       harness.call(args, { executionStarted: true });
       harness.result(
-        {
-          content: text("Waiting."),
-          details: awaitDetails({
-            runs: shown,
-            awaitedRunIds: args.runIds,
-            awaitUntil: "all_finished",
-          }),
-        },
+        { content: text("Waiting."), details: awaitDetails({ runs: shown, awaitedRunIds: args.runIds, awaitUntil: "all_finished" }) },
         { isPartial: state === "running" },
       );
       return Arr.map(harness.render(140), (row) => stripAnsi(row));
@@ -159,10 +124,7 @@ describe("collapsed compact tool rows", () => {
     const { collapsed, expanded } = settledRow(
       "agent_read",
       { agentIds: [failed.id] },
-      {
-        content: text("read output"),
-        details: readDetails({ agents: [readout], missingIds: [] }, () => FAILURE, 0),
-      },
+      { content: text("read output"), details: readDetails({ agents: [readout], missingIds: [] }, () => FAILURE, 0) },
     );
     expect(collapsed).toHaveLength(1);
     expect(occurrences(expanded, "Disk is full")).toBe(1);
@@ -174,13 +136,7 @@ describe("collapsed compact tool rows", () => {
     const { collapsed, expanded } = settledRow(
       "agent_read",
       {},
-      {
-        content: text("list output"),
-        details: listDetails(
-          { agents: Arr.map(listed, (run) => runListEntry(run, MAIN_AGENT_ID)) },
-          0,
-        ),
-      },
+      { content: text("list output"), details: listDetails({ agents: Arr.map(listed, (run) => runListEntry(run, MAIN_AGENT_ID)) }, 0) },
     );
     expect(collapsed).toHaveLength(1);
     for (const run of listed) {

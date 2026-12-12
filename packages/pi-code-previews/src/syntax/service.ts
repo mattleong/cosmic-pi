@@ -7,30 +7,13 @@ import * as Semaphore from "effect/Semaphore";
 import { acquireProjectionOwnership } from "../shared/projection-ownership";
 import { disposeShikiHighlighter, ShikiAdapter, type ShikiHighlighter } from "../boundary/shiki";
 import { acquireSyntaxIngress } from "./ingress";
-import {
-  clearSyntaxProjection,
-  publishSyntaxProjection,
-  type CodePreviewSyntaxSnapshot,
-} from "./projection";
+import { clearSyntaxProjection, publishSyntaxProjection, type CodePreviewSyntaxSnapshot } from "./projection";
 import { discardShikiRenderCache } from "./render";
 
-const PRELOADED_SHIKI_LANGUAGES = [
-  "bash",
-  "typescript",
-  "tsx",
-  "javascript",
-  "jsx",
-  "json",
-  "markdown",
-  "diff",
-  "yaml",
-] as const;
+const PRELOADED_SHIKI_LANGUAGES = ["bash", "typescript", "tsx", "javascript", "jsx", "json", "markdown", "diff", "yaml"] as const;
 
 type InitializationOutcome = "Completed" | "Interrupted";
-type InitializationFlight = {
-  readonly theme: string;
-  readonly done: Deferred.Deferred<InitializationOutcome>;
-};
+type InitializationFlight = { readonly theme: string; readonly done: Deferred.Deferred<InitializationOutcome> };
 type SyntaxState = {
   readonly highlighter: ShikiHighlighter | undefined;
   readonly theme: string | undefined;
@@ -43,10 +26,6 @@ type SyntaxState = {
   readonly statusVersion: number;
   readonly closed: boolean;
 };
-type InitializeDecision =
-  | { readonly tag: "Ready" | "Start"; readonly superseded: InitializationFlight | undefined }
-  | { readonly tag: "Await"; readonly done: Deferred.Deferred<InitializationOutcome> };
-
 interface CodePreviewSyntaxServiceContract {
   readonly initialize: (theme: string) => Effect.Effect<void>;
 }
@@ -75,15 +54,12 @@ const withoutEntry = (entries: ReadonlySet<string>, entry: string): ReadonlySet<
 
 const releaseHighlighter = (highlighter: ShikiHighlighter | undefined): Effect.Effect<void> => {
   if (!highlighter) return Effect.void;
-  return Effect.sync(() => discardShikiRenderCache(highlighter)).pipe(
-    Effect.andThen(disposeShikiHighlighter(highlighter)),
-  );
+  return Effect.sync(() => discardShikiRenderCache(highlighter)).pipe(Effect.andThen(disposeShikiHighlighter(highlighter)));
 };
 
-export class CodePreviewSyntaxService extends Context.Service<
-  CodePreviewSyntaxService,
-  CodePreviewSyntaxServiceContract
->()("pi-code-previews/syntax/service/CodePreviewSyntaxService") {
+export class CodePreviewSyntaxService extends Context.Service<CodePreviewSyntaxService, CodePreviewSyntaxServiceContract>()(
+  "pi-code-previews/syntax/service/CodePreviewSyntaxService",
+) {
   static readonly layer = Layer.effect(
     this,
     Effect.gen(function* () {
@@ -107,199 +83,126 @@ export class CodePreviewSyntaxService extends Context.Service<
       const state = yield* Ref.make(initial);
       const highlighterLifecycle = yield* Semaphore.make(1);
 
-      const publish = (current: SyntaxState) =>
-        publishSyntaxProjection(owner, syntaxSnapshot(current));
+      const publish = (current: SyntaxState) => publishSyntaxProjection(owner, syntaxSnapshot(current));
       publish(initial);
 
-      const modify = <A>(transition: (current: SyntaxState) => readonly [A, SyntaxState]) =>
+      // Apply a patch and publish its snapshot in the same Ref transaction.
+      // Admission updates pending work without advancing the settled status version.
+      const modify = <A>(transition: (current: SyntaxState) => readonly [A, Partial<SyntaxState>?], settled = true) =>
         Ref.modify(state, (current) => {
-          const result = transition(current);
-          if (result[1] !== current) publish(result[1]);
-          return result;
+          const [value, patch] = transition(current);
+          if (!patch) return [value, current];
+          const next = { ...current, statusVersion: current.statusVersion + Number(settled), ...patch };
+          publish(next);
+          return [value, next];
         });
 
-      const dispose = highlighterLifecycle.withPermit(
-        modify((current) => [
-          current.highlighter,
-          {
-            ...initial,
-            generation: current.generation + 1,
-            statusVersion: current.statusVersion + 1,
-            closed: true,
-          },
-        ]).pipe(Effect.flatMap(releaseHighlighter)),
-      );
+      const replace = (replacement?: { flight: InitializationFlight; next: ShikiHighlighter }) =>
+        highlighterLifecycle.withPermit(
+          modify((current) => {
+            const generation = current.generation + 1;
+            if (!replacement) return [current.highlighter, { ...initial, generation, closed: true, statusVersion: current.statusVersion + 1 }];
+            const { flight, next } = replacement;
+            if (current.initialization !== flight) return [next];
+            return [
+              current.highlighter,
+              {
+                highlighter: next,
+                theme: flight.theme,
+                generation,
+                initialization: undefined,
+                loadedLanguages: new Set(PRELOADED_SHIKI_LANGUAGES),
+                pendingLanguages: new Set(),
+                failedThemes: withoutEntry(current.failedThemes, flight.theme),
+              },
+            ];
+          }).pipe(Effect.flatMap(releaseHighlighter)),
+        );
 
       // Masked so a flight registered in state always reaches the handlers that settle its waiters,
       // and a created highlighter is always committed or released. Waiting on another flight and
       // creation stay interruptible; the commit is not, so it waits out a language load in flight.
-      const initialize: (theme: string) => Effect.Effect<void> = Effect.fn(
-        "CodePreviewShiki.initialize",
-      )((theme: string) =>
+      const initialize: (theme: string) => Effect.Effect<void> = Effect.fn("CodePreviewShiki.initialize")((theme: string) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
-            const flight: InitializationFlight = {
-              theme,
-              done: yield* Deferred.make<InitializationOutcome>(),
-            };
-            const decision = yield* modify<InitializeDecision>((current) => {
+            const flight = { theme, done: yield* Deferred.make<InitializationOutcome>() };
+            const decision = yield* modify<{ start: boolean; pending: InitializationFlight | undefined; wait?: true }>((current) => {
               const pending = current.initialization;
-              if (current.closed) return [{ tag: "Ready", superseded: undefined }, current];
+              if (current.closed) return [{ start: false, pending: undefined }];
               if (current.highlighter && current.theme === theme)
-                return [
-                  { tag: "Ready", superseded: pending },
-                  pending ? { ...current, initialization: undefined } : current,
-                ];
-              if (pending?.theme === theme) return [{ tag: "Await", done: pending.done }, current];
-              return [
-                { tag: "Start", superseded: pending },
-                { ...current, initialization: flight },
-              ];
-            });
-            if (decision.tag === "Await") {
-              const outcome = yield* restore(Deferred.await(decision.done));
-              if (outcome === "Interrupted") return yield* restore(initialize(theme));
-              return undefined;
+                return pending ? [{ start: false, pending }, { initialization: undefined }] : [{ start: false, pending }];
+              if (pending?.theme === theme) return [{ start: false, pending, wait: true }];
+              return [{ start: true, pending }, { initialization: flight }];
+            }, false);
+            const { pending } = decision;
+            if (pending && decision.wait) {
+              const outcome = yield* restore(Deferred.await(pending.done));
+              if (outcome === "Interrupted") yield* restore(initialize(theme));
+              return;
             }
-            if (decision.superseded) yield* Deferred.succeed(decision.superseded.done, "Completed");
-            if (decision.tag === "Ready") return undefined;
+            if (pending) yield* Deferred.succeed(pending.done, "Completed");
+            if (!decision.start) return;
 
-            const clearFlight = modify((current) =>
-              current.initialization === flight
-                ? [
-                    true,
-                    {
-                      ...current,
-                      initialization: undefined,
-                      statusVersion: current.statusVersion + 1,
-                    },
-                  ]
-                : [false, current],
-            );
-            const recordFailure = modify((current) => {
+            // Remember even a superseded failure, without cancelling a newer flight.
+            const failure = modify((current) => {
               const owned = current.initialization === flight;
-              const repeated = current.failedThemes.has(theme);
-              if (repeated && !owned) return [false, current];
-              return [
-                !repeated,
-                {
-                  ...current,
-                  initialization: owned ? undefined : current.initialization,
-                  failedThemes: repeated
-                    ? current.failedThemes
-                    : new Set(current.failedThemes).add(theme),
-                  statusVersion: repeated ? current.statusVersion : current.statusVersion + 1,
-                },
-              ];
+              if (current.failedThemes.has(theme)) return owned ? [false, { initialization: undefined, statusVersion: current.statusVersion }] : [false];
+              return [true, { ...(owned && { initialization: undefined }), failedThemes: new Set(current.failedThemes).add(theme) }];
             });
-            return yield* restore(adapter.create(theme, PRELOADED_SHIKI_LANGUAGES)).pipe(
+            const interrupt = modify((current) =>
+              current.initialization === flight ? ["Interrupted" as const, { initialization: undefined }] : ["Completed" as const],
+            );
+            yield* restore(adapter.create(theme, PRELOADED_SHIKI_LANGUAGES)).pipe(
               Effect.matchEffect({
+                onSuccess: (next) => replace({ flight, next }),
                 onFailure: () =>
-                  recordFailure.pipe(
-                    Effect.flatMap((firstFailure) =>
-                      firstFailure
-                        ? Effect.logWarning(
-                            "Shiki failed to initialize; code previews will use plain text.",
-                          )
-                        : Effect.void,
-                    ),
-                  ),
-                onSuccess: (next) =>
-                  highlighterLifecycle.withPermit(
-                    modify((current) =>
-                      current.initialization !== flight
-                        ? [next, current]
-                        : [
-                            current.highlighter,
-                            {
-                              ...current,
-                              highlighter: next,
-                              theme,
-                              generation: current.generation + 1,
-                              initialization: undefined,
-                              loadedLanguages: new Set(PRELOADED_SHIKI_LANGUAGES),
-                              pendingLanguages: new Set(),
-                              failedThemes: withoutEntry(current.failedThemes, theme),
-                              statusVersion: current.statusVersion + 1,
-                            },
-                          ],
-                    ).pipe(Effect.flatMap(releaseHighlighter)),
+                  failure.pipe(
+                    Effect.flatMap((first) => (first ? Effect.logWarning("Shiki failed to initialize; code previews will use plain text.") : Effect.void)),
                   ),
               }),
               Effect.onInterrupt(() =>
-                clearFlight.pipe(
-                  Effect.flatMap((owned) =>
-                    Deferred.succeed(flight.done, owned ? "Interrupted" : "Completed"),
-                  ),
+                interrupt.pipe(
+                  Effect.flatMap((outcome) => Deferred.succeed(flight.done, outcome)),
                   Effect.asVoid,
                 ),
               ),
               Effect.ensuring(Deferred.succeed(flight.done, "Completed")),
-              Effect.withSpan("pi-code-previews.shiki.initialize", {
-                attributes: { operation: "initialize" },
-              }),
+              Effect.withSpan("pi-code-previews.shiki.initialize", { attributes: { operation: "initialize" } }),
             );
           }),
         ),
       );
 
-      const requestLanguage = Effect.fn("CodePreviewShiki.requestLanguage")(function* (
-        language: string,
-      ) {
-        const generation = yield* modify((current) =>
-          !current.highlighter ||
-          current.loadedLanguages.has(language) ||
-          current.pendingLanguages.has(language) ||
-          current.failedLanguages.has(language)
-            ? [undefined, current]
-            : [
-                current.generation,
-                { ...current, pendingLanguages: new Set(current.pendingLanguages).add(language) },
-              ],
+      const requestLanguage = Effect.fn("CodePreviewShiki.requestLanguage")(function* (language: string) {
+        const generation = yield* modify(
+          (current) =>
+            !current.highlighter || current.loadedLanguages.has(language) || current.pendingLanguages.has(language) || current.failedLanguages.has(language)
+              ? [undefined]
+              : [current.generation, { pendingLanguages: new Set(current.pendingLanguages).add(language) }],
+          false,
         );
         if (generation === undefined) return;
         const succeeded = yield* Ref.get(state).pipe(
           Effect.flatMap((current) =>
-            current.generation === generation && current.highlighter
-              ? adapter.loadLanguage(current.highlighter, language)
-              : Effect.void,
+            current.generation === generation && current.highlighter ? adapter.loadLanguage(current.highlighter, language) : Effect.void,
           ),
           highlighterLifecycle.withPermits(1),
           Effect.isSuccess,
         );
+        const key = succeeded ? "loadedLanguages" : "failedLanguages";
         yield* modify((current) =>
           current.generation !== generation
-            ? [undefined, current]
-            : [
-                undefined,
-                {
-                  ...current,
-                  loadedLanguages: succeeded
-                    ? new Set(current.loadedLanguages).add(language)
-                    : current.loadedLanguages,
-                  pendingLanguages: withoutEntry(current.pendingLanguages, language),
-                  failedLanguages: succeeded
-                    ? current.failedLanguages
-                    : new Set(current.failedLanguages).add(language),
-                  statusVersion: current.statusVersion + 1,
-                },
-              ],
+            ? [undefined]
+            : [undefined, { [key]: new Set(current[key]).add(language), pendingLanguages: withoutEntry(current.pendingLanguages, language) }],
         );
       });
 
-      const requestInitialize = (theme: string): Effect.Effect<void> =>
-        Ref.get(state).pipe(
-          Effect.flatMap((current) =>
-            current.failedThemes.has(theme) ? Effect.void : initialize(theme),
-          ),
-        );
-
       const ingress = yield* acquireSyntaxIngress(owner, {
-        initialize: requestInitialize,
+        initialize: (theme) => Ref.get(state).pipe(Effect.flatMap((current) => (current.failedThemes.has(theme) ? Effect.void : initialize(theme)))),
         language: requestLanguage,
       });
 
-      yield* Effect.addFinalizer(() => ingress.shutdown.pipe(Effect.andThen(dispose)));
+      yield* Effect.addFinalizer(() => ingress.shutdown.pipe(Effect.andThen(replace())));
       return CodePreviewSyntaxService.of({ initialize });
     }),
   );

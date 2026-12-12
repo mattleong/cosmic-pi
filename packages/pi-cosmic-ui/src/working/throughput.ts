@@ -24,8 +24,7 @@ export const createThroughputMeter = () => {
       current = { startedAt: at, characters: 0 };
     },
     output(characters: number): void {
-      if (current && Number.isSafeInteger(characters) && characters > 0)
-        current.characters += characters;
+      if (current && Number.isSafeInteger(characters) && characters > 0) current.characters += characters;
     },
     finish(at: number, outputTokens: number | undefined): void {
       const call = current;
@@ -34,21 +33,11 @@ export const createThroughputMeter = () => {
       const milliseconds = at - call.startedAt;
       const tokens = completedTokens + outputTokens;
       const duration = completedMilliseconds + milliseconds;
-      if (
-        outputTokens <= 0 ||
-        milliseconds <= 0 ||
-        !Number.isSafeInteger(tokens) ||
-        !Number.isFinite(duration) ||
-        rate(tokens, duration) === undefined
-      )
-        return;
+      if (outputTokens <= 0 || milliseconds <= 0 || !Number.isSafeInteger(tokens) || !Number.isFinite(duration) || rate(tokens, duration) === undefined) return;
       completedTokens = tokens;
       completedMilliseconds = duration;
     },
-    /**
-     * Reported only while a provider call is streaming; between calls, such as while a tool runs,
-     * no tokens flow and a rate would mislead.
-     */
+    /** Reported only while a provider call is streaming; between calls, such as while a tool runs, no tokens flow and a rate would mislead. */
     rate(at: number): ThroughputRate | undefined {
       if (!current) return undefined;
       if (at - current.startedAt >= 1_000) {
@@ -56,9 +45,7 @@ export const createThroughputMeter = () => {
         if (live !== undefined) return { kind: "live", tokensPerSecond: live };
       }
       const completed = rate(completedTokens, completedMilliseconds);
-      return completed === undefined
-        ? undefined
-        : { kind: "completed", tokensPerSecond: completed };
+      return completed === undefined ? undefined : { kind: "completed", tokensPerSecond: completed };
     },
   };
 };

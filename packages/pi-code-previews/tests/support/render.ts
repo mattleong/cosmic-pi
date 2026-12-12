@@ -1,8 +1,4 @@
-import {
-  createReadToolDefinition,
-  type AgentToolResult,
-  type MessageRenderer,
-} from "@earendil-works/pi-coding-agent";
+import { createReadToolDefinition, type AgentToolResult, type MessageRenderer } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
@@ -25,10 +21,10 @@ export function renderComponent(component: Component, width = 100): string {
 
 export { getTextContent as resultText } from "../../src/tools/data/results";
 
-export const textResult = <Details = undefined>(
-  text: string,
-  details?: Details,
-): AgentToolResult<Details | undefined> => ({ content: [{ type: "text", text }], details });
+export const textResult = <Details = undefined>(text: string, details?: Details): AgentToolResult<Details | undefined> => ({
+  content: [{ type: "text", text }],
+  details,
+});
 
 export const previewBodiesDisabled = {
   readContentPreview: false,
@@ -55,13 +51,7 @@ export function failingRenderer(failure: string, lines: string[] = []): () => Co
 export function compactChildren(
   entries: readonly CompactChild[],
   width = 80,
-  options: {
-    readonly all?: boolean;
-    readonly layout?: "tree" | "flat";
-    readonly timing?: boolean;
-    readonly total?: number;
-    readonly frame?: number;
-  } = {},
+  options: { readonly all?: boolean; readonly layout?: "tree" | "flat"; readonly timing?: boolean; readonly total?: number; readonly frame?: number } = {},
 ): string[] {
   const { layout = "tree", timing = true, total = entries.length } = options;
   return renderCompactChildren({ entries, total }, plainTheme, width, {
@@ -81,14 +71,11 @@ export const builtinRenderers = (name: BuiltinCompactTool, selfShell = false) =>
   });
 
 /** How many times `phrase` occurs in `text`. */
-export const occurrences = (text: string, phrase: string): number =>
-  Str.split(text, phrase).length - 1;
+export const occurrences = (text: string, phrase: string): number => Str.split(text, phrase).length - 1;
 
 /** Applies a collapsed style and row background for the test at hand. */
-export const applyRowStyle = (
-  style: CodePreviewSettings["toolCallCollapsedStyle"],
-  background: CodePreviewSettings["toolCallBackground"] = "off",
-) => applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallBackground: background });
+export const applyRowStyle = (style: CodePreviewSettings["toolCallCollapsedStyle"], background: CodePreviewSettings["toolCallBackground"] = "off") =>
+  applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallBackground: background });
 
 /** The policy and evidence defaults a builtin projection input starts from. */
 export const builtinProjectionPolicy = {
@@ -104,9 +91,8 @@ export const builtinProjectionPolicy = {
 type ReadDefinition = ReturnType<typeof createReadToolDefinition>;
 
 /**
- * A shell-wrapped tool for presentation tests: a `Demo call` heading, a `Demo result` body, the
- * given compact summary, and an expanded body that shows `Everything retained`, each replaceable.
- * The shell captures its mode when wrapping, so build the tool after applying settings.
+ * A shell-wrapped tool for presentation tests: a `Demo call` heading, a `Demo result` body, the given compact summary, and an expanded body that shows
+ * `Everything retained`, each replaceable. The shell captures its mode when wrapping, so build the tool after applying settings.
  */
 export const demoShellTool = (
   summary: (phase: string) => CompactSummary,
@@ -124,10 +110,7 @@ export const demoShellTool = (
     },
     {
       compactSummary: ({ phase }) => summary(phase),
-      expandedContent: {
-        renderCall: () => new Container(),
-        renderResult: parts.expandedResult ?? (() => new Text("Everything retained", 0, 0)),
-      },
+      expandedContent: { renderCall: () => new Container(), renderResult: parts.expandedResult ?? (() => new Text("Everything retained", 0, 0)) },
     },
   );
 
@@ -144,18 +127,9 @@ export const customMessage = (overrides: Partial<CustomMessage> = {}): CustomMes
 });
 
 /** The component a message renderer builds for a message, as Pi does each time it redraws one. */
-export const mountMessage = (
-  render: MessageRenderer,
-  expanded: boolean,
-  message: CustomMessage = customMessage(),
-): Component =>
-  render(message, { ...keybindingHintsFixture, expanded, outputPad: 1 }, plainTheme) ??
-  new Container();
+export const mountMessage = (render: MessageRenderer, expanded: boolean, message: CustomMessage = customMessage()): Component =>
+  render(message, { ...keybindingHintsFixture, expanded, outputPad: 1 }, plainTheme) ?? new Container();
 
 /** The rows a message renderer draws for a message, collapsed or expanded. */
-export const drawMessage = (
-  render: MessageRenderer,
-  expanded: boolean,
-  message: CustomMessage = customMessage(),
-  width = 80,
-): readonly string[] => mountMessage(render, expanded, message).render(width);
+export const drawMessage = (render: MessageRenderer, expanded: boolean, message: CustomMessage = customMessage(), width = 80): readonly string[] =>
+  mountMessage(render, expanded, message).render(width);

@@ -5,11 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import { JsonDocumentError, JsonDocumentStore, type JsonObject } from "pi-cosmic-core";
-import {
-  makeInMemoryDocuments,
-  type InMemoryDocuments,
-  provideBuiltLayer,
-} from "pi-cosmic-core/testing";
+import { makeInMemoryDocuments, type InMemoryDocuments, provideBuiltLayer } from "pi-cosmic-core/testing";
 import {
   SubagentConfigConflictError,
   SubagentConfigStore,
@@ -31,14 +27,11 @@ const AGENT = "/agent";
 const GLOBAL = `${AGENT}/pi-subagents.json`;
 const PROJECT = `${CWD}/${CONFIG_DIR_NAME}/pi-subagents.json`;
 
-const storeLayer = (documents: Layer.Layer<JsonDocumentStore>) =>
-  subagentConfigStoreLayer.pipe(Layer.provide(Layer.merge(documents, Path.layer)));
+const storeLayer = (documents: Layer.Layer<JsonDocumentStore>) => subagentConfigStoreLayer.pipe(Layer.provide(Layer.merge(documents, Path.layer)));
 
 const setup = (documents: Readonly<Record<string, JsonObject>> = {}) => {
   const memory = makeInMemoryDocuments(documents);
-  return SubagentConfigStore.use((store) => Effect.succeed({ memory, store })).pipe(
-    provideBuiltLayer(storeLayer(memory.layer)),
-  );
+  return SubagentConfigStore.use((store) => Effect.succeed({ memory, store })).pipe(provideBuiltLayer(storeLayer(memory.layer)));
 };
 
 const at = (scope: SubagentConfigScope, document?: JsonObject) => ({
@@ -55,26 +48,12 @@ const v6 = (profiles: JsonObject, rest: JsonObject = {}): JsonObject => ({
   ...rest,
 });
 
-const rejects = <A>(
-  attempt: Effect.Effect<A, SubagentConfigStoreError | SubagentConfigConflictError>,
-  operation: string,
-  path: string,
-  message?: string,
-) =>
+const rejects = <A>(attempt: Effect.Effect<A, SubagentConfigStoreError | SubagentConfigConflictError>, operation: string, path: string, message?: string) =>
   Effect.flip(attempt).pipe(
-    Effect.map((error) =>
-      expect(error).toMatchObject({
-        operation,
-        path,
-        ...(message !== undefined && { message: stringContaining(message) }),
-      }),
-    ),
+    Effect.map((error) => expect(error).toMatchObject({ operation, path, ...(message !== undefined && { message: stringContaining(message) }) })),
   );
 
-const conflicts = <A>(
-  attempt: Effect.Effect<A, SubagentConfigStoreError | SubagentConfigConflictError>,
-  path: string,
-) =>
+const conflicts = <A>(attempt: Effect.Effect<A, SubagentConfigStoreError | SubagentConfigConflictError>, path: string) =>
   Effect.flip(attempt).pipe(
     Effect.map((error) => {
       expect(error).toBeInstanceOf(SubagentConfigConflictError);
@@ -82,44 +61,31 @@ const conflicts = <A>(
     }),
   );
 
-const writes = (memory: InMemoryDocuments) =>
-  Arr.filter(memory.operations, (operation) => /^(modify|write):/u.test(operation));
+const writes = (memory: InMemoryDocuments) => Arr.filter(memory.operations, (operation) => /^(modify|write):/u.test(operation));
 
 describe("SubagentConfigStore activation", () => {
-  it.effect(
-    "fails a route with an unknown candidate key closed in every scope without load writes",
-    () =>
-      Effect.gen(function* () {
-        const local = declaredCandidate("openai/local");
-        const invalid = declaredCandidate("openai/invalid", { host: "local" });
-        for (const scope of ["global", "project"] as const)
-          for (const invalidFirst of [true, false]) {
-            const raw = v6({
-              worker: invalidFirst ? [invalid, local] : [local, invalid],
-              explorer: local,
-            });
-            const { memory, store } = yield* setup(
-              scope === "global"
-                ? { [GLOBAL]: raw }
-                : { [GLOBAL]: v6({ worker: local }), [PROJECT]: raw },
-            );
-            const config = yield* store.load(CWD, AGENT, scope === "project");
-            expect(config.profiles.worker.candidates).toEqual([]);
-            expect(config.profileSources.worker).toBe(`${scope}-invalid`);
-            expect(config.profiles.explorer.candidates[0]?.model).toBe("openai/local");
-            expect(config.profileSources.explorer).toBe(scope);
-            expect(writes(memory)).toEqual([]);
-          }
-      }),
+  it.effect("fails a route with an unknown candidate key closed in every scope without load writes", () =>
+    Effect.gen(function* () {
+      const local = declaredCandidate("openai/local");
+      const invalid = declaredCandidate("openai/invalid", { host: "local" });
+      for (const scope of ["global", "project"] as const)
+        for (const invalidFirst of [true, false]) {
+          const raw = v6({ worker: invalidFirst ? [invalid, local] : [local, invalid], explorer: local });
+          const { memory, store } = yield* setup(scope === "global" ? { [GLOBAL]: raw } : { [GLOBAL]: v6({ worker: local }), [PROJECT]: raw });
+          const config = yield* store.load(CWD, AGENT, scope === "project");
+          expect(config.profiles.worker.candidates).toEqual([]);
+          expect(config.profileSources.worker).toBe(`${scope}-invalid`);
+          expect(config.profiles.explorer.candidates[0]?.model).toBe("openai/local");
+          expect(config.profileSources.explorer).toBe(scope);
+          expect(writes(memory)).toEqual([]);
+        }
+    }),
   );
 
   it.effect("loads routes with nesting defaults and project inheritance", () =>
     Effect.gen(function* () {
       const worker = declaredCandidate("openai/worker", { writeIntent: "writer" });
-      const { store } = yield* setup({
-        [GLOBAL]: v6({ worker }),
-        [PROJECT]: { version: 6 },
-      });
+      const { store } = yield* setup({ [GLOBAL]: v6({ worker }), [PROJECT]: { version: 6 } });
       const config = yield* store.load(CWD, AGENT, true);
       expect(config.profiles.worker).toEqual({ candidates: [worker] });
       expect(config.profileSources.worker).toBe("global");
@@ -127,30 +93,24 @@ describe("SubagentConfigStore activation", () => {
     }),
   );
 
-  it.effect(
-    "never reads an untrusted project, and a trusted project's invalid mode isolates writers",
-    () =>
-      Effect.gen(function* () {
-        const { memory, store } = yield* setup({
-          [GLOBAL]: { version: 6, writerWorkspaceMode: "shared-checkout" },
-          [PROJECT]: { version: 6, writerWorkspaceMode: "worktrees" },
-        });
-        expect((yield* store.load(CWD, AGENT, false)).writerWorkspaceMode).toBe("shared-checkout");
-        expect(memory.operations).not.toContain(`read:${PROJECT}`);
-        const trusted = yield* store.load(CWD, AGENT, true);
-        expect(trusted.writerWorkspaceMode).toBe("worktree");
-        expect(trusted.diagnostics).toEqual(["project.writerWorkspaceMode"]);
-      }),
+  it.effect("never reads an untrusted project, and a trusted project's invalid mode isolates writers", () =>
+    Effect.gen(function* () {
+      const { memory, store } = yield* setup({
+        [GLOBAL]: { version: 6, writerWorkspaceMode: "shared-checkout" },
+        [PROJECT]: { version: 6, writerWorkspaceMode: "worktrees" },
+      });
+      expect((yield* store.load(CWD, AGENT, false)).writerWorkspaceMode).toBe("shared-checkout");
+      expect(memory.operations).not.toContain(`read:${PROJECT}`);
+      const trusted = yield* store.load(CWD, AGENT, true);
+      expect(trusted.writerWorkspaceMode).toBe("worktree");
+      expect(trusted.diagnostics).toEqual(["project.writerWorkspaceMode"]);
+    }),
   );
 
   it.effect("activates past invalid fields, failing safety controls closed", () =>
     Effect.gen(function* () {
       const { memory, store } = yield* setup({
-        [GLOBAL]: {
-          version: 6,
-          nesting: { maxDepth: 5, maxActiveRuns: 40 },
-          delegation: "encouraged",
-        },
+        [GLOBAL]: { version: 6, nesting: { maxDepth: 5, maxActiveRuns: 40 }, delegation: "encouraged" },
         [PROJECT]: {
           version: 6,
           workspaceSetup: { command: ["pnpm", "install"] },
@@ -164,21 +124,10 @@ describe("SubagentConfigStore activation", () => {
       expect(config.nesting).toEqual({ maxDirectChildren: 4, maxDepth: 0, maxActiveRuns: 40 });
       expect(config.writerWorkspaceMode).toBe("worktree");
       expect(config.delegation).toBe("encouraged");
-      expect(config.hooks).toEqual({
-        WorktreeCreate: [],
-        WorktreeRemove: [],
-        invalidWorktreeCreate: ["project.hooks"],
-      });
+      expect(config.hooks).toEqual({ WorktreeCreate: [], WorktreeRemove: [], invalidWorktreeCreate: ["project.hooks"] });
       expect(Arr.sort(config.diagnostics, Order.String)).toEqual(
         Arr.sort(
-          [
-            "project.<unknown>",
-            "project.nesting.<unknown>",
-            "project.nesting.maxDepth",
-            "project.writerWorkspaceMode",
-            "project.delegation",
-            "project.hooks",
-          ],
+          ["project.<unknown>", "project.nesting.<unknown>", "project.nesting.maxDepth", "project.writerWorkspaceMode", "project.delegation", "project.hooks"],
           Order.String,
         ),
       );
@@ -235,17 +184,10 @@ describe("SubagentConfigStore activation", () => {
         JsonDocumentStore,
         JsonDocumentStore.of({
           ...makeInMemoryDocuments().service,
-          readObject: (path) =>
-            Effect.fail(JsonDocumentError.make({ operation: "read", path, message: "Bad JSON." })),
+          readObject: (path) => Effect.fail(JsonDocumentError.make({ operation: "read", path, message: "Bad JSON." })),
         }),
       );
-      yield* rejects(
-        SubagentConfigStore.use((store) => store.load(CWD, AGENT, true)).pipe(
-          provideBuiltLayer(storeLayer(unreadable)),
-        ),
-        "read",
-        GLOBAL,
-      );
+      yield* rejects(SubagentConfigStore.use((store) => store.load(CWD, AGENT, true)).pipe(provideBuiltLayer(storeLayer(unreadable))), "read", GLOBAL);
     }),
   );
 });
@@ -253,29 +195,12 @@ describe("SubagentConfigStore activation", () => {
 describe("SubagentConfigStore profile writes", () => {
   it.effect("atomically patches one profile while preserving unrelated routes", () =>
     Effect.gen(function* () {
-      const reviewer = [
-        declaredCandidate("openai/first", { effort: "medium" }),
-        declaredCandidate("openai/second"),
-      ];
-      const initial = v6({
-        explorer: declaredCandidate("parent", { effort: "default" }),
-        reviewer,
-      });
+      const reviewer = [declaredCandidate("openai/first", { effort: "medium" }), declaredCandidate("openai/second")];
+      const initial = v6({ explorer: declaredCandidate("parent", { effort: "default" }), reviewer });
       const { memory, store } = yield* setup({ [GLOBAL]: initial });
-      const explorer = profileCandidate("openai-codex/gpt-6.2-sol", {
-        effort: "low",
-        openaiFastMode: "ultrafast",
-      });
-      yield* store.patchProfile(CWD, AGENT, {
-        ...at("global", initial),
-        profileSet: "default",
-        profile: "explorer",
-        route: explorer,
-      });
-      expect(memory.documents.get(GLOBAL)).toEqual({
-        ...initial,
-        profileSets: { default: { profiles: { explorer, reviewer } } },
-      });
+      const explorer = profileCandidate("openai-codex/gpt-6.2-sol", { effort: "low", openaiFastMode: "ultrafast" });
+      yield* store.patchProfile(CWD, AGENT, { ...at("global", initial), profileSet: "default", profile: "explorer", route: explorer });
+      expect(memory.documents.get(GLOBAL)).toEqual({ ...initial, profileSets: { default: { profiles: { explorer, reviewer } } } });
       const refreshed = yield* store.inspect(CWD, AGENT, true);
       expect(refreshed.config.profiles.explorer.candidates[0]?.openaiFastMode).toBe("ultrafast");
     }),
@@ -283,22 +208,10 @@ describe("SubagentConfigStore profile writes", () => {
 
   it.effect("removes inherited routes and rejects untrusted project writes", () =>
     Effect.gen(function* () {
-      const initial = v6({
-        worker: declaredCandidate("parent", { effort: "default" }),
-        reviewer: "disabled",
-      });
+      const initial = v6({ worker: declaredCandidate("parent", { effort: "default" }), reviewer: "disabled" });
       const { memory, store } = yield* setup({ [PROJECT]: initial });
-      const removal = {
-        ...at("project", initial),
-        profileSet: "default",
-        profile: "worker",
-      } as const;
-      yield* rejects(
-        store.patchProfile(CWD, AGENT, { ...removal, projectTrusted: false }),
-        "update",
-        PROJECT,
-        "trusted project",
-      );
+      const removal = { ...at("project", initial), profileSet: "default", profile: "worker" } as const;
+      yield* rejects(store.patchProfile(CWD, AGENT, { ...removal, projectTrusted: false }), "update", PROJECT, "trusted project");
       expect(memory.documents.get(PROJECT)).toEqual(initial);
       yield* store.patchProfile(CWD, AGENT, removal);
       expect(memory.documents.get(PROJECT)).toEqual(v6({ reviewer: "disabled" }));
@@ -307,17 +220,13 @@ describe("SubagentConfigStore profile writes", () => {
 
   it.effect("detects external edits instead of clobbering them", () =>
     Effect.gen(function* () {
-      const explorerDocument = (effort: string) =>
-        v6({ explorer: declaredCandidate("parent", { effort }) });
+      const explorerDocument = (effort: string) => v6({ explorer: declaredCandidate("parent", { effort }) });
       const { memory, store } = yield* setup({ [GLOBAL]: explorerDocument("high") });
       const stale = at("global", explorerDocument("low"));
       const profile = { ...stale, profileSet: "default", profile: "worker" } as const;
       for (const write of [
         store.patchProfile(CWD, AGENT, { ...profile, route: "disabled" }),
-        store.patchNesting(CWD, AGENT, {
-          ...stale,
-          nesting: { maxDirectChildren: 8, maxDepth: 4 },
-        }),
+        store.patchNesting(CWD, AGENT, { ...stale, nesting: { maxDirectChildren: 8, maxDepth: 4 } }),
         store.patchProfile(CWD, AGENT, profile),
         store.patchWriterWorkspace(CWD, AGENT, { ...stale, writerWorkspaceMode: "worktree" }),
       ])
@@ -339,38 +248,21 @@ describe("SubagentConfigStore custom agents", () => {
           tools: { allow: ["read", "grep"], deny: [] },
         },
       };
-      const initial = v6(
-        { explorer: declaredCandidate("parent", { effort: "default" }) },
-        { agents },
-      );
+      const initial = v6({ explorer: declaredCandidate("parent", { effort: "default" }) }, { agents });
       const { memory, store } = yield* setup({ [GLOBAL]: initial });
       const loaded = yield* store.inspect(CWD, AGENT, true);
       expect(Arr.map(loaded.config.agents, (agent) => agent.name)).toEqual(["auth-reviewer"]);
 
-      yield* store.patchProfile(CWD, AGENT, {
-        ...at("global", initial),
-        profileSet: "default",
-        profile: "worker",
-        route: "disabled",
-      });
+      yield* store.patchProfile(CWD, AGENT, { ...at("global", initial), profileSet: "default", profile: "worker", route: "disabled" });
       const patched = memory.documents.get(GLOBAL);
-      yield* store.patchDelegation(CWD, AGENT, {
-        ...at("global", patched),
-        delegation: "encouraged",
-      });
+      yield* store.patchDelegation(CWD, AGENT, { ...at("global", patched), delegation: "encouraged" });
       const delegated = memory.documents.get(GLOBAL);
-      yield* store.createProfileSetFromSnapshot(CWD, AGENT, {
-        ...at("global", delegated),
-        profileSet: "copy",
-        profiles: BUILTIN_PROFILE_ROUTES,
-      });
+      yield* store.createProfileSetFromSnapshot(CWD, AGENT, { ...at("global", delegated), profileSet: "copy", profiles: BUILTIN_PROFILE_ROUTES });
       const saved = memory.documents.get(GLOBAL)?.agents;
       expect(saved).toStrictEqual(agents);
-      expect(
-        isRecord(saved) &&
-          isRecord(saved["auth-reviewer"]) &&
-          Rec.keys<string, unknown>(saved["auth-reviewer"]),
-      ).toEqual(Rec.keys<string, unknown>(agents["auth-reviewer"]));
+      expect(isRecord(saved) && isRecord(saved["auth-reviewer"]) && Rec.keys<string, unknown>(saved["auth-reviewer"])).toEqual(
+        Rec.keys<string, unknown>(agents["auth-reviewer"]),
+      );
     }),
   );
 });
@@ -380,42 +272,16 @@ describe("SubagentConfigStore profile sets", () => {
     Effect.gen(function* () {
       const { memory, store } = yield* setup();
       const current = () => at("global", memory.documents.get(GLOBAL));
-      yield* store.createProfileSetFromSnapshot(CWD, AGENT, {
-        ...current(),
-        profileSet: "alpha",
-        profiles: BUILTIN_PROFILE_ROUTES,
-      });
+      yield* store.createProfileSetFromSnapshot(CWD, AGENT, { ...current(), profileSet: "alpha", profiles: BUILTIN_PROFILE_ROUTES });
       expect(memory.documents.get(GLOBAL)?.profileSets).toEqual({
-        alpha: {
-          profiles: objectContaining({
-            explorer: [declaredCandidate("parent", { effort: "default" })],
-          }),
-        },
+        alpha: { profiles: objectContaining({ explorer: [declaredCandidate("parent", { effort: "default" })] }) },
       });
       const planner = profileCandidate("openai-codex/gpt-5.6-sol", { openaiFastMode: true });
-      yield* store.patchProfile(CWD, AGENT, {
-        ...current(),
-        profileSet: "alpha",
-        profile: "planner",
-        route: planner,
-      });
-      yield* store.copyProfileSet(CWD, AGENT, {
-        ...current(),
-        sourceProfileSet: "alpha",
-        profileSet: "copy",
-      });
+      yield* store.patchProfile(CWD, AGENT, { ...current(), profileSet: "alpha", profile: "planner", route: planner });
+      yield* store.copyProfileSet(CWD, AGENT, { ...current(), sourceProfileSet: "alpha", profileSet: "copy" });
       yield* store.patchDefaultProfileSet(CWD, AGENT, { ...current(), defaultProfileSet: "alpha" });
-      yield* store.renameProfileSet(CWD, AGENT, {
-        ...current(),
-        profileSet: "alpha",
-        nextProfileSet: "main",
-      });
-      yield* rejects(
-        store.deleteProfileSet(CWD, AGENT, { ...current(), profileSet: "main" }),
-        "update",
-        GLOBAL,
-        "Choose another default",
-      );
+      yield* store.renameProfileSet(CWD, AGENT, { ...current(), profileSet: "alpha", nextProfileSet: "main" });
+      yield* rejects(store.deleteProfileSet(CWD, AGENT, { ...current(), profileSet: "main" }), "update", GLOBAL, "Choose another default");
       yield* store.deleteProfileSet(CWD, AGENT, { ...current(), profileSet: "copy" });
       expect(memory.documents.get(GLOBAL)).toEqual({
         version: 6,
@@ -430,9 +296,7 @@ type KeyOrder = string | number | boolean | null | ReadonlyArray<KeyOrder>;
 const keyOrder = (value: JsonObject[string] | undefined): KeyOrder => {
   if (value === undefined) return null;
   if (Arr.isArray(value)) return Arr.map(value, keyOrder);
-  return isRecord(value)
-    ? Arr.map(Rec.toEntries(value), ([key, item]) => [key, keyOrder(item)])
-    : value;
+  return isRecord(value) ? Arr.map(Rec.toEntries(value), ([key, item]) => [key, keyOrder(item)]) : value;
 };
 
 const savedWorker = (document: JsonObject | undefined): JsonObject[string] | undefined => {
@@ -443,50 +307,29 @@ const savedWorker = (document: JsonObject | undefined): JsonObject[string] | und
 };
 
 describe("profile declaration visit restore", () => {
-  const candidate = {
-    model: "openai/worker",
-    effort: "high",
-    context: "fresh",
-    writeIntent: "writer",
-  } as const;
+  const candidate = { model: "openai/worker", effort: "high", context: "fresh", writeIntent: "writer" } as const;
   const original: JsonObject = {
     version: 6,
-    profileSets: {
-      saved: { profiles: { worker: "disabled", explorer: "disabled" } },
-      other: { profiles: {} },
-    },
+    profileSets: { saved: { profiles: { worker: "disabled", explorer: "disabled" } }, other: { profiles: {} } },
     nesting: { maxDirectChildren: 3, maxDepth: 2 },
   };
   const restore = (document: JsonObject, patch: Partial<SubagentProfileRestorePatch> = {}) =>
     Effect.gen(function* () {
       const { memory, store } = yield* setup({ [GLOBAL]: document });
       const result = yield* store
-        .restoreProfileDeclaration(CWD, AGENT, {
-          ...at("global", document),
-          profileSet: "saved",
-          profile: "worker",
-          ...patch,
-        })
+        .restoreProfileDeclaration(CWD, AGENT, { ...at("global", document), profileSet: "saved", profile: "worker", ...patch })
         .pipe(Effect.result);
       return { memory, result };
     });
 
-  const reordered = {
-    writeIntent: "writer",
-    model: "openai/worker",
-    effort: "high",
-    context: "fresh",
-  } as const;
+  const reordered = { writeIntent: "writer", model: "openai/worker", effort: "high", context: "fresh" } as const;
   for (const declaration of [candidate, [reordered, candidate]])
     it.effect(`preserves declaration ${JSON.stringify(declaration)}`, () =>
       Effect.gen(function* () {
         const { memory, result } = yield* restore(original, { declaration });
         expect(keyOrder(savedWorker(memory.documents.get(GLOBAL)))).toEqual(keyOrder(declaration));
         const profiles: JsonObject = { explorer: "disabled", worker: declaration };
-        const expected = {
-          ...original,
-          profileSets: { saved: { profiles }, other: { profiles: {} } },
-        };
+        const expected = { ...original, profileSets: { saved: { profiles }, other: { profiles: {} } } };
         expect(Result.isSuccess(result) && result.success).toMatchObject(expected);
         expect(memory.documents.get(GLOBAL)).toEqual(expected);
         if (Result.isSuccess(result)) result.success.version = 99;
@@ -520,12 +363,7 @@ describe("profile declaration visit restore", () => {
       const { memory, store } = yield* setup({ [GLOBAL]: original });
       memory.injectBeforeNextUpdate((current) => ({ ...current, defaultProfileSet: "other" }));
       yield* conflicts(
-        store.restoreProfileDeclaration(CWD, AGENT, {
-          ...at("global", original),
-          profileSet: "saved",
-          profile: "worker",
-          declaration: candidate,
-        }),
+        store.restoreProfileDeclaration(CWD, AGENT, { ...at("global", original), profileSet: "saved", profile: "worker", declaration: candidate }),
         GLOBAL,
       );
       expect(memory.documents.get(GLOBAL)).toEqual(original);

@@ -4,20 +4,9 @@ import type { CompactIssue } from "pi-code-previews";
 import { clipText } from "pi-cosmic-core/display";
 import { MESSAGE_TEXT_LIMIT } from "pi-cosmic-core/message-text";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
-import {
-  type AgentListEntry,
-  type AgentListResult,
-  type AgentReadout,
-  type AgentReadResult,
-  type AgentSendResult,
-} from "../run/agent-messaging.ts";
+import { type AgentListEntry, type AgentListResult, type AgentReadout, type AgentReadResult, type AgentSendResult } from "../run/agent-messaging.ts";
 import { runAttention } from "../run/attention.ts";
-import {
-  failedRunNextCandidate,
-  isTerminalRunState,
-  SUBAGENT_ROOT_RUN_ID,
-  type SubagentRunView,
-} from "../run/model.ts";
+import { failedRunNextCandidate, isTerminalRunState, SUBAGENT_ROOT_RUN_ID, type SubagentRunView } from "../run/model.ts";
 import { MAX_TOOL_OUTPUT_CHARS } from "../run/limits.ts";
 import { AGENT_TOOL_NAME } from "../run/tool-policy.ts";
 import { aggregateUsage } from "../ui/metrics.ts";
@@ -28,44 +17,24 @@ import { formatSessionAge } from "../ui/run-presentation.ts";
 import { compactRunIssues } from "./compact-run-issues.ts";
 import { projectName } from "./contract.ts";
 import { projectSubagentRunCard } from "./details-projection.ts";
-import {
-  AGENT_DETAILS_VERSION,
-  MAX_AGENT_DETAIL_FACT_CHARS,
-  MAX_AGENT_DETAIL_FACTS,
-  MAX_AGENT_DETAIL_NOTES,
-  MAX_AGENT_DISPLAY_TEXT_CHARS,
-  MAX_AGENT_LIST_ENTRIES,
-  MAX_AGENT_LIST_TASK_CHARS,
-  MAX_AGENT_READ_ISSUE_TEXT_CHARS,
-  MAX_AGENT_READ_ISSUES,
-  MAX_AGENT_STATUS_CHARS,
-  type AgentToolDetails,
-} from "./details-schema.ts";
+import * as Details from "./details-schema.ts";
 import { runStallFact } from "./format.ts";
 import { isTextFragment, joinFacts } from "./text-fragments.ts";
 import * as Fn from "effect/Function";
 
-export const agentName = (entry: { readonly name: string }): string =>
-  projectName(entry.name) || "agent";
+export const agentName = (entry: { readonly name: string }): string => projectName(entry.name) || "agent";
 
-const fact = (text: string): string =>
-  clipText(sanitizeTerminalLine(text), MAX_AGENT_DETAIL_FACT_CHARS);
-const facts = (lines: ReadonlyArray<string | undefined>, limit = MAX_AGENT_DETAIL_FACTS) =>
+const fact = (text: string): string => clipText(sanitizeTerminalLine(text), Details.MAX_AGENT_DETAIL_FACT_CHARS);
+const facts = (lines: ReadonlyArray<string | undefined>, limit = Details.MAX_AGENT_DETAIL_FACTS) =>
   Arr.map(Arr.filter(lines, isTextFragment).slice(0, limit), fact);
-const status = (text: string): string =>
-  clipText(sanitizeTerminalLine(text), MAX_AGENT_STATUS_CHARS);
+const status = (text: string): string => clipText(sanitizeTerminalLine(text), Details.MAX_AGENT_STATUS_CHARS);
 
-/**
- * A short human status for a run, only when it departs from its state's expected course. A pause
- * has none: its row's `‖` says it.
- */
+/** A short human status for a run, only when it departs from its state's expected course. A pause has none: its row's `‖` says it. */
 const runStatus = (run: SubagentRunView, now: number): string | undefined => {
   const attention = runAttention(run);
-  if (attention?.kind === "question" || attention?.kind === "question-unavailable")
-    return "waiting for reply";
+  if (attention?.kind === "question" || attention?.kind === "question-unavailable") return "waiting for reply";
   if (attention?.kind === "paused") return undefined;
-  if (run.workspaceId !== undefined && (isTerminalRunState(run.state) || run.workspaceOutcome))
-    return workspaceNote(run.workspaceOutcome);
+  if (run.workspaceId !== undefined && (isTerminalRunState(run.state) || run.workspaceOutcome)) return workspaceNote(run.workspaceOutcome);
   return runStallFact(run, now);
 };
 
@@ -96,32 +65,30 @@ const listEntry = (entry: AgentListEntry, names: ReadonlyMap<string, string>, no
     kind: entry.kind,
     state: entry.state,
     ...(entry.depth !== undefined && { depth: entry.depth }),
-    ...(task && { task: clipText(task, MAX_AGENT_LIST_TASK_CHARS) }),
+    ...(task && { task: clipText(task, Details.MAX_AGENT_LIST_TASK_CHARS) }),
     ...(shownStatus && { status: status(shownStatus) }),
     facts: listFacts(entry, names),
   };
 };
 
-export const listDetails = (result: AgentListResult, now: number): AgentToolDetails => {
+export const listDetails = (result: AgentListResult, now: number): Details.AgentToolDetails => {
   const counts = new Map<AgentListEntry["state"], number>();
   for (const entry of result.agents) counts.set(entry.state, (counts.get(entry.state) ?? 0) + 1);
   const [only] = result.agents;
   const names = new Map(Arr.map(result.agents, (entry) => [entry.id, agentName(entry)] as const));
   return {
-    version: AGENT_DETAILS_VERSION,
+    version: Details.AGENT_DETAILS_VERSION,
     action: AGENT_TOOL_NAME.read,
     view: "list",
     agentCount: result.agents.length,
     states: Arr.map([...counts], ([state, count]) => ({ state, count })),
     ...(result.agents.length === 1 && only && { only: { id: only.id, name: agentName(only) } }),
-    entries: Arr.map(result.agents.slice(0, MAX_AGENT_LIST_ENTRIES), (entry) =>
-      listEntry(entry, names, now),
-    ),
+    entries: Arr.map(result.agents.slice(0, Details.MAX_AGENT_LIST_ENTRIES), (entry) => listEntry(entry, names, now)),
   };
 };
 
-export const sendDetails = (result: AgentSendResult): AgentToolDetails => ({
-  version: AGENT_DETAILS_VERSION,
+export const sendDetails = (result: AgentSendResult): Details.AgentToolDetails => ({
+  version: Details.AGENT_DETAILS_VERSION,
   action: AGENT_TOOL_NAME.send,
   to: result.to,
   name: agentName(result),
@@ -131,49 +98,35 @@ export const sendDetails = (result: AgentSendResult): AgentToolDetails => ({
 });
 
 /**
- * The issues a run's status card raises, bounded for persisted details. Reading a run that failed
- * or warned is no problem of the read, so only a question waiting on a reply stays a problem line;
- * the rest describe the run and show expanded.
+ * The issues a run's status card raises, bounded for persisted details. Reading a run that failed or warned is no problem of the read, so only a question
+ * waiting on a reply stays a problem line; the rest describe the run and show expanded.
  */
 const boundedReadIssue = ({ severity, code, message, detail }: CompactIssue): CompactIssue => ({
   severity: severity === "attention" ? severity : "info",
-  code: clipText(code, MAX_AGENT_READ_ISSUE_TEXT_CHARS),
+  code: clipText(code, Details.MAX_AGENT_READ_ISSUE_TEXT_CHARS),
   message: clipText(message, MESSAGE_TEXT_LIMIT),
-  ...(detail !== undefined && { detail: clipText(detail, MAX_AGENT_READ_ISSUE_TEXT_CHARS) }),
+  ...(detail !== undefined && { detail: clipText(detail, Details.MAX_AGENT_READ_ISSUE_TEXT_CHARS) }),
 });
 
 /** Codes of the issue that states a run's own failure. */
 const FAILURE_ISSUE_CODES = [":error", ":run-failed"] as const;
 
 /**
- * The read's text is the run's failure or question. A failure it shows needs no issue, since the
- * row's state already says the run failed; a question's issue quotes it, and the text adds the rest.
+ * The read's text is the run's failure or question. A failure it shows needs no issue, since the row's state already says the run failed; a question's issue
+ * quotes it, and the text adds the rest.
  */
-const readIssues = (
-  run: SubagentRunView,
-  shown: { readonly error: boolean; readonly question: boolean },
-): ReadonlyArray<CompactIssue> => {
+const readIssues = (run: SubagentRunView, shown: { readonly error: boolean; readonly question: boolean }): ReadonlyArray<CompactIssue> => {
   const { finalText: _finalText, ...card } = projectSubagentRunCard(run);
   return Arr.map(
     Arr.filter(
-      compactRunIssues([card], {
-        showsError: () => shown.error,
-        showsQuestion: () => shown.question,
-      }),
-      (issue) =>
-        !(
-          shown.error &&
-          Arr.some(FAILURE_ISSUE_CODES, (code) => Fn.pipe(issue.code, Str.endsWith(code)))
-        ),
-    ).slice(0, MAX_AGENT_READ_ISSUES),
+      compactRunIssues([card], { showsError: () => shown.error, showsQuestion: () => shown.question }),
+      (issue) => !(shown.error && Arr.some(FAILURE_ISSUE_CODES, (code) => Fn.pipe(issue.code, Str.endsWith(code)))),
+    ).slice(0, Details.MAX_AGENT_READ_ISSUES),
     boundedReadIssue,
   );
 };
 
-const runReadFacts = (
-  readout: Extract<AgentReadout, { readonly kind: "run" }>,
-  now: number,
-): ReadonlyArray<string> => {
+const runReadFacts = (readout: Extract<AgentReadout, { readonly kind: "run" }>, now: number): ReadonlyArray<string> => {
   const run = readout.run;
   const usage = aggregateUsage([run]);
   const elapsed = formatSessionAge(run.endedAt ?? now, run.startedAt);
@@ -184,9 +137,7 @@ const runReadFacts = (
       run.id,
       runRouteFact(run),
       writerFact(run),
-      run.parentRunId !== undefined &&
-        run.parentRunId !== SUBAGENT_ROOT_RUN_ID &&
-        `child of ${run.parentRunId}`,
+      run.parentRunId !== undefined && run.parentRunId !== SUBAGENT_ROOT_RUN_ID && `child of ${run.parentRunId}`,
       run.context === "fork" && "forked context",
       readout.reportGeneration > 1 && `assignment ${readout.reportGeneration}`,
       usage,
@@ -198,41 +149,24 @@ const runReadFacts = (
 };
 
 const runReadNotes = (run: SubagentRunView, now: number) =>
-  facts(
-    [isTerminalRunState(run.state) ? undefined : run.progress, runStallFact(run, now)],
-    MAX_AGENT_DETAIL_NOTES,
-  );
+  facts([isTerminalRunState(run.state) ? undefined : run.progress, runStallFact(run, now)], Details.MAX_AGENT_DETAIL_NOTES);
 
-export const readDetails = (
-  result: AgentReadResult,
-  displayText: (readout: AgentReadout) => string | undefined,
-  now: number,
-): AgentToolDetails => {
+export const readDetails = (result: AgentReadResult, displayText: (readout: AgentReadout) => string | undefined, now: number): Details.AgentToolDetails => {
   // The agents' words share one display budget, as they share one tool result.
-  const budget = Math.min(
-    MAX_AGENT_DISPLAY_TEXT_CHARS,
-    Math.floor(MAX_TOOL_OUTPUT_CHARS / Math.max(1, result.agents.length)),
-  );
+  const budget = Math.min(Details.MAX_AGENT_DISPLAY_TEXT_CHARS, Math.floor(MAX_TOOL_OUTPUT_CHARS / Math.max(1, result.agents.length)));
   return {
-    version: AGENT_DETAILS_VERSION,
+    version: Details.AGENT_DETAILS_VERSION,
     action: AGENT_TOOL_NAME.read,
     view: "read",
     agents: Arr.map(result.agents, (readout) => {
       // A run waiting on its parent shows the question it asked, as every other surface does.
       const attention = readout.kind === "run" ? runAttention(readout.run) : undefined;
       const question = attention?.kind === "question" ? attention.message : undefined;
-      const source =
-        readout.kind !== "run" ? undefined : question === undefined ? readout.source : "question";
+      const source = readout.kind !== "run" ? undefined : question === undefined ? readout.source : "question";
       const text = question ?? displayText(readout);
       const words = noticeText(text, budget);
       const hasReportFile = readout.kind === "run" && readout.reportFile !== undefined;
-      const issues =
-        readout.kind === "run"
-          ? readIssues(readout.run, {
-              error: source === "error",
-              question: question !== undefined,
-            })
-          : [];
+      const issues = readout.kind === "run" ? readIssues(readout.run, { error: source === "error", question: question !== undefined }) : [];
       const notes = readout.kind === "run" ? runReadNotes(readout.run, now) : [];
       const runFacts = readout.kind === "run" ? runReadFacts(readout, now) : [];
       return {

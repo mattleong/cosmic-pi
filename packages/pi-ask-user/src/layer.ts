@@ -15,12 +15,9 @@ export const askUserLayer = (
   promptGate?: AskUserPromptGate,
   activity?: QuestionnaireActivity,
 ) =>
-  AskUserService.layer(
-    askUserHost(ctx, bridge, promptGate),
-    ctx.mode === "tui" ? delivery : undefined,
-    generation,
-    activity,
-  ).pipe(Layer.merge(CodePreviewSchedulerService.layer));
+  AskUserService.layer(askUserHost(ctx, bridge, promptGate), ctx.mode === "tui" ? delivery : undefined, generation, activity).pipe(
+    Layer.merge(CodePreviewSchedulerService.layer),
+  );
 
 export type AskUserApplication = Layer.Success<ReturnType<typeof askUserLayer>>;
 export type AskUserRuntimeError = Layer.Error<ReturnType<typeof askUserLayer>>;

@@ -21,8 +21,7 @@ const plain = (lines: ReadonlyArray<string>) => stripAnsi(Arr.join(lines, "\n"))
 
 const hierarchy = (ids: ReadonlyArray<string>) => ({ awaitedRunIds: new Set(ids) });
 const compactHeading = { compact: true, counted: true };
-const linesWith = (lines: ReadonlyArray<string>, text: string) =>
-  Arr.filter(lines, Str.includes(text)).length;
+const linesWith = (lines: ReadonlyArray<string>, text: string) => Arr.filter(lines, Str.includes(text)).length;
 
 const candidate = (context: "fresh" | "fork", model: string) => ({
   model,
@@ -36,13 +35,8 @@ const candidate = (context: "fresh" | "fork", model: string) => ({
 
 describe("await body totals", () => {
   it("leave a single awaited run's counts to its row and keep its usage and descendants", () => {
-    const cards = [
-      card({ id: "a", state: "completed", usage }),
-      card({ id: "child", parentRunId: "a", state: "running" }),
-    ];
-    const settled = formatAwaitCounters(cards, hierarchy(["a"]), "all_finished", {
-      settled: true,
-    });
+    const cards = [card({ id: "a", state: "completed", usage }), card({ id: "child", parentRunId: "a", state: "running" })];
+    const settled = formatAwaitCounters(cards, hierarchy(["a"]), "all_finished", { settled: true });
     expect(settled).not.toContain("finished");
     expect(settled).toContain("84k tokens");
     expect(settled).toContain("1 descendant");
@@ -54,25 +48,15 @@ describe("await body totals", () => {
     expect(preview).toContain("1 running");
     expect(preview).not.toContain("0/1");
     // A compact heading's spinner states it, though its `running` counter is left out as the glyph's word.
-    expect(
-      formatAwaitCounters(cards, hierarchy(["a"]), "all_finished", {
-        heading: { compact: true, counted: false },
-      }),
-    ).toBe("");
+    expect(formatAwaitCounters(cards, hierarchy(["a"]), "all_finished", { heading: { compact: true, counted: false } })).toBe("");
   });
 
   it("leave a compact heading's counts out and keep every count under a preview heading", () => {
-    const cards = [
-      card({ id: "a", state: "completed" }),
-      card({ id: "b", state: "failed" }),
-      card({ id: "c", state: "running" }),
-    ];
+    const cards = [card({ id: "a", state: "completed" }), card({ id: "b", state: "failed" }), card({ id: "c", state: "running" })];
     const ids = hierarchy(["a", "b", "c"]);
     const compact = formatAwaitCounters(cards, ids, "all_finished", { heading: compactHeading });
     // Too narrow for its counter, a compact heading leaves every count to the body.
-    const narrow = formatAwaitCounters(cards, ids, "all_finished", {
-      heading: { compact: true, counted: false },
-    });
+    const narrow = formatAwaitCounters(cards, ids, "all_finished", { heading: { compact: true, counted: false } });
     expect(narrow).toContain("1/3 finished");
     expect(narrow).toContain("1 failed");
     expect(compact).not.toContain("1/3 finished");
@@ -94,10 +78,7 @@ describe("await body totals", () => {
         {
           content: [{ type: "text", text: "done" }],
           details: awaitDetails({
-            runs: [
-              view({ id: "agent-1", name: "auth-review", state: "failed" }),
-              view({ id: "agent-2", name: "docs-sweep", state: "completed" }),
-            ],
+            runs: [view({ id: "agent-1", name: "auth-review", state: "failed" }), view({ id: "agent-2", name: "docs-sweep", state: "completed" })],
             awaitedRunIds: ["agent-1", "agent-2"],
             awaitUntil: "all_finished",
           }),
@@ -118,16 +99,8 @@ describe("await body totals", () => {
   });
 
   it("keep the first run to finish", () => {
-    const cards = [
-      card({ id: "a", name: "first-run", state: "completed", endedAt: 2 }),
-      card({ id: "b", state: "running" }),
-    ];
-    expect(
-      formatAwaitCounters(cards, hierarchy(["a", "b"]), "any_finished", {
-        settled: true,
-        heading: compactHeading,
-      }),
-    ).toContain("first-run");
+    const cards = [card({ id: "a", name: "first-run", state: "completed", endedAt: 2 }), card({ id: "b", state: "running" })];
+    expect(formatAwaitCounters(cards, hierarchy(["a", "b"]), "any_finished", { settled: true, heading: compactHeading })).toContain("first-run");
   });
 });
 
@@ -143,10 +116,7 @@ describe("profile route candidates", () => {
         defaultEffort: "high",
         defaultContext: "fresh",
         defaultWriteIntent: "read-only",
-        candidates: [
-          candidate("fresh", "openai-codex/default-model"),
-          candidate("fork", "openai-codex/forked-model"),
-        ],
+        candidates: [candidate("fresh", "openai-codex/default-model"), candidate("fork", "openai-codex/forked-model")],
       },
     ],
   } satisfies CompactSubagentToolDetails;
@@ -167,9 +137,7 @@ describe("profile route candidates", () => {
     expect(forked).not.toContain("read-only");
   });
 
-  const agentRoutes = (
-    agent: Partial<{ readonly context: "fresh" | "fork"; readonly writeIntent: "writer" }>,
-  ) => {
+  const agentRoutes = (agent: Partial<{ readonly context: "fresh" | "fork"; readonly writeIntent: "writer" }>) => {
     const text = plain(
       renderProfileRoutesComponent(
         {
@@ -195,9 +163,7 @@ describe("profile route candidates", () => {
     );
     return (start: string) =>
       Option.getOrElse(
-        Arr.findFirst(Str.split(text, "\n"), (row) =>
-          Fn.pipe(Str.trim(row), Str.startsWith(start)),
-        ),
+        Arr.findFirst(Str.split(text, "\n"), (row) => Fn.pipe(Str.trim(row), Str.startsWith(start))),
         () => "",
       );
   };

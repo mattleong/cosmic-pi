@@ -11,26 +11,17 @@ import { makeRunContext, runningAssignment, runRecordFixture } from "./fixtures/
 describe("session shutdown", () => {
   it.effect("stops each run only once it holds the run lock", () =>
     Effect.gen(function* () {
-      const record = yield* runRecordFixture({
-        view: view({ state: "running" }),
-        assignment: runningAssignment(1),
-      });
+      const record = yield* runRecordFixture({ view: view({ state: "running" }), assignment: runningAssignment(1) });
       const records = new Map<string, RunRecord>([[record.view.id, record]]);
       const context = yield* makeRunContext({ records });
       const cleanup = recordCleanup({ ...context, publish: Effect.void });
       const held = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       // Another transition is mid-flight under the lock when shutdown begins.
-      const holder = yield* Effect.forkChild(
-        context.withLock(
-          Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
-        ),
-      );
+      const holder = yield* Effect.forkChild(context.withLock(Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release)))));
       yield* Deferred.await(held);
 
-      const shutdown = yield* Effect.forkChild(
-        closeRunsLeafFirst({ records, withLock: context.withLock, cleanup }),
-      );
+      const shutdown = yield* Effect.forkChild(closeRunsLeafFirst({ records, withLock: context.withLock, cleanup }));
       yield* Effect.yieldNow;
       expect(record.stoppedByParent).toBe(false);
       expect(record.cleanupDisposition).toBe("none");

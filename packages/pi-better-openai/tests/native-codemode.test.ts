@@ -12,17 +12,10 @@ import { fauxCodemodeSession } from "pi-cosmic-core/testing/sdk";
 import { registerOpenAIImage } from "../src/image/register.ts";
 import { imageResultText } from "../src/image/result-text.ts";
 import { OpenAIImageService } from "../src/image/service.ts";
-import {
-  fail,
-  prepareImageArguments,
-  type CodexImageResult,
-  type OpenAIImageError,
-  type ToolParams,
-} from "../src/image/types.ts";
+import { fail, prepareImageArguments, type CodexImageResult, type OpenAIImageError, type ToolParams } from "../src/image/types.ts";
 import { imageDetailsFixture } from "./image-fixtures.ts";
 
-const png =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 const block = { type: "image", data: png, mimeType: "image/png" };
 const prompt = "  Draw a comet.\nKeep the label ‘hello’.  ";
 const generated = (params: ToolParams): CodexImageResult => ({
@@ -41,16 +34,12 @@ const literal = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const serialize = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const print = (expression: string) => `text('IMAGE_RESULT ' + JSON.stringify(${expression}));`;
 const output = (text: string) => {
-  const line = findOrUndefined(Str.split(text, "\n"), (candidate) =>
-    Fn.pipe(candidate, Str.startsWith("IMAGE_RESULT ")),
-  );
+  const line = findOrUndefined(Str.split(text, "\n"), (candidate) => Fn.pipe(candidate, Str.startsWith("IMAGE_RESULT ")));
   expect(line, text).toBeDefined();
   return decodeOutput(Fn.pipe(line!, Str.slice("IMAGE_RESULT ".length)));
 };
 
-const nativeImageSession = (
-  generate: (params: ToolParams, cwd: string) => Effect.Effect<CodexImageResult, OpenAIImageError>,
-) =>
+const nativeImageSession = (generate: (params: ToolParams, cwd: string) => Effect.Effect<CodexImageResult, OpenAIImageError>) =>
   Effect.gen(function* () {
     const runTool = Effect.runPromiseWith(yield* Effect.context());
     return yield* fauxCodemodeSession({
@@ -59,17 +48,11 @@ const nativeImageSession = (
       extension: {
         name: "openai-image-workflow-test",
         factory: (cwd) => (pi) => {
-          const service = OpenAIImageService.of({
-            generate: (params) => generate(prepareImageArguments(params), cwd),
-          });
+          const service = OpenAIImageService.of({ generate: (params) => generate(prepareImageArguments(params), cwd) });
           registerOpenAIImage(
             pi,
             registerExtensionCommand(pi, { name: "openai", description: "OpenAI" }),
-            (effect, signal) =>
-              runTool(
-                effect.pipe(Effect.provideService(OpenAIImageService, service)),
-                signal ? { signal } : undefined,
-              ),
+            (effect, signal) => runTool(effect.pipe(Effect.provideService(OpenAIImageService, service)), signal ? { signal } : undefined),
             () => undefined,
             { noteCwd: () => undefined },
           );
@@ -99,25 +82,17 @@ describe("native scripted image workflows", () => {
         expect(result.isError, result.text).toBe(false);
         const { data: _data, mimeType: _mimeType, ...metadata } = generated({ prompt });
         expect(output(result.text)).toEqual({ ...envelope, ...metadata });
-        expect(Arr.filter(result.message.content, (part) => part.type === "image")).toEqual([
-          block,
-        ]);
+        expect(Arr.filter(result.message.content, (part) => part.type === "image")).toEqual([block]);
         expect(result.text).not.toContain(png);
         expect(requests[0]).toEqual({ prompt, save: "none" });
 
         const direct = yield* h.call("openai_image", { prompt, save: "none" });
         expect(direct.isError, direct.text).toBe(false);
-        expect(direct.message.content).toEqual([
-          { type: "text", text: imageResultText(generated({ prompt })) },
-          block,
-        ]);
+        expect(direct.message.content).toEqual([{ type: "text", text: imageResultText(generated({ prompt })) }, block]);
         expect(direct.message.details).toEqual({ ...metadata, mimeType: "image/png" });
         expect(requests[1]).toEqual({ prompt, save: "none" });
 
-        const persisted = Arr.filter(
-          h.session.sessionManager.getEntries(),
-          (entry) => entry.type === "message" && entry.message.role === "toolResult",
-        );
+        const persisted = Arr.filter(h.session.sessionManager.getEntries(), (entry) => entry.type === "message" && entry.message.role === "toolResult");
         expect(persisted).toHaveLength(2);
         for (const entry of persisted) {
           expect(entry).not.toHaveProperty("message.structuredContent");
@@ -132,9 +107,7 @@ describe("native scripted image workflows", () => {
     "rejects owned service failures instead of resolving success-shaped image data",
     () =>
       Effect.gen(function* () {
-        const h = yield* nativeImageSession(() =>
-          Effect.fail(fail("request", "Image generation unavailable")),
-        );
+        const h = yield* nativeImageSession(() => Effect.fail(fail("request", "Image generation unavailable")));
         const result = yield* h.run(`
           let rejected = false;
           try { await tools.openai_image({prompt:'draw a comet'}); }
@@ -166,9 +139,7 @@ describe("native scripted image workflows", () => {
               )
             : Effect.succeed(generated(params)),
         );
-        const pending = yield* h
-          .run("await tools.openai_image({prompt:'draw a comet'});")
-          .pipe(Effect.forkScoped);
+        const pending = yield* h.run("await tools.openai_image({prompt:'draw a comet'});").pipe(Effect.forkScoped);
         yield* Deferred.await(entered);
         yield* Effect.promise(() => h.session.abort());
         yield* Fiber.join(pending);

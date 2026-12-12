@@ -17,17 +17,13 @@ layer(nodeFilePlatformLayer)("optional implementation loading", (it) => {
   it.effect("startup and ordinary hooks do not load the settings menu", () =>
     Effect.gen(function* () {
       const loadSettingsMenu = vi.fn(() => import("../src/settings/menu.ts"));
-      const h = yield* extensionHarness({
-        dependencies: { loadSettingsMenu },
-      });
+      const h = yield* extensionHarness({ dependencies: { loadSettingsMenu } });
       yield* h.emit("session_start");
       yield* h.deliver("model_select", modelSelectEvent());
       yield* h.emit("session_tree");
       const command = h.commands.get("openai")!;
       yield* Effect.promise(() => Promise.resolve(command.handler("settings status", h.ctx)));
-      yield* Effect.promise(() =>
-        Promise.resolve(command.handler("settings image.enabled true", h.ctx)),
-      );
+      yield* Effect.promise(() => Promise.resolve(command.handler("settings image.enabled true", h.ctx)));
       yield* h.deliver("session_before_compact", beforeCompactEvent());
       yield* h.emit("context_with_system");
       yield* h.deliver("before_provider_request", { type: "before_provider_request", payload: {} });
@@ -43,21 +39,12 @@ layer(nodeFilePlatformLayer)("optional implementation loading", (it) => {
       const generate = vi.fn((params: ToolParams) =>
         params.prompt === "old"
           ? Effect.never.pipe(Effect.ensuring(Effect.sync(finalized)))
-          : Effect.succeed({
-              ...imageDetailsFixture({ prompt: params.prompt, model: "test-image-model" }),
-              data: pngPart.data,
-            }),
+          : Effect.succeed({ ...imageDetailsFixture({ prompt: params.prompt, model: "test-image-model" }), data: pngPart.data }),
       );
       vi.spyOn(OpenAIImageService, "make").mockReturnValue(Effect.succeed({ generate }));
       const h = yield* extensionHarness({ config: { image: { enabled: true } } });
       yield* h.emit("session_start");
-      const pending = h.tools[0]!.execute(
-        "old",
-        { prompt: "old" },
-        undefined,
-        undefined,
-        h.ctx,
-      ).then(
+      const pending = h.tools[0]!.execute("old", { prompt: "old" }, undefined, undefined, h.ctx).then(
         () => false,
         () => true,
       );
@@ -66,15 +53,7 @@ layer(nodeFilePlatformLayer)("optional implementation loading", (it) => {
       expect(yield* Effect.promise(() => pending)).toBe(true);
       expect(finalized).toHaveBeenCalledOnce();
       yield* h.emit("session_start");
-      const result = yield* Effect.promise(() =>
-        h.tools[1]!.execute(
-          "new",
-          { prompt: "new", model: "test-image-model" },
-          undefined,
-          undefined,
-          h.ctx,
-        ),
-      );
+      const result = yield* Effect.promise(() => h.tools[1]!.execute("new", { prompt: "new", model: "test-image-model" }, undefined, undefined, h.ctx));
       expect(result.details).toMatchObject({ prompt: "new" });
       yield* h.emit("session_shutdown");
     }),

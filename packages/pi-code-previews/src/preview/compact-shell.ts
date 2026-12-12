@@ -10,38 +10,18 @@ import { escapeControlChars } from "../shared/terminal-text";
 import { fallbackArguments } from "../tools/data/args";
 import { hostObject, hostValue } from "../shared/untrusted-value";
 import { getFallbackResultText } from "../tools/data/results";
-import {
-  compactStatus,
-  resolveCompactSummary,
-  type CompactAnimationScheduler,
-  type CompactPhase,
-  type CompactSummary,
-  type CompactSummaryProvider,
-} from "../tools/compact-summary";
-import {
-  BorderedToolCall,
-  borderState,
-  renderWithBorderSlot,
-  statusBorderColor,
-} from "./bordered-tool-call";
+import * as Summary from "../tools/compact-summary";
+import { BorderedToolCall, borderState, renderWithBorderSlot, statusBorderColor } from "./bordered-tool-call";
 import { renderCompactIssues } from "./compact-issues";
 import { layoutExpandedCompactHeading } from "./compact-row";
-import {
-  recordHeadingCounter,
-  recordHeadingSubject,
-  recordOwnCallHeading,
-} from "./heading-coverage";
+import { recordHeadingCounter, recordHeadingSubject, recordOwnCallHeading } from "./heading-coverage";
 import { stripTerminalControls } from "pi-cosmic-core/security";
 import { renderCompactToolCall } from "./compact-tool-call";
 import { compactExpandLabel } from "./expand-affordance";
 import { planCompactPresentation } from "../tools/compact-presentation";
 import { compactPhase, compactPresentationInput } from "./preview-issues";
 import { resultStandIn, rowPerState, statusBackground } from "./self-background";
-import {
-  getCodePreviewAnimationFrame,
-  updateToolCallTiming,
-  type ToolCallTiming,
-} from "./tool-timing";
+import { getCodePreviewAnimationFrame, updateToolCallTiming, type ToolCallTiming } from "./tool-timing";
 import type { CodePreviewToolShell, ShellRenderBody } from "./tool-shell";
 import { CompactSlots, CompactSlotDrawFailure, type CompactSlot } from "./compact-slots";
 
@@ -51,21 +31,18 @@ export interface CompactShellOptions<TArgs, TDetails, TState> {
   name: string;
   /** The preview style's expanded heading title; defaults to `name`. */
   previewTitle?: string | undefined;
-  compactSummary: CompactSummaryProvider<TArgs, TDetails, TState>;
-  scheduleAnimation?: CompactAnimationScheduler | undefined;
+  compactSummary: Summary.CompactSummaryProvider<TArgs, TDetails, TState>;
+  scheduleAnimation?: Summary.CompactAnimationScheduler | undefined;
   animateProgress?: boolean | undefined;
   showShortTiming?: boolean | undefined;
 }
 
-type SlotBodies<TArgs, TState> = {
-  original: ShellRenderBody<TArgs, TState>;
-  content: ShellRenderBody<TArgs, TState> | undefined;
-};
+type SlotBodies<TArgs, TState> = { original: ShellRenderBody<TArgs, TState>; content: ShellRenderBody<TArgs, TState> | undefined };
 
 interface CompactPlan {
-  readonly phase: CompactPhase;
-  readonly summary: CompactSummary | undefined;
-  readonly collapsedSummary: CompactSummary;
+  readonly phase: Summary.CompactPhase;
+  readonly summary: Summary.CompactSummary | undefined;
+  readonly collapsedSummary: Summary.CompactSummary;
 }
 
 class CompactShell<TArgs, TDetails, TState extends object> implements Component {
@@ -78,9 +55,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
   private timing: ToolCallTiming | undefined;
   private display: Component | undefined;
   private planned: { settings: object; plan: CompactPlan } | undefined;
-  private collapsed:
-    | { plan: CompactPlan; width: number; frame: number | undefined; rows: readonly string[] }
-    | undefined;
+  private collapsed: { plan: CompactPlan; width: number; frame: number | undefined; rows: readonly string[] } | undefined;
   private detailBounds: { height: number; width: number } | undefined;
   // The width the collapsed row would get, which the expanded heading's counter follows.
   private renderWidth: number | undefined;
@@ -88,12 +63,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
   private readonly options: CompactShellOptions<TArgs, TDetails, TState>;
   private readonly resultSlot = resultStandIn(this, () => this.bodies.call !== undefined);
 
-  constructor(
-    mode: ToolCallBackgroundMode,
-    options: CompactShellOptions<TArgs, TDetails, TState>,
-    context: ToolRenderContext<TState, TArgs>,
-    theme: Theme,
-  ) {
+  constructor(mode: ToolCallBackgroundMode, options: CompactShellOptions<TArgs, TDetails, TState>, context: ToolRenderContext<TState, TArgs>, theme: Theme) {
     this.mode = mode;
     this.options = options;
     this.context = context;
@@ -118,8 +88,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
     this.theme = theme;
     this.forget();
     this.timing = updateToolCallTiming(context, {
-      animateWithoutTiming:
-        (!context.expanded || this.options.animateProgress === true) && !context.isError,
+      animateWithoutTiming: (!context.expanded || this.options.animateProgress === true) && !context.isError,
       scheduleAnimation: this.options.scheduleAnimation,
       showShortTiming: this.options.showShortTiming,
     });
@@ -139,8 +108,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
 
   private plan(result: AgentToolResult<TDetails> | undefined): CompactPlan {
     const settings = codePreviewSettings;
-    if (this.planned?.settings !== settings)
-      this.planned = { settings, plan: this.computePlan(result) };
+    if (this.planned?.settings !== settings) this.planned = { settings, plan: this.computePlan(result) };
     return this.planned.plan;
   }
 
@@ -152,7 +120,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
     if (presented.summary) return { phase, ...presented };
     const argumentsOnly = { ...this.context, isError: false, isPartial: true };
     const { summary } = compactPresentationInput(provider, "pending", undefined, argumentsOnly);
-    const heading = resolveCompactSummary(summary, "pending", false);
+    const heading = Summary.resolveCompactSummary(summary, "pending", false);
     return { phase, ...planCompactPresentation({ ...input, summary: undefined, heading }) };
   }
 
@@ -163,8 +131,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
       this.detailBounds = undefined;
       const frame = getCodePreviewAnimationFrame(this.context);
       const cached = this.collapsed;
-      if (cached?.plan === plan && cached.width === width && cached.frame === frame)
-        return cached.rows;
+      if (cached?.plan === plan && cached.width === width && cached.frame === frame) return cached.rows;
       const rows = renderCompactToolCall(
         {
           name: this.options.name,
@@ -174,12 +141,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
           elapsedMs: this.timing?.elapsedMs,
           timingEnabled: codePreviewSettings.toolCallTiming,
           animationFrame: frame,
-          expandLabel: compactExpandLabel(
-            plan.collapsedSummary,
-            plan.phase,
-            result,
-            hostObject(this.context.args),
-          ),
+          expandLabel: compactExpandLabel(plan.collapsedSummary, plan.phase, result, hostObject(this.context.args)),
         },
         this.theme,
         width,
@@ -205,14 +167,12 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
 
   private renderDetails(hasResult: boolean, plan: CompactPlan, reuse = false): Component {
     const { summary } = plan;
-    const status = compactStatus(plan.phase, plan.collapsedSummary);
+    const status = Summary.compactStatus(plan.phase, plan.collapsedSummary);
     const { call, result } = this.bodies;
     const content = Boolean(summary && (call?.content ?? result?.content));
     const callBody = this.detailSlot("call", content, reuse, call);
     const resultBody = this.detailSlot("result", content, reuse, hasResult ? result : undefined);
-    const issues = composeToolComponent((width) =>
-      renderCompactIssues(summary?.issues, this.theme, width, true),
-    );
+    const issues = composeToolComponent((width) => renderCompactIssues(summary?.issues, this.theme, width, true));
     const callSection = new Container();
     if (content && summary) {
       callSection.addChild(this.expandedHeading(plan, summary));
@@ -226,59 +186,31 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
     if (this.mode === "border") {
       const shell = new BorderedToolCall(theme);
       const color = statusBorderColor(status, context.isPartial);
-      shell.setContent(
-        callSection,
-        details,
-        borderState(context),
-        color,
-        content ? undefined : timing?.label,
-      );
+      shell.setContent(callSection, details, borderState(context), color, content ? undefined : timing?.label);
       return shell;
     }
     const background = statusBackground(status, context.isPartial);
-    const shell =
-      this.mode === "on" ? new Box(1, 1, (text) => theme.bg(background, text)) : new Container();
+    const shell = this.mode === "on" ? new Box(1, 1, (text) => theme.bg(background, text)) : new Container();
     shell.addChild(callSection);
     shell.addChild(details);
     if (timing && !content) shell.addChild(new Text(theme.fg("muted", timing.label), 0, 0));
     return shell;
   }
 
-  private detailSlot(
-    name: CompactSlot,
-    content: boolean,
-    reuse: boolean,
-    bodies: SlotBodies<TArgs, TState> | undefined,
-  ): Component | undefined {
+  private detailSlot(name: CompactSlot, content: boolean, reuse: boolean, bodies: SlotBodies<TArgs, TState> | undefined): Component | undefined {
     const { context } = this;
     const contentOnly = content && bodies?.content !== undefined;
     const render = contentOnly ? bodies.content : bodies?.original;
-    const build = () =>
-      render &&
-      this.slots.construct(
-        name,
-        contentOnly,
-        render,
-        context,
-        () => this.fallbackSlot(name, context),
-        reuse,
-      );
-    return this.mode === "border"
-      ? renderWithBorderSlot(borderState(context), name, build)
-      : build();
+    const build = () => render && this.slots.construct(name, contentOnly, render, context, () => this.fallbackSlot(name, context), reuse);
+    return this.mode === "border" ? renderWithBorderSlot(borderState(context), name, build) : build();
   }
 
-  private expandedHeading(plan: CompactPlan, summary: CompactSummary): Component {
+  private expandedHeading(plan: CompactPlan, summary: Summary.CompactSummary): Component {
     const { context, theme, timing } = this;
     const { phase, collapsedSummary } = plan;
     // The expanded heading keeps the duration where the collapsed row shows it.
     const timingEnabled = codePreviewSettings.toolCallTiming;
-    const collapsedLabel = compactExpandLabel(
-      collapsedSummary,
-      phase,
-      this.currentResult(),
-      hostObject(context.args),
-    );
+    const collapsedLabel = compactExpandLabel(collapsedSummary, phase, this.currentResult(), hostObject(context.args));
     return composeToolComponent((width) => {
       const collapsedWidth = this.renderWidth;
       const { rows, subjectComplete, counter } = layoutExpandedCompactHeading(
@@ -300,10 +232,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
       recordHeadingSubject(context.state, subjectComplete, rows);
       // A compact heading is never the tool's own preview call, even after a style change.
       recordOwnCallHeading(context.state, false);
-      recordHeadingCounter(
-        context.state,
-        counter === undefined ? undefined : stripTerminalControls(counter),
-      );
+      recordHeadingCounter(context.state, counter === undefined ? undefined : stripTerminalControls(counter));
       return rows;
     });
   }
@@ -313,9 +242,7 @@ class CompactShell<TArgs, TDetails, TState extends object> implements Component 
       const color = context.isError ? "error" : "toolOutput";
       return new Text(this.theme.fg(color, escapeControlChars(this.fallbackResultText())), 0, 0);
     }
-    return argumentLines(this.theme, fallbackArguments(hostValue(context.args)), "muted", [
-      this.theme.fg("toolTitle", escapeControlChars(this.options.name)),
-    ]);
+    return argumentLines(this.theme, fallbackArguments(hostValue(context.args)), "muted", [this.theme.fg("toolTitle", escapeControlChars(this.options.name))]);
   }
 
   private fallbackResultText(): string {
@@ -339,14 +266,10 @@ export function createCompactToolShell<TArgs, TDetails, TState extends object>(
   mode: ToolCallBackgroundMode,
   options: CompactShellOptions<TArgs, TDetails, TState>,
 ): CodePreviewToolShell<TArgs, TDetails, TState> {
-  const row = rowPerState<TArgs, TState, CompactShell<TArgs, TDetails, TState>>(
-    (context, theme) => new CompactShell(mode, options, context, theme),
-  );
+  const row = rowPerState<TArgs, TState, CompactShell<TArgs, TDetails, TState>>((context, theme) => new CompactShell(mode, options, context, theme));
   return {
     renderShell: "self",
-    renderCall: (context, theme, render, content) =>
-      row(context, theme).setSlot("call", context, theme, render, content),
-    renderResult: (context, theme, render, result, content) =>
-      row(context, theme).setSlot("result", context, theme, render, content, result),
+    renderCall: (context, theme, render, content) => row(context, theme).setSlot("call", context, theme, render, content),
+    renderResult: (context, theme, render, result, content) => row(context, theme).setSlot("result", context, theme, render, content, result),
   };
 }

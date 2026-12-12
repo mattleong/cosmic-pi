@@ -14,37 +14,27 @@ import { capturedTelemetrySnapshot, makeCapturedTracer, provideBuiltLayer } from
 
 const Ok = Schema.Struct({ ok: Schema.Boolean });
 const okRequest = { url: "https://example.invalid", responseSchema: Ok };
-const streamRequest = (
-  request: StreamingHttpRequest = { url: "https://example.invalid", method: "POST" },
-) => StreamingHttpClient.use((http) => http.requestJsonRawBytes(request, Schema.Struct({}), {}));
+const streamRequest = (request: StreamingHttpRequest = { url: "https://example.invalid", method: "POST" }) =>
+  StreamingHttpClient.use((http) => http.requestJsonRawBytes(request, Schema.Struct({}), {}));
 
 const toClient = (source: BodyInit | HttpClient.HttpClient, status = 200) =>
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.isHttpClient(source)
       ? source
-      : HttpClient.make((request) =>
-          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(source, { status }))),
-        ),
+      : HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(source, { status })))),
   );
 const json = (source: BodyInit | HttpClient.HttpClient, status?: number) =>
   provideBuiltLayer(JsonHttpClient.layer.pipe(Layer.provide(toClient(source, status))));
-const streaming = (source: BodyInit | HttpClient.HttpClient) =>
-  provideBuiltLayer(StreamingHttpClient.layer.pipe(Layer.provide(toClient(source))));
+const streaming = (source: BodyInit | HttpClient.HttpClient) => provideBuiltLayer(StreamingHttpClient.layer.pipe(Layer.provide(toClient(source))));
 
 it.effect("captures stable HTTP spans without URLs, bodies, or credentials", () => {
   const captured = makeCapturedTracer();
   const secret = "Bearer sk-secret https://secret.invalid/private";
-  const request = {
-    url: "https://secret.invalid/private",
-    headers: { authorization: secret },
-    responseSchema: Ok,
-  };
+  const request = { url: "https://secret.invalid/private", headers: { authorization: secret }, responseSchema: Ok };
   return Effect.gen(function* () {
     yield* JsonHttpClient.use((http) => http.request(request)).pipe(json('{"ok":true}'));
-    yield* JsonHttpClient.use((http) => http.request(request)).pipe(
-      json("provider-secret-body", 401),
-    );
+    yield* JsonHttpClient.use((http) => http.request(request)).pipe(json("provider-secret-body", 401));
     yield* streamRequest({ url: request.url, headers: request.headers }).pipe(
       Effect.flatMap((response) => response.discardRawBody),
       streaming("stream"),
@@ -76,18 +66,9 @@ it.effect("maps a malformed response to a decode failure with or without a byte 
 it.effect("maps transport failure without exposing its URL or cause", () =>
   Effect.gen(function* () {
     const client = HttpClient.make((request) =>
-      Effect.fail(
-        new HttpClientError.HttpClientError({
-          reason: new HttpClientError.TransportError({
-            request,
-            cause: "secret transport cause",
-          }),
-        }),
-      ),
+      Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause: "secret transport cause" }) })),
     );
-    const failure = yield* JsonHttpClient.use((http) =>
-      Effect.flip(http.request({ ...okRequest, url: "https://secret.invalid/private" })),
-    ).pipe(json(client));
+    const failure = yield* JsonHttpClient.use((http) => Effect.flip(http.request({ ...okRequest, url: "https://secret.invalid/private" }))).pipe(json(client));
     expect(String(failure)).not.toContain("secret.invalid");
     expect(String(failure)).not.toContain("transport cause");
   }),

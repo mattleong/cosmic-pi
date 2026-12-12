@@ -3,13 +3,7 @@ import * as Data from "effect/Data";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { type FullScreenAction, type PageSteps } from "./keymap.ts";
-import {
-  isListMotion,
-  isMovementMotion,
-  nextListMotionIndex,
-  movementOffset,
-  type ListMotion,
-} from "./list-navigation.ts";
+import { isListMotion, isMovementMotion, nextListMotionIndex, movementOffset, type ListMotion } from "./list-navigation.ts";
 import { clipToWidth, joinInline, type ManagerArrangement } from "./chrome.ts";
 
 export type ListDetailPane = "list" | "detail";
@@ -25,21 +19,12 @@ export interface ListSelectionChange {
   readonly changed: boolean;
 }
 
-export const clampListIndex = (index: number, count: number): number =>
-  Math.max(0, Math.min(Math.max(0, count - 1), index));
+export const clampListIndex = (index: number, count: number): number => Math.max(0, Math.min(Math.max(0, count - 1), index));
 
 export type ListDetailMotion = ListMotion | "cancel" | "quit" | "back" | "forward";
 
-export const listDetailMotionFromAction = (
-  action: FullScreenAction,
-): ListDetailMotion | undefined =>
-  isListMotion(action) ||
-  action === "cancel" ||
-  action === "quit" ||
-  action === "back" ||
-  action === "forward"
-    ? action
-    : undefined;
+export const listDetailMotionFromAction = (action: FullScreenAction): ListDetailMotion | undefined =>
+  isListMotion(action) || action === "cancel" || action === "quit" || action === "back" || action === "forward" ? action : undefined;
 
 export interface ListDetailMotionState {
   readonly pane: ListDetailPane;
@@ -60,24 +45,12 @@ interface ListDetailMotionContext {
 type ListDetailMotionResult = Data.TaggedEnum<{
   Close: Record<never, never>;
   Ignored: Record<never, never>;
-  Update: {
-    readonly state: ListDetailMotionState;
-    readonly resetChord: boolean;
-    readonly scrolledDetail: boolean;
-    readonly movedSelection: boolean;
-  };
+  Update: { readonly state: ListDetailMotionState; readonly resetChord: boolean; readonly scrolledDetail: boolean; readonly movedSelection: boolean };
 }>;
 const ListDetailMotionResult = Data.taggedEnum<ListDetailMotionResult>();
 
-export const listDetailMotion = (
-  state: ListDetailMotionState,
-  motion: ListDetailMotion,
-  context: ListDetailMotionContext,
-): ListDetailMotionResult => {
-  const update = (
-    next: Partial<ListDetailMotionState>,
-    flag: "resetChord" | "scrolledDetail" | "movedSelection",
-  ) =>
+export const listDetailMotion = (state: ListDetailMotionState, motion: ListDetailMotion, context: ListDetailMotionContext): ListDetailMotionResult => {
+  const update = (next: Partial<ListDetailMotionState>, flag: "resetChord" | "scrolledDetail" | "movedSelection") =>
     ListDetailMotionResult.Update({
       state: { ...state, ...next },
       resetChord: flag === "resetChord",
@@ -95,21 +68,10 @@ export const listDetailMotion = (
     return context.hasSelection
       ? update({ pane: "detail", details: arrangement === "single" || state.details }, "resetChord")
       : ListDetailMotionResult.Ignored();
-  if (!browsing)
-    return update(
-      { selected: nextListMotionIndex(motion, state.selected, rowCount, listSteps) },
-      "movedSelection",
-    );
+  if (!browsing) return update({ selected: nextListMotionIndex(motion, state.selected, rowCount, listSteps) }, "movedSelection");
   // Detail scroll is measured from the bottom, opposite the list's direction.
-  const offset = isMovementMotion(motion)
-    ? movementOffset(motion, detailSteps)
-    : motion === "first"
-      ? -detailMaxScroll
-      : detailMaxScroll;
-  return update(
-    { detailScroll: Math.max(0, Math.min(detailMaxScroll, state.detailScroll - offset)) },
-    "scrolledDetail",
-  );
+  const offset = isMovementMotion(motion) ? movementOffset(motion, detailSteps) : motion === "first" ? -detailMaxScroll : detailMaxScroll;
+  return update({ detailScroll: Math.max(0, Math.min(detailMaxScroll, state.detailScroll - offset)) }, "scrolledDetail");
 };
 
 interface DetailWindow {
@@ -118,9 +80,7 @@ interface DetailWindow {
   readonly maxScroll: number;
   readonly pageSize: number;
   readonly lineCount: number;
-  readonly overflow:
-    | { readonly start: number; readonly end: number; readonly total: number }
-    | undefined;
+  readonly overflow: { readonly start: number; readonly end: number; readonly total: number } | undefined;
 }
 
 export type DetailWindowPosition = boolean | "top" | undefined;
@@ -128,20 +88,12 @@ export type DetailWindowPosition = boolean | "top" | undefined;
 export const computeDetailWindow = (options: {
   readonly lines: ReadonlyArray<string>;
   readonly height: number;
-  readonly previous: Pick<DetailWindow, "scroll" | "lineCount"> &
-    Partial<Pick<DetailWindow, "maxScroll">>;
+  readonly previous: Pick<DetailWindow, "scroll" | "lineCount"> & Partial<Pick<DetailWindow, "maxScroll">>;
   readonly follow?: DetailWindowPosition;
 }): DetailWindow => {
   const { lines, height, previous } = options;
   if (height <= 0) {
-    return {
-      visible: [],
-      scroll: previous.scroll,
-      maxScroll: 0,
-      pageSize: 1,
-      lineCount: previous.lineCount,
-      overflow: undefined,
-    };
+    return { visible: [], scroll: previous.scroll, maxScroll: 0, pageSize: 1, lineCount: previous.lineCount, overflow: undefined };
   }
   let scroll = options.follow === true ? 0 : previous.scroll;
   const hasOverflow = lines.length > height;
@@ -150,11 +102,7 @@ export const computeDetailWindow = (options: {
   if (anchored && lines.length > previous.lineCount) scroll += lines.length - previous.lineCount;
   const maxScroll = Math.max(0, lines.length - bodyHeight);
   // A view resting at the top stays there when the pane resizes or help takes rows.
-  const atTop =
-    options.follow !== true &&
-    previous.maxScroll !== undefined &&
-    previous.lineCount > 0 &&
-    previous.scroll >= previous.maxScroll;
+  const atTop = options.follow !== true && previous.maxScroll !== undefined && previous.lineCount > 0 && previous.scroll >= previous.maxScroll;
   scroll = options.follow === "top" || atTop ? maxScroll : Math.min(scroll, maxScroll);
   const start = Math.max(0, lines.length - bodyHeight - scroll);
   return {
@@ -163,16 +111,12 @@ export const computeDetailWindow = (options: {
     maxScroll,
     pageSize: Math.max(1, bodyHeight),
     lineCount: lines.length,
-    overflow:
-      hasOverflow && height > 1
-        ? { start: start + 1, end: Math.min(lines.length, start + bodyHeight), total: lines.length }
-        : undefined,
+    overflow: hasOverflow && height > 1 ? { start: start + 1, end: Math.min(lines.length, start + bodyHeight), total: lines.length } : undefined,
   };
 };
 
-export const detailWindowPositionLabel = (
-  overflow: NonNullable<DetailWindow["overflow"]>,
-): string => `lines ${overflow.start}–${overflow.end} of ${overflow.total}`;
+export const detailWindowPositionLabel = (overflow: NonNullable<DetailWindow["overflow"]>): string =>
+  `lines ${overflow.start}–${overflow.end} of ${overflow.total}`;
 
 interface ListDetailPaneGeometry {
   readonly inner: number;
@@ -180,23 +124,17 @@ interface ListDetailPaneGeometry {
   readonly detailWidth: number;
 }
 
-export const wideListDetailGeometry = (
-  width: number,
-  minListWidth: number,
-  listRatio: number,
-): ListDetailPaneGeometry => {
+export const wideListDetailGeometry = (width: number, minListWidth: number, listRatio: number): ListDetailPaneGeometry => {
   const inner = width - 2;
   const listWidth = Math.max(minListWidth, Math.floor(inner * listRatio));
   return { inner, listWidth, detailWidth: inner - listWidth - 1 };
 };
 
 /**
- * Lines a stacked list takes from a body `height` lines tall: what its content needs, up to two
- * fifths of the body, and at least three. Pass `contentLines` as every line the list would draw,
- * heading included, counting a row that wraps onto a continuation line as two.
+ * Lines a stacked list takes from a body `height` lines tall: what its content needs, up to two fifths of the body, and at least three. Pass `contentLines` as
+ * every line the list would draw, heading included, counting a row that wraps onto a continuation line as two.
  */
-export const stackedListHeight = (height: number, contentLines: number): number =>
-  Math.max(3, Math.min(contentLines, Math.floor(height * 0.4)));
+export const stackedListHeight = (height: number, contentLines: number): number => Math.max(3, Math.min(contentLines, Math.floor(height * 0.4)));
 
 /** Rows `start` up to, not including, `end`. */
 export interface ListWindow {
@@ -204,15 +142,8 @@ export interface ListWindow {
   readonly end: number;
 }
 
-/**
- * Rows of varying height that fit `limit` lines with the selected row whole and centred where
- * the list allows, as `listWindowStart` does for single-line rows.
- */
-export const listWindowByHeight = (
-  heights: ReadonlyArray<number>,
-  selected: number,
-  limit: number,
-): ListWindow => {
+/** Rows of varying height that fit `limit` lines with the selected row whole and centred where the list allows, as `listWindowStart` does for single-line rows. */
+export const listWindowByHeight = (heights: ReadonlyArray<number>, selected: number, limit: number): ListWindow => {
   const lines = Math.max(1, limit);
   const tops: number[] = [];
   let total = 0;
@@ -234,16 +165,13 @@ export const listWindowByHeight = (
 };
 
 /**
- * Where a list window sits in `count` rows, as `2 more above · 7 more below`, or `undefined` when
- * every row is on screen. Pane headings show it beside their title (`paneHeadingText`).
+ * Where a list window sits in `count` rows, as `2 more above · 7 more below`, or `undefined` when every row is on screen. Pane headings show it beside their
+ * title (`paneHeadingText`).
  */
 export const listWindowPositionLabel = (window: ListWindow, count: number): string | undefined => {
   const above = Math.max(0, window.start);
   const below = Math.max(0, count - window.end);
-  const label = joinInline([
-    above ? `${above} more above` : undefined,
-    below ? `${below} more below` : undefined,
-  ]);
+  const label = joinInline([above ? `${above} more above` : undefined, below ? `${below} more below` : undefined]);
   return label || undefined;
 };
 

@@ -1,7 +1,7 @@
 import * as Str from "effect/String";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
-import type { CompactIssue } from "./compact-issues";
+import { errorIssue, infoIssue, type CompactIssue } from "./compact-issues";
 import { exitIssueMessage, exitStatusMeaning, outputFailureLine } from "./process-failure";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
 import { escapeControlChars } from "../shared/terminal-text";
@@ -14,13 +14,11 @@ const RETAINED_FOOTER = /^\[(Showing .+\. Full output: .+)\]$/u;
 const UNSAVED_FOOTER = /^\[Showing .+?\. Could not save the full output: (.+)\]$/u;
 // When the shell exited before the timeout and only its background processes kept the tool
 // waiting, Pi adds a sentence saying so, which the timeout issue keeps as its detail.
-const TIMED_OUT =
-  /^Command timed out after (\d+(?:\.\d+)? seconds)(?:\. (The shell exited with code -?\d+ after \d+(?:\.\d+)? seconds, but .+))?$/u;
+const TIMED_OUT = /^Command timed out after (\d+(?:\.\d+)? seconds)(?:\. (The shell exited with code -?\d+ after \d+(?:\.\d+)? seconds, but .+))?$/u;
 
 const beforeLast = (lines: string[]): string[] => {
   let end = lines.length - 1;
-  while (end > 0 && Option.exists(Arr.get(lines, end - 1), (line) => Str.trim(line) === ""))
-    end -= 1;
+  while (end > 0 && Option.exists(Arr.get(lines, end - 1), (line) => Str.trim(line) === "")) end -= 1;
   return lines.slice(0, end);
 };
 
@@ -36,8 +34,8 @@ export function withoutShellStatus(lines: string[]): string[] {
 }
 
 /**
- * A failed shell command's issues. `known` are the issues its result details already gave, so a
- * footer they state isn't reported twice; a thrown failure (timeout, abort) has none.
+ * A failed shell command's issues. `known` are the issues its result details already gave, so a footer they state isn't reported twice; a thrown failure
+ * (timeout, abort) has none.
  */
 export function shellFailure(details: string, lines: string[], known: readonly CompactIssue[]) {
   const last = lines.at(-1) ?? details;
@@ -47,29 +45,15 @@ export function shellFailure(details: string, lines: string[], known: readonly C
   if (EXITED.test(last)) {
     const exitCode = Number(/-?\d+$/u.exec(last)?.[0]);
     const cause = outputFailureLine(lines.slice(0, -1)) ?? exitStatusMeaning(exitCode);
-    issues.push({
-      severity: "error",
-      code: "shell-exit",
-      message: exitIssueMessage(exitCode, cause),
-    });
+    issues.push(errorIssue("shell-exit", exitIssueMessage(exitCode, cause)));
   } else if (last === ABORTED) outcome = "cancelled";
   else if (timeout) {
     const [, duration = "", shellExit] = timeout;
-    issues.push({
-      severity: "error",
-      code: "shell-timeout",
-      message: `Timed out after ${duration}`,
-      ...(shellExit !== undefined && { detail: escapeControlChars(shellExit) }),
-    });
-  } else
-    issues.push({
-      severity: "error",
-      code: "failure",
-      message: firstLineMessage(details, "Command failed"),
-    });
+    issues.push(errorIssue("shell-timeout", `Timed out after ${duration}`, shellExit === undefined ? undefined : escapeControlChars(shellExit)));
+  } else issues.push(errorIssue("failure", firstLineMessage(details, "Command failed")));
   const footer = beforeLast(lines).at(-1) ?? "";
   const retained = hasRetainedOutput(known) ? undefined : RETAINED_FOOTER.exec(footer)?.[1];
-  if (retained) issues.push({ severity: "info", code: "shell-retained-output", message: retained });
+  if (retained) issues.push(infoIssue("shell-retained-output", retained));
   const unsaved = hasOutputSaveFailure(known) ? undefined : UNSAVED_FOOTER.exec(footer)?.[1];
   if (unsaved) issues.push(outputSaveFailedIssue(unsaved));
   return { outcome, issues };

@@ -6,12 +6,7 @@ import { countLabel } from "pi-cosmic-core/display";
 import { invokeHostCallback, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { isActiveRunState, type SubagentRunView } from "../run/model.ts";
 import { runStateLabel } from "../ui/run-state.ts";
-import {
-  displayName,
-  MAX_STOPPED_NOTICE_RUNS,
-  noticeName,
-  type NoticeDetails,
-} from "../ui/notice-details.ts";
+import { displayName, MAX_STOPPED_NOTICE_RUNS, noticeName, type NoticeDetails } from "../ui/notice-details.ts";
 
 export const STOPPED_RUNS_MESSAGE_TYPE = "pi-subagents-stopped";
 
@@ -20,29 +15,16 @@ export type RuntimeRetirement = "reload" | "session";
 
 const LISTED_RUNS = 20;
 
-const CAUSE: Record<RuntimeRetirement, string> = {
-  reload: "Reloading Pi",
-  session: "Leaving this session",
-};
+const CAUSE: Record<RuntimeRetirement, string> = { reload: "Reloading Pi", session: "Leaving this session" };
 
-const runLine = (run: SubagentRunView): string =>
-  `- ${displayName(run.name)} (${run.id}): ${Fn.pipe(run.state, Str.replaceAll("_", " "))}`;
+const runLine = (run: SubagentRunView): string => `- ${displayName(run.name)} (${run.id}): ${Fn.pipe(run.state, Str.replaceAll("_", " "))}`;
 
-export const stoppedRunsContent = (
-  runs: ReadonlyArray<SubagentRunView>,
-  cause: RuntimeRetirement,
-): string => {
+export const stoppedRunsContent = (runs: ReadonlyArray<SubagentRunView>, cause: RuntimeRetirement): string => {
   const omitted = runs.length - LISTED_RUNS;
   return Arr.join(
     [
       `${CAUSE[cause]} stopped ${countLabel(runs.length, "subagent")}:`,
-      Arr.join(
-        [
-          ...Arr.map(runs.slice(0, LISTED_RUNS), runLine),
-          ...(omitted > 0 ? [`- ${countLabel(omitted, "more subagent")}`] : []),
-        ],
-        "\n",
-      ),
+      Arr.join([...Arr.map(runs.slice(0, LISTED_RUNS), runLine), ...(omitted > 0 ? [`- ${countLabel(omitted, "more subagent")}`] : [])], "\n"),
       "They will not report. Partial work they left in the checkout remains; inspect it before relying on it or starting replacements.",
     ],
     "\n\n",
@@ -50,46 +32,25 @@ export const stoppedRunsContent = (
 };
 
 /** The notice's display receipt: why the runs stopped, and their names and states. */
-export const stoppedRunsDetails = (
-  runs: ReadonlyArray<SubagentRunView>,
-  cause: RuntimeRetirement,
-): NoticeDetails => ({
+export const stoppedRunsDetails = (runs: ReadonlyArray<SubagentRunView>, cause: RuntimeRetirement): NoticeDetails => ({
   version: 1,
   kind: "stopped",
   total: runs.length,
   ...(runs.length === 1 && runs[0] !== undefined && { name: displayName(runs[0].name) }),
   cause,
-  runs: Arr.map(runs.slice(0, MAX_STOPPED_NOTICE_RUNS), (run) => ({
-    id: run.id,
-    name: noticeName(run.name),
-    state: runStateLabel(run.state),
-  })),
+  runs: Arr.map(runs.slice(0, MAX_STOPPED_NOTICE_RUNS), (run) => ({ id: run.id, name: noticeName(run.name), state: runStateLabel(run.state) })),
 });
 
 /** Active runs that replacing the runtime is about to stop. */
-export const runsStoppedByReplacement = (
-  runs: ReadonlyArray<SubagentRunView>,
-): ReadonlyArray<SubagentRunView> => Arr.filter(runs, (run) => isActiveRunState(run.state));
+export const runsStoppedByReplacement = (runs: ReadonlyArray<SubagentRunView>): ReadonlyArray<SubagentRunView> =>
+  Arr.filter(runs, (run) => isActiveRunState(run.state));
 
-/**
- * Tells the model and the user which subagents a runtime replacement stops. The message is appended
- * without starting a turn.
- */
-export function reportStoppedRuns(
-  pi: ExtensionAPI,
-  ctx: ExtensionContext,
-  runs: ReadonlyArray<SubagentRunView>,
-  cause: RuntimeRetirement,
-): void {
+/** Tells the model and the user which subagents a runtime replacement stops. The message is appended without starting a turn. */
+export function reportStoppedRuns(pi: ExtensionAPI, ctx: ExtensionContext, runs: ReadonlyArray<SubagentRunView>, cause: RuntimeRetirement): void {
   if (runs.length === 0) return;
   invokeHostCallback(() => {
     pi.sendMessage(
-      {
-        customType: STOPPED_RUNS_MESSAGE_TYPE,
-        content: stoppedRunsContent(runs, cause),
-        display: true,
-        details: stoppedRunsDetails(runs, cause),
-      },
+      { customType: STOPPED_RUNS_MESSAGE_TYPE, content: stoppedRunsContent(runs, cause), display: true, details: stoppedRunsDetails(runs, cause) },
       { triggerTurn: false },
     );
   }, undefined);
@@ -97,14 +58,7 @@ export function reportStoppedRuns(
 }
 
 /** Tells only the user which subagents a runtime replacement stopped. */
-export function notifyStoppedRuns(
-  ctx: ExtensionContext,
-  runs: ReadonlyArray<SubagentRunView>,
-): void {
+export function notifyStoppedRuns(ctx: ExtensionContext, runs: ReadonlyArray<SubagentRunView>): void {
   if (runs.length > 0 && invokeHostCallback(() => ctx.hasUI, false))
-    notifyAtHostBoundary(
-      ctx,
-      `${countLabel(runs.length, "subagent")} stopped; partial work remains in the checkout`,
-      "warning",
-    );
+    notifyAtHostBoundary(ctx, `${countLabel(runs.length, "subagent")} stopped; partial work remains in the checkout`, "warning");
 }

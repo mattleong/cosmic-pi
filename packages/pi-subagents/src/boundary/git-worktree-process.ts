@@ -2,21 +2,16 @@ import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import {
-  runBoundedProcessNode,
-  type BoundedProcessError,
-  type BoundedProcessResult,
-} from "pi-cosmic-core/platform/process";
+import { type BoundedProcessError, type BoundedProcessResult } from "pi-cosmic-core/platform/process";
 import { nodeFsPromises as fs, nodePath as path } from "pi-cosmic-core/platform/node-builtins";
 import { pathList } from "../workspace/diffstat.ts";
 import { WorkspaceError } from "../workspace/model.ts";
-import { gitInstallation } from "./git-installation.ts";
+import { gitInstallation, gitProcess } from "./git-installation.ts";
 import { withoutGitLocalEnvironment } from "./git-local-environment.ts";
 import { nodeErrorCode } from "pi-cosmic-core/platform/errors";
 import { homeDisplayPath } from "../ui/display-path.ts";
 
-export const workspaceFailure = (operation: string, message: string) =>
-  WorkspaceError.make({ operation, message });
+export const workspaceFailure = (operation: string, message: string) => WorkspaceError.make({ operation, message });
 
 interface WorkspaceRefusalReason {
   /** Relative to the tree being captured, when one file caused the refusal. */
@@ -28,31 +23,18 @@ interface WorkspaceRefusalReason {
 }
 
 /** A refusal whose detail names the path, the rule that fired, and how to resolve it. */
-export const workspaceRefusal = (
-  operation: string,
-  message: string,
-  reason: WorkspaceRefusalReason,
-) =>
+export const workspaceRefusal = (operation: string, message: string, { path: file, rule, remedy, agentRemedy }: WorkspaceRefusalReason) =>
   WorkspaceError.make({
     operation,
     message,
     detail: Arr.join(
-      [
-        ...(reason.path === undefined
-          ? []
-          : [`Path: ${JSON.stringify(homeDisplayPath(reason.path))}`]),
-        `Rule: ${reason.rule}`,
-        ...(reason.agentRemedy === true ? [] : [`Remedy: ${reason.remedy}`]),
-      ],
+      [...(file === undefined ? [] : [`Path: ${JSON.stringify(homeDisplayPath(file))}`]), `Rule: ${rule}`, ...(agentRemedy ? [] : [`Remedy: ${remedy}`])],
       "\n",
     ),
-    ...(reason.agentRemedy === true && { remedy: reason.remedy }),
+    ...(agentRemedy && { remedy }),
   });
 export const workspaceIO = <A>(operation: string, run: () => PromiseLike<A>) =>
-  Effect.tryPromise({
-    try: run,
-    catch: () => workspaceFailure(operation, "A workspace filesystem operation failed."),
-  });
+  Effect.tryPromise({ try: run, catch: () => workspaceFailure(operation, "A workspace filesystem operation failed.") });
 export const workspaceIOIfPresent = <A>(operation: string, run: () => Promise<A>) =>
   workspaceIO(operation, () =>
     run().catch((cause: unknown) => {
@@ -61,19 +43,14 @@ export const workspaceIOIfPresent = <A>(operation: string, run: () => Promise<A>
     }),
   );
 
-const MAX_GIT_DETAIL_LINES = 12;
-const MAX_GIT_DETAIL_CHARS = 2000;
-
 /** The last lines of Git's stderr, without control characters, for a failure's detail. */
-export const gitStderrLines = (stderr: string) =>
-  Arr.map(
-    Arr.filter(
-      Arr.map(Str.split(stderr, "\n"), (line) =>
-        Str.trimEnd(Fn.pipe(line, Str.replace(/\p{Cc}/gu, " "))),
-      ),
-      (line) => line !== "",
-    ).slice(-MAX_GIT_DETAIL_LINES),
-    (line) => Fn.pipe(line, Str.slice(0, MAX_GIT_DETAIL_CHARS)),
+const gitStderrLines = (stderr: string) =>
+  Fn.pipe(
+    Str.split(stderr, "\n"),
+    Arr.map((line) => Str.trimEnd(Fn.pipe(line, Str.replace(/\p{Cc}/gu, " ")))),
+    Arr.filter(Str.isNonEmpty),
+    Arr.takeRight(12),
+    Arr.map(Str.slice(0, 2000)),
   );
 
 // The subcommand, past any leading `-c name=value` overrides and repository selection.
@@ -87,8 +64,7 @@ const gitSubcommand = (args: ReadonlyArray<string>) => {
 };
 
 /** Paths as `-z --stdin` input: each one ends with NUL. */
-export const nulTerminated = (lines: ReadonlyArray<string>) =>
-  new TextEncoder().encode(lines.length === 0 ? "" : `${Arr.join(lines, "\0")}\0`);
+export const nulTerminated = (lines: ReadonlyArray<string>) => new TextEncoder().encode(lines.length === 0 ? "" : `${Arr.join(lines, "\0")}\0`);
 
 export type GitResult = BoundedProcessResult;
 
@@ -130,17 +106,11 @@ const gitEnvironment = (options: GitOptions | undefined) => ({
   ...options?.environment,
 });
 
-/**
- * Git that never started left nothing behind; any later read failure leaves its detached group
- * unconfirmed, so its artifacts are kept for recovery.
- */
+/** Git that never started left nothing behind; any later read failure leaves its detached group unconfirmed, so its artifacts are kept for recovery. */
 export const gitRunFailure = (error: BoundedProcessError) =>
   WorkspaceError.make({
     operation: "git",
-    message:
-      error.operation === "spawn"
-        ? "Git couldn't be started."
-        : "Git couldn't be run; no automatic retry is safe.",
+    message: error.operation === "spawn" ? "Git couldn't be started." : "Git couldn't be run; no automatic retry is safe.",
     cleanupUnconfirmed: error.operation !== "spawn",
   });
 
@@ -148,33 +118,21 @@ export const gitRunFailure = (error: BoundedProcessError) =>
 export const gitResult = (cwd: string, args: ReadonlyArray<string>, options?: GitOptions) =>
   gitInstallation.pipe(
     Effect.flatMap((installation) =>
-      runBoundedProcessNode({
+      gitProcess({
         executable: installation.executable,
-        args: [
-          "--no-pager",
-          ...Arr.flatMap(HARDENED_CONFIG, (setting) => ["-c", setting]),
-          ...args,
-        ],
+        args: ["--no-pager", ...Arr.flatMap(HARDENED_CONFIG, (setting) => ["-c", setting]), ...args],
         cwd,
         environment: gitEnvironment(options),
         ...(options?.stdin && { stdin: options.stdin }),
         stdoutLimitBytes: 48 * 1024 * 1024,
-        stderrLimitBytes: 8192,
         timeoutMillis: options?.timeoutMillis ?? 120_000,
-        cleanupTimeoutMillis: 2000,
-        detached: true,
-        sweepProcessTreeOnExit: true,
       }).pipe(Effect.mapError(gitRunFailure)),
     ),
   );
 
-export const gitSucceeded = (result: GitResult) =>
-  result.code === 0 && !result.timedOut && !result.overflowed && !result.cleanupUnconfirmed;
+export const gitSucceeded = (result: GitResult) => result.code === 0 && !result.timedOut && !result.overflowed && !result.cleanupUnconfirmed;
 
-/**
- * Says what failed without claiming what happened to workspace artifacts, which the caller
- * decides; only uncertain process cleanup retains them for recovery.
- */
+/** Says what failed without claiming what happened to workspace artifacts, which the caller decides; only uncertain process cleanup retains them for recovery. */
 export const gitFailure = (args: ReadonlyArray<string>, result: GitResult) => {
   const command = `git ${gitSubcommand(args)}`;
   const stderr = gitStderrLines(result.stderr);
@@ -193,37 +151,48 @@ export const gitFailure = (args: ReadonlyArray<string>, result: GitResult) => {
   });
 };
 
-const MAX_LISTED_PATHS = 5;
-
 /** Names up to five paths, then how many more there are. */
 export const listedPaths = (paths: ReadonlyArray<string>) =>
   pathList(
     Arr.map(paths, (name) => JSON.stringify(name)),
-    MAX_LISTED_PATHS,
+    5,
   );
 
 /**
- * The changed paths `git apply --check` reported conflicts for. Git names each in an `error:`
- * line, such as `patch failed: <path>:<line>` or `<path>: already exists in working directory`.
+ * The changed paths `git apply --check` reported conflicts for. Git names each in an `error:` line, such as `patch failed: <path>:<line>` or `<path>: already
+ * exists in working directory`.
  */
-const applyConflictPaths = (stderr: string, changedPaths: ReadonlyArray<string>) => {
-  const errors = Arr.filter(Str.split(stderr, "\n"), (line) =>
-    Fn.pipe(line, Str.startsWith("error: ")),
-  );
-  return Arr.filter(changedPaths, (name) =>
+export const applyConflict = (result: GitResult, changedPaths: ReadonlyArray<string>, operation: "rebase" | "prepare" = "prepare") => {
+  const stderr = gitStderrLines(result.stderr);
+  // Rebase reports only direct errors in Git's diagnostic tail. Prepare also names
+  // failed hunks anywhere in stderr.
+  const errors = operation === "rebase" ? stderr : Str.split(result.stderr, "\n");
+  const paths = Arr.filter(changedPaths, (name) =>
     Arr.some(
       errors,
       (line) =>
-        Fn.pipe(line, Str.startsWith(`error: ${name}: `)) ||
-        Fn.pipe(line, Str.startsWith(`error: patch failed: ${name}:`)),
+        Fn.pipe(line, Str.startsWith(`error: ${name}: `)) || (operation === "prepare" && Fn.pipe(line, Str.startsWith(`error: patch failed: ${name}:`))),
     ),
   );
-};
-
-/** The reviewed patch doesn't apply to the parent's current files. */
-export const applyConflict = (result: GitResult, changedPaths: ReadonlyArray<string>) => {
-  const paths = applyConflictPaths(result.stderr, changedPaths);
-  const stderr = gitStderrLines(result.stderr);
+  const listed = (label: string) => [
+    ...(paths.length > 0 ? [`${label}: ${listedPaths(paths)}`] : []),
+    ...(stderr.length > 0 ? [`Git reported:\n${Arr.join(stderr, "\n")}`] : []),
+  ];
+  if (operation === "rebase")
+    return WorkspaceError.make({
+      operation: "rebase",
+      code: "workspace_rebase_refused",
+      message: "The previous changes can't be reapplied to the parent's current files.",
+      detail: Arr.join(
+        [
+          ...listed("Unmergeable"),
+          "Rule: a rebase reapplies every change with a three-way merge, which can't resolve a file the parent deleted, added, or turned binary, or overwrite an untracked or ignored worker file",
+          "Nothing was changed; the workspace keeps its worker tree and revision.",
+        ],
+        "\n",
+      ),
+      remedy: "revise without rebase, or apply the proposal and start a new writer from the current checkout.",
+    });
   return WorkspaceError.make({
     operation: "prepare",
     code: "workspace_conflict",
@@ -233,30 +202,18 @@ export const applyConflict = (result: GitResult, changedPaths: ReadonlyArray<str
         : paths.length > 1
           ? `The proposal conflicts with ${paths.length} parent files.`
           : "The proposal conflicts with the parent's files.",
-    detail: Arr.join(
-      [
-        ...(paths.length > 0 ? [`Conflicting: ${listedPaths(paths)}`] : []),
-        ...(stderr.length > 0 ? [`Git reported:\n${Arr.join(stderr, "\n")}`] : []),
-        "Nothing was changed, and the preparation tree was removed.",
-      ],
-      "\n",
-    ),
-    remedy:
-      "reconcile the conflicting parent files and prepare again, or discard this workspace and start a writer from the current checkout.",
+    detail: Arr.join([...listed("Conflicting"), "Nothing was changed, and the preparation tree was removed."], "\n"),
+    remedy: "reconcile the conflicting parent files and prepare again, or discard this workspace and start a writer from the current checkout.",
   });
 };
 
 export const git = (cwd: string, args: ReadonlyArray<string>, options?: GitOptions) =>
   gitResult(cwd, args, options).pipe(
-    Effect.flatMap((result) =>
-      gitSucceeded(result) ? Effect.succeed(result.stdout) : Effect.fail(gitFailure(args, result)),
-    ),
+    Effect.flatMap((result) => (gitSucceeded(result) ? Effect.succeed(result.stdout) : Effect.fail(gitFailure(args, result)))),
   );
 
 export const gitFields = (cwd: string, args: ReadonlyArray<string>, options?: GitOptions) =>
-  git(cwd, args, options).pipe(
-    Effect.map((output) => Arr.filter(Str.split(output, "\0"), Str.isNonEmpty)),
-  );
+  git(cwd, args, options).pipe(Effect.map((output) => Arr.filter(Str.split(output, "\0"), Str.isNonEmpty)));
 
 // As a bare repository, so a command that would touch a working tree fails instead of treating
 // the Git directory as one.
@@ -290,33 +247,40 @@ export const oid = (text: string) =>
     ? Effect.succeed(Str.trim(text))
     : Effect.fail(workspaceFailure("git", "Unsupported Git object identifier."));
 
-export const checkDirectory = Effect.fn("GitWorktreeProcess.checkDirectory")(function* (
-  directory: string,
-  allowMissing: boolean = false,
-) {
-  const absolute = path.resolve(directory);
-  const parts = Arr.filter(
-    Str.split(Fn.pipe(absolute, Str.slice(path.parse(absolute).root.length)), path.sep),
-    Str.isNonEmpty,
+export const syncWorkspaceDirectory = (directory: string) =>
+  Effect.acquireUseRelease(
+    workspaceIO("registry", () => fs.open(directory, "r")),
+    (handle) => workspaceIO("registry", () => handle.sync()),
+    (handle) => workspaceIO("registry", () => handle.close()).pipe(Effect.ignore),
   );
+
+export const checkDirectory = Effect.fn("GitWorktreeProcess.checkDirectory")(function* (directory: string, mode: boolean | "initialize" = false) {
+  const absolute = path.resolve(directory);
+  const parts = Arr.filter(Str.split(Fn.pipe(absolute, Str.slice(path.parse(absolute).root.length)), path.sep), Str.isNonEmpty);
   let current = path.parse(absolute).root;
   for (const part of parts) {
+    const parent = current;
     current = path.join(current, part);
-    const stat = yield* (allowMissing ? workspaceIOIfPresent : workspaceIO)("path", () =>
-      fs.lstat(current),
-    );
-    if (!stat) return absolute;
-    if (!stat.isDirectory() || stat.isSymbolicLink())
-      return yield* workspaceRefusal(
-        "path",
-        "Symlink or non-directory path component is unsupported.",
-        {
-          path: current,
-          rule: "every directory leading to a workspace file must be a real directory, never a symlink or file",
-          remedy:
-            "Replace the symlink or file with a real directory, or use the shared-checkout writer workspace.",
-        },
-      );
+    const registry = mode === "initialize";
+    const stat = yield* (mode ? workspaceIOIfPresent : workspaceIO)(registry ? "registry" : "path", () => fs.lstat(current));
+    if (!stat) {
+      if (!registry) return absolute;
+      // A concurrent creator can win. Store initialization rechecks every component.
+      yield* workspaceIO("registry", () =>
+        fs.mkdir(current, { mode: 0o700 }).catch((cause: unknown) => {
+          if (nodeErrorCode(cause) !== "EEXIST") throw cause;
+        }),
+      ).pipe(Effect.andThen(syncWorkspaceDirectory(parent)), Effect.uninterruptible);
+      continue;
+    }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      if (registry) return yield* workspaceFailure("registry", "Registry ancestor is not a real directory.");
+      return yield* workspaceRefusal("path", "Symlink or non-directory path component is unsupported.", {
+        path: current,
+        rule: "every directory leading to a workspace file must be a real directory, never a symlink or file",
+        remedy: "Replace the symlink or file with a real directory, or use the shared-checkout writer workspace.",
+      });
+    }
   }
   return absolute;
 });

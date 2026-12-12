@@ -3,12 +3,7 @@ import * as Str from "effect/String";
 import type { BackendLaunchRequest } from "../backend/model.ts";
 import { invalidRequest, type SubagentError, withGuidance, withGuidanceClause } from "./errors.ts";
 import { isCleanupOwed, type RunRecord, type StoredRunView } from "./internal.ts";
-import {
-  emptyUsage,
-  isTerminalRunState,
-  nextRouteCandidate,
-  type StartSubagentRequest,
-} from "./model.ts";
+import { emptyUsage, isTerminalRunState, nextRouteCandidate, type StartSubagentRequest } from "./model.ts";
 import { MAX_TASK_CHARS } from "./state.ts";
 import { DEFAULT_SUBAGENT_NESTING_POLICY } from "../config/schema.ts";
 import { childSystemPrompt } from "./tool-policy.ts";
@@ -31,23 +26,15 @@ interface LaunchIdentity {
   readonly name: string;
 }
 
-export const scriptOriginForStart = (
-  records: ReadonlyMap<string, RunRecord>,
-  request: StartSubagentRequest,
-  scriptedRoot: boolean,
-): boolean =>
-  scriptedRoot ||
-  (request.parentRunId !== undefined && records.get(request.parentRunId)?.scriptOrigin === true);
+export const scriptOriginForStart = (records: ReadonlyMap<string, RunRecord>, request: StartSubagentRequest, scriptedRoot: boolean): boolean =>
+  scriptedRoot || (request.parentRunId !== undefined && records.get(request.parentRunId)?.scriptOrigin === true);
 
 // The run carries a read-only prompt and tool set, so a writer it started would change files on
 // its behalf.
 export const readOnlyParentWriterAdmissionError = () =>
   invalidRequest(
     "read_only_parent_writer_not_supported",
-    withGuidanceClause(
-      "A read-only run can start only read-only subagents",
-      "report the change that is needed to your parent instead.",
-    ),
+    withGuidanceClause("A read-only run can start only read-only subagents", "report the change that is needed to your parent instead."),
   );
 
 export const scriptedWriterAdmissionError = () =>
@@ -59,11 +46,8 @@ export const scriptedWriterAdmissionError = () =>
     ),
   );
 
-export const validateStartRequest = (
-  request: StartSubagentRequest,
-): Effect.Effect<void, SubagentError> => {
-  if (!Str.trim(request.task))
-    return Effect.fail(invalidRequest("task_required", "Subagent task is required."));
+export const validateStartRequest = (request: StartSubagentRequest): Effect.Effect<void, SubagentError> => {
+  if (!Str.trim(request.task)) return Effect.fail(invalidRequest("task_required", "Subagent task is required."));
   if (request.task.length > MAX_TASK_CHARS)
     return Effect.fail(
       invalidRequest(
@@ -74,34 +58,19 @@ export const validateStartRequest = (
   return Effect.void;
 };
 
-export const initialRunView = (
-  { request, parentRunId, cwd, depth }: LaunchPlan,
-  id: string,
-  now: number,
-): StoredRunView => ({
+export const initialRunView = ({ request, parentRunId, cwd, depth }: LaunchPlan, id: string, now: number): StoredRunView => ({
   id,
   task: Str.trim(request.task),
   ...(request.profile && { profile: request.profile }),
   ...(request.agent && { agent: request.agent }),
-  ...(request.routeContinuation && {
-    nextCandidate: nextRouteCandidate(request.routeContinuation),
-  }),
+  ...(request.routeContinuation && { nextCandidate: nextRouteCandidate(request.routeContinuation) }),
   parentRunId,
   depth,
-  selection: request.selection ?? {
-    source: "profile-candidate",
-    reason: "Profile route selection.",
-    skippedCandidates: [],
-  },
+  selection: request.selection ?? { source: "profile-candidate", reason: "Profile route selection.", skippedCandidates: [] },
   ...(request.modelOverride && { modelOverride: request.modelOverride }),
   cwd,
-  ...(request.writerWorkspaceMode && {
-    writerWorkspaceMode: request.writerWorkspaceMode,
-  }),
-  ...(request.workspace && {
-    workspaceId: request.workspace.workspaceId,
-    sourceCwd: request.workspace.sourceCwd,
-  }),
+  ...(request.writerWorkspaceMode && { writerWorkspaceMode: request.writerWorkspaceMode }),
+  ...(request.workspace && { workspaceId: request.workspace.workspaceId, sourceCwd: request.workspace.sourceCwd }),
   state: "starting",
   context: request.context,
   writeIntent: request.writeIntent,
@@ -115,10 +84,7 @@ export const initialRunView = (
   usage: emptyUsage(),
 });
 
-export const backendLaunchRequest = (
-  { request, cwd, depth }: LaunchPlan,
-  { id, name }: LaunchIdentity,
-): BackendLaunchRequest => {
+export const backendLaunchRequest = ({ request, cwd, depth }: LaunchPlan, { id, name }: LaunchIdentity): BackendLaunchRequest => {
   const { maxDepth } = request.nestingPolicy ?? DEFAULT_SUBAGENT_NESTING_POLICY;
   const nestingLevels = Math.max(0, maxDepth - depth);
   return {
@@ -141,10 +107,7 @@ export const backendLaunchRequest = (
   };
 };
 
-export const isEvictionEligible = (
-  records: ReadonlyMap<string, RunRecord>,
-  record: RunRecord,
-): boolean =>
+export const isEvictionEligible = (records: ReadonlyMap<string, RunRecord>, record: RunRecord): boolean =>
   !isCleanupOwed(record) &&
   record.process === undefined &&
   descendantRunIds(records, record.view.id).length === 0 &&

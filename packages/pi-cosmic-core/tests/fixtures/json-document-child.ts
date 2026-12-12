@@ -9,16 +9,11 @@ const [documentPath = "", mode = "increment", rounds = "1"] = process.argv.slice
 // Holds the document lock until the test kills this process; the timer keeps the process alive.
 const hold = JsonDocumentStore.use((store) =>
   store.modifyObject(documentPath, () =>
-    Effect.sync(() => process.send?.("locked")).pipe(
-      Effect.andThen(Effect.sleep("1 hour")),
-      Effect.andThen(Effect.never),
-    ),
+    Effect.sync(() => process.send?.("locked")).pipe(Effect.andThen(Effect.sleep("1 hour")), Effect.andThen(Effect.never)),
   ),
 );
 
-const increments = Effect.repeat(incrementDocumentCount(documentPath), {
-  times: Number(rounds) - 1,
-});
+const increments = Effect.repeat(incrementDocumentCount(documentPath), { times: Number(rounds) - 1 });
 
 process.send?.("started");
 Effect.runFork(

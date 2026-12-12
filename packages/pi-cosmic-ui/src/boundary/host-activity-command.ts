@@ -11,11 +11,7 @@ export interface ActivityCommandActions {
   readonly openActivity: (signal?: AbortSignal) => Promise<boolean>;
 }
 
-type Operation = (
-  args: string,
-  ctx: ExtensionCommandContext,
-  isCurrent: () => boolean,
-) => Promise<void>;
+type Operation = (args: string, ctx: ExtensionCommandContext, isCurrent: () => boolean) => Promise<void>;
 
 /** Pin the session and turn before loading any part of a producer's command. */
 export function activityCommand(actions: ActivityCommandActions, name: ActivitySection) {
@@ -28,11 +24,9 @@ export function activityCommand(actions: ActivityCommandActions, name: ActivityS
       const { signal } = captured;
       const isCurrent = () => authority() && !signal?.aborted;
       if (!isCurrent()) return Promise.resolve();
-      return operation(args, withCapturedHostSignal(ctx, signal), isCurrent).catch(
-        (cause: unknown) => {
-          if (isCurrent()) throw cause;
-        },
-      );
+      return operation(args, withCapturedHostSignal(ctx, signal), isCurrent).catch((cause: unknown) => {
+        if (isCurrent()) throw cause;
+      });
     };
 
   const bare = (description: string, terminalOnly: string, unavailable: string) => ({
@@ -48,11 +42,7 @@ export function activityCommand(actions: ActivityCommandActions, name: ActivityS
       }
       return actions.openActivity(ctx.signal).then((opened) => {
         if (opened || !isCurrent()) return undefined;
-        return notifyAtHostBoundary(
-          ctx,
-          `/${name} needs Activity from pi-cosmic-ui; install or enable it, then run /reload`,
-          "warning",
-        );
+        return notifyAtHostBoundary(ctx, `/${name} needs Activity from pi-cosmic-ui; install or enable it, then run /reload`, "warning");
       });
     }),
   });

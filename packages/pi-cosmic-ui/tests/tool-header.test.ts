@@ -11,8 +11,6 @@ describe("renderToolHeader", () => {
       " ",
     )} --security-check · finished in 399ms`;
 
-    expect(stripAnsi(renderToolHeader({ title: "Background task", subtitle }, plainTheme))).toBe(
-      `Background task ${subtitle}`,
-    );
+    expect(stripAnsi(renderToolHeader({ title: "Background task", subtitle }, plainTheme))).toBe(`Background task ${subtitle}`);
   });
 });

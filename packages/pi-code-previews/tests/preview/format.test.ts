@@ -8,11 +8,7 @@ test("streaming text selection matches array selection across split boundaries",
     const lines = Array.from({ length: total }, (_, index) => `line ${index}`);
     const text = Arr.join(lines, "\n");
     for (const limit of [0, 1, 6, 7, 8, 9, 10, total, total + 1]) {
-      assert.deepEqual(
-        selectPreviewTextLines(text, limit),
-        selectPreviewLines(lines, limit),
-        `limit ${limit} of ${total} lines`,
-      );
+      assert.deepEqual(selectPreviewTextLines(text, limit), selectPreviewLines(lines, limit), `limit ${limit} of ${total} lines`);
     }
   }
 });

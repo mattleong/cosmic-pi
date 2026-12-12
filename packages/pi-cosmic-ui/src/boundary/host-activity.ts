@@ -6,21 +6,8 @@ import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { invokeHostCallback, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import type { ActivityPresentation } from "../activity/component.ts";
 import { isFinished, type ActivityRow } from "../activity/model.ts";
-import {
-  ACTIVITY_DISCOVER,
-  ACTIVITY_EVENT,
-  ACTIVITY_HOST,
-  ActivityEnvelopeSchema,
-  type ActivityDetail,
-  type ActivityEnvelope,
-  type ActivityEvents,
-} from "../activity/protocol.ts";
-import {
-  ActivityError,
-  type ActivityActionRequest,
-  type ActivityServiceContract,
-  type ActivityServiceOptions,
-} from "../activity/service.ts";
+import { ACTIVITY_DISCOVER, ACTIVITY_EVENT, ACTIVITY_HOST, ActivityEnvelopeSchema, type ActivityEnvelope } from "../activity/protocol.ts";
+import { ActivityError, type ActivityActionRequest, type ActivityServiceContract, type ActivityServiceOptions } from "../activity/service.ts";
 import { renderActivityWidget } from "../activity/widget.ts";
 import { activityWidgetHeight, widgetFailuresExpire } from "../activity/widget-projection.ts";
 import { fullScreenKeybindingOptions } from "../manager/key-labels.ts";
@@ -32,27 +19,28 @@ import { plainActivityDetail } from "../activity/detail.ts";
 
 const COMPACT_WIDGET_ROWS = 3;
 
-const isDiscovery = Schema.is(
-  Schema.Struct({ version: Schema.Literal(1), sessionId: Schema.String }),
-);
+const isDiscovery = Schema.is(Schema.Struct({ version: Schema.Literal(1), sessionId: Schema.String }));
 const safe = (run: () => void): void => invokeHostCallback(run, undefined);
 const neutral = () => ({ render: () => [], invalidate() {} });
-interface Binding {
+class Binding {
   readonly service: ActivityServiceContract;
-  rows: readonly ActivityRow[];
-  now: number;
-  starting: number;
+  rows: readonly ActivityRow[] = [];
+  now = 0;
+  starting = 0;
   presentation: ActivityPresentation | undefined;
-  readonly nonce: object;
-  readonly cleanups: Array<() => void>;
-  active: boolean;
-  installed: boolean;
+  readonly nonce = {};
+  readonly cleanups: Array<() => void> = [];
+  active = false;
+  installed = false;
   ctx?: ExtensionContext;
   sessionId?: string;
-  render: () => void;
-  update: () => void;
-  close: () => void;
+  render: () => void = () => undefined;
+  update: () => void = () => undefined;
+  close: () => void = () => undefined;
   manager: object | undefined;
+  constructor(service: ActivityServiceContract) {
+    this.service = service;
+  }
 }
 const decodeEnvelope = decodeUnknownOrUndefined(ActivityEnvelopeSchema);
 
@@ -60,10 +48,7 @@ export interface ActivityHost {
   readonly serviceOptions: () => Required<ActivityServiceOptions>;
   readonly activate: (ctx: ExtensionContext, service: ActivityServiceContract) => void;
   readonly deactivate: () => void;
-  readonly open: (
-    ctx: ExtensionContext,
-    section?: ActivitySection,
-  ) => Effect.Effect<boolean, ActivityError>;
+  readonly open: (ctx: ExtensionContext, section?: ActivitySection) => Effect.Effect<boolean, ActivityError>;
 }
 
 export function createActivityHost(
@@ -76,12 +61,7 @@ export function createActivityHost(
   let current: Binding | undefined;
   const announce = (binding: Binding) =>
     safe(() =>
-      pi.events.emit(ACTIVITY_HOST, {
-        version: 1,
-        sessionId: binding.sessionId,
-        hostToken: binding.nonce,
-        available: binding.active && binding.installed,
-      }),
+      pi.events.emit(ACTIVITY_HOST, { version: 1, sessionId: binding.sessionId, hostToken: binding.nonce, available: binding.active && binding.installed }),
     );
   const release = (binding: Binding) => {
     binding.active = false;
@@ -126,21 +106,7 @@ export function createActivityHost(
             safe(binding.render);
         },
         connect: (service) => {
-          const bound: Binding = {
-            service,
-            rows: [],
-            starting: 0,
-            now: 0,
-            presentation: undefined,
-            nonce: {},
-            cleanups: [],
-            active: false,
-            installed: false,
-            render: () => undefined,
-            update: () => undefined,
-            close: () => undefined,
-            manager: undefined,
-          };
+          const bound = new Binding(service);
           binding = bound;
           bindings.set(service, bound);
           return () => {
@@ -161,63 +127,48 @@ export function createActivityHost(
       binding.sessionId = sessionId;
       binding.active = true;
       const isCurrent = () => binding.active && current === binding;
-      const accept: Parameters<ActivityEvents["on"]>[1] = (data) =>
-        safe(() => {
-          if (!isCurrent() || !binding.installed) return;
-          const envelope = decodeEnvelope(data);
-          if (
-            !envelope ||
-            envelope.sessionId !== binding.sessionId ||
-            envelope.hostToken !== binding.nonce
-          )
-            return;
-          if (envelope.operation === "register" && (!envelope.invoke || !envelope.acknowledge))
-            return;
-          const { acknowledge } = envelope;
-          const event: ActivityEnvelope = acknowledge
-            ? {
-                ...envelope,
-                acknowledge: (available) =>
-                  safe(() => {
-                    if (isCurrent()) acknowledge(available && binding.installed);
-                  }),
-              }
-            : envelope;
-          submit(
-            Effect.suspend(() =>
-              isCurrent() && binding.installed ? service.receive(event) : Effect.void,
-            ),
-          );
-        });
-      safe(() => binding.cleanups.push(pi.events.on(ACTIVITY_EVENT, accept)));
-      safe(() =>
-        binding.cleanups.push(
-          pi.events.on(ACTIVITY_DISCOVER, (data) =>
-            safe(() => {
-              if (isCurrent() && isDiscovery(data) && data.sessionId === binding.sessionId)
-                announce(binding);
-            }),
-          ),
+      const ready = () => isCurrent() && binding.installed;
+      const listen = (install: () => () => void) => safe(() => binding.cleanups.push(install()));
+      listen(() =>
+        pi.events.on(ACTIVITY_EVENT, (data) =>
+          safe(() => {
+            if (!ready()) return;
+            const envelope = decodeEnvelope(data);
+            if (!envelope || envelope.sessionId !== binding.sessionId || envelope.hostToken !== binding.nonce) return;
+            if (envelope.operation === "register" && (!envelope.invoke || !envelope.acknowledge)) return;
+            const { acknowledge } = envelope;
+            const event: ActivityEnvelope = acknowledge
+              ? {
+                  ...envelope,
+                  acknowledge: (available) =>
+                    safe(() => {
+                      if (isCurrent()) acknowledge(available && binding.installed);
+                    }),
+                }
+              : envelope;
+            submit(Effect.suspend(() => (ready() ? service.receive(event) : Effect.void)));
+          }),
+        ),
+      );
+      listen(() =>
+        pi.events.on(ACTIVITY_DISCOVER, (data) =>
+          safe(() => {
+            if (isCurrent() && isDiscovery(data) && data.sessionId === binding.sessionId) announce(binding);
+          }),
         ),
       );
       if (run)
-        safe(() =>
-          binding.cleanups.push(
-            installActivityView(pi.events, {
-              sessionId,
-              hostToken: binding.nonce,
-              current: () => isCurrent() && binding.installed,
-              open: (section, signal) =>
-                run(
-                  Effect.suspend(() =>
-                    isCurrent() && binding.installed
-                      ? host.open(ctx, section)
-                      : Effect.fail(ActivityError.make({ reason: "stale" })),
-                  ),
-                  signal,
-                ),
-            }),
-          ),
+        listen(() =>
+          installActivityView(pi.events, {
+            sessionId,
+            hostToken: binding.nonce,
+            current: ready,
+            open: (section, signal) =>
+              run(
+                Effect.suspend(() => (ready() ? host.open(ctx, section) : Effect.fail(ActivityError.make({ reason: "stale" })))),
+                signal,
+              ),
+          }),
         );
       let returned = false;
       let mounted = false;
@@ -237,26 +188,17 @@ export function createActivityHost(
             acknowledgeInstall();
             return {
               render: (width) => {
-                if (!isCurrent() || !binding.installed) return [];
+                if (!ready()) return [];
                 const docked = inputDockVisible();
-                return renderActivityWidget(
-                  binding.rows,
-                  width,
-                  Math.min(
-                    docked ? COMPACT_WIDGET_ROWS : Number.POSITIVE_INFINITY,
-                    activityWidgetHeight(binding.rows, tui.terminal.rows),
-                  ),
-                  {
-                    starting: binding.starting,
-                    theme,
-                    now: binding.now,
-                    inputDockVisible: docked,
-                    ...(binding.presentation && {
-                      collapsed: binding.presentation.collapsed,
-                      inspected: binding.presentation.inspected,
-                    }),
-                  },
-                );
+                const { rows, starting, now, presentation } = binding;
+                const height = activityWidgetHeight(rows, tui.terminal.rows);
+                return renderActivityWidget(rows, width, docked ? Math.min(height, COMPACT_WIDGET_ROWS) : height, {
+                  starting,
+                  theme,
+                  now,
+                  inputDockVisible: docked,
+                  ...(presentation && { collapsed: presentation.collapsed, inspected: presentation.inspected }),
+                });
               },
               invalidate() {},
               dispose() {
@@ -284,41 +226,44 @@ export function createActivityHost(
     },
     open: Effect.fn("ActivityHost.open")(function* (ctx, section) {
       const binding = current;
-      if (
-        !binding?.active ||
-        !binding.installed ||
-        ctx.mode !== "tui" ||
-        ctx.sessionManager.getSessionId() !== binding.sessionId
-      )
-        return false;
+      if (!binding?.active || !binding.installed || ctx.mode !== "tui" || ctx.sessionManager.getSessionId() !== binding.sessionId) return false;
       if (binding.manager) return yield* ActivityError.make({ reason: "stale" });
       const owner = {};
       binding.manager = owner;
       const currentHost = () => binding.active && binding.installed && current === binding;
+      const currentManager = () => binding.active && current === binding && binding.manager === owner;
       const previousRender = binding.render;
       let closing = false;
       let detailController: AbortController | undefined;
+      const cancelDetail = () => safe(() => detailController?.abort());
+      const invoke = (request: ActivityActionRequest) =>
+        Effect.suspend(() => (currentHost() ? binding.service.invoke(request) : Effect.void)).pipe(
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              if (currentHost()) notifyAtHostBoundary(ctx, "That action is no longer available", "warning");
+            }),
+          ),
+        );
       const action = yield* Effect.tryPromise(loadComponent).pipe(
         Effect.flatMap(({ ActivityComponent, freshActivityPresentation }) => {
           if (!currentHost() || binding.manager !== owner) return Effect.undefined;
           return openOwnedSurface<ActivityActionRequest | undefined>(ctx, {
             placement: "screen",
             closedValue: undefined,
-            isCurrent: () => binding.active && current === binding && binding.manager === owner,
+            isCurrent: currentManager,
             onControl: (close) => {
               binding.close = close;
             },
             onClose: () => {
               closing = true;
-              safe(() => detailController?.abort());
+              cancelDetail();
             },
             create: ({ tui, theme, keybindings, getHeight, finish }) => {
               binding.render = () => {
                 previousRender();
                 tui.requestRender();
               };
-              const owned = () =>
-                !closing && binding.active && current === binding && binding.manager === owner;
+              const owned = () => !closing && currentManager();
               const component = new ActivityComponent({
                 snapshot: () => binding.rows,
                 ...(section && { initialSection: section }),
@@ -329,22 +274,27 @@ export function createActivityHost(
                 height: getHeight,
                 close: finish,
                 invoke: (request) => {
-                  if (owned()) submit(invokeOrWarn(binding.service, request, ctx, currentHost));
+                  if (owned()) submit(invoke(request));
                 },
                 requestRender: () => tui.requestRender(),
                 ...fullScreenKeybindingOptions(keybindings),
-                cancelDetail: () => safe(() => detailController?.abort()),
+                cancelDetail,
                 loadDetail: (request, deliver) => {
-                  safe(() => detailController?.abort());
+                  cancelDetail();
                   if (closing) return;
-                  const controller = new AbortController();
-                  detailController = controller;
-                  submit(
-                    serviceDetail(binding.service, request, (detail) => {
-                      if (!controller.signal.aborted && owned()) deliver(detail);
-                    }),
-                    controller.signal,
+                  detailController = new AbortController();
+                  const { signal } = detailController;
+                  const load = binding.service.detail(request).pipe(
+                    Effect.orElseSucceed(() => plainActivityDetail("Details aren't available; the item may have changed")),
+                    Effect.flatMap((detail) =>
+                      Effect.sync(() =>
+                        safe(() => {
+                          if (!signal.aborted && owned()) deliver(detail);
+                        }),
+                      ),
+                    ),
                   );
+                  submit(load, signal);
                 },
               });
               binding.update = () => {
@@ -366,33 +316,9 @@ export function createActivityHost(
           }),
         ),
       );
-      if (action && currentHost()) yield* invokeOrWarn(binding.service, action, ctx, currentHost);
+      if (action && currentHost()) yield* invoke(action);
       return true;
     }),
   };
   return host;
 }
-const invokeOrWarn = (
-  service: ActivityServiceContract,
-  request: ActivityActionRequest,
-  ctx: ExtensionContext,
-  isCurrent: () => boolean,
-) =>
-  Effect.suspend(() => (isCurrent() ? service.invoke(request) : Effect.void)).pipe(
-    Effect.tapError(() =>
-      Effect.sync(() => {
-        if (isCurrent()) notifyAtHostBoundary(ctx, "That action is no longer available", "warning");
-      }),
-    ),
-  );
-const serviceDetail = (
-  service: ActivityServiceContract,
-  request: Parameters<ActivityServiceContract["detail"]>[0],
-  deliver: (detail: ActivityDetail) => void,
-) =>
-  service.detail(request).pipe(
-    Effect.orElseSucceed(() =>
-      plainActivityDetail("Details aren't available; the item may have changed"),
-    ),
-    Effect.flatMap((detail) => Effect.sync(() => safe(() => deliver(detail)))),
-  );

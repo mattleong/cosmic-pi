@@ -19,10 +19,7 @@ process.send?.("loaded");
 Effect.runFork(
   Effect.gen(function* () {
     const service = yield* BackgroundTaskService;
-    const task = yield* service.start({
-      command: "sleep 60 & echo ready; wait",
-      cwd: process.cwd(),
-    });
+    const task = yield* service.start({ command: "sleep 60 & echo ready; wait", cwd: process.cwd() });
     yield* service.wait({ id: task.id, until: "output", contains: ["ready"], waitSeconds: 10 });
     process.send?.(`group:${task.pid ?? 0}`);
     process.send?.("ready");

@@ -4,15 +4,10 @@ import { nodeErrorCode } from "./errors.ts";
 import { nodeFsConstants as constants, nodeFsPromises as fs, nodePath } from "./node-builtins.ts";
 
 /**
- * `missing`: nothing is at the path; `exists`: something is where a new entry was to be created;
- * `unsafe`: an entry is there, but it is a link, the wrong kind of entry, another user's, readable
- * by others, or too large; `failed`: the OS refused otherwise. Paths and OS messages are never
- * retained.
+ * `missing`: nothing is at the path; `exists`: something is where a new entry was to be created; `unsafe`: an entry is there, but it is a link, the wrong kind
+ * of entry, another user's, readable by others, or too large; `failed`: the OS refused otherwise. Paths and OS messages are never retained.
  */
-export class PrivateFileError extends Schema.TaggedError<
-  PrivateFileError,
-  { readonly brand: unique symbol }
->()("PrivateFileError", {
+export class PrivateFileError extends Schema.TaggedError<PrivateFileError, { readonly brand: unique symbol }>()("PrivateFileError", {
   reason: Schema.Literals(["missing", "exists", "unsafe", "failed"]),
 }) {}
 
@@ -25,9 +20,8 @@ const classify = (cause: unknown): PrivateFileError => {
 };
 
 /** Runs one filesystem call of a private-file boundary, classifying its failure. */
-export const tryPrivateFileOperation = <A>(
-  evaluate: () => PromiseLike<A>,
-): Effect.Effect<A, PrivateFileError> => Effect.tryPromise({ try: evaluate, catch: classify });
+export const tryPrivateFileOperation = <A>(evaluate: () => PromiseLike<A>): Effect.Effect<A, PrivateFileError> =>
+  Effect.tryPromise({ try: evaluate, catch: classify });
 
 const unsafe = () => Effect.fail(PrivateFileError.make({ reason: "unsafe" }));
 
@@ -40,8 +34,7 @@ export const isOwnedByCurrentUser = (info: { readonly uid: number }): boolean =>
 };
 
 /** No group or other permission bits. */
-export const hasPrivateMode = (info: { readonly mode: number }): boolean =>
-  (info.mode & 0o077) === 0;
+export const hasPrivateMode = (info: { readonly mode: number }): boolean => (info.mode & 0o077) === 0;
 
 interface EntryInfo {
   readonly uid: number;
@@ -52,20 +45,13 @@ interface EntryInfo {
 
 /** A real directory, never a link, of this user that no one else may access. */
 export const isPrivateDirectoryInfo = (info: EntryInfo): boolean =>
-  info.isDirectory() &&
-  !info.isSymbolicLink() &&
-  isOwnedByCurrentUser(info) &&
-  hasPrivateMode(info);
+  info.isDirectory() && !info.isSymbolicLink() && isOwnedByCurrentUser(info) && hasPrivateMode(info);
 
 type FileHandle = Awaited<ReturnType<typeof fs.open>>;
 
 const close = (handle: FileHandle) => Effect.ignore(tryPrivateFileOperation(() => handle.close()));
 
-const withHandle = <A>(
-  path: string,
-  flags: number,
-  use: (handle: FileHandle) => Effect.Effect<A, PrivateFileError>,
-): Effect.Effect<A, PrivateFileError> =>
+const withHandle = <A>(path: string, flags: number, use: (handle: FileHandle) => Effect.Effect<A, PrivateFileError>): Effect.Effect<A, PrivateFileError> =>
   Effect.acquireUseRelease(
     tryPrivateFileOperation(() => fs.open(path, flags)),
     use,
@@ -82,10 +68,7 @@ const secureOpenDirectory = (path: string) =>
     }),
   );
 
-/**
- * Creates `path` as a 0700 directory, or accepts an existing one only when it is a real directory
- * of this user, never a link, and then tightens it to 0700.
- */
+/** Creates `path` as a 0700 directory, or accepts an existing one only when it is a real directory of this user, never a link, and then tightens it to 0700. */
 export const ensurePrivateDirectory = (path: string): Effect.Effect<void, PrivateFileError> =>
   tryPrivateFileOperation(() => fs.mkdir(path, { mode: 0o700 })).pipe(
     Effect.catchIf(
@@ -97,32 +80,21 @@ export const ensurePrivateDirectory = (path: string): Effect.Effect<void, Privat
 
 /** Creates `path` as a new 0700 directory; fails with `exists` when anything is already there. */
 export const createPrivateDirectory = (path: string): Effect.Effect<void, PrivateFileError> =>
-  tryPrivateFileOperation(() => fs.mkdir(path, { mode: 0o700 })).pipe(
-    Effect.andThen(secureOpenDirectory(path)),
-  );
+  tryPrivateFileOperation(() => fs.mkdir(path, { mode: 0o700 })).pipe(Effect.andThen(secureOpenDirectory(path)));
 
-/**
- * Reads a regular file of this user that no one else may read, without following a link, and
- * refuses it when it is larger than `maxBytes`.
- */
-export const readPrivateFile = (
-  path: string,
-  maxBytes: number,
-): Effect.Effect<string, PrivateFileError> =>
+/** Reads a regular file of this user that no one else may read, without following a link, and refuses it when it is larger than `maxBytes`. */
+export const readPrivateFile = (path: string, maxBytes: number): Effect.Effect<string, PrivateFileError> =>
   withHandle(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, (handle) =>
     Effect.gen(function* () {
       const info = yield* tryPrivateFileOperation(() => handle.stat());
-      if (!info.isFile() || !isOwnedByCurrentUser(info) || !hasPrivateMode(info))
-        return yield* unsafe();
+      if (!info.isFile() || !isOwnedByCurrentUser(info) || !hasPrivateMode(info)) return yield* unsafe();
       if (info.size > maxBytes) return yield* unsafe();
       // One byte past the limit shows a file that grew after the check.
       const buffer = new Uint8Array(maxBytes + 1);
       let length = 0;
       while (length < buffer.byteLength) {
         const offset = length;
-        const { bytesRead } = yield* tryPrivateFileOperation(() =>
-          handle.read(buffer, offset, buffer.byteLength - offset, offset),
-        );
+        const { bytesRead } = yield* tryPrivateFileOperation(() => handle.read(buffer, offset, buffer.byteLength - offset, offset));
         if (bytesRead === 0) break;
         length += bytesRead;
       }
@@ -131,20 +103,14 @@ export const readPrivateFile = (
     }),
   );
 
-const EXCLUSIVE_CREATE =
-  constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW;
+const EXCLUSIVE_CREATE = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW;
 
 /**
- * Writes `source` to `target` as a 0600 file through `temporary`, an exclusively created file in
- * the same directory, replacing `target` only by the final rename. Nothing fallible follows that
- * rename, and the temporary file this call created is removed unless the rename committed it; an
- * entry that was already at `temporary` is never this call's and stays.
+ * Writes `source` to `target` as a 0600 file through `temporary`, an exclusively created file in the same directory, replacing `target` only by the final
+ * rename. Nothing fallible follows that rename, and the temporary file this call created is removed unless the rename committed it; an entry that was already
+ * at `temporary` is never this call's and stays.
  */
-export const replacePrivateFile = Effect.fnUntraced(function* (
-  target: string,
-  temporary: string,
-  source: string,
-) {
+export const replacePrivateFile = Effect.fnUntraced(function* (target: string, temporary: string, source: string) {
   let committed = false;
   const handle = yield* Effect.acquireRelease(
     tryPrivateFileOperation(() => fs.open(temporary, EXCLUSIVE_CREATE, 0o600)),
@@ -166,17 +132,10 @@ export const replacePrivateFile = Effect.fnUntraced(function* (
   );
 }, Effect.scoped);
 
-/**
- * Removes a non-directory entry of this user without following a link; a missing entry is
- * already removed.
- */
+/** Removes a non-directory entry of this user without following a link; a missing entry is already removed. */
 export const removeOwnEntry = (path: string): Effect.Effect<void, PrivateFileError> =>
   tryPrivateFileOperation(() => fs.lstat(path)).pipe(
-    Effect.flatMap((info) =>
-      info.isDirectory() || !isOwnedByCurrentUser(info)
-        ? unsafe()
-        : tryPrivateFileOperation(() => fs.unlink(path)),
-    ),
+    Effect.flatMap((info) => (info.isDirectory() || !isOwnedByCurrentUser(info) ? unsafe() : tryPrivateFileOperation(() => fs.unlink(path)))),
     Effect.catchIf(
       (error) => error.reason === "missing",
       () => Effect.void,
@@ -184,9 +143,7 @@ export const removeOwnEntry = (path: string): Effect.Effect<void, PrivateFileErr
   );
 
 /** Restores owner access to every directory in a private tree, one directory at a time. */
-const restoreDirectoryAccess = Effect.fnUntraced(function* (
-  path: string,
-): Effect.fn.Return<void, PrivateFileError> {
+const restoreDirectoryAccess = Effect.fnUntraced(function* (path: string): Effect.fn.Return<void, PrivateFileError> {
   const info = yield* tryPrivateFileOperation(() => fs.lstat(path));
   if (!info.isDirectory()) return;
   yield* tryPrivateFileOperation(() => fs.chmod(path, 0o700));
@@ -194,15 +151,11 @@ const restoreDirectoryAccess = Effect.fnUntraced(function* (
   for (const name of names) yield* restoreDirectoryAccess(nodePath.join(path, name));
 });
 
-const removeTree = (path: string) =>
-  tryPrivateFileOperation(() => fs.rm(path, { recursive: true, force: true }));
+const removeTree = (path: string) => tryPrivateFileOperation(() => fs.rm(path, { recursive: true, force: true }));
 
 /**
- * Removes whatever is at `path` without following links; a missing entry is already removed. A
- * process may leave a directory in its private tree without owner write or search access, so such
- * directories are opened back up before a second attempt.
+ * Removes whatever is at `path` without following links; a missing entry is already removed. A process may leave a directory in its private tree without owner
+ * write or search access, so such directories are opened back up before a second attempt.
  */
 export const removePrivateTree = (path: string): Effect.Effect<void, PrivateFileError> =>
-  removeTree(path).pipe(
-    Effect.catch(() => restoreDirectoryAccess(path).pipe(Effect.andThen(removeTree(path)))),
-  );
+  removeTree(path).pipe(Effect.catch(() => restoreDirectoryAccess(path).pipe(Effect.andThen(removeTree(path)))));

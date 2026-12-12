@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { type Component } from "@earendil-works/pi-tui";
 import { synchronousNow } from "pi-cosmic-core/platform/native-clock";
 import { formatDuration, formatElapsed } from "pi-cosmic-core/display";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
@@ -12,21 +12,11 @@ import { codePreviewSettings } from "../config/state";
 import { isAffordanceRow } from "./affordance-row";
 import { clipToWidth, SPINNER_FRAME_MS } from "pi-cosmic-ui/manager";
 
-type ToolTimingUpdateContext = {
-  state: unknown;
-  executionStarted: boolean;
-  isPartial: boolean;
-  invalidate: () => void;
-};
+type ToolTimingUpdateContext = { state: unknown; executionStarted: boolean; isPartial: boolean; invalidate: () => void };
 
-type ToolTimingRenderContext = ToolTimingUpdateContext & {
-  lastComponent: Component | undefined;
-};
+type ToolTimingRenderContext = ToolTimingUpdateContext & { lastComponent: Component | undefined };
 
-/**
- * How often a running row's timer redraws it: every spinner frame for rows that draw time-based
- * frames, or only when the elapsed label changes.
- */
+/** How often a running row's timer redraws it: every spinner frame for rows that draw time-based frames, or only when the elapsed label changes. */
 export type ToolTimingCadence = "frame" | "elapsed";
 
 interface TimingHandles {
@@ -35,11 +25,7 @@ interface TimingHandles {
   resultComponent: Component | undefined;
 }
 
-const TIMING_FIELDS = {
-  startedAt: "codePreviewTimingStartedAt",
-  endedAt: "codePreviewTimingEndedAt",
-  animationFrame: "codePreviewAnimationFrame",
-} as const;
+const TIMING_FIELDS = { startedAt: "codePreviewTimingStartedAt", endedAt: "codePreviewTimingEndedAt", animationFrame: "codePreviewAnimationFrame" } as const;
 
 type TimingField = keyof typeof TIMING_FIELDS;
 
@@ -54,32 +40,17 @@ interface TimingState {
   readonly handles: TimingHandles;
 }
 
-const timingHandles = Fn.memoize<object, TimingHandles>(() => ({
-  cancel: undefined,
-  cadence: undefined,
-  resultComponent: undefined,
-}));
+const timingHandles = Fn.memoize<object, TimingHandles>(() => ({ cancel: undefined, cadence: undefined, resultComponent: undefined }));
 
 export const TIMING_VISIBLE_MS = 1_000;
 
 // formatElapsed floors running labels to whole seconds.
 const ELAPSED_LABEL_STEP_MS = 1_000;
 
-export type ToolCallTiming = {
-  label: string;
-  duration: string;
-  elapsedMs: number;
-};
+export type ToolCallTiming = { label: string; duration: string; elapsedMs: number };
 
-/**
- * Changes a collapsed result's drawn rows, given the rows its body drew, such as placing the shell's
- * expansion tag on the first row.
- */
-export type ToolTimingDecoration = (
-  rows: readonly string[],
-  body: readonly string[],
-  width: number,
-) => readonly string[];
+/** Changes a collapsed result's drawn rows, given the rows its body drew, such as placing the shell's expansion tag on the first row. */
+export type ToolTimingDecoration = (rows: readonly string[], body: readonly string[], width: number) => readonly string[];
 
 export function renderTimedResultFooter<TContext extends ToolTimingRenderContext>(
   context: TContext,
@@ -89,16 +60,10 @@ export function renderTimedResultFooter<TContext extends ToolTimingRenderContext
   decorate?: ToolTimingDecoration,
 ): Component {
   const handles = timingState(context)?.handles;
-  const resultComponent = render(
-    withLastComponent(context, handles?.resultComponent ?? context.lastComponent),
-  );
+  const resultComponent = render(withLastComponent(context, handles?.resultComponent ?? context.lastComponent));
   if (handles) handles.resultComponent = resultComponent;
   if (!timingLabel && !decorate) return resultComponent;
-  return new ToolTimingFooter(
-    resultComponent,
-    timingLabel ? theme.fg("muted", timingLabel) : undefined,
-    decorate,
-  );
+  return toolTimingFooter(resultComponent, timingLabel ? theme.fg("muted", timingLabel) : undefined, decorate);
 }
 
 type ToolCallTimingOptions = {
@@ -110,10 +75,7 @@ type ToolCallTimingOptions = {
   scheduleAnimation?: CompactAnimationScheduler | undefined;
 };
 
-export function updateToolCallTiming(
-  context: ToolTimingUpdateContext,
-  options: ToolCallTimingOptions,
-): ToolCallTiming | undefined {
+export function updateToolCallTiming(context: ToolTimingUpdateContext, options: ToolCallTimingOptions): ToolCallTiming | undefined {
   const state = timingState(context);
   if (!state) return undefined;
   if (!context.isPartial) clearToolCallTimingInterval(state);
@@ -129,35 +91,20 @@ export function updateToolCallTiming(
   const started = startedAt(state);
   if (started === undefined) return undefined;
   if (!context.isPartial) settleEndedAt(state);
-  else if (options.animate !== false)
-    ensureToolCallAnimation(
-      state,
-      context.invalidate,
-      options.cadence ?? "frame",
-      options.scheduleAnimation,
-    );
+  else if (options.animate !== false) ensureToolCallAnimation(state, context.invalidate, options.cadence ?? "frame", options.scheduleAnimation);
 
   if (options.formatLabel === false) return undefined;
   return formatTiming(state, started, context.isPartial, options.showShortTiming);
 }
 
-function updateUntimedAnimation(
-  state: TimingState,
-  context: ToolTimingUpdateContext,
-  options: ToolCallTimingOptions,
-): void {
+function updateUntimedAnimation(state: TimingState, context: ToolTimingUpdateContext, options: ToolCallTimingOptions): void {
   if (options.animateWithoutTiming && context.executionStarted && context.isPartial)
     ensureToolCallAnimation(state, context.invalidate, "frame", options.scheduleAnimation);
   else clearToolCallTimingInterval(state);
   if (!context.isPartial && startedAt(state) !== undefined) settleEndedAt(state);
 }
 
-function formatTiming(
-  state: TimingState,
-  started: number,
-  running: boolean,
-  showShortTiming: boolean | undefined,
-): ToolCallTiming | undefined {
+function formatTiming(state: TimingState, started: number, running: boolean, showShortTiming: boolean | undefined): ToolCallTiming | undefined {
   const endTime = running ? synchronousNow() : (endedAt(state) ?? synchronousNow());
   const elapsedMs = Math.max(0, endTime - started);
   if (!Number.isFinite(elapsedMs)) return undefined;
@@ -197,19 +144,11 @@ function timingState(context: { readonly state: unknown }): TimingState | undefi
   return Predicate.isObject(host) ? { host, handles: timingHandles(host) } : undefined;
 }
 
-export function withLastComponent<TContext extends ToolTimingRenderContext>(
-  context: TContext,
-  lastComponent: Component | undefined,
-): TContext {
+export function withLastComponent<TContext extends ToolTimingRenderContext>(context: TContext, lastComponent: Component | undefined): TContext {
   return { ...context, lastComponent };
 }
 
-function ensureToolCallAnimation(
-  state: TimingState,
-  invalidate: () => void,
-  cadence: ToolTimingCadence,
-  scheduleAnimation?: CompactAnimationScheduler,
-): void {
+function ensureToolCallAnimation(state: TimingState, invalidate: () => void, cadence: ToolTimingCadence, scheduleAnimation?: CompactAnimationScheduler): void {
   const { handles } = state;
   if (handles.cancel && handles.cadence === cadence) return;
   clearToolCallTimingInterval(state);
@@ -232,12 +171,7 @@ function ensureToolCallAnimation(
 // seconds of its own elapsed time. The scheduler repeats at a fixed interval, so each wake re-arms
 // against the clock: the first wakes when the label appears, and an early wake or an unchanged
 // label re-arms without redrawing.
-function scheduleElapsedRedraw(
-  state: TimingState,
-  started: number,
-  invalidate: () => void,
-  schedule: CompactAnimationScheduler,
-): void {
+function scheduleElapsedRedraw(state: TimingState, started: number, invalidate: () => void, schedule: CompactAnimationScheduler): void {
   const elapsedMs = Math.max(0, synchronousNow() - started);
   const shown = formatTiming(state, started, true, false)?.label;
   const nextStep = (Math.floor(elapsedMs / ELAPSED_LABEL_STEP_MS) + 1) * ELAPSED_LABEL_STEP_MS;
@@ -266,49 +200,28 @@ function clearToolCallTimingInterval(state: TimingState): void {
 }
 
 /**
- * A collapsed result body followed by its timing. An affordance the body ends with, such as
- * `▸ 7 more lines`, moves below the timing, so the timing stays with the output it measures and
- * the affordance still ends the row. A decoration then changes the drawn rows.
+ * A collapsed result body followed by its timing. An affordance the body ends with, such as `▸ 7 more lines`, moves below the timing, so the timing stays with
+ * the output it measures and the affordance still ends the row. A decoration then changes the drawn rows.
  */
-class ToolTimingFooter implements Component {
-  private readonly component: Component;
-  private readonly footer: string | undefined;
-  private readonly decorate: ToolTimingDecoration | undefined;
-  private bounds: { width: number; height: number } | undefined;
-
-  constructor(
-    component: Component,
-    footer: string | undefined,
-    decorate: ToolTimingDecoration | undefined,
-  ) {
-    this.component = component;
-    this.footer = footer;
-    this.decorate = decorate;
-  }
-
-  render(width: number): string[] {
-    const rows = this.component.render(width);
-    const last = rows.length - 1;
-    const trailing = this.footer !== undefined && last >= 0 && isAffordanceRow(rows[last] ?? "");
-    const body = trailing ? rows.slice(0, last) : rows;
-    this.bounds = { width, height: body.length };
-    const drawn = [
-      ...body,
-      ...(this.footer === undefined ? [] : [clipToWidth(this.footer, width, "")]),
-      ...(trailing ? rows.slice(last) : []),
-    ];
-    return this.decorate ? [...this.decorate(drawn, rows, width)] : drawn;
-  }
-
-  handleMouse(event: TuiMouseEvent) {
-    const bounds = this.bounds;
-    if (!bounds || event.width !== bounds.width || event.y < 0 || event.y >= bounds.height)
-      return undefined;
-    return this.component.handleMouse?.({ ...event, height: bounds.height });
-  }
-
-  invalidate(): void {
-    this.bounds = undefined;
-    this.component.invalidate();
-  }
+function toolTimingFooter(component: Component, footer: string | undefined, decorate: ToolTimingDecoration | undefined): Component {
+  let bounds: { width: number; height: number } | undefined;
+  return {
+    render(width) {
+      const rows = component.render(width);
+      const last = rows.length - 1;
+      const trailing = footer !== undefined && last >= 0 && isAffordanceRow(rows[last] ?? "");
+      const body = trailing ? rows.slice(0, last) : rows;
+      bounds = { width, height: body.length };
+      const drawn = [...body, ...(footer === undefined ? [] : [clipToWidth(footer, width, "")]), ...(trailing ? rows.slice(last) : [])];
+      return decorate ? [...decorate(drawn, rows, width)] : drawn;
+    },
+    handleMouse(event) {
+      if (!bounds || event.width !== bounds.width || event.y < 0 || event.y >= bounds.height) return undefined;
+      return component.handleMouse?.({ ...event, height: bounds.height });
+    },
+    invalidate() {
+      bounds = undefined;
+      component.invalidate();
+    },
+  };
 }

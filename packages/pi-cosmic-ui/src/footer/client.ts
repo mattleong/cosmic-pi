@@ -1,41 +1,24 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import {
-  COSMIC_UI_FOOTER_REMOVE,
-  COSMIC_UI_FOOTER_UPSERT,
-  COSMIC_UI_HOST_QUERY,
-  COSMIC_UI_HOST_STATE,
-  COSMIC_UI_PROTOCOL_VERSION,
-  type CosmicFooterContribution,
-  type CosmicFooterRemoveEvent,
-  type CosmicFooterUpsertEvent,
-  type CosmicUiHostQuery,
-  type CosmicUiHostState,
-  normalizeCosmicUiHostStateEvent,
-} from "../protocol/protocol.ts";
+import * as Protocol from "../protocol/protocol.ts";
 
 interface CosmicFooterClient {
   readonly installed: boolean;
   readonly active: boolean;
   readonly isVisible: (id: string) => boolean;
   readonly query: () => boolean;
-  readonly onHostStateChange: (listener: (state: CosmicUiHostState) => void) => () => void;
-  readonly upsert: (contribution: CosmicFooterContribution) => void;
+  readonly onHostStateChange: (listener: (state: Protocol.CosmicUiHostState) => void) => () => void;
+  readonly upsert: (contribution: Protocol.CosmicFooterContribution) => void;
   readonly remove: (id: string) => void;
   readonly shutdown: () => void;
 }
 
 const noop = () => undefined;
 
-export function createCosmicFooterClient(
-  events: ExtensionAPI["events"] | undefined,
-  owner: string,
-): CosmicFooterClient {
-  let host: CosmicUiHostState | undefined;
-  const emit = (
-    name: string,
-    value: CosmicUiHostQuery | CosmicFooterUpsertEvent | CosmicFooterRemoveEvent,
-  ) => invokeHostCallback(() => events?.emit(name, value), undefined);
+export function createCosmicFooterClient(events: ExtensionAPI["events"] | undefined, owner: string): CosmicFooterClient {
+  let host: Protocol.CosmicUiHostState | undefined;
+  const emit = (name: string, value: Protocol.CosmicUiHostQuery | Protocol.CosmicFooterUpsertEvent | Protocol.CosmicFooterRemoveEvent) =>
+    invokeHostCallback(() => events?.emit(name, value), undefined);
   const active = () => host?.active ?? false;
   return {
     get installed() {
@@ -47,12 +30,10 @@ export function createCosmicFooterClient(
     isVisible: (id) => (host?.ready ?? true) && !(host?.hidden.includes(id) ?? false),
     query() {
       host = undefined;
-      emit(COSMIC_UI_HOST_QUERY, {
-        version: COSMIC_UI_PROTOCOL_VERSION,
+      emit(Protocol.COSMIC_UI_HOST_QUERY, {
+        version: Protocol.COSMIC_UI_PROTOCOL_VERSION,
         respond: (state) => {
-          host =
-            normalizeCosmicUiHostStateEvent({ version: COSMIC_UI_PROTOCOL_VERSION, ...state }) ??
-            host;
+          host = Protocol.normalizeCosmicUiHostStateEvent({ version: Protocol.COSMIC_UI_PROTOCOL_VERSION, ...state }) ?? host;
         },
       });
       return active();
@@ -60,32 +41,24 @@ export function createCosmicFooterClient(
     onHostStateChange: (listener) =>
       invokeHostCallback(
         () =>
-          events?.on(COSMIC_UI_HOST_STATE, (data) => {
-            const event = normalizeCosmicUiHostStateEvent(data);
+          events?.on(Protocol.COSMIC_UI_HOST_STATE, (data) => {
+            const event = Protocol.normalizeCosmicUiHostStateEvent(data);
             if (!event) return;
             host = event;
-            invokeHostCallback(
-              () =>
-                listener(
-                  Object.freeze({ active: event.active, ready: event.ready, hidden: event.hidden }),
-                ),
-              undefined,
-            );
+            invokeHostCallback(() => listener(Object.freeze({ active: event.active, ready: event.ready, hidden: event.hidden })), undefined);
           }) ?? noop,
         noop,
       ),
     upsert(contribution) {
-      if (host)
-        emit(COSMIC_UI_FOOTER_UPSERT, { version: COSMIC_UI_PROTOCOL_VERSION, owner, contribution });
+      if (host) emit(Protocol.COSMIC_UI_FOOTER_UPSERT, { version: Protocol.COSMIC_UI_PROTOCOL_VERSION, owner, contribution });
     },
     remove(id) {
-      if (host) emit(COSMIC_UI_FOOTER_REMOVE, { version: COSMIC_UI_PROTOCOL_VERSION, owner, id });
+      if (host) emit(Protocol.COSMIC_UI_FOOTER_REMOVE, { version: Protocol.COSMIC_UI_PROTOCOL_VERSION, owner, id });
     },
     shutdown() {
       const removeOwner = host !== undefined;
       host = undefined;
-      if (removeOwner)
-        emit(COSMIC_UI_FOOTER_REMOVE, { version: COSMIC_UI_PROTOCOL_VERSION, owner });
+      if (removeOwner) emit(Protocol.COSMIC_UI_FOOTER_REMOVE, { version: Protocol.COSMIC_UI_PROTOCOL_VERSION, owner });
     },
   };
 }
@@ -97,7 +70,7 @@ interface HostStateWatch {
 
 export function createHostStateWatch(
   client: Pick<CosmicFooterClient, "onHostStateChange">,
-  listener: (state: CosmicUiHostState) => void,
+  listener: (state: Protocol.CosmicUiHostState) => void,
 ): HostStateWatch {
   let unsubscribe: (() => void) | undefined;
   return {

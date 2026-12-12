@@ -15,15 +15,9 @@ try {
   if (size === 0) throw new Error("empty input");
   const bytes = Buffer.concat(chunks, size);
   chunks.length = 0;
-  const input = sharp(bytes, {
-    animated: true,
-    failOn: "error",
-    limitInputPixels: 40_000_000,
-    sequentialRead: true,
-  });
+  const input = sharp(bytes, { animated: true, failOn: "error", limitInputPixels: 40_000_000, sequentialRead: true });
   const { format } = await input.metadata();
-  if (!["png", "jpeg", "jpg", "webp", "gif"].includes(format))
-    throw new Error("unsupported format");
+  if (!["png", "jpeg", "jpg", "webp", "gif"].includes(format)) throw new Error("unsupported format");
   await input.toColourspace("srgb").raw({ depth: "uchar" }).timeout({ seconds: 30 }).toBuffer();
   process.stdout.write(JSON.stringify({ format }));
 } catch {

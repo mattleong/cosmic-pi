@@ -18,20 +18,10 @@ const MAX_PROMPT_BYTES = 64 * 1024;
 // Shells that accept `-i -c script name args...` with POSIX positional parameters.
 const POSIX_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "dash", "zsh", "ksh", "mksh"]);
 
-const RexBlockIdSchema = Schema.String.check(
-  Schema.isPattern(/^block:\S+$/u),
-  Schema.isMaxLength(256),
-);
+const RexBlockIdSchema = Schema.String.check(Schema.isPattern(/^block:\S+$/u), Schema.isMaxLength(256));
 const decodeRexBlockId = decodeUnknownOrUndefined(RexBlockIdSchema);
-const SessionIdSchema = Schema.String.check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(128),
-  Schema.isPattern(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/u),
-);
-const SessionFileSchema = Schema.String.check(
-  Schema.isMaxLength(4_096),
-  Schema.isPattern(/^\/[^\0\r\n]*$/u),
-);
+const SessionIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.isPattern(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/u));
+const SessionFileSchema = Schema.String.check(Schema.isMaxLength(4_096), Schema.isPattern(/^\/[^\0\r\n]*$/u));
 const ParentReferenceSchema = Schema.Struct({ id: SessionIdSchema, path: SessionFileSchema });
 const decodeParentReference = decodeUnknownOrUndefined(ParentReferenceSchema);
 
@@ -60,19 +50,14 @@ export interface ChildCommand {
   readonly argv: ReadonlyArray<string>;
 }
 
-export const rexBlockId = (environment: Readonly<NodeJS.ProcessEnv>): string | undefined =>
-  decodeRexBlockId(environment.REX_BLOCK);
+export const rexBlockId = (environment: Readonly<NodeJS.ProcessEnv>): string | undefined => decodeRexBlockId(environment.REX_BLOCK);
 
 /** Flag values and host session fields; anything other than valid strings is rejected. */
 type MarkerValue = string | boolean | undefined;
 
-export const parseParentReference = (
-  id: MarkerValue,
-  path: MarkerValue,
-): ParentReference | undefined => decodeParentReference({ id, path });
+export const parseParentReference = (id: MarkerValue, path: MarkerValue): ParentReference | undefined => decodeParentReference({ id, path });
 
-export const splitDirection = (columns: number): "right" | "below" =>
-  columns >= RIGHT_SPLIT_MINIMUM_COLUMNS ? "right" : "below";
+export const splitDirection = (columns: number): "right" | "below" => (columns >= RIGHT_SPLIT_MINIMUM_COLUMNS ? "right" : "below");
 
 export const promptProblem = (prompt: string): string | undefined =>
   Fn.pipe(prompt, Str.includes("\0"))
@@ -82,14 +67,13 @@ export const promptProblem = (prompt: string): string | undefined =>
       : undefined;
 
 /**
- * The side session's name. Pi's terminal title already ends with the directory, and the footer
- * shows the branch, so the name only marks the pane as a side conversation.
+ * The side session's name. Pi's terminal title already ends with the directory, and the footer shows the branch, so the name only marks the pane as a side
+ * conversation.
  */
 export const BTW_SESSION_NAME = "[BTW]";
 
 // Pi reads a message beginning with "@" as a file to attach, even after "--".
-const promptArgument = (prompt: string): string =>
-  Fn.pipe(prompt, Str.startsWith("@")) ? ` ${prompt}` : prompt;
+const promptArgument = (prompt: string): string => (Fn.pipe(prompt, Str.startsWith("@")) ? ` ${prompt}` : prompt);
 
 const piArguments = (launch: ChildLaunch): ReadonlyArray<string> => [
   "pi",
@@ -102,9 +86,7 @@ const piArguments = (launch: ChildLaunch): ReadonlyArray<string> => [
   "--name",
   BTW_SESSION_NAME,
   `--${REX_BTW_CHILD_FLAG}`,
-  ...(launch.model === undefined
-    ? []
-    : ["--provider", launch.model.provider, "--model", launch.model.id]),
+  ...(launch.model === undefined ? [] : ["--provider", launch.model.provider, "--model", launch.model.id]),
   ...(launch.thinkingLevel === undefined ? [] : ["--thinking", launch.thinkingLevel]),
   `--${REX_BTW_PARENT_FLAG}=${launch.parent.id}`,
   `--${REX_BTW_PARENT_FILE_FLAG}=${launch.parent.path}`,
@@ -112,9 +94,8 @@ const piArguments = (launch: ChildLaunch): ReadonlyArray<string> => [
 ];
 
 /**
- * Rex starts commands with the login environment but skips interactive shell configuration, where
- * users often export API keys. A POSIX shell runs Pi through `-i` so that configuration loads;
- * arguments stay positional, so nothing is reparsed by the shell.
+ * Rex starts commands with the login environment but skips interactive shell configuration, where users often export API keys. A POSIX shell runs Pi through
+ * `-i` so that configuration loads; arguments stay positional, so nothing is reparsed by the shell.
  */
 export const childCommand = (launch: ChildLaunch): ChildCommand => {
   const pi = piArguments(launch);

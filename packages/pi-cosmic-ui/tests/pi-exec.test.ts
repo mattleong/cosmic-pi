@@ -15,10 +15,7 @@ describe("Pi exec", () => {
 
     return Effect.gen(function* () {
       yield* boundary.exec("git", ["status", "--short"], { cwd: "/project", timeout: 2_000 });
-      yield* boundary.exec("gh", ["pr", "view", "--json", "number"], {
-        cwd: "/project",
-        timeout: 3_000,
-      });
+      yield* boundary.exec("gh", ["pr", "view", "--json", "number"], { cwd: "/project", timeout: 3_000 });
 
       expect(calls).toEqual([
         { command: "git", args: ["--no-optional-locks", "status", "--short"] },
@@ -33,9 +30,7 @@ describe("Pi exec", () => {
       Effect.flip,
       Effect.map((error) => {
         expect(error).toBeInstanceOf(PiExecError);
-        expect(error).toMatchObject({
-          operation: "gh",
-        });
+        expect(error).toMatchObject({ operation: "gh" });
         expect(JSON.stringify(error)).not.toContain("secret host failure");
       }),
     );

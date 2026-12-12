@@ -3,11 +3,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import { plainTheme } from "pi-cosmic-core/testing";
 import { managerArrangement, managerDensity } from "../src/manager/chrome.ts";
-import {
-  framedBodyWithPrompt,
-  framedFill,
-  listDetailFrame,
-} from "../src/manager/list-detail-shell.ts";
+import { framedBodyWithPrompt, framedFill, listDetailFrame } from "../src/manager/list-detail-shell.ts";
 import { activityRow, mountActivity } from "./support/activity.ts";
 
 const DESKTOP = { width: 180, height: 56 };
@@ -15,10 +11,7 @@ const PHONE = { width: 57, height: 46 };
 const SHORT_PHONE = { width: 57, height: 20 };
 
 const previewed = (size: { readonly width: number; readonly height: number }) => {
-  const rows = [
-    activityRow("ticker", "running", undefined, { kind: "command" }),
-    activityRow("flaky", "failed", undefined, { kind: "command", endedAt: 1 }),
-  ];
+  const rows = [activityRow("ticker", "running", undefined, { kind: "command" }), activityRow("flaky", "failed", undefined, { kind: "command", endedAt: 1 })];
   const mounted = mountActivity(() => rows, { height: size.height });
   mounted.loads.at(-1)!.deliver("tick 42");
   const screen = () => Arr.join(mounted.component.render(size.width), "\n");
@@ -74,19 +67,11 @@ describe("pane arrangement", () => {
 });
 
 describe("prompt band", () => {
-  const stop = {
-    id: "stop",
-    label: "Stop",
-    confirmation: 'Stop "ticker" and its process tree?',
-    handoff: false,
-  };
+  const stop = { id: "stop", label: "Stop", confirmation: 'Stop "ticker" and its process tree?', handoff: false };
 
   it("keeps the list and preview in view above a pending confirmation", () => {
     for (const size of [DESKTOP, PHONE]) {
-      const row = activityRow("ticker", "running", undefined, {
-        kind: "command",
-        actions: [stop],
-      });
+      const row = activityRow("ticker", "running", undefined, { kind: "command", actions: [stop] });
       const { component, loads } = mountActivity(() => [row], { height: size.height });
       loads.at(-1)!.deliver("tick 42");
       component.render(size.width);

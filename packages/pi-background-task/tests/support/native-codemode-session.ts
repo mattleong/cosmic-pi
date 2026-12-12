@@ -13,10 +13,7 @@ export const nativeCodemodeSession = (service: BackgroundTaskServiceContract) =>
       extension: {
         name: "background-task-workflow-test",
         factory: () => (pi) =>
-          registerBackgroundTaskTool(pi, {
-            run: (effect, signal) =>
-              runTool(provideTaskService(service)(effect), signal ? { signal } : undefined),
-          }),
+          registerBackgroundTaskTool(pi, { run: (effect, signal) => runTool(provideTaskService(service)(effect), signal ? { signal } : undefined) }),
       },
     });
   });

@@ -10,9 +10,7 @@ import { editWithExternalEditor } from "../src/boundary/host-external-editor.ts"
 import { tuiFixture } from "pi-cosmic-core/testing";
 import * as Predicate from "effect/Predicate";
 
-const decodeHangingEditorState = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, target: Schema.String })),
-);
+const decodeHangingEditorState = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, target: Schema.String })));
 
 const editorScript = (source: string, name = "editor.mjs") =>
   Effect.gen(function* () {
@@ -49,10 +47,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("external editor bou
 
   it.effect("restores the TUI and fails with a typed redacted error on a nonzero exit", () =>
     Effect.gen(function* () {
-      const { script, command, tui, stop, start, requestRender } = yield* editorScript(
-        "process.exit(3);\n",
-        "failing-editor.mjs",
-      );
+      const { script, command, tui, stop, start, requestRender } = yield* editorScript("process.exit(3);\n", "failing-editor.mjs");
 
       const failure = yield* Effect.flip(editWithExternalEditor(tui, command, "initial"));
       expect(Predicate.isTagged(failure, "ExternalEditorError")).toBe(true);
@@ -72,9 +67,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("external editor bou
       );
       const statePath = path.join(directory, "state");
       const services = yield* Effect.context();
-      const editing = yield* Effect.forkChild(
-        editWithExternalEditor(tui, `${command} ${statePath}`, "initial"),
-      );
+      const editing = yield* Effect.forkChild(editWithExternalEditor(tui, `${command} ${statePath}`, "initial"));
       yield* Effect.promise(() =>
         vi.waitFor(() =>
           Effect.runPromiseWith(services)(fs.readFileString(statePath)).then((raw) => {

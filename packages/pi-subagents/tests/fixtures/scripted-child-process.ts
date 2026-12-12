@@ -17,12 +17,7 @@ export const scriptedChildProcess = () => {
       else callback();
     },
   });
-  Object.defineProperties(child, {
-    pid: { value: 4242 },
-    stdin: { value: stdin },
-    stdout: { value: stdout },
-    stderr: { value: stderr },
-  });
+  Object.defineProperties(child, { pid: { value: 4242 }, stdin: { value: stdin }, stdout: { value: stdout }, stderr: { value: stderr } });
   return {
     child,
     stdout,

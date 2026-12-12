@@ -63,10 +63,7 @@ describe("activity presentation", () => {
     expect(loads.at(-1)?.request.revision).toBe("2");
   });
   it("keeps selection identity when live rows reorder and dispatches only explicit actions", () => {
-    let rows = [
-      activityRow("a"),
-      { ...activityRow("b"), actions: [{ id: "export", label: "Export" }] },
-    ];
+    let rows = [activityRow("a"), { ...activityRow("b"), actions: [{ id: "export", label: "Export" }] }];
     const { component, closed } = mountActivity(() => rows);
     component.render(80);
     component.handleInput("j");
@@ -74,11 +71,7 @@ describe("activity presentation", () => {
     component.render(80);
     expect(component.shell.state.selectedId).toBe(activityRow("b").key);
     component.handleInput("1");
-    expect(closed[0]).toMatchObject({
-      key: activityRow("b").key,
-      revision: "1",
-      actionId: "export",
-    });
+    expect(closed[0]).toMatchObject({ key: activityRow("b").key, revision: "1", actionId: "export" });
   });
   it("dispatches the displayed capability rather than a changed action occupying its key", () => {
     let current = { ...activityRow("a"), actions: [{ id: "export", label: "Export" }] };
@@ -126,30 +119,22 @@ describe("activity presentation", () => {
     scrolled.advance(withStatus(scrolled.row(), "done", { revision: "2", endedAt: 2 }));
     expect(scrolled.loads.length).toBe(loaded);
   });
-  it.each(["command", "question"] as const)(
-    "records a failed %s as inspected only once its detail has been on screen",
-    (kind) => {
-      const presentation = freshActivityPresentation();
-      const failed = activityRow("flaky", "failed", undefined, { kind, endedAt: 1 });
-      const narrow = mountActivity(() => [failed], { presentation });
-      narrow.component.render(57);
-      expect(hiddenWidgetFailures([failed], 2, presentation.inspected)).toHaveLength(1);
-      narrow.component.handleInput("\r");
-      narrow.component.render(57);
-      expect(hiddenWidgetFailures([failed], 2, presentation.inspected)).toEqual([]);
-      const again = { ...failed, revision: "2" };
-      expect(hiddenWidgetFailures([again], 2, presentation.inspected)).toHaveLength(1);
-      mountActivity(() => [again], { presentation }).component.render(140);
-      expect(hiddenWidgetFailures([again], 2, presentation.inspected)).toEqual([]);
-    },
-  );
+  it.each(["command", "question"] as const)("records a failed %s as inspected only once its detail has been on screen", (kind) => {
+    const presentation = freshActivityPresentation();
+    const failed = activityRow("flaky", "failed", undefined, { kind, endedAt: 1 });
+    const narrow = mountActivity(() => [failed], { presentation });
+    narrow.component.render(57);
+    expect(hiddenWidgetFailures([failed], 2, presentation.inspected)).toHaveLength(1);
+    narrow.component.handleInput("\r");
+    narrow.component.render(57);
+    expect(hiddenWidgetFailures([failed], 2, presentation.inspected)).toEqual([]);
+    const again = { ...failed, revision: "2" };
+    expect(hiddenWidgetFailures([again], 2, presentation.inspected)).toHaveLength(1);
+    mountActivity(() => [again], { presentation }).component.render(140);
+    expect(hiddenWidgetFailures([again], 2, presentation.inspected)).toEqual([]);
+  });
   it("requires a separate confirmation and retains the displayed destructive scope", () => {
-    const stop = {
-      id: "stop",
-      label: "Stop branch",
-      confirmation: "Stop this branch and its two descendants?",
-      handoff: false,
-    };
+    const stop = { id: "stop", label: "Stop branch", confirmation: "Stop this branch and its two descendants?", handoff: false };
     let current = { ...activityRow("a"), actions: [stop] };
     const invoked: ActivityActionRequest[] = [];
     const { component, closed } = mountActivity(() => [current], {
@@ -166,11 +151,7 @@ describe("activity presentation", () => {
     expect(invoked[0]).toMatchObject({ revision: "2", actionId: "stop" });
     component.render(80);
     component.handleInput("x");
-    current = {
-      ...current,
-      revision: "3",
-      actions: [{ ...stop, confirmation: "Stop this branch and its three descendants?" }],
-    };
+    current = { ...current, revision: "3", actions: [{ ...stop, confirmation: "Stop this branch and its three descendants?" }] };
     component.handleInput("accept");
     expect(invoked[1]).toMatchObject({ revision: "2", actionId: "stop" });
     expect(closed).toEqual([]);
@@ -179,12 +160,9 @@ describe("activity presentation", () => {
 
 // A task parent keeps nested subagents out of the subagents section, so initial
 // section selection has to reveal them rather than pick the parent.
-const reviewParent = (overrides: Partial<ActivityRow> = {}) =>
-  activityRow("review", "running", undefined, { kind: "command", ...overrides });
-const mountGrouped = (
-  snapshot: () => readonly ActivityRow[],
-  options: Parameters<typeof mountActivity>[1] = {},
-) => mountActivity(snapshot, { height: 24, ...options });
+const reviewParent = (overrides: Partial<ActivityRow> = {}) => activityRow("review", "running", undefined, { kind: "command", ...overrides });
+const mountGrouped = (snapshot: () => readonly ActivityRow[], options: Parameters<typeof mountActivity>[1] = {}) =>
+  mountActivity(snapshot, { height: 24, ...options });
 
 describe("grouped activity interaction", () => {
   it("reveals urgent owned questions across collapsed parent and section headings", () => {
@@ -203,9 +181,7 @@ describe("grouped activity interaction", () => {
   it("cancels source loads when selection moves to the parent and never revives a stale callback", () => {
     const parent = reviewParent();
     const member = memberRow("member", parent);
-    const { component, loads, cancels } = mountGrouped(() => [parent, member], {
-      initialSection: "subagents",
-    });
+    const { component, loads, cancels } = mountGrouped(() => [parent, member], { initialSection: "subagents" });
     component.render(120);
     component.handleInput("\r");
     component.handleInput("f");
@@ -221,9 +197,7 @@ describe("grouped activity interaction", () => {
     expect(Arr.join(component.render(120), "\n")).not.toContain("closed-log");
   });
   it("never dispatches an old source generation after provider replacement", () => {
-    let row = activityRow("same", "running", undefined, {
-      actions: [{ id: "stop", label: "Stop" }],
-    });
+    let row = activityRow("same", "running", undefined, { actions: [{ id: "stop", label: "Stop" }] });
     const { component, closed } = mountGrouped(() => [row], { initialSection: "subagents" });
     component.render(120);
     row = { ...row, generation: 2 };
@@ -236,13 +210,8 @@ describe("grouped activity interaction", () => {
   });
   it("keeps retained member evidence non-executable even if it still advertises actions", () => {
     const parent = reviewParent({ status: "done" });
-    const row = {
-      ...memberRow("old", parent, "done", { actions: [{ id: "clear", label: "Clear" }] }),
-      retained: true as const,
-    };
-    const { component, closed, loads } = mountGrouped(() => [parent, row], {
-      initialSection: "subagents",
-    });
+    const row = { ...memberRow("old", parent, "done", { actions: [{ id: "clear", label: "Clear" }] }), retained: true as const };
+    const { component, closed, loads } = mountGrouped(() => [parent, row], { initialSection: "subagents" });
     component.render(120);
     expect(component.shell.state.selectedId).toBe(row.key);
     for (const key of ["\r", "1", "c", "r", "f"]) component.handleInput(key);

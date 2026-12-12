@@ -1,46 +1,21 @@
 import { fauxAssistantMessage, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
-import {
-  SessionManager,
-  type ExtensionContext,
-  type SessionEntry,
-} from "@earendil-works/pi-coding-agent";
-import {
-  extensionContextFixture,
-  modelFixture,
-  recordingExtensionHost,
-  temporaryDirectory,
-} from "pi-cosmic-core/testing";
-import {
-  fauxModels,
-  quietLoader,
-  quietSettings,
-  scopedPrintSession,
-} from "pi-cosmic-core/testing/sdk";
+import { SessionManager, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { extensionContextFixture, modelFixture, recordingExtensionHost, temporaryDirectory } from "pi-cosmic-core/testing";
+import { fauxModels, quietLoader, quietSettings, scopedPrintSession } from "pi-cosmic-core/testing/sdk";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Type } from "typebox";
-import {
-  ACTIVE_RUNS_PROMPT_SECTION,
-  registerActiveRunsPrompt,
-} from "../src/boundary/host-active-runs-prompt.ts";
+import { ACTIVE_RUNS_PROMPT_SECTION, registerActiveRunsPrompt } from "../src/boundary/host-active-runs-prompt.ts";
 import type { SubagentProjection } from "../src/run/model.ts";
 import { beforeAgentStartEvent } from "./fixtures/pi-host.ts";
 import { projectionOf, view } from "./fixtures/run-view.ts";
 import { localServiceFixture, request, withService } from "./run/fixtures/service-harness.ts";
 import * as Arr from "effect/Array";
 
-const reviewer = view({
-  id: "agent-1",
-  name: "auth-review",
-  profile: "reviewer",
-  state: "running",
-});
+const reviewer = view({ id: "agent-1", name: "auth-review", profile: "reviewer", state: "running" });
 const explorer = view({ id: "agent-2", name: "map-api", profile: "explorer", state: "running" });
 
-const keepingModel = modelFixture({
-  api: "anthropic-messages",
-  compat: { supportsMidConvoSystemMessages: true },
-});
+const keepingModel = modelFixture({ api: "anthropic-messages", compat: { supportsMidConvoSystemMessages: true } });
 const mergingModel = modelFixture({ api: "anthropic-messages" });
 
 const compactionEntry = (id: string): SessionEntry => ({
@@ -60,10 +35,7 @@ const promptHarness = (projection: SubagentProjection) => {
   const section = (model: ExtensionContext["model"], selectedTools = ["agent_start"]) =>
     Effect.gen(function* () {
       const event = beforeAgentStartEvent("go", { selectedTools });
-      const ctx = extensionContextFixture({
-        model,
-        sessionManager: { getSessionId: () => "session-1", getBranch: () => [...branch] },
-      });
+      const ctx = extensionContextFixture({ model, sessionManager: { getSessionId: () => "session-1", getBranch: () => [...branch] } });
       yield* Effect.promise(() => emit("before_agent_start", ctx, event));
       return event.systemPromptOptions.sections[ACTIVE_RUNS_PROMPT_SECTION];
     });
@@ -79,13 +51,8 @@ describe("active subagents prompt section", () => {
   it.effect("includes launched direct children in live and after-compaction prompts", () => {
     const { layer } = localServiceFixture();
     return withService(layer, function* (service) {
-      const direct = yield* service.start(
-        request({ name: "direct-reviewer", profile: "reviewer" }),
-      );
-      const nested = yield* service.startSessionOwnedFrom(
-        direct.id,
-        request({ name: "nested-explorer", profile: "explorer" }),
-      );
+      const direct = yield* service.start(request({ name: "direct-reviewer", profile: "reviewer" }));
+      const nested = yield* service.startSessionOwnedFrom(direct.id, request({ name: "nested-explorer", profile: "explorer" }));
       const harness = promptHarness(yield* service.projection);
       const live = yield* harness.section(keepingModel);
       expect(live).toContain(direct.id);
@@ -125,11 +92,7 @@ describe("active subagents section in a real Pi transcript", () => {
               });
               registerActiveRunsPrompt(pi, () => projection);
               pi.on("session_before_compact", (event) => ({
-                compaction: {
-                  summary: "Earlier work.",
-                  firstKeptEntryId: event.preparation.firstKeptEntryId,
-                  tokensBefore: event.preparation.tokensBefore,
-                },
+                compaction: { summary: "Earlier work.", firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore },
               }));
             },
           ],
@@ -147,8 +110,7 @@ describe("active subagents section in a real Pi transcript", () => {
         const reply: Parameters<typeof fake.setResponses>[0][number] = (context) => {
           requests.push({
             prompt: getCurrentSystemPrompt(context.messages),
-            systemMessages: Arr.filter(context.messages, (message) => message.role === "system")
-              .length,
+            systemMessages: Arr.filter(context.messages, (message) => message.role === "system").length,
           });
           return fauxAssistantMessage("Noted.");
         };

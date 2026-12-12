@@ -21,14 +21,11 @@ export function createAskUserDialogBridge() {
   let listener: ((event: DialogActivity) => void) | undefined;
   let managed = false;
   let hidden = false;
-  let active:
-    | { readonly token: number; readonly id: string | undefined; readonly resume: () => void }
-    | undefined;
+  let active: { readonly token: number; readonly id: string | undefined; readonly resume: () => void } | undefined;
   const publish = (phase: DialogActivity["phase"]) => {
     if (active?.id) listener?.({ id: active.id, token: active.token, phase });
   };
-  const status = () =>
-    setStatus(context, !managed && hidden ? `Questionnaire hidden · ${RESUME_HINT}` : undefined);
+  const status = () => setStatus(context, !managed && hidden ? `Questionnaire hidden · ${RESUME_HINT}` : undefined);
   return {
     setActivity: (next: ((event: DialogActivity) => void) | undefined) => {
       listener = next;

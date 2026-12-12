@@ -9,12 +9,9 @@ import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 const MAX_SESSION_DISPLAY_AGE = 7 * 24 * 60 * 60 * 1_000;
 
 // Wide enough for a whole minted `agent-<10 base-36 digits>` ID.
-export const shortRunId = (id: string): string =>
-  id.length <= 16 ? id : `…${Fn.pipe(id, Str.slice(-15))}`;
+export const shortRunId = (id: string): string => (id.length <= 16 ? id : `…${Fn.pipe(id, Str.slice(-15))}`);
 
-export const duplicateRunNames = (
-  runs: Iterable<{ readonly name: string }>,
-): ReadonlySet<string> => {
+export const duplicateRunNames = (runs: Iterable<{ readonly name: string }>): ReadonlySet<string> => {
   const seen = new Set<string>();
   const duplicates = new Set<string>();
   for (const { name } of runs) (seen.has(name) ? duplicates : seen).add(name);
@@ -59,42 +56,22 @@ interface RunModelPresentationInput extends RunRoutePresentationInput {
 }
 
 /**
- * The model a run actually uses, split for live rows: `model` (`provider/model`) always shows,
- * and `detail` (effort, fast mode, and whether a fallback or override chose it) follows when
- * there is room.
+ * The model a run actually uses, split for live rows: `model` (`provider/model`) always shows, and `detail` (effort, fast mode, and whether a fallback or
+ * override chose it) follows when there is room.
  */
 export const projectRunModel = (run: RunModelPresentationInput) => {
   const fallback = (run.selection?.candidateIndex ?? 0) > 0;
-  const reasons = Arr.filter(
-    [run.modelOverride ? "override" : "", fallback ? "fallback" : ""],
-    Str.isNonEmpty,
-  );
+  const reasons = Arr.filter([run.modelOverride ? "override" : "", fallback ? "fallback" : ""], Str.isNonEmpty);
   const effort = sanitizeTerminalLine(run.effort);
   return {
     model: sanitizeTerminalLine(run.model),
-    detail: Arr.join(
-      Arr.filter(
-        [
-          effort,
-          fastModeMark(run.openaiFastMode),
-          reasons.length > 0 ? `(${Arr.join(reasons, ", ")})` : "",
-        ],
-        Str.isNonEmpty,
-      ),
-      " ",
-    ),
+    detail: Arr.join(Arr.filter([effort, fastModeMark(run.openaiFastMode), reasons.length > 0 ? `(${Arr.join(reasons, ", ")})` : ""], Str.isNonEmpty), " "),
   };
 };
 
-export const formatRunRoute = (run: RunRoutePresentationInput): string =>
-  projectRunRoutePresentation(run).model;
+export const formatRunRoute = (run: RunRoutePresentationInput): string => projectRunRoutePresentation(run).model;
 
-export const formatRunRouteLine = (
-  run: RunRoutePresentationInput,
-  theme?: Pick<Theme, "fg">,
-): string => {
+export const formatRunRouteLine = (run: RunRoutePresentationInput, theme?: Pick<Theme, "fg">): string => {
   const { profile, model } = projectRunRoutePresentation(run);
-  return theme
-    ? `${theme.fg("muted", profile)} ${theme.fg("dim", "→")} ${theme.fg("toolOutput", model)}`
-    : `${profile} → ${model}`;
+  return theme ? `${theme.fg("muted", profile)} ${theme.fg("dim", "→")} ${theme.fg("toolOutput", model)}` : `${profile} → ${model}`;
 };

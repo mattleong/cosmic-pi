@@ -32,9 +32,7 @@ it.effect.each([
       vi.stubEnv("PI_SUBAGENT_CHILD", marker);
       const jiti = createJiti(import.meta.url, { moduleCache: false, fsCache: false });
       const result = yield* Effect.gen(function* () {
-        const { default: extension } = yield* Effect.tryPromise(() =>
-          jiti.import<{ default: Extension }>(`${directory}/src/extension.ts`),
-        );
+        const { default: extension } = yield* Effect.tryPromise(() => jiti.import<{ default: Extension }>(`${directory}/src/extension.ts`));
         yield* Effect.tryPromise(() => Promise.resolve(extension(extensionApiFixture({}))));
       }).pipe(Effect.exit);
       expect(Exit.isSuccess(result)).toBe(succeeds);
@@ -51,9 +49,7 @@ it.effect(
       const jiti = createJiti(import.meta.url, { moduleCache: false, fsCache: false });
       const result = yield* Effect.gen(function* () {
         const { default: extension } = yield* Effect.tryPromise(() =>
-          jiti.import<{ default: Extension }>(
-            fileURLToPath(new URL("../index.ts", import.meta.url)),
-          ),
+          jiti.import<{ default: Extension }>(fileURLToPath(new URL("../index.ts", import.meta.url))),
         );
         yield* Effect.tryPromise(() => Promise.resolve(extension(extensionApiFixture({}))));
       }).pipe(Effect.exit);

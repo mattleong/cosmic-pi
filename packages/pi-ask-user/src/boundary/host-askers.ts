@@ -10,21 +10,17 @@ import {
 } from "../questionnaire/protocol.ts";
 
 /**
- * Who a questionnaire asked in this session is for, when the extension that runs agents here
- * knows the `askedBy` it names. A capability that throws or answers something else knows no one.
+ * Who a questionnaire asked in this session is for, when the extension that runs agents here knows the `askedBy` it names. A capability that throws or answers
+ * something else knows no one.
  */
 const findAsker = (events: QuestionnaireEvents, sessionId: string, askedBy: string | undefined) =>
-  Effect.try(() =>
-    askedBy === undefined
-      ? undefined
-      : decodeQuestionnaireAsker(queryQuestionnaireAskers(events, sessionId)?.find(askedBy)),
-  ).pipe(Effect.orElseSucceed(() => undefined));
+  Effect.try(() => (askedBy === undefined ? undefined : decodeQuestionnaireAsker(queryQuestionnaireAskers(events, sessionId)?.find(askedBy)))).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
 
 /**
- * Asks where the user is looking: in the asker's own session when it is on screen, and otherwise
- * here, under the asker's name. The asker's session may leave the screen before the user answers,
- * and then the questionnaire opens here after all. `shown` runs once the questionnaire opens on
- * screen, wherever that is.
+ * Asks where the user is looking: in the asker's own session when it is on screen, and otherwise here, under the asker's name. The asker's session may leave
+ * the screen before the user answers, and then the questionnaire opens here after all. `shown` runs once the questionnaire opens on screen, wherever that is.
  */
 export const askInSession = Effect.fn("AskUserHost.askInSession")(function* (
   events: QuestionnaireEvents,

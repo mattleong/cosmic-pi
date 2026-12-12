@@ -20,19 +20,15 @@ const send = (target: number, signal: NodeJS.Signals | 0): ProcessSignalResult =
 };
 const signalable = Schema.is(Schema.Int.check(Schema.isGreaterThan(0)));
 
-export const signalProcessGroup = (pid: number | undefined, signal: NodeJS.Signals | 0) =>
-  signalable(pid) ? send(-pid, signal) : "failed";
+export const signalProcessGroup = (pid: number | undefined, signal: NodeJS.Signals | 0) => (signalable(pid) ? send(-pid, signal) : "failed");
 
-export const signalProcess = (pid: number | undefined, signal: NodeJS.Signals | 0) =>
-  signalable(pid) ? send(pid, signal) : "failed";
+export const signalProcess = (pid: number | undefined, signal: NodeJS.Signals | 0) => (signalable(pid) ? send(pid, signal) : "failed");
 
 /**
- * Waits, without a deadline, until the process group is gone (true) or can no longer be inspected
- * (false). Interruptible, so callers can race it with their own stop condition.
+ * Waits, without a deadline, until the process group is gone (true) or can no longer be inspected (false). Interruptible, so callers can race it with their own
+ * stop condition.
  */
-export const awaitProcessGroupExit = Effect.fnUntraced(function* (
-  pid: number | undefined,
-): Effect.fn.Return<boolean> {
+export const awaitProcessGroupExit = Effect.fnUntraced(function* (pid: number | undefined): Effect.fn.Return<boolean> {
   while (true) {
     const observed = signalProcessGroup(pid, 0);
     if (observed === "absent") return true;
@@ -42,19 +38,13 @@ export const awaitProcessGroupExit = Effect.fnUntraced(function* (
   }
 }, Effect.interruptible);
 
-export const confirmProcessGroupExit = (
-  pid: number | undefined,
-  timeoutMillis: number,
-): Effect.Effect<boolean> =>
+export const confirmProcessGroupExit = (pid: number | undefined, timeoutMillis: number): Effect.Effect<boolean> =>
   awaitProcessGroupExit(pid).pipe(
     Effect.timeoutOption(Math.max(1, timeoutMillis)),
     Effect.map((result) => Option.isSome(result) && result.value),
   );
 
-export class ProcessTreeError extends Schema.TaggedError<
-  ProcessTreeError,
-  { readonly brand: unique symbol }
->()("ProcessTreeError", {
+export class ProcessTreeError extends Schema.TaggedError<ProcessTreeError, { readonly brand: unique symbol }>()("ProcessTreeError", {
   operation: Schema.String,
   code: Schema.Literal("group_signal_failed"),
   message: Schema.String,

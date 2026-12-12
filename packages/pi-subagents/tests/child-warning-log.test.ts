@@ -60,19 +60,9 @@ const awaitStored = (agent: string, count: number) =>
   });
 
 /** Records the reports, then runs `then` while the log, and so its writer, is still open. */
-const recordWith = <A, E, R>(
-  agent: string,
-  reports: ReadonlyArray<ChildWarningReport>,
-  then: Effect.Effect<A, E, R>,
-) =>
-  ChildWarningLog.use((log) =>
-    Effect.forEach(reports, log.record, { discard: true }).pipe(Effect.andThen(then)),
-  ).pipe(
-    Effect.provide(
-      ChildWarningLog.layer({ agentDirectory: agent, sessionKey: "session-1" }).pipe(
-        Layer.provide(nodeFilePlatformLayer),
-      ),
-    ),
+const recordWith = <A, E, R>(agent: string, reports: ReadonlyArray<ChildWarningReport>, then: Effect.Effect<A, E, R>) =>
+  ChildWarningLog.use((log) => Effect.forEach(reports, log.record, { discard: true }).pipe(Effect.andThen(then))).pipe(
+    Effect.provide(ChildWarningLog.layer({ agentDirectory: agent, sessionKey: "session-1" }).pipe(Layer.provide(nodeFilePlatformLayer))),
   );
 
 describe("child warning record", () => {
@@ -106,12 +96,8 @@ describe("child warning record", () => {
       const agent = yield* temporaryAgent;
       const file = childWarningLogPath(agent);
       yield* Effect.promise(() => fs.mkdir(path.dirname(file), { recursive: true }));
-      const seeded = Arr.map(Arr.range(1, MAX_CHILD_WARNINGS), (index) =>
-        childWarningEntry(report({ warning: `warning ${index}` }), undefined),
-      );
-      yield* Effect.promise(() =>
-        fs.writeFile(file, encodeJson({ warnings: [{ malformed: true }, ...seeded] })),
-      );
+      const seeded = Arr.map(Arr.range(1, MAX_CHILD_WARNINGS), (index) => childWarningEntry(report({ warning: `warning ${index}` }), undefined));
+      yield* Effect.promise(() => fs.writeFile(file, encodeJson({ warnings: [{ malformed: true }, ...seeded] })));
       yield* recordWith(
         agent,
         [report({ warning: "newest" })],
@@ -144,8 +130,7 @@ describe("child warning record", () => {
         awaitStored(agent, 1),
       );
       const source = yield* Effect.promise(() => fs.readFile(childWarningLogPath(agent), "utf8"));
-      for (const secret of ["hunter2-secret", "abc.def.ghi", "retitled"])
-        expect(source).not.toContain(secret);
+      for (const secret of ["hunter2-secret", "abc.def.ghi", "retitled"]) expect(source).not.toContain(secret);
       expect(source).not.toMatch(/\\u001b|\\u0007|\\n/u);
       expect(entry?.warning).toContain("[REDACTED]");
       expect(entry?.warning.length).toBeLessThanOrEqual(MAX_CHILD_WARNING_TEXT_CHARS);
@@ -171,11 +156,7 @@ describe("child warning record", () => {
             yield* Effect.sleep("10 millis");
           }
         }),
-      ).pipe(
-        Effect.timeout("5 seconds"),
-        Effect.provide(Logger.layer([logger])),
-        Effect.provideService(References.MinimumLogLevel, "All"),
-      );
+      ).pipe(Effect.timeout("5 seconds"), Effect.provide(Logger.layer([logger])), Effect.provideService(References.MinimumLogLevel, "All"));
       expect(warnings.length).toBeGreaterThan(0);
     }),
   );
@@ -184,14 +165,10 @@ describe("child warning record", () => {
     Effect.gen(function* () {
       const agent = yield* temporaryAgent;
       const file = childWarningLogPath(agent);
-      yield* Effect.forEach(
-        Arr.range(1, 8),
-        (index) =>
-          appendChildWarnings(file, [
-            childWarningEntry(report({ warning: `warning ${index}` }), undefined),
-          ]),
-        { concurrency: "unbounded", discard: true },
-      ).pipe(Effect.provide(nodeFilePlatformLayer));
+      yield* Effect.forEach(Arr.range(1, 8), (index) => appendChildWarnings(file, [childWarningEntry(report({ warning: `warning ${index}` }), undefined)]), {
+        concurrency: "unbounded",
+        discard: true,
+      }).pipe(Effect.provide(nodeFilePlatformLayer));
       expect(yield* storedEntries(agent)).toHaveLength(8);
     }),
   );
@@ -202,11 +179,7 @@ describe("doctor's warning summary", () => {
   const entry = (at: number) => childWarningEntry(report({ at }), undefined);
 
   it("warns while a warning arrived in the last week", () => {
-    const check = childWarningsCheck(
-      { kind: "readable", entries: [entry(AT - 10 * day), entry(AT - day)] },
-      "~/.pi/agent/subagents/child-warnings.json",
-      AT,
-    );
+    const check = childWarningsCheck({ kind: "readable", entries: [entry(AT - 10 * day), entry(AT - day)] }, "~/.pi/agent/subagents/child-warnings.json", AT);
     expect(check.status).toBe("warning");
     expect(check.detail).toContain("The test database isn't reachable.");
   });
@@ -214,9 +187,7 @@ describe("doctor's warning summary", () => {
   it("is ok with no recent warnings, and warns when the record can't be read", () => {
     const file = "~/.pi/agent/subagents/child-warnings.json";
     expect(childWarningsCheck({ kind: "readable", entries: [] }, file, AT).status).toBe("ok");
-    expect(
-      childWarningsCheck({ kind: "readable", entries: [entry(AT - 10 * day)] }, file, AT).status,
-    ).toBe("ok");
+    expect(childWarningsCheck({ kind: "readable", entries: [entry(AT - 10 * day)] }, file, AT).status).toBe("ok");
     expect(childWarningsCheck({ kind: "unreadable" }, file, AT).status).toBe("warning");
   });
 });

@@ -10,19 +10,12 @@ import * as store from "../../src/boundary/git-worktree-store.ts";
 import { WorkspaceService } from "../../src/workspace/service.ts";
 import { WorkspaceError, WorkspaceRecordSchema } from "../../src/workspace/model.ts";
 import { workspaceRecord } from "../fixtures/workspace-record.ts";
-import {
-  commitRepository,
-  io,
-  readText,
-  temporaryDirectory,
-  workspaceTarget,
-} from "./fixtures/repository.ts";
+import { commitRepository, io, readText, temporaryDirectory, workspaceTarget } from "./fixtures/repository.ts";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(WorkspaceRecordSchema));
-const id = (ordinal: number) =>
-  `${Fn.pipe(ordinal.toString(16), Str.padStart(8, "0"))}-1111-1111-1111-111111111111`;
+const id = (ordinal: number) => `${Fn.pipe(ordinal.toString(16), Str.padStart(8, "0"))}-1111-1111-1111-111111111111`;
 const fixture = <A, E, R>(test: (root: string, registry: string) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const root = yield* temporaryDirectory("workspace-listing-");
@@ -30,78 +23,58 @@ const fixture = <A, E, R>(test: (root: string, registry: string) => Effect.Effec
     yield* io(() => fs.mkdir(registry, { mode: 0o700 }));
     return yield* test(root, registry);
   }).pipe(Effect.provide(SafeFile.layer.pipe(Layer.provide(nodeFilePlatformLayer))));
-it.live(
-  "keeps healthy records beside unavailable artifacts without leaking partial metadata or changing files",
-  () =>
-    fixture((root, registry) =>
-      Effect.gen(function* () {
-        const healthy = workspaceRecord(id(1));
-        yield* io(() => fs.mkdir(path.join(registry, id(1)), { mode: 0o700 }));
-        yield* store.saveWorkspaceRecord(registry, healthy);
-        const corrupt = [
-          undefined,
-          '{"ownerId":"secret-owner","sourceCwd":"/secret-source","cwd":"/secret-cwd",',
-          '{"handle":{"ownerId":"secret-owner","sourceCwd":"/secret-source"}}',
-          yield* encodeRecord(workspaceRecord(id(1))),
-          // A worker tree inside its own source checkout.
-          yield* encodeRecord(workspaceRecord(id(6), { handle: { cwd: "/source/worker" } })),
-        ];
-        for (const [index, content] of corrupt.entries()) {
-          const directory = path.join(registry, id(index + 2));
-          yield* io(() => fs.mkdir(directory, { mode: 0o700 }));
-          if (content !== undefined)
-            yield* io(() =>
-              fs.writeFile(path.join(directory, "record.json"), content, { mode: 0o600 }),
-            );
-        }
-        for (const ordinal of [7, 8, 9])
-          yield* io(() => fs.mkdir(path.join(registry, id(ordinal)), { mode: 0o700 }));
-        const oversized = path.join(registry, id(7), "record.json");
-        yield* io(() => fs.writeFile(oversized, "", { mode: 0o600 }));
-        yield* io(() => fs.truncate(oversized, 64 * 1024 * 1024 + 1));
-        const external = path.join(root, "external");
-        yield* io(() => fs.mkdir(external));
-        const externalRecord = path.join(external, "record.json");
-        const externalBytes = yield* encodeRecord(workspaceRecord(id(8)));
-        yield* io(() => fs.writeFile(externalRecord, externalBytes));
-        yield* io(() => fs.symlink(externalRecord, path.join(registry, id(8), "record.json")));
-        yield* io(() => fs.mkdir(path.join(registry, id(9), "record.json")));
-        yield* io(() => fs.symlink(external, path.join(registry, id(10))));
-        yield* io(() => fs.writeFile(path.join(registry, id(11)), "not a directory"));
-        const before = yield* io(() => fs.readdir(registry));
-        const listing = yield* listWorkspaceRecords(registry);
-        const { lastChangedAt: _stamped, ...unstamped } = healthy;
-        expect(Arr.map(listing.records, ({ lastChangedAt: _changed, ...saved }) => saved)).toEqual([
-          unstamped,
-        ]);
-        expect(listing.unavailable).toEqual(
-          Array.from({ length: 10 }, (_, index) => ({
-            workspaceId: id(index + 2),
-            status: "unavailable",
-            reason: "recovery-record-unavailable",
-          })),
-        );
-        expect(yield* io(() => fs.readdir(registry))).toEqual(before);
-        for (const [index, content] of corrupt.entries()) {
-          if (content !== undefined)
-            expect(yield* readText(registry, id(index + 2), "record.json")).toBe(content);
-        }
-        expect(yield* readText(externalRecord)).toBe(externalBytes);
-        for (const artifact of listing.unavailable) {
-          expect(
-            yield* store.readWorkspaceRecord(registry, artifact.workspaceId).pipe(Effect.flip),
-          ).toBeInstanceOf(WorkspaceError);
-        }
-      }),
-    ),
+it.live("keeps healthy records beside unavailable artifacts without leaking partial metadata or changing files", () =>
+  fixture((root, registry) =>
+    Effect.gen(function* () {
+      const healthy = workspaceRecord(id(1));
+      yield* io(() => fs.mkdir(path.join(registry, id(1)), { mode: 0o700 }));
+      yield* store.saveWorkspaceRecord(registry, healthy);
+      const corrupt = [
+        undefined,
+        '{"ownerId":"secret-owner","sourceCwd":"/secret-source","cwd":"/secret-cwd",',
+        '{"handle":{"ownerId":"secret-owner","sourceCwd":"/secret-source"}}',
+        yield* encodeRecord(workspaceRecord(id(1))),
+        // A worker tree inside its own source checkout.
+        yield* encodeRecord(workspaceRecord(id(6), { handle: { cwd: "/source/worker" } })),
+      ];
+      for (const [index, content] of corrupt.entries()) {
+        const directory = path.join(registry, id(index + 2));
+        yield* io(() => fs.mkdir(directory, { mode: 0o700 }));
+        if (content !== undefined) yield* io(() => fs.writeFile(path.join(directory, "record.json"), content, { mode: 0o600 }));
+      }
+      for (const ordinal of [7, 8, 9]) yield* io(() => fs.mkdir(path.join(registry, id(ordinal)), { mode: 0o700 }));
+      const oversized = path.join(registry, id(7), "record.json");
+      yield* io(() => fs.writeFile(oversized, "", { mode: 0o600 }));
+      yield* io(() => fs.truncate(oversized, 64 * 1024 * 1024 + 1));
+      const external = path.join(root, "external");
+      yield* io(() => fs.mkdir(external));
+      const externalRecord = path.join(external, "record.json");
+      const externalBytes = yield* encodeRecord(workspaceRecord(id(8)));
+      yield* io(() => fs.writeFile(externalRecord, externalBytes));
+      yield* io(() => fs.symlink(externalRecord, path.join(registry, id(8), "record.json")));
+      yield* io(() => fs.mkdir(path.join(registry, id(9), "record.json")));
+      yield* io(() => fs.symlink(external, path.join(registry, id(10))));
+      yield* io(() => fs.writeFile(path.join(registry, id(11)), "not a directory"));
+      const before = yield* io(() => fs.readdir(registry));
+      const listing = yield* listWorkspaceRecords(registry);
+      const { lastChangedAt: _stamped, ...unstamped } = healthy;
+      expect(Arr.map(listing.records, ({ lastChangedAt: _changed, ...saved }) => saved)).toEqual([unstamped]);
+      expect(listing.unavailable).toEqual(
+        Array.from({ length: 10 }, (_, index) => ({ workspaceId: id(index + 2), status: "unavailable", reason: "recovery-record-unavailable" })),
+      );
+      expect(yield* io(() => fs.readdir(registry))).toEqual(before);
+      for (const [index, content] of corrupt.entries()) {
+        if (content !== undefined) expect(yield* readText(registry, id(index + 2), "record.json")).toBe(content);
+      }
+      expect(yield* readText(externalRecord)).toBe(externalBytes);
+      for (const artifact of listing.unavailable) {
+        expect(yield* store.readWorkspaceRecord(registry, artifact.workspaceId).pipe(Effect.flip)).toBeInstanceOf(WorkspaceError);
+      }
+    }),
+  ),
 );
 
-for (const unsafe of [
-  "registry symlink",
-  "ancestor symlink",
-  "permissions",
-  "not directory",
-] as const) {
+for (const unsafe of ["registry symlink", "ancestor symlink", "permissions", "not directory"] as const) {
   it.live(`rejects the complete listing for an unsafe registry: ${unsafe}`, () =>
     fixture((root, registry) =>
       Effect.gen(function* () {
@@ -112,13 +85,10 @@ for (const unsafe of [
           target = path.join(root, "alias", "subagent-worktrees");
         } else {
           yield* io(() => fs.rename(registry, `${registry}-saved`));
-          if (unsafe === "registry symlink")
-            yield* io(() => fs.symlink(`${registry}-saved`, registry));
+          if (unsafe === "registry symlink") yield* io(() => fs.symlink(`${registry}-saved`, registry));
           else yield* io(() => fs.writeFile(registry, "not a directory"));
         }
-        expect(yield* listWorkspaceRecords(target).pipe(Effect.flip)).toBeInstanceOf(
-          WorkspaceError,
-        );
+        expect(yield* listWorkspaceRecords(target).pipe(Effect.flip)).toBeInstanceOf(WorkspaceError);
       }),
     ),
   );
@@ -146,15 +116,9 @@ it.live(
           yield* service.prepare({ ...target, revisionId: revision.revisionId });
           yield* service.discard(target);
           expect((yield* service.inspect(target)).status).toBe("discarded");
-          expect(
-            yield* service
-              .discard({
-                workspaceId: incomplete,
-                ownerId: "parent",
-                processCleanupConfirmed: true,
-              })
-              .pipe(Effect.flip),
-          ).toBeInstanceOf(WorkspaceError);
+          expect(yield* service.discard({ workspaceId: incomplete, ownerId: "parent", processCleanupConfirmed: true }).pipe(Effect.flip)).toBeInstanceOf(
+            WorkspaceError,
+          );
           expect(yield* io(() => fs.readdir(artifact))).toEqual(["preserve-me"]);
           expect(yield* readText(source, "main.ts")).toBe("baseline\n");
         }).pipe(Effect.provide(WorkspaceService.layer({ agentDirectory: root })));

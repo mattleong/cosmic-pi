@@ -14,11 +14,7 @@ const InstanceId = hex(INSTANCE_BYTES);
 
 const processFields = { pid: ProcessId, started: Schema.optionalKey(Schema.String) };
 
-export const SocketOwnerSchema = Schema.Struct({
-  version: Schema.Literal(RECORD_VERSION),
-  instance: InstanceId,
-  ...processFields,
-});
+export const SocketOwnerSchema = Schema.Struct({ version: Schema.Literal(RECORD_VERSION), instance: InstanceId, ...processFields });
 
 /** One live session runtime, as `<agentDir>/intercom/sessions/<instance>.json` describes it. */
 export const SessionRecordSchema = Schema.Struct({
@@ -53,11 +49,7 @@ export const sessionRecord = (input: SessionRecordInput): SessionRecord => ({
   token: input.token,
 });
 
-export const socketOwner = (
-  instance: string,
-  pid: number,
-  started: string | undefined,
-): typeof SocketOwnerSchema.Type => ({
+export const socketOwner = (instance: string, pid: number, started: string | undefined): typeof SocketOwnerSchema.Type => ({
   version: RECORD_VERSION,
   instance,
   pid,

@@ -1,8 +1,4 @@
-import {
-  SessionManager,
-  type ExtensionContext,
-  type SessionEntry,
-} from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { overlay } from "./overlay.ts";
 
 export type HostSessionManager = ExtensionContext["sessionManager"];
@@ -12,15 +8,15 @@ export const FIXTURE_CWD = "/project";
 type SessionMessageEntry = Extract<SessionEntry, { type: "message" }>;
 
 /** A root transcript entry holding `message`. */
-export const sessionMessageEntryFixture = (
-  message: SessionMessageEntry["message"],
-  id = "entry",
-): SessionMessageEntry => ({ type: "message", id, parentId: null, timestamp: "", message });
+export const sessionMessageEntryFixture = (message: SessionMessageEntry["message"], id = "entry"): SessionMessageEntry => ({
+  type: "message",
+  id,
+  parentId: null,
+  timestamp: "",
+  message,
+});
 
-export const sessionManagerFixture = (
-  overrides: Partial<HostSessionManager> = {},
-  cwd: string = FIXTURE_CWD,
-): HostSessionManager => {
+export const sessionManagerFixture = (overrides: Partial<HostSessionManager> = {}, cwd: string = FIXTURE_CWD): HostSessionManager => {
   const session = SessionManager.inMemory(cwd);
   return overlay<HostSessionManager>(
     {

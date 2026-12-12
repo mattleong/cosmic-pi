@@ -15,15 +15,10 @@ export interface SettingsCoordinator {
   /** Whether a later admission already published an edit to one of these keys. */
   readonly isSuperseded: (keys: readonly SettingKey[]) => boolean;
   /**
-   * Publishes an edit resolved against the baseline that owns the shared projection: its own when it
-   * is the newest publication, otherwise the newest published one, so an overtaken edit cannot
-   * restore another session's project context.
+   * Publishes an edit resolved against the baseline that owns the shared projection: its own when it is the newest publication, otherwise the newest published
+   * one, so an overtaken edit cannot restore another session's project context.
    */
-  readonly publishEdit: (
-    keys: readonly SettingKey[],
-    baseline: CodePreviewSettings,
-    publish: (baseline: CodePreviewSettings) => void,
-  ) => void;
+  readonly publishEdit: (keys: readonly SettingKey[], baseline: CodePreviewSettings, publish: (baseline: CodePreviewSettings) => void) => void;
 }
 
 // The semaphore does not grant permits in admission order, so an earlier edit may run after a
@@ -56,15 +51,13 @@ export function withSettingsCoordinator<A, E, R>(
           publish();
           advance(baseline);
         },
-        isSuperseded: (keys) =>
-          Arr.some(keys, (key) => (latestKeyEdits.get(key) ?? 0) > admission.sequence),
+        isSuperseded: (keys) => Arr.some(keys, (key) => (latestKeyEdits.get(key) ?? 0) > admission.sequence),
         publishEdit: (keys, baseline, publish) => {
           if (isCurrent()) {
             publish(baseline);
             advance(baseline);
           } else publish(latestPublishedBaseline ?? baseline);
-          for (const key of keys)
-            latestKeyEdits.set(key, Math.max(latestKeyEdits.get(key) ?? 0, admission.sequence));
+          for (const key of keys) latestKeyEdits.set(key, Math.max(latestKeyEdits.get(key) ?? 0, admission.sequence));
         },
       });
     }),

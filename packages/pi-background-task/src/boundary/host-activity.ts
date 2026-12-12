@@ -1,10 +1,4 @@
-import {
-  ACTIVITY_LIMITS,
-  registerRevisionedActivityProvider,
-  type ActivityDetail,
-  type ActivityEvents,
-  type ActivityItem,
-} from "pi-cosmic-ui/activity";
+import { ACTIVITY_LIMITS, registerRevisionedActivityProvider, type ActivityDetail, type ActivityEvents, type ActivityItem } from "pi-cosmic-ui/activity";
 import { formatBytes, formatClockTime } from "pi-cosmic-core/display";
 import { joinInline } from "pi-cosmic-ui/manager";
 import { exitStatusMeaning } from "pi-code-previews";
@@ -18,13 +12,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { redactedLogOutput } from "../task/redaction.ts";
-import {
-  isActiveTaskState,
-  sortTasksByActivity,
-  type BackgroundTaskProjection,
-  type BackgroundTaskState,
-  type BackgroundTaskView,
-} from "../task/model.ts";
+import { isActiveTaskState, sortTasksByActivity, type BackgroundTaskProjection, type BackgroundTaskState, type BackgroundTaskView } from "../task/model.ts";
 import type { BackgroundTaskProjectionBridge } from "./host-ui.ts";
 import { taskStateLabel } from "../ui/task-state.ts";
 import { taskNoticeSummary } from "../ui/compact-summary.ts";
@@ -39,8 +27,7 @@ const ACTIVITY_STATUS = {
   timed_out: "failed",
 } as const satisfies Record<BackgroundTaskState, ActivityItem["status"]>;
 
-const bounded = (text: string, maximumLength: number): string =>
-  sanitizeDiagnosticContent(text, { maximumLength });
+const bounded = (text: string, maximumLength: number): string => sanitizeDiagnosticContent(text, { maximumLength });
 
 const failureMessages = (task: BackgroundTaskView): readonly string[] =>
   isActiveTaskState(task.state)
@@ -65,9 +52,7 @@ const latestOutputLine = (task: BackgroundTaskView): string | undefined => {
   return Option.isSome(line) ? bounded(sanitizeTerminalLine(line.value), 200) : undefined;
 };
 
-export function backgroundTaskActivityItems(
-  projection: BackgroundTaskProjection,
-): readonly ActivityItem[] {
+export function backgroundTaskActivityItems(projection: BackgroundTaskProjection): readonly ActivityItem[] {
   const tasks = sortTasksByActivity(projection.tasks).slice(0, ACTIVITY_LIMITS.items);
   return Object.freeze(
     Arr.map(tasks, (task) => {
@@ -87,21 +72,13 @@ export function backgroundTaskActivityItems(
         updatedAt: task.endedAt ?? task.logs.at(-1)?.timestamp ?? task.startedAt,
         actions: Object.freeze(
           isActiveTaskState(task.state)
-            ? [
-                Object.freeze({
-                  id: "stop",
-                  label: "Stop",
-                  confirmation: `Stop "${title}" and its process tree?`,
-                  handoff: false,
-                }),
-              ]
+            ? [Object.freeze({ id: "stop", label: "Stop", confirmation: `Stop "${title}" and its process tree?`, handoff: false })]
             : [
                 // Clears every finished task, so Activity offers it on the Tasks heading.
                 Object.freeze({
                   id: "clear",
                   label: "Clear all finished",
-                  confirmation:
-                    "Clear all finished tasks from this session? Running tasks keep running.",
+                  confirmation: "Clear all finished tasks from this session? Running tasks keep running.",
                   handoff: false,
                   scope: "section",
                 }),
@@ -114,8 +91,7 @@ export function backgroundTaskActivityItems(
   );
 }
 
-const withMeaning = (value: string, meaning: string | undefined): string =>
-  meaning ? `${value} (${meaning})` : value;
+const withMeaning = (value: string, meaning: string | undefined): string => (meaning ? `${value} (${meaning})` : value);
 
 /** The exit facts the task has, such as `code 1` or `signal SIGTERM`; none while it runs. */
 const exitField = (task: BackgroundTaskView): string | undefined => {
@@ -124,18 +100,13 @@ const exitField = (task: BackgroundTaskView): string | undefined => {
     : task.exitCode === null
       ? "code unknown"
       : undefined;
-  const signal = task.signal
-    ? `signal ${withMeaning(task.signal, exitStatusMeaning(undefined, task.signal))}`
-    : undefined;
+  const signal = task.signal ? `signal ${withMeaning(task.signal, exitStatusMeaning(undefined, task.signal))}` : undefined;
   return joinInline([code, signal]) || undefined;
 };
 
 // Local wall-clock times; the item's own ages and elapsed time cover the relative view.
 const clockTime = (epochMilliseconds: number, now: number): string =>
-  Option.match(DateTime.make(epochMilliseconds), {
-    onNone: () => "unknown",
-    onSome: (at) => formatClockTime(at, now),
-  });
+  Option.match(DateTime.make(epochMilliseconds), { onNone: () => "unknown", onSome: (at) => formatClockTime(at, now) });
 
 const OUTPUT_CHARS = 12_000;
 
@@ -182,9 +153,7 @@ export function backgroundTaskActivityDetail(
       { label: "PID", value: task.pid === undefined ? "none" : String(task.pid) },
       ...(exit === undefined ? [] : [{ label: "Exit", value: exit }]),
       { label: "Started", value: clockTime(task.startedAt, now) },
-      ...(task.endedAt === undefined
-        ? []
-        : [{ label: "Ended", value: clockTime(task.endedAt, now) }]),
+      ...(task.endedAt === undefined ? [] : [{ label: "Ended", value: clockTime(task.endedAt, now) }]),
       // A working directory reads home-relative, never absolute under home.
       { label: "Directory", value: bounded(formatDisplayPath(task.cwd, ""), 1_000) },
       { label: "Log cursor", value: String(task.logCursor) },
@@ -209,8 +178,7 @@ export function registerBackgroundTaskActivity(options: {
     providerId: "pi-background-task",
     isCurrent: options.isCurrent,
     items: () => backgroundTaskActivityItems(options.bridge.get()),
-    detail: (item) =>
-      backgroundTaskActivityDetail(options.bridge.get(), item.id) ?? { sections: [] },
+    detail: (item) => backgroundTaskActivityDetail(options.bridge.get(), item.id) ?? { sections: [] },
     act: (item, action, signal) => {
       if (action === "clear") return options.clear(signal);
       if (action === "stop") return options.stop(item.id, signal);

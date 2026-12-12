@@ -3,20 +3,11 @@ import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import { ProjectionError } from "pi-cosmic-core";
 import { capturedTelemetrySnapshot, makeCapturedLogger } from "pi-cosmic-core/testing";
-import {
-  decodeSubagentConfig,
-  subagentConfigDecoder,
-  type DecodedSubagentConfig,
-} from "../src/config/schema.ts";
+import { decodeSubagentConfig, subagentConfigDecoder, type DecodedSubagentConfig } from "../src/config/schema.ts";
 import { resolvePiModelSelector } from "../src/run/model-catalog.ts";
 import { isProfileModelSelector, type ProfileCandidate } from "../src/profiles/model.ts";
 import { resolveProfilePlan } from "../src/profiles/resolve.ts";
-import {
-  captureStartup as captureLoaded,
-  jsonObject,
-  resolveTestConfig,
-  type ConfigDocumentValue,
-} from "./fixtures/profile-settings-inspection.ts";
+import { captureStartup as captureLoaded, jsonObject, resolveTestConfig, type ConfigDocumentValue } from "./fixtures/profile-settings-inspection.ts";
 import { profileCandidate } from "./fixtures/profiles.ts";
 import * as Rec from "effect/Record";
 import * as Arr from "effect/Array";
@@ -27,36 +18,21 @@ describe("Pi catalog selector classification", () => {
     { provider: "p", id: "model" },
   ];
   it("prefers exact spelling and reports case-insensitive collisions", () => {
-    for (const selector of ["p/Model", "Model"])
-      expect(resolvePiModelSelector(selector, catalog)).toMatchObject({
-        kind: "resolved",
-        id: "Model",
-      });
+    for (const selector of ["p/Model", "Model"]) expect(resolvePiModelSelector(selector, catalog)).toMatchObject({ kind: "resolved", id: "Model" });
     for (const selector of ["MODEL", "P/MODEL"])
-      expect(resolvePiModelSelector(selector, catalog)).toEqual({
-        kind: "ambiguous",
-        candidates: ["p/Model", "p/model"],
-      });
+      expect(resolvePiModelSelector(selector, catalog)).toEqual({ kind: "ambiguous", candidates: ["p/Model", "p/model"] });
   });
 });
 
-const document = (value?: {
-  readonly [key: string]: ConfigDocumentValue;
-}): Schema.MutableJsonObject => {
+const document = (value?: { readonly [key: string]: ConfigDocumentValue }): Schema.MutableJsonObject => {
   const root = { version: 6, ...value };
   if (!("profiles" in root) || root.profiles === undefined) return jsonObject(root);
   const { profiles, ...rest } = root;
-  return jsonObject({
-    ...rest,
-    defaultProfileSet: "default",
-    profileSets: { default: { profiles } },
-  });
+  return jsonObject({ ...rest, defaultProfileSet: "default", profileSets: { default: { profiles } } });
 };
 
-const candidate = (value: Partial<ProfileCandidate> = {}) =>
-  profileCandidate("parent", { effort: "default", ...value });
-const invalidRoutes = (decoded: DecodedSubagentConfig) =>
-  decoded.invalidProfileSetRoutes.default ?? [];
+const candidate = (value: Partial<ProfileCandidate> = {}) => profileCandidate("parent", { effort: "default", ...value });
+const invalidRoutes = (decoded: DecodedSubagentConfig) => decoded.invalidProfileSetRoutes.default ?? [];
 
 const environment = {
   availablePiModels: [
@@ -77,28 +53,13 @@ describe("subagent v6 profile configuration and resolution", () => {
     const global = document({ profiles: { explorer, worker, reviewer: "disabled" } });
     const decoded = subagentConfigDecoder("global")(global);
     expect(invalidRoutes(decoded)).toEqual([]);
-    expect(decoded.file.profileSets?.default?.profiles).toEqual({
-      explorer,
-      worker,
-      reviewer: "disabled",
-    });
+    expect(decoded.file.profileSets?.default?.profiles).toEqual({ explorer, worker, reviewer: "disabled" });
     const config = resolveTestConfig(global);
-    expect(config.profiles.explorer.candidates).toEqual([
-      profileCandidate("parent", { effort: "default" }),
-    ]);
+    expect(config.profiles.explorer.candidates).toEqual([profileCandidate("parent", { effort: "default" })]);
   });
 
   it("checks a parent's resolved model for ultrafast without changing the fallback's tier", () => {
-    const config = resolveTestConfig(
-      document({
-        profiles: {
-          explorer: [
-            candidate({ openaiFastMode: "ultrafast" }),
-            candidate({ openaiFastMode: true }),
-          ],
-        },
-      }),
-    );
+    const config = resolveTestConfig(document({ profiles: { explorer: [candidate({ openaiFastMode: "ultrafast" }), candidate({ openaiFastMode: true })] } }));
     expect(resolveProfilePlan("explorer", config, environment)).toMatchObject({
       kind: "resolved",
       attempts: [{ candidateIndex: 1, openaiFastMode: true }],
@@ -135,34 +96,19 @@ describe("subagent v6 profile configuration and resolution", () => {
 
   it("bounds and redacts named profile sets and fails invalid defaults closed", () => {
     const secretName = "bad/secret-name";
-    const names = Rec.fromEntries(
-      Array.from({ length: 33 }, (_, index) => [`set-${index}`, { profiles: {} }]),
-    );
-    const tooMany = decodeSubagentConfig({
-      version: 6,
-      defaultProfileSet: "set-0",
-      profileSets: names,
-    });
+    const names = Rec.fromEntries(Array.from({ length: 33 }, (_, index) => [`set-${index}`, { profiles: {} }]));
+    const tooMany = decodeSubagentConfig({ version: 6, defaultProfileSet: "set-0", profileSets: names });
     expect(tooMany.diagnostics).toContain("config.profileSets[32+]");
     expect(tooMany.invalidDefaultProfileSet).toBe(true);
 
     const redacted = decodeSubagentConfig({
       version: 6,
       defaultProfileSet: "missing",
-      profileSets: {
-        [secretName]: { profiles: {} },
-        repairable: { profiles: {}, extra: true },
-      },
+      profileSets: { [secretName]: { profiles: {} }, repairable: { profiles: {}, extra: true } },
     });
     expect(redacted.invalidDefaultProfileSet).toBe(true);
     expect(Arr.join(redacted.diagnostics, " ")).not.toContain(secretName);
-    expect(redacted.diagnostics).toEqual(
-      expect.arrayContaining([
-        "config.profileSets[0].name",
-        "config.profileSets[1]",
-        "config.defaultProfileSet",
-      ]),
-    );
+    expect(redacted.diagnostics).toEqual(expect.arrayContaining(["config.profileSets[0].name", "config.profileSets[1]", "config.defaultProfileSet"]));
   });
 
   it("layers partial selected sets route by route across project, global, and built-ins", () => {
@@ -170,19 +116,12 @@ describe("subagent v6 profile configuration and resolution", () => {
       defaultProfileSet: "selected",
       profileSets: {
         ignored: { profiles: { explorer: "disabled" } },
-        selected: {
-          profiles: {
-            reviewer: candidate({ model: "openai/global-reviewer" }),
-            worker: "disabled",
-          },
-        },
+        selected: { profiles: { reviewer: candidate({ model: "openai/global-reviewer" }), worker: "disabled" } },
       },
     });
     const project = document({
       defaultProfileSet: "project",
-      profileSets: {
-        project: { profiles: { reviewer: candidate({ model: "openai/project-reviewer" }) } },
-      },
+      profileSets: { project: { profiles: { reviewer: candidate({ model: "openai/project-reviewer" }) } } },
     });
     const config = resolveTestConfig(global, project);
     expect(config.profiles.reviewer.candidates[0]?.model).toBe("openai/project-reviewer");
@@ -229,12 +168,7 @@ describe("subagent v6 profile configuration and resolution", () => {
 
   it("inherits missing project routes, uses builtins for missing global routes, and fails invalid present routes closed", () => {
     const global = document({
-      profiles: {
-        worker: [
-          candidate({ model: "openai/gpt-review", effort: "medium", writeIntent: "writer" }),
-          candidate({ writeIntent: "writer" }),
-        ],
-      },
+      profiles: { worker: [candidate({ model: "openai/gpt-review", effort: "medium", writeIntent: "writer" }), candidate({ writeIntent: "writer" })] },
     });
     const inherited = resolveTestConfig(global, document());
     expect(inherited.profiles.worker.candidates).toHaveLength(2);
@@ -243,11 +177,7 @@ describe("subagent v6 profile configuration and resolution", () => {
     const invalid = resolveTestConfig(global, document({ profiles: { worker: null } }));
     expect(invalid.profiles.worker).toEqual({ candidates: [] });
     expect(invalid.profileSources.worker).toBe("project-invalid");
-    const untrusted = resolveTestConfig(
-      global,
-      document({ profiles: { worker: "disabled" } }),
-      false,
-    );
+    const untrusted = resolveTestConfig(global, document({ profiles: { worker: "disabled" } }), false);
     expect(untrusted.profiles.worker.candidates).toHaveLength(2);
   });
 
@@ -257,18 +187,14 @@ describe("subagent v6 profile configuration and resolution", () => {
       ["planner", "high"],
     ] as const) {
       const profiles = { [id]: candidate({ model: "openai/gpt-review" }) };
-      expect(
-        resolveProfilePlan(id, resolveTestConfig(document({ profiles })), environment),
-      ).toMatchObject({
+      expect(resolveProfilePlan(id, resolveTestConfig(document({ profiles })), environment)).toMatchObject({
         attempts: [{ effort, effortWasExplicit: false }],
       });
     }
   });
 
   it("keeps exploration low effort, fresh, and read-only by default", () => {
-    expect(
-      resolveProfilePlan("explorer", resolveTestConfig(document()), environment),
-    ).toMatchObject({
+    expect(resolveProfilePlan("explorer", resolveTestConfig(document()), environment)).toMatchObject({
       kind: "resolved",
       attempts: [{ effort: "low", effectiveContext: "fresh", writeIntent: "read-only" }],
     });
@@ -279,12 +205,7 @@ describe("subagent v6 profile configuration and resolution", () => {
       kind: "resolved",
       attempts: [{ effectiveContext: "fork" }],
     });
-    expect(
-      resolveProfilePlan("oracle", resolveTestConfig(document()), {
-        ...environment,
-        forkAvailable: false,
-      }),
-    ).toMatchObject({
+    expect(resolveProfilePlan("oracle", resolveTestConfig(document()), { ...environment, forkAvailable: false })).toMatchObject({
       kind: "failed",
       code: "fork_context_unavailable",
       skippedCandidates: [{ code: "fork_context_unavailable" }],
@@ -296,8 +217,7 @@ describe("subagent v6 profile configuration and resolution", () => {
     const v3 = subagentConfigDecoder("global")({ version: 3, denied: [] });
     expect(v3).toMatchObject({ unsupportedVersion: true });
     expect(v3.diagnostics).toEqual(expect.arrayContaining(["global.version", "global.<unknown>"]));
-    for (const version of [1, 2, 4, 5, "6", null, false, 6.5])
-      expect(subagentConfigDecoder("global")({ version }).unsupportedVersion).toBe(true);
+    for (const version of [1, 2, 4, 5, "6", null, false, 6.5]) expect(subagentConfigDecoder("global")({ version }).unsupportedVersion).toBe(true);
   });
 
   it.effect("fails activation, not silently, when the initial session publication throws", () =>

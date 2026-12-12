@@ -13,10 +13,6 @@ describe("run identity", () => {
     });
     for (const { id } of [first, second]) expect(id).toMatch(/^agent-[0-9a-z]{10}$/u);
     expect(second.id).not.toBe(rejected[0]);
-    expect([first.name, second.name, allocateRunIdentity("", () => false).name]).toEqual([
-      "subagent-1",
-      "named",
-      "subagent-3",
-    ]);
+    expect([first.name, second.name, allocateRunIdentity("", () => false).name]).toEqual(["subagent-1", "named", "subagent-3"]);
   });
 });

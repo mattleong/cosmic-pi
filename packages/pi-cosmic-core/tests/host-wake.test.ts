@@ -14,10 +14,7 @@ import * as Predicate from "effect/Predicate";
 import { vi } from "vitest";
 import { registerSessionWake, type SessionWakeOptions } from "../src/host-wake.ts";
 import { extensionContextFixture } from "../src/testing/host.ts";
-import {
-  agentBeforeSettleEventFixture,
-  type DefaultedEventName,
-} from "../src/testing/extension-events.ts";
+import { agentBeforeSettleEventFixture, type DefaultedEventName } from "../src/testing/extension-events.ts";
 import { recordingExtensionHost } from "../src/testing/extension-host.ts";
 import { step } from "../src/testing/steps.ts";
 
@@ -26,40 +23,19 @@ type ContextMessage = BoundaryContextPreview["contextMessages"][number];
 const NOTICE_TYPE = "test-notice";
 const WAKE_TYPE = "test-wake";
 
-const notice = (customType = NOTICE_TYPE): ContextMessage => ({
-  role: "custom",
-  customType,
-  content: "A notice.",
-  display: true,
-  timestamp: 0,
-});
+const notice = (customType = NOTICE_TYPE): ContextMessage => ({ role: "custom", customType, content: "A notice.", display: true, timestamp: 0 });
 
 const reply = (): ContextMessage => fauxAssistantMessage("Noted.");
 
-const earlierEntry: SessionBoundaryDraft = {
-  type: "custom_message",
-  customType: "earlier-handler",
-  content: "Added by an earlier handler.",
-  display: false,
-};
+const earlierEntry: SessionBoundaryDraft = { type: "custom_message", customType: "earlier-handler", content: "Added by an earlier handler.", display: false };
 
 const settleEvent = (
   contextMessages: ReadonlyArray<ContextMessage>,
   pendingMessages: ReadonlyArray<ContextMessage> = [],
   outcome: AgentBeforeSettleEvent["outcome"] = "completed",
-): AgentBeforeSettleEvent =>
-  agentBeforeSettleEventFixture({
-    contextMessages,
-    pendingMessages,
-    outcome,
-    entries: [earlierEntry],
-  });
+): AgentBeforeSettleEvent => agentBeforeSettleEventFixture({ contextMessages, pendingMessages, outcome, entries: [earlierEntry] });
 
-const inputEvent = (source: InputEvent["source"]): InputEvent => ({
-  type: "input",
-  text: "next",
-  source,
-});
+const inputEvent = (source: InputEvent["source"]): InputEvent => ({ type: "input", text: "next", source });
 
 const dialog = { reason: "ui_prompt", kind: "confirm" } as const;
 
@@ -86,15 +62,12 @@ const harness = (options: Partial<SessionWakeOptions> = {}) => {
       return true;
     });
   const emit = (event: DefaultedEventName | ExtensionEvent) =>
-    step(() =>
-      Predicate.isString(event) ? host.emit(event, ctx) : host.emit(event.type, ctx, event),
-    );
+    step(() => (Predicate.isString(event) ? host.emit(event, ctx) : host.emit(event.type, ctx, event)));
   const settle = (event: AgentBeforeSettleEvent) => {
     const [handler] = host.handlers.get("agent_before_settle");
     return Effect.promise(() => Promise.resolve(handler?.(event, ctx)));
   };
-  const wakes = () =>
-    Arr.filter(sendMessage.mock.calls, ([message]) => message.customType === WAKE_TYPE);
+  const wakes = () => Arr.filter(sendMessage.mock.calls, ([message]) => message.customType === WAKE_TYPE);
   return {
     ...host,
     sendMessage,
@@ -127,8 +100,7 @@ const secondOwner = (test: ReturnType<typeof harness>, startsIdle: boolean) => {
   });
   return {
     other,
-    otherWakes: () =>
-      Arr.filter(test.sendMessage.mock.calls, ([message]) => message.customType === "other-wake"),
+    otherWakes: () => Arr.filter(test.sendMessage.mock.calls, ([message]) => message.customType === "other-wake"),
     runOtherChecks: () => {
       for (const check of checks.splice(0)) check();
     },
@@ -247,27 +219,19 @@ describe("session wake", () => {
     }),
   );
 
-  it.effect.each([true, false])(
-    "waits for a compaction that ended with aborted=%s and wakes once the session is idle",
-    (aborted) =>
-      Effect.gen(function* () {
-        const test = harness();
-        test.setIdle(false);
-        test.deliver();
-        yield* test.emit({
-          type: "session_compact_failed",
-          reason: "manual",
-          aborted,
-          willRetry: false,
-          fromExtension: false,
-        });
-        for (let check = 0; check < 200; check += 1) test.runChecks();
-        expect(test.wakes()).toHaveLength(0);
+  it.effect.each([true, false])("waits for a compaction that ended with aborted=%s and wakes once the session is idle", (aborted) =>
+    Effect.gen(function* () {
+      const test = harness();
+      test.setIdle(false);
+      test.deliver();
+      yield* test.emit({ type: "session_compact_failed", reason: "manual", aborted, willRetry: false, fromExtension: false });
+      for (let check = 0; check < 200; check += 1) test.runChecks();
+      expect(test.wakes()).toHaveLength(0);
 
-        test.setIdle(true);
-        test.runChecks();
-        expect(test.wakes()).toHaveLength(1);
-      }),
+      test.setIdle(true);
+      test.runChecks();
+      expect(test.wakes()).toHaveLength(1);
+    }),
   );
 
   // The harness's owner settles first and starts a turn that shows both owners' notices.
@@ -280,19 +244,17 @@ describe("session wake", () => {
     return { test, ...second };
   };
 
-  it.effect(
-    "leaves a notice owed at settle to another owner's turn, waking if it never starts",
-    () =>
-      Effect.gen(function* () {
-        const { test, otherWakes, runOtherChecks, setOtherIdle } = twoOwners();
-        yield* test.emit("agent_settled");
-        expect(test.wakes()).toHaveLength(1);
-        expect(otherWakes()).toHaveLength(0);
+  it.effect("leaves a notice owed at settle to another owner's turn, waking if it never starts", () =>
+    Effect.gen(function* () {
+      const { test, otherWakes, runOtherChecks, setOtherIdle } = twoOwners();
+      yield* test.emit("agent_settled");
+      expect(test.wakes()).toHaveLength(1);
+      expect(otherWakes()).toHaveLength(0);
 
-        setOtherIdle(true);
-        runOtherChecks();
-        expect(otherWakes()).toHaveLength(1);
-      }),
+      setOtherIdle(true);
+      runOtherChecks();
+      expect(otherWakes()).toHaveLength(1);
+    }),
   );
 
   it("appends a notice to another owner's coming turn, waking if that turn fails", () => {

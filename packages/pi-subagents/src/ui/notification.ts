@@ -9,30 +9,14 @@ import { clipToWidth, managerActivityGlyph, managerActivityColor } from "pi-cosm
 import { composeToolComponent, paintFacts } from "pi-cosmic-ui/tool";
 import type { CodePreviewMessagePresenter, CompactIssue, CompactSummary } from "pi-code-previews";
 import { askingIssue, failureQuote, quotesPartOfQuestion } from "../tools/compact-run-issues.ts";
-import {
-  agentTextBlockLines,
-  agentTextLines,
-  bodyIndent,
-  expandedRowsBody,
-  factRowLines,
-  indentedLines,
-  pad,
-} from "./agent-text.ts";
+import { agentTextBlockLines, agentTextLines, bodyIndent, expandedRowsBody, factRowLines, indentedLines, pad } from "./agent-text.ts";
 import { agentFactLines, savedAgentFactLines } from "./run-facts.ts";
 import { decodeMessageEnvelope, receivedMessageBody } from "./message-envelope.ts";
 import { NoticeDetailsSchema, type NoticeDetails, type NoticeRun } from "./notice-details.ts";
 
-const decodeDetails = Schema.decodeUnknownOption(NoticeDetailsSchema, {
-  onExcessProperty: "ignore",
-});
+const decodeDetails = Schema.decodeUnknownOption(NoticeDetailsSchema, { onExcessProperty: "ignore" });
 
 const STOP_CAUSES = { reload: "on reload", session: "on leaving the session" };
-
-interface NoticeHeading {
-  readonly name: string;
-  readonly label: string;
-  readonly summary: CompactSummary;
-}
 
 type CompletedDetails = Extract<NoticeDetails, { readonly kind: "completed" }>;
 type QuestionDetails = Extract<NoticeDetails, { readonly kind: "question" }>;
@@ -41,15 +25,10 @@ type StoppedDetails = Extract<NoticeDetails, { readonly kind: "stopped" }>;
 type PeerDetails = Extract<NoticeDetails, { readonly kind: "peers" }>;
 
 /**
- * A few names, `auth-review, db-migration`, narrowing to `auth-review +1` and then the count where
- * the row has no room, since the names are the only place the row says how many; more read as the
- * count.
+ * A few names, `auth-review, db-migration`, narrowing to `auth-review +1` and then the count where the row has no room, since the names are the only place the
+ * row says how many; more read as the count.
  */
-const namesOrCount = (
-  names: ReadonlyArray<string>,
-  total: number,
-  noun: string,
-): Pick<CompactSummary, "subject" | "subjectAlternatives"> => {
+const namesOrCount = (names: ReadonlyArray<string>, total: number, noun: string): Pick<CompactSummary, "subject" | "subjectAlternatives"> => {
   const count = countLabel(total, noun);
   if (names.length !== total || total === 0 || total > 3) return { subject: count };
   const [subject = count, ...narrower] = nameListForms(names);
@@ -70,33 +49,20 @@ const peerSummary = (details: PeerDetails): CompactSummary =>
       };
 
 /**
- * A failed run's words are a diagnostic: the row names the cause in a short issue and keeps the raw
- * text, such as a provider error and its stack, as the issue's expanded detail.
+ * A failed run's words are a diagnostic: the row names the cause in a short issue and keeps the raw text, such as a provider error and its stack, as the
+ * issue's expanded detail.
  */
 const runIssues = (details: CompletedDetails): CompactIssue[] => {
   const single = details.runs.length === 1;
   return Arr.flatMap(details.runs, (run): CompactIssue[] => {
-    const named = (message: string) =>
-      single ? message : `${sanitizeTerminalLine(run.name)}: ${message}`;
+    const named = (message: string) => (single ? message : `${sanitizeTerminalLine(run.name)}: ${message}`);
     const warnings = Arr.map(
       run.warnings ?? [],
-      (warning, index): CompactIssue => ({
-        severity: "warning",
-        code: `run:${run.id}:warning:${index}`,
-        message: named(sanitizeTerminalLine(warning)),
-      }),
+      (warning, index): CompactIssue => ({ severity: "warning", code: `run:${run.id}:warning:${index}`, message: named(sanitizeTerminalLine(warning)) }),
     );
     if (run.outcome !== "failed") return warnings;
     const { line, detail } = failureQuote(run.text ?? "");
-    return [
-      {
-        severity: "error",
-        code: `run:${run.id}:failed`,
-        message: named(line ?? "Failed"),
-        ...(detail && { detail }),
-      },
-      ...warnings,
-    ];
+    return [{ severity: "error", code: `run:${run.id}:failed`, message: named(line ?? "Failed"), ...(detail && { detail }) }, ...warnings];
   });
 };
 
@@ -113,19 +79,9 @@ const completedSummary = (details: CompletedDetails): CompactSummary => {
   const issues = runIssues(details);
   const [only] = details.runs;
   // A single report's icon says how it ended, and its size how much there is to read.
-  if (details.total === 1 && details.name)
-    return {
-      subject: details.name,
-      counters: reportSize(only),
-      outcome,
-      ...(issues.length > 0 && { issues }),
-    };
+  if (details.total === 1 && details.name) return { subject: details.name, counters: reportSize(only), outcome, ...(issues.length > 0 && { issues }) };
   const counts = Arr.filter(
-    [
-      finished ? `${finished} finished` : "",
-      details.failed ? `${details.failed} failed` : "",
-      details.warnings ? `${details.warnings} with warnings` : "",
-    ],
+    [finished ? `${finished} finished` : "", details.failed ? `${details.failed} failed` : "", details.warnings ? `${details.warnings} with warnings` : ""],
     Str.isNonEmpty,
   );
   // Counter alternatives, widest first, so a narrow heading keeps the whole counts that fit.
@@ -135,9 +91,7 @@ const completedSummary = (details: CompletedDetails): CompactSummary => {
       details.total,
       "subagent",
     ),
-    counters: Arr.map(Arr.reverse(Arr.range(1, counts.length)), (shown) =>
-      Arr.join(Arr.take(counts, shown), " · "),
-    ),
+    counters: Arr.map(Arr.reverse(Arr.range(1, counts.length)), (shown) => Arr.join(Arr.take(counts, shown), " · ")),
     outcome,
     ...(issues.length > 0 && { issues }),
   };
@@ -152,66 +106,16 @@ const questionSummary = (details: QuestionDetails, status: QuestionRowStatus): C
     subject: name,
     outcome: "attention",
     ...(details.question !== undefined && {
-      issues: [
-        askingIssue(
-          details.name === undefined ? "A subagent" : sanitizeTerminalLine(details.name),
-          details.question,
-          "parent-question",
-        ),
-      ],
+      issues: [askingIssue(details.name === undefined ? "A subagent" : sanitizeTerminalLine(details.name), details.question, "parent-question")],
     }),
   };
 };
 
-/** Whether the question's `asks:` line quotes only part of it, so its body shows the rest. */
-const questionCut = (details: QuestionDetails): boolean =>
-  details.questionCut === true ||
-  (details.question !== undefined && quotesPartOfQuestion(details.question));
-
 const stoppedSummary = (details: StoppedDetails): CompactSummary => {
   const names = Arr.map(details.runs, (run) => run.name);
-  const subject =
-    names.length === 0 && details.total === 1 && details.name
-      ? { subject: details.name }
-      : namesOrCount(names, details.total, "subagent");
+  const subject = names.length === 0 && details.total === 1 && details.name ? { subject: details.name } : namesOrCount(names, details.total, "subagent");
   // A routine stop: the runs were stopped on purpose, which is no warning.
-  return {
-    ...subject,
-    ...(details.cause && { counters: [STOP_CAUSES[details.cause]] }),
-    outcome: "cancelled",
-  };
-};
-
-const notificationHeading = (
-  details: NoticeDetails | undefined,
-  status: QuestionRowStatus,
-): NoticeHeading => {
-  if (details?.kind === "question")
-    return {
-      name: "agent_question",
-      label: "Agent question",
-      summary: questionSummary(details, status),
-    };
-  if (details?.kind === "stopped" && details.total > 0)
-    return {
-      name: "subagents_stopped",
-      label: "Subagents stopped",
-      summary: stoppedSummary(details),
-    };
-  if (details?.kind === "peers")
-    return { name: "shared_checkout", label: "Shared checkout", summary: peerSummary(details) };
-  if (
-    details?.kind === "completed" &&
-    details.total > 0 &&
-    details.failed <= details.total &&
-    details.warnings <= details.total
-  )
-    return { name: "agent_report", label: "Agent report", summary: completedSummary(details) };
-  return {
-    name: "subagent_update",
-    label: "Subagent update",
-    summary: { subject: "from a subagent", outcome: "returned" },
-  };
+  return { ...subject, ...(details.cause && { counters: [STOP_CAUSES[details.cause]] }), outcome: "cancelled" };
 };
 
 interface NoticeBody {
@@ -219,46 +123,34 @@ interface NoticeBody {
   readonly rows: (width: number, expanded: boolean, indent: number) => string[];
   /** Technical facts shown only expanded, in the `Details` section. */
   readonly facts: ReadonlyArray<string>;
-  /**
-   * What expansion reveals beyond the collapsed rows, which clip agents' words with their own
-   * affordance; undefined when it adds nothing.
-   */
+  /** What expansion reveals beyond the collapsed rows, which clip agents' words with their own affordance; undefined when it adds nothing. */
   readonly expandLabel?: string | undefined;
   /** The label of the agents' words beneath an expanded heading that wraps. */
   readonly label?: string | undefined;
 }
 
 /**
- * What a collapsed report notice hides: in compact style the reports themselves, or a failure's
- * whole text; in preview style, whose body shows the reports, their `Details`.
+ * What a collapsed report notice hides: in compact style the reports themselves, or a failure's whole text; in preview style, whose body shows the reports,
+ * their `Details`.
  */
 const reportsLabel = (runs: CompletedDetails["runs"], compact: boolean): string => {
   if (!compact) return "details";
   const failed = Arr.every(runs, (run) => run.outcome === "failed");
   // A failure its problem line quotes whole leaves only its `Details` to expansion.
-  if (failed && Arr.every(runs, (run) => failureQuote(run.text ?? "").detail === undefined))
-    return "details";
+  if (failed && Arr.every(runs, (run) => failureQuote(run.text ?? "").detail === undefined)) return "details";
   if (runs.length === 1) return failed ? "error" : "report";
   return failed ? "errors" : "reports";
 };
 
-const completedBody = (
-  runs: CompletedDetails["runs"],
-  theme: Theme,
-  compact: boolean,
-): NoticeBody => {
+const completedBody = (runs: CompletedDetails["runs"], theme: Theme, compact: boolean): NoticeBody => {
   const [only] = runs;
   return {
     rows: (width, expanded, indent) =>
       // A failure's words are its heading issue and that issue's detail.
       runs.length === 1 && only !== undefined
         ? [
-            ...(only.outcome === "failed"
-              ? []
-              : agentTextLines(only.text, width, theme, { expanded, indent })),
-            ...Arr.flatMap(only.notes ?? [], (note) =>
-              indentedLines(paintFacts(theme, sanitizeTerminalLine(note), "muted"), width, indent),
-            ),
+            ...(only.outcome === "failed" ? [] : agentTextLines(only.text, width, theme, { expanded, indent })),
+            ...Arr.flatMap(only.notes ?? [], (note) => indentedLines(paintFacts(theme, sanitizeTerminalLine(note), "muted"), width, indent)),
           ]
         : agentTextBlockLines(
             Arr.map(runs, (run) => {
@@ -287,11 +179,7 @@ const stoppedBody = (details: StoppedDetails, theme: Theme): NoticeBody => {
   const hidden = details.total - stopped.length;
   return {
     rows: (width, expanded, indent) => {
-      const note = indentedLines(
-        theme.fg("muted", "They won't report; partial work they left in the checkout remains."),
-        width,
-        indent,
-      );
+      const note = indentedLines(theme.fg("muted", "They won't report; partial work they left in the checkout remains."), width, indent);
       if (!expanded) return note;
       const lead = pad(indent);
       return [
@@ -301,9 +189,7 @@ const stoppedBody = (details: StoppedDetails, theme: Theme): NoticeBody => {
             width,
           ),
         ),
-        ...(hidden > 0
-          ? [clipToWidth(theme.fg("dim", `${lead}… ${countLabel(hidden, "more")}`), width)]
-          : []),
+        ...(hidden > 0 ? [clipToWidth(theme.fg("dim", `${lead}… ${countLabel(hidden, "more")}`), width)] : []),
         ...note,
       ];
     },
@@ -330,63 +216,26 @@ const peersBody = (details: PeerDetails, theme: Theme, compact: boolean): Notice
         { indent },
       ),
     ),
-  facts: [
-    ...(details.ownership ? [`This agent: ${details.ownership}`] : []),
-    ...Arr.flatMap(details.peers, (peer) => agentFactLines(peer.name, [peer.id])),
-  ],
+  facts: [...(details.ownership ? [`This agent: ${details.ownership}`] : []), ...Arr.flatMap(details.peers, (peer) => agentFactLines(peer.name, [peer.id]))],
   // Expansion wraps each peer's whole task and names this agent's role and each peer's ID; a
   // collapsed compact notice hides the peers themselves.
   ...((details.ownership !== undefined || details.peers.length > 0) && {
-    expandLabel:
-      compact && details.peers.length > 0
-        ? "agents"
-        : details.peers.length > 3
-          ? countLabel(details.peers.length, "peer")
-          : "details",
+    expandLabel: compact && details.peers.length > 0 ? "agents" : details.peers.length > 3 ? countLabel(details.peers.length, "peer") : "details",
   }),
   label: "Agents",
 });
-/**
- * A question's body: its `asks:` line quotes it, so the body shows the whole question only when
- * that quote is cut, then its ID in `Details`.
- */
-const questionBody = (
-  details: QuestionDetails,
-  question: string,
-  theme: Theme,
-  compact: boolean,
-  status: QuestionRowStatus,
-): NoticeBody => {
-  const cut = status !== "pending" || questionCut(details);
+/** A question's body: its `asks:` line quotes it, so the body shows the whole question only when that quote is cut, then its ID in `Details`. */
+const questionBody = (details: QuestionDetails, question: string, theme: Theme, compact: boolean, status: QuestionRowStatus): NoticeBody => {
+  const cut = status !== "pending" || details.questionCut === true || quotesPartOfQuestion(question);
   return {
     rows: (width, expanded, indent) => [
       ...(cut ? agentTextLines(question, width, theme, { expanded, indent }) : []),
-      ...(details.questionCut
-        ? indentedLines(theme.fg("muted", "Shown up to its display limit"), width, indent)
-        : []),
+      ...(details.questionCut ? indentedLines(theme.fg("muted", "Shown up to its display limit"), width, indent) : []),
     ],
     facts: details.id ? agentFactLines(details.name ?? details.id, [details.id]) : [],
-    ...(compact && cut
-      ? { expandLabel: "question" }
-      : details.id !== undefined && { expandLabel: "details" }),
+    ...(compact && cut ? { expandLabel: "question" } : details.id !== undefined && { expandLabel: "details" }),
     label: "Question",
   };
-};
-
-/** A notice without display copy falls back to the message as received. */
-const noticeBody = (
-  details: NoticeDetails | undefined,
-  theme: Theme,
-  compact: boolean,
-  status: QuestionRowStatus,
-): NoticeBody | undefined => {
-  if (details?.kind === "completed" && details.runs.length > 0)
-    return completedBody(details.runs, theme, compact);
-  if (details?.kind === "question" && details.question !== undefined)
-    return questionBody(details, details.question, theme, compact, status);
-  if (details?.kind === "stopped") return stoppedBody(details, theme);
-  if (details?.kind === "peers") return peersBody(details, theme, compact);
-  return undefined;
 };
 
 /** A subagent notice: what happened as its heading, then the words agents wrote. */
@@ -398,22 +247,47 @@ export const presentSubagentNotification = (
 ): ReturnType<CodePreviewMessagePresenter> => {
   const envelope = Option.getOrUndefined(decodeMessageEnvelope(input));
   const details = Option.getOrUndefined(decodeDetails(envelope?.details));
-  const presentation = notificationHeading(details, status);
-  const body = noticeBody(details, theme, options.collapsedStyle === "compact", status);
-  if (!body)
+  const compact = options.collapsedStyle === "compact";
+  const present = (name: string, label: string, summary: CompactSummary, body?: NoticeBody): ReturnType<CodePreviewMessagePresenter> => {
+    const presentation = { name, label, summary };
+    // A notice without display copy falls back to the message as received.
+    if (!body)
+      return {
+        ...presentation,
+        expandLabel: details?.kind === "question" ? "question" : "message",
+        expanded: () => receivedMessageBody(theme, envelope?.content),
+      };
     return {
       ...presentation,
-      expandLabel: details?.kind === "question" ? "question" : "message",
-      expanded: () => receivedMessageBody(theme, envelope?.content),
+      ...(body.expandLabel !== undefined && { expandLabel: body.expandLabel }),
+      ...(body.label !== undefined && { bodyLabel: body.label }),
+      collapsed: () => composeToolComponent((width) => body.rows(width, false, bodyIndent({ ...options, expanded: false }))),
+      expanded: () => expandedRowsBody(theme, (width) => body.rows(width, true, 0), body.facts),
     };
-  return {
-    ...presentation,
-    ...(body.expandLabel !== undefined && { expandLabel: body.expandLabel }),
-    ...(body.label !== undefined && { bodyLabel: body.label }),
-    collapsed: () =>
-      composeToolComponent((width) =>
-        body.rows(width, false, bodyIndent({ ...options, expanded: false })),
-      ),
-    expanded: () => expandedRowsBody(theme, (width) => body.rows(width, true, 0), body.facts),
   };
+  const update = (body?: NoticeBody) => present("subagent_update", "Subagent update", { subject: "from a subagent", outcome: "returned" }, body);
+  switch (details?.kind) {
+    case "question":
+      return present(
+        "agent_question",
+        "Agent question",
+        questionSummary(details, status),
+        details.question === undefined ? undefined : questionBody(details, details.question, theme, compact, status),
+      );
+    case "peers":
+      return present("shared_checkout", "Shared checkout", peerSummary(details), peersBody(details, theme, compact));
+    case "stopped": {
+      const body = stoppedBody(details, theme);
+      return details.total > 0 ? present("subagents_stopped", "Subagents stopped", stoppedSummary(details), body) : update(body);
+    }
+    case "completed": {
+      const body = details.runs.length ? completedBody(details.runs, theme, compact) : undefined;
+      return details.total > 0 && details.failed <= details.total && details.warnings <= details.total
+        ? present("agent_report", "Agent report", completedSummary(details), body)
+        : update(body);
+    }
+    case undefined:
+      break;
+  }
+  return update();
 };

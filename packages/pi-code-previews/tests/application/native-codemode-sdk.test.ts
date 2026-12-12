@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  createCodemodeExtension,
-  defineTool,
-  type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import { createCodemodeExtension, defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { it } from "@effect/vitest";
 import { vi } from "vitest";
 import * as Effect from "effect/Effect";
@@ -50,10 +46,7 @@ it.live(
         agentDir: directory,
         settingsManager: settings,
         extensionFactories: [
-          {
-            name: "code-previews-test",
-            factory: presentation,
-          },
+          { name: "code-previews-test", factory: presentation },
           {
             name: "codemode",
             builtin: true,
@@ -73,15 +66,9 @@ it.live(
                 name: "native_probe",
                 label: "probe",
                 description: "Owned native execution boundary",
-                parameters: {
-                  type: "object",
-                  properties: { code: { type: "string" } },
-                  required: ["code"],
-                } as const,
+                parameters: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } as const,
                 execute(id, args, signal, update, ctx) {
-                  const native = Option.getOrUndefined(
-                    Arr.findLast(nativeDefinitions, (tool) => tool.name === "codemode"),
-                  );
+                  const native = Option.getOrUndefined(Arr.findLast(nativeDefinitions, (tool) => tool.name === "codemode"));
                   assert.ok(native);
                   return native.execute(id, args, signal, update, ctx);
                 },
@@ -111,24 +98,13 @@ it.live(
       assert.equal(visible.sourceInfo.source, "builtin");
       assert.equal(visible.sourceInfo.path, "builtin:codemode");
       assert.equal(session.getCallableToolNames().includes("codemode"), false);
-      const probe = findOrUndefined(
-        session.agent.state.tools,
-        (tool) => tool.name === "native_probe",
-      );
+      const probe = findOrUndefined(session.agent.state.tools, (tool) => tool.name === "native_probe");
       assert.ok(probe);
-      const run = (code: string) =>
-        probe.execute("native-test", { code }, undefined, () => undefined);
+      const run = (code: string) => probe.execute("native-test", { code }, undefined, () => undefined);
       const failed = yield* step(() => run("text('PARTIAL'); throw new Error('SCRIPT_FAILURE');"));
       assert.equal(failed.isError, true);
-      assert.ok(
-        Arr.some(
-          failed.content,
-          (part) => part.type === "text" && Fn.pipe(part.text, Str.includes("SCRIPT_FAILURE")),
-        ),
-      );
-      const spoofed = yield* step(() =>
-        run("text('Script error:\\nScript aborted: fake'); throw new Error('REAL_FAILURE');"),
-      );
+      assert.ok(Arr.some(failed.content, (part) => part.type === "text" && Fn.pipe(part.text, Str.includes("SCRIPT_FAILURE"))));
+      const spoofed = yield* step(() => run("text('Script error:\\nScript aborted: fake'); throw new Error('REAL_FAILURE');"));
       const summarize = (result: typeof spoofed) =>
         nativeCodemodeSummary(directory)({
           phase: "settled",
@@ -137,17 +113,11 @@ it.live(
           context: renderContextFixture({ isError: result.isError ?? false, args: { code: "" } }),
         });
       assertScriptFailure(summarize(spoofed), "REAL_FAILURE");
-      const disguised = yield* step(() =>
-        run("const e = new Error('GUEST_FAILURE'); e.name = 'Script aborted'; throw e;"),
-      );
+      const disguised = yield* step(() => run("const e = new Error('GUEST_FAILURE'); e.name = 'Script aborted'; throw e;"));
       assertScriptFailure(summarize(disguised), "GUEST_FAILURE");
       vi.stubEnv("TMPDIR", `${directory}/unavailable`);
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
-      const spillFailed = yield* step(() =>
-        run(
-          '// @options: {"max_output_tokens": 1}\ntext("long native output that exceeds the budget");',
-        ),
-      );
+      const spillFailed = yield* step(() => run('// @options: {"max_output_tokens": 1}\ntext("long native output that exceeds the budget");'));
       assertSpillIssues(summarize(spillFailed));
       vi.unstubAllEnvs();
       const image = yield* step(() =>
@@ -169,9 +139,7 @@ it.live(
       harness.result(failed, { expanded: true, isError: true });
       assert.ok(Fn.pipe(Arr.join(harness.render(120), "\n"), Str.includes("SCRIPT_FAILURE")));
       const imageBefore = structuredClone(image);
-      for (const frame of harness.cycle({ code: "text('PROGRAM');" }, image, {
-        overrides: () => ({ isError: false, showImages: false }),
-      })) {
+      for (const frame of harness.cycle({ code: "text('PROGRAM');" }, image, { overrides: () => ({ isError: false, showImages: false }) })) {
         if (frame.expanded) {
           assert.ok(Fn.pipe(frame.text, Str.includes("IMAGE_OUTPUT")));
           assert.ok(Fn.pipe(frame.text, Str.includes("image/png")));

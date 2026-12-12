@@ -4,24 +4,8 @@ import * as Effect from "effect/Effect";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import type { SubagentNotification } from "../../src/boundary/host-notifier.ts";
 import { WorkspaceError } from "../../src/workspace/model.ts";
-import {
-  acknowledgeCompletions,
-  awaitRuns,
-  completeLocalRun,
-  request,
-  withService,
-  yieldTurns,
-} from "./fixtures/service-harness.ts";
-import {
-  failedWriter,
-  pauseAt,
-  repoWriter,
-  stoppedWriter,
-  workspaceFixture,
-  completedWriter,
-  outcomeOf,
-  settledOutcome,
-} from "./fixtures/workspace-engine.ts";
+import { acknowledgeCompletions, awaitRuns, completeLocalRun, request, withService, yieldTurns } from "./fixtures/service-harness.ts";
+import { failedWriter, pauseAt, repoWriter, stoppedWriter, workspaceFixture, completedWriter, outcomeOf, settledOutcome } from "./fixtures/workspace-engine.ts";
 import * as Arr from "effect/Array";
 
 type Fixture = ReturnType<typeof workspaceFixture>;
@@ -52,31 +36,22 @@ const notifying = () => {
 };
 
 describe("empty worktree proposal cleanup", () => {
-  it.effect(
-    "discards a completed writer's unchanged workspace once its cleanup is confirmed",
-    () => {
-      const f = workspaceFixture();
-      f.hooks.workerChanges = unchanged;
-      return withService(f.layer, function* (service) {
-        const writer = yield* completedWriter(service, f);
-        const id = writer.workspaceId!;
-        expect(yield* settledOutcome(service, writer.id)).toEqual({
-          status: "auto-discarded",
-        });
-        expect(f.entries.get(id)?.status).toBe("discarded");
-        expect(yield* service.workspaceReview(id).pipe(Effect.flip)).toMatchObject({
-          code: "workspace_finished",
-        });
-        expect(yield* service.workspaceApply(id).pipe(Effect.flip)).toMatchObject({
-          code: "workspace_finished",
-        });
-        const resumed = yield* service.resume(writer.id).pipe(Effect.flip);
-        expect(resumed).toMatchObject({ code: "workspace_finished" });
-        expect(resumed.message).toMatch(/automatically/u);
-        expect(f.children.controls).toHaveLength(1);
-      });
-    },
-  );
+  it.effect("discards a completed writer's unchanged workspace once its cleanup is confirmed", () => {
+    const f = workspaceFixture();
+    f.hooks.workerChanges = unchanged;
+    return withService(f.layer, function* (service) {
+      const writer = yield* completedWriter(service, f);
+      const id = writer.workspaceId!;
+      expect(yield* settledOutcome(service, writer.id)).toEqual({ status: "auto-discarded" });
+      expect(f.entries.get(id)?.status).toBe("discarded");
+      expect(yield* service.workspaceReview(id).pipe(Effect.flip)).toMatchObject({ code: "workspace_finished" });
+      expect(yield* service.workspaceApply(id).pipe(Effect.flip)).toMatchObject({ code: "workspace_finished" });
+      const resumed = yield* service.resume(writer.id).pipe(Effect.flip);
+      expect(resumed).toMatchObject({ code: "workspace_finished" });
+      expect(resumed.message).toMatch(/automatically/u);
+      expect(f.children.controls).toHaveLength(1);
+    });
+  });
 
   it.effect("keeps a changed proposal and records its bounded diffstat until a resume", () => {
     const f = workspaceFixture();
@@ -95,26 +70,15 @@ describe("empty worktree proposal cleanup", () => {
     return withService(f.layer, function* (service) {
       const writer = yield* completedWriter(service, f);
       const outcome = yield* settledOutcome(service, writer.id);
-      expect(outcome).toMatchObject({
-        status: "proposal",
-        changedFileCount: 25,
-        diffStat: { addedLines: 48, deletedLines: 24 },
-      });
+      expect(outcome).toMatchObject({ status: "proposal", changedFileCount: 25, diffStat: { addedLines: 48, deletedLines: 24 } });
       const files = outcome.status === "proposal" ? (outcome.diffStat?.files ?? []) : [];
       expect(files).toHaveLength(20);
-      expect(files[0]).toEqual({
-        path: "src/file-0.ts",
-        addedLines: 0,
-        deletedLines: 0,
-        binary: true,
-      });
+      expect(files[0]).toEqual({ path: "src/file-0.ts", addedLines: 0, deletedLines: 0, binary: true });
       expect(f.entries.get(writer.workspaceId!)?.status).toBe("active");
       yield* service.resume(writer.id, "Also cover the edge case.");
       expect(yield* outcomeOf(service, writer.id)).toBeUndefined();
       yield* completeLocalRun(service, f.children.controls[1]!, writer.id, "Covered.");
-      expect(yield* service.workspaceApply(writer.workspaceId!)).toMatchObject({
-        testing: "untested",
-      });
+      expect(yield* service.workspaceApply(writer.workspaceId!)).toMatchObject({ testing: "untested" });
     });
   });
 
@@ -123,11 +87,7 @@ describe("empty worktree proposal cleanup", () => {
     f.hooks.workerChanges = { changedPaths: [], uncapturedPaths: [".env"], diffStat: [] };
     return withService(f.layer, function* (service) {
       const writer = yield* completedWriter(service, f);
-      expect(yield* settledOutcome(service, writer.id)).toEqual({
-        status: "proposal",
-        changedFileCount: 0,
-        uncapturedFileCount: 1,
-      });
+      expect(yield* settledOutcome(service, writer.id)).toEqual({ status: "proposal", changedFileCount: 0, uncapturedFileCount: 1 });
       expect(f.entries.get(writer.workspaceId!)?.status).toBe("active");
     });
   });
@@ -201,12 +161,7 @@ describe("empty worktree proposal cleanup", () => {
       const writer = yield* completedWriter(service, f);
       yield* settledOutcome(service, writer.id);
       yield* service.retireDelivery;
-      expect(delivered).toMatchObject([
-        {
-          type: "completed",
-          runs: [{ id: writer.id, workspaceOutcome: { status: "auto-discarded" } }],
-        },
-      ]);
+      expect(delivered).toMatchObject([{ type: "completed", runs: [{ id: writer.id, workspaceOutcome: { status: "auto-discarded" } }] }]);
     });
   });
 });

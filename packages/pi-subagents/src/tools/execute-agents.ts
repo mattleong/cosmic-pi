@@ -8,48 +8,16 @@ import * as Str from "effect/String";
 import { agentMessageDeliveryText } from "pi-cosmic-core/host-agent-messages";
 import { clipText } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
-import {
-  MAIN_AGENT_ID,
-  type AgentCaller,
-  type AgentListEntry,
-  type AgentListResult,
-  type AgentReadout,
-  type AgentReadResult,
-  type AgentSendResult,
-} from "../run/agent-messaging.ts";
+import * as Messages from "../run/agent-messaging.ts";
 import { userRunText } from "../run/warnings.ts";
-import {
-  codedFailure,
-  codedRefusal,
-  invalidRequest,
-  type InvalidSubagentRequestError,
-  type SubagentError,
-  withGuidance,
-} from "../run/errors.ts";
-import {
-  isTerminalRunState,
-  SUBAGENT_ROOT_RUN_ID,
-  type SubagentRunView,
-  type SubagentWorkspaceOutcome,
-} from "../run/model.ts";
+import { codedFailure, codedRefusal, invalidRequest, type InvalidSubagentRequestError, type SubagentError, withGuidance } from "../run/errors.ts";
+import { isTerminalRunState, SUBAGENT_ROOT_RUN_ID, type SubagentRunView, type SubagentWorkspaceOutcome } from "../run/model.ts";
 import { MAX_TOOL_OUTPUT_CHARS } from "../run/limits.ts";
 import { SubagentService } from "../run/service.ts";
 import { reportFileText } from "../run/state.ts";
 import { AGENT_TOOL_NAME } from "../run/tool-policy.ts";
-import {
-  MAX_CONTRACT_MODEL_CHARS,
-  MAX_CONTRACT_TASK_CHARS,
-  type AgentReadContract,
-} from "./contract-schema.ts";
-import {
-  envelope,
-  knownAgent,
-  knownProfile,
-  metadata,
-  projectAttention,
-  projectStall,
-  readStatusTarget,
-} from "./contract.ts";
+import { MAX_CONTRACT_MODEL_CHARS, MAX_CONTRACT_TASK_CHARS, type AgentReadContract } from "./contract-schema.ts";
+import { knownAgent, knownProfile, metadata, projectAttention, projectStall, readStatusTarget } from "./contract.ts";
 import { toolResult } from "./execute-result.ts";
 import { agentName, listDetails, readDetails, sendDetails } from "./agent-details.ts";
 import { optionalFields, projectReportFile } from "./details-projection.ts";
@@ -59,9 +27,7 @@ import { projectRunRoutePresentation } from "../ui/run-presentation.ts";
 import { isTextFragment } from "./text-fragments.ts";
 
 const agentLabel = (entry: { readonly id: string; readonly name: string }): string =>
-  entry.id === MAIN_AGENT_ID
-    ? "the main agent"
-    : `${sanitizeTerminalLine(entry.id)} ${JSON.stringify(agentName(entry))}`;
+  entry.id === Messages.MAIN_AGENT_ID ? "the main agent" : `${sanitizeTerminalLine(entry.id)} ${JSON.stringify(agentName(entry))}`;
 
 const missingText = (missingIds: ReadonlyArray<string>): string =>
   missingIds.length === 0
@@ -88,9 +54,8 @@ const agentAttentionFact = (run: SubagentRunView | undefined): string | undefine
 };
 
 // Lists parents before children, indented by depth.
-const listLine = (entry: AgentListEntry, now: number): string => {
-  if (entry.kind === "main")
-    return `- ${MAIN_AGENT_ID}: ${entry.state}${entry.self ? " (you)" : ""}`;
+const listLine = (entry: Messages.AgentListEntry, now: number): string => {
+  if (entry.kind === "main") return `- ${Messages.MAIN_AGENT_ID}: ${entry.state}${entry.self ? " (you)" : ""}`;
   const role = entry.agent ?? entry.profile;
   const model = entry.run && projectRunRoutePresentation(entry.run).model;
   const facts = Arr.filter(
@@ -106,28 +71,24 @@ const listLine = (entry: AgentListEntry, now: number): string => {
     ],
     isTextFragment,
   );
-  const task = entry.task
-    ? `\n${Fn.pipe("  ", Str.repeat(entry.depth ?? 1))}Task: ${sanitizeTerminalLine(entry.task)}`
-    : "";
+  const task = entry.task ? `\n${Fn.pipe("  ", Str.repeat(entry.depth ?? 1))}Task: ${sanitizeTerminalLine(entry.task)}` : "";
   return `${Fn.pipe("  ", Str.repeat(Math.max(0, (entry.depth ?? 1) - 1)))}- ${agentLabel(entry)}: ${Arr.join(facts, ", ")}${task}`;
 };
 
-const listText = (result: AgentListResult, now: number): string =>
+const listText = (result: Messages.AgentListResult, now: number): string =>
   `Agents in this session (${result.agents.length}):\n${Fn.pipe(
     result.agents,
     Arr.map((entry) => listLine(entry, now)),
     Arr.join("\n"),
   )}`;
 
-const WORKTREE_STATUS = {
-  proposal: "proposal",
-  integrated: "applied",
-  discarded: "discarded",
-  "auto-discarded": "discarded",
-} as const satisfies Record<SubagentWorkspaceOutcome["status"], string>;
+const WORKTREE_STATUS = { proposal: "proposal", integrated: "applied", discarded: "discarded", "auto-discarded": "discarded" } as const satisfies Record<
+  SubagentWorkspaceOutcome["status"],
+  string
+>;
 
-const listContract = (result: AgentListResult, now: number): AgentReadContract => ({
-  ...envelope(AGENT_TOOL_NAME.read),
+const listContract = (result: Messages.AgentListResult, now: number): AgentReadContract => ({
+  tool: AGENT_TOOL_NAME.read,
   view: "list",
   agents: Arr.map(result.agents, (entry) => {
     const { run } = entry;
@@ -152,27 +113,22 @@ const listContract = (result: AgentListResult, now: number): AgentReadContract =
           ...(outcome?.status === "proposal" && { changedFileCount: outcome.changedFileCount }),
         },
       }),
-      ...optionalFields({
-        attention: run && projectAttention(run),
-        stall: run && projectStall(run, now),
-        task: metadata(entry.task, MAX_CONTRACT_TASK_CHARS),
-      }),
+      ...optionalFields({ attention: run && projectAttention(run), stall: run && projectStall(run, now), task: metadata(entry.task, MAX_CONTRACT_TASK_CHARS) }),
       self: entry.self,
     };
   }),
   missingIds: [],
 });
 
-const guidedText = (result: AgentSendResult, label: string): string => {
-  if (result.mainState !== undefined)
-    return agentMessageDeliveryText(result.mainState, "The main agent");
+const guidedText = (result: Messages.AgentSendResult, label: string): string => {
+  if (result.mainState !== undefined) return agentMessageDeliveryText(result.mainState, "The main agent");
   const sent = `Delivered your message to ${label} as guidance for its current work.`;
   return result.parked
     ? `${sent} It is waiting on an answer to its own question, which only its ancestors can give, so it sees your message once one of them answers.`
     : sent;
 };
 
-const sendText = (result: AgentSendResult): string => {
+const sendText = (result: Messages.AgentSendResult): string => {
   const label = agentLabel({ id: result.to, name: result.name });
   switch (result.disposition) {
     case "answered":
@@ -191,33 +147,25 @@ const readText = (text: string | undefined): string | undefined => {
 };
 
 /** What the user sees of a readout: a failure without the agent procedure the model reads. */
-const readoutDisplayText = (readout: AgentReadout): string | undefined =>
-  readout.kind === "run" && readout.source === "error"
-    ? userRunText(readout.run).error
-    : readout.text;
+const readoutDisplayText = (readout: Messages.AgentReadout): string | undefined =>
+  readout.kind === "run" && readout.source === "error" ? userRunText(readout.run).error : readout.text;
 
-const READ_SOURCES = {
-  assistant: "Latest assistant message",
-  report: "Report",
-  error: "Error",
-} as const;
+const READ_SOURCES = { assistant: "Latest assistant message", report: "Report", error: "Error" } as const;
 
-const mainReadSection = (readout: Extract<AgentReadout, { readonly kind: "main" }>): string => {
+const mainReadSection = (readout: Extract<Messages.AgentReadout, { readonly kind: "main" }>): string => {
   const text = readText(readout.text);
-  const heading = `${MAIN_AGENT_ID} (${readout.state})`;
-  if (readout.state === "unavailable")
-    return `${heading}: the session that owned the main agent was replaced, so it can't be read.`;
+  const heading = `${Messages.MAIN_AGENT_ID} (${readout.state})`;
+  if (readout.state === "unavailable") return `${heading}: the session that owned the main agent was replaced, so it can't be read.`;
   if (text === undefined) return `${heading}: no assistant message yet.`;
   return `${heading}, latest assistant message${readout.truncated ? " (truncated)" : ""}:\n${text}`;
 };
 
 export interface AgentReadOptions extends RunFormatOptions {
-  readonly caller: AgentCaller;
+  readonly caller: Messages.AgentCaller;
 }
 
-const isParentOf = (caller: AgentCaller, run: SubagentRunView): boolean =>
-  (run.parentRunId ?? SUBAGENT_ROOT_RUN_ID) ===
-  (caller.kind === "main" ? SUBAGENT_ROOT_RUN_ID : caller.runId);
+const isParentOf = (caller: Messages.AgentCaller, run: SubagentRunView): boolean =>
+  (run.parentRunId ?? SUBAGENT_ROOT_RUN_ID) === (caller.kind === "main" ? SUBAGENT_ROOT_RUN_ID : caller.runId);
 
 /** A run's status card, with its parent's next steps when the reader is that parent. */
 const agentReadCard = (run: SubagentRunView, { caller, ...options }: AgentReadOptions): string =>
@@ -233,14 +181,10 @@ interface ReadSection {
 }
 
 /**
- * A run's status card, then its latest message, its report's file and retained copy, or its
- * unsaved report. The card fits whole, and so does a retained report beside it; a latest message
- * or error too long for the rest of one tool result is cut.
+ * A run's status card, then its latest message, its report's file and retained copy, or its unsaved report. The card fits whole, and so does a retained report
+ * beside it; a latest message or error too long for the rest of one tool result is cut.
  */
-const runReadSection = (
-  readout: Extract<AgentReadout, { readonly kind: "run" }>,
-  options: AgentReadOptions,
-): ReadSection => {
+const runReadSection = (readout: Extract<Messages.AgentReadout, { readonly kind: "run" }>, options: AgentReadOptions): ReadSection => {
   const card = agentReadCard(readout.run, options);
   const text = readText(readout.text);
   const source = READ_SOURCES[readout.source ?? "assistant"];
@@ -248,9 +192,7 @@ const runReadSection = (
   if (readout.reportFile)
     return {
       text: `${card}\n${source}${generation}:\n${reportFileText(readout.reportFile)}`,
-      ...(text !== undefined && {
-        retained: `Retained copy${readout.truncated ? " (truncated; the file has the whole report)" : ""}:\n${text}`,
-      }),
+      ...(text !== undefined && { retained: `Retained copy${readout.truncated ? " (truncated; the file has the whole report)" : ""}:\n${text}` }),
     };
   if (text === undefined) return { text: `${card}\nNo assistant message yet.` };
   const shown = clipText(text, MAX_TOOL_OUTPUT_CHARS - card.length - MAX_READ_HEADING_CHARS);
@@ -258,18 +200,11 @@ const runReadSection = (
   return { text: `${card}\n${source}${generation}${truncated ? " (truncated)" : ""}:\n${shown}` };
 };
 
-/**
- * Every section, then the retained copies of saved reports beside their files in what the result
- * has left, smallest first; one run's always fits.
- */
-const readBody = (result: AgentReadResult, options: AgentReadOptions): string => {
+/** Every section, then the retained copies of saved reports beside their files in what the result has left, smallest first; one run's always fits. */
+const readBody = (result: Messages.AgentReadResult, options: AgentReadOptions): string => {
   const sections: ReadonlyArray<ReadSection> = Arr.filter(
     [
-      ...Arr.map(result.agents, (readout) =>
-        readout.kind === "main"
-          ? { text: mainReadSection(readout) }
-          : runReadSection(readout, options),
-      ),
+      ...Arr.map(result.agents, (readout) => (readout.kind === "main" ? { text: mainReadSection(readout) } : runReadSection(readout, options))),
       { text: missingText(result.missingIds) },
     ],
     (section) => Str.isNonEmpty(section.text),
@@ -281,11 +216,7 @@ const readBody = (result: AgentReadResult, options: AgentReadOptions): string =>
       "\n\n",
     );
   let room = MAX_TOOL_OUTPUT_CHARS - body().length;
-  for (const section of Arr.sortWith(
-    sections,
-    (candidate) => candidate.retained?.length ?? 0,
-    Order.Number,
-  )) {
+  for (const section of Arr.sortWith(sections, (candidate) => candidate.retained?.length ?? 0, Order.Number)) {
     if (section.retained === undefined) continue;
     if (section.retained.length + 1 > room) break;
     room -= section.retained.length + 1;
@@ -294,8 +225,8 @@ const readBody = (result: AgentReadResult, options: AgentReadOptions): string =>
   return body();
 };
 
-const readContract = (result: AgentReadResult, now: number): AgentReadContract => ({
-  ...envelope(AGENT_TOOL_NAME.read),
+const readContract = (result: Messages.AgentReadResult, now: number): AgentReadContract => ({
+  tool: AGENT_TOOL_NAME.read,
   view: "read",
   agents: Arr.map(result.agents, (readout) => {
     const text = readText(readout.text);
@@ -313,8 +244,7 @@ const readContract = (result: AgentReadResult, now: number): AgentReadContract =
           kind: "run",
           state: readout.state,
           ...fields,
-          ...(readout.source !== undefined &&
-            (text !== undefined || reportFile !== undefined) && { source: readout.source }),
+          ...(readout.source !== undefined && (text !== undefined || reportFile !== undefined) && { source: readout.source }),
           ...(reportFile !== undefined && { reportFile }),
           reportGeneration: readout.reportGeneration,
           status: readStatusTarget(readout.run, now),
@@ -328,21 +258,17 @@ export const scriptedAgentSendRefusal = (): InvalidSubagentRequestError =>
   codedRefusal(
     invalidRequest(
       "scripted_agent_send_not_supported",
-      withGuidance(
-        "Codemode scripts can't send agent messages.",
-        "End the script and send the message with agent_send directly.",
-      ),
+      withGuidance("Codemode scripts can't send agent messages.", "End the script and send the message with agent_send directly."),
     ),
   );
 
 /**
- * Runs `agent_read` or `agent_send` for an authenticated caller, whose cwd decides when a status
- * card names a run's own cwd. A read without agent IDs lists every agent. Reads carry structured
- * contracts for scripts; scripts can't send.
+ * Runs `agent_read` or `agent_send` for an authenticated caller, whose cwd decides when a status card names a run's own cwd. A read without agent IDs lists
+ * every agent. Reads carry structured contracts for scripts; scripts can't send.
  */
 export const executeAgentActionEffect = Effect.fn("SubagentTools.agents")(function* (
   input: AgentToolInput,
-  caller: AgentCaller,
+  caller: Messages.AgentCaller,
   scripted = false,
   callerCwd?: string,
 ): Effect.fn.Return<AgentToolResult<unknown>, SubagentError, SubagentService> {
@@ -351,21 +277,14 @@ export const executeAgentActionEffect = Effect.fn("SubagentTools.agents")(functi
     case AGENT_TOOL_NAME.send: {
       if (scripted) return yield* scriptedAgentSendRefusal();
       const result = yield* service.agentSend(caller, input.args.to, input.args.message);
-      return {
-        content: [{ type: "text", text: sendText(result) }],
-        details: sendDetails(result),
-      } satisfies AgentToolResult<unknown>;
+      return { content: [{ type: "text", text: sendText(result) }], details: sendDetails(result) } satisfies AgentToolResult<unknown>;
     }
     case AGENT_TOOL_NAME.read: {
       const { agentIds } = input.args;
       if (agentIds === undefined) {
         const result = yield* service.agentList(caller);
         const now = yield* Clock.currentTimeMillis;
-        return toolResult(
-          listText(result, now),
-          listDetails(result, now),
-          listContract(result, now),
-        );
+        return toolResult(listText(result, now), listDetails(result, now), listContract(result, now));
       }
       const result = yield* service.agentRead(caller, agentIds);
       const now = yield* Clock.currentTimeMillis;

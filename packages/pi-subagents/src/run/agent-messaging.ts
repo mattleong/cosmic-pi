@@ -1,33 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import {
-  frameAgentMessage,
-  type AgentMessageRecipientState,
-} from "pi-cosmic-core/host-agent-messages";
-import {
-  agentMessageRefusal,
-  type AgentMessageRefusalCode,
-  type GuidedText,
-  invalidRequest,
-  type InvalidSubagentRequestError,
-  withGuidanceClause,
-} from "./errors.ts";
+import { frameAgentMessage, type AgentMessageRecipientState } from "pi-cosmic-core/host-agent-messages";
+import { agentMessageRefusal, invalidRequest, type InvalidSubagentRequestError, withGuidanceClause } from "./errors.ts";
 import type { RunRecord } from "./internal.ts";
-import {
-  isTerminalRunState,
-  SUBAGENT_ROOT_RUN_ID,
-  type SubagentReportArchive,
-  type SubagentRunState,
-  type SubagentRunView,
-} from "./model.ts";
+import { isTerminalRunState, SUBAGENT_ROOT_RUN_ID, type SubagentReportArchive, type SubagentRunState, type SubagentRunView } from "./model.ts";
 import { MAX_PARENT_MESSAGE_CHARS } from "./limits.ts";
-import {
-  MAX_FINAL_TEXT_CHARS,
-  MAX_TASK_CHARS,
-  sanitizeOutputText,
-  unsavedReportNote,
-} from "./state.ts";
+import { MAX_FINAL_TEXT_CHARS, MAX_TASK_CHARS, sanitizeOutputText, unsavedReportNote } from "./state.ts";
 import { isRunInSubtree } from "./tree.ts";
 import { clipText, formatCount } from "pi-cosmic-core/display";
 
@@ -45,9 +24,7 @@ export const MAX_RUN_READ_CHARS = MAX_FINAL_TEXT_CHARS + 256;
 const MAX_LIST_TASK_CHARS = 200;
 
 /** The authenticated caller; tools bind it from the session or a run's own channel. */
-export type AgentCaller =
-  | { readonly kind: "main" }
-  | { readonly kind: "run"; readonly runId: string };
+export type AgentCaller = { readonly kind: "main" } | { readonly kind: "run"; readonly runId: string };
 
 /** A message answers a waiting run's question, guides an agent's work, or resumes a run. */
 export type AgentMessageDisposition = "answered" | "guided" | "resumed";
@@ -145,10 +122,7 @@ export interface AgentSendResult {
   readonly disposition: AgentMessageDisposition;
   /** The main agent's state when guidance reached it. */
   readonly mainState?: AgentMessageRecipientState | undefined;
-  /**
-   * Guidance to a run blocked on its own question, which a sender outside its ancestry can't
-   * answer: the run sees it only once one of its ancestors answers.
-   */
+  /** Guidance to a run blocked on its own question, which a sender outside its ancestry can't answer: the run sees it only once one of its ancestors answers. */
   readonly parked?: true | undefined;
   readonly run?: SubagentRunView | undefined;
 }
@@ -160,23 +134,13 @@ export interface AgentSender {
 }
 
 const parentIdOf = (view: Pick<SubagentRunView, "parentRunId">): string =>
-  view.parentRunId === undefined || view.parentRunId === SUBAGENT_ROOT_RUN_ID
-    ? MAIN_AGENT_ID
-    : view.parentRunId;
+  view.parentRunId === undefined || view.parentRunId === SUBAGENT_ROOT_RUN_ID ? MAIN_AGENT_ID : view.parentRunId;
 
-export const MAIN_AGENT_SENDER: AgentSender = {
-  id: MAIN_AGENT_ID,
-  name: MAIN_AGENT_ID,
-  label: "main (the session's main agent)",
-};
+export const MAIN_AGENT_SENDER: AgentSender = { id: MAIN_AGENT_ID, name: MAIN_AGENT_ID, label: "main (the session's main agent)" };
 
 export const runSender = (view: SubagentRunView): AgentSender => {
   const role = view.agent ?? view.profile ?? "subagent";
-  return {
-    id: view.id,
-    name: view.name,
-    label: `${view.id} ${JSON.stringify(view.name)} (${role}, child of ${parentIdOf(view)})`,
-  };
+  return { id: view.id, name: view.name, label: `${view.id} ${JSON.stringify(view.name)} (${role}, child of ${parentIdOf(view)})` };
 };
 
 /** The text a recipient receives; the root writes the sender label, so callers cannot forge it. */
@@ -193,96 +157,51 @@ const messageTooLarge = (limit: number, detail: string): InvalidSubagentRequestE
   invalidRequest("message_too_large", `Message exceeds ${formatCount(limit)} characters${detail}.`);
 
 /** Trims a message and bounds it by the largest message any send takes, a resume's. */
-export const validateMessageText = (
-  message: string,
-): Effect.Effect<string, InvalidSubagentRequestError> => {
+export const validateMessageText = (message: string): Effect.Effect<string, InvalidSubagentRequestError> => {
   const normalized = Str.trim(message);
   if (!normalized) return Effect.fail(invalidRequest("message_required", "Message is required."));
-  if (normalized.length > MAX_RESUME_MESSAGE_CHARS)
-    return Effect.fail(messageTooLarge(MAX_RESUME_MESSAGE_CHARS, ""));
+  if (normalized.length > MAX_RESUME_MESSAGE_CHARS) return Effect.fail(messageTooLarge(MAX_RESUME_MESSAGE_CHARS, ""));
   return Effect.succeed(normalized);
 };
 
-/**
- * Guidance and answers travel on the parent channel, so only a resume, which is the run's next
- * assignment, takes a task-sized message.
- */
-export const messageSizeError = (
-  kind: AgentRunMessagePlan["kind"] | "main",
-  text: string,
-): InvalidSubagentRequestError | undefined =>
+/** Guidance and answers travel on the parent channel, so only a resume, which is the run's next assignment, takes a task-sized message. */
+export const messageSizeError = (kind: "main" | "resume" | "answer" | "guide" | "starting", text: string): InvalidSubagentRequestError | undefined =>
   kind !== "resume" && text.length > MAX_AGENT_MESSAGE_CHARS
-    ? messageTooLarge(
-        MAX_AGENT_MESSAGE_CHARS,
-        `; only a message that resumes a paused or finished run takes up to ${formatCount(MAX_RESUME_MESSAGE_CHARS)}`,
-      )
+    ? messageTooLarge(MAX_AGENT_MESSAGE_CHARS, `; only a message that resumes a paused or finished run takes up to ${formatCount(MAX_RESUME_MESSAGE_CHARS)}`)
     : undefined;
-
-interface AgentMessageRefusalPlan {
-  readonly kind: "refuse";
-  readonly code: AgentMessageRefusalCode;
-  readonly message: string | GuidedText;
-}
-
-export type AgentRunMessagePlan =
-  | { readonly kind: "answer" }
-  | { readonly kind: "guide" }
-  | { readonly kind: "resume" }
-  /** The run takes messages once it runs, so the send waits briefly before refusing. */
-  | { readonly kind: "starting" }
-  | AgentMessageRefusalPlan;
 
 export const startingTargetRefusal = (id: string) =>
   agentMessageRefusal(
     "agent_unavailable",
-    withGuidanceClause(
-      `Agent ${id} is still starting after a few seconds`,
-      "check it with agent_read and send once it runs.",
-    ),
+    withGuidanceClause(`Agent ${id} is still starting after a few seconds`, "check it with agent_read and send once it runs."),
   );
 
-const refuse = (
-  code: AgentMessageRefusalCode,
-  message: string | GuidedText,
-): AgentMessageRefusalPlan => ({
-  kind: "refuse",
-  code,
-  message,
-});
-
 /**
- * Decides under the run lock how a message reaches a run, from its state and the sender. Any
- * ancestor, including main, answers a waiting run's question, since the question goes to the
- * nearest ancestor that can take it, and only an ancestor resumes a paused or finished run.
+ * Decides under the run lock how a message reaches a run. Any ancestor, including main, answers a question (it goes to the nearest available ancestor) or
+ * resumes a finished run. The user's Activity messages have main's authority to answer, but never resume a run.
  */
-export const planRunMessage = (
-  records: ReadonlyMap<string, RunRecord>,
-  record: RunRecord,
-  senderId: string,
-): AgentRunMessagePlan => {
+export const planRunMessage = (records: ReadonlyMap<string, RunRecord>, record: RunRecord, sender: AgentSender | undefined) => {
   const { id, state } = record.view;
-  const fromAncestor = senderId === MAIN_AGENT_ID || isRunInSubtree(records, senderId, id);
+  const ancestor = !sender || sender.id === MAIN_AGENT_ID || isRunInSubtree(records, sender.id, id);
   if (record.evictionClaim || record.runStateReclaimState === "reclaimed")
-    return refuse(
-      "agent_unavailable",
-      `Agent ${id} is being removed from the session and can no longer receive messages.`,
-    );
+    return agentMessageRefusal("agent_unavailable", `Agent ${id} is being removed from the session and can no longer receive messages.`);
   switch (state) {
     case "waiting_for_parent":
-      return { kind: fromAncestor ? "answer" : "guide" };
+      return { kind: ancestor ? ("answer" as const) : ("guide" as const), sender };
     case "running":
-      return { kind: "guide" };
+      return { kind: "guide" as const, sender };
     case "starting":
-      return { kind: "starting" };
+      return { kind: "starting" as const };
     case "stopping":
-      return refuse("agent_unavailable", `Agent ${id} is stopping and cannot receive messages.`);
+      return agentMessageRefusal("agent_unavailable", `Agent ${id} is stopping and cannot receive messages.`);
     case "paused":
     case "completed":
     case "failed":
     case "stopped":
-      return fromAncestor
-        ? { kind: "resume" }
-        : refuse(
+      if (!sender) return agentMessageRefusal("agent_unavailable", `Subagent ${id} is ${state}; resume it to continue with a message.`);
+      return ancestor
+        ? { kind: "resume" as const, sender }
+        : agentMessageRefusal(
             "agent_unavailable",
             withGuidanceClause(
               `Agent ${id} is ${state}, and only its ancestors and main can resume it`,
@@ -290,24 +209,7 @@ export const planRunMessage = (
             ),
           );
   }
-  return Fn.absurd(state);
-};
-
-/**
- * The user's messages from Activity carry main's authority to answer, but never resume a run; the
- * user resumes one with its resume action instead.
- */
-export const planUserMessage = (
-  records: ReadonlyMap<string, RunRecord>,
-  record: RunRecord,
-): Exclude<AgentRunMessagePlan, { readonly kind: "resume" }> => {
-  const plan = planRunMessage(records, record, MAIN_AGENT_ID);
-  return plan.kind === "resume"
-    ? refuse(
-        "agent_unavailable",
-        `Subagent ${record.view.id} is ${record.view.state}; resume it to continue with a message.`,
-      )
-    : plan;
+  return Fn.absurd<never>(state);
 };
 
 export const runListEntry = (view: SubagentRunView, callerId: string): AgentListEntry => ({
@@ -324,10 +226,7 @@ export const runListEntry = (view: SubagentRunView, callerId: string): AgentList
   run: view,
 });
 
-export const mainListEntry = (
-  state: AgentMainState | "unavailable",
-  callerId: string,
-): AgentListEntry => ({
+export const mainListEntry = (state: AgentMainState | "unavailable", callerId: string): AgentListEntry => ({
   id: MAIN_AGENT_ID,
   name: MAIN_AGENT_ID,
   kind: "main",
@@ -338,23 +237,12 @@ export const mainListEntry = (
 const boundedText = (text: string | undefined, limit: number): AgentReadText => {
   const trimmed = text === undefined ? undefined : Str.trim(text);
   if (!trimmed) return { textStatus: "none", truncated: false };
-  return {
-    textStatus: "text",
-    text: sanitizeOutputText(trimmed, limit),
-    truncated: trimmed.length > limit,
-  };
+  return { textStatus: "text", text: sanitizeOutputText(trimmed, limit), truncated: trimmed.length > limit };
 };
 
 export const mainReadout = (readout: AgentMainReadout): AgentReadout => {
   const bounded = boundedText(readout.text, MAX_MAIN_READ_CHARS);
-  return {
-    kind: "main",
-    id: MAIN_AGENT_ID,
-    name: MAIN_AGENT_ID,
-    state: readout.state,
-    ...bounded,
-    truncated: bounded.truncated || readout.truncated,
-  };
+  return { kind: "main", id: MAIN_AGENT_ID, name: MAIN_AGENT_ID, state: readout.state, ...bounded, truncated: bounded.truncated || readout.truncated };
 };
 
 export const unavailableMainReadout: AgentReadout = {
@@ -367,49 +255,28 @@ export const unavailableMainReadout: AgentReadout = {
 };
 
 /**
- * The run's latest assistant message in its current or last assignment, falling back to that
- * finished assignment's report or error, never an earlier assignment's. A completed run gives its
- * report: its file with the retained copy, or the report itself when none was saved. Reading never
- * claims or consumes it.
+ * The run's latest assistant message in its current or last assignment, falling back to that finished assignment's report or error, never an earlier
+ * assignment's. A completed run gives its report: its file with the retained copy, or the report itself when none was saved. Reading never claims or consumes
+ * it.
  */
 export const runReadout = (record: RunRecord, projected: SubagentRunView): AgentReadout => {
   const { view } = record;
-  const base = {
-    kind: "run" as const,
-    id: view.id,
-    name: projected.name,
-    state: view.state,
-    reportGeneration: view.reportGeneration,
-    run: projected,
-  };
+  const base = { kind: "run" as const, id: view.id, name: projected.name, state: view.state, reportGeneration: view.reportGeneration, run: projected };
   const report = (text: string | undefined) => {
     const bounded = boundedText(text, MAX_RUN_READ_CHARS);
-    return {
-      ...base,
-      ...bounded,
-      truncated: bounded.truncated || view.finalTextTruncation !== undefined,
-      source: "report" as const,
-    };
+    return { ...base, ...bounded, truncated: bounded.truncated || view.finalTextTruncation !== undefined, source: "report" as const };
   };
-  if (view.state === "completed" && view.reportArchive)
-    return { ...report(view.finalText), reportFile: view.reportArchive };
+  if (view.state === "completed" && view.reportArchive) return { ...report(view.finalText), reportFile: view.reportArchive };
   // A completed report without a file is read inline, led by the note its notice carries.
   if (view.state === "completed" && view.finalText !== undefined && Str.trim(view.finalText))
     return report(`${unsavedReportNote(view.finalTextTruncation)}\n\n${view.finalText}`);
   // `truncated` also covers text that capture already cut below what the run produced.
   const assistant = boundedText(record.latestAssistantText, MAX_RUN_READ_CHARS);
   if (assistant.textStatus === "text")
-    return {
-      ...base,
-      ...assistant,
-      truncated: assistant.truncated || record.latestAssistantTruncation !== undefined,
-      source: "assistant",
-    };
+    return { ...base, ...assistant, truncated: assistant.truncated || record.latestAssistantTruncation !== undefined, source: "assistant" };
   if (!isTerminalRunState(view.state)) return { ...base, ...assistant };
   const final = report(view.finalText);
   if (final.textStatus === "text") return final;
   const error = boundedText(view.error, MAX_RUN_READ_CHARS);
-  return error.textStatus === "text"
-    ? { ...base, ...error, source: "error" }
-    : { ...base, ...error };
+  return error.textStatus === "text" ? { ...base, ...error, source: "error" } : { ...base, ...error };
 };

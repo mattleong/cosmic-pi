@@ -6,8 +6,6 @@ export const scopedSpy = <Spy extends { readonly mockRestore: () => void }>(make
 
 export const silencedConsole = Effect.gen(function* () {
   const log = yield* scopedSpy(() => vi.spyOn(console, "log").mockImplementation(() => undefined));
-  const error = yield* scopedSpy(() =>
-    vi.spyOn(console, "error").mockImplementation(() => undefined),
-  );
+  const error = yield* scopedSpy(() => vi.spyOn(console, "error").mockImplementation(() => undefined));
   return () => log.mock.calls.length + error.mock.calls.length;
 });

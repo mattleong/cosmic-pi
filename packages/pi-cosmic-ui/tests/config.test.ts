@@ -7,32 +7,13 @@ import * as Fn from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Str from "effect/String";
-import {
-  JsonDocumentError,
-  JsonDocumentStore,
-  nodeFilePlatformLayer,
-  type JsonDocumentStoreContract,
-} from "pi-cosmic-core";
-import {
-  capturedTelemetrySnapshot,
-  makeCapturedLogger,
-  makeInMemoryDocuments,
-  provideBuiltLayer,
-} from "pi-cosmic-core/testing";
+import { JsonDocumentError, JsonDocumentStore, nodeFilePlatformLayer, type JsonDocumentStoreContract } from "pi-cosmic-core";
+import { capturedTelemetrySnapshot, makeCapturedLogger, makeInMemoryDocuments, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { DEFAULT_CONFIG } from "../src/config/schema.ts";
-import {
-  configPaths,
-  resolveConfig,
-  setFooterVisibility,
-  updateFooterConfig,
-} from "../src/config/store.ts";
+import { configPaths, resolveConfig, setFooterVisibility, updateFooterConfig } from "../src/config/store.ts";
 
 const withTempConfig = <A, E>(
-  run: (values: {
-    root: string;
-    cwd: string;
-    agent: string;
-  }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | JsonDocumentStore>,
+  run: (values: { root: string; cwd: string; agent: string }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | JsonDocumentStore>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -59,9 +40,7 @@ describe("Cosmic UI config", () => {
         expect(yield* fs.exists(paths.global)).toBe(false);
 
         const afterCommit: Array<typeof config> = [];
-        const updated = yield* updateFooterConfig(cwd, agent, { enabled: false }, true, (next) =>
-          Effect.sync(() => void afterCommit.push(next)),
-        );
+        const updated = yield* updateFooterConfig(cwd, agent, { enabled: false }, true, (next) => Effect.sync(() => void afterCommit.push(next)));
         const expectedMetadata = {
           configPath: paths.global,
           projectConfigPath: paths.project,
@@ -83,64 +62,36 @@ describe("Cosmic UI config", () => {
       Effect.gen(function* () {
         const documents = yield* JsonDocumentStore;
         const paths = yield* configPaths(cwd, agent);
-        yield* documents.writeObject(paths.global, {
-          footer: { enabled: false, density: "comfortable", hidden: ["metrics"] },
-        });
-        yield* documents.writeObject(paths.project, {
-          custom: 42,
-          footer: { density: "compact", enabled: "bad", future: true },
-        });
+        yield* documents.writeObject(paths.global, { footer: { enabled: false, density: "comfortable", hidden: ["metrics"] } });
+        yield* documents.writeObject(paths.project, { custom: 42, footer: { density: "compact", enabled: "bad", future: true } });
         const config = yield* resolveConfig(cwd, agent, true);
-        expect(config.footer).toMatchObject({
-          enabled: false,
-          density: "compact",
-          hidden: ["metrics"],
-        });
+        expect(config.footer).toMatchObject({ enabled: false, density: "compact", hidden: ["metrics"] });
         yield* updateFooterConfig(cwd, agent, { enabled: true }, true);
-        expect(yield* documents.readObject(paths.project)).toEqual({
-          custom: 42,
-          footer: { density: "compact", enabled: true, future: true },
-        });
+        expect(yield* documents.readObject(paths.project)).toEqual({ custom: 42, footer: { density: "compact", enabled: true, future: true } });
       }),
     ),
   );
 
-  it.effect.each([false, undefined])(
-    "project trust %s ignores the project document for resolution and writes",
-    (trusted) => {
-      const memory = makeInMemoryDocuments();
-      return Effect.gen(function* () {
-        const paths = yield* configPaths("/project", "/agent");
-        memory.documents.set(paths.project, { footer: { enabled: false, density: "compact" } });
-        memory.documents.set(paths.global, { footer: { density: "comfortable" } });
+  it.effect.each([false, undefined])("project trust %s ignores the project document for resolution and writes", (trusted) => {
+    const memory = makeInMemoryDocuments();
+    return Effect.gen(function* () {
+      const paths = yield* configPaths("/project", "/agent");
+      memory.documents.set(paths.project, { footer: { enabled: false, density: "compact" } });
+      memory.documents.set(paths.global, { footer: { density: "comfortable" } });
 
-        const config = yield* resolveConfig("/project", "/agent", trusted);
-        expect(config.configPath).toBe(paths.global);
-        expect(config.footer).toMatchObject({ enabled: true, density: "comfortable" });
+      const config = yield* resolveConfig("/project", "/agent", trusted);
+      expect(config.configPath).toBe(paths.global);
+      expect(config.footer).toMatchObject({ enabled: true, density: "comfortable" });
 
-        const updated = yield* updateFooterConfig(
-          "/project",
-          "/agent",
-          { enabled: false },
-          trusted,
-        );
-        expect(updated.configPath).toBe(paths.global);
-        expect(memory.documents.get(paths.global)).toEqual({
-          footer: { density: "comfortable", enabled: false },
-        });
+      const updated = yield* updateFooterConfig("/project", "/agent", { enabled: false }, trusted);
+      expect(updated.configPath).toBe(paths.global);
+      expect(memory.documents.get(paths.global)).toEqual({ footer: { density: "comfortable", enabled: false } });
 
-        expect(memory.operations.length).toBeGreaterThan(0);
-        expect(
-          Arr.filter(memory.operations, (operation) =>
-            Fn.pipe(operation, Str.includes(paths.project)),
-          ),
-        ).toEqual([]);
-        expect(memory.documents.get(paths.project)).toEqual({
-          footer: { enabled: false, density: "compact" },
-        });
-      }).pipe(provideBuiltLayer(Layer.merge(memory.layer, Path.layer)));
-    },
-  );
+      expect(memory.operations.length).toBeGreaterThan(0);
+      expect(Arr.filter(memory.operations, (operation) => Fn.pipe(operation, Str.includes(paths.project)))).toEqual([]);
+      expect(memory.documents.get(paths.project)).toEqual({ footer: { enabled: false, density: "compact" } });
+    }).pipe(provideBuiltLayer(Layer.merge(memory.layer, Path.layer)));
+  });
 
   it.effect("hiding and showing an item again restores the document it started from", () => {
     const memory = makeInMemoryDocuments();
@@ -148,9 +99,7 @@ describe("Cosmic UI config", () => {
       const paths = yield* configPaths("/project", "/agent");
       memory.documents.set(paths.global, { footer: { density: "auto" } });
       yield* setFooterVisibility("/project", "/agent", "extensions", false);
-      expect(memory.documents.get(paths.global)).toEqual({
-        footer: { density: "auto", hidden: ["extensions"] },
-      });
+      expect(memory.documents.get(paths.global)).toEqual({ footer: { density: "auto", hidden: ["extensions"] } });
       const shown = yield* setFooterVisibility("/project", "/agent", "extensions", true);
       expect(shown.footer.hidden).toEqual([]);
       expect(memory.documents.get(paths.global)).toEqual({ footer: { density: "auto" } });
@@ -170,20 +119,14 @@ describe("Cosmic UI config", () => {
       memory.documents.set(paths.project, { footer: { density: "compact" } });
       const shown = yield* setFooterVisibility("/project", "/agent", "metrics", true, true);
       expect(shown.footer.hidden).toEqual([]);
-      expect(memory.documents.get(paths.project)).toEqual({
-        footer: { density: "compact", hidden: [] },
-      });
+      expect(memory.documents.get(paths.project)).toEqual({ footer: { density: "compact", hidden: [] } });
       expect((yield* resolveConfig("/project", "/agent", true)).footer.hidden).toEqual([]);
     }).pipe(provideBuiltLayer(Layer.merge(memory.layer, Path.layer)));
   });
 
   it.effect("logs a safe diagnostic when an existing config cannot be read", () => {
     const captured = makeCapturedLogger();
-    const failure = JsonDocumentError.make({
-      operation: "read",
-      path: "/secret/path",
-      message: "credential=do-not-log",
-    });
+    const failure = JsonDocumentError.make({ operation: "read", path: "/secret/path", message: "credential=do-not-log" });
     const service: JsonDocumentStoreContract = {
       exists: () => Effect.succeed(true),
       readObject: () => Effect.fail(failure),
@@ -198,11 +141,7 @@ describe("Cosmic UI config", () => {
       expect(logged).toContain("Unable to read a Cosmic UI configuration document");
       expect(logged).not.toContain("secret");
       expect(logged).not.toContain("credential");
-    }).pipe(
-      provideBuiltLayer(
-        Layer.mergeAll(Layer.succeed(JsonDocumentStore, service), Path.layer, captured.layer),
-      ),
-    );
+    }).pipe(provideBuiltLayer(Layer.mergeAll(Layer.succeed(JsonDocumentStore, service), Path.layer, captured.layer)));
   });
 
   it.effect("falls back on malformed config and refuses to overwrite it", () =>
@@ -215,11 +154,7 @@ describe("Cosmic UI config", () => {
         const config = yield* resolveConfig(cwd, agent, true);
         expect(config.footer.enabled).toBe(true);
         expect(config.configPath).toBe(paths.project);
-        expect(
-          Exit.isFailure(
-            yield* Effect.exit(updateFooterConfig(cwd, agent, { enabled: false }, true)),
-          ),
-        ).toBe(true);
+        expect(Exit.isFailure(yield* Effect.exit(updateFooterConfig(cwd, agent, { enabled: false }, true)))).toBe(true);
         expect(yield* fs.readFileString(paths.project)).toBe("{not-json");
       }),
     ),

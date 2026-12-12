@@ -3,11 +3,7 @@ import type { AgentSession, ExtensionAPI } from "@earendil-works/pi-coding-agent
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { fauxPrintSession } from "pi-cosmic-core/testing/sdk";
-import {
-  FINAL_REPORT_REMINDER_MESSAGE_TYPE,
-  PROXY_NOTIFICATION_MESSAGE_TYPE,
-  registerChildSettle,
-} from "../src/boundary/host-child-settle.ts";
+import { FINAL_REPORT_REMINDER_MESSAGE_TYPE, PROXY_NOTIFICATION_MESSAGE_TYPE, registerChildSettle } from "../src/boundary/host-child-settle.ts";
 import * as Arr from "effect/Array";
 
 interface ChildSessionSlot {
@@ -21,10 +17,7 @@ type ExtensionFactory = (pi: ExtensionAPI) => void;
 
 // Other extensions load before and after this one, as in a child with installed packages.
 const childSession = (
-  others: {
-    readonly before?: ExtensionFactory;
-    readonly after?: (pi: ExtensionAPI, deliver: (message: string) => boolean) => void;
-  } = {},
+  others: { readonly before?: ExtensionFactory; readonly after?: (pi: ExtensionAPI, deliver: (message: string) => boolean) => void } = {},
 ) =>
   Effect.gen(function* () {
     const slot: ChildSessionSlot = {};
@@ -36,17 +29,8 @@ const childSession = (
       (pi) => others.after?.(pi, (message) => slot.deliver?.(message) ?? false),
     ]);
     slot.session = session;
-    const customMessages = (customType: string) =>
-      Arr.filter(
-        session.messages,
-        (message) => message.role === "custom" && message.customType === customType,
-      );
-    return {
-      session,
-      fake,
-      deliver: (message: string) => slot.deliver?.(message) ?? false,
-      customMessages,
-    };
+    const customMessages = (customType: string) => Arr.filter(session.messages, (message) => message.role === "custom" && message.customType === customType);
+    return { session, fake, deliver: (message: string) => slot.deliver?.(message) ?? false, customMessages };
   });
 
 describe("nested Pi child settle policy", () => {
@@ -85,20 +69,14 @@ describe("nested Pi child settle policy", () => {
           pi.on("agent_settled", () => {
             if (woke) return;
             woke = true;
-            pi.sendMessage(
-              { customType: "other-wake", content: "A task exited.", display: false },
-              { triggerTurn: true },
-            );
+            pi.sendMessage({ customType: "other-wake", content: "A task exited.", display: false }, { triggerTurn: true });
           }),
         after: (pi, deliver) =>
           pi.on("agent_settled", () => {
             if (deliveries.length === 0) deliveries.push(deliver("Descendant reported."));
           }),
       });
-      child.fake.setResponses([
-        fauxAssistantMessage("Run 1 report."),
-        fauxAssistantMessage("Run 2: reacted to the task exit."),
-      ]);
+      child.fake.setResponses([fauxAssistantMessage("Run 1 report."), fauxAssistantMessage("Run 2: reacted to the task exit.")]);
       yield* Effect.promise(() => child.session.prompt("Review the parser."));
       yield* Effect.promise(() => child.session.waitForIdle());
       // Idle, and the run the extension started wasn't opened by the parent.
@@ -153,10 +131,7 @@ describe("nested Pi child settle policy", () => {
 
       yield* Effect.promise(() => child.session.prompt("Review the parser."));
       expect(child.customMessages(FINAL_REPORT_REMINDER_MESSAGE_TYPE)).toHaveLength(1);
-      expect(child.session.messages.at(-1)).toMatchObject({
-        role: "assistant",
-        content: [{ type: "text", text: "Final report: the parser is safe." }],
-      });
+      expect(child.session.messages.at(-1)).toMatchObject({ role: "assistant", content: [{ type: "text", text: "Final report: the parser is safe." }] });
 
       yield* Effect.promise(() => child.session.prompt("Review the lexer."));
       expect(child.customMessages(FINAL_REPORT_REMINDER_MESSAGE_TYPE)).toHaveLength(2);

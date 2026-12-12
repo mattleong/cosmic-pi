@@ -2,14 +2,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
-import type {
-  AskUserAnswer,
-  AskUserAnswerDraft,
-  AskUserOutcome,
-  QuestionnaireAction,
-  QuestionnaireState,
-  QuestionDraft,
-} from "./model.ts";
+import type { AskUserAnswer, AskUserAnswerDraft, AskUserOutcome, QuestionnaireAction, QuestionnaireState, QuestionDraft } from "./model.ts";
 import type { AskUserQuestion, AskUserRequest } from "./schema.ts";
 import { validateQuestionnaireInput } from "./validation.ts";
 
@@ -20,107 +13,62 @@ export const createQuestionnaireState = (request: AskUserRequest): Questionnaire
   drafts: Arr.map(request.questions, () => ({ cursor: 0 })),
 });
 
-const updateDraft = (
-  state: QuestionnaireState,
-  question: number,
-  update: (draft: QuestionDraft) => QuestionDraft,
-): QuestionnaireState => ({
-  ...state,
-  drafts: Arr.map(state.drafts, (draft, index) => (index === question ? update(draft) : draft)),
-});
+export function reduceQuestionnaire(state: QuestionnaireState, action: QuestionnaireAction): QuestionnaireState {
+  const { questions } = state.request;
+  if (action.type === "set-tab") return { ...state, currentTab: Math.max(0, Math.min(questions.length, action.tab)) };
+  if (action.type === "move-tab") {
+    const count = questions.length + 1;
+    return { ...state, currentTab: (state.currentTab + action.delta + count) % count };
+  }
+  if (action.type === "set-review-cursor") return { ...state, reviewCursor: action.cursor };
 
-type ActionOf<Type extends QuestionnaireAction["type"]> = Extract<
-  QuestionnaireAction,
-  { readonly type: Type }
->;
-
-const selectChoice = (
-  state: QuestionnaireState,
-  action: ActionOf<"select-one" | "toggle-many">,
-) => {
-  const question = state.request.questions[action.question];
-  const mode = action.type === "select-one" ? "single" : "multiple";
-  if (question?.mode !== mode) return state;
-  const choice = question.choices[action.choice];
-  if (!choice) return state;
-  return updateDraft(state, action.question, (draft) => {
-    if (mode === "single") return { ...draft, answer: { kind: "choices", values: [choice.value] } };
-    const selected = new Set(draft.answer?.kind === "choices" ? draft.answer.values : []);
-    if (selected.has(choice.value)) selected.delete(choice.value);
-    else selected.add(choice.value);
-    const values = Arr.filterMap(question.choices, ({ value }) =>
-      selected.has(value) ? Result.succeed(value) : Result.failVoid,
-    );
-    if (values.length > 0) return { ...draft, answer: { kind: "choices", values } };
-    return draft.note ? { cursor: draft.cursor, note: draft.note } : { cursor: draft.cursor };
-  });
-};
-
-const setAnswerText = (state: QuestionnaireState, action: ActionOf<"set-custom" | "set-text">) => {
-  const question = state.request.questions[action.question];
-  const kind = action.type === "set-text" ? "text" : "custom";
-  if (!question || (question.mode === "text") !== (kind === "text")) return state;
-  const checked = validateQuestionnaireInput(action.text, kind);
-  if (checked.error !== undefined) return state;
-  return updateDraft(state, action.question, (draft) => ({
-    ...draft,
-    answer: { kind, text: checked.value },
-  }));
-};
-
-const setNote = (state: QuestionnaireState, action: ActionOf<"set-note">) =>
-  updateDraft(state, action.question, (draft) => {
-    const note = Str.trim(action.note);
-    if (note) return { ...draft, note };
-    return draft.answer ? { cursor: draft.cursor, answer: draft.answer } : { cursor: draft.cursor };
-  });
-
-export function reduceQuestionnaire(
-  state: QuestionnaireState,
-  action: QuestionnaireAction,
-): QuestionnaireState {
+  const index = action.question;
+  const draft = state.drafts[index];
+  const question = questions[index];
+  if (!draft || !question) return state;
+  const set = (next: QuestionDraft) => ({ ...state, drafts: Arr.map(state.drafts, (item, position) => (position === index ? next : item)) });
   switch (action.type) {
-    case "set-tab":
-      return {
-        ...state,
-        currentTab: Math.max(0, Math.min(state.request.questions.length, action.tab)),
-      };
-    case "move-tab": {
-      const count = state.request.questions.length + 1;
-      return { ...state, currentTab: (state.currentTab + action.delta + count) % count };
-    }
     case "set-cursor":
-      return updateDraft(state, action.question, (draft) => ({ ...draft, cursor: action.cursor }));
-    case "select-one":
-    case "toggle-many":
-      return selectChoice(state, action);
-    case "set-custom":
+      return set({ ...draft, cursor: action.cursor });
+    case "set-note": {
+      const { note: _, ...rest } = draft;
+      const note = Str.trim(action.note);
+      return set(note ? { ...draft, note } : rest);
+    }
     case "set-text":
-      return setAnswerText(state, action);
-    case "set-note":
-      return setNote(state, action);
-    case "set-review-cursor":
-      return { ...state, reviewCursor: action.cursor };
+    case "set-custom": {
+      const kind = action.type === "set-text" ? "text" : "custom";
+      if ((question.mode === "text") !== (kind === "text")) return state;
+      const checked = validateQuestionnaireInput(action.text, kind);
+      return checked.error !== undefined ? state : set({ ...draft, answer: { kind, text: checked.value } });
+    }
+    case "select-one":
+    case "toggle-many": {
+      const mode = action.type === "select-one" ? "single" : "multiple";
+      if (question.mode !== mode) return state;
+      const choice = question.choices[action.choice];
+      if (!choice) return state;
+      const { answer, ...rest } = draft;
+      const selected = answer?.kind === "choices" ? answer.values : [];
+      // Keep the question's order regardless of the order the choices were toggled.
+      const values =
+        mode === "single"
+          ? [choice.value]
+          : Arr.filterMap(question.choices, ({ value }) => (selected.includes(value) !== (value === choice.value) ? Result.succeed(value) : Result.failVoid));
+      return set(values.length ? { ...draft, answer: { kind: "choices", values } } : rest);
+    }
   }
   return state;
 }
 
-export const isQuestionnaireComplete = (state: QuestionnaireState): boolean =>
-  Arr.every(state.drafts, (draft) => draft.answer !== undefined);
+export const isQuestionnaireComplete = (state: QuestionnaireState): boolean => Arr.every(state.drafts, (draft) => draft.answer !== undefined);
 
-export function finalizeAskUserAnswer(
-  question: AskUserQuestion,
-  draft: AskUserAnswerDraft,
-): AskUserAnswer {
+export function finalizeAskUserAnswer(question: AskUserQuestion, draft: AskUserAnswerDraft): AskUserAnswer {
   if (draft.kind !== "choices") return { key: question.key, ...draft };
   if (question.mode === "text") throw new Error("Text questions cannot have choice answers.");
 
-  const choicesByValue = new Map(
-    Arr.map(question.choices, (choice) => [choice.value, choice] as const),
-  );
-  const selected = Arr.getSomes(
-    Arr.map(Arr.dedupe(draft.values), (value) => Option.fromNullishOr(choicesByValue.get(value))),
-  );
+  const choicesByValue = new Map(Arr.map(question.choices, (choice) => [choice.value, choice] as const));
+  const selected = Arr.getSomes(Arr.map(Arr.dedupe(draft.values), (value) => Option.fromNullishOr(choicesByValue.get(value))));
   const answer: AskUserAnswer = {
     key: question.key,
     kind: "choices",
@@ -136,9 +84,7 @@ export function submitQuestionnaire(state: QuestionnaireState): AskUserOutcome |
     const answer = draft.answer;
     const question = state.request.questions[index];
     if (!answer || !question) return Result.failVoid;
-    return Result.succeed(
-      finalizeAskUserAnswer(question, draft.note ? { ...answer, note: draft.note } : answer),
-    );
+    return Result.succeed(finalizeAskUserAnswer(question, draft.note ? { ...answer, note: draft.note } : answer));
   });
   return { outcome: "submitted", answers };
 }

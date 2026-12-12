@@ -1,12 +1,5 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import {
-  createEventBus,
-  defineTool,
-  SessionManager,
-  type ExtensionAPI,
-  type ExtensionContext,
-  type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import { createEventBus, defineTool, SessionManager, type ExtensionAPI, type ExtensionContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -18,12 +11,7 @@ import { AGENT_TOOL_NAMES } from "../src/run/tool-policy.ts";
 import { encodeSubagentProxyInput, withSubagentProxyParent } from "../src/tools/proxy-protocol.ts";
 import type { AgentToolInput } from "../src/tools/schema.ts";
 import { sessionContextFixture } from "./fixtures/pi-host.ts";
-import {
-  activateRoot,
-  proxyBackend,
-  proxyIpcChannel,
-  proxyServiceLayer,
-} from "./fixtures/proxy-parent.ts";
+import { activateRoot, proxyBackend, proxyIpcChannel, proxyServiceLayer } from "./fixtures/proxy-parent.ts";
 import { request } from "./run/fixtures/service-harness.ts";
 import { step } from "./support/effect-test.ts";
 import * as Arr from "effect/Array";
@@ -31,26 +19,18 @@ import { decodeAgentListContract } from "./fixtures/agent-read-contract.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const contextFor = (session: SessionManager) =>
-  sessionContextFixture({ cwd: session.getCwd(), sessionManager: session });
+const contextFor = (session: SessionManager) => sessionContextFixture({ cwd: session.getCwd(), sessionManager: session });
 
 const openRoot = (ctx: ExtensionContext, directory: string) =>
   Effect.gen(function* () {
     const sendMessage = vi.fn<ExtensionAPI["sendMessage"]>();
     const events = createEventBus();
-    const host = recordingExtensionHost(
-      {},
-      { getActiveTools: () => ["read"], sendMessage, events },
-    );
+    const host = recordingExtensionHost({}, { getActiveTools: () => ["read"], sendMessage, events });
     return { activation: yield* activateRoot(host, ctx, directory), sendMessage, events };
   });
 
 // A child bridge whose IPC requests reach the root through its run's authenticated channel.
-const openChild = (
-  control: ReturnType<typeof proxyBackend>["controls"][number],
-  session: SessionManager,
-  activeTools: ReadonlyArray<string>,
-) =>
+const openChild = (control: ReturnType<typeof proxyBackend>["controls"][number], session: SessionManager, activeTools: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const ctx = contextFor(session);
     const tools = new Map<string, ToolDefinition>();
@@ -67,15 +47,8 @@ const openChild = (
         registerTool: (tool) => void tools.set(tool.name, defineTool(tool)),
       },
     );
-    registerSubagentChildBridge(host.pi, {
-      loadSettings: () => Promise.resolve(),
-      openIpc: () => proxyIpcChannel(control.offer),
-    });
-    yield* Effect.addFinalizer(() =>
-      Effect.tryPromise(() => Promise.resolve(host.emit("session_shutdown", ctx))).pipe(
-        Effect.ignore,
-      ),
-    );
+    registerSubagentChildBridge(host.pi, { loadSettings: () => Promise.resolve(), openIpc: () => proxyIpcChannel(control.offer) });
+    yield* Effect.addFinalizer(() => Effect.tryPromise(() => Promise.resolve(host.emit("session_shutdown", ctx))).pipe(Effect.ignore));
     yield* Effect.tryPromise(() => Promise.resolve(host.emit("session_start", ctx)));
     let calls = 0;
     // Pi announces each call before executing it; a parent call ID marks a script's call.
@@ -84,21 +57,9 @@ const openChild = (
         const tool = tools.get(input.tool);
         if (!tool) return yield* Effect.die(`Missing child tool ${input.tool}`);
         const toolCallId = `call-${++calls}`;
-        const announced = {
-          toolCallId,
-          toolName: input.tool,
-          ...(parentToolCallId && { parentToolCallId }),
-        };
-        yield* step(() =>
-          host.emit("tool_execution_start", ctx, {
-            type: "tool_execution_start",
-            ...announced,
-            args: input.args,
-          }),
-        );
-        yield* step(() =>
-          host.emit("tool_call", ctx, { type: "tool_call", ...announced, input: input.args }),
-        );
+        const announced = { toolCallId, toolName: input.tool, ...(parentToolCallId && { parentToolCallId }) };
+        yield* step(() => host.emit("tool_execution_start", ctx, { type: "tool_execution_start", ...announced, args: input.args }));
+        yield* step(() => host.emit("tool_call", ctx, { type: "tool_call", ...announced, input: input.args }));
         return () => tool.execute(toolCallId, input.args, undefined, undefined, ctx);
       });
     const call = (input: AgentToolInput) => execute(input).pipe(Effect.flatMap(step));
@@ -126,10 +87,7 @@ describe("Pi child agent messaging through the root coordinator", () => {
       root.appendMessage(fauxAssistantMessage("MAIN-LATEST-FINDING"));
       const { activation, sendMessage } = yield* openRoot(contextFor(root), directory);
       const backend = proxyBackend();
-      const layer = proxyServiceLayer(
-        { proxyHandler: activation.proxyHandler, agentMain: activation.agentMain },
-        backend,
-      );
+      const layer = proxyServiceLayer({ proxyHandler: activation.proxyHandler, agentMain: activation.agentMain }, backend);
       yield* Effect.gen(function* () {
         const service = yield* SubagentService;
         const caller = yield* service.start(request({ cwd: directory, name: "api-explorer" }));
@@ -151,49 +109,30 @@ describe("Pi child agent messaging through the root coordinator", () => {
           ]),
         );
 
-        const guided = yield* child.call({
-          tool: "agent_send",
-          args: { to: sibling.id, message: "Which table holds sessions?" },
-        });
+        const guided = yield* child.call({ tool: "agent_send", args: { to: sibling.id, message: "Which table holds sessions?" } });
         expect(guided.details).toMatchObject({ to: sibling.id, disposition: "guided" });
         // The root writes the sender label from the authenticated channel.
         expect(Arr.join(siblingControl.steered, "\n")).toContain(caller.id);
         expect(Arr.join(siblingControl.steered, "\n")).toContain("Which table holds sessions?");
 
-        const woken = yield* child.call({
-          tool: "agent_send",
-          args: { to: "main", message: "Found the session table." },
-        });
-        expect(woken.details).toMatchObject({
-          to: "main",
-          disposition: "guided",
-          mainState: "idle",
-        });
+        const woken = yield* child.call({ tool: "agent_send", args: { to: "main", message: "Found the session table." } });
+        expect(woken.details).toMatchObject({ to: "main", disposition: "guided", mainState: "idle" });
         const [delivered, delivery] = sendMessage.mock.calls[0] ?? [];
         expect(delivered).toMatchObject({ details: { from: caller.id, to: "main" } });
         expect(delivered?.content).toContain(caller.id);
         expect(delivery).toMatchObject({ triggerTurn: true });
 
         const read = yield* child.call({ tool: "agent_read", args: { agentIds: ["main"] } });
-        expect(read.structuredContent).toMatchObject({
-          tool: "agent_read",
-          agents: [{ id: "main", kind: "main", text: "MAIN-LATEST-FINDING" }],
-        });
+        expect(read.structuredContent).toMatchObject({ tool: "agent_read", agents: [{ id: "main", kind: "main", text: "MAIN-LATEST-FINDING" }] });
 
         const proxied = callerControl.steered.length;
-        const scripted = yield* child.refusal(
-          { tool: "agent_send", args: { to: "main", message: "From a script" } },
-          "script",
-        );
+        const scripted = yield* child.refusal({ tool: "agent_send", args: { to: "main", message: "From a script" } }, "script");
         expect(scripted).toMatch(/scripted_agent_send_not_supported/u);
         expect(sendMessage).toHaveBeenCalledTimes(1);
         expect(callerControl.steered).toHaveLength(proxied);
 
         // The caller is the authenticated run, so it cannot message itself as a peer.
-        const self = yield* child.refusal({
-          tool: "agent_send",
-          args: { to: caller.id, message: "Hello me" },
-        });
+        const self = yield* child.refusal({ tool: "agent_send", args: { to: caller.id, message: "Hello me" } });
         expect(self).toMatch(/agent_self_target/u);
         return undefined;
       }).pipe(Effect.provide(layer));
@@ -206,40 +145,19 @@ describe("Pi child agent messaging through the root coordinator", () => {
       const root = SessionManager.create(directory, directory);
       const { activation } = yield* openRoot(contextFor(root), directory);
       const backend = proxyBackend();
-      const layer = proxyServiceLayer(
-        { proxyHandler: activation.proxyHandler, agentMain: activation.agentMain },
-        backend,
-      );
+      const layer = proxyServiceLayer({ proxyHandler: activation.proxyHandler, agentMain: activation.agentMain }, backend);
       yield* Effect.gen(function* () {
         const service = yield* SubagentService;
         const caller = yield* service.start(request({ cwd: directory }));
         const victim = yield* service.start(request({ cwd: directory }));
         const forgedPayloads = [
-          {
-            tool: "agent_send",
-            argumentsJson: encodeJson({ to: "main", message: "Hi", from: victim.id }),
-          },
-          {
-            tool: "agent_send",
-            argumentsJson: encodeJson({
-              to: "main",
-              message: "Hi",
-              caller: { kind: "run", runId: victim.id },
-            }),
-          },
-          {
-            tool: "agent_read",
-            argumentsJson: encodeJson({ parentRunId: victim.id }),
-          },
-          withSubagentProxyParent(encodeSubagentProxyInput({ tool: "agent_read", args: {} }), {
-            sessionId: root.getSessionId(),
-            effort: "high",
-          }),
+          { tool: "agent_send", argumentsJson: encodeJson({ to: "main", message: "Hi", from: victim.id }) },
+          { tool: "agent_send", argumentsJson: encodeJson({ to: "main", message: "Hi", caller: { kind: "run", runId: victim.id } }) },
+          { tool: "agent_read", argumentsJson: encodeJson({ parentRunId: victim.id }) },
+          withSubagentProxyParent(encodeSubagentProxyInput({ tool: "agent_read", args: {} }), { sessionId: root.getSessionId(), effort: "high" }),
         ];
         for (const [index, payload] of forgedPayloads.entries()) {
-          const failure = yield* activation
-            .proxyHandler(service, caller.id, { requestId: `forged-${index}`, ...payload })
-            .pipe(Effect.flip);
+          const failure = yield* activation.proxyHandler(service, caller.id, { requestId: `forged-${index}`, ...payload }).pipe(Effect.flip);
           expect(failure).toMatchObject({ code: "proxy_request_invalid" });
         }
         // A well-formed request still speaks only for the authenticated run.
@@ -248,10 +166,7 @@ describe("Pi child agent messaging through the root coordinator", () => {
           ...encodeSubagentProxyInput({ tool: "agent_read", args: {} }),
         });
         expect(decodeAgentListContract(listed.structuredContent)?.agents).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({ id: caller.id, self: true }),
-            expect.objectContaining({ id: victim.id, self: false }),
-          ]),
+          expect.arrayContaining([expect.objectContaining({ id: caller.id, self: true }), expect.objectContaining({ id: victim.id, self: false })]),
         );
         return undefined;
       }).pipe(Effect.provide(layer));

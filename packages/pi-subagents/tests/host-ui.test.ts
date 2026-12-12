@@ -1,8 +1,4 @@
-import type {
-  ExtensionContext,
-  ExtensionWidgetOptions,
-  Theme,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, ExtensionWidgetOptions, Theme } from "@earendil-works/pi-coding-agent";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import { assert, describe, expect, it, vi } from "vitest";
 import { subagentProjectionBridge } from "../src/boundary/host-ui.ts";
@@ -18,25 +14,11 @@ type WidgetFactory = (tui: TUI, theme: Theme) => Component & { dispose?(): void 
 const tui = (requestRender = vi.fn()): TUI => tuiFixture({ requestRender });
 
 const context = (
-  setWidget: (
-    key: string,
-    content: WidgetFactory | string[] | undefined,
-    options?: ExtensionWidgetOptions,
-  ) => void,
+  setWidget: (key: string, content: WidgetFactory | string[] | undefined, options?: ExtensionWidgetOptions) => void,
   setStatus = vi.fn(),
-): ExtensionContext =>
-  extensionContextFixture({
-    cwd: "/project",
-    mode: "tui" as const,
-    hasUI: true,
-    ui: { setWidget, setStatus },
-  });
+): ExtensionContext => extensionContextFixture({ cwd: "/project", mode: "tui" as const, hasUI: true, ui: { setWidget, setStatus } });
 
-const quietBridge = () =>
-  subagentProjectionBridge(undefined, {
-    startTicker: () => () => undefined,
-    getNow: () => 2_000,
-  });
+const quietBridge = () => subagentProjectionBridge(undefined, { startTicker: () => () => undefined, getNow: () => 2_000 });
 
 const captureFactory = () => {
   let factory: WidgetFactory | undefined;
@@ -62,12 +44,7 @@ describe("subagent activity widget host", () => {
     expect(component?.render(100).length).toBeGreaterThan(0);
     expect(startTicker).toHaveBeenCalledOnce();
 
-    bridge.publish(
-      projectionOf([
-        view({ id: "parent" }),
-        view({ id: "child", parentRunId: "parent", depth: 2 }),
-      ]),
-    );
+    bridge.publish(projectionOf([view({ id: "parent" }), view({ id: "child", parentRunId: "parent", depth: 2 })]));
     expect(requestRender).toHaveBeenCalled();
 
     bridge.clear();
@@ -145,24 +122,14 @@ describe("subagent activity widget host", () => {
           id: "talker",
           state: "waiting_for_parent",
           messageCount: 1,
-          sessionEvents: [
-            {
-              type: "notice",
-              kind: "message",
-              direction: "out",
-              peer: "main",
-              text: "ping from talker",
-              createdAt: now,
-            },
-          ],
+          sessionEvents: [{ type: "notice", kind: "message", direction: "out", peer: "main", text: "ping from talker", createdAt: now }],
         }),
       ]),
     );
     bridge.setContext(context(setWidget));
     const component = getFactory()?.(tui(), plainTheme);
     assert(component !== undefined);
-    const shows = () =>
-      Arr.some(component.render(120), (line) => Fn.pipe(line, Str.includes("ping from talker")));
+    const shows = () => Arr.some(component.render(120), (line) => Fn.pipe(line, Str.includes("ping from talker")));
 
     expect(shows()).toBe(true);
     now += RECENT_MESSAGE_WINDOW_MS + 1_000;

@@ -17,10 +17,7 @@ export interface RunWarningSlots {
   readonly latest?: RunWarningSource | undefined;
 }
 
-/**
- * Retains the warning and returns the session events that record its notice. A system warning's
- * user copy, when it has one, is what Activity's notice shows.
- */
+/** Retains the warning and returns the session events that record its notice. A system warning's user copy, when it has one, is what Activity's notice shows. */
 export const recordRunWarning = (
   record: RunRecord,
   sessionEvents: SubagentRunView["sessionEvents"],
@@ -33,15 +30,8 @@ export const recordRunWarning = (
   const user = Predicate.isString(warning) ? warning : warning.userMessage;
   // A new system warning replaces the previous one's user copy too.
   const kept = source === "system" ? { child: record.warningSlots.child } : record.warningSlots;
-  record.warningSlots = {
-    ...kept,
-    [source]: text,
-    ...(source === "system" && user !== text && { systemUser: user }),
-    latest: source,
-  };
-  return {
-    sessionEvents: appendNoticeSessionEvent(sessionEvents, "warning", notice ?? user, now),
-  };
+  record.warningSlots = { ...kept, [source]: text, ...(source === "system" && user !== text && { systemUser: user }), latest: source };
+  return { sessionEvents: appendNoticeSessionEvent(sessionEvents, "warning", notice ?? user, now) };
 };
 
 /** A delivered child warning with the run facts a maintainer needs to spot a pattern. */
@@ -67,10 +57,7 @@ export const runWarningFields = ({
   system,
   systemUser,
   latest,
-}: RunWarningSlots): Pick<
-  SubagentRunView,
-  "warning" | "warningSource" | "childWarning" | "systemWarning" | "userSystemWarning"
-> => {
+}: RunWarningSlots): Pick<SubagentRunView, "warning" | "warningSource" | "childWarning" | "systemWarning" | "userSystemWarning"> => {
   const warning = latest && { child, system }[latest];
   return {
     ...(warning !== undefined && { warning, warningSource: latest }),
@@ -81,39 +68,22 @@ export const runWarningFields = ({
 };
 
 /** A view's failure and warnings as the user reads them, without agent procedures. */
-export const userRunText = (
-  run: Pick<
-    SubagentRunView,
-    "error" | "userError" | "warning" | "warningSource" | "systemWarning" | "userSystemWarning"
-  >,
-) => {
+export const userRunText = (run: Pick<SubagentRunView, "error" | "userError" | "warning" | "warningSource" | "systemWarning" | "userSystemWarning">) => {
   const systemWarning = run.userSystemWarning ?? run.systemWarning;
-  return {
-    error: run.userError ?? run.error,
-    warning: run.warningSource === "system" ? systemWarning : run.warning,
-    systemWarning,
-  };
+  return { error: run.userError ?? run.error, warning: run.warningSource === "system" ? systemWarning : run.warning, systemWarning };
 };
 
 /** The retained child and system warnings; an identical pair shows once, under the latest source. */
-export const distinctRunWarnings = (
-  run: Pick<SubagentRunView, "childWarning" | "systemWarning" | "warningSource">,
-): RunWarningSlots => {
-  if (run.childWarning === undefined || run.childWarning !== run.systemWarning)
-    return { child: run.childWarning, system: run.systemWarning };
-  return run.warningSource === "system"
-    ? { system: run.systemWarning }
-    : { child: run.childWarning };
+export const distinctRunWarnings = (run: Pick<SubagentRunView, "childWarning" | "systemWarning" | "warningSource">): RunWarningSlots => {
+  if (run.childWarning === undefined || run.childWarning !== run.systemWarning) return { child: run.childWarning, system: run.systemWarning };
+  return run.warningSource === "system" ? { system: run.systemWarning } : { child: run.childWarning };
 };
 
 /** `foldRunWarnings` as the user reads it, with the system warning's user copy. */
 export const foldUserRunWarnings = (slots: RunWarningSlots): string | undefined =>
   slots.systemUser === undefined
     ? foldRunWarnings(slots)
-    : foldRunWarnings({
-        child: slots.child === slots.system ? undefined : slots.child,
-        system: slots.systemUser,
-      });
+    : foldRunWarnings({ child: slots.child === slots.system ? undefined : slots.child, system: slots.systemUser });
 
 export const foldRunWarnings = (slots: RunWarningSlots): string | undefined => {
   const child = slots.child;

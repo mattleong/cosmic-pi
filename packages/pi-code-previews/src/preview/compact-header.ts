@@ -11,10 +11,7 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export function middleElide(text: string, width: number): string {
   if (width <= 0) return "";
   if (visibleWidth(text) <= width) return text;
-  const parts = Array.from(graphemes.segment(text), ({ segment }) => ({
-    text: segment,
-    width: visibleWidth(segment),
-  }));
+  const parts = Array.from(graphemes.segment(text), ({ segment }) => ({ text: segment, width: visibleWidth(segment) }));
   let remaining = width - 1;
   let left = 0;
   let right = parts.length;
@@ -50,11 +47,9 @@ const TRAILING_BREAK = /[\s,;:._\-–—…]+$/u;
 const NAME_BREAK = /^[-_.]$/u;
 
 /**
- * Cuts prose at the end on a word boundary, ending in `…`, so every word that remains is whole.
- * Text whose last word boundary would discard more than `slack` of the room is cut inside the word
- * that reaches the edge, after its last `-`, `_`, or `.` that fits, so a long name keeps whole
- * segments (`billing-and-invoicing…`); only a segment that would also discard more is cut where it
- * reaches the edge.
+ * Cuts prose at the end on a word boundary, ending in `…`, so every word that remains is whole. Text whose last word boundary would discard more than `slack`
+ * of the room is cut inside the word that reaches the edge, after its last `-`, `_`, or `.` that fits, so a long name keeps whole segments
+ * (`billing-and-invoicing…`); only a segment that would also discard more is cut where it reaches the edge.
  */
 export function endElide(text: string, width: number, slack = WORD_CUT_SLACK): string {
   if (width <= 0) return "";
@@ -94,12 +89,7 @@ export function endElide(text: string, width: number, slack = WORD_CUT_SLACK): s
 /** A cut that makes room for a fact keeps whole words, however much of the room it gives up. */
 export const FACT_CUT_SLACK = 1;
 
-export function elideSubject(
-  text: string,
-  width: number,
-  kind: CompactSubjectKind,
-  slack = WORD_CUT_SLACK,
-): string {
+export function elideSubject(text: string, width: number, kind: CompactSubjectKind, slack = WORD_CUT_SLACK): string {
   return kind === "path" ? middleElide(text, width) : endElide(text, width, slack);
 }
 
@@ -107,17 +97,14 @@ export function elideSubject(
 const WORD_BREAK = /^[,;:.\-–—…]*\s/u;
 
 /**
- * Whether `cut`, a shortening of `text`, keeps every word it shows whole, or for a path its whole
- * file name. Only such a cut gives way to a fact that is not a counter.
+ * Whether `cut`, a shortening of `text`, keeps every word it shows whole, or for a path its whole file name. Only such a cut gives way to a fact that is not a
+ * counter.
  */
 export function cutsCleanly(text: string, cut: string, kind: CompactSubjectKind): boolean {
   if (cut === text) return true;
-  if (kind === "path")
-    return Fn.pipe(cut, Str.endsWith(Option.getOrElse(Arr.last(Str.split(text, "/")), () => text)));
+  if (kind === "path") return Fn.pipe(cut, Str.endsWith(Option.getOrElse(Arr.last(Str.split(text, "/")), () => text)));
   const head = Fn.pipe(cut, Str.endsWith("…")) ? Fn.pipe(cut, Str.slice(0, -1)) : cut;
-  return (
-    Fn.pipe(text, Str.startsWith(head)) && WORD_BREAK.test(Fn.pipe(text, Str.slice(head.length)))
-  );
+  return Fn.pipe(text, Str.startsWith(head)) && WORD_BREAK.test(Fn.pipe(text, Str.slice(head.length)));
 }
 
 /** The columns a collapsed heading's subject keeps beside a fact, unless it is shorter. */
@@ -128,14 +115,11 @@ export const subjectForms = (subject: string, alternatives: readonly string[] = 
   Arr.dedupe([subject, ...Arr.filter(alternatives, (form) => Str.isNonEmpty(Str.trim(form)))]);
 
 /**
- * Lays out `identity subject · counter`, choosing the first counter alternative that leaves the
- * subject `subjectMinimum` columns; a subject cut beside it keeps whole words. Without counters the
- * first optional fact takes a counter's place when such a cut exists (or keeps a path's file name),
- * so a heading whose subject is cut still shows its outcome, such as `timed out after 30s`. A
- * subject that would be cut, or lose the row's fact, gives way to the first of its
- * `subjectAlternatives` that shows whole and keeps a fact wherever the subject kept one. `fact` is
- * the counter or outcome fact shown, `subjectComplete` whether the row shows the whole subject
- * (never an alternative), and `identityComplete` whether the identity shows whole.
+ * Lays out `identity subject · counter`, choosing the first counter alternative that leaves the subject `subjectMinimum` columns; a subject cut beside it keeps
+ * whole words. Without counters the first optional fact takes a counter's place when such a cut exists (or keeps a path's file name), so a heading whose
+ * subject is cut still shows its outcome, such as `timed out after 30s`. A subject that would be cut, or lose the row's fact, gives way to the first of its
+ * `subjectAlternatives` that shows whole and keeps a fact wherever the subject kept one. `fact` is the counter or outcome fact shown, `subjectComplete` whether
+ * the row shows the whole subject (never an alternative), and `identityComplete` whether the identity shows whole.
  */
 export function layoutCompactHeader(
   identity: string,
@@ -169,17 +153,10 @@ export function layoutCompactHeader(
     const counterBudget = remaining - subjectMinimum;
     const timingToken = timing && Str.trim(timing) ? `${separator}${timing}` : "";
     const lay = (facts: readonly string[]) => {
-      const counter = findOrUndefined(
-        facts,
-        (value) => visibleWidth(`${separator}${value}`) <= counterBudget,
-      );
+      const counter = findOrUndefined(facts, (value) => visibleWidth(`${separator}${value}`) <= counterBudget);
       const counterText = counter === undefined ? "" : `${separator}${counter}`;
       const counterWidth = visibleWidth(counterText);
-      const timingText =
-        (!counters.length || counterText.length > 0) &&
-        counterWidth + visibleWidth(timingToken) <= counterBudget
-          ? timingToken
-          : "";
+      const timingText = (!counters.length || counterText.length > 0) && counterWidth + visibleWidth(timingToken) <= counterBudget ? timingToken : "";
       const target = elideSubject(
         subject,
         remaining - counterWidth - visibleWidth(timingText) - 1,
@@ -190,11 +167,7 @@ export function layoutCompactHeader(
     };
     const promoted = extra === undefined ? undefined : lay([extra]);
     const { counter, counterText, timingText, target } =
-      counters.length > 0
-        ? lay(counters)
-        : promoted?.counter !== undefined && cutsCleanly(subject, promoted.target, subjectKind)
-          ? promoted
-          : lay([]);
+      counters.length > 0 ? lay(counters) : promoted?.counter !== undefined && cutsCleanly(subject, promoted.target, subjectKind) ? promoted : lay([]);
     if (subject && !target) return clipped();
     return {
       row: identity + (target ? ` ${target}` : "") + counterText + timingText,
@@ -211,20 +184,11 @@ export function layoutCompactHeader(
   for (const form of Arr.drop(subjectForms(fullSubject, subjectAlternatives), 1))
     for (const counters of counterChoices) {
       const alternative = layout(form, counters);
-      if (
-        alternative.subjectComplete &&
-        (base.fact === undefined || alternative.fact !== undefined)
-      )
-        return { ...alternative, subjectComplete: false };
+      if (alternative.subjectComplete && (base.fact === undefined || alternative.fact !== undefined)) return { ...alternative, subjectComplete: false };
     }
   return base;
 }
 
 /** The first non-blank optional fact, which takes a counter's place on a row without counters. */
-export const promotedFact = (
-  counters: readonly string[],
-  optional: readonly (string | undefined)[],
-): string | undefined =>
-  counters.length > 0
-    ? undefined
-    : findOrUndefined(optional, (value) => value !== undefined && Str.isNonEmpty(Str.trim(value)));
+export const promotedFact = (counters: readonly string[], optional: readonly (string | undefined)[]): string | undefined =>
+  counters.length > 0 ? undefined : findOrUndefined(optional, (value) => value !== undefined && Str.isNonEmpty(Str.trim(value)));

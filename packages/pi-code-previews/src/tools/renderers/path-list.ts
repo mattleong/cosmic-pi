@@ -30,10 +30,7 @@ const LISTINGS = {
   grep: { loading: "Searching…", empty: "No matches found", label: "output" },
 };
 
-export function pathListPreviewRenderers(
-  tool: keyof typeof LISTINGS,
-  cwd: string,
-): PreviewRenderers {
+export function pathListPreviewRenderers(tool: keyof typeof LISTINGS, cwd: string): PreviewRenderers {
   const { loading, empty, label } = LISTINGS[tool];
   const grep = tool === "grep";
   const owner = grep ? captureCodePreviewSessionCapability() : undefined;
@@ -45,32 +42,22 @@ export function pathListPreviewRenderers(
       const glob = grep && stringArg(input, "glob");
       const limit = numericArg(input, "limit");
       const query = grep ? `/${escapeControlChars(pattern)}/` : escapeControlChars(pattern || "*");
-      const search =
-        tool === "ls" ? "" : `${theme.fg("accent", query)} ${theme.fg("muted", "in")} `;
+      const search = tool === "ls" ? "" : `${theme.fg("accent", query)} ${theme.fg("muted", "in")} `;
       const text =
         `${renderCodePreviewToolTitle(tool, theme)} ${search}${renderDisplayPath(path, cwd, theme)}` +
-        metadata(theme, [
-          glob ? escapeControlChars(glob) : undefined,
-          limit ? `limit ${limit}` : undefined,
-        ]);
+        metadata(theme, [glob ? escapeControlChars(glob) : undefined, limit ? `limit ${limit}` : undefined]);
       return previewHeadingText(() => text);
     },
 
     renderResult(result, options, theme, context) {
       const { expanded } = options;
       const output = trimSingleTrailingNewline(getTextContent(result.content));
-      const prelude = renderResultPrelude(
-        theme,
-        options,
-        loading,
-        context.isError ? output : undefined,
-      );
+      const prelude = renderResultPrelude(theme, options, loading, context.isError ? output : undefined);
       if (prelude) return prelude;
       const enabled = codePreviewSettings[`${tool}ResultPreview`];
       if (!expanded && !enabled) return renderHiddenPreviewExpandHint(context, theme, label);
       if (!output || output === empty) {
-        const message =
-          tool === "ls" ? "Empty directory" : output || (grep ? empty : "No files found");
+        const message = tool === "ls" ? "Empty directory" : output || (grep ? empty : "No files found");
         return new Text(theme.fg("muted", message), 0, 0);
       }
 
@@ -78,43 +65,31 @@ export function pathListPreviewRenderers(
       const notes = expanded ? notice : undefined;
       const { args, state, invalidate } = context;
       const input = hostObject(args);
-      const collapsed = grep
-        ? codePreviewSettings.grepCollapsedLines
-        : codePreviewSettings.pathListCollapsedLines;
+      const collapsed = grep ? codePreviewSettings.grepCollapsedLines : codePreviewSettings.pathListCollapsedLines;
       const limit = expanded ? lines.length : collapsed;
       // Register the tag while the shell is building the body, before deferred highlighting.
       const withLimit = expanded
         ? Fn.identity
-        : collapsedLimit(context, theme, tool, {
-            details: hostObject(result.details),
-            args: input,
-            notice,
-            offered: limit > 0 && lines.length > limit,
-          });
+        : collapsedLimit(context, theme, tool, { details: hostObject(result.details), args: input, notice, offered: limit > 0 && lines.length > limit });
       if (!grep) {
         if (!enabled) {
           const plain = Arr.map(lines, (line) => theme.fg("toolOutput", escapeControlChars(line)));
           return withAgentNotes(new Text(Arr.join(plain, "\n"), 0, 0), theme, notes);
         }
         const list = createPathListRenderer(lines, cwd, theme, codePreviewSettings.pathIcons);
-        const noun =
-          tool === "ls" ? { singular: "entry", plural: "entries" } : { singular: "path" };
+        const noun = tool === "ls" ? { singular: "entry", plural: "entries" } : { singular: "path" };
         const text = renderSelectedOutputLines(list.lines, limit, theme, noun, list.renderChunk);
         return withAgentNotes(new Text(withLimit(text), 0, 0), theme, notes);
       }
 
       // Hidden rows are matches, unless context lines are shown among them.
-      const noun = Arr.some(lines, (line) => parseGrepOutputLine(line)?.kind === "context")
-        ? { singular: "line" }
-        : { singular: "match", plural: "matches" };
+      const noun = Arr.some(lines, (line) => parseGrepOutputLine(line)?.kind === "context") ? { singular: "line" } : { singular: "match", plural: "matches" };
       const skip = shouldSkipHighlight(output);
       const render = (active: boolean) => {
         const text = renderSelectedOutputLines(lines, limit, theme, noun, (chunk) =>
           renderGrepOutputLines(Arr.join(chunk, "\n"), theme, input, invalidate, active && !skip),
         );
-        const footer = skip
-          ? previewFooter(theme, "Syntax highlighting skipped for large grep output")
-          : "";
+        const footer = skip ? previewFooter(theme, "Syntax highlighting skipped for large grep output") : "";
         return new Text(withLimit(text) + footer, 0, 0);
       };
       // A retained row may first draw after session replacement. Only full output is deferred.

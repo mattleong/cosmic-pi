@@ -51,8 +51,7 @@ function readShellWord(command: string, start: number): ShellScan {
 function readShellWordPart(command: string, index: number): ShellScan {
   const char = command[index] ?? "";
   if (char === "'" || char === '"') return readShellQuoted(command, index + 1, char);
-  if (char === "\\")
-    return { text: command[index + 1] ?? "", end: Math.min(index + 2, command.length) };
+  if (char === "\\") return { text: command[index + 1] ?? "", end: Math.min(index + 2, command.length) };
   return { text: char, end: index + 1 };
 }
 

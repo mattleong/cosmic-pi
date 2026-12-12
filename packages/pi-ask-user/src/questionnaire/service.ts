@@ -18,29 +18,15 @@ export interface QuestionnairePresence {
   readonly visibility: Queue.Enqueue<"open" | "hidden">;
 }
 
-export type AskUserHost = (
-  request: AskUserRequest,
-  presence?: QuestionnairePresence,
-  queued?: boolean,
-) => Effect.Effect<AskUserOutcome, AskUserHostError>;
+export type AskUserHost = (request: AskUserRequest, presence?: QuestionnairePresence, queued?: boolean) => Effect.Effect<AskUserOutcome, AskUserHostError>;
 
 type PresentHere = (request: AskUserRequest) => Effect.Effect<AskUserOutcome, AskUserHostError>;
-type BlockingPresentation = (
-  request: AskUserRequest,
-  presentHere: PresentHere,
-) => ReturnType<PresentHere>;
+type BlockingPresentation = (request: AskUserRequest, presentHere: PresentHere) => ReturnType<PresentHere>;
 
 export interface QuestionnaireActivity {
-  readonly admitted: (
-    id: string,
-    request: AskUserRequest,
-    cancel: Effect.Effect<void>,
-  ) => Effect.Effect<void>;
+  readonly admitted: (id: string, request: AskUserRequest, cancel: Effect.Effect<void>) => Effect.Effect<void>;
   readonly presenting: (id: string) => Effect.Effect<void>;
-  readonly settled: (
-    id: string,
-    outcome: "submitted" | "cancelled" | "failed",
-  ) => Effect.Effect<void>;
+  readonly settled: (id: string, outcome: "submitted" | "cancelled" | "failed") => Effect.Effect<void>;
   readonly removed: (id: string) => Effect.Effect<void>;
 }
 
@@ -71,35 +57,17 @@ const makeService = Effect.fn("AskUserService.make")(function* (
     const validationError = validateAskUserRequest(normalized);
     if (validationError) return yield* validationError;
     // Already inside this session's turn: a pane fallback must open here without requeueing.
-    const presentHere: PresentHere = (asked) =>
-      shown.pipe(Effect.andThen(() => host(asked, undefined, true)));
+    const presentHere: PresentHere = (asked) => shown.pipe(Effect.andThen(() => host(asked, undefined, true)));
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const ticket = yield* queue.admit;
         const id = `${idPrefix}-blocking-${yield* Ref.updateAndGet(blockingCount, (n) => n + 1)}`;
         const cancel = yield* Deferred.make<void>();
-        const admitted = activity.admitted(
-          id,
-          normalized,
-          Effect.asVoid(Deferred.succeed(cancel, undefined)),
-        );
-        const show = activity
-          .presenting(id)
-          .pipe(Effect.andThen(() => present(normalized, presentHere)));
+        const admitted = activity.admitted(id, normalized, Effect.asVoid(Deferred.succeed(cancel, undefined)));
+        const show = activity.presenting(id).pipe(Effect.andThen(() => present(normalized, presentHere)));
         const cancelled = Deferred.await(cancel).pipe(Effect.as(cancelQuestionnaire()));
-        return yield* restore(
-          admitted.pipe(Effect.andThen(Effect.raceFirst(ticket.run(show), cancelled))),
-        ).pipe(
-          Effect.onExit((exit) =>
-            activity.settled(
-              id,
-              Exit.isSuccess(exit)
-                ? exit.value.outcome
-                : Exit.hasInterrupts(exit)
-                  ? "cancelled"
-                  : "failed",
-            ),
-          ),
+        return yield* restore(admitted.pipe(Effect.andThen(Effect.raceFirst(ticket.run(show), cancelled)))).pipe(
+          Effect.onExit((exit) => activity.settled(id, Exit.isSuccess(exit) ? exit.value.outcome : Exit.hasInterrupts(exit) ? "cancelled" : "failed")),
           Effect.ensuring(ticket.close),
         );
       }),
@@ -112,10 +80,9 @@ const makeService = Effect.fn("AskUserService.make")(function* (
     controlAsync: async.control,
   };
 });
-export class AskUserService extends Context.Service<
-  AskUserService,
-  Readonly<Effect.Success<ReturnType<typeof makeService>>>
->()("pi-ask-user/questionnaire/service/AskUserService") {
+export class AskUserService extends Context.Service<AskUserService, Readonly<Effect.Success<ReturnType<typeof makeService>>>>()(
+  "pi-ask-user/questionnaire/service/AskUserService",
+) {
   static layer(...args: Parameters<typeof makeService>): Layer.Layer<AskUserService> {
     return Layer.effect(this, makeService(...args));
   }

@@ -25,11 +25,7 @@ type NativeDefinition = Pick<ToolInfo, "name" | "namespace">;
 
 type ResourceTool = "list_mcp_resources" | "list_mcp_resource_templates" | "read_mcp_resource";
 
-function dynamicTool(
-  server = "docs",
-  tool = "lookup",
-  name = Fn.pipe(`mcp__${server}__${tool}`, Str.replaceAll(/[^A-Za-z0-9_]/g, "_")),
-): NativeDefinition {
+function dynamicTool(server = "docs", tool = "lookup", name = Fn.pipe(`mcp__${server}__${tool}`, Str.replaceAll(/[^A-Za-z0-9_]/g, "_"))): NativeDefinition {
   return { name, namespace: { name: `mcp__${Fn.pipe(server, Str.replaceAll("-", "_"))}` } };
 }
 
@@ -47,12 +43,7 @@ interface NativeArguments {
   readonly uri?: string;
 }
 
-function summarize(
-  definition: NativeDefinition,
-  value: AgentToolResult<unknown>,
-  args: NativeArguments,
-  isError = false,
-): CompactSummary | undefined {
+function summarize(definition: NativeDefinition, value: AgentToolResult<unknown>, args: NativeArguments, isError = false): CompactSummary | undefined {
   return nativeMcpSummary(nativeMcpIdentity(definition.name, definition))({
     phase: "settled",
     args,
@@ -61,8 +52,7 @@ function summarize(
   });
 }
 
-const status = (summary: CompactSummary | undefined) =>
-  summary ? compactStatus("settled", summary) : undefined;
+const status = (summary: CompactSummary | undefined) => (summary ? compactStatus("settled", summary) : undefined);
 
 const hasControls = (row: string) =>
   Arr.some(Array.from(Fn.pipe(row, Str.replaceAll("\u001b[0m", ""))), (character) => {
@@ -94,17 +84,8 @@ test("malformed, foreign, or accessor details decline without invoking getters",
   ])
     assert.equal(summarize(dynamicTool(), textResult("done", details), {}), undefined);
   assert.equal(touched, false);
-  assert.equal(
-    summarize(resourceTool("list_mcp_resources"), textResult("[]", docs), {}),
-    undefined,
-    "evidence from another tool is not this resource tool's",
-  );
-  const thrown = summarize(
-    dynamicTool(),
-    textResult("connect ECONNREFUSED 127.0.0.1:3000", {}),
-    {},
-    true,
-  );
+  assert.equal(summarize(resourceTool("list_mcp_resources"), textResult("[]", docs), {}), undefined, "evidence from another tool is not this resource tool's");
+  const thrown = summarize(dynamicTool(), textResult("connect ECONNREFUSED 127.0.0.1:3000", {}), {}, true);
   assert.equal(status(thrown), "error");
 });
 
@@ -121,21 +102,15 @@ test("errors are short human issues while expansion keeps full native text and r
     assert.equal(status(summary), "error");
     const error = findOrUndefined(summary?.issues ?? [], (issue) => issue.severity === "error");
     assert.ok(error);
-    assert.deepEqual(
-      issueMessageStyleProblems(error.message, { forbidden: ["mcp__docs__lookup", "Run /mcp"] }),
-      [],
-    );
+    assert.deepEqual(issueMessageStyleProblems(error.message, { forbidden: ["mcp__docs__lookup", "Run /mcp"] }), []);
   }
   for (const style of ["compact", "preview"] as const) {
     applyRowStyle(style);
     const h = createToolPresentationHarness(styleNativeMcp(dynamicTool()), { width: 200 });
-    const frames = h.cycle(
-      { query: "effect" },
-      textResult("MCP server docs requires sign-in. Run /mcp to sign in.", docs),
-      { overrides: () => ({ isError: true }) },
-    );
-    for (const frame of Arr.filter(frames, (entry) => entry.expanded))
-      assert.ok(Fn.pipe(stripAnsi(frame.text), Str.includes("Run /mcp to sign in.")), style);
+    const frames = h.cycle({ query: "effect" }, textResult("MCP server docs requires sign-in. Run /mcp to sign in.", docs), {
+      overrides: () => ({ isError: true }),
+    });
+    for (const frame of Arr.filter(frames, (entry) => entry.expanded)) assert.ok(Fn.pipe(stripAnsi(frame.text), Str.includes("Run /mcp to sign in.")), style);
   }
 });
 
@@ -159,34 +134,18 @@ for (const style of ["compact", "preview"] as const)
       };
       const before = structuredClone(value);
       const h = createToolPresentationHarness(tool, { width: 4000 });
-      for (const frame of h.cycle(args, value, {
-        invalidate: "after",
-        overrides: () => ({ showImages: false }),
-      })) {
+      for (const frame of h.cycle(args, value, { invalidate: "after", overrides: () => ({ showImages: false }) })) {
         if (!frame.expanded) continue;
         const text = stripAnsi(frame.text);
-        for (const marker of [
-          `"${long}"`,
-          '"query": "effect services"',
-          '"flag": true',
-          "FIRST_OUTPUT",
-          "LAST_OUTPUT",
-          "/tmp/pi-mcp-full.txt",
-          "image/png",
-        ])
+        for (const marker of [`"${long}"`, '"query": "effect services"', '"flag": true', "FIRST_OUTPUT", "LAST_OUTPUT", "/tmp/pi-mcp-full.txt", "image/png"])
           assert.ok(Fn.pipe(text, Str.includes(marker)), Fn.pipe(marker, Str.slice(0, 40)));
       }
       assert.deepEqual(value, before);
 
-      const resource = createToolPresentationHarness(
-        styleNativeMcp(resourceTool("read_mcp_resource")),
-        { width: 4000 },
-      );
+      const resource = createToolPresentationHarness(styleNativeMcp(resourceTool("read_mcp_resource")), { width: 4000 });
       const uri = `docs://guide/${Fn.pipe("chapter/", Str.repeat(40))}end`;
       resource.call({ server: "docs", uri }, { expanded: true });
-      resource.result(textResult("Resource body", { server: "docs", tool: "read_mcp_resource" }), {
-        expanded: true,
-      });
+      resource.result(textResult("Resource body", { server: "docs", tool: "read_mcp_resource" }), { expanded: true });
       const text = stripAnsi(Arr.join(resource.render(), "\n"));
       assert.ok(Fn.pipe(text, Str.includes(`"uri": "${uri}"`)));
       assert.ok(Fn.pipe(text, Str.includes("Resource body")));
@@ -197,23 +156,14 @@ for (const style of ["compact", "preview"] as const)
     applyRowStyle(style);
     const hostile = "\u001b[31mRED\u001b[0m\u001b]0;title\u0007\r\u009b2J";
     const output = Arr.join(
-      Array.from(
-        { length: 40 },
-        (_, index) => `line ${index} ${hostile} ${Fn.pipe("x", Str.repeat(300))}`,
-      ),
+      Array.from({ length: 40 }, (_, index) => `line ${index} ${hostile} ${Fn.pipe("x", Str.repeat(300))}`),
       "\n",
     );
     const tool = styleNativeMcp(dynamicTool(`docs${hostile}`, `look${hostile}up`));
     for (const partial of [true, false]) {
       const h = createToolPresentationHarness(tool);
       h.call({ query: hostile }, { executionStarted: true });
-      h.result(
-        textResult(partial ? `Indexing ${hostile}` : output, {
-          server: `docs${hostile}`,
-          tool: `look${hostile}up`,
-        }),
-        { isPartial: partial },
-      );
+      h.result(textResult(partial ? `Indexing ${hostile}` : output, { server: `docs${hostile}`, tool: `look${hostile}up` }), { isPartial: partial });
       for (const width of [20, 60, 100]) {
         const rows = h.render(width);
         assert.ok(rows.length <= 12, `${rows.length} rows at ${width}`);

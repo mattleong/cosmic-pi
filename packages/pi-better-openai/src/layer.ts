@@ -35,34 +35,21 @@ interface OpenAIApplicationLayerOptions {
   readonly retryPolicy: () => RetryPolicy | undefined;
 }
 
-export const openAIApplicationLayer = (
-  { context, cwd, projectTrusted, publicationOwner }: OpenAISessionInput,
-  options: OpenAIApplicationLayerOptions,
-) => {
-  const config = OpenAIConfigService.layer({
-    cwd,
-    projectTrusted,
-    projection: options.configProjection,
-    canPublish: () => MutableRef.get(publicationOwner),
-  });
+export const openAIApplicationLayer = ({ context, cwd, projectTrusted, publicationOwner }: OpenAISessionInput, options: OpenAIApplicationLayerOptions) => {
+  const canPublish = () => MutableRef.get(publicationOwner);
+  const session = { context, config: () => MutableRef.get(options.configProjection) };
+  const config = OpenAIConfigService.layer({ cwd, projectTrusted, projection: options.configProjection, canPublish });
   const usage = OpenAIUsageService.layer({
     context,
     projection: options.projection,
-    canPublish: () => MutableRef.get(publicationOwner),
+    canPublish,
     onChange: () => options.onUsageChange(context),
     isUsageVisible: options.isUsageVisible,
   });
-  const fast = FastModeService.layer({
-    projection: options.fastProjection,
-    canPublish: () => MutableRef.get(publicationOwner),
-  });
-  const image = OpenAIImageService.layer({
-    context,
-    config: () => MutableRef.get(options.configProjection),
-  }).pipe(Layer.provide(Layer.merge(SharpAdapter.layer, SafeFile.layer)));
+  const fast = FastModeService.layer({ projection: options.fastProjection, canPublish });
+  const image = OpenAIImageService.layer(session).pipe(Layer.provide(Layer.merge(SharpAdapter.layer, SafeFile.layer)));
   const compaction = OpenAICompactionService.layer({
-    context,
-    config: () => MutableRef.get(options.configProjection),
+    ...session,
     fastProjection: options.fastProjection,
     createCheckpoints: options.createCheckpoints,
     retryPolicy: options.retryPolicy,
@@ -71,10 +58,7 @@ export const openAIApplicationLayer = (
     nodePlatformLayer,
     AgentDirectory.layerFromHost(() => getAgentDir()),
   );
-  return Layer.mergeAll(usage, fast, image, compaction, CodePreviewSchedulerService.layer).pipe(
-    Layer.provideMerge(config),
-    Layer.provide(platform),
-  );
+  return Layer.mergeAll(usage, fast, image, compaction, CodePreviewSchedulerService.layer).pipe(Layer.provideMerge(config), Layer.provide(platform));
 };
 
 export type OpenAIApplicationLayer = ReturnType<typeof openAIApplicationLayer>;

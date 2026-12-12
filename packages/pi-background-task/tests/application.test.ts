@@ -23,19 +23,13 @@ afterEach(() => {
 /** The guidelines a session's background_task registration carries. */
 const registeredGuidelines = (subagentChild: boolean, settings?: { maxWaitSeconds: number }) =>
   Effect.gen(function* () {
-    const app = yield* applicationHost(() => Promise.resolve(), {
-      subagentChild,
-      ...(settings && { settings }),
-    });
+    const app = yield* applicationHost(() => Promise.resolve(), { subagentChild, ...(settings && { settings }) });
     const ctx = sessionContext();
     return yield* Effect.promise(() => app.emit("session_start", ctx)).pipe(
       Effect.map(() =>
         Option.match(
           Arr.findLast(app.tools, ({ name }) => name === "background_task"),
-          {
-            onNone: () => [],
-            onSome: (tool) => tool.promptGuidelines ?? [],
-          },
+          { onNone: () => [], onSome: (tool) => tool.promptGuidelines ?? [] },
         ),
       ),
       Effect.ensuring(Effect.promise(() => app.emit("session_shutdown", ctx))),
@@ -44,110 +38,84 @@ const registeredGuidelines = (subagentChild: boolean, settings?: { maxWaitSecond
 
 /** Whether a guideline states this wait cap. */
 const statesCap = (guidelines: ReadonlyArray<string>, seconds: number) =>
-  Arr.some(guidelines, (guideline) =>
-    Fn.pipe(guideline, Str.includes(formatSettingValue("seconds", seconds))),
-  );
+  Arr.some(guidelines, (guideline) => Fn.pipe(guideline, Str.includes(formatSettingValue("seconds", seconds))));
 
 describe("background-task Pi lifecycle", () => {
-  it.effect.each([false, true])(
-    "marks its notices as automated in model requests only (subagent child: %s)",
-    (subagentChild) =>
-      Effect.gen(function* () {
-        const app = yield* applicationHost(() => Promise.resolve(), { subagentChild });
-        const notice = {
-          role: "custom" as const,
-          customType: "pi-background-task-finished",
-          content: "Background task task-0000000001 exited with code 0.",
-          display: true,
-          details: { task: { id: "task-0000000001" } },
-          timestamp: 1,
-        };
-        const typed = { role: "user" as const, content: "Run the tests.", timestamp: 2 };
-        const sent = yield* Effect.promise(() =>
-          app.modelContext(sessionContext(), [typed, notice]),
-        );
-        expect(sent[0]).toEqual(typed);
-        expect(sent[1]).toMatchObject({ customType: notice.customType, details: notice.details });
-        const content = sent[1]?.role === "custom" ? sent[1].content : "";
-        expect(content).toContain("<pi_extension_message");
-        expect(content).toContain("background task task-0000000001");
-        expect(content).toContain("not typed by the user");
-        expect(content).toContain(notice.content);
-      }),
+  it.effect.each([false, true])("marks its notices as automated in model requests only (subagent child: %s)", (subagentChild) =>
+    Effect.gen(function* () {
+      const app = yield* applicationHost(() => Promise.resolve(), { subagentChild });
+      const notice = {
+        role: "custom" as const,
+        customType: "pi-background-task-finished",
+        content: "Background task task-0000000001 exited with code 0.",
+        display: true,
+        details: { task: { id: "task-0000000001" } },
+        timestamp: 1,
+      };
+      const typed = { role: "user" as const, content: "Run the tests.", timestamp: 2 };
+      const sent = yield* Effect.promise(() => app.modelContext(sessionContext(), [typed, notice]));
+      expect(sent[0]).toEqual(typed);
+      expect(sent[1]).toMatchObject({ customType: notice.customType, details: notice.details });
+      const content = sent[1]?.role === "custom" ? sent[1].content : "";
+      expect(content).toContain("<pi_extension_message");
+      expect(content).toContain("background task task-0000000001");
+      expect(content).toContain("not typed by the user");
+      expect(content).toContain(notice.content);
+    }),
   );
 
-  it.effect.each(["session_start", "session_tree"] as const)(
-    "interrupts a never-settling settings load on %s replacement",
-    (event) =>
-      Effect.gen(function* () {
-        const firstCwd = `${process.cwd()}/first-pending`;
-        const secondCwd = `${process.cwd()}/second-ready`;
-        const entered = deferredPromise();
-        let firstSignal: AbortSignal | undefined;
-        const app = yield* applicationHost((cwd, _trusted, signal) => {
-          if (cwd !== firstCwd) return Promise.resolve();
-          firstSignal = signal;
-          entered.resolve();
-          return Promise.race([]);
-        });
+  it.effect.each(["session_start", "session_tree"] as const)("interrupts a never-settling settings load on %s replacement", (event) =>
+    Effect.gen(function* () {
+      const firstCwd = `${process.cwd()}/first-pending`;
+      const secondCwd = `${process.cwd()}/second-ready`;
+      const entered = deferredPromise();
+      let firstSignal: AbortSignal | undefined;
+      const app = yield* applicationHost((cwd, _trusted, signal) => {
+        if (cwd !== firstCwd) return Promise.resolve();
+        firstSignal = signal;
+        entered.resolve();
+        return Promise.race([]);
+      });
 
-        const firstStart = app.emit("session_start", sessionContext({ cwd: firstCwd }));
-        yield* Effect.promise(() => entered.promise);
-        const secondContext = sessionContext({ cwd: secondCwd });
-        const secondStart = app.emit(event, secondContext);
-        yield* Effect.promise(() => Promise.all([firstStart, secondStart]));
+      const firstStart = app.emit("session_start", sessionContext({ cwd: firstCwd }));
+      yield* Effect.promise(() => entered.promise);
+      const secondContext = sessionContext({ cwd: secondCwd });
+      const secondStart = app.emit(event, secondContext);
+      yield* Effect.promise(() => Promise.all([firstStart, secondStart]));
 
-        expect(firstSignal?.aborted).toBe(true);
-        expect(Arr.map(app.tools, (tool) => tool.name)).toEqual(["background_task"]);
-        yield* Effect.promise(() => app.emit("session_shutdown", secondContext));
-      }),
+      expect(firstSignal?.aborted).toBe(true);
+      expect(Arr.map(app.tools, (tool) => tool.name)).toEqual(["background_task"]);
+      yield* Effect.promise(() => app.emit("session_shutdown", secondContext));
+    }),
   );
 
-  it.effect.each(["session_start", "session_tree"] as const)(
-    "rejects retained tool calls during and after %s replacement",
-    (event) =>
-      Effect.gen(function* () {
-        const entered = deferredPromise();
-        const replacement = deferredPromise();
-        let loadCount = 0;
-        const app = yield* applicationHost(() => {
-          if (++loadCount === 1) return Promise.resolve();
-          entered.resolve();
-          return replacement.promise;
-        });
-        const ctx = sessionContext();
-        yield* Effect.promise(() => app.emit("session_start", ctx));
-        const tool = app.tools[0];
-        if (!tool) throw new Error("background tool registration was not captured");
+  it.effect.each(["session_start", "session_tree"] as const)("rejects retained tool calls during and after %s replacement", (event) =>
+    Effect.gen(function* () {
+      const entered = deferredPromise();
+      const replacement = deferredPromise();
+      let loadCount = 0;
+      const app = yield* applicationHost(() => {
+        if (++loadCount === 1) return Promise.resolve();
+        entered.resolve();
+        return replacement.promise;
+      });
+      const ctx = sessionContext();
+      yield* Effect.promise(() => app.emit("session_start", ctx));
+      const tool = app.tools[0];
+      if (!tool) throw new Error("background tool registration was not captured");
 
-        const replacing = app.emit(event, ctx);
-        yield* Effect.promise(() => entered.promise);
-        const staleCall = () =>
-          tool.execute(
-            "replacement-check",
-            { action: "list" },
-            new AbortController().signal,
-            undefined,
-            ctx,
-          );
-        yield* Effect.promise(() =>
-          expect(staleCall()).rejects.toSatisfy(Predicate.isTagged("PiSessionRuntimeError")),
-        );
+      const replacing = app.emit(event, ctx);
+      yield* Effect.promise(() => entered.promise);
+      const staleCall = () => tool.execute("replacement-check", { action: "list" }, new AbortController().signal, undefined, ctx);
+      yield* Effect.promise(() => expect(staleCall()).rejects.toSatisfy(Predicate.isTagged("PiSessionRuntimeError")));
 
-        replacement.resolve();
-        yield* Effect.promise(() => replacing);
-        expect(Arr.map(app.tools, (registered) => registered.name)).toEqual([
-          "background_task",
-          "background_task",
-        ]);
-        yield* Effect.promise(() =>
-          expect(staleCall()).rejects.toSatisfy(Predicate.isTagged("PiSessionRuntimeError")),
-        );
-        expect(yield* Effect.promise(() => app.execute({ action: "list" }, ctx))).toMatchObject({
-          details: { action: "list", tasks: [] },
-        });
-        yield* Effect.promise(() => app.emit("session_shutdown", ctx));
-      }),
+      replacement.resolve();
+      yield* Effect.promise(() => replacing);
+      expect(Arr.map(app.tools, (registered) => registered.name)).toEqual(["background_task", "background_task"]);
+      yield* Effect.promise(() => expect(staleCall()).rejects.toSatisfy(Predicate.isTagged("PiSessionRuntimeError")));
+      expect(yield* Effect.promise(() => app.execute({ action: "list" }, ctx))).toMatchObject({ details: { action: "list", tasks: [] } });
+      yield* Effect.promise(() => app.emit("session_shutdown", ctx));
+    }),
   );
 
   it.live(
@@ -167,15 +135,7 @@ describe("background-task Pi lifecycle", () => {
                 `const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); ` +
                 `console.log('ready:'+process.pid+':'+child.pid+':end'); setInterval(()=>{},1000)"`,
             });
-            const ready = yield* Effect.promise(() =>
-              execute({
-                action: "wait",
-                id: taskId,
-                until: "output",
-                contains: ":end",
-                waitSeconds: 30,
-              }),
-            );
+            const ready = yield* Effect.promise(() => execute({ action: "wait", id: taskId, until: "output", contains: ":end", waitSeconds: 30 }));
             const readyDetails = decodeDetails(ready.details);
             if (readyDetails.action !== "wait") throw new Error("wait returned the wrong action");
             expect(readyDetails.wait.outcome).toBe("matched");
@@ -185,36 +145,24 @@ describe("background-task Pi lifecycle", () => {
             const nodePid = Number(match?.[1]);
             const descendantPid = Number(match?.[2]);
             const shellPid = readyDetails.wait.snapshot.pid;
-            if (
-              !shellPid ||
-              !Arr.every([nodePid, descendantPid], (pid) => Number.isSafeInteger(pid) && pid > 0)
-            )
+            if (!shellPid || !Arr.every([nodePid, descendantPid], (pid) => Number.isSafeInteger(pid) && pid > 0))
               throw new Error("running task did not report valid process ids");
-            const pids = yield* Effect.acquireRelease(
-              Effect.succeed([...new Set([shellPid, nodePid, descendantPid])]),
-              (captured) =>
-                Effect.sync(() => {
-                  for (const pid of captured) signalProcess(pid, "SIGKILL");
-                }),
+            const pids = yield* Effect.acquireRelease(Effect.succeed([...new Set([shellPid, nodePid, descendantPid])]), (captured) =>
+              Effect.sync(() => {
+                for (const pid of captured) signalProcess(pid, "SIGKILL");
+              }),
             );
             expect(descendantPid).not.toBe(nodePid);
             for (const pid of pids) expect(signalProcess(pid, 0)).toBe("present");
-            expect(activity.get()?.items).toEqual(
-              expect.arrayContaining([expect.objectContaining({ id: taskId })]),
-            );
+            expect(activity.get()?.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: taskId })]));
 
             yield* Effect.promise(() => app.emit("session_tree", ctx));
 
             // Signalled processes can take a while to be reaped on loaded runners.
-            yield* pollUntil(
-              () => Arr.every(pids, (pid) => signalProcess(pid, 0) === "absent"),
-              1_000,
-            );
+            yield* pollUntil(() => Arr.every(pids, (pid) => signalProcess(pid, 0) === "absent"), 1_000);
             for (const pid of pids) expect(signalProcess(pid, 0)).toBe("absent");
             expect(activity.get()?.items).toEqual([]);
-            expect(yield* Effect.promise(() => execute({ action: "list" }))).toMatchObject({
-              details: { action: "list", tasks: [] },
-            });
+            expect(yield* Effect.promise(() => execute({ action: "list" }))).toMatchObject({ details: { action: "list", tasks: [] } });
           }
         }).pipe(Effect.ensuring(Effect.promise(() => app.emit("session_shutdown", ctx))));
       }).pipe(Effect.scoped),
@@ -243,11 +191,7 @@ describe("background-task Pi lifecycle", () => {
           yield* pollUntil(() => sendMessage.mock.calls.length > 0, 1_000);
           expect(sendMessage.mock.calls).toHaveLength(1);
           const [message, options] = sendMessage.mock.calls[0] ?? [];
-          expect(message).toMatchObject({
-            customType: "pi-background-task-finished",
-            display: true,
-            details: { task: { id, state: "failed", exitCode: 3 } },
-          });
+          expect(message).toMatchObject({ customType: "pi-background-task-finished", display: true, details: { task: { id, state: "failed", exitCode: 3 } } });
           expect(options).toEqual({ deliverAs: "steer", triggerTurn: !subagentChild });
           const content = Predicate.isString(message?.content) ? message.content : "";
           expect(content).toContain(id);
@@ -303,10 +247,7 @@ describe("background-task Pi lifecycle", () => {
           const settled = yield* Effect.promise(() => app.settle(ctx));
           const reminder = Arr.findFirst(
             settled.entries,
-            (entry) =>
-              entry.type === "custom_message" &&
-              Predicate.isString(entry.content) &&
-              Fn.pipe(entry.content, Str.includes(id)),
+            (entry) => entry.type === "custom_message" && Predicate.isString(entry.content) && Fn.pipe(entry.content, Str.includes(id)),
           );
           expect(Option.isSome(reminder)).toBe(subagentChild);
           expect(settled.continue).toBe(subagentChild);
@@ -340,38 +281,26 @@ describe("background-task Pi lifecycle", () => {
 describe("background-task settings in a session", () => {
   it.live.each([
     { name: "default settings", settings: {}, footer: true, admits: true },
-    {
-      name: "showFooterStatus false",
-      settings: { showFooterStatus: false },
-      footer: false,
-      admits: true,
-    },
+    { name: "showFooterStatus false", settings: { showFooterStatus: false }, footer: false, admits: true },
     { name: "enabled false", settings: { enabled: false }, footer: false, admits: false },
-  ])(
-    "$name in the global file governs the footer and task admission",
-    ({ settings, footer, admits }) =>
-      Effect.gen(function* () {
-        const app = yield* applicationHost(() => Promise.resolve(), { settings });
-        const setStatus = vi.fn<ExtensionUIContext["setStatus"]>();
-        const ctx = sessionContext({ ui: { setStatus } });
-        const shown = () => Arr.filter(setStatus.mock.calls, ([, text]) => text !== undefined);
-        yield* Effect.gen(function* () {
-          yield* Effect.promise(() => app.emit("session_start", ctx));
-          const started = yield* Effect.promise(() =>
-            app.execute({ action: "start", command: "sleep 30" }, ctx),
-          );
-          expect(started.isError === true).toBe(!admits);
-          expect(shown().length > 0).toBe(footer);
+  ])("$name in the global file governs the footer and task admission", ({ settings, footer, admits }) =>
+    Effect.gen(function* () {
+      const app = yield* applicationHost(() => Promise.resolve(), { settings });
+      const setStatus = vi.fn<ExtensionUIContext["setStatus"]>();
+      const ctx = sessionContext({ ui: { setStatus } });
+      const shown = () => Arr.filter(setStatus.mock.calls, ([, text]) => text !== undefined);
+      yield* Effect.gen(function* () {
+        yield* Effect.promise(() => app.emit("session_start", ctx));
+        const started = yield* Effect.promise(() => app.execute({ action: "start", command: "sleep 30" }, ctx));
+        expect(started.isError === true).toBe(!admits);
+        expect(shown().length > 0).toBe(footer);
 
-          yield* Effect.promise(() => app.execute({ action: "stop_all" }, ctx));
-          expect(setStatus.mock.calls.at(-1)?.[1]).toBeUndefined();
-          const listed = yield* Effect.promise(() => app.execute({ action: "list" }, ctx));
-          expect(decodeDetails(listed.details)).toMatchObject({
-            action: "list",
-            tasks: admits ? [expect.objectContaining({ state: "stopped" })] : [],
-          });
-        }).pipe(Effect.ensuring(Effect.promise(() => app.emit("session_shutdown", ctx))));
-      }).pipe(Effect.scoped),
+        yield* Effect.promise(() => app.execute({ action: "stop_all" }, ctx));
+        expect(setStatus.mock.calls.at(-1)?.[1]).toBeUndefined();
+        const listed = yield* Effect.promise(() => app.execute({ action: "list" }, ctx));
+        expect(decodeDetails(listed.details)).toMatchObject({ action: "list", tasks: admits ? [expect.objectContaining({ state: "stopped" })] : [] });
+      }).pipe(Effect.ensuring(Effect.promise(() => app.emit("session_shutdown", ctx))));
+    }).pipe(Effect.scoped),
   );
 
   it.live("the footer line steps aside while Activity lists running tasks", () =>
@@ -393,9 +322,7 @@ describe("background-task settings in a session", () => {
   it.live("an aborted wait ends before the hour maxWaitSeconds allows and leaves the task", () => {
     const call = new AbortController();
     return Effect.gen(function* () {
-      const app = yield* applicationHost(() => Promise.resolve(), {
-        settings: { maxWaitSeconds: 3_600 },
-      });
+      const app = yield* applicationHost(() => Promise.resolve(), { settings: { maxWaitSeconds: 3_600 } });
       const ctx = sessionContext({ ui: {} });
       yield* Effect.gen(function* () {
         yield* Effect.promise(() => app.emit("session_start", ctx));
@@ -420,9 +347,7 @@ describe("background-task settings in a session", () => {
 
   it.effect("/tasks settings writes the session's global file only while the runtime runs", () =>
     Effect.gen(function* () {
-      const app = yield* applicationHost(() => Promise.resolve(), {
-        settings: { stopGraceMs: 1_000, unrelated: true },
-      });
+      const app = yield* applicationHost(() => Promise.resolve(), { settings: { stopGraceMs: 1_000, unrelated: true } });
       const notify = vi.fn<ExtensionUIContext["notify"]>();
       const ctx = sessionContext({ ui: { notify } });
 
@@ -432,11 +357,7 @@ describe("background-task settings in a session", () => {
 
       yield* Effect.promise(() => app.emit("session_start", ctx));
       yield* Effect.promise(() => app.command("settings maxRunning 16", ctx));
-      expect(yield* app.globalSettings).toEqual({
-        stopGraceMs: 1_000,
-        unrelated: true,
-        maxRunning: 16,
-      });
+      expect(yield* app.globalSettings).toEqual({ stopGraceMs: 1_000, unrelated: true, maxRunning: 16 });
       yield* Effect.promise(() => app.command("settings maxRunning inherit", ctx));
       expect(yield* app.globalSettings).toEqual({ stopGraceMs: 1_000, unrelated: true });
       yield* Effect.promise(() => app.emit("session_shutdown", ctx));
@@ -447,14 +368,7 @@ describe("background-task settings in a session", () => {
     Effect.gen(function* () {
       const app = yield* applicationHost(() => Promise.resolve());
       const notify = vi.fn<ExtensionUIContext["notify"]>();
-      const terminal = (signal?: AbortSignal) =>
-        extensionContextFixture({
-          cwd: process.cwd(),
-          mode: "tui",
-          hasUI: true,
-          signal,
-          ui: { notify },
-        });
+      const terminal = (signal?: AbortSignal) => extensionContextFixture({ cwd: process.cwd(), mode: "tui", hasUI: true, signal, ui: { notify } });
       const ctx = terminal();
       const notice = Effect.gen(function* () {
         notify.mockClear();

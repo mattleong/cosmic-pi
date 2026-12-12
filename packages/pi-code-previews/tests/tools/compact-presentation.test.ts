@@ -5,13 +5,7 @@ import { isSafeCompactSummary } from "../../src/tools/compact-summary-schema";
 import * as Str from "effect/String";
 
 const heading = { subject: "full/target.ts", compactSubject: "target.ts", action: "scan" };
-const plan = (
-  summary: CompactSummary | undefined,
-  options: {
-    isError?: boolean;
-    errorText?: string;
-  } = {},
-) =>
+const plan = (summary: CompactSummary | undefined, options: { isError?: boolean; errorText?: string } = {}) =>
   planCompactPresentation({
     summary,
     heading,
@@ -37,15 +31,10 @@ test("settled results without a usable summary never claim success", () => {
 });
 
 test("an unsummarised Pi error explains itself with the first line of its text", () => {
-  const planned = plan(undefined, {
-    isError: true,
-    errorText: "\nENOENT: missing file\n    at internal stack",
-  });
+  const planned = plan(undefined, { isError: true, errorText: "\nENOENT: missing file\n    at internal stack" });
   expect(planned.summary).toBeUndefined();
   expect(planned.collapsedSummary).toMatchObject({ ...heading, outcome: "error" });
-  expect(planned.collapsedSummary.issues).toEqual([
-    expect.objectContaining({ severity: "error", message: "ENOENT: missing file" }),
-  ]);
+  expect(planned.collapsedSummary.issues).toEqual([expect.objectContaining({ severity: "error", message: "ENOENT: missing file" })]);
   const blank = plan(undefined, { isError: true, errorText: " \n " }).collapsedSummary;
   expect(blank.issues).toHaveLength(1);
   expect(Str.trim(blank.issues?.[0]?.message ?? "")).not.toBe("");

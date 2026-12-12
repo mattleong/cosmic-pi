@@ -2,12 +2,7 @@ import type { ExtensionCommandContext, ExtensionUIContext } from "@earendil-work
 import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import {
-  commandSessionFixture,
-  deferredPromise,
-  extensionContextFixture,
-  recordingExtensionHost,
-} from "pi-cosmic-core/testing";
+import { commandSessionFixture, deferredPromise, extensionContextFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
 import { registerSubagentManagerCommand } from "../src/settings/controller.ts";
 import { subagentCommandActionsFixture } from "./fixtures/profile-settings-inspection.ts";
@@ -16,16 +11,10 @@ const harness = (wait: Promise<void> = Promise.resolve()) => {
   const host = recordingExtensionHost();
   const notify = vi.fn<ExtensionUIContext["notify"]>();
   const { ctx, authority, ...session } = commandSessionFixture(notify);
-  const openProfileDashboard = vi.fn<
-    typeof import("../src/settings/profile-dashboard.ts").openProfileDashboard
-  >(() => Promise.resolve());
-  const settingsHandler = vi.fn<(args: string, ctx: ExtensionCommandContext) => Promise<void>>(() =>
-    Promise.resolve(),
-  );
+  const openProfileDashboard = vi.fn<typeof import("../src/settings/profile-dashboard.ts").openProfileDashboard>(() => Promise.resolve());
+  const settingsHandler = vi.fn<(args: string, ctx: ExtensionCommandContext) => Promise<void>>(() => Promise.resolve());
   const runDoctor = vi.fn<(ctx: ExtensionCommandContext) => Promise<[]>>(() => Promise.resolve([]));
-  const showDoctorReport = vi.fn<
-    typeof import("../src/settings/doctor-report.ts").showDoctorReport
-  >(() => Promise.resolve());
+  const showDoctorReport = vi.fn<typeof import("../src/settings/doctor-report.ts").showDoctorReport>(() => Promise.resolve());
   const entered = deferredPromise();
   const modules = {
     profiles: vi.fn(() => {
@@ -34,31 +23,15 @@ const harness = (wait: Promise<void> = Promise.resolve()) => {
     }),
     settings: vi.fn(() => {
       entered.resolve();
-      return wait.then(() => ({
-        subagentSettingsSubcommand: () => ({
-          name: "settings",
-          description: "Settings",
-          handler: settingsHandler,
-        }),
-      }));
+      return wait.then(() => ({ subagentSettingsSubcommand: () => ({ name: "settings", description: "Settings", handler: settingsHandler }) }));
     }),
     doctor: vi.fn(() => {
       entered.resolve();
       return wait.then(() => ({ showDoctorReport }));
     }),
   };
-  const openActivity = vi.fn<(signal?: AbortSignal) => Promise<boolean>>(() =>
-    Promise.resolve(false),
-  );
-  registerSubagentManagerCommand(
-    host.pi,
-    subagentCommandActionsFixture({
-      ...authority,
-      openActivity,
-      runDoctor,
-    }),
-    modules,
-  );
+  const openActivity = vi.fn<(signal?: AbortSignal) => Promise<boolean>>(() => Promise.resolve(false));
+  registerSubagentManagerCommand(host.pi, subagentCommandActionsFixture({ ...authority, openActivity, runDoctor }), modules);
   const command = host.commands.get("subagents");
   if (!command) throw new Error("Missing subagents command");
   return {
@@ -85,81 +58,54 @@ describe("lazy /subagents command implementations", () => {
       const h = harness();
       yield* Effect.promise(() => h.run("help"));
       expect(h.notify).toHaveBeenCalledWith(expect.any(String), "info");
-      const settings = yield* Effect.promise(() =>
-        Promise.resolve(h.command.getArgumentCompletions?.("settings project delegation ")),
-      );
-      expect(
-        Arr.some(
-          settings ?? [],
-          (choice) => choice.value === "settings project delegation encouraged",
-        ),
-      ).toBe(true);
-      const profiles = yield* Effect.promise(() =>
-        Promise.resolve(h.command.getArgumentCompletions?.("profiles work")),
-      );
+      const settings = yield* Effect.promise(() => Promise.resolve(h.command.getArgumentCompletions?.("settings project delegation ")));
+      expect(Arr.some(settings ?? [], (choice) => choice.value === "settings project delegation encouraged")).toBe(true);
+      const profiles = yield* Effect.promise(() => Promise.resolve(h.command.getArgumentCompletions?.("profiles work")));
       expect(Arr.some(profiles ?? [], (choice) => choice.value === "profiles worker")).toBe(true);
-      for (const load of [h.modules.profiles, h.modules.settings, h.modules.doctor])
-        expect(load).not.toHaveBeenCalled();
+      for (const load of [h.modules.profiles, h.modules.settings, h.modules.doctor]) expect(load).not.toHaveBeenCalled();
       for (const args of COMMANDS) yield* Effect.promise(() => h.run(args));
-      expect(h.openProfileDashboard).toHaveBeenCalledWith(h.ctx, expect.anything(), {
-        initialProfile: "worker",
-        initialFocus: "fields",
-      });
+      expect(h.openProfileDashboard).toHaveBeenCalledWith(h.ctx, expect.anything(), { initialProfile: "worker", initialFocus: "fields" });
       expect(h.settingsHandler).toHaveBeenCalledWith("delegation encouraged", h.ctx);
       expect(h.runDoctor).toHaveBeenCalledWith(h.ctx);
     }),
   );
 
   for (const args of COMMANDS)
-    it.effect.each([
-      "shutdown",
-      "replacement",
-      "abort",
-      "abort-cleared",
-      "abort-replaced",
-    ] as const)(`does not invoke ${args} after %s during loading`, (reason) =>
-      Effect.gen(function* () {
-        const pending = deferredPromise();
-        const h = harness(pending.promise);
-        const running = h.run(args);
-        yield* Effect.promise(() => h.entered.promise);
-        h.retire(reason);
-        pending.resolve();
-        yield* Effect.promise(() => running);
-        for (const action of [h.openProfileDashboard, h.settingsHandler, h.runDoctor])
-          expect(action).not.toHaveBeenCalled();
-        expect(h.notify).not.toHaveBeenCalled();
-        if (reason === "replacement") {
-          yield* Effect.promise(() => h.run(args));
-          expect(
-            h.openProfileDashboard.mock.calls.length +
-              h.settingsHandler.mock.calls.length +
-              h.runDoctor.mock.calls.length,
-          ).toBe(1);
-        }
-      }),
-    );
-
-  for (const args of COMMANDS)
-    it.effect(
-      `retains the admitted signal through ${args} execution after the getter changes`,
-      () =>
+    it.effect.each(["shutdown", "replacement", "abort", "abort-cleared", "abort-replaced"] as const)(
+      `does not invoke ${args} after %s during loading`,
+      (reason) =>
         Effect.gen(function* () {
           const pending = deferredPromise();
           const h = harness(pending.promise);
           const running = h.run(args);
           yield* Effect.promise(() => h.entered.promise);
-          h.setSignal(new AbortController().signal);
+          h.retire(reason);
           pending.resolve();
           yield* Effect.promise(() => running);
-          const invocation =
-            h.openProfileDashboard.mock.calls[0]?.[0] ??
-            h.settingsHandler.mock.calls[0]?.[1] ??
-            h.runDoctor.mock.calls[0]?.[0];
-          expect(invocation?.signal).toBe(h.originalSignal);
-          h.retire("abort-cleared");
-          expect(invocation?.signal?.aborted).toBe(true);
+          for (const action of [h.openProfileDashboard, h.settingsHandler, h.runDoctor]) expect(action).not.toHaveBeenCalled();
+          expect(h.notify).not.toHaveBeenCalled();
+          if (reason === "replacement") {
+            yield* Effect.promise(() => h.run(args));
+            expect(h.openProfileDashboard.mock.calls.length + h.settingsHandler.mock.calls.length + h.runDoctor.mock.calls.length).toBe(1);
+          }
         }),
+    );
+
+  for (const args of COMMANDS)
+    it.effect(`retains the admitted signal through ${args} execution after the getter changes`, () =>
+      Effect.gen(function* () {
+        const pending = deferredPromise();
+        const h = harness(pending.promise);
+        const running = h.run(args);
+        yield* Effect.promise(() => h.entered.promise);
+        h.setSignal(new AbortController().signal);
+        pending.resolve();
+        yield* Effect.promise(() => running);
+        const invocation = h.openProfileDashboard.mock.calls[0]?.[0] ?? h.settingsHandler.mock.calls[0]?.[1] ?? h.runDoctor.mock.calls[0]?.[0];
+        expect(invocation?.signal).toBe(h.originalSignal);
+        h.retire("abort-cleared");
+        expect(invocation?.signal?.aborted).toBe(true);
+      }),
     );
 
   it.effect("opens Activity and explains when Activity is unavailable", () =>
@@ -174,20 +120,18 @@ describe("lazy /subagents command implementations", () => {
     }),
   );
 
-  it.effect.each(["shutdown", "abort-cleared", "abort-replaced"] as const)(
-    "does not report missing Activity after %s while Activity opens",
-    (reason) =>
-      Effect.gen(function* () {
-        const pending = deferredPromise<boolean>();
-        const h = harness();
-        h.openActivity.mockImplementationOnce(() => pending.promise);
-        const running = h.run("");
-        expect(h.openActivity).toHaveBeenCalledWith(h.originalSignal);
-        h.retire(reason);
-        pending.resolve(false);
-        yield* Effect.promise(() => running);
-        expect(h.notify).not.toHaveBeenCalled();
-      }),
+  it.effect.each(["shutdown", "abort-cleared", "abort-replaced"] as const)("does not report missing Activity after %s while Activity opens", (reason) =>
+    Effect.gen(function* () {
+      const pending = deferredPromise<boolean>();
+      const h = harness();
+      h.openActivity.mockImplementationOnce(() => pending.promise);
+      const running = h.run("");
+      expect(h.openActivity).toHaveBeenCalledWith(h.originalSignal);
+      h.retire(reason);
+      pending.resolve(false);
+      yield* Effect.promise(() => running);
+      expect(h.notify).not.toHaveBeenCalled();
+    }),
   );
 
   it.effect("preserves doctor failure feedback and retries loading on a later invocation", () =>
@@ -244,14 +188,7 @@ describe("lazy /subagents command implementations", () => {
       );
       expect(failed).toBe(failure);
       const rpc = harness();
-      yield* Effect.promise(() =>
-        Promise.resolve(
-          rpc.command.handler(
-            "",
-            extensionContextFixture({ mode: "rpc", hasUI: true, ui: { notify: rpc.notify } }),
-          ),
-        ),
-      );
+      yield* Effect.promise(() => Promise.resolve(rpc.command.handler("", extensionContextFixture({ mode: "rpc", hasUI: true, ui: { notify: rpc.notify } }))));
       expect(rpc.openActivity).not.toHaveBeenCalled();
       expect(rpc.notify).toHaveBeenCalledWith(expect.any(String), "warning");
     }),

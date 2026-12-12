@@ -1,17 +1,12 @@
 import { EventEmitter, once } from "node:events";
 import { assert, describe, expect, it, vi } from "vitest";
-import {
-  attachBoundedLineParser,
-  OVERSIZED_LINE_PREFIX_BYTES,
-  type OversizedLine,
-} from "../src/boundary/bounded-line-parser.ts";
+import { attachBoundedLineParser, OVERSIZED_LINE_PREFIX_BYTES, type OversizedLine } from "../src/boundary/bounded-line-parser.ts";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
 const inputStream = () => {
   const events = new EventEmitter();
-  const write = (data: Buffer | string) =>
-    events.emit("data", Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8"));
+  const write = (data: Buffer | string) => events.emit("data", Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8"));
   return Object.assign(events, {
     write,
     end: (data?: Buffer | string) => {
@@ -57,8 +52,7 @@ describe("bounded child line parser", () => {
     const body = Fn.pipe("x", Str.repeat(10 * 1024));
     const line = `{"type":"agent_end","messages":["${body}"],"willRetry":true}`;
     stream.write(`first\n${Fn.pipe(line, Str.slice(0, 3_000))}`);
-    for (let offset = 3_000; offset < line.length; offset += 1_000)
-      stream.write(Fn.pipe(line, Str.slice(offset, offset + 1_000)));
+    for (let offset = 3_000; offset < line.length; offset += 1_000) stream.write(Fn.pipe(line, Str.slice(offset, offset + 1_000)));
     stream.write('\r\n{"type":"agent_settled"}\n');
 
     expect(lines).toEqual(["first", '{"type":"agent_settled"}']);

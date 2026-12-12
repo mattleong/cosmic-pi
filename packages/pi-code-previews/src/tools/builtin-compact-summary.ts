@@ -4,16 +4,8 @@ import { codePreviewPerformanceConfig, codePreviewSettings } from "../config/sta
 import { hostContainer, hostObject, ownField } from "../shared/untrusted-value";
 import { getCodePreviewBeforeWrite, isKnownNewWrite } from "../write/preview-execution";
 import type { CompactSummary, CompactSummaryProvider } from "./compact-summary";
-import {
-  projectBuiltinCompactSummary,
-  type BuiltinCompactPolicy,
-  type BuiltinBeforeWrite,
-} from "./builtin-projection";
-import {
-  builtinSubjectIsPath,
-  describeBuiltinCompactSubject,
-  type BuiltinCompactTool,
-} from "./builtin-subject";
+import { projectBuiltinCompactSummary, type BuiltinCompactPolicy, type BuiltinBeforeWrite } from "./builtin-projection";
+import { builtinSubjectIsPath, describeBuiltinCompactSubject, type BuiltinCompactTool } from "./builtin-subject";
 import { OUTPUT_TRUNCATED } from "./builtin-issues";
 import { isTruncated } from "./data/results";
 
@@ -38,13 +30,7 @@ export function createBuiltinCompactSummary<TArgs, TDetails, TState>(
     const content = ownField(input, "content");
     if (isKnownNewWrite(before, hostContainer(result.details))) beforeWrite = { kind: "new" };
     else if (before !== undefined)
-      beforeWrite = {
-        kind: "snapshot",
-        value: before,
-        ...(Predicate.isString(content) && {
-          counts: { detail: writeResultDetail(before, content) },
-        }),
-      };
+      beforeWrite = { kind: "snapshot", value: before, ...(Predicate.isString(content) && { counts: { detail: writeResultDetail(before, content) } }) };
   }
   const projected = projectBuiltinCompactSummary(tool, {
     ...captureBuiltinCompactPolicy(),
@@ -55,13 +41,7 @@ export function createBuiltinCompactSummary<TArgs, TDetails, TState>(
     isError: context.isError,
     beforeWrite,
   });
-  if (
-    projected ||
-    phase !== "settled" ||
-    context.isError ||
-    !isTruncated(hostObject(result?.details))
-  )
-    return projected;
+  if (projected || phase !== "settled" || context.isError || !isTruncated(hostObject(result?.details))) return projected;
   return {
     subject: describeBuiltinCompactSubject(tool, input, context.cwd),
     ...(builtinSubjectIsPath(tool) ? { pathSubject: true } : { commandSubject: true }),

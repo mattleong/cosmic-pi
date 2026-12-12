@@ -7,10 +7,7 @@ export interface PreviewHostTools {
   readonly previewSource: SourceInfo | undefined;
 }
 
-export function capturePreviewHostTools(
-  pi: ExtensionAPI,
-  anchorCommand = "code-previews",
-): PreviewHostTools {
+export function capturePreviewHostTools(pi: ExtensionAPI, anchorCommand = "code-previews"): PreviewHostTools {
   const tools = new Map<string, ToolInfo>();
   const repeated = new Set<string>();
   for (const tool of pi.getAllTools()) {
@@ -20,16 +17,10 @@ export function capturePreviewHostTools(
   for (const name of repeated) tools.delete(name);
   const commands = pi.getCommands();
   const managers = Arr.filter(commands, (command) => command.name === "mcp");
-  const anchors = Arr.filter(
-    commands,
-    (command) => command.name === anchorCommand && command.source === "extension",
-  );
+  const anchors = Arr.filter(commands, (command) => command.name === anchorCommand && command.source === "extension");
   return {
     tools,
     previewSource: anchors.length === 1 ? anchors[0]?.sourceInfo : undefined,
-    nativeManager:
-      managers.length === 1 &&
-      managers[0]?.sourceInfo?.source === "builtin" &&
-      managers[0]?.sourceInfo?.path === "builtin:mcp",
+    nativeManager: managers.length === 1 && managers[0]?.sourceInfo?.source === "builtin" && managers[0]?.sourceInfo?.path === "builtin:mcp",
   };
 }

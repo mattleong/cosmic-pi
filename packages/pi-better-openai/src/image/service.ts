@@ -36,32 +36,24 @@ import {
 
 const CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses";
 
-const resolveModel = (
-  params: Pick<ToolParams, "model">,
-  ctx: ExtensionContext,
-  cfg: ResolvedConfig,
-): string => {
+const resolveModel = (params: Pick<ToolParams, "model">, ctx: ExtensionContext, cfg: ResolvedConfig): string => {
   const requested = params.model === undefined ? undefined : Str.trim(params.model);
   if (requested) {
     const unqualified = Arr.lastNonEmpty(Str.split(requested, "/"));
     return unqualified.length > 0 ? unqualified : requested;
   }
   const currentModel = ctx.model;
-  return currentModel?.provider === "openai-codex"
-    ? (currentModel.id ?? cfg.image.defaultModel)
-    : cfg.image.defaultModel;
+  return currentModel?.provider === "openai-codex" ? (currentModel.id ?? cfg.image.defaultModel) : cfg.image.defaultModel;
 };
 
 // Direct callers get the tool's own argument preparation: blanks are absent and errors name the field.
 const prepareToolParams = (params: ToolParams) =>
   Effect.try({
     try: () => prepareImageArguments(params),
-    catch: (error) =>
-      fail("params", Predicate.isError(error) ? error.message : "Invalid OpenAI image parameters."),
+    catch: (error) => fail("params", Predicate.isError(error) ? error.message : "Invalid OpenAI image parameters."),
   });
 
-const readHost = <A>(field: string, read: () => A) =>
-  Effect.try({ try: read, catch: failWith("context", `Unable to read the Pi ${field}.`) });
+const readHost = <A>(field: string, read: () => A) => Effect.try({ try: read, catch: failWith("context", `Unable to read the Pi ${field}.`) });
 
 type ImageProgress = (stage: ImageStage) => void;
 
@@ -70,141 +62,99 @@ interface OpenAIImageServiceOptions {
   readonly config: () => ResolvedConfig | undefined;
 }
 
-export class OpenAIImageService extends Context.Service<OpenAIImageService>()(
-  "pi-better-openai/image/service/OpenAIImageService",
-  {
-    make: Effect.fn("OpenAIImageService.make")(function* (options: OpenAIImageServiceOptions) {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const http = yield* StreamingHttpClient;
-      const safeFile = yield* SafeFile;
-      const sharp = yield* SharpAdapter;
-      const agentDir = yield* AgentDirectory;
-      const customSaveDir = yield* Config.option(Config.String("PI_IMAGE_SAVE_DIR"));
-      const home = Option.getOrUndefined(yield* Config.option(Config.String("HOME")));
-      const saveTargetFor = (save: ImageSaveMode, cwd: string, requested?: string) => {
-        if (save === "none") return undefined;
-        if (save === "project")
-          return { directory: path.join(cwd, CONFIG_DIR_NAME, "generated-images"), root: cwd };
-        if (save === "global")
-          return { directory: path.join(agentDir, "generated-images"), root: agentDir };
-        const custom =
-          Str.trim(requested ?? "") || Option.getOrUndefined(Option.map(customSaveDir, Str.trim));
-        if (!custom) return undefined;
-        if (custom === "~")
-          return home === undefined ? undefined : { directory: home, root: undefined };
-        if (Fn.pipe(custom, Str.startsWith("~/")))
-          return home
-            ? { directory: path.resolve(home, Fn.pipe(custom, Str.slice(2))), root: undefined }
-            : undefined;
-        return { directory: path.resolve(cwd, custom), root: undefined };
-      };
+export class OpenAIImageService extends Context.Service<OpenAIImageService>()("pi-better-openai/image/service/OpenAIImageService", {
+  make: Effect.fn("OpenAIImageService.make")(function* (options: OpenAIImageServiceOptions) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const http = yield* StreamingHttpClient;
+    const safeFile = yield* SafeFile;
+    const sharp = yield* SharpAdapter;
+    const agentDir = yield* AgentDirectory;
+    const customSaveDir = yield* Config.option(Config.String("PI_IMAGE_SAVE_DIR"));
+    const home = Option.getOrUndefined(yield* Config.option(Config.String("HOME")));
+    const saveTargetFor = (save: ImageSaveMode, cwd: string, requested?: string) => {
+      if (save === "none") return undefined;
+      if (save === "project") return { directory: path.join(cwd, CONFIG_DIR_NAME, "generated-images"), root: cwd };
+      if (save === "global") return { directory: path.join(agentDir, "generated-images"), root: agentDir };
+      const custom = Str.trim(requested ?? "") || Option.getOrUndefined(Option.map(customSaveDir, Str.trim));
+      if (!custom) return undefined;
+      if (custom === "~") return home === undefined ? undefined : { directory: home, root: undefined };
+      if (Fn.pipe(custom, Str.startsWith("~/"))) return home ? { directory: path.resolve(home, Fn.pipe(custom, Str.slice(2))), root: undefined } : undefined;
+      return { directory: path.resolve(cwd, custom), root: undefined };
+    };
 
-      const readInputs = imageInputReader({ fs, path, safeFile, sharp });
-      const { validatedGeneratedImage, persistImage } = imageOutput({ fs, path, sharp });
-      const generate = Effect.fn("OpenAIImage.generate")(function* (
-        rawParams: ToolParams,
-        ctx: ExtensionContext,
-        cfg: ResolvedConfig | undefined,
-        progress: ImageProgress | undefined,
-      ) {
-        const params = yield* prepareToolParams(rawParams);
-        if (!cfg) return yield* fail("config", "Better OpenAI session has not started.");
-        if (!cfg.image.enabled)
-          return yield* fail("config", "Image generation is off: turn it on in /openai settings.");
-        const cwd = yield* readHost("working directory", () => ctx.cwd);
-        const model = yield* readHost("model context", () => resolveModel(params, ctx, cfg));
-        const modelRegistry = yield* readHost("model registry", () => ctx.modelRegistry);
-        const {
-          prompt,
-          imageModel = DEFAULT_IMAGE_MODEL,
-          action = "auto",
-          outputFormat = cfg.image.outputFormat,
-          save = cfg.image.defaultSave,
-        } = params;
-        const saveTarget = saveTargetFor(save, cwd, params.saveDir);
-        if (save === "custom" && !saveTarget)
-          return yield* fail("save", "save=custom requires saveDir or PI_IMAGE_SAVE_DIR.");
-        const credentials = yield* getCodexCredentials({ modelRegistry });
-        if (!credentials)
-          return yield* fail(
-            "auth",
-            "Missing openai-codex OAuth credentials. Run /login openai-codex.",
-          );
-        const inputs = yield* readInputs(params.images, cwd);
-        progress?.("generating");
-        const response = yield* http
-          .requestJsonRawBytes(
-            {
-              url: CODEX_RESPONSES_URL,
-              method: "POST",
-              headers: {
-                authorization: `Bearer ${Redacted.value(credentials.accessToken)}`,
-                "chatgpt-account-id": credentials.accountId,
-                "OpenAI-Beta": "responses=experimental",
-                accept: "text/event-stream",
-                originator: "codex_cli_rs",
-                "User-Agent": "codex_cli_rs/0.0.0 (pi-better-openai)",
-              },
+    const readInputs = imageInputReader({ fs, path, safeFile, sharp });
+    const { validatedGeneratedImage, persistImage } = imageOutput({ fs, path, sharp });
+    const generate = Effect.fn("OpenAIImage.generate")(function* (
+      rawParams: ToolParams,
+      ctx: ExtensionContext,
+      cfg: ResolvedConfig | undefined,
+      progress: ImageProgress | undefined,
+    ) {
+      const params = yield* prepareToolParams(rawParams);
+      if (!cfg) return yield* fail("config", "Better OpenAI session has not started.");
+      if (!cfg.image.enabled) return yield* fail("config", "Image generation is off: turn it on in /openai settings.");
+      const cwd = yield* readHost("working directory", () => ctx.cwd);
+      const model = yield* readHost("model context", () => resolveModel(params, ctx, cfg));
+      const modelRegistry = yield* readHost("model registry", () => ctx.modelRegistry);
+      const { prompt, imageModel = DEFAULT_IMAGE_MODEL, action = "auto", outputFormat = cfg.image.outputFormat, save = cfg.image.defaultSave } = params;
+      const saveTarget = saveTargetFor(save, cwd, params.saveDir);
+      if (save === "custom" && !saveTarget) return yield* fail("save", "save=custom requires saveDir or PI_IMAGE_SAVE_DIR.");
+      const credentials = yield* getCodexCredentials({ modelRegistry });
+      if (!credentials) return yield* fail("auth", "Missing openai-codex OAuth credentials. Run /login openai-codex.");
+      const inputs = yield* readInputs(params.images, cwd);
+      progress?.("generating");
+      const response = yield* http
+        .requestJsonRawBytes(
+          {
+            url: CODEX_RESPONSES_URL,
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${Redacted.value(credentials.accessToken)}`,
+              "chatgpt-account-id": credentials.accountId,
+              "OpenAI-Beta": "responses=experimental",
+              accept: "text/event-stream",
+              originator: "codex_cli_rs",
+              "User-Agent": "codex_cli_rs/0.0.0 (pi-better-openai)",
             },
-            ImageRequestSchema,
-            buildImageRequest({ prompt, model, imageModel, action, outputFormat, images: inputs }),
-          )
-          .pipe(
-            Effect.mapError(() => generationFailure("request", "OpenAI couldn't be reached.")),
-            Effect.withSpan("pi-better-openai.image.request"),
-          );
-        if (response.status < 200 || response.status >= 300)
-          return yield* httpFailure(response.status, response.rawBody);
-        const parsed = yield* parseImageSse(response.rawBody).pipe(
-          Effect.withSpan("pi-better-openai.image.stream"),
+          },
+          ImageRequestSchema,
+          buildImageRequest({ prompt, model, imageModel, action, outputFormat, images: inputs }),
+        )
+        .pipe(
+          Effect.mapError(() => generationFailure("request", "OpenAI couldn't be reached.")),
+          Effect.withSpan("pi-better-openai.image.request"),
         );
-        progress?.("validating");
-        const validated = yield* validatedGeneratedImage(parsed, outputFormat).pipe(
-          Effect.withSpan("pi-better-openai.image.convert"),
+      if (response.status < 200 || response.status >= 300) return yield* httpFailure(response.status, response.rawBody);
+      const parsed = yield* parseImageSse(response.rawBody).pipe(Effect.withSpan("pi-better-openai.image.stream"));
+      progress?.("validating");
+      const validated = yield* validatedGeneratedImage(parsed, outputFormat).pipe(Effect.withSpan("pi-better-openai.image.convert"));
+      let savedPath: string | undefined;
+      if (saveTarget) {
+        progress?.("saving");
+        savedPath = yield* persistImage(saveTarget.directory, saveTarget.root, validated.bytes, validated.outputFormat, validated.id).pipe(
+          Effect.withSpan("pi-better-openai.image.write"),
         );
-        let savedPath: string | undefined;
-        if (saveTarget) {
-          progress?.("saving");
-          savedPath = yield* persistImage(
-            saveTarget.directory,
-            saveTarget.root,
-            validated.bytes,
-            validated.outputFormat,
-            validated.id,
-          ).pipe(Effect.withSpan("pi-better-openai.image.write"));
-        }
-        const { bytes: _bytes, ...image } = validated;
-        const result: CodexImageResult = {
-          ...image,
-          prompt,
-          ...(savedPath !== undefined && { savedPath }),
-          model,
-          imageModel,
-          action,
-        };
-        return result;
+      }
+      const { bytes: _bytes, ...image } = validated;
+      const result: CodexImageResult = { ...image, prompt, ...(savedPath !== undefined && { savedPath }), model, imageModel, action };
+      return result;
+    });
+    const safeGenerate = (params: ToolParams, progress?: ImageProgress) =>
+      Effect.suspend(() => {
+        const ctx = MutableRef.get(options.context);
+        const cfg = options.config();
+        const timeoutMs = cfg?.image.timeoutMs ?? DEFAULT_IMAGE_CONFIG.timeoutMs;
+        return generate(params, ctx, cfg, progress).pipe(
+          Effect.timeoutOrElse({
+            duration: timeoutMs,
+            orElse: () => generationFailure("timeout", `OpenAI didn't finish within ${formatDuration(timeoutMs)}.`),
+          }),
+        );
       });
-      const safeGenerate = (params: ToolParams, progress?: ImageProgress) =>
-        Effect.suspend(() => {
-          const ctx = MutableRef.get(options.context);
-          const cfg = options.config();
-          const timeoutMs = cfg?.image.timeoutMs ?? DEFAULT_IMAGE_CONFIG.timeoutMs;
-          return generate(params, ctx, cfg, progress).pipe(
-            Effect.timeoutOrElse({
-              duration: timeoutMs,
-              orElse: () =>
-                generationFailure(
-                  "timeout",
-                  `OpenAI didn't finish within ${formatDuration(timeoutMs)}.`,
-                ),
-            }),
-          );
-        });
-      return { generate: safeGenerate };
-    }),
-  },
-) {
+    return { generate: safeGenerate };
+  }),
+}) {
   static layer(options: OpenAIImageServiceOptions) {
     return Layer.effect(this, this.make(options));
   }

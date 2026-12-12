@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  projectBuiltinCompactSummary,
-  type BuiltinCompactProjectionInput,
-} from "../../src/tools/builtin-projection";
+import { projectBuiltinCompactSummary, type BuiltinCompactProjectionInput } from "../../src/tools/builtin-projection";
 import type { BuiltinCompactTool } from "../../src/tools/builtin-subject";
 import { issueMessageStyleProblems } from "../../src/testing/issue-messages";
 import type { CompactIssue } from "../../src/tools/compact-issues";
@@ -40,37 +37,21 @@ describe("builtin issue style", () => {
       failed("read", "ENOENT: no such file or directory, open '/workspace/a.ts'"),
       failed("read", "EACCES: permission denied, open '/workspace/a.ts'"),
       failed("read", "Offset 401 is beyond end of file (20 lines total)"),
-      failed(
-        "edit",
-        "Could not find the exact text in /workspace/a.ts. The old text must match exactly including all whitespace and newlines.",
-      ),
-      failed(
-        "edit",
-        "Found 2 occurrences of the text in /workspace/a.ts. The text must be unique. Please provide more context to make it unique.",
-      ),
+      failed("edit", "Could not find the exact text in /workspace/a.ts. The old text must match exactly including all whitespace and newlines."),
+      failed("edit", "Found 2 occurrences of the text in /workspace/a.ts. The text must be unique. Please provide more context to make it unique."),
       failed("write", "Error: Could not write file.\n  at stack"),
       projectBuiltinCompactSummary("bash", { ...base, args: { command: "rm -rf build" } }),
-      projectBuiltinCompactSummary("write", {
-        ...base,
-        args: {
-          path: "a.env",
-          content: "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-        },
-      }),
+      projectBuiltinCompactSummary("write", { ...base, args: { path: "a.env", content: "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" } }),
     ];
     const issues = Arr.flatMap(summaries, (summary) => summary?.issues ?? []);
     expect(issues.length).toBeGreaterThanOrEqual(summaries.length);
-    for (const { message } of issues)
-      expect(issueMessageStyleProblems(message), message).toEqual([]);
+    for (const { message } of issues) expect(issueMessageStyleProblems(message), message).toEqual([]);
   });
 });
 
 describe("builtin failure classification", () => {
   it("classifies only the terminal shell status and adds one bounded cause line", () => {
-    const exit = failed(
-      "bash",
-      "SOURCE_SNIPPET\nError: diagnostic\n  at stack\nCommand exited with code 7",
-    );
+    const exit = failed("bash", "SOURCE_SNIPPET\nError: diagnostic\n  at stack\nCommand exited with code 7");
     expect(exit?.outcome).toBe("error");
     expect(exit?.issues).toMatchObject([{ severity: "error", code: "shell-exit" }]);
     expect(exit?.issues?.[0]?.message).toMatch(/7.*diagnostic/u);
@@ -80,10 +61,7 @@ describe("builtin failure classification", () => {
     for (const [output, cause] of [
       [" FAIL  tests/a.test.ts > adds\n Test Files  1 failed (1)", "FAIL tests/a.test.ts > adds"],
       ["Traceback (most recent call last):\nValueError: bad input", "bad input"],
-      [
-        "src/auth/token.ts(42,7): error TS2322: Type 'x' is not assignable",
-        "token.ts:42 Type 'x' is not assignable",
-      ],
+      ["src/auth/token.ts(42,7): error TS2322: Type 'x' is not assignable", "token.ts:42 Type 'x' is not assignable"],
       ["error[E0308]: mismatched types", "mismatched types"],
       ["npm ERR! code ELIFECYCLE\n ELIFECYCLE  Test failed.", undefined],
       ["Found 0 errors. Watching for file changes.", undefined],
@@ -107,16 +85,11 @@ describe("builtin failure classification", () => {
       expect(issueMessageStyleProblems(message)).toEqual([]);
       expect(message).not.toContain(diagnostic);
     }
-    expect(firstShellIssueMessage("Error: out of heap\nCommand exited with code 137")).toContain(
-      "out of heap",
-    );
+    expect(firstShellIssueMessage("Error: out of heap\nCommand exited with code 137")).toContain("out of heap");
     const secret = firstShellIssueMessage("error: token=hunter2secret\nCommand exited with code 1");
     expect(secret).not.toContain("hunter2secret");
     expect(secret).toContain("[REDACTED]");
-    expect(
-      firstShellIssueMessage(`error: ${Fn.pipe("x", Str.repeat(200))}\nCommand exited with code 1`)
-        ?.length,
-    ).toBeLessThanOrEqual(70);
+    expect(firstShellIssueMessage(`error: ${Fn.pipe("x", Str.repeat(200))}\nCommand exited with code 1`)?.length).toBeLessThanOrEqual(70);
     const timeout = failed("bash", "partial output\nCommand timed out after 30 seconds")?.issues;
     expect(timeout).toMatchObject([{ severity: "error", code: "shell-timeout" }]);
     expect(timeout?.[0]?.message).toContain("30 seconds");
@@ -130,15 +103,11 @@ describe("builtin failure classification", () => {
     expect(unknown?.outcome).toBe("error");
     expect(Arr.map(unknown?.issues ?? [], ({ code }) => code)).toEqual(["failure"]);
     expect(JSON.stringify(unknown)).not.toContain("unknown tail");
-    expect(failed("bash", "stdout\n\nCommand aborted")).toMatchObject({
-      outcome: "cancelled",
-      issues: [],
-    });
+    expect(failed("bash", "stdout\n\nCommand aborted")).toMatchObject({ outcome: "cancelled", issues: [] });
   });
 });
 
-const saveFailures = (issues: readonly CompactIssue[] | undefined) =>
-  Arr.filter(issues ?? [], ({ code }) => code === "output-save-failed");
+const saveFailures = (issues: readonly CompactIssue[] | undefined) => Arr.filter(issues ?? [], ({ code }) => code === "output-save-failed");
 
 describe("bash output that couldn't be saved", () => {
   const reason = "ENOSPC: no space left on device, write";
@@ -159,36 +128,25 @@ describe("bash output that couldn't be saved", () => {
     ]);
     const [failure] = saveFailures(summary?.issues);
     expect(failure?.detail).toContain("ENOSPC");
-    for (const { message, severity } of summary?.issues ?? [])
-      expect(issueMessageStyleProblems(message, { severity })).toEqual([]);
+    for (const { message, severity } of summary?.issues ?? []) expect(issueMessageStyleProblems(message, { severity })).toEqual([]);
   });
 
   it("a saved file keeps clipping informational", () => {
     const summary = projectBuiltinCompactSummary("bash", {
       ...base,
       ...bash,
-      result: {
-        content: [{ type: "text", text: "line 4" }],
-        details: { ...details, fullOutputError: "", fullOutputPath: "/tmp/pi-bash.log" },
-      },
+      result: { content: [{ type: "text", text: "line 4" }], details: { ...details, fullOutputError: "", fullOutputPath: "/tmp/pi-bash.log" } },
     });
     expect(summary?.outcome).toBe("success");
     expect(saveFailures(summary?.issues)).toEqual([]);
   });
 
   it("reports the save failure once for a failed command, from details or Pi's footer", () => {
-    const exited = failed("bash", `line 3\nline 4\n\n${footer}\n\nCommand exited with code 1`, {
-      ...bash,
-      result: { content: [], details },
-    });
+    const exited = failed("bash", `line 3\nline 4\n\n${footer}\n\nCommand exited with code 1`, { ...bash, result: { content: [], details } });
     expect(exited?.issues?.[0]).toMatchObject({ code: "shell-exit" });
     expect(saveFailures(exited?.issues)).toHaveLength(1);
     // A timeout is thrown, so its result has no details; the footer is the only evidence.
-    const timedOut = failed(
-      "bash",
-      `line 3\nline 4\n\n${footer}\n\nCommand timed out after 30 seconds`,
-      bash,
-    );
+    const timedOut = failed("bash", `line 3\nline 4\n\n${footer}\n\nCommand timed out after 30 seconds`, bash);
     expect(timedOut?.issues?.[0]).toMatchObject({ code: "shell-timeout" });
     const [failure, ...rest] = saveFailures(timedOut?.issues);
     expect(rest).toEqual([]);
@@ -205,26 +163,14 @@ describe("builtin projection policy", () => {
     });
     const warned = projectBuiltinCompactSummary("write", input);
     expect(warned?.outcome).toBe("warning");
-    expect(warned?.issues).toEqual([
-      expect.objectContaining({ severity: "warning", code: "possible-secrets" }),
-    ]);
-    expect(
-      projectBuiltinCompactSummary("write", { ...input, secretWarnings: false }),
-    ).toMatchObject({ outcome: "success", issues: [] });
+    expect(warned?.issues).toEqual([expect.objectContaining({ severity: "warning", code: "possible-secrets" })]);
+    expect(projectBuiltinCompactSummary("write", { ...input, secretWarnings: false })).toMatchObject({ outcome: "success", issues: [] });
   });
 });
 
 describe("path listing counts", () => {
-  const listed = (
-    tool: "find" | "ls",
-    text: string,
-    details: { readonly resultLimitReached?: number } = {},
-  ) =>
-    projectBuiltinCompactSummary(tool, {
-      ...base,
-      args: { path: ".", pattern: "*.ts" },
-      result: { content: [{ type: "text", text }], details },
-    })?.counters;
+  const listed = (tool: "find" | "ls", text: string, details: { readonly resultLimitReached?: number } = {}) =>
+    projectBuiltinCompactSummary(tool, { ...base, args: { path: ".", pattern: "*.ts" }, result: { content: [{ type: "text", text }], details } })?.counters;
 
   it("counts complete find and ls results", () => {
     expect(listed("find", "a.ts\nsrc/b.ts\n")?.[0]).toContain("2");

@@ -13,14 +13,7 @@ import type { ReportArchive } from "../../src/boundary/report-archive.ts";
 import type { WithRunLock } from "../../src/run/internal.ts";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import { view } from "../fixtures/run-view.ts";
-import {
-  backendHandleFixture,
-  gatedReportArchive,
-  makeRunContext,
-  runRecordFixture,
-  runningAssignment,
-  testSettlement,
-} from "./fixtures/run-context.ts";
+import { backendHandleFixture, gatedReportArchive, makeRunContext, runRecordFixture, runningAssignment, testSettlement } from "./fixtures/run-context.ts";
 import { yieldTurns } from "./fixtures/service-harness.ts";
 
 const REPORT = "Accepted supervisor report.";
@@ -29,11 +22,7 @@ const lateEvents: ReadonlyArray<BackendEvent> = [
   { type: "protocol_error", message: "Transport closed." },
 ];
 
-const settlementFixture = (
-  phase: "issuing" | "running",
-  archiveReport?: ReportArchive,
-  overrides?: Parameters<typeof makeRunContext>[0],
-) =>
+const settlementFixture = (phase: "issuing" | "running", archiveReport?: ReportArchive, overrides?: Parameters<typeof makeRunContext>[0]) =>
   Effect.gen(function* () {
     const context = yield* makeRunContext(overrides);
     const record = yield* runRecordFixture({
@@ -63,13 +52,8 @@ describe("report ownership while its file is saved", () => {
     it.effect(`keeps a settled report ahead of ${lateEvent.type} during its file save`, () =>
       Effect.gen(function* () {
         const gate = yield* gatedReportArchive;
-        const { record, settlement, handleEvent } = yield* settlementFixture(
-          "running",
-          gate.archive,
-        );
-        const settling = yield* settlement
-          .runSettledFromBackend(record, 1, { stopReason: "stop", text: REPORT })
-          .pipe(Effect.forkScoped);
+        const { record, settlement, handleEvent } = yield* settlementFixture("running", gate.archive);
+        const settling = yield* settlement.runSettledFromBackend(record, 1, { stopReason: "stop", text: REPORT }).pipe(Effect.forkScoped);
         yield* Deferred.await(gate.entered);
         const handling = yield* handleEvent(record, lateEvent).pipe(Effect.forkScoped);
         yield* yieldTurns(25);
@@ -80,15 +64,8 @@ describe("report ownership while its file is saved", () => {
         yield* Fiber.join(settling);
         yield* Fiber.join(handling);
 
-        expect(record.view).toMatchObject({
-          state: "completed",
-          finalText: REPORT,
-          reportGeneration: 1,
-          reportArchive: { path: "/archive/1.md" },
-        });
-        expect([...record.completionGenerations.values()]).toMatchObject([
-          { generation: 1, outcome: "completed", finalText: REPORT },
-        ]);
+        expect(record.view).toMatchObject({ state: "completed", finalText: REPORT, reportGeneration: 1, reportArchive: { path: "/archive/1.md" } });
+        expect([...record.completionGenerations.values()]).toMatchObject([{ generation: 1, outcome: "completed", finalText: REPORT }]);
         expect(gate.discarded).toEqual([]);
       }),
     );
@@ -120,9 +97,7 @@ describe("report ownership at assignment activation", () => {
             Effect.tap(() => {
               if (paused || record.view.state !== "completed") return Effect.void;
               paused = true;
-              return Deferred.succeed(committed, undefined).pipe(
-                Effect.andThen(Deferred.await(callerGate)),
-              );
+              return Deferred.succeed(committed, undefined).pipe(Effect.andThen(Deferred.await(callerGate)));
             }),
           );
         const settlement = testSettlement(context, {
@@ -154,25 +129,13 @@ describe("report ownership at assignment activation", () => {
         expect(record.view.state).toBe("starting");
         const confirmation =
           operation === "uncertain-resume"
-            ? assignments.retainUncertainAssignment(
-                record,
-                record.assignment.attemptToken,
-                "Resume outcome remains uncertain.",
-              )
-            : assignments
-                .submitPrompt(record, "Task", operation, record.assignment.attemptToken)
-                .pipe(Effect.asVoid);
+            ? assignments.retainUncertainAssignment(record, record.assignment.attemptToken, "Resume outcome remains uncertain.")
+            : assignments.submitPrompt(record, "Task", operation, record.assignment.attemptToken).pipe(Effect.asVoid);
         const confirming = yield* confirmation.pipe(Effect.forkScoped);
         yield* Effect.gen(function* () {
           yield* Deferred.await(committed);
-          expect(record.view).toMatchObject({
-            state: "completed",
-            finalText: REPORT,
-            reportGeneration: 1,
-          });
-          expect([...record.completionGenerations.values()]).toMatchObject([
-            { generation: 1, outcome: "completed", finalText: REPORT },
-          ]);
+          expect(record.view).toMatchObject({ state: "completed", finalText: REPORT, reportGeneration: 1 });
+          expect([...record.completionGenerations.values()]).toMatchObject([{ generation: 1, outcome: "completed", finalText: REPORT }]);
           expect(record.cleanupDisposition).toBe("pending");
           yield* yieldUntil(() => steps.noticesStarted);
           yield* yieldTurns(25);
@@ -192,11 +155,7 @@ describe("report ownership at assignment activation", () => {
           expect(record.completionGenerations.size).toBe(1);
         }).pipe(
           Effect.ensuring(
-            Effect.all([
-              Deferred.succeed(callerGate, undefined),
-              Deferred.succeed(noticesGate, undefined),
-              Deferred.succeed(cleanupGate, undefined),
-            ]),
+            Effect.all([Deferred.succeed(callerGate, undefined), Deferred.succeed(noticesGate, undefined), Deferred.succeed(cleanupGate, undefined)]),
           ),
         );
       }),
@@ -221,23 +180,11 @@ describe("report ownership at assignment activation", () => {
               return settlement.runStartedFromBackend(record, 1);
             }),
           ),
-        startPrompt: () =>
-          Effect.fail(
-            SubagentProcessError.make({
-              operation: "start",
-              code: "prompt_outcome_uncertain",
-              message: "Prompt response lost.",
-            }),
-          ),
+        startPrompt: () => Effect.fail(SubagentProcessError.make({ operation: "start", code: "prompt_outcome_uncertain", message: "Prompt response lost." })),
         activateAssignmentLocked: settlement.activateAssignmentLocked,
         replayAssignmentActivation: settlement.replayAssignmentActivation,
       });
-      const issued = yield* assignments.submitPrompt(
-        record,
-        "Task",
-        "start",
-        record.assignment.attemptToken,
-      );
+      const issued = yield* assignments.submitPrompt(record, "Task", "start", record.assignment.attemptToken);
       expect(issued).toMatchObject({ state: "completed", finalText: REPORT, reportGeneration: 1 });
       expect(record.completionGenerations.size).toBe(1);
     }),

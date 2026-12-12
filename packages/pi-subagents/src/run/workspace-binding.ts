@@ -7,29 +7,16 @@ import * as Str from "effect/String";
 import type { WorktreeCreateSetup, WriterWorkspaceMode } from "../config/schema.ts";
 import type { WorkspaceHandle, WorkspaceLaunch } from "../workspace/model.ts";
 import type { WorkspaceServiceContract } from "../workspace/service.ts";
-import {
-  guidedText,
-  type GuidedText,
-  invalidRequest as invalid,
-  type SubagentError,
-  withGuidance,
-} from "./errors.ts";
+import { guidedText, type GuidedText, invalidRequest as invalid, type SubagentError, withGuidance } from "./errors.ts";
 import { runLock, isCleanupOwed, type RunContext, type RunRecord } from "./internal.ts";
-import {
-  isActiveRunState,
-  type StartSubagentRequest,
-  type SubagentWorkspaceOutcome,
-} from "./model.ts";
+import { isActiveRunState, type StartSubagentRequest, type SubagentWorkspaceOutcome } from "./model.ts";
 import { runInSessionScope } from "./session-owned.ts";
 
 export interface LaunchSlot {
   readonly caller: string;
 }
 
-/**
- * A read-only or shared-checkout launch between its workspace checks and admission, keyed by its
- * target cwd.
- */
+/** A read-only or shared-checkout launch between its workspace checks and admission, keyed by its target cwd. */
 export interface LaunchReservation {
   readonly cwd: string;
   readonly caller: string;
@@ -38,10 +25,9 @@ export interface LaunchReservation {
 }
 
 /**
- * The directories destructive engine work changes outside the run lock. Until it ends, launches
- * there wait and resumes there refuse, so no run takes a tree it removes or sees a checkout it is
- * half-way through writing. Worktree launches need no exclusion: the engine's operation gate
- * queues their snapshots behind the work.
+ * The directories destructive engine work changes outside the run lock. Until it ends, launches there wait and resumes there refuse, so no run takes a tree it
+ * removes or sees a checkout it is half-way through writing. Worktree launches need no exclusion: the engine's operation gate queues their snapshots behind the
+ * work.
  */
 export interface WorkspaceExclusion {
   /** Discard and integration remove the workspace's trees. */
@@ -58,9 +44,8 @@ export interface RevisionHold {
 }
 
 /**
- * What this session knows about the engine's current revision. The engine record may hold a
- * frozen or prepared revision this session has no knowledge of; only a recorded preparation is
- * integrable.
+ * What this session knows about the engine's current revision. The engine record may hold a frozen or prepared revision this session has no knowledge of; only
+ * a recorded preparation is integrable.
  */
 export type RevisionKnowledge =
   | { readonly kind: "unreviewed" }
@@ -92,12 +77,7 @@ type WorkspaceBindingState =
   /** Acquired by a launch not yet admitted or refused; `slot` is its parent's direct-child slot. */
   | { readonly phase: "creating"; readonly slot: LaunchSlot | undefined }
   /** A revise call holds the binding for its successor; a refused successor keeps `knowledge`. */
-  | {
-      readonly phase: "revising";
-      readonly hold: RevisionHold;
-      readonly slot: LaunchSlot | undefined;
-      readonly knowledge: RevisionKnowledge;
-    }
+  | { readonly phase: "revising"; readonly hold: RevisionHold; readonly slot: LaunchSlot | undefined; readonly knowledge: RevisionKnowledge }
   /** Only the operation holding `token` is admitted; release restores `settled`. */
   | { readonly phase: "busy"; readonly token: symbol; readonly settled: SettledBindingState }
   | SettledBindingState;
@@ -105,8 +85,8 @@ type WorkspaceBindingState =
 export interface WorkspaceBinding {
   readonly handle: WorkspaceHandle;
   /**
-   * The request a revision successor extends; a successor's admission replaces it. An adopted
-   * orphan has none until its first successor: revise then launches its recorded `launch` afresh.
+   * The request a revision successor extends; a successor's admission replaces it. An adopted orphan has none until its first successor: revise then launches
+   * its recorded `launch` afresh.
    */
   request?: StartSubagentRequest;
   /** An adopted orphan's recorded launch, which its first revision successor is resolved from. */
@@ -116,18 +96,11 @@ export interface WorkspaceBinding {
   state: WorkspaceBindingState;
 }
 
-export const UNREVIEWED: SettledBindingState = {
-  phase: "idle",
-  knowledge: { kind: "unreviewed" },
-};
+export const UNREVIEWED: SettledBindingState = { phase: "idle", knowledge: { kind: "unreviewed" } };
 
 /** The settled state, looking through an operation's hold; undefined during launch or revision. */
 export const settledState = ({ state }: WorkspaceBinding): SettledBindingState | undefined =>
-  state.phase === "busy"
-    ? state.settled
-    : state.phase === "creating" || state.phase === "revising"
-      ? undefined
-      : state;
+  state.phase === "busy" ? state.settled : state.phase === "creating" || state.phase === "revising" ? undefined : state;
 
 /** Replaces the settled state, keeping any operation's hold. */
 export const settleBinding = (binding: WorkspaceBinding, next: SettledBindingState) => {
@@ -142,13 +115,9 @@ export const revisionKnowledge = (binding: WorkspaceBinding): RevisionKnowledge 
 };
 
 /** Updates what an idle or held binding knows about its revision. */
-export const updateKnowledge = (
-  binding: WorkspaceBinding,
-  update: (knowledge: RevisionKnowledge) => RevisionKnowledge,
-) => {
+export const updateKnowledge = (binding: WorkspaceBinding, update: (knowledge: RevisionKnowledge) => RevisionKnowledge) => {
   const settled = settledState(binding);
-  if (settled?.phase === "idle")
-    settleBinding(binding, { phase: "idle", knowledge: update(settled.knowledge) });
+  if (settled?.phase === "idle") settleBinding(binding, { phase: "idle", knowledge: update(settled.knowledge) });
 };
 
 /** A binding an operation keeps busy; `heldLocked` confirms, under the run lock, it still does. */
@@ -158,33 +127,19 @@ export interface HeldBinding {
   readonly heldLocked: Effect.Effect<void, SubagentError>;
 }
 
-/**
- * Marks a settled binding busy for one operation, which its token alone then admits; undefined
- * while a launch, revision, or another operation holds it.
- */
-export const holdBindingLocked = (
-  bindings: ReadonlyMap<string, WorkspaceBinding>,
-  binding: WorkspaceBinding,
-): HeldBinding | undefined => {
+/** Marks a settled binding busy for one operation, which its token alone then admits; undefined while a launch, revision, or another operation holds it. */
+export const holdBindingLocked = (bindings: ReadonlyMap<string, WorkspaceBinding>, binding: WorkspaceBinding): HeldBinding | undefined => {
   const { state } = binding;
-  if (state.phase === "busy" || state.phase === "creating" || state.phase === "revising")
-    return undefined;
+  if (state.phase === "busy" || state.phase === "creating" || state.phase === "revising") return undefined;
   const token = Symbol("workspace operation");
   binding.state = { phase: "busy", token, settled: state };
   return {
     binding,
     token,
     heldLocked: Effect.suspend(() =>
-      bindings.get(binding.handle.workspaceId) === binding &&
-      binding.state.phase === "busy" &&
-      binding.state.token === token
+      bindings.get(binding.handle.workspaceId) === binding && binding.state.phase === "busy" && binding.state.token === token
         ? Effect.void
-        : Effect.fail(
-            invalid(
-              "workspace_owner_unavailable",
-              "Workspace ownership changed while the operation was running.",
-            ),
-          ),
+        : Effect.fail(invalid("workspace_owner_unavailable", "Workspace ownership changed while the operation was running.")),
     ),
   };
 };
@@ -201,19 +156,14 @@ export const isBindingFinished = (binding: WorkspaceBinding) => {
   return phase === "finished" || phase === "stopped-integration";
 };
 
-export const bindingSlot = ({ state }: WorkspaceBinding) =>
-  state.phase === "creating" || state.phase === "revising" ? state.slot : undefined;
+export const bindingSlot = ({ state }: WorkspaceBinding) => (state.phase === "creating" || state.phase === "revising" ? state.slot : undefined);
 
 export const clearBindingSlot = (binding: WorkspaceBinding) => {
   const { state } = binding;
-  if (state.phase === "creating" || state.phase === "revising")
-    binding.state = { ...state, slot: undefined };
+  if (state.phase === "creating" || state.phase === "revising") binding.state = { ...state, slot: undefined };
 };
 
-export type WorkspaceControlDependencies = Pick<
-  RunContext,
-  "ownerScope" | "records" | "withLock" | "writerLeases"
-> & {
+export type WorkspaceControlDependencies = Pick<RunContext, "ownerScope" | "records" | "withLock" | "writerLeases"> & {
   readonly engine: WorkspaceServiceContract | undefined;
   readonly initialMode: WriterWorkspaceMode;
   /** Global then trusted-project WorktreeCreate hooks, run in every new worker and prepared tree. */
@@ -237,43 +187,14 @@ interface WorkspaceControlState {
   slotReleased: Deferred.Deferred<void>;
 }
 
-export interface WorkspaceControlContext extends WorkspaceControlDependencies {
-  readonly state: WorkspaceControlState;
-  readonly ownerFor: (caller: string) => string;
-  readonly requireEngine: Effect.Effect<WorkspaceServiceContract, SubagentError>;
-  /** `held` admits the binding while that operation token keeps it busy. */
-  readonly requireBinding: (
-    workspaceId: string,
-    caller: string,
-    held?: symbol,
-  ) => Effect.Effect<WorkspaceBinding, SubagentError>;
-  /**
-   * Waits, interruptibly, for the bound writer's process cleanup once it finished, so operations
-   * right after its report need no retry. A running writer or quarantined cleanup is left for
-   * `requireBinding` to refuse.
-   */
-  readonly awaitWriterCleanup: (workspaceId: string) => Effect.Effect<void, SubagentError>;
-  /**
-   * Runs destructive engine work outside the run lock. `claimLocked` checks occupancy under the
-   * lock and names the directories the work changes, which stay excluded until it ends. The work
-   * runs in the session scope, so shutdown interrupts and joins it, and commits its own outcome
-   * under the lock.
-   */
-  readonly excludeTrees: <C extends { readonly exclusion: WorkspaceExclusion }, A>(
-    claimLocked: Effect.Effect<C, SubagentError>,
-    work: (claim: C) => Effect.Effect<A, SubagentError>,
-  ) => Effect.Effect<A, SubagentError>;
-  readonly operations: Semaphore.Semaphore;
-}
+export type WorkspaceControlContext = Effect.Success<ReturnType<typeof workspaceControlContext>>;
 
 const WRITER_CLEANUP_WAIT = "30 seconds";
 
 /** A workspace error's text: its message and detail, then, for the model only, its remedy. */
 export const workspaceErrorText = (error: WorkspaceFailure): GuidedText => {
   const facts = error.detail === undefined ? error.message : `${error.message}\n${error.detail}`;
-  return error.remedy === undefined
-    ? guidedText(facts)
-    : withGuidance(facts, `Remedy: ${error.remedy}`, "\n");
+  return error.remedy === undefined ? guidedText(facts) : withGuidance(facts, `Remedy: ${error.remedy}`, "\n");
 };
 
 interface WorkspaceFailure {
@@ -282,43 +203,24 @@ interface WorkspaceFailure {
   readonly remedy?: string | undefined;
   readonly code?: string | undefined;
 }
-export const mapWorkspaceError = (error: WorkspaceFailure) =>
-  invalid(error.code ?? "workspace_operation_failed", workspaceErrorText(error));
+export const mapWorkspaceError = (error: WorkspaceFailure) => invalid(error.code ?? "workspace_operation_failed", workspaceErrorText(error));
 
-export const isWithin = (cwd: string, root: string) =>
-  cwd === root || Fn.pipe(cwd, Str.startsWith(`${Fn.pipe(root, Str.replace(/\/$/, ""))}/`));
+export const isWithin = (cwd: string, root: string) => cwd === root || Fn.pipe(cwd, Str.startsWith(`${Fn.pipe(root, Str.replace(/\/$/, ""))}/`));
 
 export const overlaps = (cwd: string, root: string) => isWithin(cwd, root) || isWithin(root, cwd);
 
 /** Whether destructive work excludes a run in `cwd`. */
 export const isExcluded = (exclusions: ReadonlySet<WorkspaceExclusion>, cwd: string) =>
-  Arr.some(
-    [...exclusions],
-    ({ artifactRoot, target }) =>
-      isWithin(cwd, artifactRoot) || (target !== undefined && overlaps(cwd, target)),
-  );
+  Arr.some([...exclusions], ({ artifactRoot, target }) => isWithin(cwd, artifactRoot) || (target !== undefined && overlaps(cwd, target)));
 
-export const runHoldsCwd = (record: RunRecord) =>
-  isActiveRunState(record.view.state) || record.process !== undefined || isCleanupOwed(record);
+export const runHoldsCwd = (record: RunRecord) => isActiveRunState(record.view.state) || record.process !== undefined || isCleanupOwed(record);
 
-export const runsWithin = (
-  records: ReadonlyMap<string, RunRecord>,
-  tree: string,
-  except?: RunRecord,
-): ReadonlyArray<RunRecord> =>
-  Arr.filter(
-    [...records.values()],
-    (record) => record !== except && isWithin(record.view.cwd, tree),
-  );
+export const runsWithin = (records: ReadonlyMap<string, RunRecord>, tree: string, except?: RunRecord): ReadonlyArray<RunRecord> =>
+  Arr.filter([...records.values()], (record) => record !== except && isWithin(record.view.cwd, tree));
 
 /** Whether a run holds, or a launch is about to take, a directory within `tree`. */
-export const isTreeInUse = (
-  records: ReadonlyMap<string, RunRecord>,
-  reservations: ReadonlySet<LaunchReservation>,
-  tree: string,
-) =>
-  Arr.some(runsWithin(records, tree), runHoldsCwd) ||
-  Arr.some([...reservations], (reservation) => isWithin(reservation.cwd, tree));
+export const isTreeInUse = (records: ReadonlyMap<string, RunRecord>, reservations: ReadonlySet<LaunchReservation>, tree: string) =>
+  Arr.some(runsWithin(records, tree), runHoldsCwd) || Arr.some([...reservations], (reservation) => isWithin(reservation.cwd, tree));
 
 const isAutoDiscarded = (binding: WorkspaceBinding | undefined) => {
   const settled = binding && settledState(binding);
@@ -333,10 +235,7 @@ export const workspaceFinishedError = (binding?: WorkspaceBinding) =>
       : "This workspace was integrated or discarded and cannot take another assignment.",
   );
 
-/**
- * Admission or resume makes the reviewed revision, its tested preparation, and the writer's
- * settled workspace outcome stale.
- */
+/** Admission or resume makes the reviewed revision, its tested preparation, and the writer's settled workspace outcome stale. */
 export const reopenBindingLocked = (binding: WorkspaceBinding) => {
   const record = binding.record;
   if (record?.view.workspaceOutcome) record.view = { ...record.view, workspaceOutcome: undefined };
@@ -344,32 +243,18 @@ export const reopenBindingLocked = (binding: WorkspaceBinding) => {
 };
 
 /** Records how the workspace was resolved on its writer's view; callers publish under the run lock. */
-export const recordWorkspaceOutcomeLocked = (
-  binding: WorkspaceBinding,
-  workspaceOutcome: SubagentWorkspaceOutcome,
-) => {
+export const recordWorkspaceOutcomeLocked = (binding: WorkspaceBinding, workspaceOutcome: SubagentWorkspaceOutcome) => {
   const record = binding.record;
   if (record) record.view = { ...record.view, workspaceOutcome };
 };
 
 export const workspaceBusyError = () =>
-  invalid(
-    "workspace_operation_in_progress",
-    withGuidance(
-      "Another operation on this workspace is still running.",
-      "Retry once it finishes.",
-    ),
-  );
+  invalid("workspace_operation_in_progress", withGuidance("Another operation on this workspace is still running.", "Retry once it finishes."));
 
 export const integrationQuarantinedError = () =>
-  invalid(
-    "workspace_integration_quarantined",
-    "Integration ownership is quarantined; further integration is blocked pending manual recovery.",
-  );
+  invalid("workspace_integration_quarantined", "Integration ownership is quarantined; further integration is blocked pending manual recovery.");
 
-export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlContext")(function* (
-  dependencies: WorkspaceControlDependencies,
-): Effect.fn.Return<WorkspaceControlContext> {
+export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlContext")(function* (dependencies: WorkspaceControlDependencies) {
   const { engine, ownerId, records } = dependencies;
   const state: WorkspaceControlState = {
     mode: dependencies.initialMode,
@@ -384,17 +269,9 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
   const ownerFor = (caller: string) => `${ownerId}/${caller}`;
   const requireEngine = engine
     ? Effect.succeed(engine)
-    : Effect.fail(
-        invalid(
-          "workspace_unavailable",
-          "Private workspace service is unavailable. Writer launch is denied.",
-        ),
-      );
-  const requireBinding = Effect.fn("SubagentWorkspace.requireBinding")(function* (
-    workspaceId: string,
-    caller: string,
-    held?: symbol,
-  ) {
+    : Effect.fail(invalid("workspace_unavailable", "Private workspace service is unavailable. Writer launch is denied."));
+  /** The operation token admits a binding while that operation keeps it busy. */
+  const requireBinding = Effect.fn("SubagentWorkspace.requireBinding")(function* (workspaceId: string, caller: string, held?: symbol) {
     const binding = state.bindings.get(workspaceId);
     if (!binding || binding.handle.ownerId !== ownerFor(caller))
       return yield* invalid(
@@ -405,52 +282,32 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
     const { state: current } = binding;
     if (current.phase === "busy" && current.token !== held) return yield* workspaceBusyError();
     if (current.phase === "creating" || current.phase === "revising")
-      return yield* invalid(
-        "workspace_process_unsettled",
-        "A writer is still launching in this workspace. Await it first.",
-      );
+      return yield* invalid("workspace_process_unsettled", "A writer is still launching in this workspace. Await it first.");
     const writer = binding.record;
     if (writer?.cleanupDisposition === "quarantined")
       return yield* invalid(
         "workspace_process_unsettled",
-        withGuidance(
-          "The workspace writer's process cleanup is quarantined.",
-          "Inspect it with agent_read and recover it first.",
-        ),
+        withGuidance("The workspace writer's process cleanup is quarantined.", "Inspect it with agent_read and recover it first."),
       );
-    if (
-      writer &&
-      (writer.process !== undefined ||
-        writer.cleanupDisposition !== "confirmed" ||
-        isActiveRunState(writer.view.state))
-    )
-      return yield* invalid(
-        "workspace_process_unsettled",
-        "The workspace writer is still running. Await or stop it first.",
-      );
+    if (writer && (writer.process !== undefined || writer.cleanupDisposition !== "confirmed" || isActiveRunState(writer.view.state)))
+      return yield* invalid("workspace_process_unsettled", "The workspace writer is still running. Await or stop it first.");
     // A shared-checkout writer its writer started may still be editing the worker tree; readers
     // there are fine, because integration keeps the trees they use.
     const sharedWriter = Arr.some(
       runsWithin(records, binding.handle.artifactRoot, binding.record),
       (record) => record.view.writeIntent === "writer" && runHoldsCwd(record),
     );
-    if (sharedWriter)
-      return yield* invalid(
-        "workspace_process_unsettled",
-        "A writer still works in this workspace's tree. Await or stop it first.",
-      );
+    if (sharedWriter) return yield* invalid("workspace_process_unsettled", "A writer still works in this workspace's tree. Await or stop it first.");
     return binding;
   });
   const locked = runLock(dependencies.withLock);
-  const awaitWriterCleanup = Effect.fn("SubagentWorkspace.awaitWriterCleanup")(function* (
-    workspaceId: string,
-  ) {
+  /** Wait interruptibly for cleanup after a report. A running or quarantined writer is left for requireBinding to refuse. */
+  const awaitWriterCleanup = Effect.fn("SubagentWorkspace.awaitWriterCleanup")(function* (workspaceId: string) {
     const settlement = yield* locked.sync(() => {
       const record = state.bindings.get(workspaceId)?.record;
       return record &&
         !isActiveRunState(record.view.state) &&
-        (record.cleanupDisposition === "pending" ||
-          (record.cleanupDisposition === "none" && record.process !== undefined))
+        (record.cleanupDisposition === "pending" || (record.cleanupDisposition === "none" && record.process !== undefined))
         ? record.cleanupSettlement
         : undefined;
     });
@@ -459,15 +316,7 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
       Effect.timeoutOrElse({
         duration: WRITER_CLEANUP_WAIT,
         orElse: () =>
-          Effect.fail(
-            invalid(
-              "workspace_process_unsettled",
-              withGuidance(
-                "The workspace writer's process cleanup is still settling.",
-                "Retry shortly.",
-              ),
-            ),
-          ),
+          Effect.fail(invalid("workspace_process_unsettled", withGuidance("The workspace writer's process cleanup is still settling.", "Retry shortly."))),
       }),
     );
   });
@@ -477,13 +326,16 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
     state.exclusionReleased = Deferred.makeUnsafe<void>();
     Deferred.doneUnsafe(released, Effect.void);
   };
-  const excludeTrees: WorkspaceControlContext["excludeTrees"] = (claimLocked, work) =>
+  /**
+   * Check occupancy and exclude all affected trees under the run lock. Destructive work runs outside that lock in session scope (so shutdown interrupts and
+   * joins it) and commits its own outcome under the lock.
+   */
+  const excludeTrees = <C extends { readonly exclusion: WorkspaceExclusion }, A>(
+    claimLocked: Effect.Effect<C, SubagentError>,
+    work: (claim: C) => Effect.Effect<A, SubagentError>,
+  ) =>
     Effect.acquireUseRelease(
-      dependencies.withLock(
-        claimLocked.pipe(
-          Effect.tap(({ exclusion }) => Effect.sync(() => state.exclusions.add(exclusion))),
-        ),
-      ),
+      dependencies.withLock(claimLocked.pipe(Effect.tap(({ exclusion }) => Effect.sync(() => state.exclusions.add(exclusion))))),
       (claim) => runInSessionScope(dependencies.ownerScope, work(claim)),
       ({ exclusion }) => locked.sync(() => releaseExclusionLocked(exclusion)),
     );
@@ -495,6 +347,7 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
     requireBinding,
     awaitWriterCleanup,
     excludeTrees,
-    operations: yield* Semaphore.make(1),
+    locked,
+    phase: (yield* Semaphore.make(1)).withPermits(1),
   };
 });

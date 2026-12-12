@@ -10,13 +10,7 @@ import * as Str from "effect/String";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_LOG_BOUNDS } from "../src/task/bounds.ts";
 import { LogBuffer, readLogBuffer, skippedWithin, splitLogText } from "../src/task/log-buffer.ts";
-import {
-  enforceRetainedLogBudget,
-  logFields,
-  taskRecord,
-  type TaskRecord,
-  type TaskRegistry,
-} from "../src/task/registry.ts";
+import { enforceRetainedLogBudget, logFields, taskRecord, type TaskRecord, type TaskRegistry } from "../src/task/registry.ts";
 import { combinedLogOutput } from "../src/tools/log-page.ts";
 import { taskStatus } from "./support/task-service-double.ts";
 
@@ -24,18 +18,14 @@ const OVERHEAD = BACKGROUND_LOG_BOUNDS.eventOverheadBytes;
 // Room for `count` stored events of `bytes` text bytes each.
 const budgetFor = (count: number, bytes: number) => count * (bytes + OVERHEAD);
 
-const readTail = (buffer: LogBuffer, tailLines: number) =>
-  readLogBuffer("task-0000000001", buffer, "running", { tailLines });
+const readTail = (buffer: LogBuffer, tailLines: number) => readLogBuffer("task-0000000001", buffer, "running", { tailLines });
 // Lost and text bytes before and of the event at each cursor in the ledger test.
 const ledgerGap = (cursor: number) => (cursor % 7 === 0 ? (cursor % 13) + 1 : 0);
 const ledgerSize = (cursor: number) => (cursor % 5) + 1;
 
 const tailText = (buffer: LogBuffer, tailLines: number) =>
   Arr.join(
-    Arr.map(
-      readLogBuffer("task-0000000001", buffer, "running", { tailLines }).events,
-      (event) => event.text,
-    ),
+    Arr.map(readLogBuffer("task-0000000001", buffer, "running", { tailLines }).events, (event) => event.text),
     "",
   );
 
@@ -91,9 +81,7 @@ describe("background log buffer", () => {
     }
     expect(Reflect.set(full, "droppedBytes", 999)).toBe(false);
     expect(buffer.bytes).toBe(8);
-    expect(buffer.events).toEqual([
-      { cursor: 1, stream: "stdout", text: "one\ntwo\n", timestamp: 1, bytes: 8 },
-    ]);
+    expect(buffer.events).toEqual([{ cursor: 1, stream: "stdout", text: "one\ntwo\n", timestamp: 1, bytes: 8 }]);
     expect(tail.events[0]).toMatchObject({ text: "two\n", bytes: 4 });
     buffer.append("stderr", "🙂🙂", 2, budget);
     expect(readLogBuffer("task-0000000001", buffer, "running", { afterCursor: 0 })).toMatchObject({
@@ -122,29 +110,17 @@ describe("background log buffer", () => {
 
     const boundary = new LogBuffer().append("stdout", "one\n", 1, 1024);
     boundary.append("stdout", "two\n", 2, 1024);
-    expect(
-      readLogBuffer("task-0000000001", boundary, "running", { tailLines: 1 }).events,
-    ).toMatchObject([{ cursor: 2, text: "two\n" }]);
+    expect(readLogBuffer("task-0000000001", boundary, "running", { tailLines: 1 }).events).toMatchObject([{ cursor: 2, text: "two\n" }]);
   });
 
   it("reads after any cursor, and from the reported earliest cursor, once older events are gone", () => {
     const buffer = new LogBuffer();
     const budget = budgetFor(40, 6);
-    for (let index = 1; index <= 100; index++)
-      buffer.append(
-        index % 2 ? "stdout" : "stderr",
-        `e${Fn.pipe(String(index), Str.padStart(3, "0"))}\n`,
-        0,
-        budget,
-      );
-    expect(Arr.map(buffer.events, (event) => event.cursor)).toEqual(
-      Array.from({ length: 40 }, (_, index) => index + 61),
-    );
+    for (let index = 1; index <= 100; index++) buffer.append(index % 2 ? "stdout" : "stderr", `e${Fn.pipe(String(index), Str.padStart(3, "0"))}\n`, 0, budget);
+    expect(Arr.map(buffer.events, (event) => event.cursor)).toEqual(Array.from({ length: 40 }, (_, index) => index + 61));
     const earliest = readLogBuffer("task-0000000001", buffer, "running", { tailLines: 1 });
     expect(earliest.earliestAvailableCursor).toBe(60);
-    const fromEarliest = readLogBuffer("task-0000000001", buffer, "running", {
-      afterCursor: earliest.earliestAvailableCursor,
-    });
+    const fromEarliest = readLogBuffer("task-0000000001", buffer, "running", { afterCursor: earliest.earliestAvailableCursor });
     expect(fromEarliest.events[0]?.text).toBe("e061\n");
     expect(fromEarliest.events).toHaveLength(40);
     for (const cursor of [0, 59, 60, 61, 80, 99, 100]) {
@@ -157,11 +133,7 @@ describe("background log buffer", () => {
       );
     }
     const drained = new LogBuffer().append("stdout", "x", 0, budget).dropOldest();
-    expect(readLogBuffer("task-0000000001", drained, "exited", { afterCursor: 0 })).toMatchObject({
-      events: [],
-      nextCursor: 1,
-      earliestAvailableCursor: 1,
-    });
+    expect(readLogBuffer("task-0000000001", drained, "exited", { afterCursor: 0 })).toMatchObject({ events: [], nextCursor: 1, earliestAvailableCursor: 1 });
   });
 
   it("charges each stored event a fixed overhead, so tiny writes cannot outgrow the budget", () => {
@@ -188,8 +160,7 @@ describe("background log buffer", () => {
         buffer.append("stdout", Fn.pipe("a", Str.repeat(1_000)), 0, budget);
         return new WeakRef(buffer.oldestEvent!);
       })();
-      for (let index = 0; index < 4; index++)
-        buffer.append("stdout", Fn.pipe("b", Str.repeat(1_000)), 1, budget);
+      for (let index = 0; index < 4; index++) buffer.append("stdout", Fn.pipe("b", Str.repeat(1_000)), 1, budget);
       expect(buffer.oldestEvent?.cursor).toBe(2);
       // A weak target stays alive until the current job ends.
       yield* Effect.sleep("1 millis");
@@ -204,15 +175,10 @@ describe("background log buffer", () => {
       // noise cannot pass a regression or fail a correct buffer.
       const buffers = 32;
       const writeBytes = 512 * 1_024;
-      const write = (index: number) =>
-        Buffer.alloc(writeBytes, `${Fn.pipe(String(index), Str.padStart(6, "0"))}\n`).toString(
-          "utf8",
-        );
+      const write = (index: number) => Buffer.alloc(writeBytes, `${Fn.pipe(String(index), Str.padStart(6, "0"))}\n`).toString("utf8");
       yield* collectGarbage;
       const before = process.memoryUsage().heapUsed;
-      const retained = Array.from({ length: buffers }, (_, index) =>
-        new LogBuffer().append("stdout", write(index), index, 4_096),
-      );
+      const retained = Array.from({ length: buffers }, (_, index) => new LogBuffer().append("stdout", write(index), index, 4_096));
       yield* collectGarbage;
       const heapGrowth = process.memoryUsage().heapUsed - before;
       const charged = Arr.reduce(retained, 0, (sum, buffer) => sum + buffer.chargedBytes);
@@ -246,9 +212,7 @@ describe("background log buffer", () => {
     ).toBe(text);
     for (const event of events) {
       expect(event.bytes).toBeLessThanOrEqual(BACKGROUND_LOG_BOUNDS.maxEventBytes);
-      expect(Str.split(event.text, "\n").length - 1).toBeLessThanOrEqual(
-        BACKGROUND_LOG_BOUNDS.maxEventLines,
-      );
+      expect(Str.split(event.text, "\n").length - 1).toBeLessThanOrEqual(BACKGROUND_LOG_BOUNDS.maxEventLines);
       expect(Buffer.from(event.text, "utf8").toString("utf8")).toBe(event.text);
     }
     expect(splitLogText("short\n")).toEqual(["short\n"]);
@@ -308,8 +272,7 @@ describe("background log buffer", () => {
     const tailSkip = (writes: ReadonlyArray<readonly ["stdout" | "stderr", string]>) => {
       const buffer = new LogBuffer();
       // Each write evicts the one before it.
-      for (const [index, [stream, text]] of writes.entries())
-        buffer.append(stream, text, index, budgetFor(1, 4));
+      for (const [index, [stream, text]] of writes.entries()) buffer.append(stream, text, index, budgetFor(1, 4));
       return skippedWithin(readLogBuffer("task-0000000001", buffer, "running", { tailLines: 1 }));
     };
     // The evicted stdout text "aaa" began the retained stdout line, though stderr ended one since.
@@ -332,8 +295,7 @@ describe("background log buffer", () => {
   it("reports output lost after the newest event once, with whatever follows it", () => {
     const budget = 1 << 20;
     const buffer = new LogBuffer().append("stdout", "one\n", 0, budget);
-    const read = (afterCursor: number) =>
-      readLogBuffer("task-0000000001", buffer, "running", { afterCursor });
+    const read = (afterCursor: number) => readLogBuffer("task-0000000001", buffer, "running", { afterCursor });
     buffer.addDropped(7);
     const before = read(0);
     expect(skippedWithin(before)).toBeUndefined();
@@ -371,15 +333,13 @@ describe("background log buffer", () => {
       }
     };
     // What a read after `cursor` skips: every gap after it and the text evicted after it.
-    const expected = (cursor: number) =>
-      (lost[appended] ?? 0) - (lost[cursor] ?? 0) - ledgerSize(appended);
+    const expected = (cursor: number) => (lost[appended] ?? 0) - (lost[cursor] ?? 0) - ledgerSize(appended);
     const check = (window: number) => {
       const earliest = buffer.earliestCursor;
       for (let cursor = 0; cursor < earliest; cursor += 1) {
         const slice = readLogBuffer("task-0000000001", buffer, "running", { afterCursor: cursor });
         const skipped = skippedWithin(slice);
-        if (cursor === 0 || earliest - cursor < window)
-          expect(skipped).toEqual({ bytes: expected(cursor) });
+        if (cursor === 0 || earliest - cursor < window) expect(skipped).toEqual({ bytes: expected(cursor) });
         else {
           expect(skipped?.atLeast).toBe(true);
           expect(skipped?.bytes).toBeGreaterThan(0);
@@ -392,12 +352,7 @@ describe("background log buffer", () => {
       check(4_096);
     }
     // A cursor 4,095 behind is exact; one 4,096 behind is a lower bound.
-    const at = (behind: number) =>
-      skippedWithin(
-        readLogBuffer("task-0000000001", buffer, "running", {
-          afterCursor: buffer.earliestCursor - behind,
-        }),
-      );
+    const at = (behind: number) => skippedWithin(readLogBuffer("task-0000000001", buffer, "running", { afterCursor: buffer.earliestCursor - behind }));
     expect(at(4_095)).toEqual({ bytes: expected(buffer.earliestCursor - 4_095) });
     expect(at(4_096)?.atLeast).toBe(true);
 
@@ -413,8 +368,7 @@ describe("background log buffer", () => {
     for (let cursor = 1; cursor <= 600; cursor++) buffer.append("stdout", "ab\n", cursor, 1 << 20);
     buffer.finish(601, 1 << 20);
     for (let index = 0; index < 500; index++) buffer.dropOldest();
-    const at = (afterCursor: number) =>
-      skippedWithin(readLogBuffer("task-0000000001", buffer, "exited", { afterCursor }));
+    const at = (afterCursor: number) => skippedWithin(readLogBuffer("task-0000000001", buffer, "exited", { afterCursor }));
     expect(buffer.earliestCursor).toBe(500);
     expect(at(0)).toEqual({ bytes: 1_500 });
     expect(at(245)).toEqual({ bytes: 765 });
@@ -456,13 +410,7 @@ describe("total retained log budget", () => {
           timestamp += random(3);
           const text = Fn.pipe("x", Str.repeat(1 + random(40)));
           record.logs.append("stdout", text, timestamp, 1 << 20);
-          stored.push({
-            record,
-            cursor: record.logs.latestCursor,
-            timestamp,
-            charged: text.length + OVERHEAD,
-            order: stored.length,
-          });
+          stored.push({ record, cursor: record.logs.latestCursor, timestamp, charged: text.length + OVERHEAD, order: stored.length });
         }
         record.snapshot = { ...record.snapshot, ...logFields(record.logs) };
       }
@@ -483,9 +431,7 @@ describe("total retained log budget", () => {
       for (const record of tasks.values()) {
         const kept = Arr.filter(stored, (event) => event.record === record && !evicted.has(event));
         const trimmed = Arr.some(stored, (event) => event.record === record && evicted.has(event));
-        expect(Arr.map(record.logs.events, (event) => event.cursor)).toEqual(
-          Arr.map(kept, (event) => event.cursor),
-        );
+        expect(Arr.map(record.logs.events, (event) => event.cursor)).toEqual(Arr.map(kept, (event) => event.cursor));
         expect(record.snapshot).toMatchObject(logFields(record.logs));
         expect(Deferred.isDoneUnsafe(wakes.get(record)!)).toBe(trimmed);
       }

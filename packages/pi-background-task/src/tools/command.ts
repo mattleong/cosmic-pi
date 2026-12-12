@@ -1,9 +1,4 @@
-import {
-  DEFAULT_MAX_BYTES,
-  DEFAULT_MAX_LINES,
-  truncateHead,
-  truncateLine,
-} from "@earendil-works/pi-coding-agent";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateHead, truncateLine } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -16,29 +11,11 @@ import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
-import {
-  clipText,
-  countLabel,
-  formatBytes,
-  formatDuration,
-  formatElapsed,
-} from "pi-cosmic-core/display";
+import { clipText, countLabel, formatBytes, formatDuration, formatElapsed } from "pi-cosmic-core/display";
 import { utf8ByteLength } from "pi-cosmic-core/text";
 import { InvalidBackgroundCommandError, type BackgroundTaskError } from "../task/errors.ts";
 import { skippedWithin } from "../task/log-buffer.ts";
-import {
-  isActiveTaskState,
-  skippedAmountText,
-  type BackgroundLogMetadata,
-  type BackgroundLogSlice,
-  type BackgroundOutputSkip,
-  type BackgroundTaskNotifyFilter,
-  type BackgroundTaskSnapshot,
-  type BackgroundTaskStatusWait,
-  type ReadBackgroundLogs,
-  type BackgroundTaskStatus,
-  type WaitForBackgroundTask,
-} from "../task/model.ts";
+import * as Tasks from "../task/model.ts";
 import { detailsSnapshot } from "../task/redaction.ts";
 import { BACKGROUND_TASK_FIELD_BOUNDS as BOUNDS } from "../task/bounds.ts";
 import {
@@ -48,14 +25,7 @@ import {
   type BackgroundTaskFailureDetailsSchema,
 } from "../task/schema.ts";
 import { BackgroundTaskService, type BackgroundTaskFilter } from "../task/service.ts";
-import {
-  clearContract,
-  logsContract,
-  stopContract,
-  taskActionContract,
-  tasksActionContract,
-  waitContract,
-} from "./contract.ts";
+import { logsContract, taskReply } from "./contract.ts";
 import type { BackgroundTaskContract } from "./contract-schema.ts";
 import { pageLogSlice, recentOutput, type LogPageOmission } from "./log-page.ts";
 import type { BackgroundTaskToolInput } from "./schema.ts";
@@ -72,24 +42,14 @@ export interface BackgroundTaskContractResult {
 type BackgroundTaskAction = BackgroundTaskToolInput["action"];
 type BackgroundTaskField = Exclude<keyof BackgroundTaskToolInput, "action">;
 
-const invalidCommand = (
-  message: string,
-  problem: InvalidBackgroundCommandError["problem"],
-  fields: ReadonlyArray<string>,
-) => Effect.fail(InvalidBackgroundCommandError.make({ message, problem, fields }));
+const invalidCommand = (message: string, problem: InvalidBackgroundCommandError["problem"], fields: ReadonlyArray<string>) =>
+  Effect.fail(InvalidBackgroundCommandError.make({ message, problem, fields }));
 
 /** A non-blank value, as submitted. */
-const present = (
-  value: string | undefined,
-  field: string,
-  action: BackgroundTaskAction,
-): Effect.Effect<string, InvalidBackgroundCommandError> =>
-  value && Str.trim(value)
-    ? Effect.succeed(value)
-    : invalidCommand(`The ${action} action requires ${field}.`, "missing", [field]);
+const present = (value: string | undefined, field: string, action: BackgroundTaskAction): Effect.Effect<string, InvalidBackgroundCommandError> =>
+  value && Str.trim(value) ? Effect.succeed(value) : invalidCommand(`The ${action} action requires ${field}.`, "missing", [field]);
 
-const taskId = (input: BackgroundTaskToolInput) =>
-  Effect.map(present(input.id, "id", input.action), Str.trim);
+const taskId = (input: BackgroundTaskToolInput) => Effect.map(present(input.id, "id", input.action), Str.trim);
 
 // The flat parameter schema stays provider-portable; each action accepts only its own fields.
 const FIELD_ACTIONS = {
@@ -113,45 +73,25 @@ const FIELD_ACTIONS = {
 const UNKNOWN_ACTION = "Unknown background task action.";
 
 const fieldList = (fields: ReadonlyArray<string>): string =>
-  fields.length < 3
-    ? Arr.join(fields, " or ")
-    : `${Arr.join(fields.slice(0, -1), ", ")}, or ${fields.at(-1) ?? ""}`;
+  fields.length < 3 ? Arr.join(fields, " or ") : `${Arr.join(fields.slice(0, -1), ", ")}, or ${fields.at(-1) ?? ""}`;
 
 const isBlank = (value: string): boolean => Str.trim(value) === "";
 
 // Placeholders that models fill unused fields with; they carry no request, so an action that
 // does not use the field ignores them instead of rejecting the call.
 const isPlaceholder = (value: BackgroundTaskToolInput[BackgroundTaskField]): boolean =>
-  value === undefined ||
-  value === false ||
-  value === 0 ||
-  (Predicate.isString(value) && isBlank(value)) ||
-  (Arr.isArray(value) && Arr.every(value, isBlank));
+  value === undefined || value === false || value === 0 || (Predicate.isString(value) && isBlank(value)) || (Arr.isArray(value) && Arr.every(value, isBlank));
 
-const validateFields = (
-  input: BackgroundTaskToolInput,
-): Effect.Effect<void, InvalidBackgroundCommandError> => {
+const validateFields = (input: BackgroundTaskToolInput): Effect.Effect<void, InvalidBackgroundCommandError> => {
   const { action } = input;
-  if (!Arr.contains(BACKGROUND_TASK_ACTIONS, action))
-    return invalidCommand(UNKNOWN_ACTION, "invalid", ["action"]);
+  if (!Arr.contains(BACKGROUND_TASK_ACTIONS, action)) return invalidCommand(UNKNOWN_ACTION, "invalid", ["action"]);
   const rejected = Arr.filter(
     Rec.keys(FIELD_ACTIONS),
-    (field) =>
-      !isPlaceholder(input[field]) &&
-      !Arr.some(FIELD_ACTIONS[field], (accepted) => accepted === action),
+    (field) => !isPlaceholder(input[field]) && !Arr.some(FIELD_ACTIONS[field], (accepted) => accepted === action),
   );
-  if (rejected.length > 0)
-    return invalidCommand(
-      `The ${action} action does not accept ${fieldList(rejected)}.`,
-      "unexpected",
-      rejected,
-    );
+  if (rejected.length > 0) return invalidCommand(`The ${action} action does not accept ${fieldList(rejected)}.`, "unexpected", rejected);
   if (action === "logs" && input.afterCursor !== undefined && !isPlaceholder(input.tailLines))
-    return invalidCommand(
-      "The logs action accepts afterCursor or tailLines, not both.",
-      "conflicting",
-      ["afterCursor", "tailLines"],
-    );
+    return invalidCommand("The logs action accepts afterCursor or tailLines, not both.", "conflicting", ["afterCursor", "tailLines"]);
   return Effect.void;
 };
 
@@ -162,18 +102,18 @@ const ERROR_PREFIX = "\n  error: ";
 const NOTICE_PROMISES = {
   exit: "A message will tell you when it finishes; you don't need to poll.",
   failure: "A message will tell you if it fails or times out; you don't need to poll for that.",
-} as const satisfies Record<BackgroundTaskNotifyFilter, string>;
+} as const satisfies Record<Tasks.BackgroundTaskNotifyFilter, string>;
 
-const exitFields = (task: BackgroundTaskSnapshot): string =>
+const exitFields = (task: Tasks.BackgroundTaskSnapshot): string =>
   `${task.exitCode === undefined ? "" : ` code=${task.exitCode ?? "null"}`}${task.signal ? ` signal=${task.signal}` : ""}`;
 
 const SECOND_MS = 1_000;
 
 /**
- * How long the task ran, or, while it runs, how long it has run and how long until its timeout
- * ends it. Each fact leads with ` · `; a run under a second states no elapsed time.
+ * How long the task ran, or, while it runs, how long it has run and how long until its timeout ends it. Each fact leads with ` · `; a run under a second states
+ * no elapsed time.
  */
-const taskTiming = (task: BackgroundTaskSnapshot, now: number): string => {
+const taskTiming = (task: Tasks.BackgroundTaskSnapshot, now: number): string => {
   if (task.endedAt !== undefined) return ` · ran ${formatDuration(task.endedAt - task.startedAt)}`;
   const elapsed = Math.max(0, now - task.startedAt);
   const facts: string[] = elapsed < SECOND_MS ? [] : [`${formatElapsed(elapsed)} elapsed`];
@@ -188,39 +128,28 @@ const taskTiming = (task: BackgroundTaskSnapshot, now: number): string => {
   );
 };
 
-const formatBackgroundTask = (task: BackgroundTaskSnapshot, now: number): string => {
+const formatBackgroundTask = (task: Tasks.BackgroundTaskSnapshot, now: number): string => {
   const line = truncateLine(
-    sanitizeTerminalLine(
-      `${task.id}${task.name ? ` ${task.name}` : ""} ${task.state}${exitFields(task)}${taskTiming(task, now)} — ${task.command}`,
-    ),
+    sanitizeTerminalLine(`${task.id}${task.name ? ` ${task.name}` : ""} ${task.state}${exitFields(task)}${taskTiming(task, now)} — ${task.command}`),
     MAX_TASK_LINE_CHARS,
   ).text;
   const error = task.error && sanitizeTerminalLine(task.error);
   return error ? `${line}${ERROR_PREFIX}${truncateLine(error, MAX_TASK_LINE_CHARS).text}` : line;
 };
 
-const boundedText = (text: string, maxBytes: number): string =>
-  truncateHead(text, { maxLines: DEFAULT_MAX_LINES, maxBytes }).content;
+const boundedText = (text: string, maxBytes: number): string => truncateHead(text, { maxLines: DEFAULT_MAX_LINES, maxBytes }).content;
 
 const CAUSE_PREFIX = "\n  cause: ";
 
-const withCause = (line: string, task: BackgroundTaskSnapshot): string =>
-  task.failureCause ? `${line}${CAUSE_PREFIX}${task.failureCause}` : line;
+const withCause = (line: string, task: Tasks.BackgroundTaskSnapshot): string => (task.failureCause ? `${line}${CAUSE_PREFIX}${task.failureCause}` : line);
 
 const omittedMarker = (count: number) => `[${countLabel(count, "background task")} omitted]`;
 
-const EMPTY_LISTS = {
-  active: "No active background tasks.",
-  completed: "No completed background tasks.",
-  all: "No background tasks.",
-} as const satisfies { readonly [Filter in BackgroundTaskFilter]: string };
+const EMPTY_LISTS = { active: "No active background tasks.", completed: "No completed background tasks.", all: "No background tasks." } as const satisfies {
+  readonly [Filter in BackgroundTaskFilter]: string;
+};
 
-const formatTaskList = (
-  tasks: ReadonlyArray<BackgroundTaskSnapshot>,
-  filter: BackgroundTaskFilter,
-  maxBytes: number,
-  now: number,
-): string => {
+const formatTaskList = (tasks: ReadonlyArray<Tasks.BackgroundTaskSnapshot>, filter: BackgroundTaskFilter, maxBytes: number, now: number): string => {
   if (tasks.length === 0) return boundedText(EMPTY_LISTS[filter], maxBytes);
   const lines: string[] = [];
   let used = 0;
@@ -229,8 +158,7 @@ const formatTaskList = (
     const line = withCause(formatBackgroundTask(task, now), task);
     const lineBytes = utf8ByteLength(line);
     const omittedAfter = tasks.length - index - 1;
-    const reservedMarkerBytes =
-      omittedAfter > 0 ? 1 + utf8ByteLength(omittedMarker(omittedAfter)) : 0;
+    const reservedMarkerBytes = omittedAfter > 0 ? 1 + utf8ByteLength(omittedMarker(omittedAfter)) : 0;
     if (used + separatorBytes + lineBytes + reservedMarkerBytes > maxBytes) {
       const marker = omittedMarker(tasks.length - index);
       if (used + separatorBytes + utf8ByteLength(marker) <= maxBytes) lines.push(marker);
@@ -242,68 +170,28 @@ const formatTaskList = (
   return Arr.join(lines, "\n");
 };
 
-const waitHeader = (
-  result: BackgroundTaskStatusWait,
-  now: number,
-  requestedSeconds?: number,
-): string => {
-  const cursor = result.matchCursor ?? result.nextCursor;
-  const applied = result.appliedWaitSeconds;
-  const capped =
-    requestedSeconds !== undefined && applied < requestedSeconds
-      ? ` (capped from ${requestedSeconds}s by maxWaitSeconds)`
-      : "";
-  return sanitizeTerminalLine(
-    `${result.id} ${result.outcome} state=${result.snapshot.state}${exitFields(result.snapshot)} cursor=${cursor} limit=${applied}s${capped}${taskTiming(result.snapshot, now)}`,
-  );
-};
-
-/** What an output wait found, or that the task finished without it. */
-const waitFinding = (
-  result: BackgroundTaskStatusWait,
-  until: WaitForBackgroundTask["until"],
-): string | undefined => {
-  if (result.outcome === "matched" && result.matchedText !== undefined)
-    return `Found ${JSON.stringify(result.matchedText)}${result.matchedLine ? ` in: ${result.matchedLine}` : ""}`;
-  return until === "output" && result.outcome === "completed"
-    ? "The task finished without printing the awaited text."
-    : undefined;
-};
-
-/** The output an output wait could not scan because it was discarded first. */
-const waitLoss = (
-  result: BackgroundTaskStatusWait,
-  afterCursor: number | undefined,
-): string | undefined => {
-  if (!result.skipped) return undefined;
-  const amount = Str.capitalize(skippedAmountText(result.skipped));
-  const after = afterCursor === undefined ? "" : ` after cursor ${afterCursor}`;
-  return `[${amount} of output${after} was discarded before this wait could scan it; it cannot be recovered.]`;
-};
-
 const formatWait = (
-  result: BackgroundTaskStatusWait,
-  task: BackgroundTaskSnapshot,
-  tail: string,
-  request: WaitForBackgroundTask,
+  { wait, appliedWaitSeconds: limit }: Extract<BackgroundTaskToolDetails, { action: "wait" }>,
+  { afterCursor, waitSeconds, until }: Tasks.WaitForBackgroundTask,
   now: number,
-): string =>
-  Arr.join(
-    Arr.filter(
-      [
-        withCause(waitHeader(result, now, request.waitSeconds), task),
-        waitFinding(result, request.until),
-        waitLoss(result, request.afterCursor),
-        tail
-          ? `Recent output:\n${Str.trimEnd(tail)}`
-          : isActiveTaskState(task.state)
-            ? "No output yet."
-            : "No output.",
-      ],
-      Predicate.isString,
-    ),
-    "\n",
+): string => {
+  const { snapshot, matchedText, matchedLine, tail, skipped } = wait;
+  const cursor = wait.matchCursor ?? wait.nextCursor;
+  const capped = waitSeconds !== undefined && limit < waitSeconds ? ` (capped from ${waitSeconds}s by maxWaitSeconds)` : "";
+  const header = sanitizeTerminalLine(
+    `${wait.id} ${wait.outcome} state=${snapshot.state}${exitFields(snapshot)} cursor=${cursor} limit=${limit}s${capped}${taskTiming(snapshot, now)}`,
   );
+  const lines = [withCause(header, snapshot)];
+  if (wait.outcome === "matched" && matchedText !== undefined) lines.push(`Found ${JSON.stringify(matchedText)}${matchedLine ? ` in: ${matchedLine}` : ""}`);
+  else if (until === "output" && wait.outcome === "completed") lines.push("The task finished without printing the awaited text.");
+  if (skipped) {
+    const amount = Str.capitalize(Tasks.skippedAmountText(skipped));
+    const after = afterCursor === undefined ? "" : ` after cursor ${afterCursor}`;
+    lines.push(`[${amount} of output${after} was discarded before this wait could scan it; it cannot be recovered.]`);
+  }
+  lines.push(tail ? `Recent output:\n${Str.trimEnd(tail)}` : Tasks.isActiveTaskState(snapshot.state) ? "No output yet." : "No output.");
+  return Arr.join(lines, "\n");
+};
 
 const NO_NEW_OUTPUT = "(no new output)";
 // Room for the paging notice line, whose cursors and sizes are known only after paging.
@@ -313,9 +201,7 @@ const LOG_HEADER_LINES = 3;
 const pageNotice = (truncation: LogPageOmission, cutCursor: number | undefined): string => {
   const parts: string[] = [];
   if (truncation.cutBytes !== undefined && cutCursor !== undefined)
-    parts.push(
-      `Cursor ${cutCursor} is larger than this result; ${formatBytes(truncation.cutBytes)} of it is not shown and cannot be paged.`,
-    );
+    parts.push(`Cursor ${cutCursor} is larger than this result; ${formatBytes(truncation.cutBytes)} of it is not shown and cannot be paged.`);
   if (truncation.omittedBytes > 0)
     parts.push(
       truncation.omitted === "later"
@@ -326,108 +212,70 @@ const pageNotice = (truncation: LogPageOmission, cutCursor: number | undefined):
 };
 
 /** The line that says what discarded output this read asked for, when it asked for any. */
-const lossNotice = (
-  skipped: BackgroundOutputSkip | undefined,
-  afterCursor: number | undefined,
-): string => {
+const lossNotice = (skipped: Tasks.BackgroundOutputSkip | undefined, afterCursor: number | undefined): string => {
   if (!skipped) return "";
-  const amount = Str.capitalize(skippedAmountText(skipped));
-  const what =
-    afterCursor === undefined
-      ? "of the requested output was discarded"
-      : `of output after cursor ${afterCursor} was discarded before this read`;
+  const amount = Str.capitalize(Tasks.skippedAmountText(skipped));
+  const what = afterCursor === undefined ? "of the requested output was discarded" : `of output after cursor ${afterCursor} was discarded before this read`;
   return `[${amount} ${what}; it cannot be recovered.]\n`;
 };
 
-const formatLogs = (slice: BackgroundLogSlice, request: ReadBackgroundLogs, maxBytes: number) => {
+const logsReply = (slice: Tasks.BackgroundTaskLogs, request: Tasks.ReadBackgroundLogs, maxBytes: number): BackgroundTaskContractResult => {
   const direction = request.afterCursor === undefined ? "tail" : "forward";
-  const header = (cursor: number) =>
-    `[${slice.id} state=${slice.state} cursor=${cursor} earliest=${slice.earliestAvailableCursor}]\n`;
+  const header = (cursor: number) => `[${slice.id} state=${slice.state} cursor=${cursor} earliest=${slice.earliestAvailableCursor}]\n`;
   // The page decides what it skipped. The whole slice's loss line approximates its length; unit
   // changes (1023 bytes vs 1 KB) can make the page's line a few bytes longer, which the notice
   // reserve absorbs.
   const lossRoom = utf8ByteLength(lossNotice(skippedWithin(slice), request.afterCursor));
   const reserved = utf8ByteLength(header(slice.nextCursor)) + lossRoom + LOG_NOTICE_RESERVE_BYTES;
-  const page = pageLogSlice(slice, direction, {
-    maxBytes: Math.max(0, maxBytes - reserved),
-    maxLines: DEFAULT_MAX_LINES - LOG_HEADER_LINES,
-  });
-  const truncation = page.omission;
+  const page = pageLogSlice(slice, direction, { maxBytes: Math.max(0, maxBytes - reserved), maxLines: DEFAULT_MAX_LINES - LOG_HEADER_LINES });
+  const { omission: truncation, skipped, nextCursor } = page;
   const notice = truncation ? pageNotice(truncation, page.cut?.cursor) : "";
-  const loss = lossNotice(page.skipped, request.afterCursor);
-  const text = `${header(page.nextCursor)}${loss}${notice}${page.output || NO_NEW_OUTPUT}`;
+  const loss = lossNotice(skipped, request.afterCursor);
+  const text = `${header(nextCursor)}${loss}${notice}${page.output || NO_NEW_OUTPUT}`;
+  const { id, state, earliestAvailableCursor, droppedBytes } = slice;
+  const { name, command } = slice.task;
   return {
     text: boundedText(text, maxBytes),
-    nextCursor: page.nextCursor,
-    truncation,
-    skipped: page.skipped,
+    details: {
+      action: "logs",
+      logs: { id, state, nextCursor, earliestAvailableCursor, droppedBytes, ...(skipped && { skipped }) },
+      task: { ...(name !== undefined && { name }), command },
+      ...(truncation && { truncation }),
+    },
+    contract: logsContract(slice, direction),
   };
 };
 
 /** The output lines of a logs result, without its header and notice lines. */
 export const backgroundLogLines = (
   text: string,
-  details: {
-    readonly logs: Pick<BackgroundLogMetadata, "skipped">;
-    readonly truncation?: unknown;
-  },
+  details: { readonly logs: Pick<Tasks.BackgroundLogMetadata, "skipped">; readonly truncation?: unknown },
 ): ReadonlyArray<string> => {
-  const headerLines =
-    1 + Number(details.logs.skipped !== undefined) + Number(details.truncation !== undefined);
+  const headerLines = 1 + Number(details.logs.skipped !== undefined) + Number(details.truncation !== undefined);
   const lines = Fn.pipe(text, Str.replace(/\r?\n$/u, ""), Str.split(/\r?\n/u)).slice(headerLines);
   return lines.length === 1 && lines[0] === NO_NEW_OUTPUT ? [] : lines;
 };
 
-const reply = (
-  text: string,
-  details: BackgroundTaskToolDetails,
-  contract: BackgroundTaskContract,
-): BackgroundTaskContractResult => ({ text, details, contract });
-
-const logsRequest = (input: BackgroundTaskToolInput) =>
-  Effect.map(
-    taskId(input),
-    (id): ReadBackgroundLogs => ({
-      id,
-      ...(input.afterCursor !== undefined && { afterCursor: input.afterCursor }),
-      // Zero lines is a placeholder for the default window.
-      ...(input.tailLines !== undefined && input.tailLines > 0 && { tailLines: input.tailLines }),
-      ...(input.waitSeconds !== undefined && { waitSeconds: input.waitSeconds }),
-    }),
-  );
-
-const decodeContains = Schema.decodeUnknownOption(
-  Schema.Union([Schema.String, Schema.Array(Schema.String)]),
-);
+const decodeContains = Schema.decodeUnknownOption(Schema.Union([Schema.String, Schema.Array(Schema.String)]));
 
 /** One text or a list of alternatives, as the alternatives to match; empty ones are dropped. */
 const containsAlternatives = (contains: NonNullable<BackgroundTaskToolInput["contains"]>) =>
   Option.match(decodeContains(contains), {
-    onNone: () =>
-      invalidCommand("contains must be one text or a list of texts.", "invalid", ["contains"]),
-    onSome: (decoded) =>
-      Effect.succeed(Arr.filter(Predicate.isString(decoded) ? [decoded] : decoded, Str.isNonEmpty)),
+    onNone: () => invalidCommand("contains must be one text or a list of texts.", "invalid", ["contains"]),
+    onSome: (decoded) => Effect.succeed(Arr.filter(Predicate.isString(decoded) ? [decoded] : decoded, Str.isNonEmpty)),
   });
 
-const waitRequest = Effect.fn("BackgroundTaskCommand.waitRequest")(function* (
-  input: BackgroundTaskToolInput,
-) {
+const waitRequest = Effect.fn("BackgroundTaskCommand.waitRequest")(function* (input: BackgroundTaskToolInput) {
   const until = input.until;
-  if (until === undefined)
-    return yield* invalidCommand("The wait action requires until.", "missing", ["until"]);
+  if (until === undefined) return yield* invalidCommand("The wait action requires until.", "missing", ["until"]);
   // An exit wait does not use contains or afterCursor, so it ignores their placeholders.
-  const exitPlaceholder = (value: BackgroundTaskToolInput["contains" | "afterCursor"]) =>
-    until === "exit" && isPlaceholder(value);
-  const contains =
-    input.contains === undefined || exitPlaceholder(input.contains)
-      ? undefined
-      : yield* containsAlternatives(input.contains);
-  const request: WaitForBackgroundTask = {
+  const exitPlaceholder = (value: BackgroundTaskToolInput["contains" | "afterCursor"]) => until === "exit" && isPlaceholder(value);
+  const contains = input.contains === undefined || exitPlaceholder(input.contains) ? undefined : yield* containsAlternatives(input.contains);
+  const request: Tasks.WaitForBackgroundTask = {
     id: yield* taskId(input),
     until,
     ...(contains !== undefined && { contains }),
-    ...(input.afterCursor !== undefined &&
-      !exitPlaceholder(input.afterCursor) && { afterCursor: input.afterCursor }),
+    ...(input.afterCursor !== undefined && !exitPlaceholder(input.afterCursor) && { afterCursor: input.afterCursor }),
     ...(input.waitSeconds !== undefined && { waitSeconds: input.waitSeconds }),
   };
   return request;
@@ -444,16 +292,14 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
   // Read after each action returns, so elapsed time covers what the call waited for.
   const now = Clock.currentTimeMillis;
   const { action, force, notify, timeoutSeconds } = input;
-  const taskResult = (operation: "start" | "status", task: BackgroundTaskStatus, at: number) => {
-    const snapshot = detailsSnapshot(task);
+  const taskResult = (details: Extract<BackgroundTaskToolDetails, { snapshot: Tasks.BackgroundTaskSnapshot }>, at: number) => {
+    const { snapshot } = details;
     const line = formatBackgroundTask(snapshot, at);
     const notice = notify === undefined ? "" : `\n${NOTICE_PROMISES[notify]}`;
-    const text = operation === "start" ? `Started ${line}${notice}` : line;
-    return reply(
-      boundedText(withCause(text, snapshot), maxTextBytes),
-      { action: operation, snapshot },
-      taskActionContract(operation, task),
-    );
+    let text = line;
+    if (details.action === "start") text = `Started ${line}${notice}`;
+    if (details.action === "stop") text = `${details.alreadyFinished ? "Already finished; nothing to stop:" : "Stopped"} ${line}`;
+    return taskReply(boundedText(withCause(text, snapshot), maxTextBytes), details);
   };
   switch (action) {
     case "start": {
@@ -465,82 +311,52 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
         ...(timeoutSeconds !== undefined && { timeoutSeconds }),
         ...(notify !== undefined && { notify }),
       });
-      return taskResult(action, task, yield* now);
+      return taskResult({ action, snapshot: detailsSnapshot(task) }, yield* now);
     }
-    case "status":
-      return taskResult(action, yield* service.status(yield* taskId(input)), yield* now);
+    case "status": {
+      const task = yield* service.status(yield* taskId(input));
+      return taskResult({ action, snapshot: detailsSnapshot(task) }, yield* now);
+    }
     case "stop": {
-      const stop = yield* service.stop(yield* taskId(input), force, "agent");
-      const { alreadyFinished } = stop;
-      const snapshot = detailsSnapshot(stop.snapshot);
-      const prefix = alreadyFinished ? "Already finished; nothing to stop:" : "Stopped";
-      const line = `${prefix} ${formatBackgroundTask(snapshot, yield* now)}`;
-      return reply(
-        boundedText(withCause(line, snapshot), maxTextBytes),
-        { action, snapshot, alreadyFinished },
-        stopContract(stop),
-      );
+      const { snapshot, alreadyFinished } = yield* service.stop(yield* taskId(input), force, "agent");
+      return taskResult({ action, snapshot: detailsSnapshot(snapshot), alreadyFinished }, yield* now);
     }
     case "list":
     case "stop_all": {
       const filter = input.state ?? "all";
-      const tasks =
-        action === "list" ? yield* service.list(filter) : yield* service.stopAll(force, "agent");
+      const tasks = action === "list" ? yield* service.list(filter) : yield* service.stopAll(force, "agent");
       const snapshots = Arr.map(tasks, detailsSnapshot);
       const text =
         action === "list"
           ? formatTaskList(snapshots, filter, maxTextBytes, yield* now)
           : boundedText(`Stopped ${countLabel(tasks.length, "background task")}.`, maxTextBytes);
-      return reply(text, { action, tasks: snapshots }, tasksActionContract(action, tasks));
+      return taskReply(text, { action, tasks: snapshots });
     }
     case "logs": {
-      const request = yield* logsRequest(input);
-      const slice = yield* service.logs(request);
-      const direction = request.afterCursor === undefined ? "tail" : "forward";
-      const { text, nextCursor, truncation, skipped } = formatLogs(slice, request, maxTextBytes);
-      const { id, state, earliestAvailableCursor, droppedBytes } = slice;
-      const { name, command } = slice.task;
-      return reply(
-        text,
-        {
-          action,
-          logs: {
-            id,
-            state,
-            nextCursor,
-            earliestAvailableCursor,
-            droppedBytes,
-            ...(skipped && { skipped }),
-          },
-          task: { ...(name !== undefined && { name }), command },
-          ...(truncation && { truncation }),
-        },
-        logsContract(slice, direction),
-      );
+      const { afterCursor, tailLines, waitSeconds } = input;
+      const request = {
+        id: yield* taskId(input),
+        ...(afterCursor !== undefined && { afterCursor }),
+        // Zero lines is a placeholder for the default window.
+        ...(tailLines !== undefined && tailLines > 0 && { tailLines }),
+        ...(waitSeconds !== undefined && { waitSeconds }),
+      };
+      return logsReply(yield* service.logs(request), request, maxTextBytes);
     }
     case "wait": {
       const request = yield* waitRequest(input);
-      const wait = yield* service.wait(request);
-      const { appliedWaitSeconds, recent, ...member } = wait;
-      const snapshot = detailsSnapshot(wait.snapshot);
+      const { appliedWaitSeconds, recent, snapshot, ...member } = yield* service.wait(request);
       const tail = recentOutput(recent);
-      return reply(
-        boundedText(formatWait(wait, snapshot, tail, request, yield* now), maxTextBytes),
-        {
-          action: "wait",
-          wait: { ...member, snapshot, ...(tail && { tail }) },
-          appliedWaitSeconds,
-        },
-        waitContract(wait, tail),
-      );
+      const details = {
+        action,
+        wait: { ...member, snapshot: detailsSnapshot(snapshot), ...(tail && { tail }) },
+        appliedWaitSeconds,
+      } satisfies BackgroundTaskToolDetails;
+      return taskReply(boundedText(formatWait(details, request, yield* now), maxTextBytes), details);
     }
     case "clear": {
       const removed = yield* service.clear;
-      return reply(
-        boundedText(`Cleared ${countLabel(removed, "completed background task")}.`, maxTextBytes),
-        { action, removed },
-        clearContract(removed),
-      );
+      return taskReply(boundedText(`Cleared ${countLabel(removed, "completed background task")}.`, maxTextBytes), { action, removed });
     }
   }
   return yield* invalidCommand(UNKNOWN_ACTION, "invalid", ["action"]);
@@ -552,8 +368,7 @@ export interface BackgroundTaskFailureResult {
 }
 
 // Requested IDs and paths are display facts here, so they are sanitized and bounded.
-const displayFact = (text: string, maximum: number): string =>
-  clipText(sanitizeTerminalLine(text), maximum);
+const displayFact = (text: string, maximum: number): string => clipText(sanitizeTerminalLine(text), maximum);
 
 const ARGUMENT_FAILURE_CODES = {
   missing: "missing_argument",
@@ -566,18 +381,10 @@ const failureFacts = (error: BackgroundTaskError): BackgroundTaskFailureDetails[
   Match.valueTags(error, {
     InvalidBackgroundCommandError: ({ problem, fields }) => ({
       code: ARGUMENT_FAILURE_CODES[problem],
-      fields: Arr.map(fields.slice(0, BOUNDS.maxFailureFields), (field) =>
-        displayFact(field, BOUNDS.maxFieldNameChars),
-      ),
+      fields: Arr.map(fields.slice(0, BOUNDS.maxFailureFields), (field) => displayFact(field, BOUNDS.maxFieldNameChars)),
     }),
-    InvalidBackgroundCwdError: ({ cwd }) => ({
-      code: "invalid_cwd" as const,
-      cwd: displayFact(cwd, BOUNDS.maxCwdChars),
-    }),
-    BackgroundTaskNotFoundError: ({ id }) => ({
-      code: "not_found" as const,
-      taskId: displayFact(id, BOUNDS.maxIdChars),
-    }),
+    InvalidBackgroundCwdError: ({ cwd }) => ({ code: "invalid_cwd" as const, cwd: displayFact(cwd, BOUNDS.maxCwdChars) }),
+    BackgroundTaskNotFoundError: ({ id }) => ({ code: "not_found" as const, taskId: displayFact(id, BOUNDS.maxIdChars) }),
     BackgroundCursorAheadError: ({ id, afterCursor, latestCursor }) => ({
       code: "cursor_ahead" as const,
       taskId: displayFact(id, BOUNDS.maxIdChars),
@@ -587,10 +394,7 @@ const failureFacts = (error: BackgroundTaskError): BackgroundTaskFailureDetails[
     BackgroundTaskCapacityError: ({ limit }) => ({ code: "capacity" as const, limit }),
     BackgroundTasksDisabledError: () => ({ code: "disabled" as const }),
     BackgroundSpawnError: () => ({ code: "spawn_failed" as const }),
-    BackgroundTerminationError: ({ id }) => ({
-      code: "stop_unconfirmed" as const,
-      taskId: displayFact(id, BOUNDS.maxIdChars),
-    }),
+    BackgroundTerminationError: ({ id }) => ({ code: "stop_unconfirmed" as const, taskId: displayFact(id, BOUNDS.maxIdChars) }),
     BackgroundRuntimeClosedError: () => ({ code: "closed" as const }),
   });
 

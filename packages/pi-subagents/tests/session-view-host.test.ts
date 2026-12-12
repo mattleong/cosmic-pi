@@ -15,14 +15,7 @@ import type { SubagentProjection, SubagentRunView } from "../src/run/model.ts";
 import { SubagentService, type SubagentServiceContract } from "../src/run/service.ts";
 import type { SubagentTranscriptListener } from "../src/run/transcript.ts";
 import { view as runView } from "./fixtures/run-view.ts";
-import {
-  askParent,
-  completeLocalRun,
-  localServiceFixture,
-  request,
-  runView as currentRun,
-  withService,
-} from "./run/fixtures/service-harness.ts";
+import { askParent, completeLocalRun, localServiceFixture, request, runView as currentRun, withService } from "./run/fixtures/service-harness.ts";
 import { subagentServiceDouble } from "./tools/fixtures/subagent-service-double.ts";
 
 beforeAll(() => initTheme("dark", false));
@@ -38,16 +31,11 @@ const userMessage = (text: string) => ({ role: "user" as const, content: text, t
 const fixture = (initial: Partial<SubagentRunView>, controls?: SubagentServiceContract) =>
   Effect.gen(function* () {
     const runId = initial.id ?? "run";
-    let projection: SubagentProjection = {
-      revision: 1,
-      runs: [runView({ id: runId, ...initial })],
-    };
+    let projection: SubagentProjection = { revision: 1, runs: [runView({ id: runId, ...initial })] };
     const subscribers = new Set<() => void>();
     const watches: Array<{ readonly listener: SubagentTranscriptListener; closed: boolean }> = [];
     const calls: string[] = [];
-    let sendFailure:
-      | { readonly message: string; readonly code: string; readonly before: () => void }
-      | undefined;
+    let sendFailure: { readonly message: string; readonly code: string; readonly before: () => void } | undefined;
     const stub = subagentServiceDouble({
       watchTranscript: (_id, listener) =>
         Effect.gen(function* () {
@@ -61,13 +49,7 @@ const fixture = (initial: Partial<SubagentRunView>, controls?: SubagentServiceCo
         }),
       send: (id, message) => {
         calls.push(`send:${message}`);
-        if (sendFailure === undefined)
-          return Effect.succeed({
-            messageId: "m",
-            to: id,
-            name: id,
-            disposition: "guided" as const,
-          });
+        if (sendFailure === undefined) return Effect.succeed({ messageId: "m", to: id, name: id, disposition: "guided" as const });
         sendFailure.before();
         return Effect.fail(invalidRequest(sendFailure.code, sendFailure.message));
       },
@@ -81,9 +63,7 @@ const fixture = (initial: Partial<SubagentRunView>, controls?: SubagentServiceCo
       },
     });
     const service = controls ? { ...controls, watchTranscript: stub.watchTranscript } : stub;
-    const keybindings: KeybindingsManager = piKeybindingsFixture({
-      matches: (data, id) => KEYS.get(id) === data,
-    });
+    const keybindings: KeybindingsManager = piKeybindingsFixture({ matches: (data, id) => KEYS.get(id) === data });
     const surface = fakeCustomSurfaceHost({ columns: 80, rows: 24, keybindings });
     const opened = yield* openSubagentSessionView({
       ctx: surface.ctx,
@@ -119,18 +99,11 @@ const fixture = (initial: Partial<SubagentRunView>, controls?: SubagentServiceCo
         for (const key of text) screen()?.handleInput?.(key);
       },
       publish: (run: Partial<SubagentRunView>) => {
-        projection = {
-          revision: projection.revision + 1,
-          runs: [runView({ id: runId, ...run })],
-        };
+        projection = { revision: projection.revision + 1, runs: [runView({ id: runId, ...run })] };
         for (const listener of subscribers) listener();
       },
       /** Refuses sends from now on, after running `before`, such as the run finishing first. */
-      failSends: (
-        message: string,
-        before: () => void = () => undefined,
-        code = "agent_unavailable",
-      ) => {
+      failSends: (message: string, before: () => void = () => undefined, code = "agent_unavailable") => {
         sendFailure = { message, before, code };
       },
     };
@@ -140,11 +113,7 @@ describe("a subagent's session view", () => {
   it.effect("watches again when the run gets a new process, and only the new watch draws", () =>
     Effect.gen(function* () {
       const h = yield* fixture({ state: "completed", sessionFile: "/tmp/s.jsonl" });
-      h.watches[0]!.listener({
-        type: "snapshot",
-        messages: [userMessage("first task")],
-        live: false,
-      });
+      h.watches[0]!.listener({ type: "snapshot", messages: [userMessage("first task")], live: false });
       expect(h.text()).toContain("first task");
 
       h.publish({ state: "running", pid: 7 });
@@ -181,9 +150,7 @@ describe("a subagent's session view", () => {
 
       h.type(" first\r");
       yield* h.drain();
-      expect((yield* currentRun(service, run.id)).userGuidance?.latest).toBe(
-        "Check the tests first",
-      );
+      expect((yield* currentRun(service, run.id)).userGuidance?.latest).toBe("Check the tests first");
     });
   });
 
@@ -217,55 +184,49 @@ describe("a subagent's session view", () => {
   });
 
   for (const finished of ["same", "later"] as const)
-    it.effect(
-      `queued guidance reaches the next turn only after the same assignment finishes (${finished})`,
-      () => {
-        const { layer, fake } = localServiceFixture();
-        return withService(layer, function* (service) {
-          const run = yield* service.start(request());
-          const h = yield* fixture(run, service);
-          if (finished === "later") {
-            yield* service.interrupt(run.id);
-            yield* service.resume(run.id);
-          }
-          yield* completeLocalRun(service, fake.controls[0]!, run.id, "Finished");
-          const completed = yield* currentRun(service, run.id);
-          h.type("Verify auth\r");
-          h.publish(completed);
-          yield* h.drain();
-          const latest = yield* currentRun(service, run.id);
-          if (finished === "same") {
-            expect(latest.state).toBe("running");
-            expect(latest.userGuidance?.latest).toBe("Verify auth");
-          } else {
-            expect(latest.state).toBe("completed");
-            expect(h.text()).toContain("Verify auth");
-          }
-        });
-      },
-    );
-
-  it.effect(
-    "rechecks both automatic and explicit resumes against a newer finished assignment",
-    () => {
+    it.effect(`queued guidance reaches the next turn only after the same assignment finishes (${finished})`, () => {
       const { layer, fake } = localServiceFixture();
       return withService(layer, function* (service) {
         const run = yield* service.start(request());
         const h = yield* fixture(run, service);
-        yield* completeLocalRun(service, fake.controls[0]!, run.id, "First");
-        const first = yield* currentRun(service, run.id);
-        yield* service.resume(run.id);
-        yield* completeLocalRun(service, fake.controls[1]!, run.id, "Second");
-
-        // Both the running and finished projections on screen still belong to the first turn.
-        h.type("Old guidance\r");
-        h.publish(first);
-        h.type("Old resume\r");
+        if (finished === "later") {
+          yield* service.interrupt(run.id);
+          yield* service.resume(run.id);
+        }
+        yield* completeLocalRun(service, fake.controls[0]!, run.id, "Finished");
+        const completed = yield* currentRun(service, run.id);
+        h.type("Verify auth\r");
+        h.publish(completed);
         yield* h.drain();
-        expect((yield* currentRun(service, run.id)).state).toBe("completed");
+        const latest = yield* currentRun(service, run.id);
+        if (finished === "same") {
+          expect(latest.state).toBe("running");
+          expect(latest.userGuidance?.latest).toBe("Verify auth");
+        } else {
+          expect(latest.state).toBe("completed");
+          expect(h.text()).toContain("Verify auth");
+        }
       });
-    },
-  );
+    });
+
+  it.effect("rechecks both automatic and explicit resumes against a newer finished assignment", () => {
+    const { layer, fake } = localServiceFixture();
+    return withService(layer, function* (service) {
+      const run = yield* service.start(request());
+      const h = yield* fixture(run, service);
+      yield* completeLocalRun(service, fake.controls[0]!, run.id, "First");
+      const first = yield* currentRun(service, run.id);
+      yield* service.resume(run.id);
+      yield* completeLocalRun(service, fake.controls[1]!, run.id, "Second");
+
+      // Both the running and finished projections on screen still belong to the first turn.
+      h.type("Old guidance\r");
+      h.publish(first);
+      h.type("Old resume\r");
+      yield* h.drain();
+      expect((yield* currentRun(service, run.id)).state).toBe("completed");
+    });
+  });
 
   it.effect("sends by the run's state, and resumes a run that finished as the message left", () =>
     Effect.gen(function* () {
@@ -274,36 +235,23 @@ describe("a subagent's session view", () => {
       yield* yieldUntil(() => h.calls.length === 1);
 
       // The run finishes between the view reading its state and the send reaching it.
-      h.failSends("Agent run finished; resume it.", () =>
-        h.publish({ state: "completed", sessionFile: "/tmp/s.jsonl" }),
-      );
+      h.failSends("Agent run finished; resume it.", () => h.publish({ state: "completed", sessionFile: "/tmp/s.jsonl" }));
       h.type("and the tests\r");
       yield* yieldUntil(() => h.calls.length === 3);
       h.type("one more\r");
       yield* yieldUntil(() => h.calls.length === 4);
-      expect(h.calls).toEqual([
-        "send:look at auth",
-        "send:and the tests",
-        "resume:and the tests",
-        "resume:one more",
-      ]);
+      expect(h.calls).toEqual(["send:look at auth", "send:and the tests", "resume:and the tests", "resume:one more"]);
     }),
   );
 
-  it.effect(
-    "never resends a message whose acknowledgement was lost, even if the writer then finishes",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* fixture({ state: "running", pid: 7, writeIntent: "writer" });
-        h.failSends(
-          "Delivery not confirmed",
-          () => h.publish({ state: "completed", sessionFile: "/tmp/s.jsonl" }),
-          "guidance_outcome_uncertain",
-        );
-        h.type("please verify\r");
-        yield* yieldUntil(() => Fn.pipe(h.text(), Str.includes("Delivery not confirmed")));
-        expect(h.calls).toEqual(["send:please verify"]);
-      }),
+  it.effect("never resends a message whose acknowledgement was lost, even if the writer then finishes", () =>
+    Effect.gen(function* () {
+      const h = yield* fixture({ state: "running", pid: 7, writeIntent: "writer" });
+      h.failSends("Delivery not confirmed", () => h.publish({ state: "completed", sessionFile: "/tmp/s.jsonl" }), "guidance_outcome_uncertain");
+      h.type("please verify\r");
+      yield* yieldUntil(() => Fn.pipe(h.text(), Str.includes("Delivery not confirmed")));
+      expect(h.calls).toEqual(["send:please verify"]);
+    }),
   );
 
   it.effect("says why a message wasn't delivered and gives the text back", () =>

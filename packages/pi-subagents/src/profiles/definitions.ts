@@ -1,16 +1,9 @@
-import {
-  mapProfileIds,
-  type ProfileCandidate,
-  type ProfileDefinition,
-  type ProfileId,
-  type ProfileRoute,
-} from "./model.ts";
+import { mapProfileIds, type ProfileCandidate, type ProfileDefinition, type ProfileId, type ProfileRoute } from "./model.ts";
 
 export const PROFILE_DEFINITIONS = {
   explorer: {
     id: "explorer",
-    description:
-      "Map code and tests, research external sources, or both. Return concise findings with evidence and gaps.",
+    description: "Map code and tests, research external sources, or both. Return concise findings with evidence and gaps.",
     defaultContext: "fresh",
     defaultWriteIntent: "read-only",
     defaultEffort: "low",
@@ -19,8 +12,7 @@ export const PROFILE_DEFINITIONS = {
   },
   planner: {
     id: "planner",
-    description:
-      "Recommend an implementation approach and ordered tasks with risks and acceptance checks.",
+    description: "Recommend an implementation approach and ordered tasks with risks and acceptance checks.",
     defaultContext: "fresh",
     defaultWriteIntent: "read-only",
     defaultEffort: "xhigh",
@@ -38,8 +30,7 @@ export const PROFILE_DEFINITIONS = {
   },
   reviewer: {
     id: "reviewer",
-    description:
-      "Evaluate code, plans, and simplification opportunities; report evidence-backed findings and risks.",
+    description: "Evaluate code, plans, and simplification opportunities; report evidence-backed findings and risks.",
     defaultContext: "fresh",
     defaultWriteIntent: "read-only",
     defaultEffort: "high",
@@ -48,8 +39,7 @@ export const PROFILE_DEFINITIONS = {
   },
   oracle: {
     id: "oracle",
-    description:
-      "Reconstruct prior decisions, challenge assumptions, and identify drift before recommending the next step.",
+    description: "Reconstruct prior decisions, challenge assumptions, and identify drift before recommending the next step.",
     defaultContext: "fork",
     defaultWriteIntent: "read-only",
     defaultEffort: "high",
@@ -60,16 +50,8 @@ export const PROFILE_DEFINITIONS = {
 
 export const builtinProfileCandidate = (id: ProfileId): ProfileCandidate => {
   const definition = PROFILE_DEFINITIONS[id];
-  return {
-    model: "parent",
-    effort: "default",
-    context: definition.defaultContext,
-    writeIntent: definition.defaultWriteIntent,
-  };
+  return { model: "parent", effort: "default", context: definition.defaultContext, writeIntent: definition.defaultWriteIntent };
 };
 
-const builtinRoute = (id: ProfileId): ProfileRoute => ({
-  candidates: [builtinProfileCandidate(id)],
-});
-export const BUILTIN_PROFILE_ROUTES: Readonly<Record<ProfileId, ProfileRoute>> =
-  mapProfileIds(builtinRoute);
+const builtinRoute = (id: ProfileId): ProfileRoute => ({ candidates: [builtinProfileCandidate(id)] });
+export const BUILTIN_PROFILE_ROUTES: Readonly<Record<ProfileId, ProfileRoute>> = mapProfileIds(builtinRoute);

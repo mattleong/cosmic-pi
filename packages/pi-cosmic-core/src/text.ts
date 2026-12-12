@@ -25,8 +25,7 @@ export const utf8ByteLength = (value: string): number => Buffer.byteLength(value
 /** UTF-8 bytes for one code unit outside a surrogate pair; a lone surrogate encodes as U+FFFD. */
 const codeUnitBytes = (code: number) => (code < 0x80 ? 1 : code < 0x800 ? 2 : 3);
 
-const codePointBytes = (character: string) =>
-  character.length > 1 ? 4 : codeUnitBytes(codeAt(character, 0));
+const codePointBytes = (character: string) => (character.length > 1 ? 4 : codeUnitBytes(codeAt(character, 0)));
 
 export const utf8Prefix = (value: string, maxBytes: number): string => {
   let used = 0;

@@ -25,15 +25,10 @@ export function hangingContinuation(line: string): string {
 }
 
 /**
- * Wraps code at the width it is drawn at, so a long line continues under its own code column
- * instead of running back through the line-number gutter or the indentation.
+ * Wraps code at the width it is drawn at, so a long line continues under its own code column instead of running back through the line-number gutter or the
+ * indentation.
  */
-export const wrappedCodeText = (
-  rows: readonly WrappedCodeRow[],
-  total: number,
-  limit: number,
-  theme: Theme,
-): Component =>
+export const wrappedCodeText = (rows: readonly WrappedCodeRow[], total: number, limit: number, theme: Theme): Component =>
   cachedComponent((width) => {
     const lines: string[] = [];
     let remaining = limit || Number.POSITIVE_INFINITY;
@@ -65,8 +60,7 @@ export const wrappedCodeText = (
         }
         const hidden = total - index - tail.length;
         lines.push(clipToWidth(hiddenRowsStandIn(theme, hidden, "line"), width));
-        for (let i = tail.length - 1; i >= 0; i--)
-          for (const line of tail[i] ?? []) lines.push(line);
+        for (let i = tail.length - 1; i >= 0; i--) for (const line of tail[i] ?? []) lines.push(line);
         break;
       }
       const wrapped = wrap(row);

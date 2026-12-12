@@ -22,37 +22,20 @@ import * as Option from "effect/Option";
 import * as Str from "effect/String";
 
 const MODEL_IDS = ["haiku", "opus", "sonnet", "fable", "mythos"];
-const testModels = Arr.map(MODEL_IDS, (id) =>
-  modelFixture({ provider: "test", id, reasoning: true }),
-);
+const testModels = Arr.map(MODEL_IDS, (id) => modelFixture({ provider: "test", id, reasoning: true }));
 const doctorContext = (overrides: Parameters<typeof extensionContextFixture>[0] = {}) =>
   extensionContextFixture({ modelRegistry: { getAvailable: () => testModels }, ...overrides });
 
-const pi = (model: string) => ({
-  model: `test/${model}`,
-  effort: "high",
-  context: "fresh",
-  writeIntent: "read-only",
-});
+const pi = (model: string) => ({ model: `test/${model}`, effort: "high", context: "fresh", writeIntent: "read-only" });
 
 const config = {
   version: 6,
   defaultProfileSet: "doctor",
-  profileSets: {
-    doctor: {
-      profiles: {
-        explorer: pi("haiku"),
-        reviewer: [pi("opus"), pi("sonnet")],
-        planner: pi("haiku"),
-      },
-    },
-  },
+  profileSets: { doctor: { profiles: { explorer: pi("haiku"), reviewer: [pi("opus"), pi("sonnet")], planner: pi("haiku") } } },
 };
 
 const doctor = (input: Parameters<typeof runSubagentDoctor>[0]) =>
-  runSubagentDoctor(input).pipe(
-    Effect.provide(SafeFile.layer.pipe(Layer.provideMerge(nodeFilePlatformLayer))),
-  );
+  runSubagentDoctor(input).pipe(Effect.provide(SafeFile.layer.pipe(Layer.provideMerge(nodeFilePlatformLayer))));
 
 const registry = (probed: string[] = []) =>
   Layer.succeed(SubagentBackendRegistry, {
@@ -60,12 +43,7 @@ const registry = (probed: string[] = []) =>
     preflight: (model) => {
       probed.push(model);
       return model === "test/opus"
-        ? Effect.fail(
-            InvalidSubagentRequestError.make({
-              code: "provider_unauthenticated",
-              message: "The provider is not signed in.",
-            }),
-          )
+        ? Effect.fail(InvalidSubagentRequestError.make({ code: "provider_unauthenticated", message: "The provider is not signed in." }))
         : Effect.void;
     },
   });
@@ -87,11 +65,7 @@ const checksByLabel = (
       activityViewAvailable: false,
       projectTrusted: true,
       ...options.input,
-    }).pipe(
-      Effect.provide(
-        Layer.merge(options.profiles ?? profileLayerFor(config), options.registry ?? registry()),
-      ),
-    );
+    }).pipe(Effect.provide(Layer.merge(options.profiles ?? profileLayerFor(config), options.registry ?? registry())));
     return new Map(Arr.map(checks, (item) => [item.label, item]));
   });
 
@@ -103,9 +77,7 @@ describe("subagents doctor", () => {
       expect(byLabel.get("Profile explorer")?.status).toBe("ok");
       expect(byLabel.get("Profile reviewer")).toMatchObject({ status: "warning" });
       // The panel reads as a person would: the cause in words, without its internal code.
-      expect(byLabel.get("Profile reviewer")?.detail).toBe(
-        "test/opus: The provider is not signed in; a fallback will be tried",
-      );
+      expect(byLabel.get("Profile reviewer")?.detail).toBe("test/opus: The provider is not signed in; a fallback will be tried");
       expect(Arr.filter(probed, (model) => model === "test/haiku")).toHaveLength(1);
       expect(byLabel.get("Private state")?.status).toBe("ok");
       expect(byLabel.get("Node")?.status).toBe("ok");
@@ -120,10 +92,7 @@ describe("subagents doctor", () => {
     Effect.gen(function* () {
       const resolved = resolveTestConfig(config);
       const flagged = yield* checksByLabel({
-        profiles: subagentProfileServiceLayerFor({
-          ...resolved,
-          startupProfileSetIssue: "no saved set is named missing",
-        }),
+        profiles: subagentProfileServiceLayerFor({ ...resolved, startupProfileSetIssue: "no saved set is named missing" }),
       });
       expect(flagged.get("Startup profile set")?.status).toBe("warning");
       const plain = yield* checksByLabel({ profiles: subagentProfileServiceLayerFor(resolved) });
@@ -134,13 +103,8 @@ describe("subagents doctor", () => {
   it.effect("names private state home-relative while checking the real directory", () =>
     Effect.gen(function* () {
       const missing = `.pi-subagents-doctor-missing-${process.pid}`;
-      const byLabel = yield* checksByLabel({
-        input: { agentDirectory: path.join(nodeDisplayHomeDirectory(), missing) },
-      });
-      expect(byLabel.get("Private state")).toMatchObject({
-        status: "failed",
-        detail: `~/${missing} is not writable`,
-      });
+      const byLabel = yield* checksByLabel({ input: { agentDirectory: path.join(nodeDisplayHomeDirectory(), missing) } });
+      expect(byLabel.get("Private state")).toMatchObject({ status: "failed", detail: `~/${missing} is not writable` });
     }).pipe(Effect.scoped),
   );
 
@@ -156,16 +120,7 @@ describe("subagents doctor", () => {
   it.effect("names the provider to sign in to when Pi knows none of a route's models", () =>
     Effect.gen(function* () {
       const byLabel = yield* checksByLabel({
-        profiles: profileLayerFor({
-          ...config,
-          profileSets: {
-            doctor: {
-              profiles: {
-                oracle: { ...pi("missing"), model: "elsewhere/missing" },
-              },
-            },
-          },
-        }),
+        profiles: profileLayerFor({ ...config, profileSets: { doctor: { profiles: { oracle: { ...pi("missing"), model: "elsewhere/missing" } } } } }),
       });
       const oracle = byLabel.get("Profile oracle");
       expect(oracle?.status).toBe("failed");
@@ -198,13 +153,7 @@ describe("subagents doctor", () => {
           ...config,
           profileSets: {
             doctor: {
-              profiles: {
-                explorer: pi(routes[0]!),
-                reviewer: pi(routes[1]!),
-                planner: pi(routes[2]!),
-                worker: pi(routes[3]!),
-                oracle: pi(routes[4]!),
-              },
+              profiles: { explorer: pi(routes[0]!), reviewer: pi(routes[1]!), planner: pi(routes[2]!), worker: pi(routes[3]!), oracle: pi(routes[4]!) },
             },
           },
         }),
@@ -234,13 +183,7 @@ describe("subagents doctor", () => {
         profiles: subagentProfileServiceLayerFor(
           resolveTestConfig(
             { ...config, hooks: { WorktreeCreate: [{ command: ["pnpm", "install"] }] } },
-            {
-              version: 6,
-              hooks: {
-                WorktreeCreate: [{ command: ["./copy-env"] }],
-                WorktreeRemove: [{ command: ["./prune"] }],
-              },
-            },
+            { version: 6, hooks: { WorktreeCreate: [{ command: ["./copy-env"] }], WorktreeRemove: [{ command: ["./prune"] }] } },
           ),
         ),
       });
@@ -258,9 +201,7 @@ describe("subagents doctor", () => {
       const checkout = yield* temporaryDirectory("doctor-checkout-");
       yield* git(checkout, ["init", "--template="]);
       yield* writeFile(path.join(checkout, ".worktreeinclude"), "# local\n.env\nconfig/*.local\n");
-      const byLabel = yield* checksByLabel({
-        input: { ctx: doctorContext({ cwd: checkout }), projectTrusted: false },
-      });
+      const byLabel = yield* checksByLabel({ input: { ctx: doctorContext({ cwd: checkout }), projectTrusted: false } });
       const included = byLabel.get(".worktreeinclude");
       expect(included?.status).toBe("ok");
       expect(included?.detail).toContain(".env");
@@ -275,16 +216,8 @@ describe("subagents doctor", () => {
         profiles: profileLayerFor({
           ...config,
           agents: {
-            "fast-review": {
-              description: "Reviews quickly.",
-              instructions: "Review the diff.",
-              profile: "explorer",
-            },
-            "strict-review": {
-              description: "Reviews strictly.",
-              instructions: "Review everything.",
-              profile: "reviewer",
-            },
+            "fast-review": { description: "Reviews quickly.", instructions: "Review the diff.", profile: "explorer" },
+            "strict-review": { description: "Reviews strictly.", instructions: "Review everything.", profile: "reviewer" },
             broken: { description: "Missing instructions." },
           },
         }),

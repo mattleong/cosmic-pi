@@ -15,18 +15,11 @@ import * as Rec from "effect/Record";
 
 afterEach(() => handoff.clear());
 
-const completeSeed = (revision = 0) => ({
-  revision,
-  overrides: {},
-  baseline: completeBaseline("global"),
-});
+const completeSeed = (revision = 0) => ({ revision, overrides: {}, baseline: completeBaseline("global") });
 const capture = (sessionKey: string) => handoff.capture(sessionKey)?.restore;
 const SESSION_ONE = { version: 2, sessionKey: "session-one" } as const;
 /** A candidate carrying a field this version no longer knows. */
-const retiredCandidate = (model: string, writeIntent: "read-only" | "writer" = "read-only") => ({
-  ...candidate(model, { writeIntent }),
-  runtime: "local",
-});
+const retiredCandidate = (model: string, writeIntent: "read-only" | "writer" = "read-only") => ({ ...candidate(model, { writeIntent }), runtime: "local" });
 
 const writerConfig = () =>
   resolveTestConfig(
@@ -35,12 +28,7 @@ const writerConfig = () =>
       defaultProfileSet: "default",
       profileSets: {
         default: {
-          profiles: {
-            worker: declaredCandidate("openai/config-worker", {
-              writeIntent: "writer",
-            }),
-            reviewer: declaredCandidate("openai/config-reviewer"),
-          },
+          profiles: { worker: declaredCandidate("openai/config-worker", { writeIntent: "writer" }), reviewer: declaredCandidate("openai/config-reviewer") },
         },
       },
       nesting: { maxDirectChildren: 6, maxDepth: 3 },
@@ -55,12 +43,7 @@ describe("profile reload handoff", () => {
         ...SESSION_ONE,
         seed: {
           revision: 7,
-          overrides: {
-            reviewer: { candidates: [candidate("openai/kept")] },
-            worker: {
-              candidates: [retiredCandidate("openai/retired", "writer")],
-            },
-          },
+          overrides: { reviewer: { candidates: [candidate("openai/kept")] }, worker: { candidates: [retiredCandidate("openai/retired", "writer")] } },
           delegation: "eager",
           nesting: { maxDepth: 2 },
           baseline: completeBaseline("global"),
@@ -97,12 +80,7 @@ describe("profile reload handoff", () => {
           overrides: {},
           baseline: {
             ...baseline,
-            profiles: Rec.map(baseline.profiles, (route) => ({
-              candidates: Arr.map(route.candidates, (entry) => ({
-                ...entry,
-                runtime: "local",
-              })),
-            })),
+            profiles: Rec.map(baseline.profiles, (route) => ({ candidates: Arr.map(route.candidates, (entry) => ({ ...entry, runtime: "local" })) })),
           },
         },
       },
@@ -112,44 +90,21 @@ describe("profile reload handoff", () => {
     const { snapshot, resets } = restoredSessionProfileSnapshot(writerConfig(), restore);
 
     // The lost baseline let no profile write, so the configured writer stays read-only.
-    expect(snapshot.effectiveConfig.profiles.worker.candidates).toEqual([
-      expect.objectContaining({
-        model: "openai/config-worker",
-        writeIntent: "read-only",
-      }),
-    ]);
+    expect(snapshot.effectiveConfig.profiles.worker.candidates).toEqual([expect.objectContaining({ model: "openai/config-worker", writeIntent: "read-only" })]);
     expect(snapshot.effectiveConfig.profileSources.worker).toBe("session");
-    expect(snapshot.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe(
-      "openai/config-reviewer",
-    );
-    expect(resets).toMatchObject({
-      routes: [],
-      readOnly: ["worker"],
-      profileSet: true,
-    });
+    expect(snapshot.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe("openai/config-reviewer");
+    expect(resets).toMatchObject({ routes: [], readOnly: ["worker"], profileSet: true });
   });
 
   it("lets a configured writer through when the lost route admitted one", () => {
     writeSlot({
-      value: {
-        ...SESSION_ONE,
-        seed: {
-          ...completeSeed(1),
-          overrides: {
-            worker: {
-              candidates: [retiredCandidate("openai/retired", "writer")],
-            },
-          },
-        },
-      },
+      value: { ...SESSION_ONE, seed: { ...completeSeed(1), overrides: { worker: { candidates: [retiredCandidate("openai/retired", "writer")] } } } },
     });
     const restore = capture("session-one");
     if (!restore) throw new Error("Expected a restore");
     const { snapshot, resets } = restoredSessionProfileSnapshot(writerConfig(), restore);
 
-    expect(snapshot.effectiveConfig.profiles.worker).toEqual(
-      completeBaseline("global").profiles.worker,
-    );
+    expect(snapshot.effectiveConfig.profiles.worker).toEqual(completeBaseline("global").profiles.worker);
     expect(snapshot.effectiveConfig.profileSources.worker).toBe("global");
     expect(resets).toMatchObject({ routes: ["worker"], readOnly: [] });
   });
@@ -166,9 +121,7 @@ describe("profile reload handoff", () => {
       ],
       ["unlimited", { maxDirectChildren: 1, maxDepth: 0, maxActiveRuns: 1 }],
     ] as const) {
-      writeSlot({
-        value: { ...SESSION_ONE, seed: { ...completeSeed(), nesting } },
-      });
+      writeSlot({ value: { ...SESSION_ONE, seed: { ...completeSeed(), nesting } } });
       const restore = capture("session-one");
       if (!restore) throw new Error("Expected a restore");
       const { snapshot, resets } = restoredSessionProfileSnapshot(writerConfig(), restore);
@@ -179,9 +132,7 @@ describe("profile reload handoff", () => {
   });
 
   it("doesn't report nesting limits that an unknown key left unchanged", () => {
-    writeSlot({
-      value: { ...SESSION_ONE, seed: { ...completeSeed(), nesting: { maxDepth: 2, extra: 1 } } },
-    });
+    writeSlot({ value: { ...SESSION_ONE, seed: { ...completeSeed(), nesting: { maxDepth: 2, extra: 1 } } } });
     const restore = capture("session-one");
     if (!restore) throw new Error("Expected a restore");
     const { snapshot, resets } = restoredSessionProfileSnapshot(writerConfig(), restore);
@@ -191,10 +142,7 @@ describe("profile reload handoff", () => {
   });
 
   it("puts an unapplied handoff back unchanged so the next reload decodes it the same way", () => {
-    const envelope = {
-      ...SESSION_ONE,
-      seed: { ...completeSeed(), overrides: { worker: { candidates: [retiredCandidate("x")] } } },
-    };
+    const envelope = { ...SESSION_ONE, seed: { ...completeSeed(), overrides: { worker: { candidates: [retiredCandidate("x")] } } } };
     writeSlot({ value: envelope });
     const first = handoff.capture("session-one");
     expect(slotPresent()).toBe(false);
@@ -205,19 +153,14 @@ describe("profile reload handoff", () => {
   });
 
   it("fails closed when the session's own handoff can't be read at all", () => {
-    writeSlot({
-      value: { version: 99, sessionKey: "session-one", seed: completeSeed() },
-    });
+    writeSlot({ value: { version: 99, sessionKey: "session-one", seed: completeSeed() } });
     const restore = capture("session-one");
     expect(slotPresent()).toBe(false);
     if (!restore) throw new Error("Expected a restore");
     const { snapshot, resets } = restoredSessionProfileSnapshot(writerConfig(), restore);
 
     expect(snapshot.effectiveConfig.profiles.worker.candidates[0]?.writeIntent).toBe("read-only");
-    expect(snapshot.effectiveConfig.nesting).toMatchObject({
-      maxDirectChildren: 1,
-      maxDepth: 0,
-    });
+    expect(snapshot.effectiveConfig.nesting).toMatchObject({ maxDirectChildren: 1, maxDepth: 0 });
     expect(resets).toMatchObject({ unreadable: true, profileSet: true, nesting: true });
   });
 
@@ -239,10 +182,7 @@ describe("profile reload handoff", () => {
   });
 
   it("restores nothing from malformed or foreign envelopes, and clears them", () => {
-    for (const envelope of [
-      { malformed: true },
-      { version: 2, sessionKey: "different-session", seed: completeSeed() },
-    ]) {
+    for (const envelope of [{ malformed: true }, { version: 2, sessionKey: "different-session", seed: completeSeed() }]) {
       writeSlot({ value: envelope });
       expect(handoff.capture("session-one")).toBeUndefined();
       expect(slotPresent()).toBe(false);

@@ -15,12 +15,7 @@ const blockText = (block: ActivityDetailBlock): string =>
       )
     : block.text;
 
-const detailText = (
-  row: ReturnType<typeof activityRow>,
-  technical: boolean,
-  focused: boolean,
-  loaded?: Parameters<typeof groupedDetail>[0]["loaded"],
-) => {
+const detailText = (row: ReturnType<typeof activityRow>, technical: boolean, focused: boolean, loaded?: Parameters<typeof groupedDetail>[0]["loaded"]) => {
   const blocks = groupedDetail({
     selected: findOrUndefined(groupedActivityTree([row]), (entry) => entry.type === "member"),
     theme: plainTheme,
@@ -55,10 +50,7 @@ describe("grouped activity detail", () => {
   it("shows provider identity only behind the technical disclosure", () => {
     const row = activityRow("task", "failed", undefined, { kind: "command", title: "Build" });
     const text = (technical: boolean) =>
-      detailText(row, technical, true, {
-        sections: [{ title: "Output", body: "compile error" }],
-        technical: [{ label: "PID", value: "4242" }],
-      });
+      detailText(row, technical, true, { sections: [{ title: "Output", body: "compile error" }], technical: [{ label: "PID", value: "4242" }] });
     expect(text(false)).toContain("compile error");
     expect(text(false)).not.toContain("4242");
     expect(text(true)).toContain("4242");

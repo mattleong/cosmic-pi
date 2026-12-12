@@ -43,10 +43,7 @@ describe("activity host lifecycle", () => {
     Effect.gen(function* () {
       let fail = true;
       const fixture = yield* activeHost({
-        loadComponent: () =>
-          fail
-            ? Promise.reject(new Error("module unavailable"))
-            : import("../src/activity/component.ts"),
+        loadComponent: () => (fail ? Promise.reject(new Error("module unavailable")) : import("../src/activity/component.ts")),
       });
       const failed = yield* fixture.host.open(fixture.ctx).pipe(Effect.result);
       expect(Result.isFailure(failed)).toBe(true);
@@ -115,15 +112,8 @@ describe("activity host lifecycle", () => {
       const invoked: string[] = [];
       const provider = fixture.register({
         snapshot: () => [
-          {
-            ...item("flow"),
-            actions: [{ id: "stop", label: "Stop agent", handoff: false }],
-          },
-          {
-            ...item("asking"),
-            parent: { providerId: "agents", itemId: "flow" },
-            actions: [{ id: "reply", label: "Reply", handoff: true }],
-          },
+          { ...item("flow"), actions: [{ id: "stop", label: "Stop agent", handoff: false }] },
+          { ...item("asking"), parent: { providerId: "agents", itemId: "flow" }, actions: [{ id: "reply", label: "Reply", handoff: true }] },
         ],
         invoke: (itemId, actionId) => {
           invoked.push(`${itemId}:${actionId}`);
@@ -212,9 +202,7 @@ describe("activity host lifecycle", () => {
             ...item(),
             title: "token=private-value",
             summary: "password=hunter2",
-            actions: [
-              { id: "stop", label: "secret=do-not-leak", confirmation: "credential=private-value" },
-            ],
+            actions: [{ id: "stop", label: "secret=do-not-leak", confirmation: "credential=private-value" }],
           },
         ],
       });

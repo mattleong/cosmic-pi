@@ -1,12 +1,7 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { formatTokens } from "pi-cosmic-core/display";
 import type { CosmicFooterTextContribution, CosmicFooterTheme } from "../protocol/protocol.ts";
-import {
-  alignSides,
-  ranked,
-  rawContributionLine,
-  renderContributionLine,
-} from "./contributions.ts";
+import { alignSides, ranked, contributionLine, renderContributionLine } from "./contributions.ts";
 import { contextConsumptionTone, progressBar } from "./meter.ts";
 import { clipToWidth } from "../manager/chrome.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
@@ -19,8 +14,7 @@ function contextUsageCandidates(
   const contextWindow = usage?.contextWindow ?? 0;
   const percent = usage?.percent;
   const label = theme.fg("accent", "▤");
-  if (percent === null || percent === undefined)
-    return [`${label} ${theme.fg("text", `?/${formatTokens(contextWindow)}`)}`];
+  if (percent === null || percent === undefined) return [`${label} ${theme.fg("text", `?/${formatTokens(contextWindow)}`)}`];
 
   const cells = compact ? 6 : 10;
   const tokens = usage?.tokens ?? Math.round((percent / 100) * contextWindow);
@@ -44,17 +38,13 @@ export function renderModelContextLine(
   compact: boolean,
 ): string {
   if (width <= 0) return "";
-  const leftRaw = rawContributionLine(ranked(modelIdentity), compact);
+  const leftRaw = contributionLine(ranked(modelIdentity), compact);
   const leftWidth = visibleWidth(leftRaw);
   const contextBudget = leftRaw ? Math.max(1, width - leftWidth - 2) : width;
   const candidates = contextUsageCandidates(usage, theme, compact);
-  const context =
-    findOrUndefined(candidates, (candidate) => visibleWidth(candidate) <= contextBudget) ??
-    clipToWidth(candidates.at(-1) ?? "", width, "");
+  const context = findOrUndefined(candidates, (candidate) => visibleWidth(candidate) <= contextBudget) ?? clipToWidth(candidates.at(-1) ?? "", width, "");
   const contextWidth = visibleWidth(context);
   const leftBudget = Math.max(0, width - contextWidth - (leftRaw ? 2 : 0));
-  const left = modelIdentity.length
-    ? renderContributionLine(modelIdentity, leftBudget, theme, compact)
-    : "";
+  const left = modelIdentity.length ? renderContributionLine(modelIdentity, leftBudget, theme, compact) : "";
   return alignSides(left, context, width);
 }

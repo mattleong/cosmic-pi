@@ -10,21 +10,13 @@ import * as Sse from "effect/encoding/Sse";
 import { sanitizeDiagnosticError } from "pi-cosmic-core/security";
 import { type StreamingHttpError } from "pi-cosmic-core/platform/errors";
 import { decodeImageStreamEvent, NO_REASON } from "./protocol.ts";
-import {
-  generationFailure,
-  randomHex8,
-  type ExtractedImageResult,
-  type OpenAIImageError,
-} from "./types.ts";
+import { generationFailure, randomHex8, type ExtractedImageResult, type OpenAIImageError } from "./types.ts";
 
 const MAX_IMAGE_RESPONSE_BYTES = 100 * 1024 * 1024;
 const MAX_SSE_EVENT_CHARS = 80 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 16 * 1024;
 
-const ProviderMessageSchema = Schema.Union([
-  Schema.String,
-  Schema.Struct({ message: Schema.String }),
-]);
+const ProviderMessageSchema = Schema.Union([Schema.String, Schema.Struct({ message: Schema.String })]);
 const decodeErrorBody = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Union([
@@ -35,8 +27,7 @@ const decodeErrorBody = Schema.decodeUnknownOption(
   ),
 );
 const decodeSseJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
-const messageText = (message: typeof ProviderMessageSchema.Type) =>
-  Predicate.isString(message) ? message : message.message;
+const messageText = (message: typeof ProviderMessageSchema.Type) => (Predicate.isString(message) ? message : message.message);
 const errorBodyReason = (text: string) => {
   const body = Option.getOrUndefined(decodeErrorBody(text));
   if (!body) return undefined;
@@ -57,13 +48,10 @@ const leadingBytes = (body: Stream.Stream<Uint8Array, StreamingHttpError>, limit
 };
 
 /**
- * Failure for a non-2xx reply. Only a bounded prefix of the body is read, and only the provider's
- * JSON error message is reported, sanitized like mid-stream provider errors.
+ * Failure for a non-2xx reply. Only a bounded prefix of the body is read, and only the provider's JSON error message is reported, sanitized like mid-stream
+ * provider errors.
  */
-export const httpFailure = Effect.fn("OpenAIImage.httpFailure")(function* (
-  status: number,
-  body: Stream.Stream<Uint8Array, StreamingHttpError>,
-) {
+export const httpFailure = Effect.fn("OpenAIImage.httpFailure")(function* (status: number, body: Stream.Stream<Uint8Array, StreamingHttpError>) {
   const text = yield* leadingBytes(body, MAX_ERROR_BODY_BYTES).pipe(
     Stream.decodeText,
     Stream.mkString,
@@ -73,15 +61,11 @@ export const httpFailure = Effect.fn("OpenAIImage.httpFailure")(function* (
   const reason = errorBodyReason(text);
   return yield* generationFailure(
     "request",
-    reason
-      ? `${Fn.pipe(sanitizeDiagnosticError(reason), Str.replace(/\.$/u, ""))} (HTTP ${status}).`
-      : `OpenAI returned HTTP ${status}.`,
+    reason ? `${Fn.pipe(sanitizeDiagnosticError(reason), Str.replace(/\.$/u, ""))} (HTTP ${status}).` : `OpenAI returned HTTP ${status}.`,
   );
 });
 
-export const parseImageSse = Effect.fn("OpenAIImage.parseSse")(function* (
-  body: Stream.Stream<Uint8Array, StreamingHttpError>,
-) {
+export const parseImageSse = Effect.fn("OpenAIImage.parseSse")(function* (body: Stream.Stream<Uint8Array, StreamingHttpError>) {
   const fallbackId = `ig_${yield* randomHex8}`;
   let totalBytes = 0;
   let completed: ExtractedImageResult | undefined;
@@ -104,9 +88,7 @@ export const parseImageSse = Effect.fn("OpenAIImage.parseSse")(function* (
       terminated = true;
       return false;
     }
-    const rawEvent = yield* decodeSseJson(data).pipe(
-      Effect.mapError(() => generationFailure("stream", "OpenAI sent malformed JSON.")),
-    );
+    const rawEvent = yield* decodeSseJson(data).pipe(Effect.mapError(() => generationFailure("stream", "OpenAI sent malformed JSON.")));
     const event = yield* decodeImageStreamEvent(rawEvent, fallbackId).pipe(
       Effect.mapError(() => generationFailure("stream", "OpenAI sent a malformed event.")),
     );
@@ -140,25 +122,20 @@ export const parseImageSse = Effect.fn("OpenAIImage.parseSse")(function* (
 
   const feed = Effect.fn("OpenAIImage.feedSseParser")(function* (chunk: string) {
     const parserError = parser.feed(chunk);
-    if (parserError)
-      return yield* generationFailure("stream", "OpenAI sent an event that was too large.");
+    if (parserError) return yield* generationFailure("stream", "OpenAI sent an event that was too large.");
     return yield* drainEvents();
   });
 
   const bounded = body.pipe(
     Stream.mapEffect((bytes) => {
       totalBytes += bytes.byteLength;
-      return totalBytes > MAX_IMAGE_RESPONSE_BYTES
-        ? Effect.fail(generationFailure("stream", "OpenAI's response was too large."))
-        : Effect.succeed(bytes);
+      return totalBytes > MAX_IMAGE_RESPONSE_BYTES ? Effect.fail(generationFailure("stream", "OpenAI's response was too large.")) : Effect.succeed(bytes);
     }),
     Stream.decodeText,
   );
   yield* bounded.pipe(
     Stream.runForEachWhile(feed),
-    Effect.catchTag("StreamingHttpError", () =>
-      Effect.fail(generationFailure("stream", "OpenAI's response broke off.")),
-    ),
+    Effect.catchTag("StreamingHttpError", () => Effect.fail(generationFailure("stream", "OpenAI's response broke off."))),
   );
   if (!completed && !providerFailure && !terminated) yield* feed("\n\n");
   if (completed) return completed;

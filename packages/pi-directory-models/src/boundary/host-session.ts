@@ -7,10 +7,7 @@ export function captureDirectorySession(event: SessionStartEvent, ctx: Extension
   if (!Predicate.isTagged(host, "Captured")) return undefined;
   const fresh =
     event.reason === "startup"
-      ? invokeHostCallback(
-          () => ctx.sessionManager.buildSessionProjection().messages.length === 0,
-          undefined,
-        )
+      ? invokeHostCallback(() => ctx.sessionManager.buildSessionProjection().messages.length === 0, undefined)
       : event.reason === "new";
   return fresh === undefined ? undefined : { cwd: host.cwd, signal: host.signal, fresh };
 }

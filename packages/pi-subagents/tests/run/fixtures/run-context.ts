@@ -5,12 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import type {
-  BackendDriver,
-  BackendEvent,
-  BackendHandle,
-  BackendLaunchRequest,
-} from "../../../src/backend/model.ts";
+import type { BackendDriver, BackendEvent, BackendHandle, BackendLaunchRequest } from "../../../src/backend/model.ts";
 import type { ReportArchive, ReportArchiveEntry } from "../../../src/boundary/report-archive.ts";
 import { WriterLeaseService } from "../../../src/boundary/writer-lease.ts";
 import { SubagentNotFoundError } from "../../../src/run/errors.ts";
@@ -37,11 +32,7 @@ export const makeRunContext = (overrides: Partial<RunContext> = {}) =>
       writerLeases: yield* WriterLeaseService,
       requireRecord: (id) => {
         const record = records.get(id);
-        return record
-          ? Effect.succeed(record)
-          : Effect.fail(
-              SubagentNotFoundError.make({ id, message: `Subagent run not found: ${id}` }),
-            );
+        return record ? Effect.succeed(record) : Effect.fail(SubagentNotFoundError.make({ id, message: `Subagent run not found: ${id}` }));
       },
       sendPeerNotices: Effect.void,
       allocateAssignmentAttemptToken: () => `assignment-test-${++attempts}`,
@@ -80,14 +71,8 @@ export const quietDelivery: RunNotificationDelivery = {
   forgetTakenReportLocked: () => undefined,
 };
 
-/**
- * A settlement over `context` that closes no scope and finds turn input already drained. Its
- * delivery refuses every call unless `dependencies` replaces it.
- */
-export const testSettlement = (
-  context: RunContext,
-  dependencies: Partial<Parameters<typeof settlementOperations>[0]> = {},
-) =>
+/** A settlement over `context` that closes no scope and finds turn input already drained. Its delivery refuses every call unless `dependencies` replaces it. */
+export const testSettlement = (context: RunContext, dependencies: Partial<Parameters<typeof settlementOperations>[0]> = {}) =>
   settlementOperations({
     ...context,
     delivery: inertDelivery,
@@ -96,13 +81,9 @@ export const testSettlement = (
     ...dependencies,
   });
 
-export const makeTestSettlement = (overrides: Partial<RunContext> = {}) =>
-  makeRunContext(overrides).pipe(Effect.map((context) => testSettlement(context)));
+export const makeTestSettlement = (overrides: Partial<RunContext> = {}) => makeRunContext(overrides).pipe(Effect.map((context) => testSettlement(context)));
 
-export const inertDriver: BackendDriver = {
-  preflight: () => Effect.void,
-  spawn: () => Effect.die("unused"),
-};
+export const inertDriver: BackendDriver = { preflight: () => Effect.void, spawn: () => Effect.die("unused") };
 
 const launchFixture: BackendLaunchRequest = {
   runId: "agent-1",
@@ -142,20 +123,10 @@ export const backendHandleFixture = (overrides: Partial<BackendHandle> = {}) =>
   });
 
 /** A record whose launch, assignment, and warnings hold what the given view shows. */
-export const runRecordFixture = (
-  overrides: Partial<Omit<RunRecord, "view">> & { readonly view?: SubagentRunView } = {},
-) =>
+export const runRecordFixture = (overrides: Partial<Omit<RunRecord, "view">> & { readonly view?: SubagentRunView } = {}) =>
   Effect.gen(function* () {
     const { view: shown = view(), ...rest } = overrides;
-    const {
-      name,
-      assignmentEpoch,
-      warning: _warning,
-      warningSource,
-      childWarning,
-      systemWarning,
-      ...stored
-    } = shown;
+    const { name, assignmentEpoch, warning: _warning, warningSource, childWarning, systemWarning, ...stored } = shown;
     const record: RunRecord = {
       scriptOrigin: false,
       view: stored,
@@ -215,12 +186,7 @@ export const gatedReportArchive = Effect.gen(function* () {
         saved.push(entry);
         yield* Deferred.succeed(entered, undefined);
         yield* Deferred.await(release);
-        return {
-          path: `/archive/${saved.length}.md`,
-          chars: entry.text.length,
-          lines: 1,
-          complete: true,
-        };
+        return { path: `/archive/${saved.length}.md`, chars: entry.text.length, lines: 1, complete: true };
       }),
     discard: (file) => Effect.sync(() => void discarded.push(file.path)),
   };

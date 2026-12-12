@@ -22,10 +22,7 @@ const harness = (sessionFile?: string) => {
     mode: "tui" as const,
     hasUI: true,
     ui: { notify },
-    sessionManager: {
-      getSessionId: () => "01a1a579-f3f7-7000-a118-5bf07d3e800a",
-      getSessionFile: () => sessionFile,
-    },
+    sessionManager: { getSessionId: () => "01a1a579-f3f7-7000-a118-5bf07d3e800a", getSessionFile: () => sessionFile },
   });
   rexBtw(host.pi);
   return {
@@ -46,10 +43,7 @@ const stubRexPane = (binDirectory: string): void => {
   vi.stubEnv("REX_BIN_DIR", binDirectory);
 };
 
-/**
- * A stand-in `rex` that records each call's arguments and answers as Rex would, beside a saved
- * parent session file; removed when the test's scope closes.
- */
+/** A stand-in `rex` that records each call's arguments and answers as Rex would, beside a saved parent session file; removed when the test's scope closes. */
 const fakeRex = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

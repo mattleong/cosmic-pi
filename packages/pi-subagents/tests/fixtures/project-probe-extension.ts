@@ -10,7 +10,6 @@ export default function projectProbe(pi: ExtensionAPI): void {
     label: "Project probe",
     description: "Reports that the project extension loaded.",
     parameters: Type.Object({}),
-    execute: () =>
-      Promise.resolve({ content: [{ type: "text" as const, text: "loaded" }], details: {} }),
+    execute: () => Promise.resolve({ content: [{ type: "text" as const, text: "loaded" }], details: {} }),
   });
 }

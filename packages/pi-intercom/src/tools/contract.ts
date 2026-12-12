@@ -1,41 +1,21 @@
+import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
-import {
-  boundedString,
-  DispositionSchema,
-  LastMessageSchema,
-  MAX_IDENTITY_CHARS,
-  SenderSchema,
-  type Sender,
-} from "../transport/protocol.ts";
+import { boundedString, DispositionSchema, LastMessageSchema, MAX_IDENTITY_CHARS, SenderSchema, type Sender } from "../transport/protocol.ts";
 
-export const SESSION_TOOL = {
-  list: "session_list",
-  send: "session_send",
-  read: "session_read",
-} as const;
+export const SESSION_TOOL = { list: "session_list", send: "session_send", read: "session_read" } as const;
 export type SessionToolName = (typeof SESSION_TOOL)[keyof typeof SESSION_TOOL];
-export const SESSION_TOOL_NAMES: ReadonlyArray<SessionToolName> = [
-  SESSION_TOOL.list,
-  SESSION_TOOL.send,
-  SESSION_TOOL.read,
-];
+export const SESSION_TOOL_NAMES = Rec.values(SESSION_TOOL);
 
 /** Arguments the session tools take; listing takes none. */
 // A type alias, not an interface, so it fits the index signature of rendered arguments.
-export type SessionToolArgs = {
-  readonly to?: string;
-  readonly message?: string;
-};
+export type SessionToolArgs = { readonly to?: string; readonly message?: string };
 
 export const INTERCOM_CONTRACT_ID = "pi-intercom/session";
-const INTERCOM_CONTRACT_VERSION = 1;
+export const contractEnvelope = { contract: INTERCOM_CONTRACT_ID, version: 1 } as const;
 /** Sessions one `session_list` result names; the rest are counted as omitted. */
 export const MAX_LISTED_SESSIONS = 100;
 
-const envelope = {
-  contract: Schema.Literal(INTERCOM_CONTRACT_ID),
-  version: Schema.Literal(INTERCOM_CONTRACT_VERSION),
-};
+const envelope = { contract: Schema.Literal(contractEnvelope.contract), version: Schema.Literal(contractEnvelope.version) };
 
 export const SessionViewSchema = SenderSchema;
 export type SessionView = Sender;
@@ -46,10 +26,7 @@ export const ListedSessionSchema = Schema.Struct({
     description:
       "unavailable: the session proved it holds its token but refused to describe itself; it may be reloading or shutting down. unresponsive: the session took the connection but didn't answer in time; it may be busy or stuck. unreachable: nothing that holds its token answered at its socket; it may have exited or be shutting down.",
   }),
-  duplicate: Schema.Boolean.annotate({
-    description:
-      "Another session that answered has the same sessionId, so neither can be addressed.",
-  }),
+  duplicate: Schema.Boolean.annotate({ description: "Another session that answered has the same sessionId, so neither can be addressed." }),
 });
 export type ListedSession = typeof ListedSessionSchema.Type;
 
@@ -69,27 +46,9 @@ export const SessionReadContractSchema = Schema.Struct({
 });
 export type SessionReadContract = typeof SessionReadContractSchema.Type;
 
-const SessionSentSchema = Schema.Struct({
-  ...envelope,
-  tool: Schema.Literal(SESSION_TOOL.send),
-  outcome: Schema.Literal("delivered"),
-  session: SessionViewSchema,
-  disposition: DispositionSchema,
-});
+const send = { ...envelope, tool: Schema.Literal(SESSION_TOOL.send), session: SessionViewSchema };
 
-/** The send's fate is unknown: the recipient may have taken the message. */
-const SessionSendUncertainSchema = Schema.Struct({
-  ...envelope,
-  tool: Schema.Literal(SESSION_TOOL.send),
-  outcome: Schema.Literal("uncertain"),
-  session: SessionViewSchema,
-  reason: Schema.Literals(["timeout", "disconnected", "protocol"]),
-});
-
-/**
- * Why a send or read didn't happen. The recipient's own refusals come first; the rest are decided
- * by the caller before or while connecting.
- */
+/** Why a send or read didn't happen. The recipient's own refusals come first; the rest are decided by the caller before or while connecting. */
 export const ToolRefusalCodeSchema = Schema.Literals([
   "session_unavailable",
   "session_receive_disabled",
@@ -113,8 +72,9 @@ const SessionRefusedSchema = Schema.Struct({
 export const SessionToolDetailsSchema = Schema.Union([
   SessionListContractSchema,
   SessionReadContractSchema,
-  SessionSentSchema,
-  SessionSendUncertainSchema,
+  Schema.Struct({ ...send, outcome: Schema.Literal("delivered"), disposition: DispositionSchema }),
+  // The recipient may have taken the message.
+  Schema.Struct({ ...send, outcome: Schema.Literal("uncertain"), reason: Schema.Literals(["timeout", "disconnected", "protocol"]) }),
   SessionRefusedSchema,
 ]);
 export type SessionToolDetails = typeof SessionToolDetailsSchema.Type;
@@ -122,8 +82,3 @@ export type SessionSendDetails = Extract<SessionToolDetails, { readonly tool: "s
 export type SessionRefusal = typeof SessionRefusedSchema.Type;
 
 export const decodeSessionToolDetails = Schema.decodeUnknownOption(SessionToolDetailsSchema);
-
-export const contractEnvelope = {
-  contract: INTERCOM_CONTRACT_ID,
-  version: INTERCOM_CONTRACT_VERSION,
-} as const;

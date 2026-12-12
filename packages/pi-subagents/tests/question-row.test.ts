@@ -3,19 +3,11 @@ import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import { applyPresentationSettings } from "pi-code-previews/testing";
-import {
-  extensionContextFixture,
-  keybindingHintsFixture,
-  plainTheme,
-  recordingExtensionHost,
-} from "pi-cosmic-core/testing";
+import { extensionContextFixture, keybindingHintsFixture, plainTheme, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { expect, vi } from "vitest";
 import { registerSubagentMessageRenderers } from "../src/application/messages.ts";
 import { QUESTION_MESSAGE_TYPE } from "../src/boundary/host-notifier.ts";
-import {
-  QUESTION_ANSWER_ENTRY_TYPE,
-  questionAnswerReceipts,
-} from "../src/boundary/host-question-rows.ts";
+import { QUESTION_ANSWER_ENTRY_TYPE, questionAnswerReceipts } from "../src/boundary/host-question-rows.ts";
 
 const questionId = "question-this-wait";
 const question = "Which release should I target?";
@@ -36,17 +28,11 @@ it.effect("a mounted question row resolves at the same width and retains its que
       const host = recordingExtensionHost({}, { appendEntry });
       const answers = questionAnswerReceipts(host.pi);
       let waiting = new Set([questionId, "question-later"]);
-      registerSubagentMessageRenderers(host.pi, (id) =>
-        id && answers.has(id) ? "answered" : id && waiting.has(id) ? "pending" : "historical",
-      );
+      registerSubagentMessageRenderers(host.pi, (id) => (id && answers.has(id) ? "answered" : id && waiting.has(id) ? "pending" : "historical"));
       const render = host.messageRenderers.get(QUESTION_MESSAGE_TYPE) as MessageRenderer;
       const options = { ...keybindingHintsFixture, outputPad: 0, expanded: false };
       const row = render(message, options, plainTheme)!;
-      const other = render(
-        { ...message, details: { ...message.details, questionId: "question-later" } },
-        options,
-        plainTheme,
-      )!;
+      const other = render({ ...message, details: { ...message.details, questionId: "question-later" } }, options, plainTheme)!;
       const draw = () => Arr.join(row.render(57), "\n");
       expect(draw()).toContain(question);
       answers.record(questionId);

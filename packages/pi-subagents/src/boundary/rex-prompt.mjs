@@ -5,9 +5,11 @@ export const REX_PROMPT_EVENT = "pi-subagents:rex-prompt";
 
 /**
  * @typedef {"started" | "queued" | "handled"} RexPromptDisposition
- * @typedef {(text: string, steer: boolean) => Promise<RexPromptDisposition>} RexPrompt
- * @typedef {{ sessionId: string, prompt: RexPrompt | undefined }} RexPromptQuery
  *
- * The host fills in query.prompt synchronously. That prompt is bound to that session and resolves on
- * SDK preflight, not at turn end. A rejection means preflight failed before admission.
+ * @typedef {(text: string, steer: boolean) => Promise<RexPromptDisposition>} RexPrompt
+ *
+ * @typedef {{ sessionId: string; prompt: RexPrompt | undefined }} RexPromptQuery
+ *
+ *   The host fills in query.prompt synchronously. That prompt is bound to that session and resolves on SDK preflight, not at turn end. A rejection means
+ *   preflight failed before admission.
  */

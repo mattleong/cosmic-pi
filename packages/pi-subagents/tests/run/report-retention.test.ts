@@ -7,19 +7,11 @@ import * as Predicate from "effect/Predicate";
 import * as TestClock from "effect/testing/TestClock";
 import { eventLoopTurn, extensionApiFixture, step, yieldUntil } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
-import {
-  hostNotifier,
-  type SubagentCompletionNotification,
-  type SubagentNotification,
-} from "../../src/boundary/host-notifier.ts";
+import { hostNotifier, type SubagentCompletionNotification, type SubagentNotification } from "../../src/boundary/host-notifier.ts";
 import { nodeFsPromises as fs, nodePath as path } from "../support/node-builtins.ts";
 import { sessionReportArchive } from "../../src/boundary/report-archive.ts";
 import { SubagentService } from "../../src/run/service.ts";
-import {
-  MAX_ARCHIVED_REPORT_CHARS,
-  MAX_FINAL_TEXT_CHARS,
-  unsavedReportNote,
-} from "../../src/run/state.ts";
+import { MAX_ARCHIVED_REPORT_CHARS, MAX_FINAL_TEXT_CHARS, unsavedReportNote } from "../../src/run/state.ts";
 import { awaitContract, readStatusTarget } from "../../src/tools/contract.ts";
 import { encodeSubagentContract } from "../../src/tools/contract-schema.ts";
 import { executeAgentActionEffect } from "../../src/tools/execute-agents.ts";
@@ -51,8 +43,7 @@ const untilSettled = (predicate: () => boolean, turns = 5_000): Effect.Effect<vo
         : step(eventLoopTurn).pipe(Effect.andThen(untilSettled(predicate, turns - 1))),
   );
 
-const completedRun = (notification: SubagentNotification | undefined) =>
-  notification?.type === "completed" ? notification.runs[0] : undefined;
+const completedRun = (notification: SubagentNotification | undefined) => (notification?.type === "completed" ? notification.runs[0] : undefined);
 
 // The parent-facing completion notice exactly as the root notifier would steer it.
 const noticeText = (run: SubagentCompletionNotification | undefined): string => {
@@ -66,9 +57,7 @@ describe("report retention", () => {
   it.effect("archives a report longer than the in-memory cap in full and names its size", () =>
     Effect.gen(function* () {
       const agent = yield* temporaryDirectory("report-retention-");
-      const { fake, projections, notifications, layer } = localServiceFixture({
-        archiveReport: sessionReportArchive(agent, "session-1"),
-      });
+      const { fake, projections, notifications, layer } = localServiceFixture({ archiveReport: sessionReportArchive(agent, "session-1") });
       const report = findings(12_000);
       expect(report.length).toBeGreaterThan(MAX_FINAL_TEXT_CHARS);
       yield* withService(layer, function* (service) {
@@ -78,20 +67,8 @@ describe("report retention", () => {
 
         const completed = yield* runView(service, run.id);
         expect(completed.finalText?.length).toBeLessThanOrEqual(MAX_FINAL_TEXT_CHARS);
-        expect(
-          Fn.pipe(
-            report,
-            Str.startsWith(
-              completed.finalText === undefined
-                ? "missing"
-                : Fn.pipe(completed.finalText, Str.slice(0, 1_000)),
-            ),
-          ),
-        ).toBe(true);
-        expect(completed.finalTextTruncation).toMatchObject({
-          originalChars: report.length,
-          originalLines: 12_000,
-        });
+        expect(Fn.pipe(report, Str.startsWith(completed.finalText === undefined ? "missing" : Fn.pipe(completed.finalText, Str.slice(0, 1_000))))).toBe(true);
+        expect(completed.finalTextTruncation).toMatchObject({ originalChars: report.length, originalLines: 12_000 });
         expect(projectSubagentRunCard(completed).finalTextTruncated).toBe(true);
         const archive = completed.reportArchive;
         expect(archive?.complete).toBe(true);
@@ -109,19 +86,16 @@ describe("report retention", () => {
   it.effect("delivers a long report to agent_await as its file and to agent_read beside it", () =>
     Effect.gen(function* () {
       const agent = yield* temporaryDirectory("report-retention-");
-      const { fake, projections, layer } = localServiceFixture({
-        archiveReport: sessionReportArchive(agent, "session-1"),
-      });
+      const { fake, projections, layer } = localServiceFixture({ archiveReport: sessionReportArchive(agent, "session-1") });
       const report = findings(12_000);
       yield* withService(layer, function* (service) {
         const run = yield* service.start(request());
         fake.controls[0]!.settle(report);
         yield* untilSettled(() => projections.at(-1)?.runs[0]?.state === "completed");
 
-        const read = yield* executeAgentActionEffect(
-          { tool: "agent_read", args: { agentIds: [run.id] } },
-          { kind: "main" },
-        ).pipe(Effect.provideService(SubagentService, service));
+        const read = yield* executeAgentActionEffect({ tool: "agent_read", args: { agentIds: [run.id] } }, { kind: "main" }).pipe(
+          Effect.provideService(SubagentService, service),
+        );
         const readContract = decodeAgentReadContract(read.structuredContent);
         const [readout] = readContract?.agents ?? [];
         const reportFile = readout?.kind === "run" ? readout.reportFile : undefined;
@@ -133,12 +107,7 @@ describe("report retention", () => {
         expect(yield* readFile(reportFile?.path ?? "missing")).toBe(report);
 
         const observations = yield* awaitObservations(service, [run.id]);
-        const contract = awaitContract({
-          observations,
-          until: "all_finished",
-          requestedRunIds: [run.id],
-          now: 0,
-        });
+        const contract = awaitContract({ observations, until: "all_finished", requestedRunIds: [run.id], now: 0 });
         expect(() => encodeSubagentContract(contract)).not.toThrow();
         const [target] = contract.targets;
         expect(target?.report).toEqual({ status: "delivered", ...reportFile });
@@ -153,8 +122,7 @@ describe("report retention", () => {
       const blocked = path.join(agent, "blocked");
       yield* Effect.promise(() => fs.writeFile(blocked, ""));
       const report = findings(12_000);
-      const blockedFixture = () =>
-        localServiceFixture({ archiveReport: sessionReportArchive(blocked, "session-1") });
+      const blockedFixture = () => localServiceFixture({ archiveReport: sessionReportArchive(blocked, "session-1") });
 
       // One report is awaited and the other reaches its parent as a notice.
       const awaited = blockedFixture();
@@ -167,28 +135,18 @@ describe("report retention", () => {
         expect(completed.reportArchive).toBeUndefined();
         expect(completed.finalTextTruncation?.originalChars).toBe(report.length);
         // agent_read gives the same unsaved report, under the same note, without consuming it.
-        const read = yield* executeAgentActionEffect(
-          { tool: "agent_read", args: { agentIds: [run.id] } },
-          { kind: "main" },
-        ).pipe(Effect.provideService(SubagentService, service));
+        const read = yield* executeAgentActionEffect({ tool: "agent_read", args: { agentIds: [run.id] } }, { kind: "main" }).pipe(
+          Effect.provideService(SubagentService, service),
+        );
         const [readout] = decodeAgentReadContract(read.structuredContent)?.agents ?? [];
         assert(readout?.text !== undefined);
-        expect(
-          Fn.pipe(readout.text, Str.startsWith(unsavedReportNote(completed.finalTextTruncation))),
-        ).toBe(true);
+        expect(Fn.pipe(readout.text, Str.startsWith(unsavedReportNote(completed.finalTextTruncation)))).toBe(true);
         expect(readout?.text).toContain("finding 0\nfinding 1\n");
         const observations = yield* awaitObservations(service, [run.id]);
-        const [target] = awaitContract({
-          observations,
-          until: "all_finished",
-          requestedRunIds: [run.id],
-          now: 0,
-        }).targets;
+        const [target] = awaitContract({ observations, until: "all_finished", requestedRunIds: [run.id], now: 0 }).targets;
         const delivered = target?.report;
         expect(delivered && "text" in delivered && delivered.truncated).toBe(true);
-        expect(delivered && "text" in delivered && delivered.text.length).toBeLessThanOrEqual(
-          MAX_OUTCOME_PREVIEW_CHARS,
-        );
+        expect(delivered && "text" in delivered && delivered.text.length).toBeLessThanOrEqual(MAX_OUTCOME_PREVIEW_CHARS);
       });
 
       const notified = blockedFixture();
@@ -219,10 +177,7 @@ describe("report retention", () => {
         fake.controls[1]!.settle(report);
         yield* untilSettled(() => latestProjectedRun(projections, child.id)?.state === "completed");
         yield* TestClock.adjust("100 millis");
-        const notices = () =>
-          Arr.flatMap(fake.controls[0]?.ipc ?? [], (message) =>
-            message.type === "proxy_notification" ? [message.message] : [],
-          );
+        const notices = () => Arr.flatMap(fake.controls[0]?.ipc ?? [], (message) => (message.type === "proxy_notification" ? [message.message] : []));
         yield* yieldUntil(() => notices().length > 0);
 
         const archive = (yield* runView(service, child.id)).reportArchive;
@@ -236,50 +191,44 @@ describe("report retention", () => {
   );
 
   for (const long of [false, true])
-    it.effect(
-      long
-        ? "saves a failure longer than its preview and names its file in the notice"
-        : "saves no file for a failure that fits its preview",
-      () =>
-        Effect.gen(function* () {
-          const agent = yield* temporaryDirectory("report-retention-");
-          const { fake, projections, notifications, layer } = localServiceFixture({
-            archiveReport: sessionReportArchive(agent, "session-1"),
+    it.effect(long ? "saves a failure longer than its preview and names its file in the notice" : "saves no file for a failure that fits its preview", () =>
+      Effect.gen(function* () {
+        const agent = yield* temporaryDirectory("report-retention-");
+        const { fake, projections, notifications, layer } = localServiceFixture({ archiveReport: sessionReportArchive(agent, "session-1") });
+        yield* withService(layer, function* (service) {
+          const run = yield* service.start(request());
+          fake.controls[0]!.offer({ type: "message_start", message: { role: "assistant" } });
+          fake.controls[0]!.offer({
+            type: "message_end",
+            message: {
+              role: "assistant",
+              stopReason: "error",
+              errorMessage: `Provider unavailable.${long ? ` ${Fn.pipe("detail ", Str.repeat(100))}` : ""}`,
+              content: [{ type: "text", text: "Partial work." }],
+            },
           });
-          yield* withService(layer, function* (service) {
-            const run = yield* service.start(request());
-            fake.controls[0]!.offer({ type: "message_start", message: { role: "assistant" } });
-            fake.controls[0]!.offer({
-              type: "message_end",
-              message: {
-                role: "assistant",
-                stopReason: "error",
-                errorMessage: `Provider unavailable.${long ? ` ${Fn.pipe("detail ", Str.repeat(100))}` : ""}`,
-                content: [{ type: "text", text: "Partial work." }],
-              },
-            });
-            fake.controls[0]!.offer({ type: "agent_settled" });
-            yield* untilSettled(() => projections.at(-1)?.runs[0]?.state === "failed");
+          fake.controls[0]!.offer({ type: "agent_settled" });
+          yield* untilSettled(() => projections.at(-1)?.runs[0]?.state === "failed");
 
-            const failed = yield* runView(service, run.id);
-            expect((failed.error?.length ?? 0) > MAX_OUTCOME_PREVIEW_CHARS).toBe(long);
-            expect(readStatusTarget(failed, 0).errorFile !== undefined).toBe(long);
-            yield* TestClock.adjust("100 millis");
-            yield* yieldUntil(() => notifications.length > 0);
-            const notified = completedRun(notifications[0]);
-            expect(notified?.errorArchive).toEqual(failed.errorArchive);
-            const notice = noticeText(notified);
-            if (!long) {
-              expect(failed.errorArchive).toBeUndefined();
-              expect(notice).toContain("Provider unavailable.");
-              return;
-            }
-            expect(failed.errorArchive?.path).toContain("failure");
-            expect(yield* readFile(failed.errorArchive?.path ?? "missing")).toBe(failed.error);
-            expect(notice).toContain(failed.errorArchive?.path ?? "missing");
-            expect(notice).not.toContain(Fn.pipe("detail ", Str.repeat(100)));
-          });
-        }),
+          const failed = yield* runView(service, run.id);
+          expect((failed.error?.length ?? 0) > MAX_OUTCOME_PREVIEW_CHARS).toBe(long);
+          expect(readStatusTarget(failed, 0).errorFile !== undefined).toBe(long);
+          yield* TestClock.adjust("100 millis");
+          yield* yieldUntil(() => notifications.length > 0);
+          const notified = completedRun(notifications[0]);
+          expect(notified?.errorArchive).toEqual(failed.errorArchive);
+          const notice = noticeText(notified);
+          if (!long) {
+            expect(failed.errorArchive).toBeUndefined();
+            expect(notice).toContain("Provider unavailable.");
+            return;
+          }
+          expect(failed.errorArchive?.path).toContain("failure");
+          expect(yield* readFile(failed.errorArchive?.path ?? "missing")).toBe(failed.error);
+          expect(notice).toContain(failed.errorArchive?.path ?? "missing");
+          expect(notice).not.toContain(Fn.pipe("detail ", Str.repeat(100)));
+        });
+      }),
     );
 
   it.effect("completes the run when the archive capability throws", () => {
@@ -305,9 +254,7 @@ describe("report retention", () => {
   it.effect("archives only up to the raw-text cap and marks the copy incomplete", () =>
     Effect.gen(function* () {
       const agent = yield* temporaryDirectory("report-retention-");
-      const { fake, projections, layer } = localServiceFixture({
-        archiveReport: sessionReportArchive(agent, "session-1"),
-      });
+      const { fake, projections, layer } = localServiceFixture({ archiveReport: sessionReportArchive(agent, "session-1") });
       const report = findings(110_000);
       expect(report.length).toBeGreaterThan(MAX_ARCHIVED_REPORT_CHARS);
       yield* withService(layer, function* (service) {
@@ -316,15 +263,10 @@ describe("report retention", () => {
         yield* untilSettled(() => projections.at(-1)?.runs[0]?.state === "completed");
 
         const completed = yield* runView(service, run.id);
-        expect(completed.finalTextTruncation).toMatchObject({
-          originalChars: report.length,
-          originalLines: 110_000,
-        });
+        expect(completed.finalTextTruncation).toMatchObject({ originalChars: report.length, originalLines: 110_000 });
         expect(completed.reportArchive?.complete).toBe(false);
         const saved = yield* readFile(completed.reportArchive?.path ?? "missing");
-        expect(
-          Fn.pipe(saved, Str.startsWith(Fn.pipe(report, Str.slice(0, MAX_ARCHIVED_REPORT_CHARS)))),
-        ).toBe(true);
+        expect(Fn.pipe(saved, Str.startsWith(Fn.pipe(report, Str.slice(0, MAX_ARCHIVED_REPORT_CHARS))))).toBe(true);
         expect(saved).not.toContain("finding 109999");
         expect(saved.length).toBeLessThan(MAX_ARCHIVED_REPORT_CHARS + 1_000);
 
@@ -334,11 +276,7 @@ describe("report retention", () => {
           requestedRunIds: [run.id],
           now: 0,
         }).targets;
-        expect(target?.report).toMatchObject({
-          status: "delivered",
-          path: completed.reportArchive?.path,
-          complete: false,
-        });
+        expect(target?.report).toMatchObject({ status: "delivered", path: completed.reportArchive?.path, complete: false });
       });
     }),
   );

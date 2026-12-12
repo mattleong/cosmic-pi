@@ -14,8 +14,7 @@ const isContent = Schema.is(Content);
 const ToolOutput = Schema.Union([Content, Schema.Struct({ content: Content })]);
 type ToolOutputValue = typeof ToolOutput.Type;
 
-const outputText = (output: ToolOutputValue): string =>
-  isContent(output) ? contentText(output) : contentText(output.content);
+const outputText = (output: ToolOutputValue): string => (isContent(output) ? contentText(output) : contentText(output.content));
 
 // Where the preview's last line ends when more lines follow it, without splitting all the output.
 const previewLinesEnd = (text: string): number | undefined => {
@@ -28,8 +27,7 @@ const previewLinesEnd = (text: string): number | undefined => {
 };
 
 /** Drops surrounding blank lines and trailing spaces but keeps the first line's indentation. */
-const trimOutput = (text: string): string =>
-  Fn.pipe(text, Str.replace(/^(?:[^\S\n]*\n)+/u, ""), Str.trimEnd);
+const trimOutput = (text: string): string => Fn.pipe(text, Str.replace(/^(?:[^\S\n]*\n)+/u, ""), Str.trimEnd);
 
 const previewText = (text: string): Option.Option<string> => {
   const trimmed = trimOutput(text);
@@ -41,9 +39,4 @@ const previewText = (text: string): Option.Option<string> => {
 };
 
 /** The first lines of a tool's output for Activity, bounded before the run sanitizes it. */
-export const toolOutputPreview = Fn.flow(
-  Schema.decodeUnknownOption(ToolOutput),
-  Option.map(outputText),
-  Option.flatMap(previewText),
-  Option.getOrUndefined,
-);
+export const toolOutputPreview = Fn.flow(Schema.decodeUnknownOption(ToolOutput), Option.map(outputText), Option.flatMap(previewText), Option.getOrUndefined);

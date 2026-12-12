@@ -1,40 +1,13 @@
 import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
-import {
-  Editor,
-  type Focusable,
-  isKeyRepeat,
-  Key,
-  matchesKey,
-  type KeyId,
-  type TUI,
-} from "@earendil-works/pi-tui";
+import { Editor, type Focusable, isKeyRepeat, Key, matchesKey, type KeyId, type TUI } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import {
-  FullScreenKeymap,
-  type FullScreenAction,
-  type FullScreenSelectionKeybindingId,
-} from "pi-cosmic-ui/manager/keymap";
-import {
-  cancelQuestionnaire,
-  createQuestionnaireState,
-  reduceQuestionnaire,
-  submitQuestionnaire,
-} from "../questionnaire/reducer.ts";
-import type {
-  AskUserOutcome,
-  QuestionDraft,
-  QuestionnaireAction,
-  QuestionnaireState,
-} from "../questionnaire/model.ts";
-import {
-  MAX_CHOICES,
-  type AskUserChoiceQuestion,
-  type AskUserQuestion,
-  type AskUserRequest,
-} from "../questionnaire/schema.ts";
+import { FullScreenKeymap, type FullScreenAction, type FullScreenSelectionKeybindingId } from "pi-cosmic-ui/manager/keymap";
+import { cancelQuestionnaire, createQuestionnaireState, reduceQuestionnaire, submitQuestionnaire } from "../questionnaire/reducer.ts";
+import type { AskUserOutcome, QuestionnaireAction, QuestionnaireState } from "../questionnaire/model.ts";
+import { MAX_CHOICES, type AskUserQuestion, type AskUserRequest } from "../questionnaire/schema.ts";
 import { validateQuestionnaireInput } from "../questionnaire/validation.ts";
 import { PreviewPane } from "./preview-pane.ts";
 import { DialogViewport } from "./viewport.ts";
@@ -89,8 +62,7 @@ export class AskUserDialog implements Focusable {
   // revision so an unchanged dialog reuses its last view instead of rebuilding its layout.
   private revision = 0;
   private view: RenderedView | undefined;
-  private readonly matchesKeybinding = (input: string, id: FullScreenSelectionKeybindingId) =>
-    this.options.keybindings.matches(input, id);
+  private readonly matchesKeybinding = (input: string, id: FullScreenSelectionKeybindingId) => this.options.keybindings.matches(input, id);
 
   constructor({ request, ...options }: AskUserDialogOptions) {
     this.state = createQuestionnaireState(request);
@@ -122,32 +94,13 @@ export class AskUserDialog implements Focusable {
   }
 
   private enterTextQuestion(): void {
-    if (
-      this.currentQuestion()?.mode !== "text" ||
-      this.enteredTextQuestions.has(this.state.currentTab)
-    )
-      return;
+    if (this.currentQuestion()?.mode !== "text" || this.enteredTextQuestions.has(this.state.currentTab)) return;
     this.enteredTextQuestions.add(this.state.currentTab);
     this.openInput("text");
   }
 
   private currentQuestion(): AskUserQuestion | undefined {
     return this.state.request.questions[this.state.currentTab];
-  }
-
-  private setCursor(cursor: number): void {
-    const question = this.currentQuestion();
-    if (!question) return;
-    const limit =
-      question.mode === "text"
-        ? 0
-        : question.choices.length + (question.mode === "multiple" ? 1 : 0);
-    this.dispatch({
-      type: "set-cursor",
-      question: this.state.currentTab,
-      cursor: Math.max(0, Math.min(limit, cursor)),
-    });
-    this.refresh();
   }
 
   /** A lone question submits as soon as it is answered; otherwise move on to the next tab. */
@@ -201,11 +154,7 @@ export class AskUserDialog implements Focusable {
     }
     const { kind, question } = input;
     const { value: text } = checked;
-    this.dispatch(
-      kind === "note"
-        ? { type: "set-note", question, note: text }
-        : { type: kind === "text" ? "set-text" : "set-custom", question, text },
-    );
+    this.dispatch(kind === "note" ? { type: "set-note", question, note: text } : { type: kind === "text" ? "set-text" : "set-custom", question, text });
     this.input = undefined;
     if (kind === "text") this.textBuffers.delete(question);
     if (kind === "note") this.refresh();
@@ -224,8 +173,7 @@ export class AskUserDialog implements Focusable {
         return undefined;
       })
       .catch(() => {
-        if (this.input === active)
-          this.inputError = "The external editor failed; your draft is unchanged.";
+        if (this.input === active) this.inputError = "The external editor failed; your draft is unchanged.";
       })
       .finally(() => {
         this.externalEditorBusy = false;
@@ -239,29 +187,17 @@ export class AskUserDialog implements Focusable {
 
   handleInput(data: string): void {
     // A held key can outlive the question or editor where it was first pressed.
-    if (
-      isKeyRepeat(data) &&
-      this.options.keybindings.matches(data, this.input ? "tui.input.submit" : "tui.select.confirm")
-    )
-      return;
+    if (isKeyRepeat(data) && this.options.keybindings.matches(data, this.input ? "tui.input.submit" : "tui.select.confirm")) return;
     this.revision++;
     if (this.input) return this.handleEditorInput(this.input, data);
-    const resolution = this.keymap.resolve(data, {
-      mode: "navigation",
-      matchesKeybinding: this.matchesKeybinding,
-      reservedKeys: DIALOG_SHORTCUTS,
-    });
+    const resolution = this.keymap.resolve(data, { mode: "navigation", matchesKeybinding: this.matchesKeybinding, reservedKeys: DIALOG_SHORTCUTS });
     if (Predicate.isTagged(resolution, "Shortcut")) return this.handleShortcut(resolution.key);
     if (Predicate.isTagged(resolution, "Action") && this.handleAction(resolution.action)) return;
-    if (this.onReview()) this.handleReviewInput(data);
-    else this.handleQuestionInput(data);
+    this.handleSelection(data);
   }
 
   private handleEditorInput(input: DialogInputMode, data: string): void {
-    const resolution = this.keymap.resolve(data, {
-      mode: "text-input",
-      matchesKeybinding: this.matchesKeybinding,
-    });
+    const resolution = this.keymap.resolve(data, { mode: "text-input", matchesKeybinding: this.matchesKeybinding });
     // Only plain page keys scroll a clipped dialog. Home/End and modified keys stay in Pi's editor.
     const pageUp = matchesKey(data, Key.pageUp);
     if (this.viewport.canScroll && (pageUp || matchesKey(data, Key.pageDown))) {
@@ -269,10 +205,8 @@ export class AskUserDialog implements Focusable {
       return;
     }
     this.viewport.follow();
-    if (Predicate.isTagged(resolution, "Action") && resolution.action === "cancel")
-      return this.closeInput(input);
-    if (this.options.keybindings.matches(data, "app.editor.external"))
-      return this.openExternalEditor(input);
+    if (Predicate.isTagged(resolution, "Action") && resolution.action === "cancel") return this.closeInput(input);
+    if (this.options.keybindings.matches(data, "app.editor.external")) return this.openExternalEditor(input);
     input.editor.handleInput(data);
     this.refresh();
   }
@@ -283,51 +217,35 @@ export class AskUserDialog implements Focusable {
   }
 
   private handleAction(action: FullScreenAction): boolean {
-    if (this.viewport.page(action)) {
-      this.refresh();
-      return true;
-    }
-    if (action === "cancel") {
-      this.options.done(cancelQuestionnaire());
-      return true;
-    }
-    const delta = TAB_MOVES.get(action);
-    if (delta) {
-      // A lone question has no other tab and no review step to move to.
-      if (isSingleQuestion(this.state)) return true;
-      this.dispatch({ type: "move-tab", delta });
-      this.refresh();
-      return true;
-    }
-    if (action === "up" || action === "down") {
-      this.moveCursor(action === "up" ? -1 : 1);
-      return true;
-    }
-    if (action === "help") {
+    if (action === "cancel") this.options.done(cancelQuestionnaire());
+    else if (this.viewport.page(action)) this.refresh();
+    else if (action === "up" || action === "down") this.moveCursor(action === "up" ? -1 : 1);
+    else if (action === "help") {
       this.alternateHelp = !this.alternateHelp;
       this.refresh();
-      return true;
+    } else {
+      const delta = TAB_MOVES.get(action);
+      if (!delta) return action === "quit";
+      // A lone question has no review step to move to.
+      if (!isSingleQuestion(this.state)) {
+        this.dispatch({ type: "move-tab", delta });
+        this.refresh();
+      }
     }
-    return action === "quit";
+    return true;
   }
 
   private moveCursor(delta: -1 | 1): void {
-    if (this.onReview()) {
-      this.dispatch({
-        type: "set-review-cursor",
-        cursor: this.state.reviewCursor === 0 ? 1 : 0,
-      });
-      this.refresh();
-      return;
-    }
-    const draft = this.state.drafts[this.state.currentTab];
-    if (draft) this.setCursor(draft.cursor + delta);
-  }
-
-  private handleReviewInput(data: string): void {
-    if (!this.options.keybindings.matches(data, "tui.select.confirm")) return;
-    if (this.state.reviewCursor === 1) this.options.done(cancelQuestionnaire());
-    else this.submit();
+    const { currentTab, reviewCursor, drafts } = this.state;
+    const question = this.currentQuestion();
+    const draft = drafts[currentTab];
+    if (this.onReview()) this.dispatch({ type: "set-review-cursor", cursor: reviewCursor === 0 ? 1 : 0 });
+    else if (question && draft) {
+      const limit = question.mode === "text" ? 0 : question.choices.length + Number(question.mode === "multiple");
+      const cursor = Math.max(0, Math.min(limit, draft.cursor + delta));
+      this.dispatch({ type: "set-cursor", question: currentTab, cursor });
+    } else return;
+    this.refresh();
   }
 
   private submit(): void {
@@ -342,54 +260,37 @@ export class AskUserDialog implements Focusable {
     if (outcome) this.options.done(outcome);
   }
 
-  private handleQuestionInput(data: string): void {
+  private handleSelection(data: string): void {
+    const confirm = () => this.options.keybindings.matches(data, "tui.select.confirm");
+    const { currentTab: index, reviewCursor, drafts } = this.state;
+    if (this.onReview()) {
+      if (!confirm()) return;
+      return reviewCursor === 1 ? this.options.done(cancelQuestionnaire()) : this.submit();
+    }
     const question = this.currentQuestion();
-    const draft = this.state.drafts[this.state.currentTab];
+    const draft = drafts[index];
     if (!question || !draft) return;
     if (question.mode === "text") {
-      if (this.options.keybindings.matches(data, "tui.select.confirm")) this.openInput("text");
+      if (confirm()) this.openInput("text");
       return;
     }
-    const shortcut = Arr.findFirstIndex(CHOICE_SHORTCUTS.slice(0, question.choices.length), (key) =>
-      matchesKey(data, key),
-    );
+    const count = question.choices.length;
+    const shortcut = Arr.findFirstIndex(CHOICE_SHORTCUTS.slice(0, count), (key) => matchesKey(data, key));
+    const { cursor } = draft;
     if (Option.isSome(shortcut)) {
-      if (!isKeyRepeat(data)) this.activateChoice(question, shortcut.value);
-      return;
-    }
-    if (
-      matchesKey(data, Key.space) &&
-      question.mode === "multiple" &&
-      draft.cursor < question.choices.length
-    ) {
-      this.toggleMultiple(draft.cursor);
-      return;
-    }
-    if (this.options.keybindings.matches(data, "tui.select.confirm"))
-      this.confirmQuestion(question, draft);
-  }
-
-  private confirmQuestion(question: AskUserChoiceQuestion, draft: QuestionDraft): void {
-    if (draft.cursor < question.choices.length) return this.activateChoice(question, draft.cursor);
-    if (draft.cursor === question.choices.length) return this.openInput("custom");
-    if (draft.answer) this.advance();
-    else {
+      if (isKeyRepeat(data)) return;
+    } else if (!(matchesKey(data, Key.space) && question.mode === "multiple" && cursor < count) && !confirm()) return;
+    const choice = Option.getOrElse(shortcut, () => cursor);
+    if (choice === count) return this.openInput("custom");
+    if (choice > count) {
+      if (draft.answer) return this.advance();
       this.inputError = "Select at least one choice or write a custom answer.";
-      this.refresh();
+      return this.refresh();
     }
-  }
-
-  private activateChoice(question: AskUserQuestion, choice: number): void {
-    const index = this.state.currentTab;
-    this.dispatch({ type: "set-cursor", question: index, cursor: choice });
-    if (question.mode !== "single") return this.toggleMultiple(choice);
-    this.dispatch({ type: "select-one", question: index, choice });
-    this.advance();
-  }
-
-  private toggleMultiple(choice: number): void {
-    this.dispatch({ type: "toggle-many", question: this.state.currentTab, choice });
-    this.refresh();
+    if (choice !== cursor) this.dispatch({ type: "set-cursor", question: index, cursor: choice });
+    const single = question.mode === "single";
+    this.dispatch({ type: single ? "select-one" : "toggle-many", question: index, choice });
+    return single ? this.advance() : this.refresh();
   }
 
   render(width: number): string[] {
@@ -398,13 +299,7 @@ export class AskUserDialog implements Focusable {
     // The editor sizes itself from terminal rows, which can change without changing the height.
     const rows = this.options.tui.terminal.rows;
     const view = this.view;
-    if (
-      view?.revision === this.revision &&
-      view.width === width &&
-      view.height === height &&
-      view.rows === rows
-    )
-      return view.lines;
+    if (view?.revision === this.revision && view.width === width && view.height === height && view.rows === rows) return view.lines;
     const lines = renderQuestionnaireView(
       {
         theme: this.options.theme,

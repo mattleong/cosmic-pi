@@ -6,32 +6,19 @@ import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import {
-  acquireNativeLock,
-  CrossProcessLock,
-  crossProcessLockHolder,
-} from "../src/platform/cross-process-lock.ts";
-import {
-  nodeFsPromises as fs,
-  nodePath as path,
-  nodeLockFs,
-} from "../src/platform/node-builtins.ts";
+import { acquireNativeLock, CrossProcessLock, crossProcessLockHolder } from "../src/platform/cross-process-lock.ts";
+import { nodeFsPromises as fs, nodePath as path, nodeLockFs } from "../src/platform/node-builtins.ts";
 import { killChild, spawnIpcChild, temporaryDirectory } from "../src/testing/ipc-child.ts";
 import { reusedProcessIdentity } from "../src/testing/process.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
 
 const root = temporaryDirectory("cosmic-lock-test-");
-const childScript = fileURLToPath(
-  new URL("./fixtures/cross-process-lock-child.ts", import.meta.url),
-);
-const spawn = (directory: string, mode: string) =>
-  spawnIpcChild(childScript, [directory, mode], { timeout: "10 seconds" });
+const childScript = fileURLToPath(new URL("./fixtures/cross-process-lock-child.ts", import.meta.url));
+const spawn = (directory: string, mode: string) => spawnIpcChild(childScript, [directory, mode], { timeout: "10 seconds" });
 
 const tryAcquire = (directory: string) =>
-  CrossProcessLock.use((lock) => lock.tryAcquire("fixture")).pipe(
-    Effect.provide(CrossProcessLock.layer({ directory })),
-  );
+  CrossProcessLock.use((lock) => lock.tryAcquire("fixture")).pipe(Effect.provide(CrossProcessLock.layer({ directory })));
 
 it.live("excludes a real process, then admits its polling successor after release", () =>
   Effect.gen(function* () {
@@ -60,14 +47,8 @@ it.live("does not equate owner death with native service settlement", () =>
     yield* killChild(first.child);
     const failure = yield* Effect.flip(tryAcquire(directory));
     expect(failure).toMatchObject({ reason: "recovery-required" });
-    expect(
-      Option.getOrUndefined(
-        Option.map(Option.fromUndefinedOr(failure.slot), Str.startsWith(directory)),
-      ),
-    ).toBe(true);
-    const evidence = yield* Effect.promise(() =>
-      fs.readFile(path.join(failure.slot ?? "", "owner.json"), "utf8"),
-    );
+    expect(Option.getOrUndefined(Option.map(Option.fromUndefinedOr(failure.slot), Str.startsWith(directory)))).toBe(true);
+    const evidence = yield* Effect.promise(() => fs.readFile(path.join(failure.slot ?? "", "owner.json"), "utf8"));
     expect(evidence).toContain("native-pending");
     const second = yield* spawn(directory, "once");
     yield* second.wait("recovery-required");
@@ -128,43 +109,40 @@ it.live("rejects unsafe private-directory permissions without repairing them", (
   }).pipe(Effect.scoped),
 );
 
-it.live(
-  "a paused dead reclaimer cannot rename a successor after several normal release cycles",
-  () =>
-    Effect.gen(function* () {
-      const directory = yield* root;
-      const deadOwner = yield* spawn(directory, "hold");
-      yield* deadOwner.wait("acquired");
-      yield* killChild(deadOwner.child);
-      const rename = nodeLockFs.renameSync;
-      let paused = false;
-      let successor: ReturnType<typeof acquireNativeLock>;
-      const spy = vi.spyOn(nodeLockFs, "renameSync").mockImplementation((from, to) => {
-        if (!paused && Fn.pipe(String(to), Str.includes(".retired-"))) {
-          paused = true;
-          expect(acquireNativeLock("fixture", { directory })).toBeUndefined();
-          for (let index = 0; index < 5; index++)
-            acquireNativeLock("fixture", { directory })!.release();
-          successor = acquireNativeLock("fixture", { directory });
-        }
-        return rename(from, to);
-      });
-      try {
+it.live("a paused dead reclaimer cannot rename a successor after several normal release cycles", () =>
+  Effect.gen(function* () {
+    const directory = yield* root;
+    const deadOwner = yield* spawn(directory, "hold");
+    yield* deadOwner.wait("acquired");
+    yield* killChild(deadOwner.child);
+    const rename = nodeLockFs.renameSync;
+    let paused = false;
+    let successor: ReturnType<typeof acquireNativeLock>;
+    const spy = vi.spyOn(nodeLockFs, "renameSync").mockImplementation((from, to) => {
+      if (!paused && Fn.pipe(String(to), Str.includes(".retired-"))) {
+        paused = true;
         expect(acquireNativeLock("fixture", { directory })).toBeUndefined();
-      } finally {
-        spy.mockRestore();
+        for (let index = 0; index < 5; index++) acquireNativeLock("fixture", { directory })!.release();
+        successor = acquireNativeLock("fixture", { directory });
       }
-      expect(paused).toBe(true);
-      expect(successor).toBeDefined();
+      return rename(from, to);
+    });
+    try {
       expect(acquireNativeLock("fixture", { directory })).toBeUndefined();
-      successor!.mutationStarted();
-      successor!.mutationSettled();
-      successor!.release();
-      const retained = nodeLockFs.readdirSync(directory);
-      expect(retained).toHaveLength(1);
-      expect(retained[0]).toContain(".retired-");
-      expect(nodeLockFs.readdirSync(path.join(directory, retained[0]!))).toEqual(["owner.json"]);
-    }).pipe(Effect.scoped),
+    } finally {
+      spy.mockRestore();
+    }
+    expect(paused).toBe(true);
+    expect(successor).toBeDefined();
+    expect(acquireNativeLock("fixture", { directory })).toBeUndefined();
+    successor!.mutationStarted();
+    successor!.mutationSettled();
+    successor!.release();
+    const retained = nodeLockFs.readdirSync(directory);
+    expect(retained).toHaveLength(1);
+    expect(retained[0]).toContain(".retired-");
+    expect(nodeLockFs.readdirSync(path.join(directory, retained[0]!))).toEqual(["owner.json"]);
+  }).pipe(Effect.scoped),
 );
 
 it.live("reclaims a lease whose live PID now belongs to a different process", () =>
@@ -177,13 +155,7 @@ it.live("reclaims a lease whose live PID now belongs to a different process", ()
     const ownerPath = path.join(directory, slot ?? "", "owner.json");
     const owner = yield* Effect.promise(() => fs.readFile(ownerPath, "utf8"));
     expect(owner).toContain('"started"');
-    nodeLockFs.writeFileSync(
-      ownerPath,
-      Fn.pipe(
-        owner,
-        Str.replace(/"started":"[^"]*"/u, `"started":"${reusedProcessIdentity().started ?? ""}"`),
-      ),
-    );
+    nodeLockFs.writeFileSync(ownerPath, Fn.pipe(owner, Str.replace(/"started":"[^"]*"/u, `"started":"${reusedProcessIdentity().started ?? ""}"`)));
     expect(acquireNativeLock("fixture", { directory }, true)).toBeDefined();
   }).pipe(Effect.scoped),
 );
@@ -199,20 +171,13 @@ const layout = (directory: string): ReadonlyArray<Entry> =>
   Arr.map(Arr.sort(nodeLockFs.readdirSync(directory), Str.Order), (name) => {
     const entry = path.join(directory, name);
     const stat = nodeLockFs.lstatSync(entry);
-    return {
-      name: Fn.pipe(name, Str.replace(/-[a-f0-9]{64}$/u, "-<token>")),
-      mode: stat.mode & 0o777,
-      ...(stat.isDirectory() && { children: layout(entry) }),
-    };
+    return { name: Fn.pipe(name, Str.replace(/-[a-f0-9]{64}$/u, "-<token>")), mode: stat.mode & 0o777, ...(stat.isDirectory() && { children: layout(entry) }) };
   });
 
 const ownerRecord = (directory: string) => {
   const holder = crossProcessLockHolder("fixture", { directory });
   expect(holder.ownerPid).toBe(process.pid);
-  return Fn.pipe(
-    nodeLockFs.readFileSync(path.join(holder.slot, "owner.json"), "utf8"),
-    Str.replace(/"token":"[a-f0-9]{64}"/u, '"token":"<token>"'),
-  );
+  return Fn.pipe(nodeLockFs.readFileSync(path.join(holder.slot, "owner.json"), "utf8"), Str.replace(/"token":"[a-f0-9]{64}"/u, '"token":"<token>"'));
 };
 
 it.live("acquires off the event loop with the same owner record and slots as inline", () =>
@@ -239,8 +204,7 @@ it.live("acquires off the event loop with the same owner record and slots as inl
   }).pipe(Effect.scoped),
 );
 
-const injectedFsyncFailure = () =>
-  Object.assign(new Error("Injected fsync failure"), { code: "EIO" });
+const injectedFsyncFailure = () => Object.assign(new Error("Injected fsync failure"), { code: "EIO" });
 
 /** Fails the `failing`th fsync of either driver and records descriptors left open. */
 const faultyFilesystem = (failing: number) => {
@@ -266,9 +230,7 @@ const faultyFilesystem = (failing: number) => {
       fsyncSync(fd);
     }),
   ];
-  return Effect.acquireRelease(Effect.succeed(open), () =>
-    Effect.sync(() => Arr.forEach(spies, (spy) => spy.mockRestore())),
-  );
+  return Effect.acquireRelease(Effect.succeed(open), () => Effect.sync(() => Arr.forEach(spies, (spy) => spy.mockRestore())));
 };
 
 // A fresh acquisition flushes the candidate's owner record, the candidate, then the lock root.
@@ -280,18 +242,14 @@ for (const failing of [1, 2, 3])
       const offThreadOpen = yield* Effect.scoped(
         Effect.gen(function* () {
           const open = yield* faultyFilesystem(failing);
-          expect(yield* Effect.flip(tryAcquire(offThreadRoot))).toMatchObject({
-            reason: "unavailable",
-          });
+          expect(yield* Effect.flip(tryAcquire(offThreadRoot))).toMatchObject({ reason: "unavailable" });
           return [...open];
         }),
       );
       const inlineOpen = yield* Effect.scoped(
         Effect.gen(function* () {
           const open = yield* faultyFilesystem(failing);
-          expect(() => acquireNativeLock("fixture", { directory: inlineRoot }, true)).toThrow(
-            "Injected fsync failure",
-          );
+          expect(() => acquireNativeLock("fixture", { directory: inlineRoot }, true)).toThrow("Injected fsync failure");
           return [...open];
         }),
       );

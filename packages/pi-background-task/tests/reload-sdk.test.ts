@@ -8,13 +8,7 @@ import * as Path from "effect/Path";
 import { signalProcessGroup } from "pi-cosmic-core";
 import { nodeFilePlatformLayer } from "pi-cosmic-core/platform/node-file";
 import { pollUntil, step } from "pi-cosmic-core/testing";
-import {
-  fauxAssistantMessage,
-  fauxModels,
-  fauxToolCall,
-  quietLoader,
-  quietSettings,
-} from "pi-cosmic-core/testing/sdk";
+import { fauxAssistantMessage, fauxModels, fauxToolCall, quietLoader, quietSettings } from "pi-cosmic-core/testing/sdk";
 import { afterEach, vi } from "vitest";
 import type { BackgroundTaskToolInput } from "../src/tools/schema.ts";
 import { decodeDetails } from "./support/application-host.ts";
@@ -32,12 +26,7 @@ it.live("keeps the process and incremental output across a real Pi reload, but n
     const { fake, models } = yield* fauxModels("background-task-reload-test");
     const settingsManager = quietSettings();
     const sessionManager = SessionManager.inMemory(cwd);
-    sessionManager.appendMessage(
-      fauxAssistantMessage(fauxToolCall("probe", {}, { id: "parent-call" }), {
-        stopReason: "toolUse",
-        timestamp: 0,
-      }),
-    );
+    sessionManager.appendMessage(fauxAssistantMessage(fauxToolCall("probe", {}, { id: "parent-call" }), { stopReason: "toolUse", timestamp: 0 }));
     const entrypoint = fileURLToPath(new URL("../src/extension.ts", import.meta.url));
     const source = path.join(cwd, "reload-fixture.ts");
     const writeExtension = (version: "before" | "after") =>
@@ -52,13 +41,7 @@ it.live("keeps the process and incremental output across a real Pi reload, but n
       `,
       );
     yield* writeExtension("before");
-    const resourceLoader = yield* quietLoader({
-      cwd,
-      agentDir: cwd,
-      settingsManager,
-      noExtensions: true,
-      additionalExtensionPaths: [source],
-    });
+    const resourceLoader = yield* quietLoader({ cwd, agentDir: cwd, settingsManager, noExtensions: true, additionalExtensionPaths: [source] });
     const emergencyCleanup = new Set<number>();
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -68,44 +51,24 @@ it.live("keeps the process and incremental output across a real Pi reload, but n
     const closedPid = yield* Effect.scoped(
       Effect.gen(function* () {
         const { session } = yield* Effect.acquireRelease(
-          step(() =>
-            createAgentSession({
-              cwd,
-              agentDir: cwd,
-              model: fake.getModel(),
-              modelRuntime: models,
-              settingsManager,
-              resourceLoader,
-              sessionManager,
-            }),
-          ),
+          step(() => createAgentSession({ cwd, agentDir: cwd, model: fake.getModel(), modelRuntime: models, settingsManager, resourceLoader, sessionManager })),
           ({ session: owned }) =>
             step(() => owned.abort()).pipe(
-              Effect.andThen(
-                step(() =>
-                  owned.extensionRunner.emit({ type: "session_shutdown", reason: "quit" }),
-                ),
-              ),
+              Effect.andThen(step(() => owned.extensionRunner.emit({ type: "session_shutdown", reason: "quit" }))),
               Effect.ensuring(Effect.sync(() => owned.dispose())),
             ),
         );
         const onError = vi.fn();
         yield* step(() => session.bindExtensions({ mode: "print", onError }));
         const execute = (args: BackgroundTaskToolInput) =>
-          step(() =>
-            session.extensionRunner
-              .createToolContext("parent-call", undefined)
-              .executeTool("background_task", args),
-          );
+          step(() => session.extensionRunner.createToolContext("parent-call", undefined).executeTool("background_task", args));
         const start = yield* execute({
           action: "start",
-          command:
-            "echo BEFORE_RELOAD; while [ ! -f reload-gate ]; do sleep 0.05; done; echo AFTER_RELOAD; exec sleep 120",
+          command: "echo BEFORE_RELOAD; while [ ! -f reload-gate ]; do sleep 0.05; done; echo AFTER_RELOAD; exec sleep 120",
         });
         expect(start.isError).toBe(false);
         const started = decodeDetails(start.result.details);
-        if (started.action !== "start" || started.snapshot.pid === undefined)
-          throw new Error("Background process didn't start");
+        if (started.action !== "start" || started.snapshot.pid === undefined) throw new Error("Background process didn't start");
         const { id, pid } = started.snapshot;
         emergencyCleanup.add(pid);
         const initial = yield* execute({ action: "logs", id, afterCursor: 0, waitSeconds: 5 });
@@ -122,16 +85,11 @@ it.live("keeps the process and incremental output across a real Pi reload, but n
           notify: "exit",
         });
         const finishStart = decodeDetails(finishing.result.details);
-        if (finishStart.action !== "start" || finishStart.snapshot.pid === undefined)
-          throw new Error("Notifying process didn't start");
+        if (finishStart.action !== "start" || finishStart.snapshot.pid === undefined) throw new Error("Notifying process didn't start");
         const finishingPid = finishStart.snapshot.pid;
         emergencyCleanup.add(finishingPid);
         const notices = () =>
-          Arr.filter(
-            sessionManager.getBranch(),
-            (entry) =>
-              entry.type === "custom_message" && entry.customType === "pi-background-task-finished",
-          );
+          Arr.filter(sessionManager.getBranch(), (entry) => entry.type === "custom_message" && entry.customType === "pi-background-task-finished");
         const finishInGap = fs.writeFileString(path.join(cwd, "finish-gate"), "").pipe(
           Effect.andThen(pollUntil(() => signalProcessGroup(finishingPid, 0) === "absent", 1_000)),
           Effect.tap((gone) =>
@@ -147,10 +105,7 @@ it.live("keeps the process and incremental output across a real Pi reload, but n
         yield* writeExtension("after");
         const configDir = path.join(cwd, "extensions");
         yield* fs.makeDirectory(configDir, { recursive: true });
-        yield* fs.writeFileString(
-          path.join(configDir, "pi-background-task.json"),
-          '{"enabled":false}',
-        );
+        yield* fs.writeFileString(path.join(configDir, "pi-background-task.json"), '{"enabled":false}');
         const runInGap = Effect.runPromiseWith(yield* Effect.context());
         yield* step(() => session.reload({ beforeSessionStart: () => runInGap(finishInGap) }));
         expect(yield* pollUntil(() => notices().length > 0, 1_000)).toBe(true);
@@ -164,12 +119,7 @@ it.live("keeps the process and incremental output across a real Pi reload, but n
         expect(denied.isError).toBe(true);
 
         yield* fs.writeFileString(path.join(cwd, "reload-gate"), "");
-        const incremental = yield* execute({
-          action: "logs",
-          id,
-          afterCursor: before.logs.nextCursor,
-          waitSeconds: 5,
-        });
+        const incremental = yield* execute({ action: "logs", id, afterCursor: before.logs.nextCursor, waitSeconds: 5 });
         const after = decodeDetails(incremental.result.details);
         if (after.action !== "logs") throw new Error("No subsequent logs");
         expect(after.logs.nextCursor).toBeGreaterThan(before.logs.nextCursor);

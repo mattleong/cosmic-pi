@@ -6,11 +6,7 @@ import { webAccessAdapter } from "./web-access/render";
 export interface ThirdPartyAdapter {
   readonly names: readonly string[];
   admits(tool: ToolInfo): boolean;
-  create(
-    name: string,
-    downstream: ToolRenderers | undefined,
-    appearance: CodePreviewRendererAppearance,
-  ): ToolRenderers | undefined;
+  create(name: string, downstream: ToolRenderers | undefined, appearance: CodePreviewRendererAppearance): ToolRenderers | undefined;
 }
 
 const adapters: readonly ThirdPartyAdapter[] = [webAccessAdapter];
@@ -21,9 +17,6 @@ export function isThirdPartyPreviewName(name: string): boolean {
 
 export function thirdPartyAdapter(name: string, tool: ToolInfo | undefined) {
   if (!tool || tool.name !== name) return undefined;
-  const matches = Arr.filter(
-    adapters,
-    (adapter) => adapter.names.includes(name) && adapter.admits(tool),
-  );
+  const matches = Arr.filter(adapters, (adapter) => adapter.names.includes(name) && adapter.admits(tool));
   return matches.length === 1 ? matches[0] : undefined;
 }

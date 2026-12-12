@@ -20,24 +20,15 @@ it.live("renderer routing retains native definitions/images and inactive write s
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "preview-builtin-sdk-" });
-    const imageData =
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1kAAAAASUVORK5CYII=";
+    const imageData = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1kAAAAASUVORK5CYII=";
     yield* fs.writeFile(`${directory}/image.png`, Buffer.from(imageData, "base64"));
     yield* fs.writeFileString(`${directory}/source.txt`, "NATIVE_READ_CONTENT");
     const models = yield* offlineModels(directory);
-    const settings = quietSettings({
-      defaultTools: ["read", "bash"],
-      images: { autoResize: false },
-    });
+    const settings = quietSettings({ defaultTools: ["read", "bash"], images: { autoResize: false } });
     const registrations: ToolDefinition[] = [];
     const factory = codePreviewsUnderTest(
       directory,
-      {
-        tools: [...CORE_CODE_PREVIEW_TOOLS],
-        syntaxHighlighting: false,
-        toolCallTiming: false,
-        toolCallCollapsedStyle: "compact",
-      },
+      { tools: [...CORE_CODE_PREVIEW_TOOLS], syntaxHighlighting: false, toolCallTiming: false, toolCallCollapsedStyle: "compact" },
       {
         api: (pi) => ({
           registerTool(tool) {
@@ -55,12 +46,7 @@ it.live("renderer routing retains native definitions/images and inactive write s
       extensionFactories: [{ name: "code-previews", factory }],
     });
     const session = yield* scopedSession({ cwd: directory, models, settings, loader });
-    const before = new Map(
-      Arr.map(["bash", "read", "edit", "grep", "find", "ls"], (name) => [
-        name,
-        session.getToolDefinition(name),
-      ]),
-    );
+    const before = new Map(Arr.map(["bash", "read", "edit", "grep", "find", "ls"], (name) => [name, session.getToolDefinition(name)]));
     const active = session.getActiveToolNames();
     const callable = session.getCallableToolNames();
     yield* step(() => session.bindExtensions({ mode: "print" }));
@@ -74,10 +60,7 @@ it.live("renderer routing retains native definitions/images and inactive write s
     for (const [name, definition] of before) {
       assert.ok(definition);
       assert.equal(session.getToolDefinition(name), definition);
-      assert.equal(
-        findOrUndefined(session.getAllTools(), (tool) => tool.name === name)?.sourceInfo.path,
-        `builtin:${name}`,
-      );
+      assert.equal(findOrUndefined(session.getAllTools(), (tool) => tool.name === name)?.sourceInfo.path, `builtin:${name}`);
     }
     const read = findOrUndefined(session.agent.state.tools, (tool) => tool.name === "read");
     assert.ok(read);
@@ -86,13 +69,10 @@ it.live("renderer routing retains native definitions/images and inactive write s
     assert.ok(nativeImage?.type === "image");
     assert.equal(nativeImage.data, imageData);
     const original = structuredClone(image);
-    const renderers = session.extensionRunner.resolveToolRenderers("read", () =>
-      before.get("read"),
-    );
+    const renderers = session.extensionRunner.resolveToolRenderers("read", () => before.get("read"));
     assert.ok(renderers);
     const harness = createToolPresentationHarness(renderers);
-    for (const { text } of harness.cycle({ path: "image.png" }, image))
-      assert.equal(Fn.pipe(text, Str.includes(imageData)), false);
+    for (const { text } of harness.cycle({ path: "image.png" }, image)) assert.equal(Fn.pipe(text, Str.includes(imageData)), false);
     assert.deepEqual(image, original);
     assert.equal(
       findOrUndefined(image.content, (part) => part.type === "image"),
@@ -103,19 +83,13 @@ it.live("renderer routing retains native definitions/images and inactive write s
     const receipt = yield* step(() =>
       write.execute(
         "hook-write",
-        {
-          path: "source.txt",
-          content: "AFTER",
-        },
+        { path: "source.txt", content: "AFTER" },
         undefined,
         undefined,
         session.extensionRunner.createToolContext("hook-write", undefined),
       ),
     );
     assert.equal(yield* fs.readFileString(`${directory}/source.txt`), "AFTER");
-    assert.deepEqual(ownField(hostObject(receipt.details), "codePreviewBeforeWrite"), {
-      kind: "content",
-      byteLength: 19,
-    });
+    assert.deepEqual(ownField(hostObject(receipt.details), "codePreviewBeforeWrite"), { kind: "content", byteLength: 19 });
   }).pipe(Effect.scoped, Effect.provide(nodeFilePlatformLayer)),
 );

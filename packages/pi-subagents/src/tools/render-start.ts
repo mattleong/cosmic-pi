@@ -9,12 +9,7 @@ import { previewIssuesSlot } from "pi-code-previews";
 import { countLabel } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { synchronousNow } from "pi-cosmic-core/platform/native-clock";
-import {
-  managerStateGlyph,
-  startingSpinnerFrame,
-  clipToWidth,
-  spinnerFrameAt,
-} from "pi-cosmic-ui/manager";
+import { managerStateGlyph, startingSpinnerFrame, clipToWidth, spinnerFrameAt } from "pi-cosmic-ui/manager";
 import { composeToolComponent as renderComponent, toolStatusLine } from "pi-cosmic-ui/tool";
 import { agentTextLines, expandedRowsBody, factRowLines } from "../ui/agent-text.ts";
 import { agentFactLines, runRoleLabel, runRouteFact } from "../ui/run-facts.ts";
@@ -26,8 +21,7 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 
 // Raw call arguments reach the renderer before Pi validates them, and models send null for absent
 // fields; a malformed field or entry renders as absent instead of failing the row.
-const lenient = <S extends Schema.Top>(schema: S) =>
-  Schema.optional(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
+const lenient = <S extends Schema.Top>(schema: S) => Schema.optional(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
 const RequestedStart = Schema.Struct({
   name: lenient(Schema.String),
   agent: lenient(Schema.String),
@@ -35,45 +29,31 @@ const RequestedStart = Schema.Struct({
   task: lenient(Schema.String),
   isolation: lenient(Schema.String),
   context: lenient(Schema.String),
-  model: lenient(
-    Schema.Struct({
-      model: Schema.String,
-      effort: lenient(Schema.String),
-    }),
-  ),
+  model: lenient(Schema.Struct({ model: Schema.String, effort: lenient(Schema.String) })),
 }).pipe(Schema.catchDecoding(() => Effect.succeedSome({})));
 type RequestedStart = typeof RequestedStart.Type;
 const RequestedStarts = Schema.Array(RequestedStart);
 
-const requestedName = (agent: RequestedStart, index: number): string =>
-  sanitizeTerminalLine(Str.trim(agent.name ?? "") || `launch ${index + 1}`);
+const requestedName = (agent: RequestedStart, index: number): string => sanitizeTerminalLine(Str.trim(agent.name ?? "") || `launch ${index + 1}`);
 
 // A custom agent names its own role; its profile is resolved at launch.
-const requestedProfile = (agent: RequestedStart): string =>
-  sanitizeTerminalLine(Str.trim(agent.agent ?? "") || Str.trim(agent.profile ?? "") || "missing");
+const requestedProfile = (agent: RequestedStart): string => sanitizeTerminalLine(Str.trim(agent.agent ?? "") || Str.trim(agent.profile ?? "") || "missing");
 
-const firstLine = (text: string | undefined): string =>
-  sanitizeTerminalLine(Str.split(Str.trim(text ?? ""), "\n")[0] ?? "");
+const firstLine = (text: string | undefined): string => sanitizeTerminalLine(Str.split(Str.trim(text ?? ""), "\n")[0] ?? "");
 
 const requestRoute = (agent: RequestedStart): string =>
   joinFacts(
     `${Str.trim(agent.agent ?? "") ? "agent" : "profile"} ${requestedProfile(agent)}`,
-    agent.model
-      ? `model ${sanitizeTerminalLine(`${agent.model.model}${agent.model.effort === undefined ? "" : `:${agent.model.effort}`}`)}`
-      : undefined,
-    agent.isolation === undefined
-      ? undefined
-      : `isolation ${sanitizeTerminalLine(agent.isolation)}`,
-    Str.trim(agent.context ?? "")
-      ? `context ${sanitizeTerminalLine(Str.trim(agent.context ?? ""))}`
-      : undefined,
+    agent.model ? `model ${sanitizeTerminalLine(`${agent.model.model}${agent.model.effort === undefined ? "" : `:${agent.model.effort}`}`)}` : undefined,
+    agent.isolation === undefined ? undefined : `isolation ${sanitizeTerminalLine(agent.isolation)}`,
+    Str.trim(agent.context ?? "") ? `context ${sanitizeTerminalLine(Str.trim(agent.context ?? ""))}` : undefined,
   );
 
 const COLLAPSED_LAUNCHES = 6;
 
 /**
- * The launches a call requests: each name with the first line of its task collapsed, and its whole
- * task with its requested profile, model, isolation, and context expanded.
+ * The launches a call requests: each name with the first line of its task collapsed, and its whole task with its requested profile, model, isolation, and
+ * context expanded.
  */
 export const renderSubagentStartCall = (
   requested: unknown,
@@ -83,8 +63,7 @@ export const renderSubagentStartCall = (
   context?: { readonly state: object },
 ): Component => {
   const agents = Option.getOrElse(Schema.decodeUnknownOption(RequestedStarts)(requested), () => []);
-  const title =
-    agents.length === 0 ? "Start subagents" : `Start ${countLabel(agents.length, "subagent")}`;
+  const title = agents.length === 0 ? "Start subagents" : `Start ${countLabel(agents.length, "subagent")}`;
   const container = new Container();
   if (!contentOnly) {
     container.addChild(previewHeading({ title }, theme));
@@ -107,14 +86,7 @@ export const renderSubagentStartCall = (
           ...factRowLines([[requestRoute(agent), "dim"]], safeWidth, theme, true, { indent: 2 }),
         ];
       }),
-      ...(hidden > 0
-        ? [
-            clipToWidth(
-              theme.fg("dim", `… ${countLabel(hidden, "more launch", "more launches")}`),
-              safeWidth,
-            ),
-          ]
-        : []),
+      ...(hidden > 0 ? [clipToWidth(theme.fg("dim", `… ${countLabel(hidden, "more launch", "more launches")}`), safeWidth)] : []),
     ];
   };
   // Expanded, the launches indent beneath the heading like every expanded body.
@@ -122,18 +94,11 @@ export const renderSubagentStartCall = (
   return container;
 };
 
-const entryFacts = (
-  entry: SubagentStartEntry,
-  failure: SubagentStartFailure | undefined,
-): ReadonlyArray<string> => {
+const entryFacts = (entry: SubagentStartEntry, failure: SubagentStartFailure | undefined): ReadonlyArray<string> => {
   const runId = entry.status === "started" ? entry.runId : failure?.admittedRun?.runId;
   const role = runRoleLabel(entry);
   const route =
-    entry.routeStatus === "selected"
-      ? runRouteFact(entry)
-      : entry.status === "pending"
-        ? `${role} · resolving its route`
-        : `${role} · no eligible route`;
+    entry.routeStatus === "selected" ? runRouteFact(entry) : entry.status === "pending" ? `${role} · resolving its route` : `${role} · no eligible route`;
   const fallback =
     entry.routeStatus === "selected" &&
     entry.candidateIndex !== undefined &&
@@ -143,20 +108,10 @@ const entryFacts = (
   return agentFactLines(entry.name, [runId, route, fallback]);
 };
 
-const receiptStatus = (
-  entries: ReadonlyArray<SubagentStartEntry>,
-  partial: boolean,
-  theme: Theme,
-): string | undefined => {
+const receiptStatus = (entries: ReadonlyArray<SubagentStartEntry>, partial: boolean, theme: Theme): string | undefined => {
   const started = Arr.filter(entries, (entry) => entry.status === "started");
   const failed = Arr.countBy(entries, (entry) => entry.status === "failed");
-  if (partial)
-    return toolStatusLine(
-      theme,
-      "running",
-      `Launching ${started.length + failed} of ${entries.length}`,
-      spinnerFrameAt(synchronousNow()),
-    );
+  if (partial) return toolStatusLine(theme, "running", `Launching ${started.length + failed} of ${entries.length}`, spinnerFrameAt(synchronousNow()));
   // The heading already names every launch when all of them started. Here `✓` marks the launch,
   // not the run, which elsewhere it would say finished, so the word stays.
   if (started.length === 0 || failed === 0) return undefined;
@@ -170,16 +125,11 @@ const receiptStatus = (
 };
 
 /**
- * A start's receipt: which launches started, as one line when some couldn't, or live progress
- * while they launch.
- * Launch failures are the call's issues; expansion adds each launch's route and run ID, and the
- * raw failure of each that couldn't start.
+ * A start's receipt: which launches started, as one line when some couldn't, or live progress while they launch. Launch failures are the call's issues;
+ * expansion adds each launch's route and run ID, and the raw failure of each that couldn't start.
  */
 export const renderStartReceiptComponent = (
-  receipt: {
-    readonly startEntries: ReadonlyArray<SubagentStartEntry>;
-    readonly startFailures?: ReadonlyArray<SubagentStartFailure> | undefined;
-  },
+  receipt: { readonly startEntries: ReadonlyArray<SubagentStartEntry>; readonly startFailures?: ReadonlyArray<SubagentStartFailure> | undefined },
   expanded: boolean,
   theme: Theme,
   partial = false,
@@ -191,12 +141,7 @@ export const renderStartReceiptComponent = (
     const pending = partial ? Arr.filter(entries, (entry) => entry.status === "pending") : [];
     return [
       ...(status ? [clipToWidth(status, safeWidth)] : []),
-      ...Arr.map(pending, (entry) =>
-        clipToWidth(
-          `  ${theme.fg("warning", startingSpinnerFrame(0))} ${sanitizeTerminalLine(entry.name)}`,
-          safeWidth,
-        ),
-      ),
+      ...Arr.map(pending, (entry) => clipToWidth(`  ${theme.fg("warning", startingSpinnerFrame(0))} ${sanitizeTerminalLine(entry.name)}`, safeWidth)),
     ];
   };
   if (!expanded) return renderComponent(rows);

@@ -19,26 +19,10 @@ import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 
-const outcome = {
-  outcome: "submitted",
-  answers: [{ key: "decision", kind: "text", text: "Historical answer", note: "Retained note" }],
-};
-const snapshot = {
-  requestId: "request-identity",
-  deliveryId: "delivery-identity",
-  status: "submitted",
-  delivery: "sent",
-  outcome,
-};
-function register(
-  style: "compact" | "preview",
-  mode?: "on" | "off" | "border",
-  scheduleAnimation?: CompactAnimationScheduler,
-) {
-  applyPresentationSettings({
-    toolCallCollapsedStyle: style,
-    ...(mode && { toolCallBackground: mode }),
-  });
+const outcome = { outcome: "submitted", answers: [{ key: "decision", kind: "text", text: "Historical answer", note: "Retained note" }] };
+const snapshot = { requestId: "request-identity", deliveryId: "delivery-identity", status: "submitted", delivery: "sent", outcome };
+function register(style: "compact" | "preview", mode?: "on" | "off" | "border", scheduleAnimation?: CompactAnimationScheduler) {
+  applyPresentationSettings({ toolCallCollapsedStyle: style, ...(mode && { toolCallBackground: mode }) });
   const { tools } = captureRegistrations((pi) => {
     registerAskUserTool(pi, noExecution, scheduleAnimation);
     registerAsyncAskUserTools(pi, noExecution, noExecution, scheduleAnimation);
@@ -54,30 +38,15 @@ const detailsFor = <Blocking, Row>(toolName: string, blocking: Blocking, row: Ro
     Match.orElse(() => ({ requests: [row] })),
   );
 
-const rowsOf = (text: string | undefined) =>
-  Arr.filter(Str.split(text ?? "", "\n"), (row) => Str.isNonEmpty(Str.trim(row)));
+const rowsOf = (text: string | undefined) => Arr.filter(Str.split(text ?? "", "\n"), (row) => Str.isNonEmpty(Str.trim(row)));
 const occurrences = (text: string, part: string) => Str.split(text, part).length - 1;
 /** Where `part` first appears in `text`, or past its end when it doesn't. */
-const position = (text: string, part: string) =>
-  Option.getOrElse(Fn.pipe(text, Str.indexOf(part)), () => text.length);
+const position = (text: string, part: string) => Option.getOrElse(Fn.pipe(text, Str.indexOf(part)), () => text.length);
 
 describe("registered questionnaire presentation", () => {
   it("preserves answers and full call input, showing model text only without details", () => {
-    const selected = submitted({
-      key: "decision",
-      kind: "choices",
-      values: ["ACTUAL_VALUE"],
-      labels: ["Display label"],
-      note: "Answer note",
-    });
-    const row = {
-      ...snapshot,
-      status: "submitted" as const,
-      delivery: "sent" as const,
-      outcome: selected,
-      independentWork: "Inspect",
-      blockedWork: "Apply",
-    };
+    const selected = submitted({ key: "decision", kind: "choices", values: ["ACTUAL_VALUE"], labels: ["Display label"], note: "Answer note" });
+    const row = { ...snapshot, status: "submitted" as const, delivery: "sent" as const, outcome: selected, independentWork: "Inspect", blockedWork: "Apply" };
     const questions = {
       questions: [
         {
@@ -96,23 +65,11 @@ describe("registered questionnaire presentation", () => {
     for (const tool of tools) {
       const harness = createToolPresentationHarness(tool, { width: 160 });
       const isBlocking = tool.name === "ask_user";
-      harness.call(
-        Fn.pipe(tool.name, Str.endsWith("control"))
-          ? { action: "status", requestId: row.requestId }
-          : questions,
-        { expanded: true },
-      );
+      harness.call(Fn.pipe(tool.name, Str.endsWith("control")) ? { action: "status", requestId: row.requestId } : questions, { expanded: true });
       harness.result(
         {
           details: detailsFor(tool.name, selected, row),
-          content: [
-            {
-              type: "text",
-              text:
-                (isBlocking ? formatAskUserOutcome(selected) : formatAsyncSnapshot(row)) +
-                "\nIndependent raw evidence",
-            },
-          ],
+          content: [{ type: "text", text: (isBlocking ? formatAskUserOutcome(selected) : formatAsyncSnapshot(row)) + "\nIndependent raw evidence" }],
         },
         { expanded: true },
       );
@@ -120,13 +77,9 @@ describe("registered questionnaire presentation", () => {
       expect(text).toContain("Display label");
       expect(text).toContain("Answer note");
       expect(text).not.toContain("Independent raw evidence");
-      if (!Fn.pipe(tool.name, Str.endsWith("control")))
-        expect(text).toContain("FULL_PROMPT_EVIDENCE");
+      if (!Fn.pipe(tool.name, Str.endsWith("control"))) expect(text).toContain("FULL_PROMPT_EVIDENCE");
       else expect(text).toContain(row.requestId);
-      harness.result(
-        { details: {}, content: [{ type: "text", text: "Independent raw evidence" }] },
-        { expanded: true },
-      );
+      harness.result({ details: {}, content: [{ type: "text", text: "Independent raw evidence" }] }, { expanded: true });
       expect(Arr.join(harness.render(), "\n")).toContain("Independent raw evidence");
     }
     const message = {
@@ -135,93 +88,50 @@ describe("registered questionnaire presentation", () => {
       content: formatAskUserOutcome(selected),
       display: true,
       timestamp: 0,
-      details: {
-        requestId: row.requestId,
-        deliveryId: row.deliveryId,
-        generation: "generation",
-        outcome: selected,
-      },
+      details: { requestId: row.requestId, deliveryId: row.deliveryId, generation: "generation", outcome: selected },
     };
-    expect(
-      Arr.join(
-        renderAsyncMessage(
-          message,
-          { ...keybindingHintsFixture, expanded: true, outputPad: 0 },
-          theme,
-        ).render(160),
-        "\n",
-      ),
-    ).toContain("Display label");
+    expect(Arr.join(renderAsyncMessage(message, { ...keybindingHintsFixture, expanded: true, outputPad: 0 }, theme).render(160), "\n")).toContain(
+      "Display label",
+    );
   });
-  it.each(["compact", "preview"] as const)(
-    "never draws the instructions results give the agent in %s style",
-    (style) => {
-      const pending = {
-        requestId: "request-pending",
-        deliveryId: "delivery-pending",
-        status: "pending" as const,
-        delivery: "pending" as const,
-        presentation: "queued" as const,
-        independentWork: "Inspect",
-        blockedWork: "Apply",
-      };
-      const failed = { ...pending, status: "submitted" as const, delivery: "failed" as const };
-      const cases = [
-        {
-          name: "ask_user",
-          args: { questions: [] },
-          details: cancelled,
-          text: formatAskUserOutcome(cancelled),
-        },
-        {
-          name: "ask_user_async",
-          args: { questions: [] },
-          details: pending,
-          text: formatAsyncSnapshot(pending),
-        },
-        {
-          name: "ask_user_async_control",
-          args: { action: "status", requestId: failed.requestId },
-          details: { requests: [{ ...failed, outcome }] },
-          text: formatAsyncSnapshot({ ...failed, outcome: { outcome: "submitted", answers: [] } }),
-        },
-      ];
-      const { tools } = register(style);
-      for (const tool of tools) {
-        const entry = Arr.findFirst(cases, (candidate) => candidate.name === tool.name).pipe(
-          Option.getOrThrow,
-        );
-        const harness = createToolPresentationHarness(tool, { width: 160 });
-        const result = {
-          details: entry.details,
-          content: [{ type: "text" as const, text: `${entry.text}\nIndependent raw evidence` }],
-        };
-        for (const frame of harness.cycle(entry.args, result, { states: [false, true] }))
-          for (const instruction of [
-            "Do not",
-            "Treat repeated",
-            "Continue only",
-            "Independent raw evidence",
-          ])
-            expect(frame.text).not.toContain(instruction);
-      }
-    },
-  );
+  it.each(["compact", "preview"] as const)("never draws the instructions results give the agent in %s style", (style) => {
+    const pending = {
+      requestId: "request-pending",
+      deliveryId: "delivery-pending",
+      status: "pending" as const,
+      delivery: "pending" as const,
+      presentation: "queued" as const,
+      independentWork: "Inspect",
+      blockedWork: "Apply",
+    };
+    const failed = { ...pending, status: "submitted" as const, delivery: "failed" as const };
+    const cases = [
+      { name: "ask_user", args: { questions: [] }, details: cancelled, text: formatAskUserOutcome(cancelled) },
+      { name: "ask_user_async", args: { questions: [] }, details: pending, text: formatAsyncSnapshot(pending) },
+      {
+        name: "ask_user_async_control",
+        args: { action: "status", requestId: failed.requestId },
+        details: { requests: [{ ...failed, outcome }] },
+        text: formatAsyncSnapshot({ ...failed, outcome: { outcome: "submitted", answers: [] } }),
+      },
+    ];
+    const { tools } = register(style);
+    for (const tool of tools) {
+      const entry = Arr.findFirst(cases, (candidate) => candidate.name === tool.name).pipe(Option.getOrThrow);
+      const harness = createToolPresentationHarness(tool, { width: 160 });
+      const result = { details: entry.details, content: [{ type: "text" as const, text: `${entry.text}\nIndependent raw evidence` }] };
+      for (const frame of harness.cycle(entry.args, result, { states: [false, true] }))
+        for (const instruction of ["Do not", "Treat repeated", "Continue only", "Independent raw evidence"]) expect(frame.text).not.toContain(instruction);
+    }
+  });
 
   describe("collapsed compact rows", () => {
-    const compactTool = (name: string) =>
-      Option.getOrThrow(
-        Arr.findFirst(register("compact", "off").tools, (entry) => entry.name === name),
-      );
+    const compactTool = (name: string) => Option.getOrThrow(Arr.findFirst(register("compact", "off").tools, (entry) => entry.name === name));
     const ask = (...entries: { key: string; title: string; text: string }[]) => {
       const tool = compactTool("ask_user");
-      const answered = submitted(
-        ...Arr.map(entries, ({ key, text }) => ({ key, text, kind: "text" as const })),
-      );
+      const answered = submitted(...Arr.map(entries, ({ key, text }) => ({ key, text, kind: "text" as const })));
       return createToolPresentationHarness(tool, { width: 140 }).cycle(
-        {
-          questions: Arr.map(entries, ({ key, title }) => ({ key, title, prompt: `${title}?` })),
-        },
+        { questions: Arr.map(entries, ({ key, title }) => ({ key, title, prompt: `${title}?` })) },
         { details: answered, content: [{ type: "text", text: formatAskUserOutcome(answered) }] },
         { states: [false, true] },
       );
@@ -236,10 +146,7 @@ describe("registered questionnaire presentation", () => {
     });
 
     it("counts several answers in its one row and shows each, after the questions, expanded", () => {
-      const [collapsed, expanded] = ask(
-        { key: "colour", title: "Colour", text: "Teal" },
-        { key: "size", title: "Size", text: "Large" },
-      );
+      const [collapsed, expanded] = ask({ key: "colour", title: "Colour", text: "Teal" }, { key: "size", title: "Size", text: "Large" });
       expect(rowsOf(collapsed?.text)).toHaveLength(1);
       expect(collapsed?.text).not.toContain("Teal");
       const text = expanded?.text ?? "";
@@ -266,10 +173,7 @@ describe("registered questionnaire presentation", () => {
       expect(rowsOf(collapsed?.text)).toHaveLength(1);
       const text = expanded?.text ?? "";
       // Each questionnaire is a listed row; Details key its IDs by the same name.
-      for (const title of ["Colour", "Scope"])
-        expect(Arr.filter(rowsOf(text), (row) => Fn.pipe(row, Str.includes(title)))).toHaveLength(
-          2,
-        );
+      for (const title of ["Colour", "Scope"]) expect(Arr.filter(rowsOf(text), (row) => Fn.pipe(row, Str.includes(title)))).toHaveLength(2);
       expect(text).toContain(open.requestId);
       // The heading counts what needs the user's input; no information line says it again.
       expect(text).not.toContain("ℹ");
@@ -279,16 +183,9 @@ describe("registered questionnaire presentation", () => {
   it("uses the registering owner's scheduler and releases it when the call settles", () => {
     const scheduler = animationSchedulerProbe();
     applyPresentationSettings({ toolCallTiming: false });
-    const report = probeAnimationOwnership(
-      register("compact", undefined, scheduler.schedule).tools,
-      scheduler,
-      {
-        args: (tool) =>
-          tool.name === "ask_user_async_control"
-            ? { action: "await", requestId: "request-1" }
-            : { questions: [{ title: "Library" }] },
-      },
-    );
+    const report = probeAnimationOwnership(register("compact", undefined, scheduler.schedule).tools, scheduler, {
+      args: (tool) => (tool.name === "ask_user_async_control" ? { action: "await", requestId: "request-1" } : { questions: [{ title: "Library" }] }),
+    });
     for (const { scheduled, invalidated, stops } of report) {
       expect(scheduled).toBeGreaterThan(0);
       expect(invalidated).toBe(true);

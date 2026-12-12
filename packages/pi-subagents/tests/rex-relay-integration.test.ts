@@ -20,20 +20,11 @@ const fixturePath = (name: string) => nodePath.join(import.meta.dirname, "fixtur
 const decodeResponse = Schema.decodeUnknownOption(
   Schema.Struct({
     type: Schema.Literal("response"),
-    data: Schema.Struct({
-      runId: Schema.String,
-      block: Schema.String,
-      argv: Schema.Array(Schema.String),
-      pid: Schema.Int,
-    }),
+    data: Schema.Struct({ runId: Schema.String, block: Schema.String, argv: Schema.Array(Schema.String), pid: Schema.Int }),
   }),
 );
 const encodeBlocks = Schema.encodeSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      blocks: Schema.Array(Schema.Struct({ block_id: Schema.String, placement: Schema.String })),
-    }),
-  ),
+  Schema.fromJsonString(Schema.Struct({ blocks: Schema.Array(Schema.Struct({ block_id: Schema.String, placement: Schema.String })) })),
 );
 const alive = (pid: number): boolean => {
   try {
@@ -50,10 +41,7 @@ interface FakeRex {
   readonly startDelayMs?: number;
 }
 
-/**
- * Hosted launches through the real Rex session host, launcher, and process transport, around
- * fixtures standing in for the Rex CLI and for Pi's own command.
- */
+/** Hosted launches through the real Rex session host, launcher, and process transport, around fixtures standing in for the Rex CLI and for Pi's own command. */
 const hostedChildren = (session: string, fake: FakeRex = {}) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -79,10 +67,7 @@ const hostedChildren = (session: string, fake: FakeRex = {}) =>
     const blocks = () =>
       nodeFs.existsSync(blocksFile)
         ? Arr.map(
-            Arr.filter(
-              Str.split(nodeFs.readFileSync(blocksFile, "utf8"), "\n"),
-              (line) => line !== "",
-            ),
+            Arr.filter(Str.split(nodeFs.readFileSync(blocksFile, "utf8"), "\n"), (line) => line !== ""),
             Number,
           )
         : [];
@@ -95,25 +80,14 @@ const hostedChildren = (session: string, fake: FakeRex = {}) =>
           } catch {}
       }),
     );
-    const host = rexSessionHost({
-      environment: { REX_SESSION: session, REX_BLOCK: "block:root", REX_BIN_DIR: directory },
-      onResume: () => undefined,
-    });
+    const host = rexSessionHost({ environment: { REX_SESSION: session, REX_BLOCK: "block:root", REX_BIN_DIR: directory }, onResume: () => undefined });
     host.setEnabled(true);
     yield* Effect.addFinalizer(() => Effect.sync(host.close));
     const children = yield* Effect.service(ChildProcess).pipe(
       Effect.provide(
         ChildProcess.layer({
           agentDirectory: directory,
-          rexHost: {
-            ...host,
-            launch: (run, command) =>
-              host.launch(run, [
-                process.execPath,
-                fixturePath("fake-rex-child.ts"),
-                ...command.slice(2, 4),
-              ]),
-          },
+          rexHost: { ...host, launch: (run, command) => host.launch(run, [process.execPath, fixturePath("fake-rex-child.ts"), ...command.slice(2, 4)]) },
         }),
       ),
     );
@@ -148,20 +122,13 @@ describe("a Rex-hosted launch", () => {
           });
 
         yield* child.send({ type: "get_state", id: "one" });
-        const answered = yield* until(
-          (event) => event.type === "rpc_message" && Option.isSome(decodeResponse(event.value)),
-        );
-        const response =
-          answered.type === "rpc_message"
-            ? Option.getOrThrow(decodeResponse(answered.value))
-            : undefined;
+        const answered = yield* until((event) => event.type === "rpc_message" && Option.isSome(decodeResponse(event.value)));
+        const response = answered.type === "rpc_message" ? Option.getOrThrow(decodeResponse(answered.value)) : undefined;
         // The run's environment reached the block through the private file, and Pi's own
         // arguments through the block's command.
         expect(response?.data.runId).toBe("hosted-run");
         expect(response?.data.argv).toEqual(["--model", request.model]);
-        expect(yield* until((event) => event.type === "parent_contact")).toMatchObject({
-          value: { type: "user_input", text: "typed" },
-        });
+        expect(yield* until((event) => event.type === "parent_contact")).toMatchObject({ value: { type: "user_input", text: "typed" } });
         expect(host.pane("hosted-run")).toBe("hidden");
 
         // A questionnaire for the user goes to the pane only once a window shows it.
@@ -187,12 +154,7 @@ describe("a Rex-hosted launch", () => {
         // questionnaire it still shows comes back to be asked where the user can see it.
         ask({ finishing: "green" });
         expect(yield* pollUntil(() => shown === 2)).toBe(true);
-        yield* fs.writeFileString(
-          placement,
-          encodeBlocks({
-            blocks: [{ block_id: response?.data.block ?? "", placement: "detached" }],
-          }),
-        );
+        yield* fs.writeFileString(placement, encodeBlocks({ blocks: [{ block_id: response?.data.block ?? "", placement: "detached" }] }));
         expect(yield* pollUntil(() => settled.length === 3, 800)).toBe(true);
         // A user decision committed just before external hide must beat a synthetic decline.
         expect(settled[2]).toEqual({ answered: "green" });
@@ -215,14 +177,9 @@ describe("a Rex-hosted launch", () => {
     "closes a block whose creation the run's stop interrupted, though its Pi had started",
     () =>
       Effect.gen(function* () {
-        const { directory, children, blocks } = yield* hostedChildren(
-          `session-${String(process.pid)}-started`,
-          { replyDelayMs: 20_000 },
-        );
+        const { directory, children, blocks } = yield* hostedChildren(`session-${String(process.pid)}-started`, { replyDelayMs: 20_000 });
         const scope = yield* Scope.make();
-        const child = yield* children
-          .spawn(backendLaunch({ runId: "started-run", cwd: directory }))
-          .pipe(Scope.provide(scope));
+        const child = yield* children.spawn(backendLaunch({ runId: "started-run", cwd: directory })).pipe(Scope.provide(scope));
         yield* child.send({ type: "get_state", id: "one" });
         const pid = yield* Effect.gen(function* () {
           while (true) {
@@ -247,14 +204,9 @@ describe("a Rex-hosted launch", () => {
     "closes a block whose creation the run's stop interrupted, before its Pi could start",
     () =>
       Effect.gen(function* () {
-        const { directory, children, blocks } = yield* hostedChildren(
-          `session-${String(process.pid)}-late`,
-          { replyDelayMs: 20_000, startDelayMs: 1_000 },
-        );
+        const { directory, children, blocks } = yield* hostedChildren(`session-${String(process.pid)}-late`, { replyDelayMs: 20_000, startDelayMs: 1_000 });
         const scope = yield* Scope.make();
-        yield* children
-          .spawn(backendLaunch({ runId: "late-run", cwd: directory }))
-          .pipe(Scope.provide(scope));
+        yield* children.spawn(backendLaunch({ runId: "late-run", cwd: directory })).pipe(Scope.provide(scope));
         expect(yield* pollUntil(() => blocks().length === 1)).toBe(true);
         yield* Scope.close(scope, Exit.void);
         // The block's program starts after the launcher has gone, finds nothing to run, and

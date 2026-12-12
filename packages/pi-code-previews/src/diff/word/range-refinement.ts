@@ -1,12 +1,6 @@
 import * as Arr from "effect/Array";
-import * as Order from "effect/Order";
-import {
-  commonPrefixLength,
-  commonSuffixLength,
-  needsBoundarySafeOffsets,
-  rangesAtGraphemeBoundaries,
-} from "./text-boundaries";
-import { changedTokenGaps, type ChangedTokenGap, type TokenGroup } from "./token-alignment";
+import { commonEdges, needsBoundarySafeOffsets, rangesAtGraphemeBoundaries } from "./text-boundaries";
+import { changedTokenGaps, type ChangedTokenGap } from "./token-alignment";
 import { unorderedTokenSimilarity } from "./line-similarity";
 import {
   identifierSimilarityParts,
@@ -16,7 +10,7 @@ import {
   splitIdentifierToken,
   tokenAt,
   wordEmphasisTokenWeight,
-  type WordEmphasisToken,
+  type WordEmphasisToken as Token,
 } from "./tokens";
 import { hasWordChangeRanges, type TextRange, type WordChangeRanges } from "./types";
 import { suffixAlignedPairs } from "./alignment";
@@ -24,56 +18,12 @@ import { suffixAlignedPairs } from "./alignment";
 const MAX_SOFT_TOKEN_ALIGNMENT_CELLS = 4096;
 const MIN_SOFT_TOKEN_SUBSTITUTION_SIMILARITY = 0.45;
 
-export function refinedRangesForChangedTokens(
-  beforeText: string,
-  beforeTokens: WordEmphasisToken[],
-  afterText: string,
-  afterTokens: WordEmphasisToken[],
-  gaps: ChangedTokenGap[],
-): WordChangeRanges {
-  const ranges = refinedRangesForTokenGaps(beforeTokens, afterTokens, gaps);
+export function refinedRangesForChangedTokens(beforeText: string, afterText: string, gaps: ChangedTokenGap[]): WordChangeRanges {
+  const ranges = refineGaps(gaps);
   return {
     removed: mergeRanges(rangesAtGraphemeBoundaries(beforeText, ranges.removed)),
     added: mergeRanges(rangesAtGraphemeBoundaries(afterText, ranges.added)),
   };
-}
-
-function refinedRangesForTokenGaps(
-  beforeTokens: WordEmphasisToken[],
-  afterTokens: WordEmphasisToken[],
-  gaps: ChangedTokenGap[],
-): WordChangeRanges {
-  const removed: TextRange[] = [];
-  const added: TextRange[] = [];
-
-  for (const gap of gaps) {
-    const removedGroup = nonEmptyTokenGroup(gap.removed);
-    const addedGroup = nonEmptyTokenGroup(gap.added);
-    const refined =
-      removedGroup && addedGroup
-        ? (refinedSingleTokenRanges(beforeTokens, removedGroup, afterTokens, addedGroup) ??
-          refinedSoftTokenGroupRanges(beforeTokens, removedGroup, afterTokens, addedGroup))
-        : undefined;
-    if (refined) {
-      removed.push(...refined.removed);
-      added.push(...refined.added);
-      continue;
-    }
-    if (removedGroup) removed.push(...rangesForTokenGroup(beforeTokens, removedGroup));
-    if (addedGroup) added.push(...rangesForTokenGroup(afterTokens, addedGroup));
-  }
-
-  return { removed: mergeRanges(removed), added: mergeRanges(added) };
-}
-
-function nonEmptyTokenGroup(group: TokenGroup): TokenGroup | undefined {
-  return group.start < group.end ? group : undefined;
-}
-
-function rangesForTokenGroup(tokens: WordEmphasisToken[], group: TokenGroup): TextRange[] {
-  return mergeRanges(
-    Arr.map(tokens.slice(group.start, group.end), (token): TextRange => [token.start, token.end]),
-  );
 }
 
 function mergeRanges(ranges: TextRange[]): TextRange[] {
@@ -86,230 +36,110 @@ function mergeRanges(ranges: TextRange[]): TextRange[] {
   return merged;
 }
 
-function refinedSingleTokenRanges(
-  beforeTokens: WordEmphasisToken[],
-  beforeGroup: TokenGroup,
-  afterTokens: WordEmphasisToken[],
-  afterGroup: TokenGroup,
-): WordChangeRanges | undefined {
-  if (beforeGroup.end - beforeGroup.start !== 1 || afterGroup.end - afterGroup.start !== 1)
-    return undefined;
-  return refinedTokenPairRanges(
-    tokenAt(beforeTokens, beforeGroup.start),
-    tokenAt(afterTokens, afterGroup.start),
-  );
-}
+const whole = ({ start, end }: Token): TextRange => [start, end];
 
-function refinedTokenPairRanges(
-  beforeToken: WordEmphasisToken,
-  afterToken: WordEmphasisToken,
-): WordChangeRanges | undefined {
-  const identifierRanges = refinedIdentifierTokenRanges(beforeToken, afterToken);
-  const textRanges = refinedTokenTextRanges(beforeToken, afterToken);
-  if (identifierRanges && isNarrowerThanWholeTokens(identifierRanges, beforeToken, afterToken)) {
-    if (shouldSuppressUnbalancedIdentifierPartRefinement(beforeToken, afterToken, textRanges))
-      return textRanges;
-    if (
-      textRanges &&
-      (textRanges.removed.length === 0 || textRanges.added.length === 0) &&
-      highlightedRangeWidth(textRanges) < highlightedRangeWidth(identifierRanges)
-    )
-      return textRanges;
-    return identifierRanges;
-  }
-  return textRanges ?? identifierRanges;
-}
-
-function highlightedRangeWidth({ removed, added }: WordChangeRanges): number {
-  return Arr.reduce([...removed, ...added], 0, (width, [start, end]) => width + end - start);
-}
-
-function shouldSuppressUnbalancedIdentifierPartRefinement(
-  beforeToken: WordEmphasisToken,
-  afterToken: WordEmphasisToken,
-  textRanges: WordChangeRanges | undefined,
-): boolean {
-  if (textRanges) return false;
-  if (!isIdentifierToken(beforeToken.value) || !isIdentifierToken(afterToken.value)) return false;
-  const beforePartCount = identifierSimilarityParts(beforeToken.value).length;
-  const afterPartCount = identifierSimilarityParts(afterToken.value).length;
-  return Math.min(beforePartCount, afterPartCount) === 1 && beforePartCount !== afterPartCount;
-}
-
-function refinedTokenTextRanges(
-  beforeToken: WordEmphasisToken,
-  afterToken: WordEmphasisToken,
-): WordChangeRanges | undefined {
-  if (beforeToken.value === afterToken.value) return undefined;
-  const prefix = commonPrefixLength(beforeToken.value, afterToken.value);
-  const suffix = commonSuffixLength(beforeToken.value, afterToken.value, prefix);
-  if (!shouldRefineTokenText(beforeToken.value, afterToken.value, prefix, suffix)) return undefined;
-  return {
-    removed: tokenMiddleRange(beforeToken, prefix, suffix),
-    added: tokenMiddleRange(afterToken, prefix, suffix),
-  };
-}
-
-function tokenMiddleRange(token: WordEmphasisToken, prefix: number, suffix: number): TextRange[] {
-  const end = token.value.length - suffix;
-  return prefix < end ? [[token.start + prefix, token.start + end]] : [];
-}
-
-function shouldRefineTokenText(
-  before: string,
-  after: string,
-  prefix: number,
-  suffix: number,
-): boolean {
-  const sharedEdgeLength = prefix + suffix;
-  if (sharedEdgeLength === 0) return false;
-  if (isIdentifierToken(before) && isIdentifierToken(after)) {
-    if (
-      sharedEdgeLength < 2 &&
-      !needsBoundarySafeOffsets(before) &&
-      !needsBoundarySafeOffsets(after)
-    )
-      return false;
-    if (prefix === 0 && suffix > 0) {
-      const beforeChangedLength = before.length - suffix;
-      const afterChangedLength = after.length - suffix;
-      if (
-        beforeChangedLength !== afterChangedLength &&
-        Math.min(beforeChangedLength, afterChangedLength) < 2
-      )
-        return false;
-    }
-    return true;
-  }
-  if (isNumberToken(before) && isNumberToken(after)) return true;
-  if (isMeaningfulOperatorToken(before) && isMeaningfulOperatorToken(after)) return true;
-  return false;
-}
-
-function refinedSoftTokenGroupRanges(
-  beforeTokens: WordEmphasisToken[],
-  beforeGroup: TokenGroup,
-  afterTokens: WordEmphasisToken[],
-  afterGroup: TokenGroup,
-): WordChangeRanges | undefined {
-  const before = beforeTokens.slice(beforeGroup.start, beforeGroup.end);
-  const after = afterTokens.slice(afterGroup.start, afterGroup.end);
-  if (before.length * after.length > MAX_SOFT_TOKEN_ALIGNMENT_CELLS) return undefined;
-  const pairs = softAlignedTokenPairs(before, after);
-  if (pairs.length === 0) return undefined;
-
-  const pairedBefore = new Set<number>();
-  const pairedAfter = new Set<number>();
+function refineGaps(gaps: ChangedTokenGap[]): WordChangeRanges {
   const removed: TextRange[] = [];
   const added: TextRange[] = [];
 
-  for (const [beforeIndex, afterIndex] of pairs) {
-    pairedBefore.add(beforeIndex);
-    pairedAfter.add(afterIndex);
-    const beforeToken = tokenAt(before, beforeIndex);
-    const afterToken = tokenAt(after, afterIndex);
-    if (beforeToken.value === afterToken.value) continue;
-    const refined = refinedTokenPairRanges(beforeToken, afterToken);
+  for (const [before, after] of gaps) {
+    const cells = before.length * after.length;
+    // A lone pair always gets edge refinement, regardless of its similarity.
+    const refined =
+      cells === 1
+        ? refinePair(tokenAt(before, 0), tokenAt(after, 0))
+        : cells && cells <= MAX_SOFT_TOKEN_ALIGNMENT_CELLS
+          ? refineGroup(before, after)
+          : undefined;
     if (refined) {
       removed.push(...refined.removed);
       added.push(...refined.added);
     } else {
-      removed.push([beforeToken.start, beforeToken.end]);
-      added.push([afterToken.start, afterToken.end]);
+      for (const token of before) removed.push(whole(token));
+      for (const token of after) added.push(whole(token));
     }
   }
-
-  for (const [index, token] of before.entries())
-    if (!pairedBefore.has(index)) removed.push([token.start, token.end]);
-  for (const [index, token] of after.entries())
-    if (!pairedAfter.has(index)) added.push([token.start, token.end]);
-
-  const result = {
-    removed: mergeRanges(Arr.sortWith(removed, (range) => range[0], Order.Number)),
-    added: mergeRanges(Arr.sortWith(added, (range) => range[0], Order.Number)),
-  };
-  return hasWordChangeRanges(result) ? result : undefined;
+  return { removed: mergeRanges(removed), added: mergeRanges(added) };
 }
 
-function softAlignedTokenPairs(
-  before: WordEmphasisToken[],
-  after: WordEmphasisToken[],
-): Array<[number, number]> {
-  return suffixAlignedPairs(before.length, after.length, (beforeIndex, afterIndex) => {
-    const substitution = softTokenSubstitutionWeight(
-      tokenAt(before, beforeIndex),
-      tokenAt(after, afterIndex),
-    );
-    return substitution > 0 ? substitution : Number.NEGATIVE_INFINITY;
-  });
+// Alignment is monotone: emit whole unpaired tokens between pairs in order,
+// avoiding two paired-index sets and a second sort over the resulting ranges.
+function refineGroup(before: Token[], after: Token[]) {
+  const pairs = suffixAlignedPairs(before.length, after.length, (i, j) => substitutionWeight(tokenAt(before, i).value, tokenAt(after, j).value));
+  if (!pairs.length) return undefined;
+  const removed: TextRange[] = [];
+  const added: TextRange[] = [];
+  let left = 0;
+  let right = 0;
+  for (const [i, j] of pairs) {
+    while (left < i) removed.push(whole(tokenAt(before, left++)));
+    while (right < j) added.push(whole(tokenAt(after, right++)));
+    const a = tokenAt(before, left++);
+    const b = tokenAt(after, right++);
+    if (a.value === b.value) continue;
+    const parts = refinePair(a, b);
+    removed.push(...(parts?.removed ?? [whole(a)]));
+    added.push(...(parts?.added ?? [whole(b)]));
+  }
+  while (left < before.length) removed.push(whole(tokenAt(before, left++)));
+  while (right < after.length) added.push(whole(tokenAt(after, right++)));
+  return removed.length || added.length ? { removed, added } : undefined;
 }
 
-function softTokenSubstitutionWeight(
-  beforeToken: WordEmphasisToken,
-  afterToken: WordEmphasisToken,
-): number {
-  if (beforeToken.value === afterToken.value) return wordEmphasisTokenWeight(beforeToken.value);
-  const similarity = softTokenSimilarity(beforeToken.value, afterToken.value);
-  return similarity >= MIN_SOFT_TOKEN_SUBSTITUTION_SIMILARITY
-    ? Math.min(
-        wordEmphasisTokenWeight(beforeToken.value),
-        wordEmphasisTokenWeight(afterToken.value),
-      ) * similarity
-    : 0;
+const comparable = (a: string, b: string) => (isNumberToken(a) && isNumberToken(b)) || (isMeaningfulOperatorToken(a) && isMeaningfulOperatorToken(b));
+
+function substitutionWeight(a: string, b: string) {
+  if (a === b) return wordEmphasisTokenWeight(a);
+  const identifiers = isIdentifierToken(a) && isIdentifierToken(b);
+  if (!identifiers && !comparable(a, b)) return -Infinity;
+  const { prefix, suffix } = commonEdges(a, b);
+  let similarity = (2 * (prefix + suffix)) / (a.length + b.length);
+  if (identifiers) {
+    const left = identifierSimilarityParts(a);
+    const right = identifierSimilarityParts(b);
+    if (left.length && right.length)
+      similarity = Math.max(
+        similarity,
+        unorderedTokenSimilarity(left, right, () => 1),
+      );
+  }
+  return similarity >= MIN_SOFT_TOKEN_SUBSTITUTION_SIMILARITY ? Math.min(wordEmphasisTokenWeight(a), wordEmphasisTokenWeight(b)) * similarity : -Infinity;
 }
 
-function softTokenSimilarity(before: string, after: string): number {
-  if (isIdentifierToken(before) && isIdentifierToken(after))
-    return identifierTokenSimilarity(before, after);
-  if (isNumberToken(before) && isNumberToken(after)) return edgeTextSimilarity(before, after);
-  if (isMeaningfulOperatorToken(before) && isMeaningfulOperatorToken(after))
-    return edgeTextSimilarity(before, after);
-  return 0;
+const narrow = (ranges: TextRange[], token: Token) => !ranges.length || Arr.some(ranges, ([start, end]) => start > token.start || end < token.end);
+
+function refinePair(a: Token, b: Token): WordChangeRanges | undefined {
+  const identifiers = isIdentifierToken(a.value) && isIdentifierToken(b.value);
+  const text = refineEdges(a, b, identifiers);
+  if (!identifiers) return text;
+  const left = splitIdentifierToken(a.value, a.start);
+  const right = splitIdentifierToken(b.value, b.start);
+  if (left.length <= 1 && right.length <= 1) return text;
+  const parts = refineGaps(changedTokenGaps(left, right).gaps);
+  if (!hasWordChangeRanges(parts)) return text;
+  if (!narrow(parts.removed, a) && !narrow(parts.added, b)) return text ?? parts;
+  if (!text) {
+    const m = identifierSimilarityParts(a.value).length;
+    const n = identifierSimilarityParts(b.value).length;
+    if (Math.min(m, n) === 1 && m !== n) return undefined;
+  } else if ((!text.removed.length || !text.added.length) && width(text) < width(parts)) return text;
+  return parts;
 }
 
-function identifierTokenSimilarity(before: string, after: string): number {
-  const beforeParts = identifierSimilarityParts(before);
-  const afterParts = identifierSimilarityParts(after);
-  const partSimilarity =
-    beforeParts.length > 0 && afterParts.length > 0
-      ? unorderedTokenSimilarity(beforeParts, afterParts, () => 1)
-      : 0;
-  return Math.max(partSimilarity, edgeTextSimilarity(before, after));
+function width({ removed, added }: WordChangeRanges) {
+  return Arr.reduce([...removed, ...added], 0, (sum, [start, end]) => sum + end - start);
 }
 
-function edgeTextSimilarity(before: string, after: string): number {
-  const prefix = commonPrefixLength(before, after);
-  const suffix = commonSuffixLength(before, after, prefix);
-  return (2 * (prefix + suffix)) / (before.length + after.length);
-}
-
-function refinedIdentifierTokenRanges(
-  beforeToken: WordEmphasisToken,
-  afterToken: WordEmphasisToken,
-): WordChangeRanges | undefined {
-  if (!isIdentifierToken(beforeToken.value) || !isIdentifierToken(afterToken.value))
-    return undefined;
-  const beforeParts = splitIdentifierToken(beforeToken.value, beforeToken.start);
-  const afterParts = splitIdentifierToken(afterToken.value, afterToken.start);
-  if (beforeParts.length <= 1 && afterParts.length <= 1) return undefined;
-
-  const { gaps } = changedTokenGaps(beforeParts, afterParts);
-  const ranges = refinedRangesForTokenGaps(beforeParts, afterParts, gaps);
-  return hasWordChangeRanges(ranges) ? ranges : undefined;
-}
-
-function isNarrowerThanWholeTokens(
-  ranges: WordChangeRanges,
-  beforeToken: WordEmphasisToken,
-  afterToken: WordEmphasisToken,
-): boolean {
-  return (
-    Arr.some(
-      ranges.removed,
-      (range) => range[0] > beforeToken.start || range[1] < beforeToken.end,
-    ) ||
-    Arr.some(ranges.added, (range) => range[0] > afterToken.start || range[1] < afterToken.end) ||
-    ranges.removed.length === 0 ||
-    ranges.added.length === 0
-  );
+function refineEdges(a: Token, b: Token, identifiers: boolean) {
+  const before = a.value;
+  const after = b.value;
+  if (before === after || (!identifiers && !comparable(before, after))) return undefined;
+  const { prefix, suffix } = commonEdges(before, after);
+  if (!prefix && !suffix) return undefined;
+  if (identifiers) {
+    if (prefix + suffix < 2 && !needsBoundarySafeOffsets(before) && !needsBoundarySafeOffsets(after)) return undefined;
+    if (!prefix && before.length !== after.length && Math.min(before.length, after.length) - suffix < 2) return undefined;
+  }
+  const middle = ({ value, start }: Token): TextRange[] => (prefix + suffix < value.length ? [[start + prefix, start + value.length - suffix]] : []);
+  return { removed: middle(a), added: middle(b) };
 }

@@ -5,13 +5,7 @@ import * as Fiber from "effect/Fiber";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import type { SubagentServiceContract } from "../../src/run/service.ts";
 import { WorkspaceError } from "../../src/workspace/model.ts";
-import {
-  completeLocalRun,
-  request,
-  runView,
-  withService,
-  yieldTurns,
-} from "./fixtures/service-harness.ts";
+import { completeLocalRun, request, runView, withService, yieldTurns } from "./fixtures/service-harness.ts";
 import {
   failedWriter,
   failingRelease,
@@ -28,21 +22,12 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
-const nesting = (limits: {
-  readonly maxDirectChildren?: number;
-  readonly maxActiveRuns?: number;
-}) => ({
+const nesting = (limits: { readonly maxDirectChildren?: number; readonly maxActiveRuns?: number }) => ({
   nestingPolicy: { maxDirectChildren: 12, maxDepth: 3, ...limits },
 });
 
 const listed = (service: SubagentServiceContract, workspaceId: string) =>
-  service
-    .workspaceList()
-    .pipe(
-      Effect.map((listing) =>
-        findOrUndefined(listing.records, (entry) => entry.handle.workspaceId === workspaceId),
-      ),
-    );
+  service.workspaceList().pipe(Effect.map((listing) => findOrUndefined(listing.records, (entry) => entry.handle.workspaceId === workspaceId)));
 
 describe("writer workspace lifecycle", () => {
   it.effect("keeps a failed writer's workspace an ordinary proposal for its parent", () => {
@@ -59,14 +44,8 @@ describe("writer workspace lifecycle", () => {
     const f = workspaceFixture();
     return withService(f.layer, function* (service) {
       yield* service.start(repoWriter());
-      f.hooks.ownerProbeFailure = WorkspaceError.make({
-        operation: "lock",
-        message: "Owner leases are unreadable.",
-      });
-      expect(yield* service.inspectWriterWorkspace).toEqual({
-        mode: "worktree",
-        unresolvedWorkspaceCount: 1,
-      });
+      f.hooks.ownerProbeFailure = WorkspaceError.make({ operation: "lock", message: "Owner leases are unreadable." });
+      expect(yield* service.inspectWriterWorkspace).toEqual({ mode: "worktree", unresolvedWorkspaceCount: 1 });
     });
   });
 
@@ -76,28 +55,12 @@ describe("writer workspace lifecycle", () => {
       const active = yield* service.start(repoWriter());
       const completed = yield* completedWriter(service, f);
       yield* service.setWriterWorkspaceMode("shared-checkout", Effect.void);
-      expect(yield* service.inspectWriterWorkspace).toEqual({
-        mode: "shared-checkout",
-        unresolvedWorkspaceCount: 2,
-      });
-      expect(yield* runView(service, active.id)).toMatchObject({
-        writerWorkspaceMode: "worktree",
-        workspaceId: active.workspaceId,
-      });
-      const { run: revised } = yield* service.workspaceRevise(
-        completed.workspaceId!,
-        "Cover the edge.",
-      );
-      expect(revised).toMatchObject({
-        cwd: completed.cwd,
-        workspaceId: completed.workspaceId,
-        writerWorkspaceMode: "worktree",
-      });
+      expect(yield* service.inspectWriterWorkspace).toEqual({ mode: "shared-checkout", unresolvedWorkspaceCount: 2 });
+      expect(yield* runView(service, active.id)).toMatchObject({ writerWorkspaceMode: "worktree", workspaceId: active.workspaceId });
+      const { run: revised } = yield* service.workspaceRevise(completed.workspaceId!, "Cover the edge.");
+      expect(revised).toMatchObject({ cwd: completed.cwd, workspaceId: completed.workspaceId, writerWorkspaceMode: "worktree" });
       expect(f.entries.size).toBe(2);
-      expect(yield* service.start(repoWriter())).toMatchObject({
-        cwd: "/repo",
-        writerWorkspaceMode: "shared-checkout",
-      });
+      expect(yield* service.start(repoWriter())).toMatchObject({ cwd: "/repo", writerWorkspaceMode: "shared-checkout" });
     });
   });
 
@@ -112,13 +75,9 @@ describe("writer workspace lifecycle", () => {
       expect(f.children.controls.at(-1)!.launch.cwd).toBe(failed.cwd);
       expect(f.entries.size).toBe(1);
       expect(yield* listed(service, id)).toMatchObject({ status: "active" });
-      expect(yield* service.workspaceReview(id).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_process_unsettled",
-      });
+      expect(yield* service.workspaceReview(id).pipe(Effect.flip)).toMatchObject({ code: "workspace_process_unsettled" });
       yield* completeLocalRun(service, f.children.controls.at(-1)!, failed.id, "Finished.");
-      expect(
-        yield* service.workspaceReview(id, { revisionId: reviewed.revisionId }).pipe(Effect.flip),
-      ).toMatchObject({ code: "workspace_revision_stale" });
+      expect(yield* service.workspaceReview(id, { revisionId: reviewed.revisionId }).pipe(Effect.flip)).toMatchObject({ code: "workspace_revision_stale" });
       expect((yield* service.workspaceReview(id)).revisionId).not.toBe(reviewed.revisionId);
     });
   });
@@ -129,11 +88,7 @@ describe("writer workspace lifecycle", () => {
       const stopped = yield* stoppedWriter(service);
       yield* yieldUntil(() => f.children.controls[0]!.released() === 1);
       const resumed = yield* service.resume(stopped.id, "Continue where you stopped.");
-      expect(resumed).toMatchObject({
-        state: "running",
-        workspaceId: stopped.workspaceId,
-        cwd: stopped.cwd,
-      });
+      expect(resumed).toMatchObject({ state: "running", workspaceId: stopped.workspaceId, cwd: stopped.cwd });
       expect(f.entries.size).toBe(1);
     });
   });
@@ -143,9 +98,7 @@ describe("writer workspace lifecycle", () => {
     return withService(f.layer, function* (service) {
       const writer = yield* completedWriter(service, f);
       yield* service.workspaceRevise(writer.workspaceId!, "Also cover the edge case.");
-      expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_owner_unavailable",
-      });
+      expect(yield* service.resume(writer.id).pipe(Effect.flip)).toMatchObject({ code: "workspace_owner_unavailable" });
     });
   });
 
@@ -158,12 +111,8 @@ describe("writer workspace lifecycle", () => {
       yield* service.resume(writer.id, "Rename the helper too.");
       yield* completeLocalRun(service, f.children.controls[1]!, writer.id, "Renamed.");
       expect(yield* listed(service, id)).toMatchObject({ status: "active" });
-      expect(
-        yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.flip),
-      ).toMatchObject({ code: "workspace_revision_stale" });
-      expect(
-        yield* service.workspaceReview(id, { revisionId: tested.revisionId }).pipe(Effect.flip),
-      ).toMatchObject({ code: "workspace_revision_stale" });
+      expect(yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.flip)).toMatchObject({ code: "workspace_revision_stale" });
+      expect(yield* service.workspaceReview(id, { revisionId: tested.revisionId }).pipe(Effect.flip)).toMatchObject({ code: "workspace_revision_stale" });
       expect((yield* service.workspaceReview(id)).revisionId).not.toBe(tested.revisionId);
     });
   });
@@ -175,9 +124,7 @@ describe("writer workspace lifecycle", () => {
       const kept = yield* completedWriter(service, f);
       const tested = yield* reviewAndPrepare(service, integrated.workspaceId!);
       yield* service.workspaceApply(integrated.workspaceId!, { revisionId: tested.revisionId });
-      expect(yield* service.resume(kept.id).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_integration_quarantined",
-      });
+      expect(yield* service.resume(kept.id).pipe(Effect.flip)).toMatchObject({ code: "workspace_integration_quarantined" });
       expect(f.children.controls).toHaveLength(2);
     });
   });
@@ -195,12 +142,8 @@ describe("writer workspace lifecycle", () => {
       expect(current).toMatchObject({ status: "active" });
       expect(current?.revision).toBeUndefined();
       expect(current?.preparation).toBeUndefined();
-      expect(
-        yield* service.workspaceReview(id, { revisionId: tested.revisionId }).pipe(Effect.flip),
-      ).toMatchObject({ code: "workspace_revision_stale" });
-      expect(
-        yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.flip),
-      ).toMatchObject({ code: "workspace_revision_stale" });
+      expect(yield* service.workspaceReview(id, { revisionId: tested.revisionId }).pipe(Effect.flip)).toMatchObject({ code: "workspace_revision_stale" });
+      expect(yield* service.workspaceApply(id, { revisionId: tested.revisionId }).pipe(Effect.flip)).toMatchObject({ code: "workspace_revision_stale" });
       const revised = yield* reviewAndPrepare(service, id);
       expect(revised.revisionId).not.toBe(tested.revisionId);
       yield* service.workspaceApply(id, { revisionId: revised.revisionId });
@@ -210,24 +153,15 @@ describe("writer workspace lifecycle", () => {
 
   it.effect("a refused revision successor keeps the review and tested preparation", () => {
     let replaced = false;
-    const f = workspaceFixture({
-      writerLeases: leasesWith(
-        replacedIdentity((cwd) => replaced && Fn.pipe(cwd, Str.startsWith("/private/"))),
-      ),
-    });
+    const f = workspaceFixture({ writerLeases: leasesWith(replacedIdentity((cwd) => replaced && Fn.pipe(cwd, Str.startsWith("/private/")))) });
     return withService(f.layer, function* (service) {
       const writer = yield* completedWriter(service, f);
       const id = writer.workspaceId!;
       const tested = yield* reviewAndPrepare(service, id);
       replaced = true;
-      expect(
-        yield* service.workspaceRevise(id, "Also update the docs.").pipe(Effect.flip),
-      ).toMatchObject({ code: "writer_cwd_identity_changed" });
+      expect(yield* service.workspaceRevise(id, "Also update the docs.").pipe(Effect.flip)).toMatchObject({ code: "writer_cwd_identity_changed" });
       replaced = false;
-      expect(yield* listed(service, id)).toMatchObject({
-        status: "prepared",
-        preparation: { preparationId: tested.preparationId },
-      });
+      expect(yield* listed(service, id)).toMatchObject({ status: "prepared", preparation: { preparationId: tested.preparationId } });
       yield* service.workspaceApply(id, { revisionId: tested.revisionId });
       expect(f.entries.get(id)?.status).toBe("integrated");
     });
@@ -252,13 +186,8 @@ describe("writer workspace lifecycle", () => {
     return withService(f.layer, function* (service) {
       const id = (yield* stoppedWriter(service)).workspaceId!;
       const first = yield* service.workspaceReview(id);
-      f.hooks.createHookFailure = WorkspaceError.make({
-        operation: "hook",
-        message: "Hook failed.",
-      });
-      expect(yield* service.workspacePrepare(id, first.revisionId).pipe(Effect.flip)).toMatchObject(
-        { code: "workspace_hook_failed" },
-      );
+      f.hooks.createHookFailure = WorkspaceError.make({ operation: "hook", message: "Hook failed." });
+      expect(yield* service.workspacePrepare(id, first.revisionId).pipe(Effect.flip)).toMatchObject({ code: "workspace_hook_failed" });
       const untested = f.entries.get(id)?.preparation?.preparationId;
       expect(untested).toBeDefined();
       const shown = yield* listed(service, id);
@@ -276,9 +205,7 @@ describe("writer workspace lifecycle", () => {
     const f = workspaceFixture();
     return withService(f.layer, function* (service) {
       yield* service.start(request({ cwd: "/repo", ...nesting({ maxActiveRuns: 1 }) }));
-      expect(
-        yield* service.start(repoWriter(nesting({ maxActiveRuns: 1 }))).pipe(Effect.flip),
-      ).toMatchObject({ code: "tree_capacity" });
+      expect(yield* service.start(repoWriter(nesting({ maxActiveRuns: 1 }))).pipe(Effect.flip)).toMatchObject({ code: "tree_capacity" });
       expect(f.entries.size).toBe(0);
     });
   });
@@ -291,37 +218,30 @@ describe("writer workspace lifecycle", () => {
       const create = yield* gateCreate(f);
       const launching = yield* service.start(repoWriter(limits)).pipe(Effect.forkChild);
       yield* Deferred.await(create.entered);
-      expect(
-        yield* service.startSessionOwnedFrom(reader.id, request(limits)).pipe(Effect.flip),
-      ).toMatchObject({ code: "tree_capacity" });
+      expect(yield* service.startSessionOwnedFrom(reader.id, request(limits)).pipe(Effect.flip)).toMatchObject({ code: "tree_capacity" });
       yield* Deferred.succeed(create.release, undefined);
       expect((yield* Fiber.join(launching)).workspaceId).toBeDefined();
     });
   });
 
-  it.effect(
-    "waits for a creating launch's slot but fails at once when running children fill it",
-    () => {
-      const f = workspaceFixture();
-      const limits = nesting({ maxDirectChildren: 1 });
-      return withService(f.layer, function* (service) {
-        const create = yield* gateCreate(f);
-        const first = yield* service.start(repoWriter(limits)).pipe(Effect.forkChild);
-        yield* Deferred.await(create.entered);
-        const second = yield* service.start(repoWriter(limits)).pipe(Effect.forkChild);
-        yield* yieldTurns(20);
-        expect(second.pollUnsafe()).toBeUndefined();
-        expect(f.entries.size).toBe(1);
-        f.hooks.afterCreate = Effect.void;
-        yield* Fiber.interrupt(first);
-        const admitted = yield* Fiber.join(second);
-        expect(f.statuses()).toEqual(["discarded", "active"]);
-        expect(yield* service.start(repoWriter(limits)).pipe(Effect.flip)).toMatchObject({
-          code: "direct_child_capacity",
-        });
-        expect(f.entries.size).toBe(2);
-        yield* service.stop(admitted.id);
-      });
-    },
-  );
+  it.effect("waits for a creating launch's slot but fails at once when running children fill it", () => {
+    const f = workspaceFixture();
+    const limits = nesting({ maxDirectChildren: 1 });
+    return withService(f.layer, function* (service) {
+      const create = yield* gateCreate(f);
+      const first = yield* service.start(repoWriter(limits)).pipe(Effect.forkChild);
+      yield* Deferred.await(create.entered);
+      const second = yield* service.start(repoWriter(limits)).pipe(Effect.forkChild);
+      yield* yieldTurns(20);
+      expect(second.pollUnsafe()).toBeUndefined();
+      expect(f.entries.size).toBe(1);
+      f.hooks.afterCreate = Effect.void;
+      yield* Fiber.interrupt(first);
+      const admitted = yield* Fiber.join(second);
+      expect(f.statuses()).toEqual(["discarded", "active"]);
+      expect(yield* service.start(repoWriter(limits)).pipe(Effect.flip)).toMatchObject({ code: "direct_child_capacity" });
+      expect(f.entries.size).toBe(2);
+      yield* service.stop(admitted.id);
+    });
+  });
 });

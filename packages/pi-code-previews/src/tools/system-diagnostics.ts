@@ -4,10 +4,7 @@ import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
-/**
- * Human wording for operating-system diagnostics. Raw text stays in expanded detail; these
- * helpers only choose the short collapsed message.
- */
+/** Human wording for operating-system diagnostics. Raw text stays in expanded detail; these helpers only choose the short collapsed message. */
 
 const ERRNO_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["ENOENT", "File not found"],
@@ -28,18 +25,12 @@ const NODE_ERRNO = /^(?:[A-Za-z]*Error(?: \[[A-Z0-9_]+\])?:\s*)?(E[A-Z]+):(?:\s|
 
 /** `File not found` for Node filesystem errors such as `ENOENT: no such file or directory, …`. */
 export function errnoMessage(text: string): string | undefined {
-  const line = findOrUndefined(Str.split(text, "\n"), (candidate) =>
-    Str.isNonEmpty(Str.trim(candidate)),
-  );
+  const line = findOrUndefined(Str.split(text, "\n"), (candidate) => Str.isNonEmpty(Str.trim(candidate)));
   const code = line === undefined ? undefined : NODE_ERRNO.exec(Str.trim(line))?.[1];
   return code === undefined ? undefined : ERRNO_MESSAGES.get(code);
 }
 
-type ShellDiagnostic = readonly [
-  phrase: RegExp,
-  withSubject: (subject: string) => string,
-  alone: string,
-];
+type ShellDiagnostic = readonly [phrase: RegExp, withSubject: (subject: string) => string, alone: string];
 
 const SHELL_DIAGNOSTICS: ReadonlyArray<ShellDiagnostic> = [
   [/^No such file or directory$/iu, (subject) => `${subject} not found`, "file not found"],
@@ -49,19 +40,14 @@ const SHELL_DIAGNOSTICS: ReadonlyArray<ShellDiagnostic> = [
   [/^Not a directory$/iu, (subject) => `${subject} is not a folder`, "the target is not a folder"],
   [/^File exists$/iu, (subject) => `${subject} already exists`, "the file already exists"],
   [/^Directory not empty$/iu, (subject) => `${subject} is not empty`, "the folder is not empty"],
-  [
-    /^Operation not permitted$/iu,
-    (subject) => `operation not permitted on ${subject}`,
-    "operation not permitted",
-  ],
+  [/^Operation not permitted$/iu, (subject) => `operation not permitted on ${subject}`, "operation not permitted"],
   [/^Read-only file system$/iu, () => "read-only file system", "read-only file system"],
   [/^No space left on device$/iu, () => "the disk is full", "the disk is full"],
 ];
 
 // zsh reports `zsh: command not found: name`; other shells end with the phrase.
 const ZSH_COMMAND = /(?:^|:\s)command not found:\s*(\S+)$/iu;
-const SUBJECT_PREFIX =
-  /^(?:cannot (?:access|open|stat|remove|create directory)|can't open file)\s+/iu;
+const SUBJECT_PREFIX = /^(?:cannot (?:access|open|stat|remove|create directory)|can't open file)\s+/iu;
 // Python prefixes the phrase: `can't open file 'x': [Errno 2] No such file or directory`.
 const ERRNO_TAG = /^\[Errno \d+\]\s*/u;
 const QUOTES = /^['"‘’`](.*)['"‘’`]$/u;
@@ -72,17 +58,11 @@ const subjectName = (raw: string): string | undefined => {
   const unquoted = Str.trim(QUOTES.exec(unprefixed)?.[1] ?? unprefixed);
   if (!unquoted || LINE_REFERENCE.test(unquoted)) return undefined;
   const trimmed = Fn.pipe(unquoted, Str.replace(/\/+$/u, ""));
-  const name = Option.match(Fn.pipe(trimmed, Str.lastIndexOf("/")), {
-    onNone: () => trimmed,
-    onSome: (slash) => Fn.pipe(trimmed, Str.slice(slash + 1)),
-  });
+  const name = Option.match(Fn.pipe(trimmed, Str.lastIndexOf("/")), { onNone: () => trimmed, onSome: (slash) => Fn.pipe(trimmed, Str.slice(slash + 1)) });
   return name || undefined;
 };
 
-/**
- * A short lowercase cause for a common Unix diagnostic line, such as
- * `cat: notes.txt: No such file or directory` → `notes.txt not found`.
- */
+/** A short lowercase cause for a common Unix diagnostic line, such as `cat: notes.txt: No such file or directory` → `notes.txt not found`. */
 export function shellDiagnosticCause(line: string): string | undefined {
   const text = Str.trim(line);
   const zsh = ZSH_COMMAND.exec(text)?.[1];

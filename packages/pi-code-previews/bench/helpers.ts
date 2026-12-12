@@ -47,12 +47,7 @@ export function printBenchHeader(name: string): void {
   benchLog("");
 }
 
-export function runBench(
-  caseName: string,
-  layer: string,
-  mode: string,
-  fn: () => void,
-): BenchResult {
+export function runBench(caseName: string, layer: string, mode: string, fn: () => void): BenchResult {
   runFor(WARMUP_MS, fn);
   const samples: Array<{ iterations: number; ms: number }> = [];
   for (let sample = 0; sample < SAMPLES; sample++) samples.push(runFor(SAMPLE_MS, fn));
@@ -63,16 +58,7 @@ export function runBench(
     Order.Number,
   );
   const meanMs = totalMs / iterations;
-  return {
-    caseName,
-    layer,
-    mode,
-    iterations,
-    meanMs,
-    medianMs: percentile(sampleMeans, 0.5),
-    p95Ms: percentile(sampleMeans, 0.95),
-    opsPerSec: 1000 / meanMs,
-  };
+  return { caseName, layer, mode, iterations, meanMs, medianMs: percentile(sampleMeans, 0.5), p95Ms: percentile(sampleMeans, 0.95), opsPerSec: 1000 / meanMs };
 }
 
 export function timeOnce(fn: () => void): number {
@@ -189,14 +175,7 @@ export function benchTheme(): Theme {
       thinkingXhigh: "",
       bashMode: "",
     },
-    {
-      selectedBg: "",
-      userMessageBg: "",
-      customMessageBg: "",
-      toolPendingBg: "",
-      toolSuccessBg: "#12281a",
-      toolErrorBg: "#2d1218",
-    },
+    { selectedBg: "", userMessageBg: "", customMessageBg: "", toolPendingBg: "", toolSuccessBg: "#12281a", toolErrorBg: "#2d1218" },
     "truecolor",
   );
 }

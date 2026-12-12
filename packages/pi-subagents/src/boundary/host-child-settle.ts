@@ -1,12 +1,7 @@
 import * as Arr from "effect/Array";
 import type * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import type {
-  AgentBeforeSettleEventResult,
-  BoundaryContextPreview,
-  CustomMessageEntryDraft,
-  ExtensionAPI,
-} from "@earendil-works/pi-coding-agent";
+import type { AgentBeforeSettleEventResult, BoundaryContextPreview, CustomMessageEntryDraft, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { hasUnansweredNotice } from "pi-cosmic-core/host-wake";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 
@@ -26,25 +21,16 @@ const FINAL_REPORT_REMINDER: CustomMessageEntryDraft = {
 
 const endsWithEmptyReport = (context: BoundaryContextPreview): boolean => {
   const last = context.contextMessages.at(-1);
-  return (
-    last?.role === "assistant" &&
-    last.stopReason === "stop" &&
-    Arr.every(last.content, (part) => part.type !== "text" || Str.trim(part.text) === "")
-  );
+  return last?.role === "assistant" && last.stopReason === "stop" && Arr.every(last.content, (part) => part.type !== "text" || Str.trim(part.text) === "");
 };
 
 /**
- * Owns how a nested Pi child takes descendant notices and finishes its turn. A notice is taken only
- * while the run the parent opened is working and hasn't reached this extension's settle check: Pi
- * appends it at turn end, outside the steering queue an interrupt clears, and the settling run
- * continues so the child reacts. Any other time the child refuses it, so it goes to the next
- * ancestor or the root instead of arriving after the parent took this run's report. A final message
- * without text gets one reminder per prompt before the parent records the run as failed.
+ * Owns how a nested Pi child takes descendant notices and finishes its turn. A notice is taken only while the run the parent opened is working and hasn't
+ * reached this extension's settle check: Pi appends it at turn end, outside the steering queue an interrupt clears, and the settling run continues so the child
+ * reacts. Any other time the child refuses it, so it goes to the next ancestor or the root instead of arriving after the parent took this run's report. A final
+ * message without text gets one reminder per prompt before the parent records the run as failed.
  */
-export function registerChildSettle(
-  pi: ExtensionAPI,
-  isIdle: () => boolean,
-): (message: string, details?: Schema.Json) => boolean {
+export function registerChildSettle(pi: ExtensionAPI, isIdle: () => boolean): (message: string, details?: Schema.Json) => boolean {
   let reminded = false;
   // The parent opens a run with its prompt, the child's only user input, and the run's settled
   // event closes it. A continuation after the settle check starts a turn and reopens it.
@@ -74,10 +60,7 @@ export function registerChildSettle(
     const remind = !reminded && endsWithEmptyReport(event.context);
     if (remind) reminded = true;
     if (!landed && !remind) return undefined;
-    return {
-      entries: remind ? [...event.entries, FINAL_REPORT_REMINDER] : event.entries,
-      continue: true,
-    };
+    return { entries: remind ? [...event.entries, FINAL_REPORT_REMINDER] : event.entries, continue: true };
   });
 
   return (message, details) =>
@@ -86,12 +69,7 @@ export function registerChildSettle(
     !invokeHostCallback(isIdle, true) &&
     invokeHostCallback(() => {
       pi.sendMessage(
-        {
-          customType: PROXY_NOTIFICATION_MESSAGE_TYPE,
-          content: message,
-          display: true,
-          ...(details !== undefined && { details }),
-        },
+        { customType: PROXY_NOTIFICATION_MESSAGE_TYPE, content: message, display: true, ...(details !== undefined && { details }) },
         { triggerTurn: false },
       );
       return true;

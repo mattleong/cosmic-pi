@@ -9,25 +9,11 @@ import type { AgentMessageArrivals } from "../../src/run/message-watches.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import type { SubagentRunObservation } from "../../src/run/service.ts";
 import { asRun, fakeAgentMain, MAIN, nesting } from "./fixtures/agent-main.ts";
-import {
-  completeLocalRun,
-  localServiceFixture,
-  request,
-  withService,
-  yieldTurns,
-} from "./fixtures/service-harness.ts";
+import { completeLocalRun, localServiceFixture, request, withService, yieldTurns } from "./fixtures/service-harness.ts";
 
-const summarize = (
-  observations: ReadonlyArray<SubagentRunObservation>,
-  _questions: ReadonlyArray<SubagentRunView> = [],
-  messages?: AgentMessageArrivals,
-) =>
+const summarize = (observations: ReadonlyArray<SubagentRunObservation>, _questions: ReadonlyArray<SubagentRunView> = [], messages?: AgentMessageArrivals) =>
   Effect.succeed({
-    targets: Arr.map(observations, ({ run, completionReceipt }) => ({
-      id: run.id,
-      state: run.state,
-      receipt: completionReceipt !== undefined,
-    })),
+    targets: Arr.map(observations, ({ run, completionReceipt }) => ({ id: run.id, state: run.state, receipt: completionReceipt !== undefined })),
     messages: {
       count: messages?.count ?? 0,
       from: Arr.map(messages?.arrivals ?? [], (arrival) => arrival.from),
@@ -41,13 +27,8 @@ describe("await and agent messages to the waiting agent", () => {
     const { fake, layer } = localServiceFixture({ agentMain: main.capabilities });
     return withService(layer, function* (service) {
       const awaited = yield* service.start(request({ name: "awaited", nestingPolicy: nesting }));
-      const deep = yield* service.startSessionOwnedFrom(
-        awaited.id,
-        request({ name: "deep", nestingPolicy: nesting }),
-      );
-      const waiting = yield* service
-        .withAwaitTerminalObservations([awaited.id], "all_finished", undefined, summarize)
-        .pipe(Effect.forkScoped);
+      const deep = yield* service.startSessionOwnedFrom(awaited.id, request({ name: "deep", nestingPolicy: nesting }));
+      const waiting = yield* service.withAwaitTerminalObservations([awaited.id], "all_finished", undefined, summarize).pipe(Effect.forkScoped);
       yield* yieldTurns(25);
 
       yield* service.agentSend(asRun(deep), MAIN_AGENT_ID, "The schema moved.");
@@ -58,9 +39,7 @@ describe("await and agent messages to the waiting agent", () => {
       expect(main.delivered).toHaveLength(1);
 
       // The ended wait released its claim, and the earlier message doesn't end the next one.
-      const again = yield* service
-        .withAwaitTerminalObservations([awaited.id], "all_finished", undefined, summarize)
-        .pipe(Effect.forkScoped);
+      const again = yield* service.withAwaitTerminalObservations([awaited.id], "all_finished", undefined, summarize).pipe(Effect.forkScoped);
       yield* yieldTurns(25);
       expect(again.pollUnsafe()).toBeUndefined();
       yield* completeLocalRun(service, fake.controls[0]!, awaited.id, "Report.");
@@ -79,9 +58,7 @@ describe("await and agent messages to the waiting agent", () => {
       const peer = yield* service.start(request({ name: "peer" }));
       const other = yield* service.start(request({ name: "other" }));
       yield* service.agentSend(asRun(peer), MAIN_AGENT_ID, "Sent before the wait.");
-      const waiting = yield* service
-        .withAwaitTerminalObservations([awaited.id], "all_finished", undefined, summarize)
-        .pipe(Effect.forkScoped);
+      const waiting = yield* service.withAwaitTerminalObservations([awaited.id], "all_finished", undefined, summarize).pipe(Effect.forkScoped);
       yield* yieldTurns(25);
 
       for (const [caller, to] of [
@@ -95,11 +72,7 @@ describe("await and agent messages to the waiting agent", () => {
       expect(waiting.pollUnsafe()).toBeUndefined();
 
       yield* service.agentSend(asRun(other), MAIN_AGENT_ID, "For main.");
-      expect((yield* Fiber.join(waiting)).messages).toEqual({
-        count: 1,
-        from: [other.id],
-        text: ["For main."],
-      });
+      expect((yield* Fiber.join(waiting)).messages).toEqual({ count: 1, from: [other.id], text: ["For main."] });
     });
   });
 
@@ -108,20 +81,10 @@ describe("await and agent messages to the waiting agent", () => {
     const { fake, layer } = localServiceFixture({ agentMain: main.capabilities });
     return withService(layer, function* (service) {
       const parent = yield* service.start(request({ name: "parent", nestingPolicy: nesting }));
-      const child = yield* service.startSessionOwnedFrom(
-        parent.id,
-        request({ name: "child", nestingPolicy: nesting }),
-      );
-      const grandchild = yield* service.startSessionOwnedFrom(
-        child.id,
-        request({ name: "grandchild", nestingPolicy: nesting }),
-      );
-      const rootWait = yield* service
-        .withAwaitTerminalObservations([parent.id], "all_finished", undefined, summarize)
-        .pipe(Effect.forkScoped);
-      const nestedWait = yield* service
-        .withAwaitTerminalObservations([child.id], "all_finished", undefined, summarize, parent.id)
-        .pipe(Effect.forkScoped);
+      const child = yield* service.startSessionOwnedFrom(parent.id, request({ name: "child", nestingPolicy: nesting }));
+      const grandchild = yield* service.startSessionOwnedFrom(child.id, request({ name: "grandchild", nestingPolicy: nesting }));
+      const rootWait = yield* service.withAwaitTerminalObservations([parent.id], "all_finished", undefined, summarize).pipe(Effect.forkScoped);
+      const nestedWait = yield* service.withAwaitTerminalObservations([child.id], "all_finished", undefined, summarize, parent.id).pipe(Effect.forkScoped);
       yield* yieldTurns(25);
 
       yield* service.agentSend(asRun(grandchild), parent.id, "Found the race.");
@@ -133,10 +96,7 @@ describe("await and agent messages to the waiting agent", () => {
       expect(
         Arr.some(
           fake.controls[0]!.commands,
-          (command) =>
-            command.type === "prompt" &&
-            command.streamingBehavior === "steer" &&
-            Fn.pipe(command.message, Str.includes("Found the race.")),
+          (command) => command.type === "prompt" && command.streamingBehavior === "steer" && Fn.pipe(command.message, Str.includes("Found the race.")),
         ),
       ).toBe(true);
       yield* yieldTurns(25);

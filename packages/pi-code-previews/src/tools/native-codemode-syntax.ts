@@ -1,8 +1,7 @@
 import * as Arr from "effect/Array";
 import type { AnyNode } from "acorn";
 
-const present = <T>(value: T | null | undefined): T[] =>
-  value === null || value === undefined ? [] : [value];
+const present = <T>(value: T | null | undefined): T[] => (value === null || value === undefined ? [] : [value]);
 
 export function syntaxChildren(node: AnyNode): readonly AnyNode[] {
   switch (node.type) {
@@ -38,8 +37,6 @@ export function syntaxChildren(node: AnyNode): readonly AnyNode[] {
     case "AssignmentExpression":
     case "AssignmentPattern":
       return [node.left, node.right];
-    case "ConditionalExpression":
-      return [node.test, node.consequent, node.alternate];
     case "CallExpression":
     case "NewExpression":
       return [node.callee, ...node.arguments];
@@ -55,8 +52,7 @@ export function syntaxChildren(node: AnyNode): readonly AnyNode[] {
     case "ObjectExpression":
     case "ObjectPattern":
       return node.properties;
-    case "Property":
-      return node.computed ? [node.key, node.value] : [node.value];
+    case "ConditionalExpression":
     case "IfStatement":
       return [node.test, node.consequent, ...present(node.alternate)];
     case "ForStatement":
@@ -82,6 +78,7 @@ export function syntaxChildren(node: AnyNode): readonly AnyNode[] {
     case "ClassDeclaration":
     case "ClassExpression":
       return [...present(node.id), ...present(node.superClass), node.body];
+    case "Property":
     case "MethodDefinition":
     case "PropertyDefinition":
       return [...(node.computed ? [node.key] : []), ...present(node.value)];

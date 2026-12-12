@@ -3,22 +3,10 @@ import type { Component } from "@earendil-works/pi-tui";
 import * as Effect from "effect/Effect";
 import { fakeCustomSurfaceHost } from "pi-cosmic-ui/testing";
 import { describe, expect, vi } from "vitest";
-import {
-  deferredPromise,
-  extensionContextFixture,
-  plainTheme,
-  recordingExtensionHost,
-} from "pi-cosmic-core/testing";
-import {
-  subagentCommandActionsFixture,
-  profileSettingsInspection,
-} from "./fixtures/profile-settings-inspection.ts";
+import { deferredPromise, extensionContextFixture, plainTheme, recordingExtensionHost } from "pi-cosmic-core/testing";
+import { subagentCommandActionsFixture, profileSettingsInspection } from "./fixtures/profile-settings-inspection.ts";
 import { SubagentConfigConflictError, SubagentConfigStoreError } from "../src/config/store.ts";
-import {
-  sessionProfileSnapshot,
-  SessionProfileConflictError,
-  SessionProfileInvalidError,
-} from "../src/profiles/session-overrides.ts";
+import { sessionProfileSnapshot, SessionProfileConflictError, SessionProfileInvalidError } from "../src/profiles/session-overrides.ts";
 import { registerSubagentManagerCommand } from "../src/settings/controller.ts";
 import { ProfileDashboardComponent } from "../src/settings/profile-dashboard-component.ts";
 import type { ProfileSettingsInspection } from "../src/settings/profile-route-editor.ts";
@@ -42,10 +30,7 @@ const inspection = (globalDefault = "global"): ProfileSettingsInspection => {
   });
 };
 
-const atSessionRevision = (
-  value: ProfileSettingsInspection,
-  revision: number,
-): ProfileSettingsInspection => ({
+const atSessionRevision = (value: ProfileSettingsInspection, revision: number): ProfileSettingsInspection => ({
   ...value,
   session: sessionProfileSnapshot(value.config, { revision, overrides: {} }),
 });
@@ -70,19 +55,11 @@ const actions = (value: ProfileSettingsInspection) =>
     patchSessionDelegation: vi.fn(() => Promise.resolve()),
   });
 
-const setup = (
-  options: {
-    readonly trusted?: boolean;
-    readonly value?: ProfileSettingsInspection;
-  } = {},
-) => {
+const setup = (options: { readonly trusted?: boolean; readonly value?: ProfileSettingsInspection } = {}) => {
   const { pi, commands } = recordingExtensionHost();
   let projectTrusted = options.trusted ?? true;
   const overlays: DisposableComponent[] = [];
-  const { custom } = mountingCustomUi(plainTheme, (component) => overlays.push(component), {
-    columns: 120,
-    rows: 30,
-  });
+  const { custom } = mountingCustomUi(plainTheme, (component) => overlays.push(component), { columns: 120, rows: 30 });
   const managerActions = actions(options.value ?? inspection());
   registerSubagentManagerCommand(pi, managerActions);
   let customImplementation: ExtensionUIContext["custom"] = custom;
@@ -104,8 +81,7 @@ const setup = (
   });
   return {
     command: commands.get("subagents")?.handler,
-    settings: (args: string) =>
-      commands.get("subagents")?.handler(`settings ${args}`, ctx) ?? Promise.resolve(),
+    settings: (args: string) => commands.get("subagents")?.handler(`settings ${args}`, ctx) ?? Promise.resolve(),
     ctx,
     overlays,
     ui,
@@ -121,9 +97,7 @@ const setup = (
 };
 
 const settleHostPromises = (): Promise<void> =>
-  Arr.reduce<unknown, Promise<void>>(Array.from({ length: 40 }), Promise.resolve(), (pending) =>
-    pending.then(() => undefined),
-  );
+  Arr.reduce<unknown, Promise<void>>(Array.from({ length: 40 }), Promise.resolve(), (pending) => pending.then(() => undefined));
 const press = (fixture: ReturnType<typeof setup>, ...keys: string[]) => {
   for (const key of keys) {
     fixture.overlays[0]?.handleInput?.(key);
@@ -190,45 +164,39 @@ const onNextInspection = (fixture: ReturnType<typeof setup>, sideEffect: () => v
 };
 
 describe("profile settings controller", () => {
-  effectTest(
-    "activation shutdown before mount waits to close without popping a stacked overlay",
-    function* () {
-      const fixture = setup();
-      const host = fakeCustomSurfaceHost({ theme: plainTheme, columns: 120, rows: 30 });
-      fixture.useCustom((factory, options) => host.ctx.ui.custom(factory, options));
-      const activation = replaceableActivation(fixture);
-      const running = fixture.command?.("profiles", fixture.ctx) ?? Promise.resolve();
-      yield* step(() => vi.waitFor(() => expect(fixture.customCalls()).toBe(1)));
-      const questionnaire = { render: () => ["questionnaire"], invalidate() {} };
-      host.showUnrelated(questionnaire);
-      activation.replace();
-      yield* step(settleHostPromises);
-      expect(host.doneCalls).toBe(0);
-      host.mount();
-      yield* step(() => running);
-      expect(host.overlays).toEqual([questionnaire]);
-      expect(host.doneCalls).toBe(1);
-    },
-  );
+  effectTest("activation shutdown before mount waits to close without popping a stacked overlay", function* () {
+    const fixture = setup();
+    const host = fakeCustomSurfaceHost({ theme: plainTheme, columns: 120, rows: 30 });
+    fixture.useCustom((factory, options) => host.ctx.ui.custom(factory, options));
+    const activation = replaceableActivation(fixture);
+    const running = fixture.command?.("profiles", fixture.ctx) ?? Promise.resolve();
+    yield* step(() => vi.waitFor(() => expect(fixture.customCalls()).toBe(1)));
+    const questionnaire = { render: () => ["questionnaire"], invalidate() {} };
+    host.showUnrelated(questionnaire);
+    activation.replace();
+    yield* step(settleHostPromises);
+    expect(host.doneCalls).toBe(0);
+    host.mount();
+    yield* step(() => running);
+    expect(host.overlays).toEqual([questionnaire]);
+    expect(host.doneCalls).toBe(1);
+  });
 
   for (const outcome of ["settles", "fails"] as const)
-    effectTest(
-      `stays closed and quiet when a replaced owner's inspection ${outcome}`,
-      function* () {
-        const fixture = setup();
-        const activation = replaceableActivation(fixture);
-        const pending = deferredPromise<ProfileSettingsInspection>();
-        vi.mocked(fixture.managerActions.inspectProfiles).mockReturnValue(pending.promise);
-        const running = fixture.command?.("profiles", fixture.ctx) ?? Promise.resolve();
-        activation.replace();
-        if (outcome === "settles") pending.resolve(inspection());
-        else pending.reject(new Error("Subagents session was replaced."));
-        yield* step(() => running);
-        expect(fixture.overlays).toEqual([]);
-        expect(activation.runs).not.toHaveBeenCalled();
-        expect(fixture.ui.notify).not.toHaveBeenCalled();
-      },
-    );
+    effectTest(`stays closed and quiet when a replaced owner's inspection ${outcome}`, function* () {
+      const fixture = setup();
+      const activation = replaceableActivation(fixture);
+      const pending = deferredPromise<ProfileSettingsInspection>();
+      vi.mocked(fixture.managerActions.inspectProfiles).mockReturnValue(pending.promise);
+      const running = fixture.command?.("profiles", fixture.ctx) ?? Promise.resolve();
+      activation.replace();
+      if (outcome === "settles") pending.resolve(inspection());
+      else pending.reject(new Error("Subagents session was replaced."));
+      yield* step(() => running);
+      expect(fixture.overlays).toEqual([]);
+      expect(activation.runs).not.toHaveBeenCalled();
+      expect(fixture.ui.notify).not.toHaveBeenCalled();
+    });
 
   effectTest("disposal aborts the dashboard model refresh and is idempotent", function* () {
     const fixture = setup();
@@ -251,11 +219,7 @@ describe("profile settings controller", () => {
   effectTest("rejects a stale Session replacement without retrying", function* () {
     const fixture = setup();
     vi.mocked(fixture.managerActions.replaceSessionProfiles).mockRejectedValueOnce(
-      SessionProfileConflictError.make({
-        expectedRevision: 0,
-        actualRevision: 1,
-        message: "conflict",
-      }),
+      SessionProfileConflictError.make({ expectedRevision: 0, actualRevision: 1, message: "conflict" }),
     );
     const running = yield* openLibrary(fixture);
     yield* useSelectedSet(fixture);
@@ -273,11 +237,7 @@ describe("profile settings controller", () => {
       const reason = "Sentinel rejection reason.";
       patch.mockRejectedValueOnce(
         outcome === "conflict"
-          ? SessionProfileConflictError.make({
-              expectedRevision: 0,
-              actualRevision: 1,
-              message: reason,
-            })
+          ? SessionProfileConflictError.make({ expectedRevision: 0, actualRevision: 1, message: reason })
           : SessionProfileInvalidError.make({ message: reason }),
       );
       yield* changeEffort(fixture);
@@ -308,9 +268,7 @@ describe("profile settings controller", () => {
     const displayed = inspection();
     const fixture = setup({ value: displayed });
     const running = yield* openDashboard(fixture);
-    vi.mocked(fixture.managerActions.inspectProfiles).mockResolvedValue(
-      atSessionRevision(displayed, 1),
-    );
+    vi.mocked(fixture.managerActions.inspectProfiles).mockResolvedValue(atSessionRevision(displayed, 1));
     yield* saveSnapshot(fixture);
     expect(fixture.managerActions.createProfileSetFromSnapshot).not.toHaveBeenCalled();
     yield* closeDashboard(fixture, running);
@@ -319,8 +277,7 @@ describe("profile settings controller", () => {
   for (const action of ["snapshot", "default"] as const) {
     effectTest(`rechecks Project trust after ${action} inspection settles`, function* () {
       const fixture = setup();
-      const running =
-        action === "snapshot" ? yield* openDashboard(fixture) : yield* openLibrary(fixture);
+      const running = action === "snapshot" ? yield* openDashboard(fixture) : yield* openLibrary(fixture);
       const pending = deferredPromise<ProfileSettingsInspection>();
       const inspect = vi.mocked(fixture.managerActions.inspectProfiles);
       inspect.mockClear();
@@ -345,10 +302,7 @@ describe("profile settings controller", () => {
       press(fixture, "\r");
       const updated = profileSettingsInspection({
         globalDocument: inspection().globalDocument,
-        projectDocument: {
-          version: 6,
-          profileSets: { project: { profiles: {} }, external: { profiles: {} } },
-        },
+        projectDocument: { version: 6, profileSets: { project: { profiles: {} }, external: { profiles: {} } } },
         projectTrusted: true,
       });
       const inspect = vi.mocked(fixture.managerActions.inspectProfiles);
@@ -357,27 +311,17 @@ describe("profile settings controller", () => {
       else inspect.mockResolvedValue(updated);
       vi.mocked(fixture.managerActions.patchProfile).mockRejectedValueOnce(
         outcome === "other-error"
-          ? SubagentConfigStoreError.make({
-              operation: "update",
-              path: "/repo/.pi/subagents.json",
-              message: "permission denied",
-            })
-          : SubagentConfigConflictError.make({
-              path: "/repo/.pi/subagents.json",
-              message: "changed on disk",
-            }),
+          ? SubagentConfigStoreError.make({ operation: "update", path: "/repo/.pi/subagents.json", message: "permission denied" })
+          : SubagentConfigConflictError.make({ path: "/repo/.pi/subagents.json", message: "changed on disk" }),
       );
       yield* changeEffort(fixture);
       expect(fixture.managerActions.patchProfile).toHaveBeenCalledTimes(1);
       expect(inspect).toHaveBeenCalledTimes(outcome === "other-error" ? 0 : 1);
       yield* changeEffort(fixture);
-      if (outcome !== "refresh")
-        expect(fixture.managerActions.patchProfile).toHaveBeenCalledTimes(1);
+      if (outcome !== "refresh") expect(fixture.managerActions.patchProfile).toHaveBeenCalledTimes(1);
       else {
         expect(fixture.managerActions.patchProfile).toHaveBeenCalledTimes(2);
-        expect(
-          vi.mocked(fixture.managerActions.patchProfile).mock.calls[1]?.[0].expectedDocument,
-        ).toEqual(updated.projectDocument);
+        expect(vi.mocked(fixture.managerActions.patchProfile).mock.calls[1]?.[0].expectedDocument).toEqual(updated.projectDocument);
       }
       yield* closeDashboard(fixture, running);
     });
@@ -394,10 +338,7 @@ describe("profile settings controller", () => {
 
   effectTest("changes the workspace default while workspaces remain unresolved", function* () {
     const fixture = setup();
-    vi.mocked(fixture.managerActions.inspectWriterWorkspace).mockResolvedValue({
-      mode: "worktree",
-      unresolvedWorkspaceCount: 2,
-    });
+    vi.mocked(fixture.managerActions.inspectWriterWorkspace).mockResolvedValue({ mode: "worktree", unresolvedWorkspaceCount: 2 });
     yield* step(() => fixture.settings("writerWorkspace shared-checkout"));
     expect(fixture.managerActions.setWriterWorkspaceMode).toHaveBeenCalledWith("shared-checkout");
     expect(fixture.ui.notify).not.toHaveBeenCalledWith(expect.any(String), "error");
@@ -419,32 +360,22 @@ describe("profile settings controller", () => {
     const sessionWith = (nesting: { maxDirectChildren?: number; maxDepth?: number }) =>
       setup({
         value: profileSettingsInspection(
-          {
-            globalDocument: inspectionDocument("global", "global"),
-            projectDocument: inspectionDocument("project", "project"),
-            projectTrusted: true,
-          },
+          { globalDocument: inspectionDocument("global", "global"), projectDocument: inspectionDocument("project", "project"), projectTrusted: true },
           { revision: 0, overrides: {}, nesting },
         ),
       });
     const partial = sessionWith({ maxDirectChildren: 4, maxDepth: 2 });
     yield* step(() => partial.settings("session maxDepth inherit"));
-    expect(partial.managerActions.patchSessionNesting).toHaveBeenCalledWith(
-      expect.objectContaining({ nesting: { maxDirectChildren: 4 } }),
-    );
+    expect(partial.managerActions.patchSessionNesting).toHaveBeenCalledWith(expect.objectContaining({ nesting: { maxDirectChildren: 4 } }));
 
     const set = sessionWith({ maxDepth: 2 });
     yield* step(() => set.settings("session maxActiveRuns 8"));
-    expect(set.managerActions.patchSessionNesting).toHaveBeenCalledWith(
-      expect.objectContaining({ nesting: { maxDepth: 2, maxActiveRuns: 8 } }),
-    );
+    expect(set.managerActions.patchSessionNesting).toHaveBeenCalledWith(expect.objectContaining({ nesting: { maxDepth: 2, maxActiveRuns: 8 } }));
 
     // Once the scope declares no limit, it inherits the whole policy.
     const last = sessionWith({ maxDepth: 2 });
     yield* step(() => last.settings("session maxDepth inherit"));
-    expect(
-      vi.mocked(last.managerActions.patchSessionNesting).mock.calls[0]?.[0],
-    ).not.toHaveProperty("nesting");
+    expect(vi.mocked(last.managerActions.patchSessionNesting).mock.calls[0]?.[0]).not.toHaveProperty("nesting");
   });
 
   effectTest("a Global save shows at once in Project's inherited values", function* () {
@@ -455,9 +386,7 @@ describe("profile settings controller", () => {
     // on its inherited value; two rows down is encouraged.
     press(fixture, "j", "j", "\r", "\r", "j", "j", "\r");
     yield* step(settleHostPromises);
-    expect(fixture.managerActions.patchDelegation).toHaveBeenCalledWith(
-      expect.objectContaining({ delegation: "encouraged" }),
-    );
+    expect(fixture.managerActions.patchDelegation).toHaveBeenCalledWith(expect.objectContaining({ delegation: "encouraged" }));
     // Back at the scope list, Project opens with the delegation it now inherits.
     press(fixture, "\u001b", "j", "\r");
     const rendered = Arr.join(fixture.overlays[0]?.render(120) ?? [], "\n");

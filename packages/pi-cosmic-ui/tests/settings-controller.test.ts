@@ -1,26 +1,13 @@
 import { initTheme, type RegisteredCommand } from "@earendil-works/pi-coding-agent";
-import {
-  KeybindingsManager as TuiKeybindingsManager,
-  setKeybindings,
-  TUI_KEYBINDINGS,
-} from "@earendil-works/pi-tui";
+import { KeybindingsManager as TuiKeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import {
-  deferredPromise,
-  extensionApiFixture,
-  extensionContextFixture,
-  macrotask,
-  yieldUntil,
-} from "pi-cosmic-core/testing";
-import {
-  defaultResolvedCosmicUiConfig,
-  type ResolvedCosmicUiConfig,
-} from "../src/config/schema.ts";
+import { deferredPromise, extensionApiFixture, extensionContextFixture, macrotask, yieldUntil } from "pi-cosmic-core/testing";
+import { defaultResolvedCosmicUiConfig, type ResolvedCosmicUiConfig } from "../src/config/schema.ts";
 import type { CosmicUiService } from "../src/protocol/service.ts";
 import { registerSettingsCommand } from "../src/settings/controller.ts";
 import { fakeCustomSurfaceHost } from "../src/testing/custom-surface.ts";

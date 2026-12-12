@@ -1,17 +1,8 @@
 import * as Arr from "effect/Array";
-import {
-  changedLineTokens,
-  normalizedChangedContent,
-  type IndexedChangedLine,
-} from "./changed-line";
+import { changedLineTokens, normalizedChangedContent, type IndexedChangedLine } from "./changed-line";
 import { matchChangedLines, type ChangedLinePair } from "./line-matching";
 import type { DiffWordEmphasis } from "../../config/schema";
-import {
-  changedDiffBlocks,
-  type AddedDiffLine,
-  type ParsedDiffLine,
-  type RemovedDiffLine,
-} from "../parse";
+import { changedDiffBlocks, type AddedDiffLine, type ParsedDiffLine, type RemovedDiffLine } from "../parse";
 import { changedRangesWithConfidence, shouldEmphasizeChangedPair } from "./emphasis";
 import type { ConfidentWordChangeRanges } from "./types";
 
@@ -22,15 +13,9 @@ type ChangedLineBlockAnalysis = {
   ranges: ChangedLineRangePair[];
 };
 
-type ChangedLineRangePair = {
-  pair: ChangedLinePair;
-  ranges: ConfidentWordChangeRanges;
-};
+type ChangedLineRangePair = { pair: ChangedLinePair; ranges: ConfidentWordChangeRanges };
 
-export function analyzeChangedLineBlock(
-  block: readonly (ParsedDiffLine | null)[],
-  wordEmphasis: DiffWordEmphasis,
-): ChangedLineBlockAnalysis {
+export function analyzeChangedLineBlock(block: readonly (ParsedDiffLine | null)[], wordEmphasis: DiffWordEmphasis): ChangedLineBlockAnalysis {
   const removed: Array<IndexedChangedLine<RemovedDiffLine>> = [];
   const added: Array<IndexedChangedLine<AddedDiffLine>> = [];
   for (const [index, line] of block.entries()) {
@@ -67,14 +52,9 @@ export function* emphasizedChangedPairs(
 ): Generator<{ removedIndex: number; addedIndex: number; ranges: ConfidentWordChangeRanges }> {
   if (wordEmphasis === "off") return;
   for (const [start, end] of changedDiffBlocks(lines)) {
-    for (const { pair, ranges } of analyzeChangedLineBlock(lines.slice(start, end), wordEmphasis)
-      .ranges) {
+    for (const { pair, ranges } of analyzeChangedLineBlock(lines.slice(start, end), wordEmphasis).ranges) {
       if (!shouldEmphasizeChangedPair(ranges, pair.confidence)) continue;
-      yield {
-        removedIndex: start + pair.removedIndex,
-        addedIndex: start + pair.addedIndex,
-        ranges,
-      };
+      yield { removedIndex: start + pair.removedIndex, addedIndex: start + pair.addedIndex, ranges };
     }
   }
 }

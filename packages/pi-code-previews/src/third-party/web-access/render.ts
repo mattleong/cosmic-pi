@@ -4,7 +4,7 @@ import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
-import { Container, Text, type Component } from "@earendil-works/pi-tui";
+import { Text, type Component } from "@earendil-works/pi-tui";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { renderToolHeader } from "pi-cosmic-ui/tool";
 import type { CodePreviewRendererAppearance } from "../../application/renderer-contract";
@@ -16,35 +16,19 @@ import { previewIssuesSlot } from "../../preview/preview-issues";
 import { escapeControlChars, replaceSgrSequences } from "../../shared/terminal-text";
 import { withCodePreviewRenderers } from "../../tools/cooperative-tools";
 import { getFallbackResultText } from "../../tools/data/results";
+import { stack, hiddenWhen } from "../../tools/renderers/shared/components";
 import { guardContent, plainRows, plainText } from "../../tools/native-safe-content";
-import type {
-  PreviewContext,
-  PreviewRenderers,
-  RendererState,
-} from "../../tools/renderers/shared/types";
+import type { PreviewContext, PreviewRenderers, RendererState } from "../../tools/renderers/shared/types";
 import { webAccessSubject } from "./evidence";
-import {
-  admitsWebAccessSource,
-  isWebAccessTool,
-  WEB_ACCESS_LABELS,
-  WEB_ACCESS_TOOLS,
-  type WebAccessTool,
-} from "./identity";
+import { admitsWebAccessSource, isWebAccessTool, WEB_ACCESS_LABELS, WEB_ACCESS_TOOLS, type WebAccessTool } from "./identity";
 import type { ThirdPartyAdapter } from "../registry";
 import { webAccessSummary } from "./summary";
-import {
-  hostContainer,
-  hostObject,
-  hostValue,
-  ownField,
-  type HostObject,
-} from "../../shared/untrusted-value";
+import { hostContainer, hostObject, hostValue, ownField, type HostObject } from "../../shared/untrusted-value";
 
 export const webAccessAdapter = {
   names: WEB_ACCESS_TOOLS,
   admits: admitsWebAccessSource,
-  create: (name, downstream, appearance) =>
-    isWebAccessTool(name) ? createWebAccessRenderers(name, downstream, appearance) : undefined,
+  create: (name, downstream, appearance) => (isWebAccessTool(name) ? createWebAccessRenderers(name, downstream, appearance) : undefined),
 } satisfies ThirdPartyAdapter;
 
 const visibleWords = (text: string): string =>
@@ -54,21 +38,8 @@ const visibleWords = (text: string): string =>
     Str.trim,
   );
 
-/** A section that draws nothing at the widths where `hidden` holds. */
-const hiddenWhen = (section: Component, hidden: (width: number) => boolean): Component => ({
-  render: (width) => (hidden(width) ? [] : section.render(width)),
-  invalidate: () => section.invalidate(),
-});
-
-/**
- * The appended raw evidence, unless the provider's own rendering already shows all of it at this
- * width; clipped or reworded provider output keeps the evidence.
- */
-function unlessShownBy(
-  original: Component | undefined,
-  evidence: string,
-  section: Component,
-): Component {
+/** The appended raw evidence, unless the provider's own rendering already shows all of it at this width; clipped or reworded provider output keeps the evidence. */
+function unlessShownBy(original: Component | undefined, evidence: string, section: Component): Component {
   const wanted = visibleWords(evidence);
   return hiddenWhen(section, (width) => {
     const shown = original ? visibleWords(Arr.join(original.render(width), " ")) : "";
@@ -77,10 +48,9 @@ function unlessShownBy(
 }
 
 /**
- * The call's arguments, unless they are one text argument the heading showed whole and exactly as
- * its subject, such as a source check's claim: the adapter's own heading above them, which wraps
- * rather than clips, or a shell heading that reports showing the whole subject. A heading the
- * provider draws itself proves nothing.
+ * The call's arguments, unless they are one text argument the heading showed whole and exactly as its subject, such as a source check's claim: the adapter's
+ * own heading above them, which wraps rather than clips, or a shell heading that reports showing the whole subject. A heading the provider draws itself proves
+ * nothing.
  */
 function unlessHeadingShowsOnlyArgument(
   state: RendererState,
@@ -95,20 +65,13 @@ function unlessHeadingShowsOnlyArgument(
     return Predicate.isString(value) ? value : undefined;
   }, undefined);
   const exact = only !== undefined && only === subject && compactSingleLine(only) === only;
-  return hiddenWhen(
-    section,
-    () => exact && (!providerHeading || (headingShowedSubject(state) && !headingIsOwnCall(state))),
-  );
+  return hiddenWhen(section, () => exact && (!providerHeading || (headingShowedSubject(state) && !headingIsOwnCall(state))));
 }
 
 // Built outside the render call, so the heading holds only its text, never the call's arguments.
 const fixedHeading = (text: string): Component => previewHeadingText(() => text);
 
-export function createWebAccessRenderers(
-  name: WebAccessTool,
-  downstream: ToolRenderers | undefined,
-  appearance: CodePreviewRendererAppearance,
-): ToolRenderers {
+export function createWebAccessRenderers(name: WebAccessTool, downstream: ToolRenderers | undefined, appearance: CodePreviewRendererAppearance): ToolRenderers {
   const label = WEB_ACCESS_LABELS[name];
   const originals = new WeakMap<Component, Component>();
   const failures = new WeakMap<object, Partial<Record<"call" | "result", readonly unknown[]>>>();
@@ -125,18 +88,11 @@ export function createWebAccessRenderers(
     const { state } = context;
     const failed = failures.get(state);
     const prior = failed?.[slot];
-    if (
-      prior &&
-      prior.length === input.length &&
-      Arr.every(prior, (value, index) => value === input[index])
-    )
-      return fallback;
+    if (prior && prior.length === input.length && Arr.every(prior, (value, index) => value === input[index])) return fallback;
     const markFailed = () => failures.set(state, { ...failures.get(state), [slot]: input });
     try {
       const original = build(context.lastComponent && originals.get(context.lastComponent));
-      const container = new Container();
-      if (original) container.addChild(present(original));
-      container.addChild(extra(original));
+      const container = stack(original && present(original), extra(original));
       const component = guardContent(container, fallback, markFailed);
       if (original) originals.set(component, original);
       return component;
@@ -149,9 +105,7 @@ export function createWebAccessRenderers(
   const renderCall: PreviewRenderers["renderCall"] = (args, theme, context) => {
     const full = invokeHostCallback(() => JSON.stringify(args, null, 2) ?? "", "");
     const subject = webAccessSubject(name, hostContainer(args));
-    const fallback = context.expanded
-      ? plainText(() => `${label}\nArguments\n${full}`)
-      : plainRows(`${label} ${subject}`, 2);
+    const fallback = context.expanded ? plainText(() => `${label}\nArguments\n${full}`) : plainRows(`${label} ${subject}`, 2);
     return compose(
       "call",
       [args],
@@ -159,14 +113,10 @@ export function createWebAccessRenderers(
       (lastComponent) => downstream?.renderCall?.(args, theme, { ...context, lastComponent }),
       (original) => {
         // Without the provider's own call rendering, the adapter draws the heading.
-        const heading = downstream?.renderCall
-          ? new Container()
-          : fixedHeading(renderToolHeader({ title: label, subtitle: subject }, theme));
+        const heading = downstream?.renderCall ? stack() : fixedHeading(renderToolHeader({ title: label, subtitle: subject }, theme));
         if (!context.expanded) return heading;
-        const body = new Container();
-        body.addChild(heading);
         // Expanded, the row's issues indent with the body beneath the heading.
-        body.addChild(expandedSection(theme, undefined, previewIssuesSlot(context)));
+        const body = stack(heading, expandedSection(theme, undefined, previewIssuesSlot(context)));
         if (!(Predicate.isObject(args) && Rec.isEmptyRecord(args)))
           body.addChild(
             unlessHeadingShowsOnlyArgument(
@@ -194,17 +144,12 @@ export function createWebAccessRenderers(
       "result",
       [result.content, result.details],
       context,
-      (lastComponent) =>
-        downstream?.renderResult?.(result, options, theme, { ...context, lastComponent }),
+      (lastComponent) => downstream?.renderResult?.(result, options, theme, { ...context, lastComponent }),
       (original) =>
         options.expanded
-          ? unlessShownBy(
-              original,
-              raw,
-              expandedSection(theme, "Raw result", new Text(escapeControlChars(raw), 0, 0)),
-            )
+          ? unlessShownBy(original, raw, expandedSection(theme, "Raw result", new Text(escapeControlChars(raw), 0, 0)))
           : downstream?.renderResult
-            ? new Container()
+            ? stack()
             : fallback,
       fallback,
       // Expanded, the provider's result is a body section, indented as the others are.
@@ -214,12 +159,6 @@ export function createWebAccessRenderers(
   return withCodePreviewRenderers(
     { name, label },
     { renderCall, renderResult },
-    {
-      ...appearance,
-      preserveSelfShell: false,
-      displayName: label,
-      compactSummary: webAccessSummary(name),
-      animateProgress: true,
-    },
+    { ...appearance, preserveSelfShell: false, displayName: label, compactSummary: webAccessSummary(name), animateProgress: true },
   );
 }

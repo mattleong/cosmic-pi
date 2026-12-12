@@ -11,12 +11,7 @@ const visibleDocks = (): Set<unknown> => {
   const current = INPUT_DOCK_PRESENCE in state ? state[INPUT_DOCK_PRESENCE] : undefined;
   if (current instanceof Set) return current;
   const created = new Set<unknown>();
-  Object.defineProperty(state, INPUT_DOCK_PRESENCE, {
-    value: created,
-    configurable: true,
-    enumerable: true,
-    writable: true,
-  });
+  Object.defineProperty(state, INPUT_DOCK_PRESENCE, { value: created, configurable: true, enumerable: true, writable: true });
   return created;
 };
 
@@ -30,10 +25,7 @@ export const createInputDock = (ui: ExtensionUIContext) => {
   let hidden = false;
   let disposed = false;
 
-  const widget: Component = {
-    render: (width) => (!disposed && !hidden ? (dialog?.render(width) ?? []) : []),
-    invalidate: () => dialog?.invalidate(),
-  };
+  const widget: Component = { render: (width) => (!disposed && !hidden ? (dialog?.render(width) ?? []) : []), invalidate: () => dialog?.invalidate() };
   const input: Component & Focusable = {
     get focused() {
       return dialog?.focused ?? false;

@@ -14,8 +14,7 @@ const normalize = (...writes: string[]) => {
 
 const characters = (text: string) => Array.from(text);
 
-const VITE =
-  "  \u001b[32m\u001b[1mVITE\u001b[22m v5.0.0\u001b[39m  \u001b[2mready in \u001b[0m\u001b[1m312\u001b[22m\u001b[2m ms\u001b[22m\r\n";
+const VITE = "  \u001b[32m\u001b[1mVITE\u001b[22m v5.0.0\u001b[39m  \u001b[2mready in \u001b[0m\u001b[1m312\u001b[22m\u001b[2m ms\u001b[22m\r\n";
 
 describe("terminal output normalization", () => {
   it("keeps plain text and removes every control and sequence, colors included", () => {
@@ -42,17 +41,12 @@ describe("terminal output normalization", () => {
     const raw = `${VITE}\u001b]0;title\u0007done\u001b[1Aup\n`;
     const whole = normalize(raw);
     expect(normalize(...characters(raw))).toBe(whole);
-    for (let split = 1; split < raw.length; split++)
-      expect(normalize(Fn.pipe(raw, Str.slice(0, split)), Fn.pipe(raw, Str.slice(split)))).toBe(
-        whole,
-      );
+    for (let split = 1; split < raw.length; split++) expect(normalize(Fn.pipe(raw, Str.slice(0, split)), Fn.pipe(raw, Str.slice(split)))).toBe(whole);
     expect(whole).toBe("  VITE v5.0.0  ready in 312 ms\ndoneup\n");
   });
 
   it("turns progress redrawn with carriage returns into one line per update", () => {
-    expect(normalize("Downloading  10%\rDownloading  55%\rDownloading 100%\n")).toBe(
-      "Downloading  10%\nDownloading  55%\nDownloading 100%\n",
-    );
+    expect(normalize("Downloading  10%\rDownloading  55%\rDownloading 100%\n")).toBe("Downloading  10%\nDownloading  55%\nDownloading 100%\n");
     // Erasing the line after the return, as progress bars do, changes nothing.
     expect(normalize("\u001b[32m 10%\u001b[0m\r\u001b[2K 55%")).toBe(" 10%\n 55%");
   });
@@ -66,10 +60,7 @@ describe("terminal output normalization", () => {
     expect(normalize("one\r", "\n", "\n")).toBe("one\n\n");
     const raw = "a\rb\r\nc\r\r\nd\n\re\r";
     const whole = normalize(raw);
-    for (let split = 1; split < raw.length; split++)
-      expect(normalize(Fn.pipe(raw, Str.slice(0, split)), Fn.pipe(raw, Str.slice(split)))).toBe(
-        whole,
-      );
+    for (let split = 1; split < raw.length; split++) expect(normalize(Fn.pipe(raw, Str.slice(0, split)), Fn.pipe(raw, Str.slice(split)))).toBe(whole);
     expect(normalize(...characters(raw))).toBe(whole);
   });
 

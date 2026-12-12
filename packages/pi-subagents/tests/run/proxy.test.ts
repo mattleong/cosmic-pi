@@ -5,21 +5,10 @@ import * as Result from "effect/Result";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import {
-  extensionContextFixture,
-  recordingExtensionHost,
-  yieldUntil,
-} from "pi-cosmic-core/testing";
-import {
-  SubagentService,
-  type SubagentServiceContract,
-  type SubagentServiceOptions,
-} from "../../src/run/service.ts";
+import { extensionContextFixture, recordingExtensionHost, yieldUntil } from "pi-cosmic-core/testing";
+import { SubagentService, type SubagentServiceContract, type SubagentServiceOptions } from "../../src/run/service.ts";
 import { executeSubagentActionEffect } from "../../src/tools/execute.ts";
-import {
-  decodeSubagentProxyRequest,
-  decodeSubagentProxyResult,
-} from "../../src/tools/proxy-protocol.ts";
+import { decodeSubagentProxyRequest, decodeSubagentProxyResult } from "../../src/tools/proxy-protocol.ts";
 import { SUBAGENT_TOOL_NAME } from "../../src/run/tool-policy.ts";
 import type { BackendProxyResult } from "../../src/backend/model.ts";
 import type { LocalPiParentControl } from "../../src/backend/local-pi-protocol.ts";
@@ -43,26 +32,14 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 
 type ProxyResponse = Extract<LocalPiParentControl, { readonly type: "proxy_response" }>;
 
-const proxyResult = (): BackendProxyResult => ({
-  content: [{ type: "text", text: "proxy ok" }],
-});
+const proxyResult = (): BackendProxyResult => ({ content: [{ type: "text", text: "proxy ok" }] });
 
 const offerProxyRequest = (control: FakeChildControl, requestId: string) => {
-  control.offerIpc({
-    channel: "pi-subagents",
-    type: "proxy_request",
-    requestId,
-    tool: "agent_read",
-    argumentsJson: "{}",
-  });
+  control.offerIpc({ channel: "pi-subagents", type: "proxy_request", requestId, tool: "agent_read", argumentsJson: "{}" });
 };
 
 const offerProxyCancel = (control: FakeChildControl, requestId: string) => {
-  control.offerIpc({
-    channel: "pi-subagents",
-    type: "proxy_cancel",
-    requestId,
-  });
+  control.offerIpc({ channel: "pi-subagents", type: "proxy_cancel", requestId });
 };
 
 const responseFor = (control: FakeChildControl, requestId: string): ProxyResponse | undefined =>
@@ -71,23 +48,13 @@ const responseFor = (control: FakeChildControl, requestId: string): ProxyRespons
     (message) => message.requestId === requestId,
   );
 
-const proxyLayer = (
-  fake: ReturnType<typeof fakeChildLayer>,
-  started: string[],
-  respond: (requestId: string) => Effect.Effect<BackendProxyResult>,
-) =>
+const proxyLayer = (fake: ReturnType<typeof fakeChildLayer>, started: string[], respond: (requestId: string) => Effect.Effect<BackendProxyResult>) =>
   serviceLayer({
-    proxyHandler: (_service, _callerRunId, req) =>
-      Effect.sync(() => void started.push(req.requestId)).pipe(
-        Effect.andThen(respond(req.requestId)),
-      ),
+    proxyHandler: (_service, _callerRunId, req) => Effect.sync(() => void started.push(req.requestId)).pipe(Effect.andThen(respond(req.requestId))),
   }).pipe(Layer.provide(fake.layer));
 
-const hangingHandlerLayer = (
-  fake: ReturnType<typeof fakeChildLayer>,
-  started: string[],
-  release: Deferred.Deferred<void>,
-) => proxyLayer(fake, started, () => Deferred.await(release).pipe(Effect.as(proxyResult())));
+const hangingHandlerLayer = (fake: ReturnType<typeof fakeChildLayer>, started: string[], release: Deferred.Deferred<void>) =>
+  proxyLayer(fake, started, () => Deferred.await(release).pipe(Effect.as(proxyResult())));
 
 /** Routes proxied calls like the root coordinator: the caller is the authenticated channel's run. */
 const coordinatorProxyHandler = (
@@ -100,43 +67,24 @@ const coordinatorProxyHandler = (
   return (service, callerRunId, proxyRequest) => {
     const input = decodeSubagentProxyRequest(proxyRequest);
     if (Result.isFailure(input)) return Effect.fail(input.failure);
-    return executeSubagentActionEffect(
-      host.pi,
-      { cwd, projectTrusted: true },
-      input.success,
-      onUpdate,
-      context,
-      callerRunId,
-    ).pipe(Effect.provideService(SubagentService, intercept(service)));
+    return executeSubagentActionEffect(host.pi, { cwd, projectTrusted: true }, input.success, onUpdate, context, callerRunId).pipe(
+      Effect.provideService(SubagentService, intercept(service)),
+    );
   };
 };
 
-/**
- * A root coordinator for nested awaits, optionally over an intercepted service. `progress` counts
- * the awaits' updates and the proxied calls that ended.
- */
-const nestedAwaitFixture = (
-  intercept?: (service: SubagentServiceContract) => SubagentServiceContract,
-) => {
+/** A root coordinator for nested awaits, optionally over an intercepted service. `progress` counts the awaits' updates and the proxied calls that ended. */
+const nestedAwaitFixture = (intercept?: (service: SubagentServiceContract) => SubagentServiceContract) => {
   const progress = { observed: 0, finalized: 0 };
-  const handler = coordinatorProxyHandler(
-    "/project",
-    () => void (progress.observed += 1),
-    intercept,
-  );
+  const handler = coordinatorProxyHandler("/project", () => void (progress.observed += 1), intercept);
   const fixture = localServiceFixture({
     notify: acknowledgeCompletions,
-    proxyHandler: (...call) =>
-      handler(...call).pipe(Effect.ensuring(Effect.sync(() => void (progress.finalized += 1)))),
+    proxyHandler: (...call) => handler(...call).pipe(Effect.ensuring(Effect.sync(() => void (progress.finalized += 1)))),
   });
   return { ...fixture, progress };
 };
 
-const offerAwait = (
-  control: FakeChildControl,
-  requestId: string,
-  args: { readonly runIds: ReadonlyArray<string>; readonly timeoutSeconds?: number },
-) =>
+const offerAwait = (control: FakeChildControl, requestId: string, args: { readonly runIds: ReadonlyArray<string>; readonly timeoutSeconds?: number }) =>
   control.offerIpc({
     channel: "pi-subagents",
     type: "proxy_request",
@@ -171,10 +119,7 @@ describe("nested await timeouts", () => {
       yield* TestClock.adjust("1 second");
       yield* yieldUntil(() => responseFor(caller, "timed") !== undefined);
       const timedOut = proxiedResult(caller, "timed");
-      expect(timedOut?.structuredContent).toMatchObject({
-        outcome: "timed_out",
-        cleanup: "confirmed",
-      });
+      expect(timedOut?.structuredContent).toMatchObject({ outcome: "timed_out", cleanup: "confirmed" });
       expect(timedOut?.details).toMatchObject({ cancelled: true, timedOutSeconds: 30 });
       expect(timedOut?.details).not.toHaveProperty("cancellationCleanup");
       expect((yield* runView(service, child.id)).state).toBe("running");
@@ -220,12 +165,8 @@ describe("nested await timeouts", () => {
       });
       // Delivered once, by the await: no notice repeats it.
       yield* TestClock.adjust("100 millis");
-      expect(Arr.filter(caller.ipc, (message) => message.type === "proxy_notification")).toEqual(
-        [],
-      );
-      expect(
-        Arr.filter(notifications, (notification) => notification.type === "completed"),
-      ).toEqual([]);
+      expect(Arr.filter(caller.ipc, (message) => message.type === "proxy_notification")).toEqual([]);
+      expect(Arr.filter(notifications, (notification) => notification.type === "completed")).toEqual([]);
     });
   });
 
@@ -238,11 +179,7 @@ describe("nested await timeouts", () => {
           ids,
           until,
           onUpdate,
-          (observations, questions) =>
-            Deferred.succeed(terminal, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.andThen(use(observations, questions)),
-            ),
+          (observations, questions) => Deferred.succeed(terminal, undefined).pipe(Effect.andThen(Effect.never), Effect.andThen(use(observations, questions))),
           callerRunId,
         )) satisfies SubagentServiceContract["withAwaitTerminalObservations"],
     }));
@@ -262,14 +199,7 @@ describe("nested await timeouts", () => {
       });
       // The released report reaches the nested parent as its own notice.
       yield* TestClock.adjust("100 millis");
-      yield* yieldUntil(() =>
-        Arr.some(
-          caller.ipc,
-          (message) =>
-            message.type === "proxy_notification" &&
-            Fn.pipe(message.message, Str.includes(child.id)),
-        ),
-      );
+      yield* yieldUntil(() => Arr.some(caller.ipc, (message) => message.type === "proxy_notification" && Fn.pipe(message.message, Str.includes(child.id))));
     });
   });
 });
@@ -297,10 +227,7 @@ describe("nested await messages", () => {
 describe("SubagentService parent proxy executions", () => {
   it.effect("binds proxied workspace calls to the authenticated caller", () => {
     const fake = fakeChildLayer();
-    const f = workspaceFixture({
-      children: fake,
-      serviceOptions: { proxyHandler: coordinatorProxyHandler("/repo") },
-    });
+    const f = workspaceFixture({ children: fake, serviceOptions: { proxyHandler: coordinatorProxyHandler("/repo") } });
     return withService(f.layer, function* (service) {
       const writer = yield* stoppedWriter(service);
       const workspaceId = writer.workspaceId!;
@@ -310,22 +237,11 @@ describe("SubagentService parent proxy executions", () => {
         { requestId: "review", args: { action: "review", workspaceId } },
         { requestId: "discard", args: { action: "discard", workspaceId } },
         // Arguments cannot name a different caller; strict validation refuses the extra field.
-        {
-          requestId: "forged",
-          args: { action: "discard", workspaceId, callerRunId: "root", ownerId: "session-1/root" },
-        },
+        { requestId: "forged", args: { action: "discard", workspaceId, callerRunId: "root", ownerId: "session-1/root" } },
       ];
       for (const { requestId, args } of attempts)
-        caller.offerIpc({
-          channel: "pi-subagents",
-          type: "proxy_request",
-          requestId,
-          tool: SUBAGENT_TOOL_NAME.workspace,
-          argumentsJson: JSON.stringify(args),
-        });
-      yield* yieldUntil(() =>
-        Arr.every(attempts, ({ requestId }) => responseFor(caller, requestId) !== undefined),
-      );
+        caller.offerIpc({ channel: "pi-subagents", type: "proxy_request", requestId, tool: SUBAGENT_TOOL_NAME.workspace, argumentsJson: JSON.stringify(args) });
+      yield* yieldUntil(() => Arr.every(attempts, ({ requestId }) => responseFor(caller, requestId) !== undefined));
       const refusalCode = (requestId: string, code: string) => {
         const response = responseFor(caller, requestId);
         expect(response?.ok).toBe(false);
@@ -377,21 +293,13 @@ describe("SubagentService parent proxy executions", () => {
             notifications,
             (notification) =>
               notification.type === "completed" &&
-              Arr.some(
-                notification.runs,
-                (run) =>
-                  run.id === child.id &&
-                  run.finalText === "Descendant report survives caller cleanup.",
-              ),
+              Arr.some(notification.runs, (run) => run.id === child.id && run.finalText === "Descendant report survives caller cleanup."),
           ),
         );
         expect(responseFor(caller, "await-child")).toBeUndefined();
         expect(
-          yield* service.withAwaitTerminalObservations(
-            [child.id],
-            "all_finished",
-            undefined,
-            (observations) => Effect.succeed(observations[0]?.run.reportStatus),
+          yield* service.withAwaitTerminalObservations([child.id], "all_finished", undefined, (observations) =>
+            Effect.succeed(observations[0]?.run.reportStatus),
           ),
         ).toBe("delivered");
       });
@@ -413,9 +321,7 @@ describe("SubagentService parent proxy executions", () => {
               ),
             ),
         },
-        fakeChildLayer(Effect.void, {
-          initialSendGates: [{ spawnIndex: 1, type: "prompt", gate: promptGate }],
-        }),
+        fakeChildLayer(Effect.void, { initialSendGates: [{ spawnIndex: 1, type: "prompt", gate: promptGate }] }),
       );
       yield* withService(layer, function* (service) {
         yield* service.start(request({ name: "launching-parent" }));
@@ -429,12 +335,7 @@ describe("SubagentService parent proxy executions", () => {
           expect(responseFor(caller, "launch-child")).toBeUndefined();
         }).pipe(Effect.ensuring(Deferred.succeed(promptGate, undefined)));
         yield* yieldUntil(() =>
-          Option.exists(Arr.last(projections), (projection) =>
-            Arr.some(
-              projection.runs,
-              (run) => run.name === "owned-child" && run.state === "running",
-            ),
-          ),
+          Option.exists(Arr.last(projections), (projection) => Arr.some(projection.runs, (run) => run.name === "owned-child" && run.state === "running")),
         );
         expect(fake.controls[1]!.released()).toBe(0);
       });
@@ -447,9 +348,7 @@ describe("SubagentService parent proxy executions", () => {
       const slowCleanup = yield* Deferred.make<void>();
       const started: string[] = [];
       const layer = proxyLayer(fake, started, (requestId) =>
-        requestId === "req-1"
-          ? Effect.never.pipe(Effect.onInterrupt(() => Deferred.await(slowCleanup)))
-          : Effect.succeed(proxyResult()),
+        requestId === "req-1" ? Effect.never.pipe(Effect.onInterrupt(() => Deferred.await(slowCleanup))) : Effect.succeed(proxyResult()),
       );
       yield* withService(layer, function* (service) {
         yield* service.start(request({ name: "proxy-cancel" }));

@@ -5,11 +5,7 @@ import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { SPINNER_FRAME_MS } from "pi-cosmic-ui/manager";
-import {
-  applyPresentationSettings,
-  createToolPresentationHarness,
-  type ToolPresentationHarness,
-} from "../../testing";
+import { applyPresentationSettings, createToolPresentationHarness, type ToolPresentationHarness } from "../../testing";
 import type { CompactAnimationScheduler } from "../../src/tools/compact-summary";
 import { createNativeToolSearchRenderers } from "../../src/tools/native-tool-search-render";
 import { createBuiltinPreviewRenderers } from "../../src/tools/renderers/registration";
@@ -45,8 +41,7 @@ function virtualClock(start: number) {
       const end = now + milliseconds;
       for (;;) {
         let next: VirtualTimer | undefined;
-        for (const timer of timers)
-          if (timer.due <= end && (!next || timer.due < next.due)) next = timer;
+        for (const timer of timers) if (timer.due <= end && (!next || timer.due < next.due)) next = timer;
         if (!next) break;
         now = next.due;
         vi.setSystemTime(now);
@@ -86,11 +81,7 @@ let restoreSettings: () => void = () => undefined;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
-  restoreSettings = applyPresentationSettings({
-    toolCallTiming: true,
-    toolCallCollapsedStyle: "preview",
-    toolCallBackground: "off",
-  });
+  restoreSettings = applyPresentationSettings({ toolCallTiming: true, toolCallCollapsedStyle: "preview", toolCallBackground: "off" });
 });
 
 afterEach(() => {
@@ -100,12 +91,7 @@ afterEach(() => {
 
 test("a running row without animation redraws only when its whole-second elapsed label changes", () => {
   const clock = virtualClock(50_250);
-  const renderers = createBuiltinPreviewRenderers("bash", {
-    cwd: "/project",
-    selfShell: false,
-    scheduleAnimation: clock.schedule,
-    enabledTools: ["bash"],
-  });
+  const renderers = createBuiltinPreviewRenderers("bash", { cwd: "/project", selfShell: false, scheduleAnimation: clock.schedule, enabledTools: ["bash"] });
   assert.ok(renderers);
   const bash = createToolPresentationHarness(renderers);
   const { redraws, invalidate } = recordRedraws(clock, () => bash);
@@ -130,9 +116,7 @@ test("a running row without animation redraws only when its whole-second elapsed
 
 test("a running row that declares animateProgress still redraws every spinner frame", () => {
   const clock = virtualClock(50_250);
-  const toolSearch = createToolPresentationHarness(
-    createNativeToolSearchRenderers({ scheduleAnimation: clock.schedule }),
-  );
+  const toolSearch = createToolPresentationHarness(createNativeToolSearchRenderers({ scheduleAnimation: clock.schedule }));
   const { redraws, invalidate } = recordRedraws(clock, () => toolSearch);
   toolSearch.call({ query: "docs" }, { executionStarted: true, invalidate });
   toolSearch.result({ content: [], details: undefined }, { isPartial: true });
@@ -143,8 +127,7 @@ test("a running row that declares animateProgress still redraws every spinner fr
     [SPINNER_FRAME_MS, 2 * SPINNER_FRAME_MS, 3 * SPINNER_FRAME_MS],
   );
   const frames = [first, ...Arr.map(redraws, ({ text }) => text)];
-  for (let index = 1; index < frames.length; index++)
-    assert.notEqual(frames[index], frames[index - 1], "each tick must draw the next spinner frame");
+  for (let index = 1; index < frames.length; index++) assert.notEqual(frames[index], frames[index - 1], "each tick must draw the next spinner frame");
   toolSearch.result({ content: [{ type: "text", text: "docs_lookup" }], details: undefined });
   assert.equal(clock.pending, 0);
 });

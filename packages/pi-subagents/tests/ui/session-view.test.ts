@@ -1,8 +1,4 @@
-import {
-  initTheme,
-  type KeybindingsManager,
-  type ToolRenderers,
-} from "@earendil-works/pi-coding-agent";
+import { initTheme, type KeybindingsManager, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { CURSOR_MARKER, Text } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
@@ -10,10 +6,7 @@ import type * as Schema from "effect/Schema";
 import { stripAnsi } from "pi-cosmic-core";
 import { piKeybindingsFixture, plainTheme, tuiFixture } from "pi-cosmic-core/testing";
 import { beforeAll, describe, expect, it } from "vitest";
-import {
-  transcriptMessage,
-  type TranscriptMessage,
-} from "../../src/boundary/session-transcript.ts";
+import { transcriptMessage, type TranscriptMessage } from "../../src/boundary/session-transcript.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import { SessionTranscript } from "../../src/ui/session-transcript.ts";
 import { sessionSubmitKind, SubagentSessionView } from "../../src/ui/session-view.ts";
@@ -22,18 +15,8 @@ import { view as runView } from "../fixtures/run-view.ts";
 beforeAll(() => initTheme("dark", false));
 
 const user = (content: string, timestamp: number) => ({ role: "user", content, timestamp });
-const assistant = (content: ReadonlyArray<Schema.Json>, stopReason = "toolUse"): Schema.Json => ({
-  role: "assistant",
-  content,
-  stopReason,
-  timestamp: 0,
-});
-const toolCall = (id: string, command: string): Schema.Json => ({
-  type: "toolCall",
-  id,
-  name: "bash",
-  arguments: { command },
-});
+const assistant = (content: ReadonlyArray<Schema.Json>, stopReason = "toolUse"): Schema.Json => ({ role: "assistant", content, stopReason, timestamp: 0 });
+const toolCall = (id: string, command: string): Schema.Json => ({ type: "toolCall", id, name: "bash", arguments: { command } });
 const saved = (...messages: ReadonlyArray<Schema.Json>): ReadonlyArray<TranscriptMessage> =>
   Arr.filter(Arr.map(messages, transcriptMessage), (message) => message !== undefined);
 
@@ -72,14 +55,7 @@ describe("a subagent's transcript", () => {
       saved(
         { role: "user", content: "Review auth", timestamp: 0 },
         assistant([{ type: "text", text: "Looking" }, toolCall("t1", "ls"), toolCall("t2", "pwd")]),
-        {
-          role: "toolResult",
-          toolCallId: "t2",
-          toolName: "bash",
-          content: [{ type: "text", text: "/project" }],
-          isError: false,
-          timestamp: 0,
-        },
+        { role: "toolResult", toolCallId: "t2", toolName: "bash", content: [{ type: "text", text: "/project" }], isError: false, timestamp: 0 },
       ),
       false,
     );
@@ -99,22 +75,9 @@ describe("a subagent's transcript", () => {
     expect(transcript.apply({ type: "message_update", message: partial })).toBe("applied");
     expect(transcript.working).toBe(true);
     transcript.apply({ type: "message_end", message: partial });
-    transcript.apply({
-      type: "tool_execution_start",
-      toolCallId: "t1",
-      toolName: "bash",
-      args: {},
-    });
-    transcript.apply({
-      type: "tool_execution_end",
-      toolCallId: "t1",
-      result: { content: [{ type: "text", text: "a.ts" }] },
-      isError: false,
-    });
-    transcript.apply({
-      type: "message_start",
-      message: { role: "user", content: "also b", timestamp: 0 },
-    });
+    transcript.apply({ type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: {} });
+    transcript.apply({ type: "tool_execution_end", toolCallId: "t1", result: { content: [{ type: "text", text: "a.ts" }] }, isError: false });
+    transcript.apply({ type: "message_start", message: { role: "user", content: "also b", timestamp: 0 } });
     transcript.apply({ type: "agent_end" });
     const shown = text();
     expect(shown).toContain("Checking");
@@ -128,16 +91,8 @@ describe("a subagent's transcript", () => {
   it("keeps drawing after an event or message it can't read", () => {
     const { transcript, text } = transcriptFixture();
     transcript.reset(saved({ role: "assistant", content: "not parts", stopReason: "stop" }), false);
-    transcript.apply({
-      type: "tool_execution_end",
-      toolCallId: "missing",
-      result: 7,
-      isError: false,
-    });
-    transcript.apply({
-      type: "message_start",
-      message: { role: "user", content: "still here", timestamp: 0 },
-    });
+    transcript.apply({ type: "tool_execution_end", toolCallId: "missing", result: 7, isError: false });
+    transcript.apply({ type: "message_start", message: { role: "user", content: "still here", timestamp: 0 } });
     expect(text()).toContain("still here");
   });
 
@@ -164,9 +119,7 @@ const viewFixture = (initial: Partial<SubagentRunView> = {}, height = 20) => {
   const restore: Array<() => void> = [];
   const tui = tuiFixture();
   const { transcript } = transcriptFixture();
-  const keybindings: KeybindingsManager = piKeybindingsFixture({
-    matches: (data, id) => KEYS.get(id) === data,
-  });
+  const keybindings: KeybindingsManager = piKeybindingsFixture({ matches: (data, id) => KEYS.get(id) === data });
   const screen = new SubagentSessionView({
     tui,
     theme: plainTheme,
@@ -226,10 +179,7 @@ describe("a subagent's session screen", () => {
     h.type("first\r");
     h.type("second\r");
     expect(h.text()).toContain("Steering: first");
-    h.transcript.apply({
-      type: "message_start",
-      message: { role: "user", content: "first", timestamp: 0 },
-    });
+    h.transcript.apply({ type: "message_start", message: { role: "user", content: "first", timestamp: 0 } });
     expect(h.text()).not.toContain("Steering: first");
     expect(h.text()).toContain("Steering: second");
     h.restore[1]!();
@@ -293,14 +243,7 @@ describe("a subagent's session screen", () => {
     h.screen.handleInput(RECOVER);
     h.screen.handleInput(RECOVER);
     expect(h.transcript.pendingSteering).toEqual(["still pending"]);
-    expect(h.calls).toEqual([
-      "submit:seen",
-      "submit:first",
-      "submit:same",
-      "submit:same",
-      "submit:next",
-      "submit:still pending",
-    ]);
+    expect(h.calls).toEqual(["submit:seen", "submit:first", "submit:same", "submit:same", "submit:next", "submit:still pending"]);
     const rows = h.screen.render(57);
     expect(rows).toHaveLength(5);
     expect(Arr.join(Arr.filter(rows, Str.includes(CURSOR_MARKER)), "")).toContain("line 14");
@@ -356,12 +299,7 @@ describe("a subagent's session screen", () => {
   it("always fills its height, whatever the transcript holds", () => {
     const h = viewFixture({ state: "running" });
     expect(h.screen.render(80)).toHaveLength(20);
-    h.transcript.reset(
-      saved(
-        ...Arr.makeBy(40, (index) => ({ role: "user", content: `line ${index}`, timestamp: 0 })),
-      ),
-      false,
-    );
+    h.transcript.reset(saved(...Arr.makeBy(40, (index) => ({ role: "user", content: `line ${index}`, timestamp: 0 }))), false);
     const rows = h.screen.render(80);
     expect(rows).toHaveLength(20);
     expect(stripAnsi(Arr.join(rows, "\n"))).toContain("line 39");
@@ -371,7 +309,6 @@ describe("a subagent's session screen", () => {
     expect(sessionSubmitKind(runView({ state: "running" }))).toBe("send");
     expect(sessionSubmitKind(runView({ state: "starting" }))).toBe("send");
     expect(sessionSubmitKind(runView({ state: "waiting_for_parent" }))).toBe("reply");
-    for (const state of ["paused", "completed", "failed", "stopped"] as const)
-      expect(sessionSubmitKind(runView({ state }))).toBe("resume");
+    for (const state of ["paused", "completed", "failed", "stopped"] as const) expect(sessionSubmitKind(runView({ state }))).toBe("resume");
   });
 });

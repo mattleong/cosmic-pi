@@ -7,9 +7,8 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 /**
- * Node builtins for boundaries whose protocol Effect's platform modules cannot express, such as
- * no-follow opens, handle-level ownership checks, or synchronous host callbacks. This is the single
- * module exempt from `nodeBuiltinImport`; everything else reaches Node through these exports.
+ * Node builtins for boundaries whose protocol Effect's platform modules cannot express, such as no-follow opens, handle-level ownership checks, or synchronous
+ * host callbacks. This is the single module exempt from `nodeBuiltinImport`; everything else reaches Node through these exports.
  */
 export const nodeFs = NodeFs;
 export const nodeFsConstants = NodeFs.constants;

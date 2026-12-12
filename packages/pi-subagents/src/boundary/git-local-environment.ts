@@ -22,13 +22,10 @@ const GIT_LOCAL_ENV_KEYS: ReadonlySet<string> = new Set([
 ]);
 const GIT_CONFIG_ENTRY_KEY = /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/u;
 
-export const isGitLocalEnvironmentKey = (key: string): boolean =>
-  GIT_LOCAL_ENV_KEYS.has(key) || GIT_CONFIG_ENTRY_KEY.test(key);
+export const isGitLocalEnvironmentKey = (key: string): boolean => GIT_LOCAL_ENV_KEYS.has(key) || GIT_CONFIG_ENTRY_KEY.test(key);
 
 /** The defined variables of `environment` without Git's repository-local ones. */
 export const withoutGitLocalEnvironment = (environment: NodeJS.ProcessEnv) =>
   Rec.fromEntries(
-    Arr.flatMap(Rec.toEntries(environment), ([key, value]) =>
-      value === undefined || isGitLocalEnvironmentKey(key) ? [] : [[key, value] as const],
-    ),
+    Arr.flatMap(Rec.toEntries(environment), ([key, value]) => (value === undefined || isGitLocalEnvironmentKey(key) ? [] : [[key, value] as const])),
   );

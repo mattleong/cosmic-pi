@@ -9,15 +9,7 @@ import { expandPreviewTabs } from "../shared/helpers";
 import { escapeControlChars, injectVisibleRanges } from "../shared/terminal-text";
 import { splitLinesLimited } from "../shared/text-lines";
 import { isLightShikiTheme, renderWithShiki } from "../syntax/render";
-import {
-  DIFF_ADD_MARKER,
-  DIFF_REMOVE_MARKER,
-  diffLineNumberWidth,
-  diffLineRuns,
-  formatDiffLineNumber,
-  parseDiffLine,
-  type ParsedDiffLine,
-} from "./parse";
+import { DIFF_ADD_MARKER, DIFF_REMOVE_MARKER, diffLineNumberWidth, diffLineRuns, formatDiffLineNumber, parseDiffLine, type ParsedDiffLine } from "./parse";
 import { emphasizedChangedPairs } from "./word/change-block";
 import type { TextRange } from "./word/types";
 
@@ -29,46 +21,31 @@ export function renderSyntaxHighlightedDiff(
   invalidate?: () => void,
   lineNumbers = true,
 ): string {
-  return renderDiff(diff, {
-    theme,
-    limit,
-    lang,
-    invalidate,
-    wordEmphasis: codePreviewSettings.wordEmphasis,
-    lineNumbers,
-  });
+  return renderDiff(diff, theme, limit, lineNumbers, codePreviewSettings.wordEmphasis, lang, invalidate);
 }
 
-export function renderPlainDiff(
+export function renderPlainDiff(diff: string, theme: Theme, limit: number, lineNumbers = true): string {
+  return renderDiff(diff, theme, limit, lineNumbers, "off");
+}
+
+function renderDiff(
   diff: string,
   theme: Theme,
   limit: number,
-  lineNumbers = true,
+  lineNumbers: boolean,
+  wordEmphasis: DiffWordEmphasis,
+  lang?: string,
+  invalidate?: () => void,
 ): string {
-  return renderDiff(diff, { theme, limit, wordEmphasis: "off", lineNumbers });
-}
-
-type DiffRenderOptions = {
-  lang?: string | undefined;
-  theme: Theme;
-  limit: number;
-  invalidate?: (() => void) | undefined;
-  wordEmphasis: DiffWordEmphasis;
-  lineNumbers: boolean;
-};
-
-function renderDiff(diff: string, options: DiffRenderOptions): string {
   // One extra line tells a separator that ends the diff from one the limit cut off.
-  const fetched = splitLinesLimited(diff, options.limit + 1);
-  const truncated = fetched.length > options.limit;
-  const lines = truncated ? fetched.slice(0, options.limit) : fetched;
+  const fetched = splitLinesLimited(diff, limit + 1);
+  const truncated = fetched.length > limit;
+  const lines = truncated ? fetched.slice(0, limit) : fetched;
   const parsedLines = Arr.map(lines, parseDiffLine);
-  const lineNumberWidth = options.lineNumbers ? diffLineNumberWidth(parsedLines) : 0;
-  const highlighted = options.lang
-    ? highlightDiffLineRuns(parsedLines, options.lang, options.invalidate)
-    : [];
+  const lineNumberWidth = lineNumbers ? diffLineNumberWidth(parsedLines) : 0;
+  const highlighted = lang ? highlightDiffLineRuns(parsedLines, lang, invalidate) : [];
   const emphasis = new Map<number, TextRange[]>();
-  for (const pair of emphasizedChangedPairs(parsedLines, options.wordEmphasis))
+  for (const pair of emphasizedChangedPairs(parsedLines, wordEmphasis))
     emphasis.set(pair.removedIndex, pair.ranges.removed).set(pair.addedIndex, pair.ranges.added);
   const rows: string[] = [];
   let shift = 0;
@@ -76,78 +53,38 @@ function renderDiff(diff: string, options: DiffRenderOptions): string {
     const parsed = parsedLines[index];
     if (parsed) {
       if (parsed.kind !== " ") shift += parsed.kind === "+" ? 1 : -1;
-      rows.push(
-        renderDiffParsedLine(
-          parsed,
-          highlighted[index],
-          options.theme,
-          lineNumberWidth,
-          emphasis.get(index),
-        ),
-      );
+      rows.push(renderDiffParsedLine(parsed, highlighted[index], theme, lineNumberWidth, emphasis.get(index)));
       return;
     }
-    const gap = Str.trim(escapeControlChars(line)) === "...";
+    const safe = escapeControlChars(line);
+    const trimmed = Str.trim(safe);
+    if (trimmed !== "...") {
+      rows.push(renderSeparator(safe, trimmed, theme));
+      return;
+    }
     // The file's length isn't in the diff, so a gap that ends it has nothing to count.
-    if (gap && !truncated && index === lines.length - 1) return;
-    const hidden = gap
-      ? hiddenLineCount(
-          index === 0 ? "start" : parsedLines[index - 1],
-          parsedLines[index + 1],
-          shift,
-        )
-      : undefined;
-    rows.push(renderSeparator(line, options.theme, hidden, lineNumberWidth));
+    if (!truncated && index === lines.length - 1) return;
+    const previous = index === 0 ? 0 : newFileLine(parsedLines[index - 1], shift);
+    const next = newFileLine(parsedLines[index + 1], shift);
+    const count = next !== undefined && previous !== undefined && next - previous >= 2 ? countLabel(next - previous - 1, "unchanged line") : "unchanged lines";
+    // The ellipsis sits in the gutter's │ column.
+    rows.push(theme.fg("muted", `${Fn.pipe(" ", Str.repeat(lineNumberWidth + 2))}… ${count}`));
   });
   return Arr.join(rows, "\n");
 }
 
-const diffLineNumber = (line: ParsedDiffLine): number | undefined => {
-  if (line.lineNumber === "") return undefined;
-  const value = Number(Str.trim(line.lineNumber));
-  return Number.isInteger(value) ? value : undefined;
-};
-
 /**
- * Context and added lines carry new-file numbers and removed lines old ones; the lines a gap hides
- * are unchanged, so `shift` (lines added minus removed so far) moves an old number to the new file.
+ * Context and added lines carry new-file numbers and removed lines old ones; the lines a gap hides are unchanged, so `shift` (lines added minus removed so far)
+ * moves an old number to the new file.
  */
-function newFileLine(line: ParsedDiffLine, shift: number): number | undefined {
-  const value = diffLineNumber(line);
-  if (value === undefined) return undefined;
+function newFileLine(line: ParsedDiffLine | null | undefined, shift: number) {
+  if (!line?.lineNumber) return undefined;
+  const value = Number(Str.trim(line.lineNumber));
+  if (!Number.isInteger(value)) return undefined;
   return line.kind === "-" ? value + shift : value;
 }
 
-/**
- * How many unchanged lines a `...` separator stands for, from the numbered lines around it. A
- * leading separator hides everything before the first shown line.
- */
-function hiddenLineCount(
-  before: ParsedDiffLine | null | undefined | "start",
-  after: ParsedDiffLine | null | undefined,
-  shift: number,
-): number | undefined {
-  const previous = before === "start" ? 0 : before ? newFileLine(before, shift) : undefined;
-  const next = after ? newFileLine(after, shift) : undefined;
-  if (previous === undefined || next === undefined || next - previous < 2) return undefined;
-  return next - previous - 1;
-}
-
-function renderSeparator(
-  line: string,
-  theme: Theme,
-  count: number | undefined,
-  lineNumberWidth: number,
-): string {
-  const safeLine = escapeControlChars(line);
-  const trimmed = Str.trim(safeLine);
-  if (trimmed === "...") {
-    // The ellipsis sits in the gutter's `│` column.
-    return theme.fg(
-      "muted",
-      `${Fn.pipe(" ", Str.repeat(lineNumberWidth + 2))}… ${count === undefined ? "unchanged lines" : countLabel(count, "unchanged line")}`,
-    );
-  }
+function renderSeparator(safeLine: string, trimmed: string, theme: Theme) {
   if (Fn.pipe(trimmed, Str.startsWith("@@"))) return theme.fg("accent", theme.bold(safeLine));
   if (/^(?:---|\+\+\+|diff |index )/u.test(trimmed)) return theme.fg("muted", safeLine);
   return theme.fg("toolDiffContext", safeLine);
@@ -160,8 +97,7 @@ function renderDiffParsedLine(
   lineNumberWidth: number,
   emphasis: TextRange[] | undefined,
 ): string {
-  const content =
-    highlighted ?? theme.fg("toolOutput", escapeControlChars(expandPreviewTabs(parsed.content)));
+  const content = highlighted ?? theme.fg("toolOutput", escapeControlChars(expandPreviewTabs(parsed.content)));
   const rendered = emphasis
     ? injectVisibleRanges(content, emphasis, {
         open: wordEmphasisBackground(parsed.kind === "+"),
@@ -170,18 +106,13 @@ function renderDiffParsedLine(
       })
     : content;
   const lineNumber = formatDiffLineNumber(parsed.lineNumber, lineNumberWidth);
-  if (parsed.kind === "+")
-    return `${DIFF_ADD_MARKER}${theme.fg("toolDiffAdded", `+${lineNumber} │ `)}${rendered}`;
-  if (parsed.kind === "-")
-    return `${DIFF_REMOVE_MARKER}${theme.fg("toolDiffRemoved", `-${lineNumber} │ `)}${rendered}`;
-  return dimAnsi(
-    `${theme.fg("toolDiffContext", ` ${lineNumber} │ `)}${rendered || theme.fg("toolDiffContext", "")}`,
-  );
+  if (parsed.kind === "+") return `${DIFF_ADD_MARKER}${theme.fg("toolDiffAdded", `+${lineNumber} │ `)}${rendered}`;
+  if (parsed.kind === "-") return `${DIFF_REMOVE_MARKER}${theme.fg("toolDiffRemoved", `-${lineNumber} │ `)}${rendered}`;
+  return dimAnsi(`${theme.fg("toolDiffContext", ` ${lineNumber} │ `)}${rendered || theme.fg("toolDiffContext", "")}`);
 }
 
 function wordEmphasisBackground(added: boolean): string {
-  if (isLightShikiTheme(codePreviewSettings.shikiTheme))
-    return added ? "\x1b[48;2;194;209;194m" : "\x1b[48;2;216;182;182m";
+  if (isLightShikiTheme(codePreviewSettings.shikiTheme)) return added ? "\x1b[48;2;194;209;194m" : "\x1b[48;2;216;182;182m";
   return added ? "\x1b[48;2;64;132;82m" : "\x1b[48;2;148;62;70m";
 }
 
@@ -189,11 +120,7 @@ function dimAnsi(text: string): string {
   return `\x1b[2m${text}\x1b[22m`;
 }
 
-function highlightDiffLineRuns(
-  lines: Array<ParsedDiffLine | null>,
-  lang: string,
-  invalidate?: () => void,
-): Array<string | undefined> {
+function highlightDiffLineRuns(lines: Array<ParsedDiffLine | null>, lang: string, invalidate?: () => void): Array<string | undefined> {
   const highlighted: Array<string | undefined> = [];
   for (const [start, end] of diffLineRuns(lines, (line) => line.kind)) {
     const source = Arr.join(

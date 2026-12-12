@@ -8,10 +8,7 @@ import { CodePreviewSettingsService } from "./config/service";
 import { CodePreviewSyntaxService } from "./syntax/service";
 import { CodePreviewWriteService } from "./write/service";
 
-const privateDependencies = Layer.mergeAll(
-  AgentDirectory.layerFromHost(getAgentDir),
-  ShikiAdapter.layer,
-);
+const privateDependencies = Layer.mergeAll(AgentDirectory.layerFromHost(getAgentDir), ShikiAdapter.layer);
 
 const applicationServices = Layer.mergeAll(
   CodePreviewSettingsService.layer,
@@ -20,9 +17,7 @@ const applicationServices = Layer.mergeAll(
   CodePreviewSchedulerService.layer,
 ).pipe(Layer.provide(privateDependencies));
 
-export const codePreviewApplicationLayer = applicationServices.pipe(
-  Layer.provideMerge(nodeFilePlatformLayer),
-);
+export const codePreviewApplicationLayer = applicationServices.pipe(Layer.provideMerge(nodeFilePlatformLayer));
 
 export type CodePreviewApplication = Layer.Success<typeof codePreviewApplicationLayer>;
 export type CodePreviewRuntimeError = Layer.Error<typeof codePreviewApplicationLayer>;

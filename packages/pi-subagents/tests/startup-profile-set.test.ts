@@ -5,12 +5,7 @@ import { subagentConfigDecoder } from "../src/config/schema.ts";
 import { resolveStartupProfileSet } from "../src/config/startup-profile-set.ts";
 import type { SubagentProfileLayerOptions } from "../src/profiles/service.ts";
 import { decodeSessionProfileRestore } from "../src/profiles/session-overrides.ts";
-import {
-  captureStartup,
-  INVALID_ROUTE,
-  resolveTestConfig,
-  type ConfigDocumentValue,
-} from "./fixtures/profile-settings-inspection.ts";
+import { captureStartup, INVALID_ROUTE, resolveTestConfig, type ConfigDocumentValue } from "./fixtures/profile-settings-inspection.ts";
 import { completeBaseline, declaredCandidate } from "./fixtures/profiles.ts";
 
 const reviewer = (model: string) => ({ profiles: { reviewer: declaredCandidate(model) } });
@@ -19,12 +14,7 @@ const GLOBAL = {
   version: 6,
   defaultProfileSet: "default",
   profileSets: {
-    default: {
-      profiles: {
-        reviewer: declaredCandidate("openai/global-default"),
-        explorer: declaredCandidate("openai/global-explorer"),
-      },
-    },
+    default: { profiles: { reviewer: declaredCandidate("openai/global-default"), explorer: declaredCandidate("openai/global-explorer") } },
     shared: reviewer("openai/global-shared"),
     "global only": reviewer("openai/global-only"),
     broken: { profiles: { reviewer: INVALID_ROUTE } },
@@ -51,14 +41,10 @@ const inspection = (projectTrusted = true) => ({
 
 const startWith = (raw: string | undefined, projectTrusted = true) => {
   const inspected = inspection(projectTrusted);
-  return {
-    base: inspected.config,
-    config: resolveStartupProfileSet(inspected.config, inspected, raw),
-  };
+  return { base: inspected.config, config: resolveStartupProfileSet(inspected.config, inspected, raw) };
 };
 
-const reviewerModel = (config: ResolvedSubagentConfig) =>
-  config.profiles.reviewer.candidates[0]?.model;
+const reviewerModel = (config: ResolvedSubagentConfig) => config.profiles.reviewer.candidates[0]?.model;
 
 const expectSavedDefault = ({ base, config }: ReturnType<typeof startWith>) => {
   expect(config.currentProfileSet).toEqual(base.currentProfileSet);
@@ -105,11 +91,7 @@ describe("startup profile set flag", () => {
 
     const project = startWith("project:shared").config;
     // The project default's worker is not part of another project set.
-    expect(project.profileSources).toMatchObject({
-      reviewer: "project",
-      explorer: "global",
-      worker: "builtin",
-    });
+    expect(project.profileSources).toMatchObject({ reviewer: "project", explorer: "global", worker: "builtin" });
     expect(project.profiles.explorer.candidates[0]?.model).toBe("openai/global-explorer");
   });
 
@@ -143,28 +125,16 @@ describe("startup profile set flag", () => {
 const capture = (options: Partial<SubagentProfileLayerOptions>) => {
   const issues: string[] = [];
   const inspected = inspection();
-  return captureStartup(
-    inspected.config,
-    {
-      reportStartupProfileSetIssue: (issue) => issues.push(issue),
-      ...options,
-    },
-    undefined,
-    inspected,
-  ).pipe(Effect.map((snapshot) => ({ snapshot, issues })));
+  return captureStartup(inspected.config, { reportStartupProfileSetIssue: (issue) => issues.push(issue), ...options }, undefined, inspected).pipe(
+    Effect.map((snapshot) => ({ snapshot, issues })),
+  );
 };
 
 /** A reload handoff whose session used Global/saved in place of the configured set. */
-const keptBaselineRestore = () =>
-  decodeSessionProfileRestore({
-    revision: 4,
-    overrides: {},
-    baseline: completeBaseline("global"),
-  });
+const keptBaselineRestore = () => decodeSessionProfileRestore({ revision: 4, overrides: {}, baseline: completeBaseline("global") });
 
 /** A reload handoff whose baseline no longer decodes. */
-const lostBaselineRestore = () =>
-  decodeSessionProfileRestore({ revision: 4, overrides: {}, baseline: { origin: "unknown" } });
+const lostBaselineRestore = () => decodeSessionProfileRestore({ revision: 4, overrides: {}, baseline: { origin: "unknown" } });
 
 describe("startup profile set in the session's profile service", () => {
   it.effect("starts the session from the flagged set", () =>
@@ -191,10 +161,7 @@ describe("startup profile set in the session's profile service", () => {
   it.effect("keeps a reload handoff's in-session set over the flag without a warning", () =>
     Effect.gen(function* () {
       for (const startupProfileSet of ["global:shared", "shared"]) {
-        const { snapshot, issues } = yield* capture({
-          startupProfileSet,
-          restoredSession: keptBaselineRestore(),
-        });
+        const { snapshot, issues } = yield* capture({ startupProfileSet, restoredSession: keptBaselineRestore() });
         expect(snapshot.baseline.origin).toEqual({ scope: "global", name: "saved" });
         expect(issues).toEqual([]);
       }
@@ -203,17 +170,11 @@ describe("startup profile set in the session's profile service", () => {
 
   it.effect("falls back to the flagged set when a reload loses its baseline", () =>
     Effect.gen(function* () {
-      const { snapshot } = yield* capture({
-        startupProfileSet: "project-only",
-        restoredSession: lostBaselineRestore(),
-      });
+      const { snapshot } = yield* capture({ startupProfileSet: "project-only", restoredSession: lostBaselineRestore() });
       expect(snapshot.baseline.origin).toEqual({ scope: "project", name: "project-only" });
       expect(reviewerModel(snapshot.effectiveConfig)).toBe("openai/project-only");
 
-      const bad = yield* capture({
-        startupProfileSet: "missing",
-        restoredSession: lostBaselineRestore(),
-      });
+      const bad = yield* capture({ startupProfileSet: "missing", restoredSession: lostBaselineRestore() });
       expect(bad.issues).toHaveLength(1);
     }),
   );
@@ -221,10 +182,7 @@ describe("startup profile set in the session's profile service", () => {
   it.effect("keeps a /tree runtime's base configuration and ignores the flag", () =>
     Effect.gen(function* () {
       const started = yield* capture({ startupProfileSet: "global:shared" });
-      const tree = yield* capture({
-        sessionBaseConfig: started.snapshot.baseConfig,
-        startupProfileSet: "project:shared",
-      });
+      const tree = yield* capture({ sessionBaseConfig: started.snapshot.baseConfig, startupProfileSet: "project:shared" });
       expect(tree.snapshot.baseline.origin).toEqual({ scope: "global", name: "shared" });
       expect(tree.issues).toEqual([]);
     }),

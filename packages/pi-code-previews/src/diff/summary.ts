@@ -28,15 +28,7 @@ export function describeDiffContract(summary: DiffSummary): string {
 }
 
 export function summarizeDiff(diff: string): DiffSummary {
-  const summary: DiffSummary = {
-    additions: 0,
-    removals: 0,
-    replacements: 0,
-    insertions: 0,
-    deletions: 0,
-    totalLines: 0,
-    hunks: 0,
-  };
+  const summary: DiffSummary = { additions: 0, removals: 0, replacements: 0, insertions: 0, deletions: 0, totalLines: 0, hunks: 0 };
   let groupAdditions = 0;
   let groupRemovals = 0;
 

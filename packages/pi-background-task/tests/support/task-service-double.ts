@@ -14,10 +14,7 @@ import type {
   BackgroundTaskStatusWait,
   BackgroundTaskStopResult,
 } from "../../src/task/model.ts";
-import {
-  BackgroundTaskService,
-  type BackgroundTaskServiceContract,
-} from "../../src/task/service.ts";
+import { BackgroundTaskService, type BackgroundTaskServiceContract } from "../../src/task/service.ts";
 import { registerBackgroundTaskTool } from "../../src/tools/background-task.ts";
 import { executeBackgroundTaskCommand } from "../../src/tools/command.ts";
 import type { BackgroundTaskToolInput } from "../../src/tools/schema.ts";
@@ -25,9 +22,7 @@ import type { BackgroundTaskToolInput } from "../../src/tools/schema.ts";
 const unexpected = (method: keyof BackgroundTaskServiceContract): Effect.Effect<never> =>
   Effect.die(new Error(`Unexpected BackgroundTaskService.${method} call in test fixture.`));
 
-export const taskServiceDouble = (
-  base: Partial<BackgroundTaskServiceContract>,
-): BackgroundTaskServiceContract => ({
+export const taskServiceDouble = (base: Partial<BackgroundTaskServiceContract>): BackgroundTaskServiceContract => ({
   start: base.start ?? (() => unexpected("start")),
   list: base.list ?? (() => unexpected("list")),
   status: base.status ?? (() => unexpected("status")),
@@ -41,55 +36,34 @@ export const taskServiceDouble = (
 export const provideTaskService =
   (service: BackgroundTaskServiceContract) =>
   <A, E>(effect: Effect.Effect<A, E, BackgroundTaskService | Path.Path>) =>
-    effect.pipe(
-      Effect.provideService(BackgroundTaskService, { ...service, configure: () => Effect.void }),
-      Effect.provide(Path.layer),
-    );
+    effect.pipe(Effect.provideService(BackgroundTaskService, { ...service, configure: () => Effect.void }), Effect.provide(Path.layer));
 
 /** Runs the shared command against a service double. */
 export const executeWith = (
   input: BackgroundTaskToolInput,
   service: Partial<BackgroundTaskServiceContract>,
   { cwd = "/", maxTextBytes }: { readonly cwd?: string; readonly maxTextBytes?: number } = {},
-) =>
-  executeBackgroundTaskCommand(input, cwd, maxTextBytes).pipe(
-    provideTaskService(taskServiceDouble(service)),
-  );
+) => executeBackgroundTaskCommand(input, cwd, maxTextBytes).pipe(provideTaskService(taskServiceDouble(service)));
 
 /** A logs call's result, with its details and contract narrowed to that action. */
-export const executeLogs = (
-  input: BackgroundTaskToolInput,
-  service: Partial<BackgroundTaskServiceContract>,
-  maxTextBytes?: number,
-) =>
-  Effect.map(
-    executeWith(input, service, maxTextBytes === undefined ? {} : { maxTextBytes }),
-    (result) => {
-      if (result.details.action !== "logs" || result.contract.action !== "logs")
-        throw new Error("logs returned another action");
-      return { ...result, details: result.details, contract: result.contract };
-    },
-  );
+export const executeLogs = (input: BackgroundTaskToolInput, service: Partial<BackgroundTaskServiceContract>, maxTextBytes?: number) =>
+  Effect.map(executeWith(input, service, maxTextBytes === undefined ? {} : { maxTextBytes }), (result) => {
+    if (result.details.action !== "logs" || result.contract.action !== "logs") throw new Error("logs returned another action");
+    return { ...result, details: result.details, contract: result.contract };
+  });
 
 // The test clock starts at the epoch, as direct runs under `it.effect` do, so the registered
 // tool's elapsed and remaining times match theirs.
 const taskServiceRunner =
   (service: BackgroundTaskServiceContract) =>
   <A, E>(effect: Effect.Effect<A, E, BackgroundTaskService | Path.Path>, signal?: AbortSignal) =>
-    Effect.runPromise(
-      provideTaskService(service)(effect).pipe(Effect.provide(TestClock.layer())),
-      signal ? { signal } : undefined,
-    );
+    Effect.runPromise(provideTaskService(service)(effect).pipe(Effect.provide(TestClock.layer())), signal ? { signal } : undefined);
 
 /** The registered `background_task` tool backed by a service double. */
 export const registeredTaskTool = (service: Partial<BackgroundTaskServiceContract>) =>
-  captureRegistrations((pi) =>
-    registerBackgroundTaskTool(pi, { run: taskServiceRunner(taskServiceDouble(service)) }),
-  ).tools[0]!;
+  captureRegistrations((pi) => registerBackgroundTaskTool(pi, { run: taskServiceRunner(taskServiceDouble(service)) })).tools[0]!;
 
-export const taskStatus = (
-  task: Pick<BackgroundTaskStatus, "id" | "state"> & Partial<BackgroundTaskStatus>,
-): BackgroundTaskStatus => ({
+export const taskStatus = (task: Pick<BackgroundTaskStatus, "id" | "state"> & Partial<BackgroundTaskStatus>): BackgroundTaskStatus => ({
   command: "pnpm test",
   cwd: "/project",
   startedAt: 1,
@@ -114,18 +88,15 @@ export const taskWait = (
   ...fields,
 });
 
-export const taskStop = (
-  snapshot: BackgroundTaskStatus,
-  alreadyFinished = false,
-): BackgroundTaskStopResult => ({ snapshot, alreadyFinished });
+export const taskStop = (snapshot: BackgroundTaskStatus, alreadyFinished = false): BackgroundTaskStopResult => ({ snapshot, alreadyFinished });
 
 type LogTask = BackgroundTaskLogs["task"];
 
 /** A log read of `slice` from the task `task` names; only its name and command are kept. */
-export const taskLogs = (
-  slice: BackgroundLogSlice,
-  { name, command }: LogTask = { command: "pnpm test" },
-): BackgroundTaskLogs => ({ ...slice, task: { ...(name !== undefined && { name }), command } });
+export const taskLogs = (slice: BackgroundLogSlice, { name, command }: LogTask = { command: "pnpm test" }): BackgroundTaskLogs => ({
+  ...slice,
+  task: { ...(name !== undefined && { name }), command },
+});
 
 export const taskLogSlice = (
   id: string,
@@ -144,12 +115,7 @@ export const taskLogSlice = (
     readonly task?: LogTask;
   } = {},
 ): BackgroundTaskLogs => {
-  const events = Arr.map(lines, (line, index) => ({
-    ...line,
-    cursor: from + index,
-    timestamp: from + index,
-    bytes: utf8ByteLength(line.text),
-  }));
+  const events = Arr.map(lines, (line, index) => ({ ...line, cursor: from + index, timestamp: from + index, bytes: utf8ByteLength(line.text) }));
   return taskLogs(
     {
       id,

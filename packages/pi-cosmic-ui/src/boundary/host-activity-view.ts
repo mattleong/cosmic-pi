@@ -2,18 +2,11 @@ import type * as Effect from "effect/Effect";
 import { makeSessionCapabilityProtocol } from "pi-cosmic-core/session-capability";
 import type { ActivityEvents } from "../activity/protocol.ts";
 import { ActivityError } from "../activity/service.ts";
-import {
-  ACTIVITY_VIEW_DISCOVER,
-  isActivitySection,
-  type ActivitySection,
-} from "../activity/view-protocol.ts";
+import { ACTIVITY_VIEW_DISCOVER, isActivitySection, type ActivitySection } from "../activity/view-protocol.ts";
 
 const viewDiscovery = makeSessionCapabilityProtocol({ version: 1, maxSessionIdChars: 256 });
 
-export type ActivityHostRun = <A, E>(
-  effect: Effect.Effect<A, E>,
-  signal?: AbortSignal,
-) => Promise<A>;
+export type ActivityHostRun = <A, E>(effect: Effect.Effect<A, E>, signal?: AbortSignal) => Promise<A>;
 
 export interface ActivityViewInstallation {
   readonly sessionId: string;
@@ -22,10 +15,7 @@ export interface ActivityViewInstallation {
   readonly open: (section: ActivitySection, signal?: AbortSignal) => Promise<boolean>;
 }
 
-export function installActivityView(
-  events: ActivityEvents,
-  installation: ActivityViewInstallation,
-): () => void {
+export function installActivityView(events: ActivityEvents, installation: ActivityViewInstallation): () => void {
   let active = true;
   const current = () => active && installation.current();
   const unsubscribe = events.on(ACTIVITY_VIEW_DISCOVER, (data) => {

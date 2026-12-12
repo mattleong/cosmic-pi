@@ -2,14 +2,12 @@ import * as Hex from "effect/encoding/Hex";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
-const randomBytes = (size: number): Uint8Array =>
-  globalThis.crypto.getRandomValues(new Uint8Array(size));
+const randomBytes = (size: number): Uint8Array => globalThis.crypto.getRandomValues(new Uint8Array(size));
 
 export const synchronousRandomHex = (bytes: number): string => Hex.encode(randomBytes(bytes));
 
 /** 48 random bits as 10 fixed-width lowercase base-36 digits, short enough for IDs and paths. */
-export const synchronousRandomToken = (): string =>
-  Fn.pipe(Number.parseInt(synchronousRandomHex(6), 16).toString(36), Str.padStart(10, "0"));
+export const synchronousRandomToken = (): string => Fn.pipe(Number.parseInt(synchronousRandomHex(6), 16).toString(36), Str.padStart(10, "0"));
 
 export const synchronousRandomUuid = (): string => {
   const bytes = randomBytes(16);

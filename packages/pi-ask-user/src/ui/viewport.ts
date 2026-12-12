@@ -28,10 +28,8 @@ export class DialogViewport {
     const direction = Fn.pipe(action, Str.endsWith("up")) ? -1 : 1;
     const distance = this.pending === "first" || this.pending === "last" ? 0 : (this.pending ?? 0);
     if (action === "first" || action === "last") this.pending = action;
-    else if (action === "full-page-up" || action === "full-page-down")
-      this.pending = distance + direction * Math.max(1, this.height - 2);
-    else if (action === "half-page-up" || action === "half-page-down")
-      this.pending = distance + direction * Math.max(1, Math.floor((this.height - 2) / 2));
+    else if (action === "full-page-up" || action === "full-page-down") this.pending = distance + direction * Math.max(1, this.height - 2);
+    else if (action === "half-page-up" || action === "half-page-down") this.pending = distance + direction * Math.max(1, Math.floor((this.height - 2) / 2));
     else return false;
     this.following = false;
     return true;
@@ -53,13 +51,7 @@ export class DialogViewport {
     if (focus >= this.offset + bodyHeight) this.offset = focus - bodyHeight + 1;
   }
 
-  render(
-    lines: readonly string[],
-    width: number,
-    height: number,
-    mode: "navigation" | "text-input",
-    feedback?: string,
-  ): string[] {
+  render(lines: readonly string[], width: number, height: number, mode: "navigation" | "text-input", feedback?: string): string[] {
     if (width < 1 || height < 1) return [];
     const h = Number.isFinite(height) ? Math.floor(height) : lines.length;
     this.height = h;
@@ -82,8 +74,7 @@ export class DialogViewport {
       const bounded = clipToWidth(clean, width, "");
       const marker = Fn.pipe(clean, Str.indexOf(CURSOR_MARKER));
       return Option.isSome(marker) && !Fn.pipe(bounded, Str.includes(CURSOR_MARKER))
-        ? CURSOR_MARKER +
-            clipToWidth(Fn.pipe(clean, Str.slice(marker.value + CURSOR_MARKER.length)), width, "")
+        ? CURSOR_MARKER + clipToWidth(Fn.pipe(clean, Str.slice(marker.value + CURSOR_MARKER.length)), width, "")
         : bounded;
     });
   }

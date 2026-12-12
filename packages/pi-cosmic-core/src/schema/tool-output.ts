@@ -6,10 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { freezeSnapshot } from "../projection.ts";
 
-export class ToolOutputSchemaError extends Schema.TaggedError<
-  ToolOutputSchemaError,
-  { readonly brand: unique symbol }
->()("ToolOutputSchemaError", {
+export class ToolOutputSchemaError extends Schema.TaggedError<ToolOutputSchemaError, { readonly brand: unique symbol }>()("ToolOutputSchemaError", {
   path: Schema.String,
   message: Schema.String,
 }) {}
@@ -27,21 +24,14 @@ const definitionName = (reference: string): string | undefined => {
   }
 };
 
-const checkReferences = (
-  node: JsonSchema.JsonSchema | ReadonlyArray<unknown>,
-  path: string,
-  definitions: JsonSchema.Definitions,
-): void => {
+const checkReferences = (node: JsonSchema.JsonSchema | ReadonlyArray<unknown>, path: string, definitions: JsonSchema.Definitions): void => {
   // @effect-diagnostics-next-line preferEffectRecord:off -- node may be an array; Rec.toEntries takes only records
   for (const [key, value] of Object.entries(node)) {
     const at = `${path}/${Fn.pipe(key, Str.replaceAll("~", "~0"), Str.replaceAll("/", "~1"))}`;
     if (key === "$ref" && Predicate.isString(value)) {
       const name = definitionName(value);
       if (name === undefined || !Rec.has(definitions, name)) {
-        throw ToolOutputSchemaError.make({
-          path: at,
-          message: `Output schema reference ${JSON.stringify(value)} is not a local definition.`,
-        });
+        throw ToolOutputSchemaError.make({ path: at, message: `Output schema reference ${JSON.stringify(value)} is not a local definition.` });
       }
     } else if (Predicate.isObjectOrArray(value)) {
       checkReferences(value, at, definitions);
@@ -49,14 +39,9 @@ const checkReferences = (
   }
 };
 
-export const toPiToolOutputSchema = (
-  schema: Schema.Constraint,
-): Readonly<JsonSchema.JsonSchema> => {
+export const toPiToolOutputSchema = (schema: Schema.Constraint): Readonly<JsonSchema.JsonSchema> => {
   const document = Schema.toJsonSchemaDocument(schema);
-  const root: JsonSchema.JsonSchema =
-    Rec.keys(document.definitions).length === 0
-      ? document.schema
-      : { ...document.schema, $defs: document.definitions };
+  const root: JsonSchema.JsonSchema = Rec.keys(document.definitions).length === 0 ? document.schema : { ...document.schema, $defs: document.definitions };
   checkReferences(root, "", document.definitions);
   return freezeSnapshot(root);
 };

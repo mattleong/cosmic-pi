@@ -1,9 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
-import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 import { canonicalizeWriterCwd, capacityError, writerConflictError } from "./admission.ts";
 import type { SubagentNestingPolicy } from "../config/schema.ts";
@@ -20,25 +18,8 @@ import {
   type SubagentError,
   SubagentProcessError,
 } from "./errors.ts";
-import {
-  runLock,
-  isCleanupOwed,
-  clearRunActivity,
-  commitRunInitialization,
-  completeRunInitialization,
-  installRecordScope,
-  type PendingInitializationSettlement,
-  snapshotRun,
-  type RunContext,
-  type RunRecord,
-} from "./internal.ts";
-import {
-  isResumableRunState,
-  isTerminalRunState,
-  SUBAGENT_ROOT_RUN_ID,
-  type SubagentRunView,
-  type SubagentControlExpectation,
-} from "./model.ts";
+import * as State from "./internal.ts";
+import { isResumableRunState, isTerminalRunState, SUBAGENT_ROOT_RUN_ID, type SubagentRunView, type SubagentControlExpectation } from "./model.ts";
 import type { RunNotificationDelivery } from "./notification-delivery.ts";
 import type { RunProcessInitializer } from "./process-lifecycle.ts";
 import type { WriterPoolLookup, WriterPools } from "./writer-pool.ts";
@@ -50,31 +31,17 @@ import { isStopInProgress } from "./tree.ts";
 import type { RunWorkspaceControl } from "./workspace-control.ts";
 import { requireControlExpectation } from "./control-admission.ts";
 
-const resumeStateError = (record: RunRecord): InvalidSubagentRequestError | undefined => {
+const resumeStateError = (record: State.RunRecord): InvalidSubagentRequestError | undefined => {
   const { id, state } = record.view;
-  if (record.evictionClaim)
-    return invalidRequest(
-      "resume_state_invalid",
-      `Subagent ${id} is being evicted by start admission and can no longer resume.`,
-    );
+  if (record.evictionClaim) return invalidRequest("resume_state_invalid", `Subagent ${id} is being evicted by start admission and can no longer resume.`);
   if (record.runStateReclaimState === "reclaimed")
-    return invalidRequest(
-      "resume_state_reclaimed",
-      `Subagent ${id} cannot resume because its private continuation state was already reclaimed.`,
-    );
-  if (!isResumableRunState(state))
-    return invalidRequest("resume_state_invalid", `Subagent ${id} cannot resume while ${state}.`);
+    return invalidRequest("resume_state_reclaimed", `Subagent ${id} cannot resume because its private continuation state was already reclaimed.`);
+  if (!isResumableRunState(state)) return invalidRequest("resume_state_invalid", `Subagent ${id} cannot resume while ${state}.`);
   // A finished run respawns from its session file only after its last process is gone.
-  if (
-    isTerminalRunState(state) &&
-    (record.process !== undefined || record.cleanupDisposition !== "confirmed")
-  )
+  if (isTerminalRunState(state) && (record.process !== undefined || record.cleanupDisposition !== "confirmed"))
     return invalidRequest(
       "resume_cleanup_unsettled",
-      withGuidanceClause(
-        `Subagent ${id} cleanup is not confirmed`,
-        "inspect it with agent_read before resuming.",
-      ),
+      withGuidanceClause(`Subagent ${id} cleanup is not confirmed`, "inspect it with agent_read before resuming."),
     );
   if (!hasCompletionGenerationCapacity(record))
     return invalidRequest(
@@ -89,25 +56,18 @@ export interface AgentMessageResume {
   /** The framed message, validated before framing, that becomes the next assignment. */
   readonly prompt: string;
   /** Records the message in the run's session events, in place of the parent's resume notice. */
-  readonly recordNoticeLocked: (record: RunRecord, now: number) => void;
+  readonly recordNoticeLocked: (record: State.RunRecord, now: number) => void;
 }
 
 interface ClaimedResume {
-  readonly record: RunRecord;
+  readonly record: State.RunRecord;
   readonly needsRespawn: boolean;
   readonly attemptToken: string;
 }
 
 interface RunResumeDependencies extends Pick<
-  RunContext,
-  | "ownerScope"
-  | "records"
-  | "withLock"
-  | "publish"
-  | "writerLeases"
-  | "requireRecord"
-  | "allocateAssignmentAttemptToken"
-  | "sendPeerNotices"
+  State.RunContext,
+  "ownerScope" | "records" | "withLock" | "publish" | "writerLeases" | "requireRecord" | "allocateAssignmentAttemptToken" | "sendPeerNotices"
 > {
   readonly writerPools: WriterPoolLookup & Pick<WriterPools, "joinLocked">;
   readonly currentNesting: Effect.Effect<SubagentNestingPolicy>;
@@ -138,21 +98,15 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
     sendPeerNotices,
     currentNesting,
   } = dependencies;
-  const locked = runLock(withLock);
+  const locked = State.runLock(withLock);
 
   const waitForRunCleanup = Effect.fn("SubagentResume.waitForRunCleanup")(
     function* (id: string) {
       const cleanupSettlement = yield* withLock(
-        Effect.map(requireRecord(id), (record) =>
-          isCleanupOwed(record) ? record.cleanupSettlement : undefined,
-        ),
+        Effect.map(requireRecord(id), (record) => (State.isCleanupOwed(record) ? record.cleanupSettlement : undefined)),
       );
       if (cleanupSettlement && (yield* Deferred.await(cleanupSettlement)) !== "confirmed")
-        return yield* processError(
-          "resume",
-          "cleanup_unconfirmed",
-          `Subagent ${id} cleanup could not be confirmed; resume remains blocked for this session.`,
-        );
+        return yield* processError("resume", "cleanup_unconfirmed", `Subagent ${id} cleanup could not be confirmed; resume remains blocked for this session.`);
       return undefined;
     },
     (effect, id) =>
@@ -163,19 +117,13 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
             processError(
               "resume",
               "cleanup_timeout",
-              withGuidanceClause(
-                `Subagent ${id} cleanup did not finish within 10 seconds`,
-                "inspect it with agent_read before retrying resume.",
-              ),
+              withGuidanceClause(`Subagent ${id} cleanup did not finish within 10 seconds`, "inspect it with agent_read before retrying resume."),
             ),
           ),
       }),
   );
 
-  const settlePendingInitialization = (
-    record: RunRecord,
-    pending: PendingInitializationSettlement,
-  ) =>
+  const settlePendingInitialization = (record: State.RunRecord, pending: State.PendingInitializationSettlement) =>
     pending.state === "failed"
       ? settlement.failRun(record, pending.error ?? "Subagent failed while resuming.")
       : settlement.settle(record, pending.state, pending.error);
@@ -190,80 +138,50 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
     ): Effect.fn.Return<SubagentRunView, SubagentError> {
       const record = claimed.record;
       if (claimed.needsRespawn) {
-        const nextScope = yield* Scope.make();
-        const nextCleanupSettlement = yield* Deferred.make<"confirmed" | "quarantined">();
-        const installed = yield* locked.gen(function* () {
-          if (
-            record.stoppedByParent ||
-            record.view.state !== "starting" ||
-            record.process !== undefined
-          )
-            return false;
-          const writerPool = record.canonicalWriterCwd
-            ? yield* writerPools.joinLocked(record.canonicalWriterCwd, record.view.id)
-            : undefined;
-          installRecordScope(record, nextScope, nextCleanupSettlement);
+        yield* locked.gen(function* () {
+          if (record.stoppedByParent || record.view.state !== "starting" || record.process !== undefined)
+            return yield* invalidRequest("resume_cancelled", `Subagent ${id} stopped before its session could be restored.`);
+          record.writerPool = record.canonicalWriterCwd ? yield* writerPools.joinLocked(record.canonicalWriterCwd, record.view.id) : undefined;
+          State.installRecordScope(record);
           record.view = { ...record.view, cleanup: undefined };
-          record.writerPool = writerPool;
-          return true;
+          return undefined;
         });
-        if (!installed) {
-          yield* Scope.close(nextScope, Exit.void);
-          return yield* invalidRequest(
-            "resume_cancelled",
-            `Subagent ${id} stopped before its session could be restored.`,
-          );
-        }
         const state = yield* initializeProcess(record);
         const committed = yield* locked.gen(function* () {
           if (record.view.state !== "starting") return undefined;
-          const pendingSettlement = commitRunInitialization(record, state);
+          const pendingSettlement = State.commitRunInitialization(record, state);
           yield* publish;
           return pendingSettlement;
         });
         if (committed)
           return yield* settlePendingInitialization(record, committed).pipe(
-            Effect.tap(() =>
-              committed.state === "failed" ? closeRecordScope(record) : Effect.void,
-            ),
+            Effect.tap(() => (committed.state === "failed" ? closeRecordScope(record) : Effect.void)),
           );
       }
       const issued = yield* assignment.submitPrompt(record, prompt, "resume", claimed.attemptToken);
       const view = yield* locked.gen(function* () {
-        if (issued.state !== "running") return snapshotRun(record);
+        if (issued.state !== "running") return State.snapshotRun(record);
         if (agentMessage) agentMessage.recordNoticeLocked(record, now);
         else record.view = userNotice(record.view, "Resume", prompt, now);
         yield* publish;
-        return snapshotRun(record);
+        return State.snapshotRun(record);
       });
       if (view.state !== "running" && !isTerminalRunState(view.state))
-        return yield* SubagentProcessError.make({
-          operation: "resume",
-          message: view.error ?? `Subagent ${id} stopped before resume completed.`,
-        });
+        return yield* SubagentProcessError.make({ operation: "resume", message: view.error ?? `Subagent ${id} stopped before resume completed.` });
       yield* sendPeerNotices;
       return view;
     },
     (effect, _id, claimed) =>
       Effect.tapError(effect, (error) =>
         locked
-          .sync(() => completeRunInitialization(claimed.record))
+          .sync(() => State.completeRunInitialization(claimed.record))
           .pipe(
             Effect.flatMap((pending) => {
-              if (
-                !Predicate.isTagged(error, "SubagentProcessError") ||
-                error.code !== "resume_outcome_uncertain"
-              )
-                return settlement
-                  .failRun(claimed.record, errorText(error))
-                  .pipe(Effect.andThen(closeRecordScope(claimed.record)));
+              if (!Predicate.isTagged(error, "SubagentProcessError") || error.code !== "resume_outcome_uncertain")
+                return settlement.failRun(claimed.record, errorText(error)).pipe(Effect.andThen(closeRecordScope(claimed.record)));
               return pending
                 ? settlePendingInitialization(claimed.record, pending)
-                : assignment.retainUncertainAssignment(
-                    claimed.record,
-                    claimed.attemptToken,
-                    errorText(error),
-                  );
+                : assignment.retainUncertainAssignment(claimed.record, claimed.attemptToken, errorText(error));
             }),
             Effect.asVoid,
           ),
@@ -283,20 +201,13 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
         assignment: record.assignment,
         process: record.process,
         cwd: record.launch.cwd,
-        validateCwd:
-          record.view.writeIntent === "writer" &&
-          record.process === undefined &&
-          isResumableRunState(record.view.state),
+        validateCwd: record.view.writeIntent === "writer" && record.process === undefined && isResumableRunState(record.view.state),
       })),
     );
-    const currentCwd = candidate.validateCwd
-      ? yield* canonicalizeWriterCwd(writerLeases, candidate.cwd)
-      : undefined;
+    const currentCwd = candidate.validateCwd ? yield* canonicalizeWriterCwd(writerLeases, candidate.cwd) : undefined;
     const prompt =
       agentMessage?.prompt ??
-      (message !== undefined && Str.trim(message)
-        ? yield* validateMessageText(message)
-        : "Continue the assigned task from the current session state.");
+      (message !== undefined && Str.trim(message) ? yield* validateMessageText(message) : "Continue the assigned task from the current session state.");
     return yield* runSessionOwned(
       ownerScope,
       Effect.gen(function* () {
@@ -310,20 +221,14 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
             selected.process !== candidate.process ||
             selected.launch.cwd !== candidate.cwd
           )
-            return yield* invalidRequest(
-              "resume_state_invalid",
-              `Subagent ${id} changed while resume was being prepared.`,
-            );
+            return yield* invalidRequest("resume_state_invalid", `Subagent ${id} changed while resume was being prepared.`);
           const stateFailure = resumeStateError(selected);
           if (stateFailure) return yield* stateFailure;
           // An explicit stop of a subtree outranks agent messages until it finishes.
           if (agentMessage && isStopInProgress(records, selected))
             return yield* agentMessageRefusal(
               "agent_unavailable",
-              withGuidanceClause(
-                `Agent ${id} is being stopped with its subtree`,
-                "send again once the stop finishes.",
-              ),
+              withGuidanceClause(`Agent ${id} is being stopped with its subtree`, "send again once the stop finishes."),
             );
           const needsRespawn = selected.process === undefined;
           if (needsRespawn && !selected.launch.resumeToken)
@@ -337,34 +242,15 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
           if (selected.view.writeIntent === "writer") {
             const canonicalCwd = selected.canonicalWriterCwd;
             if (!canonicalCwd)
-              return yield* invalidRequest(
-                "writer_cwd_canonicalization_missing",
-                `Subagent ${id} has no canonical writer cwd ownership evidence.`,
-              );
-            if (
-              needsRespawn &&
-              (currentCwd?.filesystemIdentity !== canonicalCwd.filesystemIdentity ||
-                currentCwd.digest !== canonicalCwd.digest)
-            )
-              return yield* invalidRequest(
-                "writer_cwd_identity_changed",
-                `Subagent ${id} cannot resume because its writer directory identity changed.`,
-              );
+              return yield* invalidRequest("writer_cwd_canonicalization_missing", `Subagent ${id} has no canonical writer cwd ownership evidence.`);
+            if (needsRespawn && (currentCwd?.filesystemIdentity !== canonicalCwd.filesystemIdentity || currentCwd.digest !== canonicalCwd.digest))
+              return yield* invalidRequest("writer_cwd_identity_changed", `Subagent ${id} cannot resume because its writer directory identity changed.`);
             const writerFailure = writerConflictError(records, writerPools, canonicalCwd, selected);
             if (writerFailure) return yield* writerFailure;
           }
           if (needsRespawn) {
             const parentRunId = selected.view.parentRunId ?? SUBAGENT_ROOT_RUN_ID;
-            const capacityFailure = capacityError(
-              records,
-              parentRunId,
-              yield* currentNesting,
-              selected,
-              {
-                direct: workspaces.heldLaunchSlots(parentRunId),
-                tree: workspaces.heldLaunchSlots(),
-              },
-            );
+            const capacityFailure = capacityError(records, parentRunId, yield* currentNesting, selected, workspaces.heldLaunchSlots(parentRunId));
             if (capacityFailure) return yield* capacityFailure;
           }
           const attemptToken = allocateAssignmentAttemptToken();
@@ -373,17 +259,12 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
           selected.backendFailure = undefined;
           selected.pauseRequested = false;
           selected.pauseOutcome = undefined;
-          clearRunActivity(selected);
+          State.clearRunActivity(selected);
           selected.notificationGeneration += 1;
           delivery.discardQuestionLocked(selected.view.id);
           selected.replyPendingRequestId = undefined;
-          selected.initialization = needsRespawn
-            ? { settled: yield* Deferred.make<void>() }
-            : undefined;
-          beginNextAssignmentLocked(selected, attemptToken, now, {
-            question: undefined,
-            currentTool: undefined,
-          });
+          selected.initialization = needsRespawn ? { settled: yield* Deferred.make<void>() } : undefined;
+          beginNextAssignmentLocked(selected, attemptToken, now);
           invalidateWorkspace();
           yield* publish;
           return { record: selected, needsRespawn, attemptToken };
@@ -394,7 +275,5 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
     );
   });
 
-  return {
-    resume,
-  };
+  return { resume };
 }

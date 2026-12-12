@@ -7,12 +7,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import { localPiBackendDriver } from "../../../src/backend/local-pi.ts";
-import type {
-  BackendDriver,
-  BackendCleanupVerifier,
-  BackendEvent,
-  BackendLaunchRequest,
-} from "../../../src/backend/model.ts";
+import type { BackendDriver, BackendCleanupVerifier, BackendEvent, BackendLaunchRequest } from "../../../src/backend/model.ts";
 import { SubagentBackendRegistry } from "../../../src/backend/service.ts";
 import {
   WriterLeaseConflictError,
@@ -25,31 +20,16 @@ import { resolveSubagentConfig } from "../../../src/config/options.ts";
 import { decodeSubagentConfig, subagentConfigDecoder } from "../../../src/config/schema.ts";
 import { subagentProfileServiceLayerFor } from "../../../src/profiles/service.ts";
 import type { LocalPiParentControl, RpcCommand } from "../../../src/backend/local-pi-protocol.ts";
-import {
-  ChildProcess,
-  type ChildLaunchRequest,
-  type ChildProcessHandle,
-  type ChildWireEvent,
-} from "../../../src/boundary/child-process.ts";
+import { ChildProcess, type ChildLaunchRequest, type ChildProcessHandle, type ChildWireEvent } from "../../../src/boundary/child-process.ts";
 import type { OversizedLine } from "../../../src/boundary/bounded-line-parser.ts";
 import { exceedsProcessLine, oversizedLine } from "../../support/oversized-line.ts";
 import type { ProcessExit } from "../../../src/boundary/process-transport.ts";
 import { runNotFound, SubagentProcessError } from "../../../src/run/errors.ts";
-import {
-  type StartSubagentRequest,
-  type SubagentProjection,
-  type SubagentCleanupDiagnostic,
-  type SubagentRunView,
-} from "../../../src/run/model.ts";
+import { type StartSubagentRequest, type SubagentProjection, type SubagentCleanupDiagnostic, type SubagentRunView } from "../../../src/run/model.ts";
 import type { ProfileRouteContinuation } from "../../../src/profiles/model.ts";
 import { profileCandidate } from "../../fixtures/profiles.ts";
 import type { SubagentNotification } from "../../../src/boundary/host-notifier.ts";
-import {
-  SubagentService,
-  type SubagentAwaitUntil,
-  type SubagentServiceContract,
-  type SubagentServiceOptions,
-} from "../../../src/run/service.ts";
+import { SubagentService, type SubagentAwaitUntil, type SubagentServiceContract, type SubagentServiceOptions } from "../../../src/run/service.ts";
 import { type JsonObject } from "pi-cosmic-core";
 import { yieldUntil, provideBuiltLayer } from "pi-cosmic-core/testing";
 import * as Arr from "effect/Array";
@@ -59,39 +39,25 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 export const withService = <Eff extends Effect.Effect<unknown, unknown, unknown>, A, ROut, LE, LR>(
   layer: Layer.Layer<ROut, LE, LR>,
   body: (service: SubagentServiceContract) => Generator<Eff, A, never>,
-) =>
-  SubagentService.use((service) => Effect.gen(() => body(service))).pipe(
-    Effect.scoped,
-    provideBuiltLayer(layer),
-  );
+) => SubagentService.use((service) => Effect.gen(() => body(service))).pipe(Effect.scoped, provideBuiltLayer(layer));
 
 export const awaitObservations = (
   service: SubagentServiceContract,
   ids: ReadonlyArray<string>,
   until: SubagentAwaitUntil = "all_finished",
-  onUpdate?: (
-    runs: ReadonlyArray<SubagentRunView>,
-    projection?: ReadonlyArray<SubagentRunView>,
-  ) => void,
+  onUpdate?: (runs: ReadonlyArray<SubagentRunView>, projection?: ReadonlyArray<SubagentRunView>) => void,
 ) =>
   service.withAwaitTerminalObservations(ids, until, onUpdate, (observations) =>
     service
-      .consumeCompletions(
-        Arr.flatMap(observations, (observation) =>
-          observation.completionReceipt ? [observation.completionReceipt] : [],
-        ),
-      )
+      .consumeCompletions(Arr.flatMap(observations, (observation) => (observation.completionReceipt ? [observation.completionReceipt] : [])))
       .pipe(Effect.as(observations)),
   );
 
 export const awaitRuns = (...args: Parameters<typeof awaitObservations>) =>
-  awaitObservations(...args).pipe(
-    Effect.map((observations) => Arr.map(observations, (observation) => observation.run)),
-  );
+  awaitObservations(...args).pipe(Effect.map((observations) => Arr.map(observations, (observation) => observation.run)));
 
 /** Every run's projected view; reading never claims or consumes a report. */
-export const runViews = (service: SubagentServiceContract) =>
-  service.projection.pipe(Effect.map((projection) => projection.runs));
+export const runViews = (service: SubagentServiceContract) => service.projection.pipe(Effect.map((projection) => projection.runs));
 
 /** One run's projected view; reading never claims or consumes its report. */
 export const runView = (service: SubagentServiceContract, id: string) =>
@@ -112,19 +78,13 @@ export const latestProjectedRun = (projections: ReadonlyArray<SubagentProjection
 export const waitForCompleted = (service: SubagentServiceContract, id: string) =>
   Effect.gen(function* () {
     for (let attempt = 0; attempt < 200; attempt++) {
-      if (Arr.some(yield* runViews(service), (run) => run.id === id && run.state === "completed"))
-        return undefined;
+      if (Arr.some(yield* runViews(service), (run) => run.id === id && run.state === "completed")) return undefined;
       yield* Effect.yieldNow;
     }
     return yield* Effect.die(new Error("Run did not complete before the delivery clock advance."));
   });
 
-export const completeLocalRun = (
-  service: SubagentServiceContract,
-  control: FakeChildControl,
-  runId: string,
-  text?: string,
-) =>
+export const completeLocalRun = (service: SubagentServiceContract, control: FakeChildControl, runId: string, text?: string) =>
   Effect.gen(function* () {
     control.settle(text);
     yield* waitForCompleted(service, runId);
@@ -132,11 +92,7 @@ export const completeLocalRun = (
   });
 
 export const acknowledgeCompletions = (notification: SubagentNotification) =>
-  notification.type === "completed"
-    ? {
-        deliveredCompletionKeys: Arr.map(notification.runs, (run) => `${run.id}:${run.generation}`),
-      }
-    : undefined;
+  notification.type === "completed" ? { deliveredCompletionKeys: Arr.map(notification.runs, (run) => `${run.id}:${run.generation}`) } : undefined;
 
 /** Yields `turns` times so forked fibers can reach their next suspension. */
 export const yieldTurns = (turns: number) =>
@@ -146,24 +102,18 @@ export const yieldTurns = (turns: number) =>
 
 /** The final texts of every completion delivered to the root, in delivery order. */
 export const reportsAtRoot = (notifications: ReadonlyArray<SubagentNotification>) =>
-  Arr.flatMap(notifications, (notification) =>
-    notification.type === "completed" ? Arr.map(notification.runs, (run) => run.finalText) : [],
-  );
+  Arr.flatMap(notifications, (notification) => (notification.type === "completed" ? Arr.map(notification.runs, (run) => run.finalText) : []));
 
 // A steering prompt carries guidance, so tests address it apart from the assignment prompt.
 type FakeCommandType = RpcCommand["type"] | "steer";
 
 type GuidanceDisposition = "started" | "queued" | "handled";
 
-const commandType = (command: RpcCommand): FakeCommandType =>
-  command.type === "prompt" && command.streamingBehavior === "steer" ? "steer" : command.type;
+const commandType = (command: RpcCommand): FakeCommandType => (command.type === "prompt" && command.streamingBehavior === "steer" ? "steer" : command.type);
 
 type RpcWireValue = Extract<ChildWireEvent, { readonly type: "rpc_message" }>["value"];
 type IpcWireValue = Extract<ChildWireEvent, { readonly type: "parent_contact" }>["value"];
-type IpcControlOf<T extends LocalPiParentControl["type"]> = Extract<
-  LocalPiParentControl,
-  { readonly type: T }
->;
+type IpcControlOf<T extends LocalPiParentControl["type"]> = Extract<LocalPiParentControl, { readonly type: T }>;
 
 interface FakeCleanupControl {
   readonly fail: (diagnostic: SubagentCleanupDiagnostic) => void;
@@ -195,10 +145,7 @@ const cleanupFixture = () => {
   const verifier: BackendCleanupVerifier = {
     canVerify: () => true,
     diagnostic: (reason) =>
-      (Cause.isDieReason(reason) && reason.defect === failure) ||
-      (Cause.isFailReason(reason) && reason.error === failure)
-        ? diagnostic
-        : undefined,
+      (Cause.isDieReason(reason) && reason.defect === failure) || (Cause.isFailReason(reason) && reason.error === failure) ? diagnostic : undefined,
     verify: Effect.gen(function* () {
       verifications += 1;
       if (gate) yield* Deferred.await(gate);
@@ -218,10 +165,7 @@ export interface FakeChildControl {
   readonly terminations: Array<"graceful" | "force">;
   readonly released: () => number;
   readonly sent: (type: FakeCommandType) => boolean;
-  readonly sentIpc: <T extends LocalPiParentControl["type"]>(
-    type: T,
-    matches?: (message: IpcControlOf<T>) => boolean,
-  ) => boolean;
+  readonly sentIpc: <T extends LocalPiParentControl["type"]>(type: T, matches?: (message: IpcControlOf<T>) => boolean) => boolean;
   readonly commandTypes: (...only: FakeCommandType[]) => FakeCommandType[];
   readonly settle: (text?: string) => void;
   readonly failNextIpc: (code: string) => void;
@@ -233,10 +177,7 @@ export interface FakeChildControl {
   /** The child receives the next command of `type` but never answers it. */
   readonly dropNextResponse: (type: FakeCommandType) => void;
   readonly answerNextGuidance: (disposition: GuidanceDisposition) => void;
-  readonly gateNextIpcType: (
-    type: LocalPiParentControl["type"],
-    gate: Deferred.Deferred<void>,
-  ) => void;
+  readonly gateNextIpcType: (type: LocalPiParentControl["type"], gate: Deferred.Deferred<void>) => void;
   readonly gateRelease: (gate: Deferred.Deferred<void>) => void;
   readonly beforeNextResponse: (type: FakeCommandType, value: RpcWireValue) => void;
   readonly offer: (value: RpcWireValue) => void;
@@ -244,10 +185,7 @@ export interface FakeChildControl {
   readonly sessionEntries: Array<{ readonly id: string } & { readonly [key: string]: Schema.Json }>;
   readonly offerIpc: (value: IpcWireValue) => void;
   readonly offerOversizedLine: (line: OversizedLine) => void;
-  readonly exit: (
-    exitCode?: number | null,
-    diagnostic?: { readonly stderr?: string; readonly signal?: string },
-  ) => void;
+  readonly exit: (exitCode?: number | null, diagnostic?: { readonly stderr?: string; readonly signal?: string }) => void;
   readonly failExit: (message: string) => void;
 }
 
@@ -257,10 +195,7 @@ const isIpcControl =
     message.type === type;
 
 const takeFirst = <A>(entries: A[], matches: (entry: A) => boolean): A | undefined =>
-  Option.match(Arr.findFirstIndex(entries, matches), {
-    onNone: () => undefined,
-    onSome: (index) => entries.splice(index, 1)[0],
-  });
+  Option.match(Arr.findFirstIndex(entries, matches), { onNone: () => undefined, onSome: (index) => entries.splice(index, 1)[0] });
 
 export function fakeChildLayer(
   beforeSpawn: Effect.Effect<void> = Effect.void,
@@ -271,16 +206,8 @@ export function fakeChildLayer(
     readonly reclaimGate?: Deferred.Deferred<void> | undefined;
     /** The session file every child reports; transcript tests write it. */
     readonly sessionFile?: string | undefined;
-    readonly initialFailures?: ReadonlyArray<{
-      readonly spawnIndex: number;
-      readonly type: FakeCommandType;
-      readonly error: string;
-    }>;
-    readonly initialSendGates?: ReadonlyArray<{
-      readonly spawnIndex: number;
-      readonly type: FakeCommandType;
-      readonly gate: Deferred.Deferred<void>;
-    }>;
+    readonly initialFailures?: ReadonlyArray<{ readonly spawnIndex: number; readonly type: FakeCommandType; readonly error: string }>;
+    readonly initialSendGates?: ReadonlyArray<{ readonly spawnIndex: number; readonly type: FakeCommandType; readonly gate: Deferred.Deferred<void> }>;
   } = {},
 ) {
   const controls: FakeChildControl[] = [];
@@ -299,10 +226,7 @@ export function fakeChildLayer(
     messageCount: 0,
     pendingMessageCount: 0,
   };
-  const stateData = {
-    ...sessionState,
-    sessionFile: options.sessionFile ?? "/tmp/child-session.jsonl",
-  };
+  const stateData = { ...sessionState, sessionFile: options.sessionFile ?? "/tmp/child-session.jsonl" };
   const layer: Layer.Layer<ChildProcess> = Layer.succeed(ChildProcess, {
     reclaimRunState: ({ runId }) =>
       Effect.gen(function* () {
@@ -327,37 +251,23 @@ export function fakeChildLayer(
           const sessionEntries: FakeChildControl["sessionEntries"] = [];
           const entriesReply = (since: string | undefined) => {
             const cursor = Arr.findFirstIndex(sessionEntries, (entry) => entry.id === since);
-            return {
-              entries: sessionEntries.slice(Option.getOrElse(cursor, () => -1) + 1),
-              leafId: sessionEntries.at(-1)?.id ?? null,
-            };
+            return { entries: sessionEntries.slice(Option.getOrElse(cursor, () => -1) + 1), leafId: sessionEntries.at(-1)?.id ?? null };
           };
           const ipc: LocalPiParentControl[] = [];
           const terminations: Array<"graceful" | "force"> = [];
           const cleanup = cleanupFixture();
           let releaseCount = 0;
           let releaseGate: Deferred.Deferred<void> | undefined;
-          const forSpawn = <A extends { readonly spawnIndex: number }>(
-            initial: ReadonlyArray<A> = [],
-          ) => Arr.filter(initial, (entry) => entry.spawnIndex === spawnIndex);
-          const failures: Array<{ readonly type: FakeCommandType; readonly error: string }> =
-            forSpawn(options.initialFailures);
+          const forSpawn = <A extends { readonly spawnIndex: number }>(initial: ReadonlyArray<A> = []) =>
+            Arr.filter(initial, (entry) => entry.spawnIndex === spawnIndex);
+          const failures: Array<{ readonly type: FakeCommandType; readonly error: string }> = forSpawn(options.initialFailures);
           const dropped: FakeCommandType[] = remainingInitialStateDrops > 0 ? ["get_state"] : [];
           const ipcFailures: string[] = [];
           if (remainingInitialStateDrops > 0) remainingInitialStateDrops -= 1;
-          const sendGates: Array<{
-            readonly type: FakeCommandType;
-            readonly gate: Deferred.Deferred<void>;
-          }> = forSpawn(options.initialSendGates);
-          const ipcGates: Array<{
-            readonly type: LocalPiParentControl["type"];
-            readonly gate: Deferred.Deferred<void>;
-          }> = [];
+          const sendGates: Array<{ readonly type: FakeCommandType; readonly gate: Deferred.Deferred<void> }> = forSpawn(options.initialSendGates);
+          const ipcGates: Array<{ readonly type: LocalPiParentControl["type"]; readonly gate: Deferred.Deferred<void> }> = [];
           const guidanceDispositions: GuidanceDisposition[] = [];
-          const beforeResponses: Array<{
-            readonly type: FakeCommandType;
-            readonly value: RpcWireValue;
-          }> = [];
+          const beforeResponses: Array<{ readonly type: FakeCommandType; readonly value: RpcWireValue }> = [];
 
           const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
           let cost = 0;
@@ -373,11 +283,7 @@ export function fakeChildLayer(
                   cacheRead: Schema.optional(usageToken),
                   cacheWrite: Schema.optional(usageToken),
                   totalTokens: Schema.optional(usageToken),
-                  cost: Schema.optional(
-                    Schema.Struct({
-                      total: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
-                    }),
-                  ),
+                  cost: Schema.optional(Schema.Struct({ total: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))) })),
                 }),
               ),
             }),
@@ -395,18 +301,11 @@ export function fakeChildLayer(
             }
             return Queue.offerUnsafe(events, { type: "rpc_message", value });
           };
-          const offerIpc = (value: IpcWireValue) =>
-            Queue.offerUnsafe(events, { type: "parent_contact", value });
+          const offerIpc = (value: IpcWireValue) => Queue.offerUnsafe(events, { type: "parent_contact", value });
           let lostNotificationAcks = 0;
           let refusedNotifications = 0;
           const emitNormalIpcAck = (message: LocalPiParentControl) => {
-            if (message.type === "parent_reply")
-              offerIpc({
-                channel: "pi-subagents",
-                type: "parent_reply_ack",
-                requestId: message.ackId,
-                ok: true,
-              });
+            if (message.type === "parent_reply") offerIpc({ channel: "pi-subagents", type: "parent_reply_ack", requestId: message.ackId, ok: true });
             if (message.type === "proxy_notification") {
               if (lostNotificationAcks > 0) {
                 lostNotificationAcks -= 1;
@@ -414,35 +313,20 @@ export function fakeChildLayer(
               }
               const refused = refusedNotifications > 0;
               if (refused) refusedNotifications -= 1;
-              offerIpc({
-                channel: "pi-subagents",
-                type: "proxy_notification_ack",
-                requestId: message.requestId,
-                ok: !refused,
-              });
+              offerIpc({ channel: "pi-subagents", type: "proxy_notification_ack", requestId: message.requestId, ok: !refused });
             }
-            if (message.type === "turn_input_barrier")
-              offerIpc({
-                channel: "pi-subagents",
-                type: "turn_input_barrier_ack",
-                requestId: message.requestId,
-              });
+            if (message.type === "turn_input_barrier") offerIpc({ channel: "pi-subagents", type: "turn_input_barrier_ack", requestId: message.requestId });
           };
-          const offerOversizedLine = (line: OversizedLine) =>
-            Queue.offerUnsafe(events, { type: "oversized_line", ...line });
+          const offerOversizedLine = (line: OversizedLine) => Queue.offerUnsafe(events, { type: "oversized_line", ...line });
           // A reply reaches the parent as the transport carries it, summarized past the line limit.
-          const offerReply = (value: RpcWireValue) =>
-            exceedsProcessLine(value) ? offerOversizedLine(oversizedLine(value)) : offer(value);
+          const offerReply = (value: RpcWireValue) => (exceedsProcessLine(value) ? offerOversizedLine(oversizedLine(value)) : offer(value));
           const exit: FakeChildControl["exit"] = (exitCode = 0, diagnostic = {}) => {
             Queue.endUnsafe(events);
             Deferred.doneUnsafe(exited, Effect.succeed({ exitCode, stderr: "", ...diagnostic }));
           };
           const failExit = (message: string) => {
             Queue.endUnsafe(events);
-            Deferred.doneUnsafe(
-              exited,
-              Effect.fail(SubagentProcessError.make({ operation: "await exit from", message })),
-            );
+            Deferred.doneUnsafe(exited, Effect.fail(SubagentProcessError.make({ operation: "await exit from", message })));
           };
           const handle: ChildProcessHandle = {
             cleanupVerifier: cleanup.verifier,
@@ -453,43 +337,26 @@ export function fakeChildLayer(
             send: (command) =>
               Effect.gen(function* () {
                 commands.push(command);
-                const forCommand = (entry: { readonly type: FakeCommandType }) =>
-                  entry.type === commandType(command);
+                const forCommand = (entry: { readonly type: FakeCommandType }) => entry.type === commandType(command);
                 const gate = takeFirst(sendGates, forCommand)?.gate;
                 if (gate) yield* Deferred.await(gate);
                 const before = takeFirst(beforeResponses, forCommand);
                 if (before) offer(before.value);
-                if (takeFirst(dropped, (type) => type === commandType(command)) !== undefined)
-                  return undefined;
+                if (takeFirst(dropped, (type) => type === commandType(command)) !== undefined) return undefined;
                 const failure = takeFirst(failures, forCommand);
                 offerReply(
                   failure
-                    ? {
-                        type: "response",
-                        ...(command.id !== undefined && { id: command.id }),
-                        command: command.type,
-                        success: false,
-                        error: failure.error,
-                      }
+                    ? { type: "response", ...(command.id !== undefined && { id: command.id }), command: command.type, success: false, error: failure.error }
                     : {
                         type: "response",
                         ...(command.id !== undefined && { id: command.id }),
                         command: command.type,
                         success: true,
                         ...(command.type === "get_state" && { data: stateData }),
-                        ...(command.type === "get_session_stats" && {
-                          data: { tokens: { ...tokens }, cost },
-                        }),
-                        ...(command.type === "get_entries" && {
-                          data: entriesReply(command.since),
-                        }),
+                        ...(command.type === "get_session_stats" && { data: { tokens: { ...tokens }, cost } }),
+                        ...(command.type === "get_entries" && { data: entriesReply(command.since) }),
                         ...(command.type === "prompt" && {
-                          data: {
-                            disposition:
-                              commandType(command) === "steer"
-                                ? (guidanceDispositions.shift() ?? "queued")
-                                : "started",
-                          },
+                          data: { disposition: commandType(command) === "steer" ? (guidanceDispositions.shift() ?? "queued") : "started" },
                         }),
                       },
                 );
@@ -500,15 +367,8 @@ export function fakeChildLayer(
                 ipc.push(message);
                 const ipcFailure = ipcFailures.shift();
                 if (ipcFailure)
-                  return yield* SubagentProcessError.make({
-                    operation: "send IPC message to",
-                    code: ipcFailure,
-                    message: "Fixture IPC outcome.",
-                  });
-                const gate = takeFirst(
-                  ipcGates,
-                  (candidate) => candidate.type === message.type,
-                )?.gate;
+                  return yield* SubagentProcessError.make({ operation: "send IPC message to", code: ipcFailure, message: "Fixture IPC outcome." });
+                const gate = takeFirst(ipcGates, (candidate) => candidate.type === message.type)?.gate;
                 if (gate) yield* Deferred.await(gate);
                 emitNormalIpcAck(message);
                 return undefined;
@@ -523,8 +383,7 @@ export function fakeChildLayer(
             terminations,
             released: () => releaseCount,
             sent: (type) => Arr.some(commands, (command) => commandType(command) === type),
-            sentIpc: (type, matches = () => true) =>
-              Arr.some(Arr.filter(ipc, isIpcControl(type)), matches),
+            sentIpc: (type, matches = () => true) => Arr.some(Arr.filter(ipc, isIpcControl(type)), matches),
             commandTypes: (...only) =>
               Arr.flatMap(commands, (command) => {
                 const type = commandType(command);
@@ -622,18 +481,9 @@ export function fakeWriterLeaseLayer(
     acquire: ({ cwd, runId }) => {
       if (remainingAcquireFailures > 0) {
         remainingAcquireFailures -= 1;
-        return Effect.fail(
-          WriterLeaseConflictError.make({
-            reason: "live",
-            message: "Fixture cross-process writer conflict.",
-          }),
-        );
+        return Effect.fail(WriterLeaseConflictError.make({ reason: "live", message: "Fixture cross-process writer conflict." }));
       }
-      const lease: WriterLease = {
-        canonicalCwd: cwd.path,
-        filesystemIdentityDigest: cwd.digest,
-        runId,
-      };
+      const lease: WriterLease = { canonicalCwd: cwd.path, filesystemIdentityDigest: cwd.digest, runId };
       const acquire = Effect.gen(function* () {
         options.onAcquireStarted?.();
         if (options.acquireGate) yield* Deferred.await(options.acquireGate);
@@ -641,30 +491,19 @@ export function fakeWriterLeaseLayer(
         options.onAcquire?.(lease);
         return lease;
       });
-      return options.acquireUninterruptible
-        ? acquire.pipe(Effect.uninterruptible)
-        : acquire.pipe(Effect.interruptible);
+      return options.acquireUninterruptible ? acquire.pipe(Effect.uninterruptible) : acquire.pipe(Effect.interruptible);
     },
     markSpawnStarted: (lease) =>
       Effect.gen(function* () {
         counts.mark += 1;
         options.onMark?.(lease);
-        if (options.failMark)
-          return yield* WriterLeaseMarkError.make({
-            message: "Fixture spawn-started mark failed ambiguously.",
-          });
+        if (options.failMark) return yield* WriterLeaseMarkError.make({ message: "Fixture spawn-started mark failed ambiguously." });
         return lease;
       }),
     release: (lease) => {
       counts.release += 1;
       options.onRelease?.(lease);
-      return options.failRelease
-        ? Effect.fail(
-            WriterLeaseReleaseError.make({
-              message: "Fixture writer-lease release could not be confirmed.",
-            }),
-          )
-        : Effect.void;
+      return options.failRelease ? Effect.fail(WriterLeaseReleaseError.make({ message: "Fixture writer-lease release could not be confirmed." })) : Effect.void;
     },
   });
 }
@@ -673,9 +512,7 @@ export function fakeWriterLeaseLayer(
 // filesystem I/O, so polling a forked start stays deterministic.
 const localPiBackendRegistryLayer = Layer.effect(
   SubagentBackendRegistry,
-  ChildProcess.use((childProcesses) =>
-    Effect.succeed(localPiBackendDriver(childProcesses, Effect.void)),
-  ),
+  ChildProcess.use((childProcesses) => Effect.succeed(localPiBackendDriver(childProcesses, Effect.void))),
 );
 
 const layerOver = <R>(
@@ -724,9 +561,7 @@ export function fakeEventBackendLayer(
           const prompts: string[] = [];
           const assignmentEpochs: number[] = [];
           const terminations: Array<"graceful" | "force"> = [];
-          const startGates: Array<Deferred.Deferred<void>> = options.initialStartGate
-            ? [options.initialStartGate]
-            : [];
+          const startGates: Array<Deferred.Deferred<void>> = options.initialStartGate ? [options.initialStartGate] : [];
           let releaseCount = 0;
           let assignmentEpoch = 0;
           const offer: FakeEventBackendControl["offer"] = (event) => {
@@ -739,12 +574,7 @@ export function fakeEventBackendLayer(
             offer,
             complete: (text) => {
               const terminal = { stopReason: "stop" as const, text };
-              offer({
-                type: "assistant_message",
-                assignmentEpoch,
-                text,
-                terminal,
-              });
+              offer({ type: "assistant_message", assignmentEpoch, text, terminal });
               offer({ type: "run_settled", assignmentEpoch, terminal });
             },
             released: () => releaseCount,
@@ -757,11 +587,7 @@ export function fakeEventBackendLayer(
               events,
               awaitExit: Effect.never,
               controls: {
-                initialize: Effect.succeed({
-                  model: launch.model,
-                  effort: "high" as const,
-                  sessionId: "native-session",
-                }),
+                initialize: Effect.succeed({ model: launch.model, effort: "high" as const, sessionId: "native-session" }),
                 start: (message: string, nextAssignmentEpoch: number) =>
                   Effect.gen(function* () {
                     assignmentEpoch = nextAssignmentEpoch;
@@ -772,16 +598,13 @@ export function fakeEventBackendLayer(
                     return undefined;
                   }),
                 steer: (message: string) =>
-                  Effect.sync(() => void prompts.push(`steer:${message}`)).pipe(
-                    Effect.andThen(options.steer?.(message) ?? Effect.void),
-                  ),
+                  Effect.sync(() => void prompts.push(`steer:${message}`)).pipe(Effect.andThen(options.steer?.(message) ?? Effect.void)),
                 interrupt: Effect.void,
                 reply: () => Effect.void,
                 notifyPeers: () => Effect.void,
               },
               acknowledge: () => {},
-              terminate: (mode: "graceful" | "force") =>
-                Effect.sync(() => void terminations.push(mode)),
+              terminate: (mode: "graceful" | "force") => Effect.sync(() => void terminations.push(mode)),
               cancelPending: () => {},
             },
             release: Effect.sync(() => {
@@ -793,11 +616,7 @@ export function fakeEventBackendLayer(
         ({ release }) => release,
       ).pipe(Effect.map(({ handle }) => handle)),
   };
-  return {
-    controls,
-    launches,
-    layer: Layer.succeed(SubagentBackendRegistry, driver),
-  };
+  return { controls, launches, layer: Layer.succeed(SubagentBackendRegistry, driver) };
 }
 
 const capturing = (options: SubagentServiceOptions) => {
@@ -825,11 +644,7 @@ export function localServiceFixture(
   return { fake, projections, notifications, layer };
 }
 
-export function eventBackendServiceFixture(
-  backend = fakeEventBackendLayer(),
-  options: SubagentServiceOptions = {},
-  profiles = profileLayerFor({}),
-) {
+export function eventBackendServiceFixture(backend = fakeEventBackendLayer(), options: SubagentServiceOptions = {}, profiles = profileLayerFor({})) {
   const { projections, notifications, options: captured } = capturing(options);
   const layer = layerOver(backend.layer, captured, profiles);
   return { backend, projections, notifications, layer };
@@ -849,20 +664,15 @@ export function driverServiceFixture(
 }
 
 export const assistantMessageEndFrame = (text: string) =>
-  ({
-    type: "message_end",
-    message: {
-      role: "assistant",
-      stopReason: "stop",
-      content: [{ type: "text", text }],
-    },
-  }) as const;
+  ({ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text }] } }) as const;
 
-export const contactParentFrame = (
-  requestId: string,
-  kind: "progress" | "warning" | "question",
-  message: string,
-): IpcWireValue => ({ channel: "pi-subagents", type: "contact_request", requestId, kind, message });
+export const contactParentFrame = (requestId: string, kind: "progress" | "warning" | "question", message: string): IpcWireValue => ({
+  channel: "pi-subagents",
+  type: "contact_request",
+  requestId,
+  kind,
+  message,
+});
 
 /** Asks a question as the child and waits until `runId`, or else the first run, shows it. */
 export const askParent = (
@@ -875,8 +685,7 @@ export const askParent = (
   Effect.gen(function* () {
     control.offerIpc(contactParentFrame(requestId, "question", message));
     yield* yieldUntil(() => {
-      const run =
-        runId === undefined ? projections.at(-1)?.runs[0] : latestProjectedRun(projections, runId);
+      const run = runId === undefined ? projections.at(-1)?.runs[0] : latestProjectedRun(projections, runId);
       return run?.state === "waiting_for_parent";
     });
   });

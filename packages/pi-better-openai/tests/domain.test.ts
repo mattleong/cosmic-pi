@@ -10,14 +10,11 @@ import { readConfig, resolveConfig } from "../src/config/store.ts";
 import { serializedSnapshot, testContext } from "./helpers.ts";
 
 const jwt = (accountId: string) => {
-  const body = Buffer.from(
-    `{"https://api.openai.com/auth":{"chatgpt_account_id":"${accountId}"}}`,
-  ).toString("base64url");
+  const body = Buffer.from(`{"https://api.openai.com/auth":{"chatgpt_account_id":"${accountId}"}}`).toString("base64url");
   return `header.${body}.signature`;
 };
 
-const applySetting = (id: string, value: string) =>
-  prepareSettingUpdate(id, value).pipe(Effect.map((update) => update({})));
+const applySetting = (id: string, value: string) => prepareSettingUpdate(id, value).pipe(Effect.map((update) => update({})));
 
 describe("OpenAI configuration and credentials", () => {
   it.effect("decodes fields independently and merges project over global", () => {
@@ -33,16 +30,8 @@ describe("OpenAI configuration and credentials", () => {
     });
     return Effect.gen(function* () {
       const cfg = yield* resolveConfig("/project", "/agent", true);
-      expect(cfg.usage).toMatchObject({
-        showOnlyOnSubscriptionModels: false,
-        refreshIntervalMs: 30_000,
-        showResetTimes: false,
-      });
-      expect(cfg.image).toMatchObject({
-        defaultSave: "global",
-        outputFormat: "webp",
-        timeoutMs: 40_000,
-      });
+      expect(cfg.usage).toMatchObject({ showOnlyOnSubscriptionModels: false, refreshIntervalMs: 30_000, showResetTimes: false });
+      expect(cfg.image).toMatchObject({ defaultSave: "global", outputFormat: "webp", timeoutMs: 40_000 });
       const parsed = yield* readConfig("/project/.pi/extensions/pi-better-openai.json");
       expect(parsed?.usage?.showOnlyOnSubscriptionModels).toBe(false);
       expect(parsed?.usage?.refreshIntervalMs).toBeUndefined();
@@ -53,12 +42,8 @@ describe("OpenAI configuration and credentials", () => {
     Effect.gen(function* () {
       expect(yield* applySetting("image.enabled", "off")).toEqual({ image: { enabled: false } });
       expect(yield* applySetting("image.enabled", "True")).toEqual({ image: { enabled: true } });
-      expect(yield* applySetting("usage.refreshIntervalMs", "1m 30s")).toEqual({
-        usage: { refreshIntervalMs: 90_000 },
-      });
-      expect(yield* applySetting("image.timeoutMs", "120000")).toEqual({
-        image: { timeoutMs: 120_000 },
-      });
+      expect(yield* applySetting("usage.refreshIntervalMs", "1m 30s")).toEqual({ usage: { refreshIntervalMs: 90_000 } });
+      expect(yield* applySetting("image.timeoutMs", "120000")).toEqual({ image: { timeoutMs: 120_000 } });
       for (const [id, value] of [
         ["image.enabled", "maybe"],
         ["usage.refreshIntervalMs", "soon"],
@@ -70,23 +55,15 @@ describe("OpenAI configuration and credentials", () => {
   it.effect("fails a rejected registry lookup with a fixed, sanitized message", () =>
     Effect.gen(function* () {
       const rejection = new Error("refresh failed for codex-secret-token: error_description");
-      const failure = yield* getCodexCredentials(testContext({ token: rejection })).pipe(
-        Effect.flip,
-      );
-      expect(failure).toMatchObject({
-        operation: "registry",
-        message: "Unable to read openai-codex credentials.",
-      });
+      const failure = yield* getCodexCredentials(testContext({ token: rejection })).pipe(Effect.flip);
+      expect(failure).toMatchObject({ operation: "registry", message: "Unable to read openai-codex credentials." });
       expect(serializedSnapshot(failure)).not.toMatch(/codex-secret-token|error_description/);
     }),
   );
 
   it.effect("parses lossy registry keys into redacted credentials", () => {
     const rawJwt = jwt("acct_jwt");
-    const payload = JSON.stringify({
-      access: "private-registry-token",
-      accountId: "acct_registry",
-    });
+    const payload = JSON.stringify({ access: "private-registry-token", accountId: "acct_registry" });
     return Effect.gen(function* () {
       const fromJwt = yield* getCodexCredentials(testContext({ token: ` ${rawJwt}\n` }));
       expect(fromJwt?.accountId).toBe("acct_jwt");
@@ -97,9 +74,7 @@ describe("OpenAI configuration and credentials", () => {
       expect(fromPayload && Redacted.value(fromPayload.accessToken)).toBe("private-registry-token");
 
       for (const malformed of ["{malformed-registry", "malformed-jwt", "   "]) {
-        const failure = yield* getCodexCredentials(testContext({ token: malformed })).pipe(
-          Effect.flip,
-        );
+        const failure = yield* getCodexCredentials(testContext({ token: malformed })).pipe(Effect.flip);
         expect(failure.operation).toBe("registry-decode");
       }
       const serialized = serializedSnapshot([fromJwt, fromPayload]);

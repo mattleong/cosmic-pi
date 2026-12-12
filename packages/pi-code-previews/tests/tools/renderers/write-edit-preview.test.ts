@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  initTheme,
-  type AgentToolResult,
-  type ToolExecutionComponent,
-} from "@earendil-works/pi-coding-agent";
+import { initTheme, type AgentToolResult, type ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeAll, test } from "vitest";
@@ -24,16 +20,9 @@ afterEach(() => setCodePreviewSettings(defaultCodePreviewSettings));
 
 type RowArguments =
   | { readonly path: string; readonly content: string }
-  | {
-      readonly path: string;
-      readonly edits: ReadonlyArray<{ readonly oldText: string; readonly newText: string }>;
-    };
+  | { readonly path: string; readonly edits: ReadonlyArray<{ readonly oldText: string; readonly newText: string }> };
 
-function liveRow(
-  name: "write" | "edit",
-  args: RowArguments,
-  settings: Partial<CodePreviewSettings> = {},
-) {
+function liveRow(name: "write" | "edit", args: RowArguments, settings: Partial<CodePreviewSettings> = {}) {
   setCodePreviewSettings({
     ...defaultCodePreviewSettings,
     syntaxHighlighting: false,
@@ -49,14 +38,9 @@ function liveRow(
 }
 
 const text = (row: ToolExecutionComponent) => stripAnsi(Arr.join(row.render(120), "\n"));
-const count = (value: string, pattern: RegExp) =>
-  Option.getOrUndefined(Fn.pipe(value, Str.match(pattern)))?.length ?? 0;
+const count = (value: string, pattern: RegExp) => Option.getOrUndefined(Fn.pipe(value, Str.match(pattern)))?.length ?? 0;
 
-const result = <Details>(
-  output: string,
-  details: Details,
-  isError = false,
-): AgentToolResult<Details> & { isError: boolean } => ({
+const result = <Details>(output: string, details: Details, isError = false): AgentToolResult<Details> & { isError: boolean } => ({
   content: [{ type: "text", text: output }],
   details,
   isError,
@@ -67,9 +51,7 @@ const before = `${Arr.join(
   "\n",
 )}\n`;
 const content = Fn.pipe(before, Str.replace("line 10\n", "LINE 10\n"));
-const overwrite = result("Successfully wrote to a.txt", {
-  codePreviewBeforeWrite: { kind: "content", content: before },
-});
+const overwrite = result("Successfully wrote to a.txt", { codePreviewBeforeWrite: { kind: "content", content: before } });
 
 test("a finished write shows its diff once, and its content when no diff is shown", () => {
   const row = liveRow("write", { path: "/project/a.txt", content });
@@ -131,20 +113,8 @@ test("NUL-containing edits cannot reuse a different proposal", () => {
 });
 
 it.effect.each([
-  {
-    name: "edit",
-    argsAt: (size: number): RowArguments => ({
-      path: "/project/a.ts",
-      edits: [{ oldText: "a", newText: Fn.pipe("b", Str.repeat(size)) }],
-    }),
-  },
-  {
-    name: "write",
-    argsAt: (size: number): RowArguments => ({
-      path: "/project/a.ts",
-      content: Fn.pipe("c", Str.repeat(size)),
-    }),
-  },
+  { name: "edit", argsAt: (size: number): RowArguments => ({ path: "/project/a.ts", edits: [{ oldText: "a", newText: Fn.pipe("b", Str.repeat(size)) }] }) },
+  { name: "write", argsAt: (size: number): RowArguments => ({ path: "/project/a.ts", content: Fn.pipe("c", Str.repeat(size)) }) },
 ] as const)("a $name row releases the render contexts of replaced arguments", ({ name, argsAt }) =>
   Effect.gen(function* () {
     const collectGarbage = globalThis.gc;

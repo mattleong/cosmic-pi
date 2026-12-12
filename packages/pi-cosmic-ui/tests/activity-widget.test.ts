@@ -6,17 +6,10 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 import { stripAnsi } from "pi-cosmic-core/security";
 import { activityElapsed } from "../src/activity/row-line.ts";
 import { renderActivityWidget } from "../src/activity/widget.ts";
-import {
-  activityWidgetSections,
-  hiddenWidgetFailures,
-  widgetFailuresExpire,
-} from "../src/activity/widget-projection.ts";
+import { activityWidgetSections, hiddenWidgetFailures, widgetFailuresExpire } from "../src/activity/widget-projection.ts";
 import { activityRow, memberRow } from "./support/activity.ts";
 
-const standalone = [
-  activityRow("standalone-agent"),
-  activityRow("standalone-task", "running", undefined, { kind: "command" }),
-];
+const standalone = [activityRow("standalone-agent"), activityRow("standalone-task", "running", undefined, { kind: "command" })];
 const expectParentsFirst = (sections: ReturnType<typeof activityWidgetSections>) => {
   const seen = new Set(Arr.map(sections, (section) => section.heading.id));
   for (const entry of Arr.flatMap(sections, (section) => section.entries)) {
@@ -27,12 +20,7 @@ const expectParentsFirst = (sections: ReturnType<typeof activityWidgetSections>)
 };
 
 const question = (actions: ReadonlyArray<{ id: string; label: string }>) =>
-  activityRow("deploy", "needs-input", undefined, {
-    kind: "question",
-    title: "Deploy",
-    summary: "resume-hint",
-    actions,
-  });
+  activityRow("deploy", "needs-input", undefined, { kind: "question", title: "Deploy", summary: "resume-hint", actions });
 
 describe("grouped activity widget", () => {
   it("never admits nested work without its owning ancestors", () => {
@@ -49,18 +37,12 @@ describe("grouped activity widget", () => {
       expect(renderActivityWidget(rows, 80, budget).length).toBeLessThanOrEqual(budget);
     }
     const full = activityWidgetSections(rows, 20)[0]!;
-    expect(findOrUndefined(full.entries, (entry) => entry.id === loose.key)?.parentId).toBe(
-      parent.key,
-    );
+    expect(findOrUndefined(full.entries, (entry) => entry.id === loose.key)?.parentId).toBe(parent.key);
   });
 
   it("keeps a recent failure visible after the live checklist drops it", () => {
     const live = activityRow("live", "running", undefined, { kind: "command" });
-    const failed = activityRow("flaky", "failed", undefined, {
-      kind: "command",
-      title: "flaky build",
-      endedAt: 80_000,
-    });
+    const failed = activityRow("flaky", "failed", undefined, { kind: "command", title: "flaky build", endedAt: 80_000 });
     const recent = Arr.join(renderActivityWidget([live, failed], 80, 8, { now: 90_000 }), "\n");
     expect(recent).toContain("flaky build");
     const stale = Arr.join(renderActivityWidget([live, failed], 80, 8, { now: 3_600_000 }), "\n");
@@ -98,10 +80,7 @@ describe("grouped activity widget", () => {
   it("leaves a questionnaire on screen to its dock and shows how to return to a hidden one", () => {
     const live = activityRow("live", "running", undefined, { kind: "command" });
     const open = question([{ id: "cancel", label: "Cancel" }]);
-    const docked = Arr.join(
-      renderActivityWidget([live, open], 80, 8, { inputDockVisible: true }),
-      "\n",
-    );
+    const docked = Arr.join(renderActivityWidget([live, open], 80, 8, { inputDockVisible: true }), "\n");
     expect(docked).not.toContain("Deploy");
     expect(Arr.join(renderActivityWidget([live, open], 80, 8), "\n")).toContain("Deploy");
     const hidden = question([
@@ -123,25 +102,12 @@ describe("agent identity at narrow widths", () => {
     modelDetail: "medium",
     startedAt: 0,
   });
-  const child = memberRow("lead", parent, "running", {
-    title: "Compare idempotency keys",
-    profile: "researcher",
-    model,
-    startedAt: 0,
-  });
-  const leaf = activityRow("leaf", "running", child.id, {
-    title: "Trace webhook replays",
-    profile: "planner",
-    model,
-    startedAt: 0,
-  });
+  const child = memberRow("lead", parent, "running", { title: "Compare idempotency keys", profile: "researcher", model, startedAt: 0 });
+  const leaf = activityRow("leaf", "running", child.id, { title: "Trace webhook replays", profile: "planner", model, startedAt: 0 });
   const rows = [parent, child, leaf];
 
   it("keeps the whole provider/model in the widget at phone width", () => {
-    const lines = Arr.map(
-      renderActivityWidget(rows, 57, 8, { now: 90_000, theme: plainTheme }),
-      stripAnsi,
-    );
+    const lines = Arr.map(renderActivityWidget(rows, 57, 8, { now: 90_000, theme: plainTheme }), stripAnsi);
     expect(Arr.filter(lines, Str.includes(model))).toHaveLength(3);
   });
 });
@@ -150,8 +116,7 @@ describe("elapsed time", () => {
   const now = Date.UTC(2026, 10, 4);
 
   it("shows plausible spans and omits spans from a missing start, a skewed clock, or beyond a week", () => {
-    const at = (startedAt: number) =>
-      activityElapsed(activityRow("work", "running", undefined, { startedAt }), now);
+    const at = (startedAt: number) => activityElapsed(activityRow("work", "running", undefined, { startedAt }), now);
     expect(at(now - 90_000)).not.toBe("");
     expect(at(1)).toBe("");
     expect(at(now + 5_000)).toBe("");

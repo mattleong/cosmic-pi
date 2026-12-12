@@ -5,16 +5,9 @@ import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { plainTheme } from "pi-cosmic-core/testing";
 import { test } from "vitest";
-import {
-  expandedAuthoredText,
-  expandedBody,
-  expandedDetails,
-  expandedFields,
-  expandedText,
-} from "../../src/preview/expanded-body";
+import { expandedAuthoredText, expandedBody, expandedDetails, expandedFields, expandedText } from "../../src/preview/expanded-body";
 
-const words = (lines: readonly string[]) =>
-  Fn.pipe(Arr.join(lines, " "), Str.split(/\s+/u), Arr.filter(Str.isNonEmpty));
+const words = (lines: readonly string[]) => Fn.pipe(Arr.join(lines, " "), Str.split(/\s+/u), Arr.filter(Str.isNonEmpty));
 
 test("an expanded body keeps every field value at phone and desktop widths", () => {
   const command = "pnpm vitest run tests/auth.test.ts --reporter verbose --bail";
@@ -29,15 +22,7 @@ test("an expanded body keeps every field value at phone and desktop widths", () 
   );
   for (const width of [180, 57, 24]) {
     const text = words(body.render(width));
-    for (const word of [
-      ...Str.split(command, " "),
-      "echo",
-      "done",
-      "Notify",
-      "boom",
-      "task-1",
-      "pid",
-    ])
+    for (const word of [...Str.split(command, " "), "echo", "done", "Notify", "boom", "task-1", "pid"])
       assert.ok(Arr.contains(text, word), `${word} at ${width}`);
     assert.ok(!Arr.contains(text, "Empty"), `an empty field is omitted at ${width}`);
   }
@@ -65,19 +50,13 @@ test("expanded authored text keeps every line beyond the collapsed budget", () =
 });
 
 test("controls in field values are made visible instead of reaching the terminal", () => {
-  const rows = expandedFields(plainTheme, [
-    { label: "Command", lines: ["echo \u001b[2Jhi"] },
-  ]).render(80);
+  const rows = expandedFields(plainTheme, [{ label: "Command", lines: ["echo \u001b[2Jhi"] }]).render(80);
   assert.ok(!Arr.some(rows, Str.includes("\u001b")));
 });
 
 test("a wrapped line of facts breaks between whole facts and never ends with a separator", () => {
-  const facts =
-    "auth-review: agent-1 · reviewer → openai-codex/gpt-5.6-sol:high · 84k tokens · $0.61 · 4m 30s";
-  const body = expandedBody(
-    expandedDetails(plainTheme, [facts]),
-    expandedFields(plainTheme, [{ label: "Run", lines: [facts] }]),
-  );
+  const facts = "auth-review: agent-1 · reviewer → openai-codex/gpt-5.6-sol:high · 84k tokens · $0.61 · 4m 30s";
+  const body = expandedBody(expandedDetails(plainTheme, [facts]), expandedFields(plainTheme, [{ label: "Run", lines: [facts] }]));
   for (const width of [100, 57, 40]) {
     const rows = Arr.map(body.render(width), Str.trimEnd);
     assert.ok(
@@ -108,10 +87,5 @@ test("a value that would wrap past three rows beside its label stacks beneath it
     Str.split(command, " "),
   );
   // A short value still sits beside its label.
-  assert.ok(
-    Arr.some(
-      rows,
-      (row) => Fn.pipe(row, Str.includes("Notify")) && Fn.pipe(row, Str.includes("when")),
-    ),
-  );
+  assert.ok(Arr.some(rows, (row) => Fn.pipe(row, Str.includes("Notify")) && Fn.pipe(row, Str.includes("when"))));
 });

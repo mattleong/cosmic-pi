@@ -16,10 +16,7 @@ import { localPiBackendDriver } from "../src/backend/local-pi.ts";
 import type { BackendCleanupVerifier } from "../src/backend/model.ts";
 import { ChildProcess } from "../src/boundary/child-process.ts";
 import { SubagentProcessError } from "../src/run/errors.ts";
-import {
-  MAX_PROCESS_LINE_BYTES,
-  type ProcessTransportRuntime,
-} from "../src/boundary/process-transport.ts";
+import { MAX_PROCESS_LINE_BYTES, type ProcessTransportRuntime } from "../src/boundary/process-transport.ts";
 import { backendLaunch } from "./fixtures/backend-launch.ts";
 import { acquireJsonlTransport } from "./support/jsonl-transport.ts";
 import { scriptedChildProcess } from "./fixtures/scripted-child-process.ts";
@@ -37,15 +34,8 @@ const boundary = {
   // The fixture's PID is not a real group, so no guard may reach the host's exit listener.
   guardGroup: () => Effect.succeed({ release: Effect.void }),
 };
-const nativeRequest = {
-  executable: "fixture",
-  args: [],
-  env: {},
-  cwd: "/fixture",
-  writer: false,
-};
-const acquireNative = (writer = false) =>
-  acquireJsonlTransport({ ...nativeRequest, writer }, boundary);
+const nativeRequest = { executable: "fixture", args: [], env: {}, cwd: "/fixture", writer: false };
+const acquireNative = (writer = false) => acquireJsonlTransport({ ...nativeRequest, writer }, boundary);
 const notification = { type: "user", message: "fixture" };
 
 const foreignListener = () => {};
@@ -92,21 +82,14 @@ const finishTimed = <A, E>(effect: Effect.Effect<A, E>) =>
     return yield* Fiber.join(fiber);
   });
 const closeScope = (scope: Scope.Closeable) => finishTimed(Scope.close(scope, Exit.void));
-const releaseCause = (scope: Scope.Closeable) =>
-  finishTimed(Scope.close(scope, Exit.void).pipe(Effect.sandbox, Effect.flip));
-const releaseFailure = (scope: Scope.Closeable) =>
-  releaseCause(scope).pipe(Effect.map(Cause.squash));
+const releaseCause = (scope: Scope.Closeable) => finishTimed(Scope.close(scope, Exit.void).pipe(Effect.sandbox, Effect.flip));
+const releaseFailure = (scope: Scope.Closeable) => releaseCause(scope).pipe(Effect.map(Cause.squash));
 /** The cleanup evidence the transport attached to a release failure. */
 const diagnosticIn = (cause: Cause.Cause<unknown>, verifier: BackendCleanupVerifier) =>
-  findOrUndefined(
-    Arr.map(cause.reasons, verifier.diagnostic),
-    (diagnostic) => diagnostic !== undefined,
-  );
+  findOrUndefined(Arr.map(cause.reasons, verifier.diagnostic), (diagnostic) => diagnostic !== undefined);
 const piChildren = Effect.gen(function* () {
   const agentDirectory = yield* temporaryDirectory("pi-transport-test-");
-  return yield* Effect.service(ChildProcess).pipe(
-    Effect.provide(ChildProcess.layer({ agentDirectory, transportRuntime: boundary })),
-  );
+  return yield* Effect.service(ChildProcess).pipe(Effect.provide(ChildProcess.layer({ agentDirectory, transportRuntime: boundary })));
 });
 const openNative = (f: ReturnType<typeof fixture>, writer = false) =>
   Effect.gen(function* () {
@@ -141,43 +124,39 @@ describe("shared process transport", () => {
     }),
   );
 
-  it.effect(
-    "classifies encoding rejection separately from uncertain callback and stalled-write outcomes",
-    () =>
-      Effect.gen(function* () {
-        const f = fixture();
-        const { handle, release } = yield* openNative(f);
-        const invalid = {
-          ...notification,
-          toJSON: () => {
-            throw new Error("encode");
-          },
-        };
-        expect((yield* handle.send(invalid).pipe(Effect.flip)).code).toBe("transport_not_sent");
-        expect(f.writes).toEqual([]);
-        vi.spyOn(f.stdin, "write").mockImplementationOnce(() => {
-          throw new Error("write");
-        });
-        expect((yield* handle.send(notification).pipe(Effect.flip)).code).toBe(
-          "transport_not_sent",
-        );
-        f.stall();
-        const failedWrite = yield* Effect.forkChild(handle.send(notification).pipe(Effect.flip));
-        yield* yieldUntil(() => f.writes.length === 1);
-        f.completeWrite(new Error("write failed after acceptance"));
-        expect((yield* Fiber.join(failedWrite)).code).toBe("transport_outcome_uncertain");
-        yield* release;
+  it.effect("classifies encoding rejection separately from uncertain callback and stalled-write outcomes", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const { handle, release } = yield* openNative(f);
+      const invalid = {
+        ...notification,
+        toJSON: () => {
+          throw new Error("encode");
+        },
+      };
+      expect((yield* handle.send(invalid).pipe(Effect.flip)).code).toBe("transport_not_sent");
+      expect(f.writes).toEqual([]);
+      vi.spyOn(f.stdin, "write").mockImplementationOnce(() => {
+        throw new Error("write");
+      });
+      expect((yield* handle.send(notification).pipe(Effect.flip)).code).toBe("transport_not_sent");
+      f.stall();
+      const failedWrite = yield* Effect.forkChild(handle.send(notification).pipe(Effect.flip));
+      yield* yieldUntil(() => f.writes.length === 1);
+      f.completeWrite(new Error("write failed after acceptance"));
+      expect((yield* Fiber.join(failedWrite)).code).toBe("transport_outcome_uncertain");
+      yield* release;
 
-        const stalled = fixture();
-        const other = yield* openNative(stalled);
-        stalled.stall();
-        const pending = yield* Effect.forkChild(other.handle.send(notification).pipe(Effect.flip));
-        yield* yieldUntil(() => stalled.writes.length === 1);
-        yield* TestClock.adjust("10 seconds");
-        expect((yield* Fiber.join(pending)).code).toBe("transport_outcome_uncertain");
-        stalled.completeWrite();
-        yield* other.release;
-      }),
+      const stalled = fixture();
+      const other = yield* openNative(stalled);
+      stalled.stall();
+      const pending = yield* Effect.forkChild(other.handle.send(notification).pipe(Effect.flip));
+      yield* yieldUntil(() => stalled.writes.length === 1);
+      yield* TestClock.adjust("10 seconds");
+      expect((yield* Fiber.join(pending)).code).toBe("transport_outcome_uncertain");
+      stalled.completeWrite();
+      yield* other.release;
+    }),
   );
 
   it.effect("keeps dequeued bytes owned until acknowledged and fails an excessive backlog", () =>
@@ -218,9 +197,7 @@ describe("shared process transport", () => {
   it.effect("gives an overflowed child a SIGTERM grace period before SIGKILL", () =>
     Effect.gen(function* () {
       const f = fixture();
-      boundary.terminate.mockImplementation((_child, mode) =>
-        mode === "force" ? Effect.sync(f.finish) : Effect.void,
-      );
+      boundary.terminate.mockImplementation((_child, mode) => (mode === "force" ? Effect.sync(f.finish) : Effect.void));
       const { release } = yield* openNative(f);
       overflowBacklog(f);
       yield* yieldUntil(() => boundary.terminate.mock.calls.length > 0);
@@ -228,10 +205,7 @@ describe("shared process transport", () => {
       expect(Arr.map(boundary.terminate.mock.calls, (call) => call[1])).toEqual(["graceful"]);
       yield* TestClock.adjust("1 second");
       yield* yieldUntil(() => boundary.terminate.mock.calls.length === 2);
-      expect(Arr.map(boundary.terminate.mock.calls, (call) => call[1])).toEqual([
-        "graceful",
-        "force",
-      ]);
+      expect(Arr.map(boundary.terminate.mock.calls, (call) => call[1])).toEqual(["graceful", "force"]);
       yield* release;
     }),
   );
@@ -240,12 +214,8 @@ describe("shared process transport", () => {
     const DETACHED_GROUP = 5151;
     // Descendants reparent once the child is signalled, so only an earlier snapshot finds them.
     const detachedUntilSignalled = (survives: boolean) => {
-      boundary.detachedGroups.mockImplementation(() =>
-        Effect.sync(() => (boundary.terminate.mock.calls.length === 0 ? [DETACHED_GROUP] : [])),
-      );
-      boundary.confirmGroupExit.mockImplementation((pid) =>
-        Effect.succeed(!survives || pid !== DETACHED_GROUP),
-      );
+      boundary.detachedGroups.mockImplementation(() => Effect.sync(() => (boundary.terminate.mock.calls.length === 0 ? [DETACHED_GROUP] : [])));
+      boundary.confirmGroupExit.mockImplementation((pid) => Effect.succeed(!survives || pid !== DETACHED_GROUP));
     };
 
     it.effect("keeps a writer's cleanup unconfirmed while a detached command survives", () =>
@@ -262,11 +232,7 @@ describe("shared process transport", () => {
           detachedUntilSignalled(true);
           const snapshotStarted = yield* Deferred.make<void>();
           const snapshot = yield* Deferred.make<ReadonlyArray<number>>();
-          boundary.detachedGroups.mockReturnValue(
-            Deferred.succeed(snapshotStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(snapshot)),
-            ),
-          );
+          boundary.detachedGroups.mockReturnValue(Deferred.succeed(snapshotStarted, undefined).pipe(Effect.andThen(Deferred.await(snapshot))));
           const { handle, scope } = yield* openNative(fixture(), true);
           const terminating = yield* Effect.forkChild(handle.terminate(mode));
           yield* Deferred.await(snapshotStarted);
@@ -281,20 +247,18 @@ describe("shared process transport", () => {
         }),
       );
 
-      it.effect(
-        `cannot confirm cleanup after a public ${mode} snapshot defect and leader exit`,
-        () =>
-          Effect.gen(function* () {
-            const f = fixture();
-            const { handle, scope } = yield* openNative(f, true);
-            boundary.detachedGroups.mockReturnValueOnce(Effect.die(new Error("snapshot failed")));
-            const result = yield* Effect.exit(handle.terminate(mode));
-            expect(Exit.isFailure(result) && Cause.hasDies(result.cause)).toBe(true);
-            expect(boundary.terminate).toHaveBeenCalledWith(f.child, mode);
-            f.finish();
-            yield* handle.awaitExit;
-            expect(yield* releaseFailure(scope)).toMatchObject({ code: "cleanup_unconfirmed" });
-          }),
+      it.effect(`cannot confirm cleanup after a public ${mode} snapshot defect and leader exit`, () =>
+        Effect.gen(function* () {
+          const f = fixture();
+          const { handle, scope } = yield* openNative(f, true);
+          boundary.detachedGroups.mockReturnValueOnce(Effect.die(new Error("snapshot failed")));
+          const result = yield* Effect.exit(handle.terminate(mode));
+          expect(Exit.isFailure(result) && Cause.hasDies(result.cause)).toBe(true);
+          expect(boundary.terminate).toHaveBeenCalledWith(f.child, mode);
+          f.finish();
+          yield* handle.awaitExit;
+          expect(yield* releaseFailure(scope)).toMatchObject({ code: "cleanup_unconfirmed" });
+        }),
       );
     }
   });
@@ -363,10 +327,7 @@ describe("shared process transport", () => {
       yield* Fiber.join(interrupted);
       expect(f.stdin.destroyed).toBe(true);
       yield* Scope.close(scope, Exit.void);
-      expect(Arr.map(boundary.terminate.mock.calls, (call) => call[1])).toEqual([
-        "graceful",
-        "force",
-      ]);
+      expect(Arr.map(boundary.terminate.mock.calls, (call) => call[1])).toEqual(["graceful", "force"]);
     }),
   );
 
@@ -378,75 +339,59 @@ describe("shared process transport", () => {
       expect(yield* releaseFailure(scope)).toMatchObject({ code: "cleanup_unconfirmed" });
       expect(f.stdin.destroyed).toBe(true);
       yield* Scope.close(scope, Exit.void);
-      expect(Arr.map(boundary.terminate.mock.calls, (call) => call[1])).toEqual([
-        "graceful",
-        "force",
-      ]);
+      expect(Arr.map(boundary.terminate.mock.calls, (call) => call[1])).toEqual(["graceful", "force"]);
     }),
   );
 
-  it.effect(
-    "requires original and fully recorded detached group absence without resnapshotting or signalling",
-    () =>
-      Effect.gen(function* () {
-        const f = fixture();
-        boundary.detachedGroups.mockReturnValue(Effect.succeed([8888]));
-        boundary.confirmGroupExit.mockReturnValue(Effect.succeed(false));
-        const { handle, scope } = yield* openNative(f, true);
-        const cause = yield* releaseCause(scope);
-        const verifier = handle.cleanupVerifier;
-        if (!verifier) return yield* Effect.die("Missing cleanup verifier");
-        expect(verifier.canVerify()).toBe(true);
-        expect(diagnosticIn(cause, verifier)).toMatchObject({ phase: "process-group" });
-        expect(
-          Arr.map(Cause.die(new Error("unrelated finalizer")).reasons, verifier.diagnostic),
-        ).toEqual([undefined]);
-        const signals = boundary.terminate.mock.calls.length;
-        const snapshots = boundary.detachedGroups.mock.calls.length;
-        boundary.confirmGroupExit.mockImplementation((group) => Effect.succeed(group !== 8888));
-        expect(yield* verifier.verify.pipe(Effect.flip)).toMatchObject({
-          phase: "descendant-groups",
-        });
-        boundary.confirmGroupExit.mockReturnValue(Effect.succeed(true));
-        yield* verifier.verify;
-        expect(boundary.terminate.mock.calls.length).toBe(signals);
-        expect(boundary.detachedGroups.mock.calls.length).toBe(snapshots);
-        return undefined;
-      }),
+  it.effect("requires original and fully recorded detached group absence without resnapshotting or signalling", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      boundary.detachedGroups.mockReturnValue(Effect.succeed([8888]));
+      boundary.confirmGroupExit.mockReturnValue(Effect.succeed(false));
+      const { handle, scope } = yield* openNative(f, true);
+      const cause = yield* releaseCause(scope);
+      const verifier = handle.cleanupVerifier;
+      if (!verifier) return yield* Effect.die("Missing cleanup verifier");
+      expect(verifier.canVerify()).toBe(true);
+      expect(diagnosticIn(cause, verifier)).toMatchObject({ phase: "process-group" });
+      expect(Arr.map(Cause.die(new Error("unrelated finalizer")).reasons, verifier.diagnostic)).toEqual([undefined]);
+      const signals = boundary.terminate.mock.calls.length;
+      const snapshots = boundary.detachedGroups.mock.calls.length;
+      boundary.confirmGroupExit.mockImplementation((group) => Effect.succeed(group !== 8888));
+      expect(yield* verifier.verify.pipe(Effect.flip)).toMatchObject({ phase: "descendant-groups" });
+      boundary.confirmGroupExit.mockReturnValue(Effect.succeed(true));
+      yield* verifier.verify;
+      expect(boundary.terminate.mock.calls.length).toBe(signals);
+      expect(boundary.detachedGroups.mock.calls.length).toBe(snapshots);
+      return undefined;
+    }),
   );
 
-  it.effect(
-    "fails closed on attempted incomplete snapshots but still terminates the owned child",
-    () =>
-      Effect.gen(function* () {
-        const f = fixture();
-        boundary.detachedGroups.mockReturnValue(
-          Effect.fail(
-            SubagentProcessError.make({
-              operation: "snapshot descendants",
-              code: "snapshot_incomplete",
-              message: "ps failed: Authorization: Bearer secret-value",
-            }),
-          ),
-        );
-        const { handle, scope } = yield* openNative(f, true);
-        const cause = yield* releaseCause(scope);
-        const verifier = handle.cleanupVerifier;
-        if (!verifier) return yield* Effect.die("Missing cleanup verifier");
-        expect(f.child.exitCode).toBe(0);
-        expect(boundary.terminate).toHaveBeenCalled();
-        expect(verifier.canVerify()).toBe(false);
-        const diagnostic = diagnosticIn(cause, verifier);
-        expect(diagnostic).toMatchObject({
-          phase: "descendant-snapshot",
-          code: "snapshot_incomplete",
-        });
-        expect(diagnostic?.message).not.toContain("secret-value");
-        expect(yield* verifier.verify.pipe(Effect.flip)).toMatchObject({
-          phase: "descendant-snapshot",
-        });
-        return undefined;
-      }),
+  it.effect("fails closed on attempted incomplete snapshots but still terminates the owned child", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      boundary.detachedGroups.mockReturnValue(
+        Effect.fail(
+          SubagentProcessError.make({
+            operation: "snapshot descendants",
+            code: "snapshot_incomplete",
+            message: "ps failed: Authorization: Bearer secret-value",
+          }),
+        ),
+      );
+      const { handle, scope } = yield* openNative(f, true);
+      const cause = yield* releaseCause(scope);
+      const verifier = handle.cleanupVerifier;
+      if (!verifier) return yield* Effect.die("Missing cleanup verifier");
+      expect(f.child.exitCode).toBe(0);
+      expect(boundary.terminate).toHaveBeenCalled();
+      expect(verifier.canVerify()).toBe(false);
+      const diagnostic = diagnosticIn(cause, verifier);
+      expect(diagnostic).toMatchObject({ phase: "descendant-snapshot", code: "snapshot_incomplete" });
+      expect(diagnostic?.message).not.toContain("secret-value");
+      expect(yield* verifier.verify.pipe(Effect.flip)).toMatchObject({ phase: "descendant-snapshot" });
+      return undefined;
+    }),
   );
 });
 
@@ -457,34 +402,30 @@ const command = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
 command.unref();
 process.stderr.write(String(command.pid));`;
 
-  it.live(
-    "keeps cleanup unconfirmed after a writer exits on its own, leaving a detached command",
-    () =>
-      Effect.gen(function* () {
-        const scope = yield* Scope.make();
-        const handle = yield* acquireJsonlTransport({
-          executable: process.execPath,
-          args: ["-e", detachThenExit],
-          env: { PATH: "/usr/bin:/bin" },
-          cwd: process.cwd(),
-          writer: true,
-        }).pipe(Scope.provide(scope));
-        const commandPid = Number((yield* handle.awaitExit).stderr);
-        expect(Number.isSafeInteger(commandPid) && commandPid > 0).toBe(true);
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => signalProcessGroup(commandPid, "SIGKILL")),
-        );
-        expect(processAlive(commandPid)).toBe(true);
+  it.live("keeps cleanup unconfirmed after a writer exits on its own, leaving a detached command", () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const handle = yield* acquireJsonlTransport({
+        executable: process.execPath,
+        args: ["-e", detachThenExit],
+        env: { PATH: "/usr/bin:/bin" },
+        cwd: process.cwd(),
+        writer: true,
+      }).pipe(Scope.provide(scope));
+      const commandPid = Number((yield* handle.awaitExit).stderr);
+      expect(Number.isSafeInteger(commandPid) && commandPid > 0).toBe(true);
+      yield* Effect.addFinalizer(() => Effect.sync(() => signalProcessGroup(commandPid, "SIGKILL")));
+      expect(processAlive(commandPid)).toBe(true);
 
-        const cause = yield* Scope.close(scope, Exit.void).pipe(Effect.sandbox, Effect.flip);
-        expect(Cause.squash(cause)).toMatchObject({ code: "cleanup_unconfirmed" });
-        const verifier = handle.cleanupVerifier;
-        if (!verifier) return yield* Effect.die("Missing cleanup verifier");
-        expect(diagnosticIn(cause, verifier)).toMatchObject({ phase: "descendant-snapshot" });
-        expect(verifier.canVerify()).toBe(false);
-        expect(processAlive(commandPid)).toBe(true);
-        return undefined;
-      }).pipe(Effect.scoped),
+      const cause = yield* Scope.close(scope, Exit.void).pipe(Effect.sandbox, Effect.flip);
+      expect(Cause.squash(cause)).toMatchObject({ code: "cleanup_unconfirmed" });
+      const verifier = handle.cleanupVerifier;
+      if (!verifier) return yield* Effect.die("Missing cleanup verifier");
+      expect(diagnosticIn(cause, verifier)).toMatchObject({ phase: "descendant-snapshot" });
+      expect(verifier.canVerify()).toBe(false);
+      expect(processAlive(commandPid)).toBe(true);
+      return undefined;
+    }).pipe(Effect.scoped),
   );
 });
 
@@ -506,21 +447,13 @@ describe("Pi transport policy", () => {
         f.stdout.emit("data", Buffer.from(Fn.pipe(delta, Str.repeat(100))));
         yield* Effect.yieldNow;
       }
-      f.stdout.emit(
-        "data",
-        Buffer.from(
-          '{"type":"tool_execution_end","toolCallId":"call","toolName":"edit","result":null,"isError":false}\n',
-        ),
-      );
+      f.stdout.emit("data", Buffer.from('{"type":"tool_execution_end","toolCallId":"call","toolName":"edit","result":null,"isError":false}\n'));
       yield* Effect.yieldNow;
       expect(boundary.terminate).not.toHaveBeenCalled();
       const activity = yield* Queue.take(backend.events);
       expect(activity.type).toBe("activity");
       backend.acknowledge(activity);
-      expect(yield* Queue.take(backend.events)).toMatchObject({
-        type: "tool_finished",
-        toolCallId: "call",
-      });
+      expect(yield* Queue.take(backend.events)).toMatchObject({ type: "tool_finished", toolCallId: "call" });
       expect(boundary.terminate).not.toHaveBeenCalled();
       yield* closeScope(scope);
     }),
@@ -530,10 +463,7 @@ describe("Pi transport policy", () => {
       const f = fixture();
       const scope = yield* Scope.make();
       const service = yield* piChildren;
-      const handle = yield* start(
-        f.child,
-        service.spawn(backendLaunch()).pipe(Scope.provide(scope)),
-      );
+      const handle = yield* start(f.child, service.spawn(backendLaunch()).pipe(Scope.provide(scope)));
       const contact = {
         channel: "pi-subagents",
         type: "proxy_request",
@@ -555,65 +485,41 @@ describe("Pi transport policy", () => {
       yield* closeScope(scope);
     }),
   );
-  it.effect(
-    "captures early IPC, passes oversized events to the backend, and preserves Pi frame policy",
-    () =>
-      Effect.gen(function* () {
-        const f = fixture();
-        f.child.on("message", foreignListener);
-        const scope = yield* Scope.make();
-        const service = yield* piChildren;
-        const pending = yield* Effect.forkChild(
-          service.spawn(backendLaunch()).pipe(Effect.provideService(Scope.Scope, scope)),
-        );
-        yield* spawnListenerReady(f.child);
-        f.child.emit("message", {
-          channel: "pi-subagents",
-          type: "contact_request",
-          requestId: "early",
-          kind: "progress",
-          message: "ready",
-        });
-        f.child.emit("spawn");
-        const handle = yield* Fiber.join(pending);
-        expect(yield* Queue.take(handle.events)).toMatchObject({
-          type: "parent_contact",
-          value: { requestId: "early" },
-        });
-        vi.spyOn(f.stdin, "write").mockImplementationOnce(() => {
-          throw new Error("write");
-        });
-        expect((yield* handle.send({ type: "get_state" }).pipe(Effect.flip)).code).toBe(
-          "transport_not_sent",
-        );
-        yield* handle.send({
-          type: "prompt",
-          message: Fn.pipe("x", Str.repeat(MAX_PROCESS_LINE_BYTES)),
-        });
-        expect(f.writes[0]?.length).toBeGreaterThan(MAX_PROCESS_LINE_BYTES);
-        const aggregate = `{"type":"agent_end","messages":[{"role":"toolResult","content":"${Fn.pipe("x", Str.repeat(6 * 1024 * 1024))}"}],"willRetry":false}\n`;
-        for (let offset = 0; offset < aggregate.length; offset += 64 * 1024)
-          f.stdout.emit(
-            "data",
-            Buffer.from(Fn.pipe(aggregate, Str.slice(offset, offset + 64 * 1024))),
-          );
-        f.stdout.emit("data", Buffer.from('{"type":"agent_settled"}\n'));
-        const skipped = yield* Queue.take(handle.events);
-        expect(skipped).toMatchObject({
-          type: "oversized_line",
-          bytes: aggregate.length - 1,
-          prefix: stringMatching(/^\{"type":"agent_end","messages":/),
-          suffix: stringMatching(/"willRetry":false\}$/),
-        });
-        expect(yield* Queue.take(handle.events)).toMatchObject({
-          type: "rpc_message",
-          value: { type: "agent_settled" },
-        });
-        expect(boundary.terminate).not.toHaveBeenCalled();
-        yield* closeScope(scope);
-        expect(f.writes.at(-1)).toContain('"abort"');
-        expect(f.child.listeners("message")).toEqual([foreignListener]);
-        expect(f.child.listenerCount("disconnect")).toBe(0);
-      }),
+  it.effect("captures early IPC, passes oversized events to the backend, and preserves Pi frame policy", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      f.child.on("message", foreignListener);
+      const scope = yield* Scope.make();
+      const service = yield* piChildren;
+      const pending = yield* Effect.forkChild(service.spawn(backendLaunch()).pipe(Effect.provideService(Scope.Scope, scope)));
+      yield* spawnListenerReady(f.child);
+      f.child.emit("message", { channel: "pi-subagents", type: "contact_request", requestId: "early", kind: "progress", message: "ready" });
+      f.child.emit("spawn");
+      const handle = yield* Fiber.join(pending);
+      expect(yield* Queue.take(handle.events)).toMatchObject({ type: "parent_contact", value: { requestId: "early" } });
+      vi.spyOn(f.stdin, "write").mockImplementationOnce(() => {
+        throw new Error("write");
+      });
+      expect((yield* handle.send({ type: "get_state" }).pipe(Effect.flip)).code).toBe("transport_not_sent");
+      yield* handle.send({ type: "prompt", message: Fn.pipe("x", Str.repeat(MAX_PROCESS_LINE_BYTES)) });
+      expect(f.writes[0]?.length).toBeGreaterThan(MAX_PROCESS_LINE_BYTES);
+      const aggregate = `{"type":"agent_end","messages":[{"role":"toolResult","content":"${Fn.pipe("x", Str.repeat(6 * 1024 * 1024))}"}],"willRetry":false}\n`;
+      for (let offset = 0; offset < aggregate.length; offset += 64 * 1024)
+        f.stdout.emit("data", Buffer.from(Fn.pipe(aggregate, Str.slice(offset, offset + 64 * 1024))));
+      f.stdout.emit("data", Buffer.from('{"type":"agent_settled"}\n'));
+      const skipped = yield* Queue.take(handle.events);
+      expect(skipped).toMatchObject({
+        type: "oversized_line",
+        bytes: aggregate.length - 1,
+        prefix: stringMatching(/^\{"type":"agent_end","messages":/),
+        suffix: stringMatching(/"willRetry":false\}$/),
+      });
+      expect(yield* Queue.take(handle.events)).toMatchObject({ type: "rpc_message", value: { type: "agent_settled" } });
+      expect(boundary.terminate).not.toHaveBeenCalled();
+      yield* closeScope(scope);
+      expect(f.writes.at(-1)).toContain('"abort"');
+      expect(f.child.listeners("message")).toEqual([foreignListener]);
+      expect(f.child.listenerCount("disconnect")).toBe(0);
+    }),
   );
 });

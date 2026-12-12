@@ -24,33 +24,21 @@ export const SUBAGENT_TOOL_NAMES = Object.freeze(Rec.values(SUBAGENT_TOOL_NAME))
 export type SubagentToolName = (typeof SUBAGENT_TOOL_NAMES)[number];
 
 /** Tools that reach any agent in the root tree, including the main agent, for coordination. */
-export const AGENT_TOOL_NAME = Object.freeze({
-  read: "agent_read",
-  send: "agent_send",
-} as const);
+export const AGENT_TOOL_NAME = Object.freeze({ read: "agent_read", send: "agent_send" } as const);
 
 export const AGENT_TOOL_NAMES = Object.freeze(Rec.values(AGENT_TOOL_NAME));
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];
 
 /** Every tool the root session registers for its main agent. */
-export const ROOT_TOOL_NAMES: ReadonlyArray<SubagentToolName | AgentToolName> = Object.freeze([
-  ...SUBAGENT_TOOL_NAMES,
-  ...AGENT_TOOL_NAMES,
-]);
+export const ROOT_TOOL_NAMES: ReadonlyArray<SubagentToolName | AgentToolName> = Object.freeze([...SUBAGENT_TOOL_NAMES, ...AGENT_TOOL_NAMES]);
 
 /** A Pi child's own channel to its parent, registered by the child rather than inherited. */
 export const CONTACT_PARENT_TOOL_NAME = "agent_contact_parent";
 
 // The root binds the caller of its coordination tools, so children never inherit them; each child
 // registers its own.
-const COORDINATION_TOOL_NAME_SET: ReadonlySet<string> = new Set([
-  ...ROOT_TOOL_NAMES,
-  CONTACT_PARENT_TOOL_NAME,
-]);
-/**
- * This package's own tools, root or child: never inherited, and their model-facing results are
- * delivery envelopes rather than output a user reads.
- */
+const COORDINATION_TOOL_NAME_SET: ReadonlySet<string> = new Set([...ROOT_TOOL_NAMES, CONTACT_PARENT_TOOL_NAME]);
+/** This package's own tools, root or child: never inherited, and their model-facing results are delivery envelopes rather than output a user reads. */
 export const isCoordinationTool = (name: string): boolean => COORDINATION_TOOL_NAME_SET.has(name);
 
 export const isAgentToolName = Schema.is(Schema.Literals(AGENT_TOOL_NAMES));
@@ -61,49 +49,28 @@ export const NESTED_SUBAGENT_TOOL_NAMES: ReadonlyArray<SubagentToolName> = Objec
 );
 
 /**
- * The coordination tools a Pi child registers. One at its nesting limit can't start subagents, so it
- * gets only its parent contact and the session-wide agent tools; admission still refuses its starts.
+ * The coordination tools a Pi child registers. One at its nesting limit can't start subagents, so it gets only its parent contact and the session-wide agent
+ * tools; admission still refuses its starts.
  */
 export const childCoordinationToolNames = (nestingLevels: number): ReadonlyArray<string> =>
-  Object.freeze([
-    CONTACT_PARENT_TOOL_NAME,
-    ...(nestingLevels > 0 ? NESTED_SUBAGENT_TOOL_NAMES : []),
-    ...AGENT_TOOL_NAMES,
-  ]);
+  Object.freeze([CONTACT_PARENT_TOOL_NAME, ...(nestingLevels > 0 ? NESTED_SUBAGENT_TOOL_NAMES : []), ...AGENT_TOOL_NAMES]);
 
 // pi-intercom's cross-session tools belong to main agents only; subagents never reach another root.
-const CROSS_SESSION_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "session_list",
-  "session_send",
-  "session_read",
-]);
+const CROSS_SESSION_TOOL_NAMES: ReadonlySet<string> = new Set(["session_list", "session_send", "session_read"]);
 
 // Whether a question is the user's to answer is the main agent's call, which knows what the user
 // already said. A subagent asks its parent, and never puts a questionnaire to the user itself.
-const USER_QUESTION_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "ask_user",
-  "ask_user_async",
-  "ask_user_async_control",
-]);
+const USER_QUESTION_TOOL_NAMES: ReadonlySet<string> = new Set(["ask_user", "ask_user_async", "ask_user_async_control"]);
 
-/**
- * Tools a Pi child never loads: competing orchestrators, cross-session messaging, and
- * questionnaires for the user.
- */
-export const PI_CHILD_EXCLUDED_TOOL_ARGUMENT = Arr.join(
-  ["workflow", "workflow_control", ...CROSS_SESSION_TOOL_NAMES, ...USER_QUESTION_TOOL_NAMES],
-  ",",
-);
+/** Tools a Pi child never loads: competing orchestrators, cross-session messaging, and questionnaires for the user. */
+export const PI_CHILD_EXCLUDED_TOOL_ARGUMENT = Arr.join(["workflow", "workflow_control", ...CROSS_SESSION_TOOL_NAMES, ...USER_QUESTION_TOOL_NAMES], ",");
 
 const MAX_INHERITED_PI_TOOL_COUNT = 256;
 const MAX_INHERITED_PI_TOOL_NAME_CHARS = 128;
 const MAX_INHERITED_PI_TOOL_ARGUMENT_BYTES = 32_768;
 
 const isChildExcludedTool = (name: string): boolean =>
-  name === "workflow" ||
-  Fn.pipe(name, Str.startsWith("workflow_")) ||
-  CROSS_SESSION_TOOL_NAMES.has(name) ||
-  USER_QUESTION_TOOL_NAMES.has(name);
+  name === "workflow" || Fn.pipe(name, Str.startsWith("workflow_")) || CROSS_SESSION_TOOL_NAMES.has(name) || USER_QUESTION_TOOL_NAMES.has(name);
 
 const unrepresentableToolSnapshot = () =>
   invalidRequest(
@@ -118,11 +85,8 @@ const isCliRepresentableToolName = (name: string): boolean =>
   !Fn.pipe(name, Str.includes(",")) &&
   !hasControlCharacter(name);
 
-export const piRootActiveToolSnapshot = (
-  rootActiveTools: ReadonlyArray<string>,
-): Effect.Effect<ReadonlyArray<string>, InvalidSubagentRequestError> => {
-  if (rootActiveTools.length > MAX_INHERITED_PI_TOOL_COUNT)
-    return Effect.fail(unrepresentableToolSnapshot());
+export const piRootActiveToolSnapshot = (rootActiveTools: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<string>, InvalidSubagentRequestError> => {
+  if (rootActiveTools.length > MAX_INHERITED_PI_TOOL_COUNT) return Effect.fail(unrepresentableToolSnapshot());
   const inherited: string[] = [];
   const seen = new Set<string>();
   let argumentBytes = 0;
@@ -130,8 +94,7 @@ export const piRootActiveToolSnapshot = (
     if (!isCliRepresentableToolName(name)) return Effect.fail(unrepresentableToolSnapshot());
     if (seen.has(name) || isCoordinationTool(name) || isChildExcludedTool(name)) continue;
     const encodedBytes = utf8ByteLength(name) + (inherited.length === 0 ? 0 : 1);
-    if (argumentBytes + encodedBytes > MAX_INHERITED_PI_TOOL_ARGUMENT_BYTES)
-      return Effect.fail(unrepresentableToolSnapshot());
+    if (argumentBytes + encodedBytes > MAX_INHERITED_PI_TOOL_ARGUMENT_BYTES) return Effect.fail(unrepresentableToolSnapshot());
     argumentBytes += encodedBytes;
     seen.add(name);
     inherited.push(name);
@@ -154,10 +117,8 @@ interface PiChildToolSnapshot {
 }
 
 /**
- * Narrows a Pi child's inherited tools by a custom agent's allow and deny lists and by its write
- * intent. Read-only intent wins over an allow list, so a reader never receives a file-mutation
- * tool. The inherited snapshot never holds coordination tools, which the child registers itself,
- * so no list can remove them.
+ * Narrows a Pi child's inherited tools by a custom agent's allow and deny lists and by its write intent. Read-only intent wins over an allow list, so a reader
+ * never receives a file-mutation tool. The inherited snapshot never holds coordination tools, which the child registers itself, so no list can remove them.
  */
 export const piChildToolSnapshot = (
   inherited: ReadonlyArray<string>,
@@ -167,15 +128,10 @@ export const piChildToolSnapshot = (
   tools: Object.freeze(
     Arr.filter(
       inherited,
-      (name) =>
-        (tools?.allow?.includes(name) ?? true) &&
-        !(tools?.deny?.includes(name) ?? false) &&
-        !isWithheldPiChildTool(name, writeIntent),
+      (name) => (tools?.allow?.includes(name) ?? true) && !(tools?.deny?.includes(name) ?? false) && !isWithheldPiChildTool(name, writeIntent),
     ),
   ),
-  withheld: Object.freeze(
-    Arr.dedupe(Arr.filter(tools?.allow ?? [], (name) => isWithheldPiChildTool(name, writeIntent))),
-  ),
+  withheld: Object.freeze(Arr.dedupe(Arr.filter(tools?.allow ?? [], (name) => isWithheldPiChildTool(name, writeIntent)))),
 });
 
 /** How shared-checkout writers divide one directory, for whoever starts them. */
@@ -204,14 +160,9 @@ const WRITER_DELEGATION_GUIDANCE = `Use profile=worker for implementation you ha
 
 /** How deep a child's own subagents may nest; its system prompt states it only when it can start any. */
 const nestingGuidance = (nestingLevels: number): string =>
-  nestingLevels === 1
-    ? "You can start subagents, but they can't start their own."
-    : `You can start subagents, nested up to ${nestingLevels} levels below you.`;
+  nestingLevels === 1 ? "You can start subagents, but they can't start their own." : `You can start subagents, nested up to ${nestingLevels} levels below you.`;
 
-/**
- * A child's system prompt. Delegation guidance appears only when `nestingLevels` lets it start
- * subagents, which is also when it registers agent_start.
- */
+/** A child's system prompt. Delegation guidance appears only when `nestingLevels` lets it start subagents, which is also when it registers agent_start. */
 export const childSystemPrompt = (request: StartSubagentRequest, nestingLevels: number): string =>
   Arr.join(
     [
@@ -265,11 +216,7 @@ export const taskPrompt = (request: StartSubagentRequest, peerNotice: string | u
     [
       ...(request.context === "fork" ? [FORK_PREAMBLE] : []),
       `Assigned task:\n${request.task}`,
-      ...(request.workspace
-        ? [
-            `Isolated workspace: ${request.workspace.cwd} (created from ${request.workspace.sourceCwd}).`,
-          ]
-        : []),
+      ...(request.workspace ? [`Isolated workspace: ${request.workspace.cwd} (created from ${request.workspace.sourceCwd}).`] : []),
       ...(peerNotice === undefined ? [] : [`Workspace coordination:\n${peerNotice}`]),
     ],
     "\n\n",

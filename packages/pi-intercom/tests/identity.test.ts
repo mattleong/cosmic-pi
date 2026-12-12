@@ -2,14 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import {
-  addresseeSubject,
-  distinctSessionLabels,
-  knownAddresseeSubject,
-  overlongSessionName,
-  sessionNameCache,
-  sessionSubject,
-} from "../src/identity.ts";
+import { addresseeSubject, distinctSessionLabels, knownAddresseeSubject, overlongSessionName, sessionNameCache, sessionSubject } from "../src/identity.ts";
 
 const cosmic = (sessionId: string) => ({ sessionId, cwd: "/Users/me/dev/cosmic-pi/" });
 

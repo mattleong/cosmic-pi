@@ -4,13 +4,7 @@ import { sha256Text } from "pi-cosmic-core/security/sha256";
 import { synchronousRandomHex, synchronousRandomUuid } from "pi-cosmic-core/platform/native-crypto";
 import { fileURLToPath } from "node:url";
 import { isGitLocalEnvironmentKey } from "./git-local-environment.ts";
-import {
-  getAgentDir,
-  getPackageDir,
-  parseSessionEntries,
-  SessionManager,
-  type SessionEntry,
-} from "@earendil-works/pi-coding-agent";
+import { getAgentDir, getPackageDir, parseSessionEntries, SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -23,69 +17,37 @@ import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import type * as Scope from "effect/Scope";
-import {
-  childCoordinationToolNames,
-  isWithheldPiChildTool,
-  PI_CHILD_EXCLUDED_TOOL_ARGUMENT,
-  PI_FILE_MUTATION_TOOL_NAMES,
-} from "../run/tool-policy.ts";
+import { childCoordinationToolNames, isWithheldPiChildTool, PI_CHILD_EXCLUDED_TOOL_ARGUMENT, PI_FILE_MUTATION_TOOL_NAMES } from "../run/tool-policy.ts";
 import { NESTING_LEVELS_ENV } from "./host-child-pi.ts";
 import type { SubagentWriteIntent } from "../domain/routing.ts";
 import { processCauseError as processError, type SubagentProcessError } from "../run/errors.ts";
 import type { BackendLaunchRequest } from "../backend/model.ts";
-import {
-  acquireProcessTransport,
-  type ProcessTransportHandle,
-  type ProcessTransportRuntime,
-  type ProcessWireEvent,
-} from "./process-transport.ts";
+import { acquireProcessTransport, type ProcessTransportHandle, type ProcessTransportRuntime, type ProcessWireEvent } from "./process-transport.ts";
 import { nodeErrorCode } from "pi-cosmic-core/platform/errors";
 import { recordPrivateStateOwner, SUBAGENT_STATE_ROOT } from "./private-state.ts";
 import { attachLocalPiParentIpc } from "./local-pi-ipc.ts";
 import type { RexSessionHost } from "./rex-session-host.ts";
-import {
-  type LocalPiContact,
-  type LocalPiParentControl,
-  type RpcCommand,
-} from "../backend/local-pi-protocol.ts";
+import { type LocalPiContact, type LocalPiParentControl, type RpcCommand } from "../backend/local-pi-protocol.ts";
 
 const fs = nodeFsPromises;
 
 const RUNTIME_API_KEY_ENV = "PI_SUBAGENT_RUNTIME_API_KEY";
 const RUNTIME_API_PROVIDER_ENV = "PI_SUBAGENT_RUNTIME_API_PROVIDER";
-const BLOCKED_ENV_KEYS = new Set([
-  "NODE_OPTIONS",
-  "NODE_PATH",
-  "PI_SESSION_FILE",
-  "PI_SESSION_ID",
-  RUNTIME_API_KEY_ENV,
-  RUNTIME_API_PROVIDER_ENV,
-]);
+const BLOCKED_ENV_KEYS = new Set(["NODE_OPTIONS", "NODE_PATH", "PI_SESSION_FILE", "PI_SESSION_ID", RUNTIME_API_KEY_ENV, RUNTIME_API_PROVIDER_ENV]);
 
-export type ChildLaunchRequest = Omit<BackendLaunchRequest, "resumeToken"> & {
-  readonly resumeSessionFile?: string | undefined;
-};
+export type ChildLaunchRequest = Omit<BackendLaunchRequest, "resumeToken"> & { readonly resumeSessionFile?: string | undefined };
 
-type ChildMessage =
-  | { readonly type: "rpc_message"; readonly value: Schema.Json }
-  | { readonly type: "parent_contact"; readonly value: LocalPiContact };
+type ChildMessage = { readonly type: "rpc_message"; readonly value: Schema.Json } | { readonly type: "parent_contact"; readonly value: LocalPiContact };
 
 export type ChildWireEvent = ProcessWireEvent<ChildMessage>;
 
 export interface ChildProcessHandle extends ProcessTransportHandle<ChildMessage, RpcCommand> {
-  readonly sendContactControl: (
-    control: LocalPiParentControl,
-  ) => Effect.Effect<void, SubagentProcessError>;
+  readonly sendContactControl: (control: LocalPiParentControl) => Effect.Effect<void, SubagentProcessError>;
 }
 
 export interface ChildProcessContract {
-  readonly spawn: (
-    request: ChildLaunchRequest,
-  ) => Effect.Effect<ChildProcessHandle, SubagentProcessError, Scope.Scope>;
-  readonly reclaimRunState: (request: {
-    readonly parentSessionId: string;
-    readonly runId: string;
-  }) => Effect.Effect<void, SubagentProcessError>;
+  readonly spawn: (request: ChildLaunchRequest) => Effect.Effect<ChildProcessHandle, SubagentProcessError, Scope.Scope>;
+  readonly reclaimRunState: (request: { readonly parentSessionId: string; readonly runId: string }) => Effect.Effect<void, SubagentProcessError>;
 }
 
 export function safeSubagentDirectorySegment(value: string): string {
@@ -93,14 +55,11 @@ export function safeSubagentDirectorySegment(value: string): string {
   return `id-${Fn.pipe(sha256Text(value), Str.slice(0, 32))}`;
 }
 
-type RunDirectory = (request: {
-  readonly parentSessionId: string;
-  readonly runId: string;
-}) => string;
+type RunDirectory = (request: { readonly parentSessionId: string; readonly runId: string }) => string;
 
 /**
- * Run ids are random, not guaranteed unique, so each runtime adds its own suffix: a resumed session
- * never reuses, or races the sweep of, a directory that an earlier process left behind.
+ * Run ids are random, not guaranteed unique, so each runtime adds its own suffix: a resumed session never reuses, or races the sweep of, a directory that an
+ * earlier process left behind.
  */
 const subagentRunDirectories =
   (agentDirectory: string, runtimeSuffix: string): RunDirectory =>
@@ -122,76 +81,45 @@ const reclaimChildRunState = (runDirectory: string) =>
       fileStep("reclaim subagent run state", () =>
         fs.rmdir(nodePath.join(runDirectory, "..")).catch((cause: unknown) => {
           const code = nodeErrorCode(cause);
-          if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST" && code !== "EBUSY")
-            throw cause;
+          if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST" && code !== "EBUSY") throw cause;
         }),
       ),
     ),
   );
 
 /**
- * A Pi child's `--tools` and `--exclude-tools` arguments. Every spawn, resumes included, applies
- * its write intent here, and a read-only child also excludes the file-mutation tools, so Pi never
- * registers them for it, whatever its snapshot names or an extension activates. A child at its
- * nesting limit is allowed none of the tools that start or manage subagents.
+ * A Pi child's `--tools` and `--exclude-tools` arguments. Every spawn, resumes included, applies its write intent here, and a read-only child also excludes the
+ * file-mutation tools, so Pi never registers them for it, whatever its snapshot names or an extension activates. A child at its nesting limit is allowed none
+ * of the tools that start or manage subagents.
  */
-export const childToolPolicy = (
-  activeTools: ReadonlyArray<string>,
-  writeIntent: SubagentWriteIntent,
-  nestingLevels: number,
-) => ({
-  enabled: [
-    ...new Set([
-      ...Arr.filter(activeTools, (name) => !isWithheldPiChildTool(name, writeIntent)),
-      ...childCoordinationToolNames(nestingLevels),
-    ]),
-  ],
-  excluded:
-    writeIntent === "writer"
-      ? PI_CHILD_EXCLUDED_TOOL_ARGUMENT
-      : Arr.join([PI_CHILD_EXCLUDED_TOOL_ARGUMENT, ...PI_FILE_MUTATION_TOOL_NAMES], ","),
+export const childToolPolicy = (activeTools: ReadonlyArray<string>, writeIntent: SubagentWriteIntent, nestingLevels: number) => ({
+  enabled: [...new Set([...Arr.filter(activeTools, (name) => !isWithheldPiChildTool(name, writeIntent)), ...childCoordinationToolNames(nestingLevels)])],
+  excluded: writeIntent === "writer" ? PI_CHILD_EXCLUDED_TOOL_ARGUMENT : Arr.join([PI_CHILD_EXCLUDED_TOOL_ARGUMENT, ...PI_FILE_MUTATION_TOOL_NAMES], ","),
 });
 
-export const requestCooperativeAbort = (
-  send: (command: RpcCommand) => Effect.Effect<void, SubagentProcessError>,
-): Effect.Effect<void> =>
+export const requestCooperativeAbort = (send: (command: RpcCommand) => Effect.Effect<void, SubagentProcessError>): Effect.Effect<void> =>
   send({ type: "abort" }).pipe(Effect.interruptible, Effect.timeout("250 millis"), Effect.ignore);
 
-export function childProcessEnvironment(
-  source: NodeJS.ProcessEnv,
-  request: ChildLaunchRequest,
-): NodeJS.ProcessEnv {
+export function childProcessEnvironment(source: NodeJS.ProcessEnv, request: ChildLaunchRequest): NodeJS.ProcessEnv {
   return {
     ...Rec.fromEntries(
-      Arr.filter(
-        Rec.toEntries(source),
-        ([key, value]) =>
-          value !== undefined && !BLOCKED_ENV_KEYS.has(key) && !isGitLocalEnvironmentKey(key),
-      ),
+      Arr.filter(Rec.toEntries(source), ([key, value]) => value !== undefined && !BLOCKED_ENV_KEYS.has(key) && !isGitLocalEnvironmentKey(key)),
     ),
     PI_SUBAGENT_CHILD: "1",
     // Always override inherited settings, including Off in a Rex block's environment.
-    PI_SUBAGENT_OPENAI_FAST_MODE:
-      request.openaiFastMode === true ? "priority" : request.openaiFastMode || "off",
+    PI_SUBAGENT_OPENAI_FAST_MODE: request.openaiFastMode === true ? "priority" : request.openaiFastMode || "off",
     PI_SUBAGENT_PARENT_SESSION: request.parentSessionId,
     PI_SUBAGENT_RUN_ID: request.runId,
     [NESTING_LEVELS_ENV]: String(request.nestingLevels),
     ...(request.runtimeApiKey && {
       [RUNTIME_API_KEY_ENV]: Redacted.value(request.runtimeApiKey),
-      [RUNTIME_API_PROVIDER_ENV]: Fn.pipe(
-        request.model,
-        Str.slice(0, indexOfFrom(request.model, "/", 0)),
-      ),
+      [RUNTIME_API_PROVIDER_ENV]: Fn.pipe(request.model, Str.slice(0, indexOfFrom(request.model, "/", 0))),
     }),
   };
 }
 
-const isEncryptedWorkspaceCheckpoint = Schema.is(
-  Schema.Struct({ type: Schema.Literal("pi-better-openai.compaction.v1") }),
-);
-const isSessionHeader = Schema.is(
-  Schema.Struct({ type: Schema.Literal("session"), id: Schema.String }),
-);
+const isEncryptedWorkspaceCheckpoint = Schema.is(Schema.Struct({ type: Schema.Literal("pi-better-openai.compaction.v1") }));
+const isSessionHeader = Schema.is(Schema.Struct({ type: Schema.Literal("session"), id: Schema.String }));
 const encodeJsonLine = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const forkAnchor = (entry: SessionEntry, parentId: string | null): SessionEntry => ({
@@ -222,35 +150,16 @@ const cloneEntry = (entry: SessionEntry, parentId: string | null): SessionEntry 
 export const createForkedSession = Effect.fn("ChildProcess.createForkedSession")(
   function* (request: ChildLaunchRequest, runDir: string) {
     if (!request.parentSessionFile || !request.parentLeafId)
-      return yield* processError(
-        "fork parent session",
-        "Forked context requires a persisted parent session and stable parent leaf.",
-      );
+      return yield* processError("fork parent session", "Forked context requires a persisted parent session and stable parent leaf.");
     const parentSessionFile = request.parentSessionFile;
-    const content = yield* fileStep("read parent session", () =>
-      fs.readFile(parentSessionFile, "utf8"),
-    );
-    const parsedEntries = yield* Effect.try({
-      try: () => parseSessionEntries(content),
-      catch: (error) => processError("parse parent session", error),
-    });
-    if (!isSessionHeader(parsedEntries[0]))
-      return yield* processError(
-        "fork parent session",
-        "The parent session has no valid session header.",
-      );
+    const content = yield* fileStep("read parent session", () => fs.readFile(parentSessionFile, "utf8"));
+    const parsedEntries = yield* Effect.try({ try: () => parseSessionEntries(content), catch: (error) => processError("parse parent session", error) });
+    if (!isSessionHeader(parsedEntries[0])) return yield* processError("fork parent session", "The parent session has no valid session header.");
     const branch = yield* Effect.try({
-      try: () =>
-        SessionManager.inMemory(request.cwd, undefined, parsedEntries).getBranch(
-          request.parentLeafId,
-        ),
+      try: () => SessionManager.inMemory(request.cwd, undefined, parsedEntries).getBranch(request.parentLeafId),
       catch: (error) => processError("load parent branch", error),
     });
-    if (branch.length === 0)
-      return yield* processError(
-        "fork parent session",
-        "The selected parent session branch is empty.",
-      );
+    if (branch.length === 0) return yield* processError("fork parent session", "The selected parent session branch is empty.");
     const sessionId = synchronousRandomUuid();
     const sessionFile = nodePath.join(runDir, `session-${sessionId}.jsonl`);
     const header = {
@@ -268,30 +177,23 @@ export const createForkedSession = Effect.fn("ChildProcess.createForkedSession")
       return cloned;
     });
     const lines = yield* Effect.forEach([header, ...entries], (entry) => encodeJsonLine(entry));
-    yield* fileStep("write forked session", () =>
-      fs.writeFile(sessionFile, Arr.join(lines, "\n") + "\n", { encoding: "utf8", mode: 0o600 }),
-    );
+    yield* fileStep("write forked session", () => fs.writeFile(sessionFile, Arr.join(lines, "\n") + "\n", { encoding: "utf8", mode: 0o600 }));
     return sessionFile;
   },
   Effect.mapError((error) => processError("fork parent session", error)),
 );
 
 /**
- * The mkdir stays interruptible, so a stalled filesystem can't hold cancellation. Once its spawn is
- * interrupted, the run record's reclaim may finish before the mkdir settles, so the late settlement
- * removes the run directory this call created. Concurrent spawns share the session directory and a
- * recursive mkdir can't prove which of them created it, so the startup sweep removes it once empty.
+ * The mkdir stays interruptible, so a stalled filesystem can't hold cancellation. Once its spawn is interrupted, the run record's reclaim may finish before the
+ * mkdir settles, so the late settlement removes the run directory this call created. Concurrent spawns share the session directory and a recursive mkdir can't
+ * prove which of them created it, so the startup sweep removes it once empty.
  */
 const createRunDirectory = (runDir: string) =>
   Effect.tryPromise({
     try: (signal) =>
       fs
         .mkdir(runDir, { recursive: true, mode: 0o700 })
-        .then((created) =>
-          signal.aborted && created !== undefined
-            ? fs.rmdir(runDir).catch(Fn.constVoid)
-            : undefined,
-        ),
+        .then((created) => (signal.aborted && created !== undefined ? fs.rmdir(runDir).catch(Fn.constVoid) : undefined)),
     catch: (error) => processError("create subagent run directory", error),
   });
 
@@ -305,24 +207,14 @@ const acquireChild = Effect.fn("ChildProcess.acquire")(function* (
   rexHost?: RexSessionHost,
 ) {
   yield* createRunDirectory(runDir);
-  yield* recordPrivateStateOwner(runDir).pipe(
-    Effect.mapError(() => processError("create subagent run directory")),
-  );
+  yield* recordPrivateStateOwner(runDir).pipe(Effect.mapError(() => processError("create subagent run directory")));
   const promptPath = nodePath.join(runDir, "system-prompt.md");
-  yield* fileStep("write subagent system prompt", () =>
-    fs.writeFile(promptPath, request.systemPrompt, { encoding: "utf8", mode: 0o600 }),
-  );
-  const sessionFile =
-    request.resumeSessionFile ??
-    (request.context === "fork" ? yield* createForkedSession(request, runDir) : undefined);
+  yield* fileStep("write subagent system prompt", () => fs.writeFile(promptPath, request.systemPrompt, { encoding: "utf8", mode: 0o600 }));
+  const sessionFile = request.resumeSessionFile ?? (request.context === "fork" ? yield* createForkedSession(request, runDir) : undefined);
 
   const packageDir = getPackageDir();
   const cliEntry = nodePath.join(packageDir, "dist", "bundle", "cli.js");
-  const toolPolicy = childToolPolicy(
-    request.activeTools,
-    request.writeIntent,
-    request.nestingLevels,
-  );
+  const toolPolicy = childToolPolicy(request.activeTools, request.writeIntent, request.nestingLevels);
   const sessionArgs = [
     "--model",
     request.model,
@@ -351,8 +243,7 @@ const acquireChild = Effect.fn("ChildProcess.acquire")(function* (
       ? undefined
       : rexHost?.launch(request, [process.execPath, rexPiHostPath, ...sessionArgs]);
   const args = hosted ? [...hosted.args] : [cliEntry, "--mode", "rpc", ...sessionArgs];
-  if (hosted && rexHost)
-    yield* Effect.addFinalizer(() => Effect.sync(() => rexHost.released(request.runId)));
+  if (hosted && rexHost) yield* Effect.addFinalizer(() => Effect.sync(() => rexHost.released(request.runId)));
   const { attachment: ipc, ...transport } = yield* acquireProcessTransport(
     {
       spawn: (spawn) =>
@@ -376,9 +267,7 @@ const acquireChild = Effect.fn("ChildProcess.acquire")(function* (
       requestAbort: (send) => {
         // A session whose pane is open outlives its run's backend, parked on the root's socket.
         const park = hosted ? rexHost?.parkTarget(request.runId) : undefined;
-        return park
-          ? send({ type: "pi_subagents_park", ...park }).pipe(Effect.ignore)
-          : requestCooperativeAbort(send);
+        return park ? send({ type: "pi_subagents_park", ...park }).pipe(Effect.ignore) : requestCooperativeAbort(send);
       },
       attach: (child, offer) => {
         // The launcher also takes, over the same channel, what the root shows in the run's pane.
@@ -387,11 +276,7 @@ const acquireChild = Effect.fn("ChildProcess.acquire")(function* (
             if (child.connected) child.send(message);
           });
         return attachLocalPiParentIpc(child, {
-          onContact: (contact) =>
-            offer(
-              { type: "parent_contact", value: contact },
-              Buffer.byteLength(JSON.stringify(contact), "utf8"),
-            ),
+          onContact: (contact) => offer({ type: "parent_contact", value: contact }, Buffer.byteLength(JSON.stringify(contact), "utf8")),
           onProtocolError: (message) => offer({ type: "protocol_error", message }),
         });
       },
@@ -401,9 +286,7 @@ const acquireChild = Effect.fn("ChildProcess.acquire")(function* (
   return { ...transport, sendContactControl: ipc.sendControl };
 });
 
-export class ChildProcess extends Context.Service<ChildProcess, ChildProcessContract>()(
-  "pi-subagents/boundary/child-process/ChildProcess",
-) {
+export class ChildProcess extends Context.Service<ChildProcess, ChildProcessContract>()("pi-subagents/boundary/child-process/ChildProcess") {
   static readonly layer = (
     options: {
       readonly agentDirectory?: string;
@@ -418,8 +301,7 @@ export class ChildProcess extends Context.Service<ChildProcess, ChildProcessCont
       return {
         // Left interruptible: the run record's reclaim owns the run directory whatever the spawn
         // outcome, and the transport masks only its own spawn-to-finalizer handoff.
-        spawn: (request) =>
-          acquireChild(runDirectory(request), request, options.transportRuntime, options.rexHost),
+        spawn: (request) => acquireChild(runDirectory(request), request, options.transportRuntime, options.rexHost),
         reclaimRunState: (request) => reclaimChildRunState(runDirectory(request)),
       };
     });

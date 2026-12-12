@@ -1,5 +1,15 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "overrides": [
+    {
+      "files": ["packages/**/*.{ts,mjs}"],
+      "options": {
+        "printWidth": 160,
+        "objectWrap": "collapse",
+        "jsdoc": { "capitalizeDescriptions": false }
+      }
+    }
+  ],
   "ignorePatterns": [
     ".agent/**",
     ".agents/**",

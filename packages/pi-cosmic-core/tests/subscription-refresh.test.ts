@@ -17,11 +17,7 @@ it.effect("discards a response when its key or revision becomes stale", () =>
     const refresh = yield* createSubscriptionRefresh({
       currentKey: Ref.get(key),
       interval: Effect.succeed(60_000),
-      fetch: () =>
-        Deferred.succeed(started, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-          Effect.as(1),
-        ),
+      fetch: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(1)),
       commit: (value: number) => Effect.sync(() => commits.push(value)),
     });
     const request = yield* refresh.request({}).pipe(Effect.forkScoped);
@@ -42,14 +38,12 @@ it.effect("allows a commit to invalidate the refresh without deadlocking its gat
       currentKey: Effect.succeed("key"),
       interval: Effect.succeed(60_000),
       fetch: () => Effect.succeed(1),
-      commit: () =>
-        invalidate.pipe(Effect.andThen(Deferred.succeed(committed, undefined)), Effect.asVoid),
+      commit: () => invalidate.pipe(Effect.andThen(Deferred.succeed(committed, undefined)), Effect.asVoid),
     });
     invalidate = refresh.invalidateWith(Effect.void);
 
     const request = yield* refresh.request({}).pipe(Effect.forkScoped);
-    for (let turn = 0; turn < 10 && !(yield* Deferred.isDone(committed)); turn++)
-      yield* Effect.yieldNow;
+    for (let turn = 0; turn < 10 && !(yield* Deferred.isDone(committed)); turn++) yield* Effect.yieldNow;
 
     expect(yield* Deferred.isDone(committed)).toBe(true);
     yield* Fiber.join(request);
@@ -65,10 +59,7 @@ it.effect("keeps polling after the refresh it joined is interrupted", () =>
     const refresh = yield* createSubscriptionRefresh({
       currentKey: Effect.succeed("key"),
       interval: Effect.sync(() => ++intervalReads).pipe(Effect.as(1_000)),
-      fetch: () =>
-        ++calls === 1
-          ? Deferred.succeed(ownerStarted, undefined).pipe(Effect.andThen(Effect.never))
-          : Deferred.succeed(polled, undefined),
+      fetch: () => (++calls === 1 ? Deferred.succeed(ownerStarted, undefined).pipe(Effect.andThen(Effect.never)) : Deferred.succeed(polled, undefined)),
       commit: () => Effect.void,
     });
     const owner = yield* refresh.request({}).pipe(Effect.forkScoped);

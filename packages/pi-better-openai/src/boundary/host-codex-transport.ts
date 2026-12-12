@@ -26,9 +26,7 @@ export interface CodexTransportReset {
 // cache warmer replays requests through the same hook and may do so mid-reply; this assumes it never
 // warms Codex, which holds while Codex models have no `promptCache` lifetimes (as in Pi 1.10's
 // catalog; a models.json override could add them).
-export function createCodexTransportReset(
-  reset: (ctx: ExtensionContext) => void,
-): CodexTransportReset {
+export function createCodexTransportReset(reset: (ctx: ExtensionContext) => void): CodexTransportReset {
   let pending = false;
   const resetNow = (ctx: ExtensionContext) => {
     pending = false;

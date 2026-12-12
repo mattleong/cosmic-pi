@@ -16,15 +16,10 @@ type WordEmphasisTelemetry = {
   skippedPotentialPairs: number;
 };
 
-export function wordEmphasisTelemetry(
-  diff: string,
-  limit = Number.MAX_SAFE_INTEGER,
-  wordEmphasis: DiffWordEmphasis = "smart",
-): WordEmphasisTelemetry {
+export function wordEmphasisTelemetry(diff: string, limit = Number.MAX_SAFE_INTEGER, wordEmphasis: DiffWordEmphasis = "smart"): WordEmphasisTelemetry {
   const parsedLines = Arr.map(splitLinesLimited(diff, limit), parseDiffLine);
   const telemetry = emptyWordEmphasisTelemetry();
-  for (const [start, end] of changedDiffBlocks(parsedLines))
-    addChangeBlockTelemetry(parsedLines.slice(start, end), telemetry, wordEmphasis);
+  for (const [start, end] of changedDiffBlocks(parsedLines)) addChangeBlockTelemetry(parsedLines.slice(start, end), telemetry, wordEmphasis);
   return telemetry;
 }
 
@@ -40,19 +35,12 @@ function emptyWordEmphasisTelemetry(): WordEmphasisTelemetry {
   };
 }
 
-function addChangeBlockTelemetry(
-  block: Array<ParsedDiffLine | null>,
-  telemetry: WordEmphasisTelemetry,
-  wordEmphasis: DiffWordEmphasis,
-): void {
+function addChangeBlockTelemetry(block: Array<ParsedDiffLine | null>, telemetry: WordEmphasisTelemetry, wordEmphasis: DiffWordEmphasis): void {
   const analysis = analyzeChangedLineBlock(block, wordEmphasis);
   telemetry.changedBlocks++;
   telemetry.changedLines.removed += analysis.removed.length;
   telemetry.changedLines.added += analysis.added.length;
-  telemetry.skippedPotentialPairs += Math.max(
-    0,
-    Math.min(analysis.removed.length, analysis.added.length) - analysis.pairs.length,
-  );
+  telemetry.skippedPotentialPairs += Math.max(0, Math.min(analysis.removed.length, analysis.added.length) - analysis.pairs.length);
 
   for (const pair of analysis.pairs) telemetry.pairConfidence[pair.confidence]++;
   for (const { pair, ranges } of analysis.ranges) {

@@ -20,8 +20,7 @@ export type JsonObject = Schema.MutableJsonObject;
 
 const isMutableJson = Schema.is(Schema.MutableJson);
 
-export const isJsonObject = <Value>(value: Value): value is Value & JsonObject =>
-  isMutableJson(value) && Predicate.isObject(value);
+export const isJsonObject = <Value>(value: Value): value is Value & JsonObject => isMutableJson(value) && Predicate.isObject(value);
 
 export interface JsonDocumentModification<A, AfterCommitR = never> {
   readonly value: A;
@@ -33,17 +32,14 @@ export interface JsonDocumentModification<A, AfterCommitR = never> {
 const JsonObjectSchema = Schema.Record(Schema.String, Schema.MutableJson);
 export const JsonObjectFromString = Schema.fromJsonString(JsonObjectSchema, { space: 2 });
 
-const documentError = (operation: string, path: string, message: string) =>
-  JsonDocumentError.make({ operation, path, message });
-const failAs = (operation: string, path: string, message: string) =>
-  Effect.mapError(() => documentError(operation, path, message));
+const documentError = (operation: string, path: string, message: string) => JsonDocumentError.make({ operation, path, message });
+const failAs = (operation: string, path: string, message: string) => Effect.mapError(() => documentError(operation, path, message));
 
 // Matches the kernel's symlink-resolution limit, so a link loop fails instead of spinning.
 const MAX_SYMLINK_HOPS = 40;
 const isInvalidArgument = Schema.is(Schema.Struct({ code: Schema.Literal("EINVAL") }));
 // readlink reports EINVAL for an existing path that is not a symlink.
-const isNotSymlink = (error: PlatformError.PlatformError) =>
-  Predicate.isTagged(error.reason, "NotFound") || isInvalidArgument(error.reason.cause);
+const isNotSymlink = (error: PlatformError.PlatformError) => Predicate.isTagged(error.reason, "NotFound") || isInvalidArgument(error.reason.cause);
 
 const lockMessage = (error: JsonDocumentLockError): string => {
   if (error.reason === "busy") return "Another process kept the JSON document locked.";
@@ -56,20 +52,12 @@ const lockMessage = (error: JsonDocumentLockError): string => {
 export interface JsonDocumentStoreContract {
   readonly exists: (path: string) => Effect.Effect<boolean, JsonDocumentError>;
   readonly readObject: (path: string) => Effect.Effect<JsonObject | undefined, JsonDocumentError>;
-  readonly writeObject: (
-    path: string,
-    document: JsonObject,
-  ) => Effect.Effect<void, JsonDocumentError>;
+  readonly writeObject: (path: string, document: JsonObject) => Effect.Effect<void, JsonDocumentError>;
   /** Under the writer lock, remove only an owned, unlinked regular file matching this JSON. */
-  readonly removeObjectIfUnchanged: (
-    path: string,
-    expected: JsonObject,
-  ) => Effect.Effect<boolean, JsonDocumentError>;
+  readonly removeObjectIfUnchanged: (path: string, expected: JsonObject) => Effect.Effect<boolean, JsonDocumentError>;
   readonly modifyObject: <A, E, R, AfterCommitR = never>(
     path: string,
-    modify: (
-      document: JsonObject,
-    ) => Effect.Effect<JsonDocumentModification<A, AfterCommitR>, E, R>,
+    modify: (document: JsonObject) => Effect.Effect<JsonDocumentModification<A, AfterCommitR>, E, R>,
   ) => Effect.Effect<A, JsonDocumentError | E, R | AfterCommitR>;
 }
 
@@ -78,30 +66,20 @@ const makeJsonDocumentStore = Effect.gen(function* () {
   const pathService = yield* Path.Path;
   const lock = yield* JsonDocumentLock;
 
-  const exists = Effect.fn("JsonDocumentStore.exists")((path: string) =>
-    fs.exists(path).pipe(failAs("exists", path, "Unable to inspect JSON document path.")),
-  );
+  const exists = Effect.fn("JsonDocumentStore.exists")((path: string) => fs.exists(path).pipe(failAs("exists", path, "Unable to inspect JSON document path.")));
 
   const allowMissing = (operation: string, path: string, message: string) =>
     Effect.catch((error: PlatformError.PlatformError) =>
-      Predicate.isTagged(error.reason, "NotFound")
-        ? Effect.undefined
-        : Effect.fail(documentError(operation, path, message)),
+      Predicate.isTagged(error.reason, "NotFound") ? Effect.undefined : Effect.fail(documentError(operation, path, message)),
     );
 
   const readDocument = Effect.fnUntraced(function* (readPath: string, path: string) {
-    const source = yield* fs
-      .readFileString(readPath)
-      .pipe(allowMissing("read", path, "Unable to read JSON document."));
+    const source = yield* fs.readFileString(readPath).pipe(allowMissing("read", path, "Unable to read JSON document."));
     if (source === undefined) return undefined;
-    return yield* Schema.decodeEffect(JsonObjectFromString)(source).pipe(
-      failAs("decode", path, "JSON document must contain an object."),
-    );
+    return yield* Schema.decodeEffect(JsonObjectFromString)(source).pipe(failAs("decode", path, "JSON document must contain an object."));
   });
 
-  const readObject = Effect.fn("JsonDocumentStore.readObject")((path: string) =>
-    readDocument(path, path),
-  );
+  const readObject = Effect.fn("JsonDocumentStore.readObject")((path: string) => readDocument(path, path));
 
   const resolveMessage = "Unable to resolve the JSON document location.";
 
@@ -120,27 +98,20 @@ const makeJsonDocumentStore = Effect.gen(function* () {
   });
 
   /**
-   * The file a write replaces. Symlinks are followed, so a linked document (for example one
-   * kept by a dotfile manager) stays a link and its target receives the update. A dangling
-   * link resolves to its missing target, as an ordinary file write would.
+   * The file a write replaces. Symlinks are followed, so a linked document (for example one kept by a dotfile manager) stays a link and its target receives the
+   * update. A dangling link resolves to its missing target, as an ordinary file write would.
    */
   const resolveDocumentTarget = Effect.fnUntraced(function* (path: string) {
     let target = pathService.resolve(path);
     for (let hop = 0; ; hop++) {
       const directory = yield* canonicalDirectory(pathService.dirname(target), path);
       target = pathService.join(directory, pathService.basename(target));
-      const link = yield* fs
-        .readLink(target)
-        .pipe(
-          Effect.catch((error) =>
-            isNotSymlink(error)
-              ? Effect.undefined
-              : Effect.fail(documentError("resolve", path, resolveMessage)),
-          ),
-        );
+      const link = yield* fs.readLink(target).pipe(
+        Effect.catchIf(isNotSymlink, () => Effect.undefined),
+        failAs("resolve", path, resolveMessage),
+      );
       if (link === undefined) return target;
-      if (hop === MAX_SYMLINK_HOPS)
-        return yield* documentError("resolve", path, "JSON document symlinks form a loop.");
+      if (hop === MAX_SYMLINK_HOPS) return yield* documentError("resolve", path, "JSON document symlinks form a loop.");
       target = pathService.resolve(directory, link);
     }
   });
@@ -152,28 +123,19 @@ const makeJsonDocumentStore = Effect.gen(function* () {
       Effect.flatMap((exit) => exit),
     );
 
-  const withDocumentLock = <A, E, R>(
-    path: string,
-    effect: (target: string) => Effect.Effect<A, E, R>,
-  ) =>
+  const withDocumentLock = <A, E, R>(path: string, effect: (target: string) => Effect.Effect<A, E, R>) =>
     resolveDocumentTarget(path).pipe(
       Effect.flatMap((target) =>
         withProcessLock(
           target,
           fs
             .makeDirectory(pathService.dirname(target), { recursive: true, mode: 0o700 })
-            .pipe(
-              failAs("mkdir", path, "Unable to create JSON document directory."),
-              Effect.andThen(withTargetLock(path, target, effect(target))),
-            ),
+            .pipe(failAs("mkdir", path, "Unable to create JSON document directory."), Effect.andThen(withTargetLock(path, target, effect(target)))),
         ),
       ),
     );
 
-  const removeObjectIfUnchanged = Effect.fn("JsonDocumentStore.removeObjectIfUnchanged")(function* (
-    path: string,
-    expected: JsonObject,
-  ) {
+  const removeObjectIfUnchanged = Effect.fn("JsonDocumentStore.removeObjectIfUnchanged")(function* (path: string, expected: JsonObject) {
     // Unlike replacement, removal never follows a document or containing-directory link.
     const parent = pathService.dirname(path);
     const failed = () => documentError("remove", path, "Unable to safely remove JSON document.");
@@ -181,14 +143,7 @@ const makeJsonDocumentStore = Effect.gen(function* () {
       const info = nodeFs.lstatSync(path, { bigint: true, throwIfNoEntry: false });
       if (!info) return undefined;
       const uid = currentUserId();
-      if (
-        !info.isFile() ||
-        info.nlink !== 1n ||
-        uid === undefined ||
-        info.uid !== BigInt(uid) ||
-        !nodeFs.lstatSync(parent).isDirectory()
-      )
-        throw failed();
+      if (!info.isFile() || info.nlink !== 1n || uid === undefined || info.uid !== BigInt(uid) || !nodeFs.lstatSync(parent).isDirectory()) throw failed();
       return info;
     };
     const initial = yield* Effect.try({ try: inspect, catch: failed });
@@ -197,12 +152,7 @@ const makeJsonDocumentStore = Effect.gen(function* () {
     const target = pathService.join(directory, pathService.basename(path));
     const unchanged = () => {
       const latest = inspect();
-      return (
-        latest !== undefined &&
-        latest.dev === initial.dev &&
-        latest.ino === initial.ino &&
-        latest.ctimeNs === initial.ctimeNs
-      );
+      return latest !== undefined && latest.dev === initial.dev && latest.ino === initial.ino && latest.ctimeNs === initial.ctimeNs;
     };
     return yield* withProcessLock(
       target,
@@ -228,84 +178,50 @@ const makeJsonDocumentStore = Effect.gen(function* () {
     );
   });
 
-  const writeObjectUnlocked = Effect.fn("JsonDocumentStore.writeObjectUnlocked")(function* <
-    AfterCommitR,
-  >(
+  const writeObjectUnlocked = Effect.fn("JsonDocumentStore.writeObjectUnlocked")(function* <R>(
     target: string,
     path: string,
     document: JsonObject,
-    afterCommit?: Effect.Effect<void, never, AfterCommitR>,
+    afterCommit: Effect.Effect<void, never, R> = Effect.void,
   ) {
-    const source = yield* Schema.encodeUnknownEffect(JsonObjectFromString)(document).pipe(
-      failAs("encode", path, "Unable to encode JSON document."),
-    );
+    const source = yield* Schema.encodeUnknownEffect(JsonObjectFromString)(document).pipe(failAs("encode", path, "Unable to encode JSON document."));
     const directory = pathService.dirname(target);
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const temporaryPath = yield* Effect.acquireRelease(
-          fs
-            .makeTempFile({
-              directory,
-              prefix: `.${pathService.basename(target)}.`,
-              suffix: ".tmp",
-            })
-            .pipe(failAs("write", path, "Unable to create temporary JSON document.")),
-          (ownedPath) =>
-            fs.remove(pathService.dirname(ownedPath), { recursive: true }).pipe(Effect.ignoreCause),
-        );
-        yield* fs
-          .writeFileString(temporaryPath, `${source}\n`, { mode: 0o600 })
-          .pipe(failAs("write", path, "Unable to write temporary JSON document."));
-        yield* fs
-          .chmod(temporaryPath, 0o600)
-          .pipe(failAs("chmod", path, "Unable to protect temporary JSON document."));
-        yield* fs
-          .rename(temporaryPath, target)
-          .pipe(
-            Effect.andThen(afterCommit ?? Effect.void),
-            failAs("rename", path, "Unable to replace JSON document atomically."),
-            Effect.uninterruptible,
-          );
-      }),
+    const temporaryPath = yield* Effect.acquireRelease(
+      fs
+        .makeTempFile({ directory, prefix: `.${pathService.basename(target)}.`, suffix: ".tmp" })
+        .pipe(failAs("write", path, "Unable to create temporary JSON document.")),
+      (ownedPath) => fs.remove(pathService.dirname(ownedPath), { recursive: true }).pipe(Effect.ignoreCause),
     );
-  });
+    yield* fs.writeFileString(temporaryPath, `${source}\n`, { mode: 0o600 }).pipe(failAs("write", path, "Unable to write temporary JSON document."));
+    yield* fs.chmod(temporaryPath, 0o600).pipe(failAs("chmod", path, "Unable to protect temporary JSON document."));
+    yield* fs
+      .rename(temporaryPath, target)
+      .pipe(Effect.andThen(afterCommit), failAs("rename", path, "Unable to replace JSON document atomically."), Effect.uninterruptible);
+  }, Effect.scoped);
 
-  const writeObject = Effect.fn("JsonDocumentStore.writeObject")(
-    (path: string, document: JsonObject) =>
-      withDocumentLock(path, (target) => writeObjectUnlocked(target, path, document, Effect.void)),
+  const writeObject = Effect.fn("JsonDocumentStore.writeObject")((path: string, document: JsonObject) =>
+    withDocumentLock(path, (target) => writeObjectUnlocked(target, path, document, Effect.void)),
   );
 
-  const modifyObject: JsonDocumentStoreContract["modifyObject"] = Effect.fn(
-    "JsonDocumentStore.modifyObject",
-  )((path, modify) =>
+  const modifyObject: JsonDocumentStoreContract["modifyObject"] = Effect.fn("JsonDocumentStore.modifyObject")((path, modify) =>
     withDocumentLock(path, (target) =>
       Effect.gen(function* () {
         const current = (yield* readDocument(target, path)) ?? {};
         const modification = yield* modify(current);
-        if (modification.write !== false)
-          yield* writeObjectUnlocked(target, path, modification.document, modification.afterCommit);
+        if (modification.write !== false) yield* writeObjectUnlocked(target, path, modification.document, modification.afterCommit);
         return modification.value;
       }),
     ),
   );
 
-  return {
-    exists,
-    readObject,
-    writeObject,
-    modifyObject,
-    removeObjectIfUnchanged,
-  } satisfies JsonDocumentStoreContract;
+  return { exists, readObject, writeObject, modifyObject, removeObjectIfUnchanged } satisfies JsonDocumentStoreContract;
 });
 
-export class JsonDocumentStore extends Context.Service<
-  JsonDocumentStore,
-  JsonDocumentStoreContract
->()("pi-cosmic-core/platform/json-document/JsonDocumentStore") {
+export class JsonDocumentStore extends Context.Service<JsonDocumentStore, JsonDocumentStoreContract>()(
+  "pi-cosmic-core/platform/json-document/JsonDocumentStore",
+) {
   /** The store over a supplied cross-process document lock. */
-  static readonly layerWith = (
-    lock: Layer.Layer<JsonDocumentLock>,
-  ): Layer.Layer<JsonDocumentStore, never, FileSystem.FileSystem | Path.Path> =>
+  static readonly layerWith = (lock: Layer.Layer<JsonDocumentLock>): Layer.Layer<JsonDocumentStore, never, FileSystem.FileSystem | Path.Path> =>
     Layer.effect(this, makeJsonDocumentStore).pipe(Layer.provide(lock));
 
   static readonly layer = this.layerWith(JsonDocumentLock.layer);

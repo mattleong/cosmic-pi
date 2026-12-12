@@ -1,11 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import {
-  Container,
-  Text,
-  type TuiMouseEvent,
-  visibleWidth,
-  type Component,
-} from "@earendil-works/pi-tui";
+import { Container, Text, type TuiMouseEvent, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
@@ -37,21 +31,17 @@ export function borderState({ state }: { readonly state: unknown }): BorderState
 }
 
 /**
- * The label a slot's hidden-content hint recorded for the row while it was built, the result's
- * before the call's. Bordered rows draw it in the bottom corner; preview rows in the heading's tag.
+ * The label a slot's hidden-content hint recorded for the row while it was built, the result's before the call's. Bordered rows draw it in the bottom corner;
+ * preview rows in the heading's tag.
  */
 export const recordedExpandLabel = (state: BorderState): string | undefined =>
   state.codePreviewBorderResultExpandLabel ?? state.codePreviewBorderCallExpandLabel;
 
 /**
- * Builds a slot's body so the hints it draws record their labels for the row's frame. Outside any
- * slot (`undefined`), a body draws its own hints instead of labeling the border.
+ * Builds a slot's body so the hints it draws record their labels for the row's frame. Outside any slot (`undefined`), a body draws its own hints instead of
+ * labeling the border.
  */
-export function renderWithBorderSlot<T>(
-  state: BorderState,
-  slot: BorderSlot | undefined,
-  render: () => T,
-): T {
+export function renderWithBorderSlot<T>(state: BorderState, slot: BorderSlot | undefined, render: () => T): T {
   const previousSlot = state.codePreviewBorderCurrentSlot;
   state.codePreviewBorderCurrentSlot = slot;
   if (slot === "call") state.codePreviewBorderCallExpandLabel = undefined;
@@ -63,14 +53,10 @@ export function renderWithBorderSlot<T>(
   }
 }
 
-export function shouldRenderBorderResultSeparately(
-  state: BorderState,
-  isPartial: boolean,
-): boolean {
+export function shouldRenderBorderResultSeparately(state: BorderState, isPartial: boolean): boolean {
   return (
     state.codePreviewBorderLastCallPartial === undefined ||
-    (state.codePreviewBorderLastCallPartial !== isPartial &&
-      state.codePreviewBorderLastCallExecutionStarted === true)
+    (state.codePreviewBorderLastCallPartial !== isPartial && state.codePreviewBorderLastCallExecutionStarted === true)
   );
 }
 
@@ -95,17 +81,8 @@ export function frameBorderShell(
 ): BorderedToolCall {
   const state = borderState(context);
   const previous = state.codePreviewBorderShell;
-  const shell =
-    previous instanceof BorderedToolCall && state.codePreviewBorderTheme === theme
-      ? previous
-      : new BorderedToolCall(theme);
-  shell.setContent(
-    state.codePreviewBorderCallComponent,
-    state.codePreviewBorderResultComponent,
-    state,
-    borderColorKey(context),
-    timingLabel,
-  );
+  const shell = previous instanceof BorderedToolCall && state.codePreviewBorderTheme === theme ? previous : new BorderedToolCall(theme);
+  shell.setContent(state.codePreviewBorderCallComponent, state.codePreviewBorderResultComponent, state, borderColorKey(context), timingLabel);
   state.codePreviewBorderShell = shell;
   state.codePreviewBorderTheme = theme;
   return shell;
@@ -113,14 +90,8 @@ export function frameBorderShell(
 
 const RESET_ANSI = "\x1b[0m";
 
-/**
- * What a collapsed frame without a slot's label reveals on expansion, given the rows its call and
- * result slots drew; undefined when it offers no expansion.
- */
-export type BorderExpandFallback = (
-  call: readonly string[],
-  result: readonly string[],
-) => string | undefined;
+/** What a collapsed frame without a slot's label reveals on expansion, given the rows its call and result slots drew; undefined when it offers no expansion. */
+export type BorderExpandFallback = (call: readonly string[], result: readonly string[]) => string | undefined;
 
 export class BorderedToolCall implements Component {
   private readonly body = new Container();
@@ -137,13 +108,7 @@ export class BorderedToolCall implements Component {
     this.theme = theme;
   }
 
-  setContent(
-    call: Component | undefined,
-    result: Component | undefined,
-    state: BorderState,
-    color: BorderColorKey,
-    timingLabel: string | undefined,
-  ): void {
+  setContent(call: Component | undefined, result: Component | undefined, state: BorderState, color: BorderColorKey, timingLabel: string | undefined): void {
     this.body.clear();
     if (call) this.body.addChild(call);
     if (result) this.body.addChild(result);
@@ -215,36 +180,22 @@ export class BorderedToolCall implements Component {
 
 const MIN_FRAMED_WIDTH = 5;
 
-function renderBorder(
-  width: number,
-  border: (value: string) => string,
-  open: string,
-  close: string,
-  label: string,
-): string {
+function renderBorder(width: number, border: (value: string) => string, open: string, close: string, label: string): string {
   const innerWidth = width - 2;
   const labelWidth = visibleWidth(label);
-  if (labelWidth === 0 || labelWidth > innerWidth)
-    return border(`${open}${Fn.pipe("─", Str.repeat(innerWidth))}${close}`);
+  if (labelWidth === 0 || labelWidth > innerWidth) return border(`${open}${Fn.pipe("─", Str.repeat(innerWidth))}${close}`);
   return `${border(open)}${border(Fn.pipe("─", Str.repeat(innerWidth - labelWidth)))}${label}${border(close)}`;
 }
 
 function startsWithDiffBackground(line: string): boolean {
-  return (
-    Fn.pipe(line, Str.startsWith("\x1b[48;2;")) && /^\d+;\d+;\d+m/.test(Fn.pipe(line, Str.slice(7)))
-  );
+  return Fn.pipe(line, Str.startsWith("\x1b[48;2;")) && /^\d+;\d+;\d+m/.test(Fn.pipe(line, Str.slice(7)));
 }
 
 /**
- * A body's hint that the collapsed row hides its content, such as a read whose content preview is
- * off; `row` is its render context, or anything carrying the row's state. Inside a shell slot it records `label` for the row's tag or corner and draws nothing;
- * elsewhere it draws `▸ label`.
+ * A body's hint that the collapsed row hides its content, such as a read whose content preview is off; `row` is its render context, or anything carrying the
+ * row's state. Inside a shell slot it records `label` for the row's tag or corner and draws nothing; elsewhere it draws `▸ label`.
  */
-export function hiddenPreviewExpandHintForShell(
-  row: { readonly state: unknown },
-  theme: Theme,
-  label: string,
-): string {
+export function hiddenPreviewExpandHintForShell(row: { readonly state: unknown }, theme: Theme, label: string): string {
   const shellState = borderState(row);
   const slot = shellState.codePreviewBorderCurrentSlot;
   if (slot !== "call" && slot !== "result") return renderExpansionAffordance(label, false, theme);
@@ -253,11 +204,7 @@ export function hiddenPreviewExpandHintForShell(
   return "";
 }
 
-export function renderHiddenPreviewExpandHint(
-  row: { readonly state: unknown },
-  theme: Theme,
-  label: string,
-): Component {
+export function renderHiddenPreviewExpandHint(row: { readonly state: unknown }, theme: Theme, label: string): Component {
   const hint = hiddenPreviewExpandHintForShell(row, theme, label);
   return hint ? new Text(hint, 0, 0) : new Container();
 }

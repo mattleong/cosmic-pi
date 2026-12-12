@@ -16,12 +16,7 @@ import { SETTING_ITEM_DEFINITIONS } from "../settings/ui/registry";
 import { getShikiStatus } from "../syntax/render";
 import { getEnabledCodePreviewTools } from "../tools/selection";
 import { ALL_CODE_PREVIEW_TOOLS } from "../tools/names";
-import {
-  formatToolOwner,
-  getCodePreviewToolStatuses,
-  isNativeMcpRendererAvailable,
-  type CodePreviewToolStatus,
-} from "../tools/status";
+import { formatToolOwner, getCodePreviewToolStatuses, isNativeMcpRendererAvailable, type CodePreviewToolStatus } from "../tools/status";
 
 const RELOAD = "changes apply after /reload";
 
@@ -34,10 +29,7 @@ const toolState = (status: CodePreviewToolStatus | undefined): string =>
         Match.when({ state: "disabled-by-config" }, () => "off"),
         Match.when({ state: "unavailable" }, () => "tool not available"),
         Match.when({ state: "registration-error" }, () => "write hook failed · retry with /reload"),
-        Match.when(
-          { state: "skipped-conflict" },
-          ({ owner }) => `owned by ${formatToolOwner(owner)}`,
-        ),
+        Match.when({ state: "skipped-conflict" }, ({ owner }) => `owned by ${formatToolOwner(owner)}`),
         Match.exhaustive,
       );
 
@@ -92,10 +84,7 @@ function healthLines(cwd: string): string[] {
     `  MCP calls: ${isNativeMcpRendererAvailable() ? "previewed" : "not available"}`,
     "Settings",
     `  File: ${abbreviateHomePath(getSettingsPath(), nodeDisplayHomeDirectory())}`,
-    ...Arr.map(
-      codePreviewSettingsProblems,
-      (problem) => `  ${describeSettingsProblem(problem, cwd)}`,
-    ),
+    ...Arr.map(codePreviewSettingsProblems, (problem) => `  ${describeSettingsProblem(problem, cwd)}`),
   ];
 }
 

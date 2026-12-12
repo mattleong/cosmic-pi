@@ -7,26 +7,12 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
-import {
-  capturedTelemetrySnapshot,
-  makeCapturedLogger,
-  makeCapturedTracer,
-  provideBuiltLayer,
-} from "pi-cosmic-core/testing";
-import {
-  ShikiAdapter,
-  ShikiBoundaryError,
-  type ShikiAdapterContract,
-  type ShikiHighlighter,
-} from "../../src/boundary/shiki";
+import { capturedTelemetrySnapshot, makeCapturedLogger, makeCapturedTracer, provideBuiltLayer } from "pi-cosmic-core/testing";
+import { ShikiAdapter, ShikiBoundaryError, type ShikiAdapterContract, type ShikiHighlighter } from "../../src/boundary/shiki";
 import { shikiHighlighterFixture } from "../support/shiki";
 import { defaultCodePreviewSettings } from "../../src/config/defaults";
 import { setCodePreviewSettings } from "../../src/config/state";
-import {
-  requestSyntaxInitialize,
-  requestSyntaxLanguage,
-  syntaxProjection,
-} from "../../src/syntax/projection";
+import { requestSyntaxInitialize, requestSyntaxLanguage, syntaxProjection } from "../../src/syntax/projection";
 import { CodePreviewSyntaxService } from "../../src/syntax/service";
 import { getShikiStatus } from "../../src/syntax/render";
 import * as Arr from "effect/Array";
@@ -34,24 +20,15 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
 const highlighter = (dispose: () => void = () => undefined) =>
-  shikiHighlighterFixture({
-    dispose,
-    codeToTokensBase: (code) => [[{ content: code, color: "#ffffff", offset: 0 }]],
-  });
+  shikiHighlighterFixture({ dispose, codeToTokensBase: (code) => [[{ content: code, color: "#ffffff", offset: 0 }]] });
 
-const syntaxLayer = (
-  create: ShikiAdapterContract["create"],
-  loadLanguage: ShikiAdapterContract["loadLanguage"] = () => Effect.void,
-) =>
-  CodePreviewSyntaxService.layer.pipe(
-    Layer.provide(Layer.succeed(ShikiAdapter, ShikiAdapter.of({ create, loadLanguage }))),
-  );
+const syntaxLayer = (create: ShikiAdapterContract["create"], loadLanguage: ShikiAdapterContract["loadLanguage"] = () => Effect.void) =>
+  CodePreviewSyntaxService.layer.pipe(Layer.provide(Layer.succeed(ShikiAdapter, ShikiAdapter.of({ create, loadLanguage }))));
 
 /**
- * Runs each fiber resumption on demand so a test can interrupt between layer acquisition steps.
- * A fiber yields after a few operations: enough for a resumed continuation to make progress, and
- * few enough to pause well inside a layer build. Tests check both, so a change in how Effect
- * counts operations fails them rather than leaving the window untested.
+ * Runs each fiber resumption on demand so a test can interrupt between layer acquisition steps. A fiber yields after a few operations: enough for a resumed
+ * continuation to make progress, and few enough to pause well inside a layer build. Tests check both, so a change in how Effect counts operations fails them
+ * rather than leaving the window untested.
  */
 const steppedScheduler = () => {
   const tasks: (() => void)[] = [];
@@ -95,25 +72,12 @@ describe("session syntax service", () => {
     );
     return Effect.gen(function* () {
       const service = yield* CodePreviewSyntaxService;
-      yield* Effect.all(
-        [service.initialize("secret-theme-path"), service.initialize("secret-theme-path")],
-        {
-          concurrency: "unbounded",
-        },
-      );
+      yield* Effect.all([service.initialize("secret-theme-path"), service.initialize("secret-theme-path")], { concurrency: "unbounded" });
       assert.equal(created, 1);
       assert.equal(getShikiStatus().initialized, true);
-      assert.ok(
-        Arr.some(captured.spans, (span) => span.name === "pi-code-previews.shiki.initialize"),
-      );
-      assert.equal(
-        Fn.pipe(capturedTelemetrySnapshot(captured), Str.includes("secret-theme-path")),
-        false,
-      );
-    }).pipe(
-      provideBuiltLayer(Layer.merge(layer, captured.layer)),
-      Effect.ensuring(Effect.sync(() => assert.equal(disposed, 1))),
-    );
+      assert.ok(Arr.some(captured.spans, (span) => span.name === "pi-code-previews.shiki.initialize"));
+      assert.equal(Fn.pipe(capturedTelemetrySnapshot(captured), Str.includes("secret-theme-path")), false);
+    }).pipe(provideBuiltLayer(Layer.merge(layer, captured.layer)), Effect.ensuring(Effect.sync(() => assert.equal(disposed, 1))));
   });
 
   it.effect("rejects late initialization replacement and invokes language callbacks once", () =>
@@ -123,10 +87,7 @@ describe("session syntax service", () => {
       let secondDisposed = 0;
       let languageLoads = 0;
       const layer = syntaxLayer(
-        (theme) =>
-          theme === "first"
-            ? Deferred.await(first)
-            : Effect.succeed(highlighter(() => secondDisposed++)),
+        (theme) => (theme === "first" ? Deferred.await(first) : Effect.succeed(highlighter(() => secondDisposed++))),
         () => Effect.sync(() => languageLoads++),
       );
       yield* CodePreviewSyntaxService.use((service) =>
@@ -161,18 +122,9 @@ describe("session syntax service", () => {
 
   it.effect("logs only a redacted actionable Shiki degradation", () => {
     const captured = makeCapturedLogger();
-    const layer = syntaxLayer(() =>
-      Effect.fail(
-        ShikiBoundaryError.make({
-          operation: "initialize",
-          message: "secret-theme /secret/path sk-secret",
-        }),
-      ),
-    );
+    const layer = syntaxLayer(() => Effect.fail(ShikiBoundaryError.make({ operation: "initialize", message: "secret-theme /secret/path sk-secret" })));
     return CodePreviewSyntaxService.use((service) =>
-      service
-        .initialize("secret-theme")
-        .pipe(Effect.andThen(Effect.sync(() => assert.equal(getShikiStatus().initialized, false)))),
+      service.initialize("secret-theme").pipe(Effect.andThen(Effect.sync(() => assert.equal(getShikiStatus().initialized, false)))),
     ).pipe(
       provideBuiltLayer(Layer.merge(layer, captured.layer)),
       Effect.tap(() =>
@@ -195,10 +147,7 @@ describe("session syntax service", () => {
       const layer = syntaxLayer(() => {
         creates++;
         return creates === 1
-          ? Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.ensuring(Effect.sync(() => interrupted++)),
-            )
+          ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never), Effect.ensuring(Effect.sync(() => interrupted++)))
           : Effect.succeed(highlighter());
       });
       yield* CodePreviewSyntaxService.use((service) =>
@@ -220,21 +169,13 @@ describe("session syntax service", () => {
       for (let boundary = 0; boundary < 100; boundary++) {
         yield* CodePreviewSyntaxService.use((service) =>
           Effect.gen(function* () {
-            const owner = yield* service
-              .initialize("dark-plus")
-              .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 16), Effect.forkScoped);
+            const owner = yield* service.initialize("dark-plus").pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 16), Effect.forkScoped);
             for (let step = 0; step < boundary; step++) yield* Effect.yieldNow;
             yield* Fiber.interrupt(owner);
             const completed = yield* Deferred.make<void>();
-            yield* service
-              .initialize("dark-plus")
-              .pipe(Effect.andThen(Deferred.succeed(completed, undefined)), Effect.forkScoped);
+            yield* service.initialize("dark-plus").pipe(Effect.andThen(Deferred.succeed(completed, undefined)), Effect.forkScoped);
             for (let step = 0; step < 10; step++) yield* Effect.yieldNow;
-            assert.equal(
-              yield* Deferred.isDone(completed),
-              true,
-              `stranded at admission boundary ${boundary}`,
-            );
+            assert.equal(yield* Deferred.isDone(completed), true, `stranded at admission boundary ${boundary}`);
           }),
         ).pipe(provideBuiltLayer(syntaxLayer(() => Effect.succeed(highlighter()))));
       }
@@ -300,11 +241,7 @@ describe("session syntax service", () => {
     let oldDisposed = 0;
     const old = highlighter(() => oldDisposed++);
     const layer = syntaxLayer((theme) =>
-      theme === "old"
-        ? Effect.succeed(old)
-        : Effect.fail(
-            ShikiBoundaryError.make({ operation: "initialize", message: "expected failure" }),
-          ),
+      theme === "old" ? Effect.succeed(old) : Effect.fail(ShikiBoundaryError.make({ operation: "initialize", message: "expected failure" })),
     );
     return CodePreviewSyntaxService.use((service) =>
       Effect.gen(function* () {
@@ -315,10 +252,7 @@ describe("session syntax service", () => {
         assert.equal(after?.theme, "old");
         assert.equal(oldDisposed, 0);
       }),
-    ).pipe(
-      provideBuiltLayer(layer),
-      Effect.ensuring(Effect.sync(() => assert.equal(oldDisposed, 1))),
-    );
+    ).pipe(provideBuiltLayer(layer), Effect.ensuring(Effect.sync(() => assert.equal(oldDisposed, 1))));
   });
 
   it.effect("isolates throwing disposers while transferring replacement ownership", () => {
@@ -349,39 +283,33 @@ describe("session syntax service", () => {
     });
   });
 
-  it.effect(
-    "interrupts a non-settling language load before disposing and completing shutdown",
-    () =>
-      Effect.gen(function* () {
-        const started = yield* Deferred.make<void>();
-        const events: string[] = [];
-        let disposeAttempts = 0;
-        const layer = syntaxLayer(
-          () =>
-            Effect.succeed(
-              highlighter(() => {
-                disposeAttempts++;
-                events.push("dispose");
-              }),
-            ),
-          () =>
-            Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.ensuring(Effect.sync(() => events.push("language-stopped"))),
-            ),
-        );
-        const session = yield* CodePreviewSyntaxService.use((service) =>
-          Effect.gen(function* () {
-            yield* service.initialize("dark-plus");
-            requestSyntaxLanguage("rust");
-            yield* Deferred.await(started);
-          }),
-        ).pipe(provideBuiltLayer(layer), Effect.forkScoped);
-        yield* Deferred.await(started);
-        yield* Fiber.join(session);
-        assert.deepEqual(events, ["language-stopped", "dispose"]);
-        assert.equal(disposeAttempts, 1);
-      }).pipe(Effect.scoped),
+  it.effect("interrupts a non-settling language load before disposing and completing shutdown", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const events: string[] = [];
+      let disposeAttempts = 0;
+      const layer = syntaxLayer(
+        () =>
+          Effect.succeed(
+            highlighter(() => {
+              disposeAttempts++;
+              events.push("dispose");
+            }),
+          ),
+        () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never), Effect.ensuring(Effect.sync(() => events.push("language-stopped")))),
+      );
+      const session = yield* CodePreviewSyntaxService.use((service) =>
+        Effect.gen(function* () {
+          yield* service.initialize("dark-plus");
+          requestSyntaxLanguage("rust");
+          yield* Deferred.await(started);
+        }),
+      ).pipe(provideBuiltLayer(layer), Effect.forkScoped);
+      yield* Deferred.await(started);
+      yield* Fiber.join(session);
+      assert.deepEqual(events, ["language-stopped", "dispose"]);
+      assert.equal(disposeAttempts, 1);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("a finalized session never creates a highlighter it would not dispose", () => {
@@ -393,9 +321,7 @@ describe("session syntax service", () => {
       }),
     );
     return Effect.gen(function* () {
-      const retained = yield* CodePreviewSyntaxService.use((service) =>
-        Effect.succeed(service),
-      ).pipe(provideBuiltLayer(layer));
+      const retained = yield* CodePreviewSyntaxService.use((service) => Effect.succeed(service)).pipe(provideBuiltLayer(layer));
       yield* retained.initialize("dark-plus");
       assert.equal(creates, 0);
     });
@@ -408,19 +334,14 @@ describe("session syntax service", () => {
       const build = yield* Layer.buildWithScope(
         syntaxLayer(() => Effect.succeed(highlighter())),
         scope,
-      ).pipe(
-        Effect.provideService(Scheduler.Scheduler, stepped.scheduler),
-        Effect.forkDetach({ startImmediately: true }),
-      );
+      ).pipe(Effect.provideService(Scheduler.Scheduler, stepped.scheduler), Effect.forkDetach({ startImmediately: true }));
       for (let steps = 0; syntaxProjection() === undefined; steps++) {
         assert.ok(steps < 10_000, "the stepped build made no progress");
         assert.equal(stepped.step(), true);
       }
       assert.equal(build.pollUnsafe(), undefined, "the stepped build didn't pause");
 
-      const interrupted = yield* Fiber.interrupt(build).pipe(
-        Effect.forkChild({ startImmediately: true }),
-      );
+      const interrupted = yield* Fiber.interrupt(build).pipe(Effect.forkChild({ startImmediately: true }));
       stepped.drain();
       yield* Fiber.join(interrupted);
       assert.equal(Exit.hasInterrupts(yield* Fiber.await(build)), true);

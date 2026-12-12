@@ -1,10 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-  makeFooterStatusDeclaration,
-  makeProjectionBridge,
-  startHostUiTicker,
-  type ProjectionBridge,
-} from "pi-cosmic-ui/boundary/host-status";
+import { makeFooterStatusDeclaration, makeProjectionBridge, startHostUiTicker, type ProjectionBridge } from "pi-cosmic-ui/boundary/host-status";
 import type { SubagentProjection } from "../run/model.ts";
 import { emptyProjection, fleetStatus } from "../run/projection.ts";
 import type { SubagentActivityPresentationSnapshot } from "../ui/activity-panel.ts";
@@ -29,26 +24,17 @@ interface SubagentProjectionBridgeOptions {
   readonly getNow?: (() => number) | undefined;
 }
 
-export function subagentProjectionBridge(
-  events?: ExtensionAPI["events"],
-  options: SubagentProjectionBridgeOptions = {},
-): SubagentProjectionBridge {
+export function subagentProjectionBridge(events?: ExtensionAPI["events"], options: SubagentProjectionBridgeOptions = {}): SubagentProjectionBridge {
   const base = makeProjectionBridge({
     statusKey: STATUS_KEY,
     emptyProjection,
     footerStatus: fleetStatus,
-    footerPlacement: makeFooterStatusDeclaration({
-      events,
-      owner: STATUS_KEY,
-      statusKey: STATUS_KEY,
-      placement: { region: "details", order: 1000 },
-    }),
+    footerPlacement: makeFooterStatusDeclaration({ events, owner: STATUS_KEY, statusKey: STATUS_KEY, placement: { region: "details", order: 1000 } }),
   });
   let context: ExtensionContext | undefined;
   let activityAvailable = false;
   const presentation = subagentActivityPresentation();
-  const syncFooter = () =>
-    base.setFooterEnabled(!shouldSuppressSubagentFooter(base.get(), presentation));
+  const syncFooter = () => base.setFooterEnabled(!shouldSuppressSubagentFooter(base.get(), presentation));
   presentation.subscribe(syncFooter);
   const widget = subagentActivityWidgetHost({
     getProjection: base.get,

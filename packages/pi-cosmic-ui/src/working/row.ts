@@ -13,9 +13,7 @@ export const WAITING_MESSAGE = "Needs your input";
 
 // Whole tokens read best once the rate is in double digits; slower rates keep one decimal.
 const formatRate = (tokensPerSecond: number): string =>
-  tokensPerSecond >= 10
-    ? String(Math.round(tokensPerSecond))
-    : Fn.pipe(tokensPerSecond.toFixed(1), Str.replace(/\.0$/u, ""));
+  tokensPerSecond >= 10 ? String(Math.round(tokensPerSecond)) : Fn.pipe(tokensPerSecond.toFixed(1), Str.replace(/\.0$/u, ""));
 
 /** `Working · 1m 25s · ~50 tokens/s`; it fits a 57-column row, so no shorter form is needed. */
 const formatWorkingMessage = (milliseconds: number, rate: ThroughputRate | undefined): string => {
@@ -29,10 +27,7 @@ export interface WorkingRowOptions {
   readonly every?: (intervalMs: number, tick: () => void) => () => void;
 }
 
-export const createWorkingRow = ({
-  now = synchronousMonotonicNow,
-  every = startHostUiTicker,
-}: WorkingRowOptions = {}) => {
+export const createWorkingRow = ({ now = synchronousMonotonicNow, every = startHostUiTicker }: WorkingRowOptions = {}) => {
   let context: MutableRef.MutableRef<ExtensionContext> | undefined;
   let running = false;
   let prompting = false;
@@ -42,8 +37,7 @@ export const createWorkingRow = ({
   let workMilliseconds = 0;
   const throughput = createThroughputMeter();
 
-  const workAt = (at: number) =>
-    workMilliseconds + (workStartedAt === undefined ? 0 : at - workStartedAt);
+  const workAt = (at: number) => workMilliseconds + (workStartedAt === undefined ? 0 : at - workStartedAt);
   const pauseWork = (at: number) => {
     workMilliseconds = workAt(at);
     workStartedAt = undefined;
@@ -70,9 +64,7 @@ export const createWorkingRow = ({
   };
 
   const render = (at: number): void => {
-    const message = prompting
-      ? WAITING_MESSAGE
-      : formatWorkingMessage(workAt(at), throughput.rate(at));
+    const message = prompting ? WAITING_MESSAGE : formatWorkingMessage(workAt(at), throughput.rate(at));
     if (!show(message)) pauseWork(at);
     else if (!prompting && workStartedAt === undefined) workStartedAt = at;
   };

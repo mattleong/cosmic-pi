@@ -20,9 +20,7 @@ export class PreviewPane {
     if (choice === this.choice) return;
     this.choice = choice;
     this.framed = undefined;
-    this.markdown = choice?.preview
-      ? new Markdown(stripTerminalControls(choice.preview), 0, 0, getMarkdownTheme())
-      : undefined;
+    this.markdown = choice?.preview ? new Markdown(stripTerminalControls(choice.preview), 0, 0, getMarkdownTheme()) : undefined;
   }
 
   // Every framed row is exactly `max(8, width)` columns wide, so callers can place rows unpadded.
@@ -44,9 +42,7 @@ export class PreviewPane {
     lines.push(`${border("│")} ${padListDetailRow(title, innerWidth)} ${border("│")}`);
     lines.push(`${border("│")} ${Fn.pipe(" ", Str.repeat(innerWidth))} ${border("│")}`);
 
-    const rendered = this.markdown?.render(innerWidth) ?? [
-      this.theme.fg("dim", "Focus a choice with a preview to compare it here."),
-    ];
+    const rendered = this.markdown?.render(innerWidth) ?? [this.theme.fg("dim", "Focus a choice with a preview to compare it here.")];
     for (const line of rendered) {
       lines.push(`${border("│")} ${padListDetailRow(line, innerWidth)} ${border("│")}`);
     }

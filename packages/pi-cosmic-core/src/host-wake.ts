@@ -16,15 +16,10 @@ const isNoticeOf =
     message.role === "custom" && customTypes.has(message.customType);
 
 /**
- * Whether a notice of one of `customTypes` arrived after the model's latest reply: either in the
- * context after the last assistant message, or held by Pi to be appended at this boundary. Such a
- * notice was appended without starting a turn, so the settling run has to continue for the model to
- * see it.
+ * Whether a notice of one of `customTypes` arrived after the model's latest reply: either in the context after the last assistant message, or held by Pi to be
+ * appended at this boundary. Such a notice was appended without starting a turn, so the settling run has to continue for the model to see it.
  */
-export const hasUnansweredNotice = (
-  context: BoundaryContextPreview,
-  customTypes: ReadonlySet<string>,
-): boolean => {
+export const hasUnansweredNotice = (context: BoundaryContextPreview, customTypes: ReadonlySet<string>): boolean => {
   const isNotice = isNoticeOf(customTypes);
   if (Arr.some(context.pendingMessages, isNotice)) return true;
   for (let index = context.contextMessages.length - 1; index >= 0; index--) {
@@ -44,17 +39,11 @@ export interface SessionWakeSettle {
   readonly landed: boolean;
   /** Whether wakes are held after an interrupt or while the session closes. */
   readonly held: () => boolean;
-  /**
-   * Whether a notice was appended since this boundary began and still needs a turn; clears it. A
-   * notice deferred by an open dialog stays owed until it closes.
-   */
+  /** Whether a notice was appended since this boundary began and still needs a turn; clears it. A notice deferred by an open dialog stays owed until it closes. */
   readonly takeOwed: () => boolean;
 }
 
-export type SessionWakeSettleResult =
-  | AgentBeforeSettleEventResult
-  | Promise<AgentBeforeSettleEventResult | undefined>
-  | undefined;
+export type SessionWakeSettleResult = AgentBeforeSettleEventResult | Promise<AgentBeforeSettleEventResult | undefined> | undefined;
 
 export interface SessionWakeOptions {
   /** Custom message types whose unanswered arrival continues a settling run. */
@@ -70,51 +59,39 @@ export interface SessionWakeOptions {
   /** Called when the user interrupts a run, after wakes are held until their next prompt. */
   readonly onInterrupt?: (ctx: ExtensionContext) => void;
   /**
-   * Decides a completed run's settle boundary instead of the default, which continues the run
-   * exactly when a notice landed. Results must keep `event.entries`: Pi passes each handler the
-   * entries and `continue` of earlier handlers and keeps the last defined value of each.
+   * Decides a completed run's settle boundary instead of the default, which continues the run exactly when a notice landed. Results must keep `event.entries`:
+   * Pi passes each handler the entries and `continue` of earlier handlers and keeps the last defined value of each.
    */
-  readonly beforeSettle?: (
-    event: AgentBeforeSettleEvent,
-    ctx: ExtensionContext,
-    settle: SessionWakeSettle,
-  ) => SessionWakeSettleResult;
+  readonly beforeSettle?: (event: AgentBeforeSettleEvent, ctx: ExtensionContext, settle: SessionWakeSettle) => SessionWakeSettleResult;
 }
 
 /**
- * How a delivered notice reached the session: `woken` started a turn; `queued` was appended to a
- * busy session, whose settling run continues unless the user interrupts it first, which Pi reveals
- * only at `agent_settled`; `held` was appended without a turn while wakes are held after an
- * interrupt or during a dialog; `closing` was appended without a turn while the session is being
- * replaced or shut down; `refused` was not accepted by Pi.
+ * How a delivered notice reached the session: `woken` started a turn; `queued` was appended to a busy session, whose settling run continues unless the user
+ * interrupts it first, which Pi reveals only at `agent_settled`; `held` was appended without a turn while wakes are held after an interrupt or during a dialog;
+ * `closing` was appended without a turn while the session is being replaced or shut down; `refused` was not accepted by Pi.
  */
 export type SessionWakeDelivery = "woken" | "queued" | "held" | "closing" | "refused";
 
 export interface SessionWake {
   /**
-   * Runs `send` once, telling it whether to start a turn, and reports how Pi took it. A notice
-   * accepted without a turn is owed one: the settling run continues, or the session wakes.
+   * Runs `send` once, telling it whether to start a turn, and reports how Pi took it. A notice accepted without a turn is owed one: the settling run continues,
+   * or the session wakes.
    */
   readonly deliver: (send: (startTurn: boolean) => boolean) => SessionWakeDelivery;
   /** Holds wakes until the user's next prompt or a new session, as the session shuts down. */
   readonly hold: () => void;
   /**
-   * Whether the session is being replaced or shut down: from `session_before_switch`,
-   * `session_before_fork`, `session_shutdown`, or `hold`, until the user's next prompt or a new
-   * session. Pi reports no cancelled or failed switch or fork, so one keeps this until the user
-   * prompts again.
+   * Whether the session is being replaced or shut down: from `session_before_switch`, `session_before_fork`, `session_shutdown`, or `hold`, until the user's
+   * next prompt or a new session. Pi reports no cancelled or failed switch or fork, so one keeps this until the user prompts again.
    */
   readonly closing: () => boolean;
 }
 
 /**
- * Owns when notices may wake a Pi session. A notice starts a turn only while the session is idle.
- * While it is busy Pi appends the notice at the end of the current turn, outside the steering queue
- * that Esc, dequeue, and tree navigation clear, and this owner continues the settling run so the
- * model sees it. A user interrupt holds wakes until the user's next prompt; notices still append.
- * Wakes are also held while the session is being replaced or shut down. Every extension that
- * registers one gets its own handlers; Pi chains their settle results, and the owners at one settle
- * start at most one turn between them.
+ * Owns when notices may wake a Pi session. A notice starts a turn only while the session is idle. While it is busy Pi appends the notice at the end of the
+ * current turn, outside the steering queue that Esc, dequeue, and tree navigation clear, and this owner continues the settling run so the model sees it. A user
+ * interrupt holds wakes until the user's next prompt; notices still append. Wakes are also held while the session is being replaced or shut down. Every
+ * extension that registers one gets its own handlers; Pi chains their settle results, and the owners at one settle start at most one turn between them.
  */
 export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOptions): SessionWake {
   // Wakes wait for the user's next prompt after an interrupt.
@@ -145,14 +122,7 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
   const wake = (): void => {
     owed = false;
     invokeHostCallback(() => {
-      pi.sendMessage(
-        {
-          customType: options.wakeMessage.customType,
-          content: options.wakeMessage.content,
-          display: false,
-        },
-        { triggerTurn: true },
-      );
+      pi.sendMessage({ customType: options.wakeMessage.customType, content: options.wakeMessage.content, display: false }, { triggerTurn: true });
     }, undefined);
     announceTurn();
   };

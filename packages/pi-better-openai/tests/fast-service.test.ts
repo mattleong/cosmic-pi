@@ -39,10 +39,7 @@ const GLOBAL_CONFIG = "/agent/extensions/pi-better-openai.json";
 const persistedFastLayer = (
   documents: ReturnType<typeof makeInMemoryDocuments>,
   ctx: ExtensionContext,
-  projections: {
-    readonly fast: MutableRef.MutableRef<FastSnapshot>;
-    readonly usage?: MutableRef.MutableRef<OpenAIProjection>;
-  },
+  projections: { readonly fast: MutableRef.MutableRef<FastSnapshot>; readonly usage?: MutableRef.MutableRef<OpenAIProjection> },
 ) =>
   Layer.mergeAll(
     FastModeService.layer({ projection: projections.fast }),
@@ -53,23 +50,13 @@ const persistedFastLayer = (
       startPolling: false,
     }),
   ).pipe(
-    Layer.provideMerge(
-      OpenAIConfigService.layer({
-        cwd: "/project",
-        projectTrusted: true,
-        projection: MutableRef.make(undefined),
-      }),
-    ),
-    Layer.provide(
-      Layer.mergeAll(documents.layer, Path.layer, AgentDirectory.layer("/agent"), unusedHttpLayer),
-    ),
+    Layer.provideMerge(OpenAIConfigService.layer({ cwd: "/project", projectTrusted: true, projection: MutableRef.make(undefined) })),
+    Layer.provide(Layer.mergeAll(documents.layer, Path.layer, AgentDirectory.layer("/agent"), unusedHttpLayer)),
   );
 
 describe("FastModeService", () => {
   it.effect("publishes persisted fast state only from the atomic afterCommit region", () => {
-    const documents = makeInMemoryDocuments({
-      [GLOBAL_CONFIG]: { unknownField: "keep me", usage: { unknownUsageField: 123 } },
-    });
+    const documents = makeInMemoryDocuments({ [GLOBAL_CONFIG]: { unknownField: "keep me", usage: { unknownUsageField: 123 } } });
     const fastProjection = MutableRef.make<FastSnapshot>(initialFastSnapshot());
     const current = makeContext("gpt-5.5");
     const fastLayer = persistedFastLayer(documents, current.ctx, { fast: fastProjection });
@@ -86,27 +73,17 @@ describe("FastModeService", () => {
 
       const persistedAtCommit = [...documents.documents.values()][0];
       expect(persistedAtCommit).toMatchObject({ desiredActive: false });
-      expect(MutableRef.get(fastProjection)).toMatchObject({
-        active: true,
-        desiredActive: true,
-      });
+      expect(MutableRef.get(fastProjection)).toMatchObject({ active: true, desiredActive: true });
 
       const interruption = yield* Fiber.interrupt(transition).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(interruption);
 
-      expect(MutableRef.get(fastProjection)).toMatchObject({
-        active: false,
-        desiredActive: false,
-      });
+      expect(MutableRef.get(fastProjection)).toMatchObject({ active: false, desiredActive: false });
       yield* fast.modelChanged(current.ctx);
       expect(MutableRef.get(fastProjection)).toMatchObject({ active: false, desiredActive: false });
-      expect([...documents.documents.values()][0]).toEqual({
-        desiredActive: false,
-        unknownField: "keep me",
-        usage: { unknownUsageField: 123 },
-      });
+      expect([...documents.documents.values()][0]).toEqual({ desiredActive: false, unknownField: "keep me", usage: { unknownUsageField: 123 } });
       yield* fast.setDesired(current.ctx, true);
       expect(MutableRef.get(fastProjection).desiredActive).toBe(true);
     }).pipe(provideBuiltLayer(fastLayer));
@@ -114,10 +91,7 @@ describe("FastModeService", () => {
 
   it.effect("startup and model switches write config only when --fast changes the intent", () => {
     const projectDocument = { image: { enabled: false } };
-    const documents = makeInMemoryDocuments({
-      [PROJECT_CONFIG]: projectDocument,
-      [GLOBAL_CONFIG]: { desiredActive: true },
-    });
+    const documents = makeInMemoryDocuments({ [PROJECT_CONFIG]: projectDocument, [GLOBAL_CONFIG]: { desiredActive: true } });
     const fastProjection = MutableRef.make<FastSnapshot>(initialFastSnapshot());
     const current = makeContext("gpt-5.5");
     return Effect.gen(function* () {
@@ -129,13 +103,8 @@ describe("FastModeService", () => {
       expect(documents.documents.get(PROJECT_CONFIG)).toEqual(projectDocument);
 
       yield* fast.initialize(current.ctx, makeResolvedConfig(), true);
-      expect(documents.documents.get(PROJECT_CONFIG)).toEqual({
-        ...projectDocument,
-        desiredActive: true,
-      });
-    }).pipe(
-      provideBuiltLayer(persistedFastLayer(documents, current.ctx, { fast: fastProjection })),
-    );
+      expect(documents.documents.get(PROJECT_CONFIG)).toEqual({ ...projectDocument, desiredActive: true });
+    }).pipe(provideBuiltLayer(persistedFastLayer(documents, current.ctx, { fast: fastProjection })));
   });
 
   it.effect("tracks desired state across model eligibility and closes synchronous ingress", () => {
@@ -150,10 +119,7 @@ describe("FastModeService", () => {
           const fast = yield* FastModeService;
           offer = fast.recordInjection;
           yield* fast.initialize(current.ctx, makeResolvedConfig(), true);
-          expect(MutableRef.get(projection)).toMatchObject({
-            active: true,
-            desiredActive: true,
-          });
+          expect(MutableRef.get(projection)).toMatchObject({ active: true, desiredActive: true });
 
           current.setModel("future-model");
           yield* fast.modelChanged(current.ctx);
@@ -165,19 +131,14 @@ describe("FastModeService", () => {
 
           current.setModel("future-model", "other-provider");
           yield* fast.modelChanged(current.ctx);
-          expect(MutableRef.get(projection)).toMatchObject({
-            active: false,
-            desiredActive: true,
-          });
+          expect(MutableRef.get(projection)).toMatchObject({ active: false, desiredActive: true });
 
           current.setModel("gpt-5.5");
           yield* fast.modelChanged(current.ctx);
           expect(MutableRef.get(projection).active).toBe(true);
 
           offer?.({ model: "openai/gpt-5.5", tier: "priority" });
-          yield* yieldUntil(
-            () => MutableRef.get(projection).lastInjectedModel === "openai/gpt-5.5",
-          );
+          yield* yieldUntil(() => MutableRef.get(projection).lastInjectedModel === "openai/gpt-5.5");
         }).pipe(provideBuiltLayer(fastLayer)),
       );
 

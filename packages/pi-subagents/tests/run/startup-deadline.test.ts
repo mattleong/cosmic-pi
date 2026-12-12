@@ -5,13 +5,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import { MAX_ERROR_CHARS } from "../../src/run/state.ts";
-import {
-  fakeChildLayer,
-  localServiceFixture,
-  request,
-  runView,
-  withService,
-} from "./fixtures/service-harness.ts";
+import { fakeChildLayer, localServiceFixture, request, runView, withService } from "./fixtures/service-harness.ts";
 import { SubagentProcessError } from "../../src/run/errors.ts";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
@@ -29,9 +23,7 @@ describe("local Pi startup deadline", () => {
   it.effect("allows slow initialization without sending the task before readiness", () =>
     Effect.gen(function* () {
       const ready = yield* Deferred.make<void>();
-      const fake = fakeChildLayer(Effect.void, {
-        initialSendGates: [{ spawnIndex: 0, type: "get_state", gate: ready }],
-      });
+      const fake = fakeChildLayer(Effect.void, { initialSendGates: [{ spawnIndex: 0, type: "get_state", gate: ready }] });
       const { layer, projections } = localServiceFixture({}, fake);
       yield* withService(layer, function* (service) {
         const starting = yield* service.start(request()).pipe(Effect.forkScoped);

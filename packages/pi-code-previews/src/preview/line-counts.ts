@@ -9,19 +9,11 @@ const indexFrom = indexOfFrom;
 export function countContentLines(content: string): number {
   if (!content) return 0;
   let newlines = 0;
-  for (
-    let index = indexFrom(content, "\n", 0);
-    index >= 0;
-    index = indexFrom(content, "\n", index + 1)
-  )
-    newlines++;
+  for (let index = indexFrom(content, "\n", 0); index >= 0; index = indexFrom(content, "\n", index + 1)) newlines++;
   return newlines + (Fn.pipe(content, Str.endsWith("\n")) ? 0 : 1);
 }
 
-export function forEachPreviewTextLine(
-  text: string,
-  callback: (line: string, index: number) => void,
-): void {
+export function forEachPreviewTextLine(text: string, callback: (line: string, index: number) => void): void {
   let index = 0;
   let pendingEmpty = 0;
   forEachRawTextLine(text, (line) => {

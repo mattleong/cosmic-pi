@@ -10,12 +10,7 @@ import { extensionContextFixture } from "pi-cosmic-core/testing";
 import { expect, vi } from "vitest";
 import type { SharpAdapterContract } from "../src/boundary/sharp.ts";
 import { OPENAI_COMPACTION_DETAILS_TYPE } from "../src/compaction/protocol.ts";
-import {
-  DEFAULT_COMPACTION_CONFIG,
-  DEFAULT_IMAGE_CONFIG,
-  DEFAULT_USAGE_CONFIG,
-  type ResolvedConfig,
-} from "../src/config/schema.ts";
+import { DEFAULT_COMPACTION_CONFIG, DEFAULT_IMAGE_CONFIG, DEFAULT_USAGE_CONFIG, type ResolvedConfig } from "../src/config/schema.ts";
 
 export function makeResolvedConfig(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
   return {
@@ -48,9 +43,7 @@ export const ownedCheckpointDetails = () => ({
   },
 });
 
-export const beforeCompactEvent = (
-  signal: AbortSignal = new AbortController().signal,
-): SessionBeforeCompactEvent => ({
+export const beforeCompactEvent = (signal: AbortSignal = new AbortController().signal): SessionBeforeCompactEvent => ({
   type: "session_before_compact",
   preparation: {
     firstKeptEntryId: "retained",
@@ -69,11 +62,7 @@ export const beforeCompactEvent = (
 
 export function testModel(id?: string, provider?: string): Model<"openai-responses">;
 export function testModel<TApi extends Api>(id: string, provider: string, api: TApi): Model<TApi>;
-export function testModel(
-  id = "gpt-5.5",
-  provider = "openai",
-  api: Api = "openai-responses",
-): Model<Api> {
+export function testModel(id = "gpt-5.5", provider = "openai", api: Api = "openai-responses"): Model<Api> {
   return {
     id,
     name: id,
@@ -88,13 +77,7 @@ export function testModel(
   };
 }
 
-export function testContext(
-  options: {
-    readonly model?: () => Model<Api>;
-    readonly token?: string | Error | undefined;
-    readonly oauth?: boolean;
-  } = {},
-) {
+export function testContext(options: { readonly model?: () => Model<Api>; readonly token?: string | Error | undefined; readonly oauth?: boolean } = {}) {
   const { token } = options;
   return extensionContextFixture({
     cwd: "/project",
@@ -105,9 +88,7 @@ export function testContext(
     modelRegistry: {
       isUsingOAuth: () => options.oauth ?? true,
       getProviderAuth: (): Promise<AuthResult | undefined> =>
-        token instanceof Error
-          ? Promise.reject(token)
-          : Promise.resolve(token === undefined ? undefined : { auth: { apiKey: token } }),
+        token instanceof Error ? Promise.reject(token) : Promise.resolve(token === undefined ? undefined : { auth: { apiKey: token } }),
     },
     ui: { notify() {} },
   });
@@ -122,10 +103,7 @@ export const zeroUsage: AssistantMessage["usage"] = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
-export const assistantMessage = (
-  content: AssistantMessage["content"],
-  overrides: Partial<AssistantMessage> = {},
-): AssistantMessage => ({
+export const assistantMessage = (content: AssistantMessage["content"], overrides: Partial<AssistantMessage> = {}): AssistantMessage => ({
   role: "assistant",
   content,
   api: "openai-responses",
@@ -137,12 +115,8 @@ export const assistantMessage = (
   ...overrides,
 });
 
-export const appendAssistant = (
-  manager: SessionManager,
-  stopReason: AssistantMessage["stopReason"],
-  text: string,
-  timestamp = 10,
-) => manager.appendMessage(assistantMessage([{ type: "text", text }], { stopReason, timestamp }));
+export const appendAssistant = (manager: SessionManager, stopReason: AssistantMessage["stopReason"], text: string, timestamp = 10) =>
+  manager.appendMessage(assistantMessage([{ type: "text", text }], { stopReason, timestamp }));
 
 export const serializedSnapshot = Fn.flow(
   Schema.encodeOption(Schema.fromJsonString(Schema.Unknown)),
@@ -159,14 +133,9 @@ export const waitUntil = (predicate: () => boolean): Effect.Effect<void> =>
 const encoder = new TextEncoder();
 export const bytes = (value: string) => encoder.encode(value);
 
-export const pngSharp: SharpAdapterContract = {
-  decode: () => Effect.succeed({ format: "png" }),
-};
+export const pngSharp: SharpAdapterContract = { decode: () => Effect.succeed({ format: "png" }) };
 
 export const unusedHttpLayer = Layer.succeed(
   JsonHttpClient,
-  JsonHttpClient.of({
-    request: () => Effect.die("unexpected HTTP"),
-    requestJson: () => Effect.die("unexpected HTTP"),
-  }),
+  JsonHttpClient.of({ request: () => Effect.die("unexpected HTTP"), requestJson: () => Effect.die("unexpected HTTP") }),
 );

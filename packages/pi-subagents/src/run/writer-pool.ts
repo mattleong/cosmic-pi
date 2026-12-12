@@ -22,17 +22,11 @@ export class WriterPoolEntry implements WriterPoolView {
   #releaseAuthorized = false;
 
   readonly cwd: CanonicalWriterCwd;
-  readonly leaseScope: Scope.Closeable;
-  readonly preparationSettled: Deferred.Deferred<void, SubagentError>;
+  readonly leaseScope = Scope.makeUnsafe();
+  readonly preparationSettled = Deferred.makeUnsafe<void, SubagentError>();
 
-  constructor(
-    cwd: CanonicalWriterCwd,
-    leaseScope: Scope.Closeable,
-    preparationSettled: Deferred.Deferred<void, SubagentError>,
-  ) {
+  constructor(cwd: CanonicalWriterCwd) {
     this.cwd = cwd;
-    this.leaseScope = leaseScope;
-    this.preparationSettled = preparationSettled;
   }
 
   get members(): ReadonlySet<string> {
@@ -130,14 +124,10 @@ export class WriterPools implements WriterPoolLookup {
   }
 
   joinLocked(cwd: CanonicalWriterCwd, runId: string): Effect.Effect<WriterPoolEntry> {
-    return Effect.gen({ self: this }, function* () {
+    return Effect.sync(() => {
       let pool = this.#pools.get(cwd.digest);
       if (!pool) {
-        pool = new WriterPoolEntry(
-          cwd,
-          yield* Scope.make(),
-          yield* Deferred.make<void, SubagentError>(),
-        );
+        pool = new WriterPoolEntry(cwd);
         this.#pools.set(cwd.digest, pool);
       }
       pool.joinLocked(runId);

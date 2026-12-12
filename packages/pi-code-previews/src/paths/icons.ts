@@ -61,9 +61,5 @@ export function pathIcon(path: string, isDirectory: boolean, mode: PathIconMode)
   if (mode === "unicode") return isDirectory ? "▪" : "◦";
   if (isDirectory) return NERD_DIR;
   const name = Str.toLowerCase(nodePath.basename(path));
-  return (
-    NERD_BY_NAME.get(name) ??
-    NERD_BY_EXT.get(Fn.pipe(nodePath.extname(name), Str.slice(1))) ??
-    NERD_FILE
-  );
+  return NERD_BY_NAME.get(name) ?? NERD_BY_EXT.get(Fn.pipe(nodePath.extname(name), Str.slice(1))) ?? NERD_FILE;
 }

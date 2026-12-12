@@ -13,23 +13,9 @@ import { LogBuffer, readLogBuffer } from "../src/task/log-buffer.ts";
 import { MAX_CONTRACT_LOG_OUTPUT_BYTES } from "../src/tools/contract-schema.ts";
 import type { BackgroundTaskServiceContract } from "../src/task/service.ts";
 import { backgroundLogLines, type BackgroundTaskToolDetails } from "../src/tools/command.ts";
-import {
-  prepareBackgroundTaskArguments,
-  type BackgroundTaskToolInput,
-} from "../src/tools/schema.ts";
-import {
-  listedTaskIssues,
-  projectBackgroundTaskCompactSummary,
-} from "../src/ui/compact-summary.ts";
-import {
-  executeLogs,
-  executeWith,
-  taskLogSlice,
-  taskLogs,
-  taskStatus,
-  taskStop,
-  taskWait,
-} from "./support/task-service-double.ts";
+import { prepareBackgroundTaskArguments, type BackgroundTaskToolInput } from "../src/tools/schema.ts";
+import { listedTaskIssues, projectBackgroundTaskCompactSummary } from "../src/ui/compact-summary.ts";
+import { executeLogs, executeWith, taskLogSlice, taskLogs, taskStatus, taskStop, taskWait } from "./support/task-service-double.ts";
 
 const id = "task-0000000001";
 const logs = { action: "logs", id } as const;
@@ -41,31 +27,19 @@ const bufferService = (buffer: LogBuffer): Partial<BackgroundTaskServiceContract
 
 // A logs result's text after its header and notice lines, exactly as returned.
 const logBody = (text: string, details: Parameters<typeof backgroundLogLines>[1]) => {
-  const headerLines =
-    1 + Number(details.logs.skipped !== undefined) + Number(details.truncation !== undefined);
+  const headerLines = 1 + Number(details.logs.skipped !== undefined) + Number(details.truncation !== undefined);
   return Arr.join(Str.split(text, "\n").slice(headerLines), "\n");
 };
 
-const summarize = (
-  args: Partial<BackgroundTaskToolInput>,
-  result: { readonly details: unknown } | undefined,
-) => projectBackgroundTaskCompactSummary({ phase: "settled", args, result, isError: false });
+const summarize = (args: Partial<BackgroundTaskToolInput>, result: { readonly details: unknown } | undefined) =>
+  projectBackgroundTaskCompactSummary({ phase: "settled", args, result, isError: false });
 
 describe("shared background task command", () => {
   it.effect("pages forward through retained output without losing or repeating any of it", () =>
     Effect.gen(function* () {
       const buffer = new LogBuffer();
-      const lines = Array.from(
-        { length: 3_000 },
-        (_, index) => `line ${index + 1} ${Fn.pipe("x", Str.repeat(30))}`,
-      );
-      for (let index = 0; index < lines.length; index += 500)
-        buffer.append(
-          "stdout",
-          `${Arr.join(lines.slice(index, index + 500), "\n")}\n`,
-          index,
-          1 << 22,
-        );
+      const lines = Array.from({ length: 3_000 }, (_, index) => `line ${index + 1} ${Fn.pipe("x", Str.repeat(30))}`);
+      for (let index = 0; index < lines.length; index += 500) buffer.append("stdout", `${Arr.join(lines.slice(index, index + 500), "\n")}\n`, index, 1 << 22);
       const service = bufferService(buffer);
       const pages: string[] = [];
       let cursor = 0;
@@ -80,21 +54,14 @@ describe("shared background task command", () => {
           break;
         }
         expect(next).toBeGreaterThan(cursor);
-        expect(result.details.truncation).toMatchObject({
-          omitted: "later",
-          resumeAfterCursor: next,
-        });
+        expect(result.details.truncation).toMatchObject({ omitted: "later", resumeAfterCursor: next });
         cursor = next;
       }
       expect(pages.length).toBeGreaterThan(1);
       expect(Arr.join(pages, "")).toBe(`${Arr.join(lines, "\n")}\n`);
 
       const { contract } = yield* executeWith({ ...logs, afterCursor: 0 }, service);
-      expect(contract).toMatchObject({
-        output: `${Arr.join(lines, "\n")}\n`,
-        truncated: false,
-        nextCursor: buffer.latestCursor,
-      });
+      expect(contract).toMatchObject({ output: `${Arr.join(lines, "\n")}\n`, truncated: false, nextCursor: buffer.latestCursor });
     }),
   );
 
@@ -108,9 +75,7 @@ describe("shared background task command", () => {
       let cursor = 0;
       for (let page = 0; page < 5 && cursor < buffer.latestCursor; page++) {
         const { contract } = yield* executeLogs({ ...logs, afterCursor: cursor }, service);
-        expect(Buffer.byteLength(contract.output)).toBeLessThanOrEqual(
-          MAX_CONTRACT_LOG_OUTPUT_BYTES,
-        );
+        expect(Buffer.byteLength(contract.output)).toBeLessThanOrEqual(MAX_CONTRACT_LOG_OUTPUT_BYTES);
         expect(contract.truncated).toBe(contract.nextCursor < buffer.latestCursor);
         outputs.push(contract.output);
         cursor = contract.nextCursor;
@@ -127,38 +92,25 @@ describe("shared background task command", () => {
       buffer.append("stdout", `${Arr.join(lines, "\n")}\n`, 0, 1 << 20);
       const result = yield* executeLogs(logs, bufferService(buffer));
       const [header, notice] = Str.split(result.text, "\n");
-      expect(header).toBe(
-        `[task-0000000001 state=running cursor=${buffer.latestCursor} earliest=0]`,
-      );
+      expect(header).toBe(`[task-0000000001 state=running cursor=${buffer.latestCursor} earliest=0]`);
       const omitted = Buffer.byteLength(`${Arr.join(lines.slice(0, 100), "\n")}\n`);
-      expect(result.details.truncation).toEqual({
-        omitted: "earlier",
-        omittedBytes: omitted,
-        resumeAfterCursor: 0,
-      });
+      expect(result.details.truncation).toEqual({ omitted: "earlier", omittedBytes: omitted, resumeAfterCursor: 0 });
       expect(notice).toContain(formatBytes(omitted));
       expect(logBody(result.text, result.details)).toBe(`${Arr.join(lines.slice(100), "\n")}\n`);
       expect(backgroundLogLines(result.text, result.details)).toEqual(lines.slice(100));
       // The structured result leaves out the same earlier output, and says so.
-      expect(result.contract).toMatchObject({
-        output: `${Arr.join(lines.slice(100), "\n")}\n`,
-        truncated: true,
-      });
+      expect(result.contract).toMatchObject({ output: `${Arr.join(lines.slice(100), "\n")}\n`, truncated: true });
 
       const all = yield* executeWith({ ...logs, afterCursor: 0 }, bufferService(buffer));
       expect(all.details).not.toHaveProperty("truncation");
-      expect(all.contract).toMatchObject({
-        output: `${Arr.join(lines, "\n")}\n`,
-        truncated: false,
-      });
+      expect(all.contract).toMatchObject({ output: `${Arr.join(lines, "\n")}\n`, truncated: false });
     }),
   );
 
   it.effect("tells discarded output, which is gone, apart from output left for the next page", () =>
     Effect.gen(function* () {
       const buffer = new LogBuffer();
-      for (let index = 0; index < 8; index++)
-        buffer.append("stdout", `${Fn.pipe(String(index), Str.repeat(3_000))}\n`, index, 4 * 3_097);
+      for (let index = 0; index < 8; index++) buffer.append("stdout", `${Fn.pipe(String(index), Str.repeat(3_000))}\n`, index, 4 * 3_097);
       const result = yield* executeLogs({ ...logs, afterCursor: 0 }, bufferService(buffer), 8_000);
       expect(result.details).toMatchObject({
         logs: { nextCursor: 6, earliestAvailableCursor: 4, droppedBytes: 4 * 3_001 },
@@ -171,9 +123,7 @@ describe("shared background task command", () => {
       expect(loss).not.toContain(formatBytes(2 * 3_001));
       expect(notice).toContain(formatBytes(2 * 3_001));
       expect(notice).not.toContain(formatBytes(4 * 3_001));
-      expect(logBody(result.text, result.details)).toBe(
-        `${Fn.pipe("4", Str.repeat(3_000))}\n${Fn.pipe("5", Str.repeat(3_000))}\n`,
-      );
+      expect(logBody(result.text, result.details)).toBe(`${Fn.pipe("4", Str.repeat(3_000))}\n${Fn.pipe("5", Str.repeat(3_000))}\n`);
     }),
   );
 
@@ -182,8 +132,7 @@ describe("shared background task command", () => {
       // Each line is its own 1,000-byte event, and the budget keeps the newest three.
       const lines = Arr.map([1, 2, 3, 4, 5, 6], (index) => Fn.pipe(String(index), Str.repeat(999)));
       const buffer = new LogBuffer();
-      for (const [index, line] of lines.entries())
-        buffer.append("stdout", `${line}\n`, index, 3 * 1_096);
+      for (const [index, line] of lines.entries()) buffer.append("stdout", `${line}\n`, index, 3 * 1_096);
       const service = bufferService(buffer);
       const read = (window: { readonly afterCursor?: number; readonly tailLines?: number }) =>
         Effect.gen(function* () {
@@ -223,9 +172,7 @@ describe("shared background task command", () => {
       for (let index = 1; index <= 400; index++) {
         const gap = index % 10 === 0 ? 100 : 0;
         lost += gap;
-        buffer
-          .addDropped(gap)
-          .append("stdout", `${Fn.pipe("x", Str.repeat(2_999))}\n`, index, 1 << 22);
+        buffer.addDropped(gap).append("stdout", `${Fn.pipe("x", Str.repeat(2_999))}\n`, index, 1 << 22);
       }
       const service = bufferService(buffer);
       const read = (afterCursor: number) => executeLogs({ ...logs, afterCursor }, service);
@@ -254,12 +201,8 @@ describe("shared background task command", () => {
   it.effect("marks what it reports for a cursor far behind the retained output as a minimum", () =>
     Effect.gen(function* () {
       const buffer = new LogBuffer();
-      for (let index = 0; index <= 5_000; index++)
-        buffer.append("stdout", "abc\n", index, BACKGROUND_LOG_BOUNDS.eventOverheadBytes + 4);
-      const { contract, text } = yield* executeLogs(
-        { ...logs, afterCursor: 1 },
-        bufferService(buffer),
-      );
+      for (let index = 0; index <= 5_000; index++) buffer.append("stdout", "abc\n", index, BACKGROUND_LOG_BOUNDS.eventOverheadBytes + 4);
+      const { contract, text } = yield* executeLogs({ ...logs, afterCursor: 1 }, bufferService(buffer));
       expect(contract.skippedBytesIsLowerBound).toBe(true);
       expect(contract.skippedBytes).toBeGreaterThan(0);
       expect(Str.split(text, "\n")[1]).toMatch(/at least/iu);
@@ -278,11 +221,7 @@ describe("shared background task command", () => {
       expect(evicted.text).not.toContain(formatBytes(9_000));
       expect(evicted.contract).toMatchObject({ droppedBytes: 9_000, skippedBytes: 0 });
 
-      const missed = yield* wait({
-        droppedBytes: 9_000,
-        earliestAvailableCursor: 7,
-        skipped: { bytes: 4_000 },
-      });
+      const missed = yield* wait({ droppedBytes: 9_000, earliestAvailableCursor: 7, skipped: { bytes: 4_000 } });
       expect(missed.text).toContain(formatBytes(4_000));
       expect(missed.contract).toMatchObject({ droppedBytes: 9_000, skippedBytes: 4_000 });
     }),
@@ -299,14 +238,11 @@ describe("shared background task command", () => {
       ] as const)
         buffer.append(stream, text, 0, 1 << 20);
       const service = bufferService(buffer);
-      const expected =
-        "building \n[stderr] warn: a\n[stderr] warn: b\n[stderr] Error: boom\ndone\n";
+      const expected = "building \n[stderr] warn: a\n[stderr] warn: b\n[stderr] Error: boom\ndone\n";
       const result = yield* executeLogs({ ...logs, afterCursor: 0 }, service);
       expect(logBody(result.text, result.details)).toBe(expected);
       expect(result.contract).toMatchObject({ output: expected });
-      expect(backgroundLogLines(result.text, result.details)).toEqual(
-        Str.split(Fn.pipe(expected, Str.slice(0, -1)), "\n"),
-      );
+      expect(backgroundLogLines(result.text, result.details)).toEqual(Str.split(Fn.pipe(expected, Str.slice(0, -1)), "\n"));
     }),
   );
 
@@ -328,10 +264,9 @@ describe("shared background task command", () => {
     Effect.gen(function* () {
       // The identity comes with the slice, so no separate status read can race it.
       const subject = (task: NonNullable<Parameters<typeof taskLogs>[1]>) =>
-        executeWith(
-          { action: "logs", id: "bg-1" },
-          { logs: () => Effect.succeed(taskLogSlice("bg-1", "exited", [], { task })) },
-        ).pipe(Effect.map((result) => summarize({ action: "logs", id: "bg-1" }, result)?.subject));
+        executeWith({ action: "logs", id: "bg-1" }, { logs: () => Effect.succeed(taskLogSlice("bg-1", "exited", [], { task })) }).pipe(
+          Effect.map((result) => summarize({ action: "logs", id: "bg-1" }, result)?.subject),
+        );
       expect(yield* subject({ name: "api server", command: "pnpm dev" })).toBe("api server");
       expect(yield* subject({ command: "pnpm build" })).toBe("pnpm build");
     }),
@@ -340,50 +275,27 @@ describe("shared background task command", () => {
   it.effect("keeps a failed task's cause in details, independent of the result text", () =>
     Effect.gen(function* () {
       const cause = "FAIL tests/auth.test.ts > adds";
-      const failed = taskStatus({
-        id: "bg-2",
-        name: "tests",
-        state: "failed",
-        endedAt: 2,
-        exitCode: 1,
-        logCursor: 3,
-        failureCause: cause,
-      });
+      const failed = taskStatus({ id: "bg-2", name: "tests", state: "failed", endedAt: 2, exitCode: 1, logCursor: 3, failureCause: cause });
       const running = taskStatus({ id: "bg-3", name: "tests", state: "running", logCursor: 3 });
-      const service = {
-        status: () => Effect.succeed(failed),
-        list: () => Effect.succeed([running, failed]),
-      };
+      const service = { status: () => Effect.succeed(failed), list: () => Effect.succeed([running, failed]) };
       // A listing shows each task's failure beneath that task, and a status, which only looks,
       // shows it expanded; neither makes it the call's own problem.
-      const errorMessages = (
-        args: Partial<BackgroundTaskToolInput>,
-        details: BackgroundTaskToolDetails,
-      ) =>
+      const errorMessages = (args: Partial<BackgroundTaskToolInput>, details: BackgroundTaskToolDetails) =>
         Arr.map(
-          details.action === "list"
-            ? Arr.flatMap(details.tasks, listedTaskIssues)
-            : (summarize(args, { details })?.issues ?? []),
+          details.action === "list" ? Arr.flatMap(details.tasks, listedTaskIssues) : (summarize(args, { details })?.issues ?? []),
           (issue) => issue.message,
         );
       for (const input of [{ action: "status", id: "bg-2" }, { action: "list" }] as const) {
         const result = yield* executeWith(input, service);
         expect(result.text).toContain(cause);
-        const snapshots =
-          "snapshot" in result.details
-            ? [result.details.snapshot]
-            : "tasks" in result.details
-              ? result.details.tasks
-              : [];
+        const snapshots = "snapshot" in result.details ? [result.details.snapshot] : "tasks" in result.details ? result.details.tasks : [];
         expect(snapshots).toContainEqual(failed);
         const messages = errorMessages(input, result.details);
         expect(messages).toHaveLength(1);
         expect(messages[0]).toContain(cause);
       }
       // A cut or hook-rewritten text must not change the cause the row shows.
-      const cut = yield* executeWith({ action: "status", id: "bg-2" }, service, {
-        maxTextBytes: 30,
-      });
+      const cut = yield* executeWith({ action: "status", id: "bg-2" }, service, { maxTextBytes: 30 });
       expect(cut.text).not.toContain(cause);
       expect(errorMessages({ action: "status", id: "bg-2" }, cut.details)[0]).toContain(cause);
     }),
@@ -398,10 +310,7 @@ describe("shared background task command", () => {
         exitCode: 1,
         failureCause: `FAIL token=cause-secret \u001b[31m${Fn.pipe("x", Str.repeat(5_000))}`,
       });
-      const result = yield* executeWith(
-        { action: "status", id: "bg-2" },
-        { status: () => Effect.succeed(failed) },
-      );
+      const result = yield* executeWith({ action: "status", id: "bg-2" }, { status: () => Effect.succeed(failed) });
       const stored = "snapshot" in result.details ? result.details.snapshot.failureCause : "";
       expect(stored).toMatch(/^FAIL token=/u);
       expect(stored).not.toContain("cause-secret");
@@ -473,11 +382,7 @@ describe("background task action parameters", () => {
         { action: "status", id },
         { ...logs, afterCursor: 2, waitSeconds: 5 },
         { ...logs, tailLines: 20 },
-        {
-          ...waitForOutput,
-          contains: "ready",
-          afterCursor: 2,
-        },
+        { ...waitForOutput, contains: "ready", afterCursor: 2 },
         { ...waitForOutput, contains: ["ready", "failed"] },
         { action: "wait", id, until: "exit", waitSeconds: 10 },
         { action: "stop", id, force: true },
@@ -500,35 +405,11 @@ describe("background task argument leniency", () => {
       const lenient: ReadonlyArray<readonly [BackgroundTaskToolInput, ReadonlyArray<unknown>]> = [
         [{ action: "stop_all", id: "", force: false, tailLines: 0 }, [false, "agent"]],
         [{ action: "clear", id: " ", force: false, waitSeconds: 0, command: "" }, []],
-        [
-          { action: "start", command: "pnpm dev", afterCursor: 0, waitSeconds: 0, force: false },
-          [{ command: "pnpm dev", cwd: "/" }],
-        ],
-        [
-          {
-            action: "wait",
-            id,
-            until: "exit",
-            contains: "",
-            afterCursor: 0,
-            cwd: "",
-          },
-          [{ id, until: "exit" }],
-        ],
+        [{ action: "start", command: "pnpm dev", afterCursor: 0, waitSeconds: 0, force: false }, [{ command: "pnpm dev", cwd: "/" }]],
+        [{ action: "wait", id, until: "exit", contains: "", afterCursor: 0, cwd: "" }, [{ id, until: "exit" }]],
         [{ action: "wait", id, until: "exit", contains: [" ", ""] }, [{ id, until: "exit" }]],
-        [
-          { ...waitForOutput, contains: ["ready", ""] },
-          [{ id, until: "output", contains: ["ready"] }],
-        ],
-        [
-          {
-            ...logs,
-            afterCursor: 3,
-            tailLines: 0,
-            timeoutSeconds: 0,
-          },
-          [{ id, afterCursor: 3 }],
-        ],
+        [{ ...waitForOutput, contains: ["ready", ""] }, [{ id, until: "output", contains: ["ready"] }]],
+        [{ ...logs, afterCursor: 3, tailLines: 0, timeoutSeconds: 0 }, [{ id, afterCursor: 3 }]],
       ];
       for (const [input, expected] of lenient) {
         const { calls, requests, service } = recordingService();
@@ -540,40 +421,18 @@ describe("background task argument leniency", () => {
   );
 
   it("drops null and blank optional arguments before validation", () => {
-    expect(
-      prepareBackgroundTaskArguments({
-        action: "stop_all",
-        id: null,
-        name: "  ",
-        cwd: "",
-        force: false,
-      }),
-    ).toEqual({ action: "stop_all", force: false });
-    expect(
-      prepareBackgroundTaskArguments({ action: "start", command: "make", contains: "" }),
-    ).toEqual({ action: "start", command: "make" });
+    expect(prepareBackgroundTaskArguments({ action: "stop_all", id: null, name: "  ", cwd: "", force: false })).toEqual({ action: "stop_all", force: false });
+    expect(prepareBackgroundTaskArguments({ action: "start", command: "make", contains: "" })).toEqual({ action: "start", command: "make" });
   });
 
   it("keeps whitespace-only text to match in contains", () => {
-    for (const contains of [" ", "\n"])
-      expect(
-        prepareBackgroundTaskArguments({
-          ...waitForOutput,
-          contains,
-        }),
-      ).toEqual({ ...waitForOutput, contains });
+    for (const contains of [" ", "\n"]) expect(prepareBackgroundTaskArguments({ ...waitForOutput, contains })).toEqual({ ...waitForOutput, contains });
   });
 
   it("accepts contains as one text or a few alternatives", () => {
     const wait = waitForOutput;
-    for (const contains of ["ready", ["ready", " ", "failed"]])
-      expect(prepareBackgroundTaskArguments({ ...wait, contains })).toEqual({ ...wait, contains });
-    expect(() =>
-      prepareBackgroundTaskArguments({
-        ...wait,
-        contains: Array.from({ length: 9 }, (_, index) => `ready ${index}`),
-      }),
-    ).toThrow(/contains/u);
+    for (const contains of ["ready", ["ready", " ", "failed"]]) expect(prepareBackgroundTaskArguments({ ...wait, contains })).toEqual({ ...wait, contains });
+    expect(() => prepareBackgroundTaskArguments({ ...wait, contains: Array.from({ length: 9 }, (_, index) => `ready ${index}`) })).toThrow(/contains/u);
   });
 });
 
@@ -583,12 +442,7 @@ describe("background task results", () => {
       const running = taskStatus({ id, state: "running" });
       const waitFor = (waitSeconds: number | undefined, appliedWaitSeconds: number) =>
         executeWith(
-          {
-            action: "wait",
-            id,
-            until: "exit",
-            ...(waitSeconds !== undefined && { waitSeconds }),
-          },
+          { action: "wait", id, until: "exit", ...(waitSeconds !== undefined && { waitSeconds }) },
           { wait: () => Effect.succeed(taskWait(running, "timeout", { appliedWaitSeconds })) },
         );
       const capped = yield* waitFor(120, 30);
@@ -610,37 +464,19 @@ describe("background task results", () => {
       const startedAt = 60_000;
       const elapsed = 4 * 60_000 + 12_000;
       yield* TestClock.setTime(startedAt + elapsed);
-      const running = taskStatus({
-        id,
-        state: "running",
-        startedAt,
-        timeoutSeconds: 300,
-      });
+      const running = taskStatus({ id, state: "running", startedAt, timeoutSeconds: 300 });
       const untimed = taskStatus({ id: "task-0000000002", state: "running", startedAt });
-      const finished = taskStatus({
-        id: "task-0000000003",
-        state: "exited",
-        exitCode: 0,
-        startedAt,
-        endedAt: startedAt + 63_000,
-        timeoutSeconds: 300,
-      });
+      const finished = taskStatus({ id: "task-0000000003", state: "exited", exitCode: 0, startedAt, endedAt: startedAt + 63_000, timeoutSeconds: 300 });
       const ranFor = formatElapsed(elapsed);
       const remaining = formatElapsed(300_000 - elapsed);
       const ran = formatDuration(63_000);
 
-      const status = yield* executeWith(
-        { action: "status", id: running.id },
-        { status: () => Effect.succeed(running) },
-      );
+      const status = yield* executeWith({ action: "status", id: running.id }, { status: () => Effect.succeed(running) });
       expect(status.text).toContain(ranFor);
       expect(status.text).toContain(remaining);
       expect(status.contract).toMatchObject({ task: { startedAt, timeoutSeconds: 300 } });
 
-      const listed = yield* executeWith(
-        { action: "list" },
-        { list: () => Effect.succeed([running, untimed, finished]) },
-      );
+      const listed = yield* executeWith({ action: "list" }, { list: () => Effect.succeed([running, untimed, finished]) });
       const [runningLine, untimedLine, finishedLine] = Str.split(listed.text, "\n");
       expect(runningLine).toContain(ranFor);
       expect(runningLine).toContain(remaining);
@@ -649,20 +485,14 @@ describe("background task results", () => {
       expect(finishedLine).toContain(ran);
       expect(finishedLine).not.toContain(remaining);
 
-      const waited = yield* executeWith(
-        { action: "wait", id: running.id, until: "exit" },
-        { wait: () => Effect.succeed(taskWait(running, "timeout")) },
-      );
+      const waited = yield* executeWith({ action: "wait", id: running.id, until: "exit" }, { wait: () => Effect.succeed(taskWait(running, "timeout")) });
       const [header] = Str.split(waited.text, "\n");
       expect(header).toContain(ranFor);
       expect(header).toContain(remaining);
 
       // The remaining time counts down with the clock.
       yield* TestClock.adjust("30 seconds");
-      const later = yield* executeWith(
-        { action: "status", id: running.id },
-        { status: () => Effect.succeed(running) },
-      );
+      const later = yield* executeWith({ action: "status", id: running.id }, { status: () => Effect.succeed(running) });
       expect(later.text).toContain(formatElapsed(elapsed + 30_000));
       expect(later.text).toContain(formatElapsed(300_000 - elapsed - 30_000));
     }),
@@ -691,36 +521,22 @@ describe("background task results", () => {
         },
       );
       expect(requests).toMatchObject([{ contains: ["error", "ready in"] }]);
-      for (const text of ["VITE ready in 312 ms", "http://localhost:5173/"])
-        expect(result.text).toContain(text);
+      for (const text of ["VITE ready in 312 ms", "http://localhost:5173/"]) expect(result.text).toContain(text);
       const reported = { matchedText: "ready in", matchedLine: "VITE ready in 312 ms" };
       expect(result.details).toMatchObject({ action: "wait", wait: reported });
       expect(result.contract).toMatchObject({ action: "wait", ...reported });
-      if (result.details.action !== "wait" || result.contract.action !== "wait")
-        throw new Error("wait returned another action");
-      for (const tail of [result.details.wait.tail, result.contract.tail])
-        expect(tail).toContain("Local: http://localhost:5173/");
+      if (result.details.action !== "wait" || result.contract.action !== "wait") throw new Error("wait returned another action");
+      for (const tail of [result.details.wait.tail, result.contract.tail]) expect(tail).toContain("Local: http://localhost:5173/");
     }),
   );
 
   it.effect("says when an output wait ended because its task finished first", () =>
     Effect.gen(function* () {
-      const failed = taskStatus({
-        id,
-        state: "failed",
-        endedAt: 2,
-        exitCode: 1,
-      });
+      const failed = taskStatus({ id, state: "failed", endedAt: 2, exitCode: 1 });
       const args = { action: "wait", id: failed.id, until: "output", contains: "ready" } as const;
       const result = yield* executeWith(args, {
         wait: () =>
-          Effect.succeed(
-            taskWait(failed, "completed", {
-              recent: taskLogSlice(failed.id, "failed", [
-                { stream: "stderr", text: "Error: port in use\n" },
-              ]),
-            }),
-          ),
+          Effect.succeed(taskWait(failed, "completed", { recent: taskLogSlice(failed.id, "failed", [{ stream: "stderr", text: "Error: port in use\n" }]) })),
       });
       expect(result.text).toContain("Error: port in use");
       expect(result.contract).toMatchObject({ outcome: "completed", task: { exitCode: 1 } });
@@ -733,29 +549,14 @@ describe("background task results", () => {
   it.effect("does not report stopping a task that had already finished", () =>
     Effect.gen(function* () {
       // A task can finish after a status read but before its stop lands; only the stop knows.
-      const finished = taskStatus({
-        id,
-        state: "exited",
-        endedAt: 2,
-        exitCode: 0,
-      });
+      const finished = taskStatus({ id, state: "exited", endedAt: 2, exitCode: 0 });
       const running = taskStatus({ id: "task-0000000002", state: "running" });
       const stopped = { ...running, state: "stopped" as const, endedAt: 3, signal: "SIGTERM" };
-      const noop = yield* executeWith(
-        { action: "stop", id },
-        { stop: () => Effect.succeed(taskStop(finished, true)) },
-      );
-      const real = yield* executeWith(
-        { action: "stop", id: "task-0000000002" },
-        { stop: () => Effect.succeed(taskStop(stopped)) },
-      );
+      const noop = yield* executeWith({ action: "stop", id }, { stop: () => Effect.succeed(taskStop(finished, true)) });
+      const real = yield* executeWith({ action: "stop", id: "task-0000000002" }, { stop: () => Effect.succeed(taskStop(stopped)) });
       expect(noop.details).toMatchObject({ action: "stop", alreadyFinished: true });
       expect(real.details).toMatchObject({ action: "stop", alreadyFinished: false });
-      expect(noop.contract).toMatchObject({
-        action: "stop",
-        alreadyFinished: true,
-        task: { state: "exited" },
-      });
+      expect(noop.contract).toMatchObject({ action: "stop", alreadyFinished: true, task: { state: "exited" } });
       expect(real.contract).toMatchObject({ action: "stop", alreadyFinished: false });
       expect(Str.split(noop.text, " ")[0]).not.toBe(Str.split(real.text, " ")[0]);
       expect(summarize({ action: "stop", id }, noop)?.outcome).toBe("returned");
@@ -775,9 +576,7 @@ describe("background task results", () => {
       expect(submitted).toEqual([command]);
       expect(result.details).toMatchObject({ snapshot: { command, name: "echo" } });
 
-      const blank = yield* Effect.flip(
-        executeWith({ action: "start", command: " \t\n" }, { start }),
-      );
+      const blank = yield* Effect.flip(executeWith({ action: "start", command: " \t\n" }, { start }));
       expect(blank).toBeInstanceOf(InvalidBackgroundCommandError);
       expect(submitted).toEqual([command]);
     }),

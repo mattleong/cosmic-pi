@@ -12,21 +12,11 @@ import * as Schema from "effect/Schema";
 
 const [first, second, third, fourth] = process.argv.slice(2);
 const decodeNewBlock = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      session_id: Schema.String,
-      options: Schema.Struct({ command: Schema.Array(Schema.String), cwd: Schema.String }),
-    }),
-  ),
+  Schema.fromJsonString(Schema.Struct({ session_id: Schema.String, options: Schema.Struct({ command: Schema.Array(Schema.String), cwd: Schema.String }) })),
 );
-const decodeTarget = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({ session_id: Schema.String, block_id: Schema.optional(Schema.String) }),
-  ),
-);
+const decodeTarget = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ session_id: Schema.String, block_id: Schema.optional(Schema.String) })));
 /** Where a session's placed block is recorded; the test that hides a pane writes it too. */
-const placementFile = (session: string) =>
-  path.join(os.tmpdir(), `fake-rex-${session.replaceAll(/[^A-Za-z0-9]/gu, "-")}.json`);
+const placementFile = (session: string) => path.join(os.tmpdir(), `fake-rex-${session.replaceAll(/[^A-Za-z0-9]/gu, "-")}.json`);
 const delay = (name: string) => Number(process.env[name] ?? "0");
 
 if (first === "__block") {
@@ -44,19 +34,15 @@ if (first === "__block") {
   // A block stays until it is closed, whatever its program does.
   setInterval(() => undefined, 60_000);
   setTimeout(() => {
-    running = spawn(program ?? "false", args, {
-      detached: true,
-      stdio: "ignore",
-      env: { ...process.env, REX_SESSION: second ?? "", REX_BLOCK: blockId },
-    });
+    running = spawn(program ?? "false", args, { detached: true, stdio: "ignore", env: { ...process.env, REX_SESSION: second ?? "", REX_BLOCK: blockId } });
   }, delay("FAKE_REX_START_DELAY_MS"));
 } else if (first === "api" && second === "call" && third === "session.new_block") {
   const { session_id, options } = decodeNewBlock(fourth ?? "");
-  const host = spawn(
-    process.execPath,
-    [process.argv[1] ?? "", "__block", session_id, ...options.command],
-    { cwd: options.cwd, detached: true, stdio: "ignore" },
-  );
+  const host = spawn(process.execPath, [process.argv[1] ?? "", "__block", session_id, ...options.command], {
+    cwd: options.cwd,
+    detached: true,
+    stdio: "ignore",
+  });
   host.unref();
   const blocks = process.env.FAKE_REX_BLOCKS;
   if (blocks) fs.appendFileSync(blocks, `${String(host.pid ?? 0)}\n`);
@@ -66,10 +52,7 @@ if (first === "__block") {
   }, delay("FAKE_REX_REPLY_DELAY_MS"));
 } else if (first === "api" && second === "call" && third === "session.move_block") {
   const target = decodeTarget(fourth ?? "");
-  fs.writeFileSync(
-    placementFile(target.session_id),
-    JSON.stringify({ blocks: [{ block_id: target.block_id ?? "", placement: "placed" }] }),
-  );
+  fs.writeFileSync(placementFile(target.session_id), JSON.stringify({ blocks: [{ block_id: target.block_id ?? "", placement: "placed" }] }));
   process.stdout.write("{}\n");
 } else if (first === "api" && second === "call" && third === "session.list_blocks") {
   const file = placementFile(decodeTarget(fourth ?? "").session_id);

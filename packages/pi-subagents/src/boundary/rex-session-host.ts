@@ -9,28 +9,14 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { invokeBestEffort, invokeHostCallback } from "pi-cosmic-core/host-session";
 import { synchronousRandomHex } from "pi-cosmic-core/platform/native-crypto";
-import {
-  nodeCreateServer,
-  nodeFs,
-  nodePath,
-  nodeSpawnSync,
-  nodeTemporaryRoot,
-} from "pi-cosmic-core/platform/node-builtins";
+import { nodeCreateServer, nodeFs, nodePath, nodeSpawnSync, nodeTemporaryRoot } from "pi-cosmic-core/platform/node-builtins";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
-import {
-  REX_ANSWER_NOTE,
-  REX_ASK_MESSAGE,
-  REX_FRAME,
-  rexFrame,
-  splitRexFrames,
-} from "./rex-session-frames.mjs";
+import { REX_ANSWER_NOTE, REX_ASK_MESSAGE, REX_FRAME, rexFrame, listenRexFrames } from "./rex-session-frames.mjs";
 
 /**
- * The root's side of Rex-hosted subagents: which runs have a block, whether its pane is open, and
- * the sessions parked on the root's own socket. A hosted run's Pi is a real interactive session
- * in a Rex block that no window shows until the user opens it. The root still owns the run: the
- * launcher it spawns in place of a headless Pi answers to the same process transport, and a
- * parked session is inert until the root resumes its run.
+ * The root's side of Rex-hosted subagents: which runs have a block, whether its pane is open, and the sessions parked on the root's own socket. A hosted run's
+ * Pi is a real interactive session in a Rex block that no window shows until the user opens it. The root still owns the run: the launcher it spawns in place of
+ * a headless Pi answers to the same process transport, and a parked session is inert until the root resumes its run.
  */
 
 const RELAY_PATH = fileURLToPath(new URL("./rex-relay.mjs", import.meta.url));
@@ -40,8 +26,8 @@ const MAX_FRAME_BUFFER_CHARS = 1024 * 1024;
 export type RexPaneState = "hidden" | "open";
 
 /**
- * Leads the label of every block that hosts a subagent, so the user's Rex configuration can tell
- * such a pane from any other and hide it where it would close one.
+ * Leads the label of every block that hosts a subagent, so the user's Rex configuration can tell such a pane from any other and hide it where it would close
+ * one.
  */
 export const REX_SUBAGENT_LABEL_PREFIX = "subagent: ";
 
@@ -61,9 +47,7 @@ interface RexEntry {
 /** What the root says to a run's launcher beside the backend's own channel. */
 export interface RexLauncherMessage {
   readonly type: typeof REX_ASK_MESSAGE;
-  readonly ask:
-    | { readonly id: string; readonly request: Schema.Json }
-    | { readonly id: string; readonly withdraw: true };
+  readonly ask: { readonly id: string; readonly request: Schema.Json } | { readonly id: string; readonly withdraw: true };
 }
 
 export interface RexPaneAskHandlers {
@@ -92,29 +76,19 @@ export interface RexSessionHost {
   /** Whether this Pi runs where Rex can host sessions. */
   readonly isAvailable: () => boolean;
   /** The launcher for a run's Pi `command`, or `undefined` to start it headless. */
-  readonly launch: (
-    run: { readonly runId: string; readonly name: string; readonly cwd: string },
-    command: ReadonlyArray<string>,
-  ) => RexLaunch | undefined;
+  readonly launch: (run: { readonly runId: string; readonly name: string; readonly cwd: string }, command: ReadonlyArray<string>) => RexLaunch | undefined;
   /** Reads what a run's launcher says about itself, beside the child's own events. */
   readonly observe: (runId: string, value: Schema.Json) => void;
   /** Gives the host a way to speak to a run's launcher, for as long as the run has one. */
   readonly attach: (runId: string, send: (message: RexLauncherMessage) => void) => void;
   /**
-   * Shows the user a questionnaire in a run's open pane, which takes the focus. `settled` runs
-   * once with what the session answered, or with `undefined` when the pane isn't open or leaves
-   * its window before the user answers: the caller then asks somewhere the user can see. The
-   * returned function takes the questionnaire back.
+   * Shows the user a questionnaire in a run's open pane, which takes the focus. `settled` runs once with what the session answered, or with `undefined` when
+   * the pane isn't open or leaves its window before the user answers: the caller then asks somewhere the user can see. The returned function takes the
+   * questionnaire back.
    */
-  readonly ask: (
-    runId: string,
-    request: Schema.Json,
-    handlers: RexPaneAskHandlers,
-  ) => () => Effect.Effect<void>;
+  readonly ask: (runId: string, request: Schema.Json, handlers: RexPaneAskHandlers) => () => Effect.Effect<void>;
   /** Where a run's session should wait instead of ending, when its pane is open. */
-  readonly parkTarget: (
-    runId: string,
-  ) => { readonly socket: string; readonly token: string } | undefined;
+  readonly parkTarget: (runId: string) => { readonly socket: string; readonly token: string } | undefined;
   /** A run's launcher is gone; its block went with it unless the session parked. */
   readonly released: (runId: string) => void;
   readonly pane: (runId: string) => RexPaneState | undefined;
@@ -133,11 +107,7 @@ export interface RexSessionHost {
 const decodeNote = decodeUnknownOrUndefined(
   Schema.Union([
     Schema.Struct({ type: Schema.Literal("pi_subagents_rex_block"), blockId: Schema.String }),
-    Schema.Struct({
-      type: Schema.Literal("pi_subagents_rex_listening"),
-      socket: Schema.String,
-      token: Schema.String,
-    }),
+    Schema.Struct({ type: Schema.Literal("pi_subagents_rex_listening"), socket: Schema.String, token: Schema.String }),
     Schema.Struct({
       type: Schema.Literal(REX_ANSWER_NOTE),
       answer: Schema.Struct({
@@ -150,9 +120,7 @@ const decodeNote = decodeUnknownOrUndefined(
   ]),
 );
 const decodeJson = decodeUnknownOrUndefined(Schema.fromJsonString(Schema.Json));
-const decodeHello = decodeUnknownOrUndefined(
-  Schema.Struct({ token: Schema.String, parked: Schema.Literal(true) }),
-);
+const decodeHello = decodeUnknownOrUndefined(Schema.Struct({ token: Schema.String, parked: Schema.Literal(true) }));
 const decodeTransfer = decodeUnknownOrUndefined(Schema.Struct({ ok: Schema.Boolean }));
 const decodeResume = decodeUnknownOrUndefined(Schema.Struct({ text: Schema.String }));
 
@@ -161,30 +129,18 @@ export interface RexSessionHostOptions {
   /** The user typed into a parked session: the run's next assignment, for its owner to start. */
   readonly onResume: (runId: string, text: string) => void;
   /** Runs the Rex CLI and returns its output, or `undefined` when it failed. */
-  readonly rex?:
-    | ((executable: string, args: ReadonlyArray<string>) => string | undefined)
-    | undefined;
+  readonly rex?: ((executable: string, args: ReadonlyArray<string>) => string | undefined) | undefined;
 }
 
 const runRex = (executable: string, args: ReadonlyArray<string>): string | undefined =>
   invokeHostCallback(() => {
-    const result = nodeSpawnSync(executable, [...args], {
-      timeout: REX_TIMEOUT_MS,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    const result = nodeSpawnSync(executable, [...args], { timeout: REX_TIMEOUT_MS, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     return result.status === 0 ? result.stdout : undefined;
   }, undefined);
 
-const decodeSplit = decodeUnknownOrUndefined(
-  Schema.fromJsonString(Schema.Struct({ block_ids: Schema.Array(Schema.String) })),
-);
+const decodeSplit = decodeUnknownOrUndefined(Schema.fromJsonString(Schema.Struct({ block_ids: Schema.Array(Schema.String) })));
 const decodeBlocks = decodeUnknownOrUndefined(
-  Schema.fromJsonString(
-    Schema.Struct({
-      blocks: Schema.Array(Schema.Struct({ block_id: Schema.String, placement: Schema.String })),
-    }),
-  ),
+  Schema.fromJsonString(Schema.Struct({ blocks: Schema.Array(Schema.Struct({ block_id: Schema.String, placement: Schema.String })) })),
 );
 
 /** Whether a run's pane is open, by what Rex shows now, or by what it last showed. */
@@ -197,36 +153,26 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
   const environment = options.environment ?? process.env;
   const session = environment.REX_SESSION;
   const anchor = environment.REX_BLOCK;
-  const executable = environment.REX_BIN_DIR
-    ? nodePath.join(environment.REX_BIN_DIR, "rex")
-    : "rex";
+  const executable = environment.REX_BIN_DIR ? nodePath.join(environment.REX_BIN_DIR, "rex") : "rex";
   const rexOutput = (args: ReadonlyArray<string>) => (options.rex ?? runRex)(executable, args);
   const rex = (args: ReadonlyArray<string>): boolean => rexOutput(args) !== undefined;
-  const call = (method: string, input: Readonly<Record<string, string>>) => [
-    "api",
-    "call",
-    method,
-    JSON.stringify({ session_id: session, ...input }),
-  ];
+  const call = (method: string, input: Readonly<Record<string, string>>) => ["api", "call", method, JSON.stringify({ session_id: session, ...input })];
   const api = (method: string, input: Readonly<Record<string, string>>) => rex(call(method, input));
-  /**
-   * Which of the session's blocks a window shows now. The user hides and closes panes in Rex
-   * itself, so only Rex knows; `undefined` when it couldn't say.
-   */
+  /** Which of the session's blocks a window shows now. The user hides and closes panes in Rex itself, so only Rex knows; `undefined` when it couldn't say. */
   const placedBlocks = (): ReadonlySet<string> | undefined => {
     const listed = decodeBlocks(rexOutput(call("session.list_blocks", {})));
     if (!listed) return undefined;
-    return new Set(
-      Arr.flatMap(listed.blocks, (block) => (block.placement === "placed" ? [block.block_id] : [])),
-    );
+    return new Set(Arr.flatMap(listed.blocks, (block) => (block.placement === "placed" ? [block.block_id] : [])));
   };
-  const moveBesideRoot = (blockId: string, anchorId: string) =>
-    api("session.move_block", {
-      block_id: blockId,
-      anchor_block_id: anchorId,
-      direction: "horizontal",
-    });
   const isOpen = (entry: RexEntry): boolean => refreshPlacement(entry, placedBlocks());
+  const availablePane = (entry: RexEntry | undefined) =>
+    !closed && entry !== undefined && Boolean(entry.blockId) && !entry.parkToken && !entry.parked && isOpen(entry);
+  const reveal = (block: string, anchorId: string) => {
+    if (!api("session.move_block", { block_id: block, anchor_block_id: anchorId, direction: "horizontal" })) return false;
+    // The user opened the pane to use it, so it takes the focus; failing to is harmless.
+    if (session) rex(["block", "focus", "-s", session, block]);
+    return true;
+  };
 
   const entries = new Map<string, RexEntry>();
   const views = new Map<string, { readonly block: string; readonly close: () => void }>();
@@ -239,13 +185,6 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
 
   const changed = (): void => {
     for (const listener of listeners) invokeBestEffort(listener);
-  };
-  const entryOf = (runId: string): RexEntry => {
-    const existing = entries.get(runId);
-    if (existing) return existing;
-    const created: RexEntry = { placed: false, adopting: false };
-    entries.set(runId, created);
-    return created;
   };
   const forget = (runId: string): void => {
     if (entries.delete(runId)) changed();
@@ -263,14 +202,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
     if (kind === REX_FRAME.hello) {
       const hello = decodeHello(value);
       for (const [, entry] of entries)
-        if (
-          !closed &&
-          parking &&
-          hello &&
-          entry.parkToken === hello.token &&
-          !entry.parked &&
-          isOpen(entry)
-        ) {
+        if (!closed && parking && hello && entry.parkToken === hello.token && !entry.parked && isOpen(entry)) {
           entry.parked = socket;
           entry.parkToken = undefined;
           socket.write(rexFrame(REX_FRAME.accept, { ok: true }));
@@ -302,15 +234,8 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
     const directory = nodeFs.mkdtempSync(nodePath.join(nodeTemporaryRoot(), "pisa-"));
     const socketPath = nodePath.join(directory, "park");
     const server = nodeCreateServer((socket) => {
-      let buffered = "";
-      socket.setEncoding("utf8");
-      socket.on("data", (chunk: string) => {
-        const { frames, rest } = splitRexFrames(buffered + chunk);
-        // A parked session only ever says a line of the user's; anything larger isn't one.
-        buffered = rest.length > MAX_FRAME_BUFFER_CHARS ? "" : rest;
-        for (const frame of frames) receiveParked(socket, frame.kind, frame.body);
-      });
-      socket.on("error", Fn.constVoid);
+      // A parked session only ever says a line of the user's; anything larger isn't one.
+      listenRexFrames(socket, (kind, body) => receiveParked(socket, kind, body), MAX_FRAME_BUFFER_CHARS);
       socket.on("close", () => {
         for (const [runId, entry] of entries) {
           if (entry.parked !== socket) continue;
@@ -354,10 +279,9 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       const waiting = Arr.filter([...entries.values()], (entry) => entry.parked !== undefined);
       if (waiting.length > 0) {
         const placed = placedBlocks();
-        for (const entry of waiting)
-          if (entry !== parked && placed && !refreshPlacement(entry, placed)) closeBlock(entry);
+        for (const entry of waiting) if (entry !== parked && placed && !refreshPlacement(entry, placed)) closeBlock(entry);
       }
-      entryOf(run.runId);
+      if (!parked) entries.set(run.runId, { placed: false, adopting: false });
       return {
         args: [
           RELAY_PATH,
@@ -392,9 +316,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       const parked = entry.parked;
       if (!parked || entry.adopting) return;
       entry.adopting = true;
-      invokeBestEffort(() =>
-        parked.write(rexFrame(REX_FRAME.adopt, { socket: note.socket, token: note.token })),
-      );
+      invokeBestEffort(() => parked.write(rexFrame(REX_FRAME.adopt, { socket: note.socket, token: note.token })));
     },
     attach: (runId, send) => {
       const entry = entries.get(runId);
@@ -403,7 +325,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
     ask: (runId, request, handlers) => {
       const entry = entries.get(runId);
       const send = entry?.send;
-      if (closed || !send || !entry?.blockId || entry.parkToken || entry.parked || !isOpen(entry)) {
+      if (!send || !availablePane(entry)) {
         invokeBestEffort(() => handlers.settled(undefined));
         return () => Effect.void;
       }
@@ -433,15 +355,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
     },
     parkTarget: (runId) => {
       const entry = entries.get(runId);
-      if (
-        closed ||
-        !parking ||
-        !entry?.blockId ||
-        entry.parkToken ||
-        entry.parked ||
-        !isOpen(entry)
-      )
-        return undefined;
+      if (!parking || !entry || !availablePane(entry)) return undefined;
       return invokeHostCallback(() => {
         const token = synchronousRandomHex(24);
         const { socket } = parkServer();
@@ -476,12 +390,9 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
           return true;
         }
         // Rex may have detached it via a user keybinding; reveal the existing screen.
-        if (!moveBesideRoot(previous.block, anchor)) {
-          previous.close();
-          return false;
-        }
-        rex(["block", "focus", "-s", session, previous.block]);
-        return true;
+        if (reveal(previous.block, anchor)) return true;
+        previous.close();
+        return false;
       }
       return invokeHostCallback(() => {
         const connection = writerViewConnection(executable, open, () => {
@@ -520,10 +431,8 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       const entry = entries.get(runId);
       if (!entry?.blockId || !anchor) return false;
       if (!isOpen(entry)) {
-        const placed = moveBesideRoot(entry.blockId, anchor);
+        const placed = reveal(entry.blockId, anchor);
         entry.placed = placed;
-        // The user opened the pane to use it, so it takes the focus; failing to is harmless.
-        if (placed && session) rex(["block", "focus", "-s", session, entry.blockId]);
         changed();
         return placed;
       }

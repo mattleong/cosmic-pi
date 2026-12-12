@@ -9,15 +9,8 @@ import { DEFAULT_BACKGROUND_TASK_CONFIG } from "./config/schema.ts";
 import { BackgroundTaskConfigStore, BackgroundTaskSettingsFiles } from "./config/store.ts";
 import { BackgroundTaskService, type BackgroundTaskServiceOptions } from "./task/service.ts";
 
-export const backgroundTaskHostLayer = (input: {
-  readonly cwd: string;
-  readonly projectTrusted: boolean;
-}) =>
-  Layer.mergeAll(
-    BackgroundTaskConfigStore.layer(input),
-    BackgroundTaskSettingsFiles.layer,
-    CodePreviewSchedulerService.layer,
-  ).pipe(
+export const backgroundTaskHostLayer = (input: { readonly cwd: string; readonly projectTrusted: boolean }) =>
+  Layer.mergeAll(BackgroundTaskConfigStore.layer(input), BackgroundTaskSettingsFiles.layer, CodePreviewSchedulerService.layer).pipe(
     Layer.provide(Layer.merge(nodeFilePlatformLayer, AgentDirectory.layerFromHost(getAgentDir))),
   );
 

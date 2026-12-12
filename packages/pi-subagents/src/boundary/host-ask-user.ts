@@ -6,45 +6,30 @@ import * as Schema from "effect/Schema";
 import { invokeBestEffort, invokeHostCallback } from "pi-cosmic-core/host-session";
 import { ForeignCallable } from "pi-cosmic-core/schema/foreign-callable";
 import { makeSessionCapabilityProtocol } from "pi-cosmic-core/session-capability";
-import {
-  decodeQuestionnaireOutcome,
-  decodeQuestionnaireRequest,
-  queryQuestionnaireCapability,
-  QUESTIONNAIRE_ASKERS_QUERY,
-  QuestionnaireRequestSchema,
-  type AskUserOutcome,
-  type AskUserRequest,
-  type QuestionnaireAskers,
-  type QuestionnaireOwner,
-} from "pi-ask-user/protocol";
+import * as Questions from "pi-ask-user/protocol";
 import { invalidRequest } from "../run/errors.ts";
 
 const askerQueries = makeSessionCapabilityProtocol({ version: 1 });
 const isShownCallback = Schema.is(ForeignCallable<[]>());
 
-const unavailable = () =>
-  invalidRequest(
-    "questionnaire_unavailable",
-    "This session's questionnaire is unavailable, or the ask that owned it ended.",
-  );
+const unavailable = () => invalidRequest("questionnaire_unavailable", "This session's questionnaire is unavailable, or the ask that owned it ended.");
 
 /**
- * Asks a session's own questionnaire on an owner's behalf, as a Rex-hosted child does for its
- * root. `shown` runs at most once, when the questionnaire opens on screen, and never once the ask
- * has settled or lost its owner. Leaving the ask cancels it and waits for its cleanup.
+ * Asks a session's own questionnaire on an owner's behalf, as a Rex-hosted child does for its root. `shown` runs at most once, when the questionnaire opens on
+ * screen, and never once the ask has settled or lost its owner. Leaving the ask cancels it and waits for its cleanup.
  */
 export const askSessionQuestionnaire = (
   events: ExtensionAPI["events"],
   sessionId: string,
-  request: AskUserRequest,
-  owner: QuestionnaireOwner,
+  request: Questions.AskUserRequest,
+  owner: Questions.QuestionnaireOwner,
   shown: () => void = () => undefined,
   withdraw?: AbortSignal,
 ) =>
   Effect.acquireUseRelease(
     Effect.try({
       try: () => {
-        const capability = queryQuestionnaireCapability(events, sessionId);
+        const capability = Questions.queryQuestionnaireCapability(events, sessionId);
         if (!capability) throw new Error("Questionnaire capability unavailable.");
         return { capability, admitted: false };
       },
@@ -65,39 +50,26 @@ export const askSessionQuestionnaire = (
             reported = true;
             shown();
           };
-          return Promise.resolve<unknown>(
-            owned.capability.ask(request, owner, showing, reportShown),
-          )
+          return Promise.resolve<unknown>(owned.capability.ask(request, owner, showing, reportShown))
             .finally(() => {
               reported = true;
             })
             .then((outcome) => {
-              if (
-                signal.aborted ||
-                queryQuestionnaireCapability(events, sessionId)?.generation !==
-                  owned.capability.generation
-              )
+              if (signal.aborted || Questions.queryQuestionnaireCapability(events, sessionId)?.generation !== owned.capability.generation)
                 throw new Error("Questionnaire owner expired.");
-              const decoded = decodeQuestionnaireOutcome(outcome);
+              const decoded = Questions.decodeQuestionnaireOutcome(outcome);
               if (!decoded) throw new Error("Invalid questionnaire result.");
               return decoded;
             });
         },
         catch: unavailable,
       }).pipe(Effect.map((result) => ({ result, generation: owned.capability.generation }))),
-    (owned) =>
-      owned.admitted
-        ? Effect.tryPromise({
-            try: () => Promise.resolve<unknown>(owned.capability.cancel(owner)),
-            catch: unavailable,
-          })
-        : Effect.void,
+    (owned) => (owned.admitted ? Effect.tryPromise({ try: () => Promise.resolve<unknown>(owned.capability.cancel(owner)), catch: unavailable }) : Effect.void),
   ).pipe(
     Effect.flatMap(({ result, generation }) =>
       Effect.try({
         try: () => {
-          if (queryQuestionnaireCapability(events, sessionId)?.generation !== generation)
-            throw new Error("Questionnaire owner expired.");
+          if (Questions.queryQuestionnaireCapability(events, sessionId)?.generation !== generation) throw new Error("Questionnaire owner expired.");
           return result;
         },
         catch: unavailable,
@@ -105,7 +77,7 @@ export const askSessionQuestionnaire = (
     ),
   );
 
-const encodeQuestions = Schema.encodeSync(QuestionnaireRequestSchema);
+const encodeQuestions = Schema.encodeSync(Questions.QuestionnaireRequestSchema);
 
 interface QuestionnaireAskerRun {
   readonly id: string;
@@ -114,13 +86,10 @@ interface QuestionnaireAskerRun {
 }
 
 /**
- * The run an `askedBy` names: by its ID, or by a name only one run carries. Among namesakes, the
- * one waiting on its parent is the one whose question the parent is passing on.
+ * The run an `askedBy` names: by its ID, or by a name only one run carries. Among namesakes, the one waiting on its parent is the one whose question the parent
+ * is passing on.
  */
-const namedRun = (
-  runs: ReadonlyArray<QuestionnaireAskerRun>,
-  askedBy: string,
-): QuestionnaireAskerRun | undefined => {
+const namedRun = (runs: ReadonlyArray<QuestionnaireAskerRun>, askedBy: string): QuestionnaireAskerRun | undefined => {
   const byId = Arr.findFirst(runs, (run) => run.id === askedBy);
   if (Option.isSome(byId)) return byId.value;
   const named = Arr.filter(runs, (run) => run.name === askedBy);
@@ -134,28 +103,19 @@ interface QuestionnaireAskersHost {
   readonly sessionId: () => string | undefined;
   readonly runs: () => ReadonlyArray<QuestionnaireAskerRun>;
   /** Shows a questionnaire in a run's own pane; `undefined` when the user can't answer it there. */
-  readonly present: (
-    runId: string,
-    request: Schema.Json,
-    shown: () => void,
-    signal: AbortSignal,
-  ) => Promise<Schema.Json | undefined>;
+  readonly present: (runId: string, request: Schema.Json, shown: () => void, signal: AbortSignal) => Promise<Schema.Json | undefined>;
 }
 
 /**
- * Tells the root's questionnaire who it is asked for. The parent decides that a subagent's
- * question is the user's to answer and names the subagent; this names the run for the dialog and
- * shows the questions in that run's own pane when the user has it open.
+ * Tells the root's questionnaire who it is asked for. The parent decides that a subagent's question is the user's to answer and names the subagent; this names
+ * the run for the dialog and shows the questions in that run's own pane when the user has it open.
  */
-export const publishQuestionnaireAskers = (
-  events: ExtensionAPI["events"],
-  host: QuestionnaireAskersHost,
-): (() => void) =>
-  events.on(QUESTIONNAIRE_ASKERS_QUERY, (input) => {
+export const publishQuestionnaireAskers = (events: ExtensionAPI["events"], host: QuestionnaireAskersHost): (() => void) =>
+  events.on(Questions.QUESTIONNAIRE_ASKERS_QUERY, (input) => {
     const query = askerQueries.normalizeQuery(input);
     const sessionId = invokeHostCallback(host.sessionId, undefined);
     if (query === undefined || sessionId === undefined || query.sessionId !== sessionId) return;
-    const askers: QuestionnaireAskers = {
+    const askers: Questions.QuestionnaireAskers = {
       version: 1,
       sessionId,
       find: (askedBy) => {
@@ -163,21 +123,14 @@ export const publishQuestionnaireAskers = (
         return (
           run && {
             name: run.name,
-            present: (asked, signal, shown): Promise<AskUserOutcome | undefined> => {
-              const request = decodeQuestionnaireRequest(asked);
+            present: (asked, signal, shown): Promise<Questions.AskUserOutcome | undefined> => {
+              const request = Questions.decodeQuestionnaireRequest(asked);
               if (!request || signal.aborted) return Promise.resolve(undefined);
               // In the run's own pane the questions need no name above them.
               const reportShown = (): void => {
                 if (isShownCallback(shown)) invokeBestEffort(() => shown());
               };
-              return host
-                .present(
-                  run.id,
-                  encodeQuestions({ questions: request.questions }),
-                  reportShown,
-                  signal,
-                )
-                .then(decodeQuestionnaireOutcome);
+              return host.present(run.id, encodeQuestions({ questions: request.questions }), reportShown, signal).then(Questions.decodeQuestionnaireOutcome);
             },
           }
         );

@@ -2,10 +2,7 @@ import * as Fn from "effect/Function";
 import * as Arr from "effect/Array";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
-import {
-  captureCodePreviewSessionCapability,
-  type CodePreviewSessionCapability,
-} from "../../../application/capability";
+import { captureCodePreviewSessionCapability, type CodePreviewSessionCapability } from "../../../application/capability";
 import { DeferredPreview, shouldRenderDeferred } from "../../../preview/deferred";
 import type { RendererState } from "./types";
 
@@ -16,18 +13,10 @@ interface PreviewEntry {
 
 const entriesFor = Fn.memoize(() => new Map<string, PreviewEntry>());
 
-export function cachedPreview(
-  state: RendererState,
-  slot: string,
-  dependencies: readonly unknown[],
-  create: () => Component,
-): Component {
+export function cachedPreview(state: RendererState, slot: string, dependencies: readonly unknown[], create: () => Component): Component {
   const entries = entriesFor(state);
   const cached = entries.get(slot);
-  if (
-    cached?.dependencies.length === dependencies.length &&
-    Arr.every(dependencies, (value, index) => Object.is(value, cached.dependencies[index]))
-  )
+  if (cached?.dependencies.length === dependencies.length && Arr.every(dependencies, (value, index) => Object.is(value, cached.dependencies[index])))
     return cached.component;
   if (cached?.component instanceof DeferredPreview) cached.component.cancel();
   entries.delete(slot);
@@ -50,8 +39,6 @@ export function cachedDeferredPreview(
   // The capturing session, while it is still the current one.
   const current = owner === captureCodePreviewSessionCapability() ? owner : undefined;
   return cachedPreview(state, slot, dependencies, () =>
-    shouldRenderDeferred(sourceCharacters) && current
-      ? new DeferredPreview(loadingLabel, theme, render, invalidate, current)
-      : render(current !== undefined),
+    shouldRenderDeferred(sourceCharacters) && current ? new DeferredPreview(loadingLabel, theme, render, invalidate, current) : render(current !== undefined),
   );
 }

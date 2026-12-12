@@ -8,11 +8,7 @@ import { sanitizeDiagnosticError } from "pi-cosmic-core/security";
 export const containCommandFailure = <A, E extends { readonly message: string }, R>(
   effect: Effect.Effect<A, E, R>,
   ctx: ExtensionContext,
-  messages: {
-    readonly failed: (sanitized: string) => string;
-    readonly unexpected: string;
-    readonly defect: string;
-  },
+  messages: { readonly failed: (sanitized: string) => string; readonly unexpected: string; readonly defect: string },
   isCurrent: () => boolean = () => true,
 ): Effect.Effect<Option.Option<A>, never, R> =>
   effect.pipe(
@@ -20,11 +16,7 @@ export const containCommandFailure = <A, E extends { readonly message: string },
     Effect.catch((error) =>
       Effect.sync(() => {
         if (!isCurrent()) return;
-        notifyAtHostBoundary(
-          ctx,
-          messages.failed(sanitizeDiagnosticError(error.message)),
-          "warning",
-        );
+        notifyAtHostBoundary(ctx, messages.failed(sanitizeDiagnosticError(error.message)), "warning");
       }).pipe(Effect.as(Option.none())),
     ),
     Effect.catchCause((cause) =>

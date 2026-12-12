@@ -1,9 +1,4 @@
-import {
-  Theme,
-  type ThemeBg,
-  type ThemeColor,
-  type ThemeStyle,
-} from "@earendil-works/pi-coding-agent";
+import { Theme, type ThemeBg, type ThemeColor, type ThemeStyle } from "@earendil-works/pi-coding-agent";
 import { overlay } from "./overlay.ts";
 
 const terminalDefaultForegrounds = {
@@ -132,16 +127,9 @@ interface FailingThemeOptions {
   readonly bold?: boolean;
 }
 
-export const failingTheme = ({
-  message = "theme unavailable",
-  when = () => true,
-  bold = false,
-}: FailingThemeOptions = {}): Theme => {
+export const failingTheme = ({ message = "theme unavailable", when = () => true, bold = false }: FailingThemeOptions = {}): Theme => {
   const fail = (): never => {
     throw new Error(message);
   };
-  return overlay<Theme>(new PlainTheme(), {
-    fg: (color, text) => (when(color, text) ? fail() : text),
-    bold: (text) => (bold ? fail() : text),
-  });
+  return overlay<Theme>(new PlainTheme(), { fg: (color, text) => (when(color, text) ? fail() : text), bold: (text) => (bold ? fail() : text) });
 };

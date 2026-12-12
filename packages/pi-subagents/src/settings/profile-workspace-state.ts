@@ -2,27 +2,12 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { ListDetailShell } from "pi-cosmic-ui/manager/list-detail-shell";
 import type { SearchableSelectPage } from "pi-cosmic-ui/manager/searchable-select";
-import {
-  PROFILE_IDS,
-  sameProfileCandidate,
-  type ProfileCandidate,
-  type ProfileId,
-} from "../profiles/model.ts";
-import {
-  loadProfileRouteDraft,
-  profileWorkspaceScope,
-  type ProfileRouteDraft,
-  type ProfileSettingsInspection,
-  type ProfileSettingsScope,
-  type ProfileWorkspaceTarget,
-} from "./profile-route-editor.ts";
+import { PROFILE_IDS, sameProfileCandidate, type ProfileCandidate, type ProfileId } from "../profiles/model.ts";
+import * as RouteEditor from "./profile-route-editor.ts";
 import type { ProfileWorkspaceOptions } from "./profile-workspace.ts";
-import type { profileModelPickerPage } from "./ui/model-picker.ts";
-import {
-  profileWorkspaceRows,
-  type ProfileWorkspaceField,
-  type ProfileWorkspacePane,
-} from "./ui/profile-workspace-model.ts";
+import type { ModelPickerPage } from "pi-cosmic-ui/manager/model-picker";
+import type { ProfileModelOption } from "./ui/model-picker.ts";
+import { profileWorkspaceRows, type ProfileWorkspaceField, type ProfileWorkspacePane } from "./ui/profile-workspace-model.ts";
 import { ProfileEditVisit } from "./profile-edit-visit.ts";
 import { withoutNavigationKeys } from "./ui/profile-workspace-keys.ts";
 
@@ -41,38 +26,31 @@ export interface ProfileWorkspaceSelectionMemory {
   readonly expanded: ReadonlySet<number>;
 }
 /** An embedded select page as the editor drives it, whatever its choices carry. */
-export type ProfileWorkspaceSelectPage = Pick<
-  SearchableSelectPage<unknown>,
-  "focused" | "handleInput" | "invalidate" | "renderBody" | "keyHints"
->;
-type WorkspaceMessage = {
-  readonly kind: "info" | "success" | "warning" | "error";
-  readonly text: string;
-};
+export type ProfileWorkspaceSelectPage = Pick<SearchableSelectPage<unknown>, "focused" | "handleInput" | "invalidate" | "renderBody" | "keyHints">;
+type WorkspaceMessage = { readonly kind: "info" | "success" | "warning" | "error"; readonly text: string };
 
-const clampIndex = (index: number, rows: readonly unknown[]) =>
-  Math.max(0, Math.min(rows.length - 1, index));
+const clampIndex = (index: number, rows: readonly unknown[]) => Math.max(0, Math.min(rows.length - 1, index));
 
 export abstract class ProfileWorkspaceState {
-  protected inspection: ProfileSettingsInspection;
-  protected readonly scope: ProfileSettingsScope;
+  protected inspection: RouteEditor.ProfileSettingsInspection;
+  protected readonly scope: RouteEditor.ProfileSettingsScope;
   /**
-   * Pane focus, the profile selection, the arrangement, and list paging. The fields pane keeps its
-   * own cursor (`fieldIndex`), so movement there never reaches the shell's detail scrolling.
+   * Pane focus, the profile selection, the arrangement, and list paging. The fields pane keeps its own cursor (`fieldIndex`), so movement there never reaches
+   * the shell's detail scrolling.
    */
   protected readonly shell = new ListDetailShell();
   protected candidateIndex = 0;
   protected fieldIndex = 0;
   protected addingCandidate = false;
   protected readonly selections = new Map<ProfileId, Selection>();
-  protected optimisticDraft: ProfileRouteDraft | undefined;
+  protected optimisticDraft: RouteEditor.ProfileRouteDraft | undefined;
   protected optimisticProfile: ProfileId | undefined;
   protected busy = false;
   protected refreshBlocked = false;
   protected message: WorkspaceMessage | undefined;
   protected pendingAction: "remove" | "reset" | undefined;
   protected hintsExpanded = false;
-  protected modelPicker: ReturnType<typeof profileModelPickerPage> | undefined;
+  protected modelPicker: ModelPickerPage<ProfileModelOption> | undefined;
   protected selectPage: ProfileWorkspaceSelectPage | undefined;
   protected focusState = false;
   protected disposed = false;
@@ -80,20 +58,14 @@ export abstract class ProfileWorkspaceState {
   protected readonly editVisit: ProfileEditVisit;
 
   constructor(options: ProfileWorkspaceOptions) {
-    this.options = {
-      ...options,
-      matchesKeybinding: withoutNavigationKeys(options.matchesKeybinding),
-    };
+    this.options = { ...options, matchesKeybinding: withoutNavigationKeys(options.matchesKeybinding) };
     this.inspection = options.inspection;
     this.editVisit = options.editVisit ?? new ProfileEditVisit(options.inspection);
-    this.scope = profileWorkspaceScope(options.target);
+    this.scope = RouteEditor.profileWorkspaceScope(options.target);
     for (const [profile, saved] of options.initialSelections ?? []) {
       this.selections.set(profile, selectionFrom(saved));
     }
-    this.shell.select(
-      Math.max(0, PROFILE_IDS.indexOf(options.initialProfile ?? PROFILE_IDS[0])),
-      PROFILE_IDS,
-    );
+    this.shell.select(Math.max(0, PROFILE_IDS.indexOf(options.initialProfile ?? PROFILE_IDS[0])), PROFILE_IDS);
     this.candidateIndex = options.initialCandidateIndex ?? 0;
     if (options.initialFocus === "fields") this.focusPane("fields");
     this.advancedExpanded = options.initialAdvancedExpanded ?? false;
@@ -104,19 +76,13 @@ export abstract class ProfileWorkspaceState {
   protected get keymap() {
     return this.shell.keymap;
   }
-  protected get profileIndex(): number {
-    return this.shell.state.selected;
-  }
   protected get pane(): ProfileWorkspacePane {
     return this.shell.state.pane === "detail" ? "fields" : "profiles";
   }
   /** Moves focus to a pane; a single-pane arrangement shows the pane it focuses. */
   protected focusPane(pane: ProfileWorkspacePane): void {
     if (pane === this.pane) return;
-    this.shell.applyMotion(pane === "fields" ? "forward" : "back", {
-      rowCount: PROFILE_IDS.length,
-      hasSelection: true,
-    });
+    this.shell.applyMotion(pane === "fields" ? "forward" : "back", { rowCount: PROFILE_IDS.length, hasSelection: true });
   }
   get focused(): boolean {
     return this.focusState;
@@ -127,23 +93,18 @@ export abstract class ProfileWorkspaceState {
     if (this.modelPicker) this.modelPicker.focused = value;
     if (this.selectPage) this.selectPage.focused = value;
   }
-  get target(): ProfileWorkspaceTarget {
+  get target(): RouteEditor.ProfileWorkspaceTarget {
     return this.options.target;
   }
   get isBusy(): boolean {
     return this.busy;
   }
   get hasOverlay(): boolean {
-    return (
-      this.modelPicker !== undefined ||
-      this.selectPage !== undefined ||
-      this.pendingAction !== undefined
-    );
+    return Boolean(this.modelPicker ?? this.selectPage ?? this.pendingAction);
   }
   getPosition() {
     this.rememberSelection();
-    const initialSelections: ReadonlyMap<ProfileId, ProfileWorkspaceSelectionMemory> =
-      this.selections;
+    const initialSelections: ReadonlyMap<ProfileId, ProfileWorkspaceSelectionMemory> = this.selections;
     return {
       initialSelections,
       initialProfile: this.profile(),
@@ -153,19 +114,17 @@ export abstract class ProfileWorkspaceState {
       initialAdvancedExpanded: this.advancedExpanded,
     };
   }
-  updateInspection(inspection: ProfileSettingsInspection): void {
+  updateInspection(inspection: RouteEditor.ProfileSettingsInspection): void {
     if (this.disposed || this.inspection === inspection) return;
     const field = this.rows()[this.fieldIndex]?.field ?? "model";
     const previous = this.draft();
     const selected = previous.candidates[this.candidateIndex];
-    const next = loadProfileRouteDraft(inspection, this.options.target, this.profile());
+    const next = RouteEditor.loadProfileRouteDraft(inspection, this.options.target, this.profile());
     this.remapSelection(previous, next);
-    const moved = selected
-      ? Arr.findFirstIndex(next.candidates, (candidate) =>
-          sameProfileCandidate(candidate, selected),
-        )
-      : Option.none();
-    if (Option.isSome(moved)) this.candidateIndex = moved.value;
+    if (selected) {
+      const moved = Arr.findFirstIndex(next.candidates, (candidate) => sameProfileCandidate(candidate, selected));
+      if (Option.isSome(moved)) this.candidateIndex = moved.value;
+    }
     this.editVisit.reconcile(inspection);
     this.inspection = inspection;
     this.modelPicker = undefined;
@@ -176,12 +135,11 @@ export abstract class ProfileWorkspaceState {
     this.selectField(field);
   }
   protected profile(): ProfileId {
-    return PROFILE_IDS[this.profileIndex] ?? PROFILE_IDS[0];
+    return PROFILE_IDS[this.shell.state.selected] ?? PROFILE_IDS[0];
   }
-  protected draft(): ProfileRouteDraft {
-    if (this.optimisticDraft && this.optimisticProfile === this.profile())
-      return this.optimisticDraft;
-    return loadProfileRouteDraft(this.inspection, this.options.target, this.profile());
+  protected draft(): RouteEditor.ProfileRouteDraft {
+    if (this.optimisticDraft && this.optimisticProfile === this.profile()) return this.optimisticDraft;
+    return RouteEditor.loadProfileRouteDraft(this.inspection, this.options.target, this.profile());
   }
   protected selection(): Selection {
     let selection = this.selections.get(this.profile());
@@ -199,12 +157,7 @@ export abstract class ProfileWorkspaceState {
     else this.selection().expanded.delete(this.candidateIndex);
   }
   protected rows() {
-    return profileWorkspaceRows(
-      this.draft(),
-      this.profile(),
-      this.options,
-      this.selection().expanded,
-    );
+    return profileWorkspaceRows(this.draft(), this.profile(), this.options, this.selection().expanded);
   }
   protected reconcile(): void {
     this.candidateIndex = clampIndex(this.candidateIndex, this.draft().candidates);
@@ -234,18 +187,9 @@ export abstract class ProfileWorkspaceState {
   protected selectField(field: ProfileWorkspaceField): void {
     if (["context", "openaiFastMode"].includes(field)) this.advancedExpanded = true;
     const rows = this.rows();
-    this.fieldIndex = Option.getOrElse(
-      Option.orElse(
-        Arr.findFirstIndex(
-          rows,
-          (row) =>
-            row.field === field &&
-            (row.scope !== "candidate" || row.candidateIndex === this.candidateIndex),
-        ),
-        () => Arr.findFirstIndex(rows, (row) => row.candidateIndex === this.candidateIndex),
-      ),
-      () => 0,
-    );
+    const atCandidate = (row: (typeof rows)[number]) => row.candidateIndex === this.candidateIndex;
+    const found = Arr.findFirstIndex(rows, (row) => row.field === field && (row.scope === "profile" || atCandidate(row)));
+    this.fieldIndex = Option.getOrElse(found, () => Option.getOrElse(Arr.findFirstIndex(rows, atCandidate), () => 0));
   }
   protected selectCandidate(index: number): void {
     this.rememberSelection();
@@ -267,13 +211,11 @@ export abstract class ProfileWorkspaceState {
   protected resetSelectionForProfile(): void {
     this.candidateIndex = this.selection().candidateIndex;
     this.reconcile();
-    this.selectField(
-      this.selection().control ?? this.selection().fields.get(this.candidateIndex) ?? "model",
-    );
+    this.selectField(this.selection().control ?? this.selection().fields.get(this.candidateIndex) ?? "model");
     this.pendingAction = undefined;
     this.message = undefined;
   }
-  protected remapSelection(before: ProfileRouteDraft, after: ProfileRouteDraft): void {
+  protected remapSelection(before: RouteEditor.ProfileRouteDraft, after: RouteEditor.ProfileRouteDraft): void {
     this.rememberSelection();
     const old = this.selection();
     const fields = new Map<number, ProfileWorkspaceField>();
@@ -281,14 +223,10 @@ export abstract class ProfileWorkspaceState {
     const used = new Set<number>();
     Arr.forEach(after.candidates, (candidate, index) => {
       let previous = Option.getOrElse(
-        Arr.findFirstIndex(
-          before.candidates,
-          (entry, i) => !used.has(i) && sameProfileCandidate(entry, candidate),
-        ),
+        Arr.findFirstIndex(before.candidates, (entry, i) => !used.has(i) && sameProfileCandidate(entry, candidate)),
         () => -1,
       );
-      if (previous < 0 && before.candidates.length === after.candidates.length && !used.has(index))
-        previous = index;
+      if (previous < 0 && before.candidates.length === after.candidates.length && !used.has(index)) previous = index;
       if (previous < 0) return;
       used.add(previous);
       const field = old.fields.get(previous);
@@ -299,4 +237,5 @@ export abstract class ProfileWorkspaceState {
     old.expanded = expanded;
   }
   protected abstract openModelPicker(candidate: ProfileCandidate): void;
+  protected abstract arm(action: "remove" | "reset"): void;
 }

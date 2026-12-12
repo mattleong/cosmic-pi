@@ -17,13 +17,7 @@ import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import { issueMessageStyleProblems } from "pi-code-previews/testing";
 import { makeCapturedLogger, provideBuiltLayer, yieldUntil } from "pi-cosmic-core/testing";
-import {
-  LocalProcess,
-  LocalProcessError,
-  type LocalProcessOutput,
-  type LocalProcessExit,
-  type LocalProcessHandle,
-} from "../src/boundary/local-process.ts";
+import { LocalProcess, LocalProcessError, type LocalProcessOutput, type LocalProcessExit, type LocalProcessHandle } from "../src/boundary/local-process.ts";
 import { normalizeConfig } from "../src/config/options.ts";
 import { BackgroundTaskConfigStore } from "../src/config/store.ts";
 import type { BackgroundTaskConfig } from "../src/config/schema.ts";
@@ -85,19 +79,11 @@ function fakeProcessLayer(options: FakeProcessOptions = {}) {
       Effect.acquireRelease(
         Effect.gen(function* () {
           if (options.spawnGate) yield* Deferred.await(options.spawnGate);
-          if (options.failSpawn)
-            return yield* LocalProcessError.make({
-              operation: "spawn",
-              reason: "spawn",
-              message: "Fixture spawn failed.",
-            });
+          if (options.failSpawn) return yield* LocalProcessError.make({ operation: "spawn", reason: "spawn", message: "Fixture spawn failed." });
           const output = yield* Queue.unbounded<LocalProcessOutput, Cause.Done>();
           const exited = yield* Deferred.make<LocalProcessExit>();
           const modes: Array<"graceful" | "force"> = [];
-          const modeRequested = {
-            graceful: yield* Deferred.make<void>(),
-            force: yield* Deferred.make<void>(),
-          };
+          const modeRequested = { graceful: yield* Deferred.make<void>(), force: yield* Deferred.make<void>() };
           let completed = false;
           let leaderExited = false;
           let undeliveredBytes = 0;
@@ -126,20 +112,10 @@ function fakeProcessLayer(options: FakeProcessOptions = {}) {
                 Deferred.doneUnsafe(modeRequested[mode], Effect.void);
                 if (options.failTermination)
                   return Effect.fail(
-                    LocalProcessError.make({
-                      operation: "terminate process tree",
-                      reason: "terminate",
-                      message: "Fixture termination failed.",
-                    }),
+                    LocalProcessError.make({ operation: "terminate process tree", reason: "terminate", message: "Fixture termination failed." }),
                   );
-                if (
-                  (mode === "force" && options.completeOnForce !== false) ||
-                  (mode === "graceful" && options.completeOnGraceful !== false)
-                ) {
-                  complete({
-                    exitCode: null,
-                    signal: mode === "force" ? "SIGKILL" : "SIGTERM",
-                  });
+                if ((mode === "force" && options.completeOnForce !== false) || (mode === "graceful" && options.completeOnGraceful !== false)) {
+                  complete({ exitCode: null, signal: mode === "force" ? "SIGKILL" : "SIGTERM" });
                 }
                 return Effect.void;
               }),
@@ -149,8 +125,7 @@ function fakeProcessLayer(options: FakeProcessOptions = {}) {
             command: request.command,
             modes,
             awaitMode: (mode) => Deferred.await(modeRequested[mode]),
-            offer: (stream, text, gapBytes = 0) =>
-              void Queue.offerUnsafe(output, { stream, text, droppedBytes: gapBytes }),
+            offer: (stream, text, gapBytes = 0) => void Queue.offerUnsafe(output, { stream, text, droppedBytes: gapBytes }),
             exitLeader: () => {
               leaderExited = true;
             },
@@ -174,19 +149,11 @@ function serviceHarness(
   fakeOptions: FakeProcessOptions = {},
 ) {
   const fake = fakeProcessLayer(fakeOptions);
-  const config = Layer.succeed(
-    BackgroundTaskConfigStore,
-    normalizeConfig({ stopGraceMs: 0, ...overrides }),
-  );
+  const config = Layer.succeed(BackgroundTaskConfigStore, normalizeConfig({ stopGraceMs: 0, ...overrides }));
   const dependencies = Layer.mergeAll(fake.layer, config, Path.layer);
   const notices: BackgroundTaskNotice[] = [];
-  const layer = BackgroundTaskService.layer({
-    publish: onProjection,
-    notify: (notice) => void notices.push(notice),
-  }).pipe(Layer.provide(dependencies));
-  const run = <A, Eff extends Effect.Effect<unknown, unknown, unknown>>(
-    test: (service: BackgroundTaskServiceContract) => Generator<Eff, A, unknown>,
-  ) =>
+  const layer = BackgroundTaskService.layer({ publish: onProjection, notify: (notice) => void notices.push(notice) }).pipe(Layer.provide(dependencies));
+  const run = <A, Eff extends Effect.Effect<unknown, unknown, unknown>>(test: (service: BackgroundTaskServiceContract) => Generator<Eff, A, unknown>) =>
     Effect.gen(function* () {
       const service = yield* BackgroundTaskService;
       return yield* test(service);
@@ -206,19 +173,11 @@ function serviceHarness(
   return { ...fake, layer, run, notices, control, open };
 }
 
-const taskInput = (overrides: Partial<StartBackgroundTask> = {}): StartBackgroundTask => ({
-  command: "server",
-  cwd: ".",
-  ...overrides,
-});
+const taskInput = (overrides: Partial<StartBackgroundTask> = {}): StartBackgroundTask => ({ command: "server", cwd: ".", ...overrides });
 
 /** A fresh service with one running process. */
 const withTask = <A, Eff extends Effect.Effect<unknown, unknown, unknown>>(
-  test: (
-    service: BackgroundTaskServiceContract,
-    id: string,
-    control: FakeProcessControl,
-  ) => Generator<Eff, A, unknown>,
+  test: (service: BackgroundTaskServiceContract, id: string, control: FakeProcessControl) => Generator<Eff, A, unknown>,
   overrides?: Partial<BackgroundTaskConfig>,
   options?: FakeProcessOptions,
 ) => {
@@ -229,10 +188,7 @@ const withTask = <A, Eff extends Effect.Effect<unknown, unknown, unknown>>(
   });
 };
 
-const outputWait = (
-  id: string,
-  overrides: Partial<Omit<WaitForBackgroundTask, "id" | "until">> = {},
-): WaitForBackgroundTask => ({
+const outputWait = (id: string, overrides: Partial<Omit<WaitForBackgroundTask, "id" | "until">> = {}): WaitForBackgroundTask => ({
   id,
   until: "output",
   contains: ["ready"],
@@ -267,11 +223,7 @@ const stallingClock = (base: Clock.Clock) => {
   };
 };
 
-const exitWait = (id: string, waitSeconds = 30): WaitForBackgroundTask => ({
-  id,
-  until: "exit",
-  waitSeconds,
-});
+const exitWait = (id: string, waitSeconds = 30): WaitForBackgroundTask => ({ id, until: "exit", waitSeconds });
 const forkNow = Effect.forkScoped({ startImmediately: true });
 // A 1,000-byte line of one repeated digit.
 const kilobyteLine = (index: number) => `${Fn.pipe(String(index), Str.repeat(999))}\n`;
@@ -302,15 +254,13 @@ const finishWatcher = () => {
   };
   return {
     publish: (projection: BackgroundTaskProjection) => {
-      for (const task of projection.tasks)
-        if (!isActiveTaskState(task.state)) Deferred.doneUnsafe(entry(task.id), Effect.void);
+      for (const task of projection.tasks) if (!isActiveTaskState(task.state)) Deferred.doneUnsafe(entry(task.id), Effect.void);
     },
     finished: (id: string) => Deferred.await(entry(id)),
   };
 };
 
-const noticeStates = (notices: ReadonlyArray<BackgroundTaskNotice>) =>
-  Arr.map(notices, ({ task }) => [task.id, task.state] as const);
+const noticeStates = (notices: ReadonlyArray<BackgroundTaskNotice>) => Arr.map(notices, ({ task }) => [task.id, task.state] as const);
 
 const awaitState = (state: BackgroundTaskState) => {
   const reached = Deferred.makeUnsafe<void>();
@@ -325,56 +275,38 @@ const awaitState = (state: BackgroundTaskState) => {
 };
 
 describe("BackgroundTaskService", () => {
-  it.effect(
-    "consumer mutations cannot alter task projections, retained logs or byte accounting",
-    () => {
-      let latest: BackgroundTaskProjection = { tasks: [] };
-      const harness = serviceHarness(
-        { logBufferBytesPerTask: 4_096, totalLogBufferBytes: 8_192 },
-        (projection) => void (latest = projection),
-      );
-      return harness.run(function* (service) {
-        const started = yield* service.start(taskInput());
-        const text = Fn.pipe("a", Str.repeat(4_000));
-        const first = yield* emitAndRead(service, harness.controls[0], started.id, 0, text);
-        const retained = latest;
-        const row = retained.tasks[0]!;
-        expect(Reflect.set(retained, "tasks", [])).toBe(false);
-        expect(Reflect.set(retained.tasks, "length", 0)).toBe(false);
-        expect(Reflect.set(row, "state", "failed")).toBe(false);
-        expect(Reflect.set(row, "logs", [])).toBe(false);
-        expect(Reflect.set(row.logs, "length", 0)).toBe(false);
-        expect(Reflect.set(row.logs[0]!, "bytes", 0)).toBe(false);
-        expect(Reflect.set(row.logs[0]!, "text", "corrupted")).toBe(false);
-        expect(Reflect.set(first.events[0]!, "bytes", 0)).toBe(false);
-        expect((yield* service.status(started.id)).state).toBe("running");
-        expect((yield* service.logs({ id: started.id, afterCursor: 0 })).events[0]?.text).toBe(
-          text,
-        );
+  it.effect("consumer mutations cannot alter task projections, retained logs or byte accounting", () => {
+    let latest: BackgroundTaskProjection = { tasks: [] };
+    const harness = serviceHarness({ logBufferBytesPerTask: 4_096, totalLogBufferBytes: 8_192 }, (projection) => void (latest = projection));
+    return harness.run(function* (service) {
+      const started = yield* service.start(taskInput());
+      const text = Fn.pipe("a", Str.repeat(4_000));
+      const first = yield* emitAndRead(service, harness.controls[0], started.id, 0, text);
+      const retained = latest;
+      const row = retained.tasks[0]!;
+      expect(Reflect.set(retained, "tasks", [])).toBe(false);
+      expect(Reflect.set(retained.tasks, "length", 0)).toBe(false);
+      expect(Reflect.set(row, "state", "failed")).toBe(false);
+      expect(Reflect.set(row, "logs", [])).toBe(false);
+      expect(Reflect.set(row.logs, "length", 0)).toBe(false);
+      expect(Reflect.set(row.logs[0]!, "bytes", 0)).toBe(false);
+      expect(Reflect.set(row.logs[0]!, "text", "corrupted")).toBe(false);
+      expect(Reflect.set(first.events[0]!, "bytes", 0)).toBe(false);
+      expect((yield* service.status(started.id)).state).toBe("running");
+      expect((yield* service.logs({ id: started.id, afterCursor: 0 })).events[0]?.text).toBe(text);
 
-        const replacement = Fn.pipe("🙂", Str.repeat(1_000));
-        const second = yield* emitAndRead(
-          service,
-          harness.controls[0],
-          started.id,
-          first.nextCursor,
-          replacement,
-        );
-        expect(second).toMatchObject({
-          droppedBytes: 4_000,
-          earliestAvailableCursor: 1,
-          events: [{ cursor: 2, text: replacement, bytes: 4_000 }],
-        });
-        yield* service.stop(started.id);
-        expect(latest.tasks[0]).toMatchObject({ state: "stopped", droppedLogBytes: 4_000 });
-        const latestRow = latest.tasks[0];
-        expect(latestRow && Arr.map(latestRow.logs, (event) => event.text)).toEqual([replacement]);
-        expect(retained.tasks[0]).toMatchObject({ state: "running", droppedLogBytes: 0 });
-        expect(Arr.map(row.logs, (event) => event.text)).toEqual([text]);
-        expect(first).toMatchObject({ droppedBytes: 0, nextCursor: 1 });
-      });
-    },
-  );
+      const replacement = Fn.pipe("🙂", Str.repeat(1_000));
+      const second = yield* emitAndRead(service, harness.controls[0], started.id, first.nextCursor, replacement);
+      expect(second).toMatchObject({ droppedBytes: 4_000, earliestAvailableCursor: 1, events: [{ cursor: 2, text: replacement, bytes: 4_000 }] });
+      yield* service.stop(started.id);
+      expect(latest.tasks[0]).toMatchObject({ state: "stopped", droppedLogBytes: 4_000 });
+      const latestRow = latest.tasks[0];
+      expect(latestRow && Arr.map(latestRow.logs, (event) => event.text)).toEqual([replacement]);
+      expect(retained.tasks[0]).toMatchObject({ state: "running", droppedLogBytes: 0 });
+      expect(Arr.map(row.logs, (event) => event.text)).toEqual([text]);
+      expect(first).toMatchObject({ droppedBytes: 0, nextCursor: 1 });
+    });
+  });
 
   it.effect("starts, long-polls logs, and publishes process exit", () => {
     const terminal = awaitState("exited");
@@ -413,100 +345,61 @@ describe("BackgroundTaskService", () => {
     });
   });
 
-  it.effect(
-    "admits normalized start metadata at the bounds and rejects overflow before spawn",
-    () => {
-      const harness = serviceHarness();
-      const cwdAtLimit = `/${Fn.pipe("d", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxCwdChars - 1))}`;
-      // Commands keep their whitespace, which counts toward the UTF-8 bound; names are trimmed.
-      const commandAtLimit = ` ${Fn.pipe("c", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxCommandBytes - 2))} `;
-      const wideOverLimit = Fn.pipe(
-        "é",
-        Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxCommandBytes / 2 + 1),
-      );
-      return harness.run(function* (service) {
-        const started = yield* service.start({
-          command: commandAtLimit,
-          cwd: cwdAtLimit,
-          name: ` ${Fn.pipe("n", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxNameChars))} `,
-        });
-        expect(started).toMatchObject({
-          cwd: cwdAtLimit,
-          name: Fn.pipe("n", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxNameChars)),
-        });
-        // The process runs the whole command; the snapshot keeps a bounded display copy.
-        expect(Arr.map(harness.controls, (control) => control.command)).toEqual([commandAtLimit]);
-        expect(started.command.length).toBeLessThanOrEqual(
-          BACKGROUND_TASK_FIELD_BOUNDS.maxCommandDisplayChars,
-        );
-        expect(
-          Fn.pipe(commandAtLimit, Str.startsWith(Fn.pipe(started.command, Str.slice(0, -1)))),
-        ).toBe(true);
-
-        for (const command of [`${commandAtLimit} `, wideOverLimit, " \n\t "])
-          expect(yield* service.start({ command, cwd: "." }).pipe(Effect.flip)).toBeInstanceOf(
-            InvalidBackgroundCommandError,
-          );
-        expect(
-          yield* service
-            .start({
-              command: "valid",
-              cwd: ".",
-              name: ` ${Fn.pipe("n", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxNameChars + 1))} `,
-            })
-            .pipe(Effect.flip),
-        ).toBeInstanceOf(InvalidBackgroundCommandError);
-        expect(
-          yield* service.start({ command: "valid", cwd: `${cwdAtLimit}d` }).pipe(Effect.flip),
-        ).toBeInstanceOf(InvalidBackgroundCwdError);
-        expect(harness.controls).toHaveLength(1);
-        expect(Arr.map(yield* service.list(), (task) => task.id)).toEqual([started.id]);
-
-        // A random token, with no counter a model could increment to predict this ID.
-        const next = yield* service.start(taskInput({ command: "next" }));
-        for (const task of [started, next]) expect(task.id).toMatch(TASK_ID);
-        expect(next.id).not.toBe(started.id);
-        expect(harness.controls).toHaveLength(2);
-        yield* service.stopAll();
+  it.effect("admits normalized start metadata at the bounds and rejects overflow before spawn", () => {
+    const harness = serviceHarness();
+    const cwdAtLimit = `/${Fn.pipe("d", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxCwdChars - 1))}`;
+    // Commands keep their whitespace, which counts toward the UTF-8 bound; names are trimmed.
+    const commandAtLimit = ` ${Fn.pipe("c", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxCommandBytes - 2))} `;
+    const wideOverLimit = Fn.pipe("é", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxCommandBytes / 2 + 1));
+    return harness.run(function* (service) {
+      const started = yield* service.start({
+        command: commandAtLimit,
+        cwd: cwdAtLimit,
+        name: ` ${Fn.pipe("n", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxNameChars))} `,
       });
-    },
-  );
+      expect(started).toMatchObject({ cwd: cwdAtLimit, name: Fn.pipe("n", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxNameChars)) });
+      // The process runs the whole command; the snapshot keeps a bounded display copy.
+      expect(Arr.map(harness.controls, (control) => control.command)).toEqual([commandAtLimit]);
+      expect(started.command.length).toBeLessThanOrEqual(BACKGROUND_TASK_FIELD_BOUNDS.maxCommandDisplayChars);
+      expect(Fn.pipe(commandAtLimit, Str.startsWith(Fn.pipe(started.command, Str.slice(0, -1))))).toBe(true);
+
+      for (const command of [`${commandAtLimit} `, wideOverLimit, " \n\t "])
+        expect(yield* service.start({ command, cwd: "." }).pipe(Effect.flip)).toBeInstanceOf(InvalidBackgroundCommandError);
+      expect(
+        yield* service
+          .start({ command: "valid", cwd: ".", name: ` ${Fn.pipe("n", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxNameChars + 1))} ` })
+          .pipe(Effect.flip),
+      ).toBeInstanceOf(InvalidBackgroundCommandError);
+      expect(yield* service.start({ command: "valid", cwd: `${cwdAtLimit}d` }).pipe(Effect.flip)).toBeInstanceOf(InvalidBackgroundCwdError);
+      expect(harness.controls).toHaveLength(1);
+      expect(Arr.map(yield* service.list(), (task) => task.id)).toEqual([started.id]);
+
+      // A random token, with no counter a model could increment to predict this ID.
+      const next = yield* service.start(taskInput({ command: "next" }));
+      for (const task of [started, next]) expect(task.id).toMatch(TASK_ID);
+      expect(next.id).not.toBe(started.id);
+      expect(harness.controls).toHaveLength(2);
+      yield* service.stopAll();
+    });
+  });
 
   it.effect("waits for literal output across retained chunks", () =>
     withTask(function* (service, id, control) {
-      const waiting = yield* service
-        .wait(outputWait(id, { contains: ["ready now"], afterCursor: 0 }))
-        .pipe(forkNow);
+      const waiting = yield* service.wait(outputWait(id, { contains: ["ready now"], afterCursor: 0 })).pipe(forkNow);
 
       control.offer("stdout", "rea");
       yield* Effect.yieldNow;
       control.offer("stdout", "dy now\n");
       const result = yield* Fiber.join(waiting);
 
-      expect(result).toMatchObject({
-        id,
-        outcome: "matched",
-        matchCursor: 2,
-        nextCursor: 2,
-        snapshot: { state: "running" },
-      });
+      expect(result).toMatchObject({ id, outcome: "matched", matchCursor: 2, nextCursor: 2, snapshot: { state: "running" } });
       yield* service.stop(id);
     }),
   );
 
   for (const { name, droppedStream, droppedText, suffix } of [
-    {
-      name: "does not match across discarded output",
-      droppedStream: "stdout",
-      droppedText: "dy",
-      suffix: "",
-    },
-    {
-      name: "resets every stream carry when dropped bytes attach to another stream",
-      droppedStream: "stderr",
-      droppedText: "diagnostic",
-      suffix: "dy",
-    },
+    { name: "does not match across discarded output", droppedStream: "stdout", droppedText: "dy", suffix: "" },
+    { name: "resets every stream carry when dropped bytes attach to another stream", droppedStream: "stderr", droppedText: "diagnostic", suffix: "dy" },
   ] as const) {
     it.effect(name, () => {
       const harness = serviceHarness();
@@ -519,26 +412,19 @@ describe("BackgroundTaskService", () => {
         harness.controls[0]?.offer(droppedStream, droppedText, 10);
         if (suffix) harness.controls[0]?.offer("stdout", suffix);
         harness.controls[0]?.complete();
-        expect(yield* Fiber.join(waiting)).toMatchObject({
-          outcome: "completed",
-          snapshot: { state: "exited" },
-        });
+        expect(yield* Fiber.join(waiting)).toMatchObject({ outcome: "completed", snapshot: { state: "exited" } });
       });
     });
   }
 
   it.effect("matches colored output split across writes as readers see it", () =>
     withTask(function* (service, id, control) {
-      const waiting = yield* service
-        .wait(outputWait(id, { contains: ["ready in 312 ms"] }))
-        .pipe(forkNow);
+      const waiting = yield* service.wait(outputWait(id, { contains: ["ready in 312 ms"] })).pipe(forkNow);
       control.offer("stdout", "  \u001b[32mVITE\u001b[39m v5.0.0  \u001b[32mready in\u001b");
       yield* Effect.yieldNow;
       control.offer("stdout", "[39m \u001b[1m312\u001b[22m ms\n");
       expect(yield* Fiber.join(waiting)).toMatchObject({ outcome: "matched", matchCursor: 2 });
-      expect(
-        yield* service.wait(outputWait(id, { contains: ["VITE v5.0.0"], afterCursor: 0 })),
-      ).toMatchObject({ outcome: "matched", matchCursor: 1 });
+      expect(yield* service.wait(outputWait(id, { contains: ["VITE v5.0.0"], afterCursor: 0 }))).toMatchObject({ outcome: "matched", matchCursor: 1 });
       const logs = yield* service.logs({ id, afterCursor: 0 });
       expect(combinedLogOutput(logs.events)).toBe("  VITE v5.0.0  ready in 312 ms\n");
       yield* service.stop(id);
@@ -551,10 +437,7 @@ describe("BackgroundTaskService", () => {
         // Five colored 1,000-byte lines, each opening sequence split across writes; three fit.
         for (let index = 1; index <= 5; index += 1) {
           control.offer("stdout", "\u001b[3");
-          control.offer(
-            "stdout",
-            `${index};1m${Fn.pipe(String(index), Str.repeat(999))}\u001b[0m\n`,
-          );
+          control.offer("stdout", `${index};1m${Fn.pipe(String(index), Str.repeat(999))}\u001b[0m\n`);
         }
         control.complete();
         yield* service.wait(exitWait(id));
@@ -562,11 +445,7 @@ describe("BackgroundTaskService", () => {
         expect(Arr.map(logs.events, ({ text, bytes }) => ({ text, bytes }))).toEqual(
           Arr.map([3, 4, 5], (index) => ({ text: kilobyteLine(index), bytes: 1_000 })),
         );
-        expect(logs).toMatchObject({
-          earliestAvailableCursor: 2,
-          retainedBytes: 3_000,
-          droppedBytes: 2_000,
-        });
+        expect(logs).toMatchObject({ earliestAvailableCursor: 2, retainedBytes: 3_000, droppedBytes: 2_000 });
         expect(skippedWithin(logs)).toEqual({ bytes: 2_000 });
       },
       { logBufferBytesPerTask: 4_096, totalLogBufferBytes: 4_096 },
@@ -575,9 +454,7 @@ describe("BackgroundTaskService", () => {
 
   it.effect("reads carriage-return progress as separate lines, per stream", () =>
     withTask(function* (service, id, control) {
-      const waiting = yield* service
-        .wait(outputWait(id, { contains: ["Downloading 100%"] }))
-        .pipe(forkNow);
+      const waiting = yield* service.wait(outputWait(id, { contains: ["Downloading 100%"] })).pipe(forkNow);
       // Each stream's CR ends its own line; the LF that follows in a later write adds no line.
       control.offer("stdout", "Downloading  10%\r");
       control.offer("stderr", "  3/9 files\r");
@@ -585,16 +462,11 @@ describe("BackgroundTaskService", () => {
       control.offer("stderr", "  9/9 files\r");
       control.offer("stderr", "\n");
       control.offer("stdout", "end\n");
-      expect(yield* Fiber.join(waiting)).toMatchObject({
-        outcome: "matched",
-        matchedLine: "Downloading 100%",
-      });
+      expect(yield* Fiber.join(waiting)).toMatchObject({ outcome: "matched", matchedLine: "Downloading 100%" });
       yield* service.wait(outputWait(id, { contains: ["end"], afterCursor: 0 }));
 
       const all = yield* service.logs({ id, afterCursor: 0 });
-      expect(combinedLogOutput(all.events)).toBe(
-        "Downloading  10%\n[stderr]   3/9 files\nDownloading  55%\nDownloading 100%\n[stderr]   9/9 files\nend\n",
-      );
+      expect(combinedLogOutput(all.events)).toBe("Downloading  10%\n[stderr]   3/9 files\nDownloading  55%\nDownloading 100%\n[stderr]   9/9 files\nend\n");
       const tail = yield* service.logs({ id, tailLines: 3 });
       expect(combinedLogOutput(tail.events)).toBe("Downloading 100%\n[stderr]   9/9 files\nend\n");
       const update = yield* service.wait(outputWait(id, { contains: ["55%"], afterCursor: 0 }));
@@ -602,9 +474,7 @@ describe("BackgroundTaskService", () => {
       expect(update.matchedLine).toMatch(/^Downloading\s+55%$/u);
       // Updates are separate lines, so text never runs from one update into the next.
       const across = outputWait(id, { contains: ["10%Downloading"], afterCursor: 0 });
-      expect(yield* service.wait({ ...across, waitSeconds: 0 })).toMatchObject({
-        outcome: "timeout",
-      });
+      expect(yield* service.wait({ ...across, waitSeconds: 0 })).toMatchObject({ outcome: "timeout" });
       yield* service.stop(id);
     }),
   );
@@ -631,20 +501,13 @@ describe("BackgroundTaskService", () => {
 
         const exit = yield* service.wait(exitWait(id, 0));
         const absent = (overrides: Partial<WaitForBackgroundTask> = {}) =>
-          service.wait({
-            ...outputWait(id, { contains: ["absent"] }),
-            waitSeconds: 0,
-            ...overrides,
-          });
+          service.wait({ ...outputWait(id, { contains: ["absent"] }), waitSeconds: 0, ...overrides });
         const retained = yield* absent();
         for (const wait of [exit, retained]) {
           expect(wait).toMatchObject({ outcome: "timeout", droppedBytes: 2_000 });
           expect(wait.skipped).toBeUndefined();
         }
-        expect(yield* absent({ afterCursor: 1 })).toMatchObject({
-          outcome: "timeout",
-          skipped: { bytes: 1_000 },
-        });
+        expect(yield* absent({ afterCursor: 1 })).toMatchObject({ outcome: "timeout", skipped: { bytes: 1_000 } });
 
         // Output lost on its way to the buffer is skipped by a read from before it, and by the
         // newest line, which may have started in the lost output.
@@ -655,9 +518,7 @@ describe("BackgroundTaskService", () => {
 
         // Once eviction reaches the gap, it lies before the retained output: a wait without a
         // cursor scans only that output, while a read from the earliest cursor asked for the gap.
-        for (let index = 6; index <= 8; index += 1)
-          cursor = (yield* emitAndRead(service, control, id, cursor, kilobyteLine(index)))
-            .nextCursor;
+        for (let index = 6; index <= 8; index += 1) cursor = (yield* emitAndRead(service, control, id, cursor, kilobyteLine(index))).nextCursor;
         const earliest = (yield* logs({ afterCursor: cursor })).earliestAvailableCursor;
         expect((yield* logs({ afterCursor: earliest })).events[0]?.droppedBefore).toBe(64);
         expect((yield* absent()).skipped).toBeUndefined();
@@ -676,16 +537,8 @@ describe("BackgroundTaskService", () => {
       yield* service.wait(outputWait(id, { contains: ["later"] }));
       // The match is in the first event, but the result moves past the gap after it.
       const matched = yield* service.wait(outputWait(id, { afterCursor: 0 }));
-      expect(matched).toMatchObject({
-        outcome: "matched",
-        matchCursor: 1,
-        nextCursor: 2,
-        skipped: { bytes: 64 },
-      });
-      const next = outputWait(id, {
-        contains: ["absent"],
-        afterCursor: matched.nextCursor,
-      });
+      expect(matched).toMatchObject({ outcome: "matched", matchCursor: 1, nextCursor: 2, skipped: { bytes: 64 } });
+      const next = outputWait(id, { contains: ["absent"], afterCursor: matched.nextCursor });
       expect((yield* service.wait({ ...next, waitSeconds: 0 })).skipped).toBeUndefined();
       const read = yield* service.logs({ id, afterCursor: matched.nextCursor });
       expect(skippedWithin(read)).toBeUndefined();
@@ -721,10 +574,7 @@ describe("BackgroundTaskService", () => {
         expect(Arr.join(detail, "\n")).toContain(id);
         expect(Arr.join(detail, "\n")).toMatch(/\b1\b/u);
       }
-      expect(yield* service.logs({ id, afterCursor: 1 })).toMatchObject({
-        events: [],
-        nextCursor: 1,
-      });
+      expect(yield* service.logs({ id, afterCursor: 1 })).toMatchObject({ events: [], nextCursor: 1 });
       yield* service.stop(id);
     }),
   );
@@ -733,13 +583,7 @@ describe("BackgroundTaskService", () => {
     withTask(
       function* (service, id, control) {
         const first = yield* emitAndRead(service, control, id, 0, Fn.pipe("a", Str.repeat(4_000)));
-        const second = yield* emitAndRead(
-          service,
-          control,
-          id,
-          first.nextCursor,
-          Fn.pipe("b", Str.repeat(4_000)),
-        );
+        const second = yield* emitAndRead(service, control, id, first.nextCursor, Fn.pipe("b", Str.repeat(4_000)));
         expect(second.droppedBytes).toBe(0);
         expect((yield* service.logs({ id, afterCursor: 0 })).events).toHaveLength(2);
         yield* service.stop(id);
@@ -762,26 +606,23 @@ describe("BackgroundTaskService", () => {
     }),
   );
 
-  it.effect(
-    "redacts display metadata before clipping without changing the command or output",
-    () => {
-      const harness = serviceHarness();
-      return harness.run(function* (service) {
-        const command = `password="first HIDDEN_COMMAND ${Fn.pipe("x", Str.repeat(3_000))}" check`;
-        const started = yield* service.start(taskInput({ command }));
-        const control = harness.control();
-        expect(control.command).toBe(command);
-        expect(started.command).not.toContain("HIDDEN_COMMAND");
-        control.offer("stdout", 'password="');
-        control.offer("stderr", "checking\n");
-        control.offer("stdout", 'Error: HIDDEN_OUTPUT"\nFAIL missing module\n');
-        control.complete({ exitCode: 1 });
-        const { snapshot, recent } = yield* service.wait(exitWait(started.id));
-        expect(snapshot.failureCause).toContain("missing module");
-        expect(combinedLogOutput(recent.events)).toContain("HIDDEN_OUTPUT");
-      });
-    },
-  );
+  it.effect("redacts display metadata before clipping without changing the command or output", () => {
+    const harness = serviceHarness();
+    return harness.run(function* (service) {
+      const command = `password="first HIDDEN_COMMAND ${Fn.pipe("x", Str.repeat(3_000))}" check`;
+      const started = yield* service.start(taskInput({ command }));
+      const control = harness.control();
+      expect(control.command).toBe(command);
+      expect(started.command).not.toContain("HIDDEN_COMMAND");
+      control.offer("stdout", 'password="');
+      control.offer("stderr", "checking\n");
+      control.offer("stdout", 'Error: HIDDEN_OUTPUT"\nFAIL missing module\n');
+      control.complete({ exitCode: 1 });
+      const { snapshot, recent } = yield* service.wait(exitWait(started.id));
+      expect(snapshot.failureCause).toContain("missing module");
+      expect(combinedLogOutput(recent.events)).toContain("HIDDEN_OUTPUT");
+    });
+  });
 
   it.effect("keeps one redacted, bounded line of a failed task's output in memory", () => {
     const harness = serviceHarness();
@@ -821,18 +662,11 @@ describe("BackgroundTaskService", () => {
       function* (service, id) {
         const capped = yield* service.wait(exitWait(id, 90)).pipe(forkNow);
         yield* TestClock.adjust("10 seconds");
-        expect(yield* Fiber.join(capped)).toMatchObject({
-          outcome: "timeout",
-          appliedWaitSeconds: 10,
-          snapshot: { state: "running" },
-        });
+        expect(yield* Fiber.join(capped)).toMatchObject({ outcome: "timeout", appliedWaitSeconds: 10, snapshot: { state: "running" } });
 
         const shorter = yield* service.wait(outputWait(id, { waitSeconds: 4 })).pipe(forkNow);
         yield* TestClock.adjust("4 seconds");
-        expect(yield* Fiber.join(shorter)).toMatchObject({
-          outcome: "timeout",
-          appliedWaitSeconds: 4,
-        });
+        expect(yield* Fiber.join(shorter)).toMatchObject({ outcome: "timeout", appliedWaitSeconds: 4 });
         expect((yield* service.status(id)).state).toBe("running");
         yield* service.stop(id);
       },
@@ -848,15 +682,9 @@ describe("BackgroundTaskService", () => {
       yield* service.wait(exitWait(finished.id));
       const running = yield* service.start(taskInput({ command: "second" }));
 
-      expect(yield* service.stop(finished.id)).toMatchObject({
-        alreadyFinished: true,
-        snapshot: { state: "exited", exitCode: 0 },
-      });
+      expect(yield* service.stop(finished.id)).toMatchObject({ alreadyFinished: true, snapshot: { state: "exited", exitCode: 0 } });
       expect(harness.controls[0]?.modes).toEqual([]);
-      expect(yield* service.stop(running.id)).toMatchObject({
-        alreadyFinished: false,
-        snapshot: { state: "stopped" },
-      });
+      expect(yield* service.stop(running.id)).toMatchObject({ alreadyFinished: false, snapshot: { state: "stopped" } });
       expect(yield* service.stopAll()).toEqual([]);
     });
   });
@@ -913,10 +741,7 @@ describe("BackgroundTaskService", () => {
   );
 
   it.effect("retains capacity until a process confirms exit after stop times out", () => {
-    const harness = serviceHarness({ stopGraceMs: 0, maxRunning: 1 }, () => {}, {
-      completeOnGraceful: false,
-      completeOnForce: false,
-    });
+    const harness = serviceHarness({ stopGraceMs: 0, maxRunning: 1 }, () => {}, { completeOnGraceful: false, completeOnForce: false });
     return harness.run(function* (service) {
       const started = yield* service.start(taskInput());
       const stopping = yield* service.stop(started.id).pipe(forkNow);
@@ -927,9 +752,7 @@ describe("BackgroundTaskService", () => {
       expect(failure).toMatchObject({ id: started.id });
       expect(yield* service.status(started.id)).toMatchObject({ state: "stopping" });
       expect(Arr.map(yield* service.list("active"), (task) => task.id)).toEqual([started.id]);
-      expect(
-        yield* service.start(taskInput({ command: "second" })).pipe(Effect.flip),
-      ).toBeInstanceOf(BackgroundTaskCapacityError);
+      expect(yield* service.start(taskInput({ command: "second" })).pipe(Effect.flip)).toBeInstanceOf(BackgroundTaskCapacityError);
 
       harness.controls[0]?.complete({ exitCode: null, signal: "SIGKILL" });
       yield* Effect.yieldNow;
@@ -995,43 +818,29 @@ describe("BackgroundTaskService", () => {
     return harness.run(function* (service) {
       const first = yield* service.start(taskInput({ command: "first" }));
       const second = yield* service.start(taskInput({ command: "second" }));
-      const readingLogs = yield* service
-        .logs({ id: first.id, afterCursor: 0, waitSeconds: 30 })
-        .pipe(forkNow);
+      const readingLogs = yield* service.logs({ id: first.id, afterCursor: 0, waitSeconds: 30 }).pipe(forkNow);
       const waitingForExit = yield* service.wait(exitWait(first.id)).pipe(forkNow);
       yield* Effect.yieldNow;
 
       harness.controls[0]?.complete();
       harness.controls[1]?.complete();
-      expect(yield* service.wait(exitWait(second.id))).toMatchObject({
-        outcome: "completed",
-        snapshot: { state: "exited" },
-      });
+      expect(yield* service.wait(exitWait(second.id))).toMatchObject({ outcome: "completed", snapshot: { state: "exited" } });
       const missing = yield* service.status(first.id).pipe(Effect.flip);
       expect(missing).toBeInstanceOf(BackgroundTaskNotFoundError);
       const [headline] = Str.split(missing.message, "\n");
       expect(issueMessageStyleProblems(headline, { forbidden: [first.id] })).toEqual([]);
       expect(missing.message).toContain(first.id);
 
-      const [logs, waited] = yield* Effect.all([
-        Fiber.join(readingLogs),
-        Fiber.join(waitingForExit),
-      ]);
+      const [logs, waited] = yield* Effect.all([Fiber.join(readingLogs), Fiber.join(waitingForExit)]);
       expect(logs).toMatchObject({ id: first.id, state: "exited", nextCursor: 0 });
-      expect(waited).toMatchObject({
-        id: first.id,
-        outcome: "completed",
-        snapshot: { state: "exited", exitCode: 0 },
-      });
+      expect(waited).toMatchObject({ id: first.id, outcome: "completed", snapshot: { state: "exited", exitCode: 0 } });
     });
   });
 
   it.live("fails a start the process boundary refuses synchronously and frees its slot", () => {
     const layer = realServiceLayer({ maxRunning: 1 });
     const refusedStart = (service: BackgroundTaskServiceContract) =>
-      service
-        .start(taskInput({ command: "echo \u0000" }))
-        .pipe(Effect.timeout("2 seconds"), Effect.flip);
+      service.start(taskInput({ command: "echo \u0000" })).pipe(Effect.timeout("2 seconds"), Effect.flip);
     return Effect.gen(function* () {
       const service = yield* BackgroundTaskService;
       expect(yield* refusedStart(service)).toBeInstanceOf(BackgroundSpawnError);
@@ -1050,20 +859,14 @@ describe("BackgroundTaskService", () => {
       const service = yield* BackgroundTaskService;
       const started = yield* service.start({ command, cwd: "." });
       expect(started.command).toBe(command);
-      expect((yield* service.wait(exitWait(started.id, 10))).snapshot).toMatchObject({
-        state: "exited",
-        exitCode: 0,
-      });
+      expect((yield* service.wait(exitWait(started.id, 10))).snapshot).toMatchObject({ state: "exited", exitCode: 0 });
       const logs = yield* service.logs({ id: started.id, afterCursor: 0 });
       expect(combinedLogOutput(logs.events)).toBe("<trailing >\n");
     }).pipe(Effect.scoped, provideBuiltLayer(realServiceLayer()));
   });
 
   it.effect("keeps a command's own exit when a stop or timeout lands after it", () => {
-    const harness = serviceHarness({ stopGraceMs: 2_000 }, () => {}, {
-      completeOnGraceful: false,
-      completeOnForce: false,
-    });
+    const harness = serviceHarness({ stopGraceMs: 2_000 }, () => {}, { completeOnGraceful: false, completeOnForce: false });
     return harness.run(function* (service) {
       const stopped = yield* service.start(taskInput());
       const timed = yield* service.start(taskInput({ timeoutSeconds: 10 }));
@@ -1074,18 +877,13 @@ describe("BackgroundTaskService", () => {
       const stopping = yield* service.stop(stopped.id).pipe(forkNow);
       yield* stopControl.awaitMode("graceful");
       stopControl.complete({ exitCode: 0 });
-      expect(yield* Fiber.join(stopping)).toMatchObject({
-        snapshot: { state: "exited", exitCode: 0 },
-        alreadyFinished: false,
-      });
+      expect(yield* Fiber.join(stopping)).toMatchObject({ snapshot: { state: "exited", exitCode: 0 }, alreadyFinished: false });
 
       timeoutControl.exitLeader();
       yield* TestClock.adjust("10 seconds");
       yield* timeoutControl.awaitMode("graceful");
       timeoutControl.complete({ exitCode: 0 });
-      expect(yield* service.wait(exitWait(timed.id))).toMatchObject({
-        snapshot: { state: "exited", exitCode: 0 },
-      });
+      expect(yield* service.wait(exitWait(timed.id))).toMatchObject({ snapshot: { state: "exited", exitCode: 0 } });
     });
   });
 
@@ -1153,9 +951,7 @@ describe("BackgroundTaskService", () => {
     const harness = serviceHarness();
     return harness.run(function* (service) {
       const stalling = stallingClock(yield* Clock.Clock);
-      const started = yield* service
-        .start(taskInput())
-        .pipe(Effect.provideService(Clock.Clock, stalling.clock));
+      const started = yield* service.start(taskInput()).pipe(Effect.provideService(Clock.Clock, stalling.clock));
       const control = harness.control();
       // The reader takes the event, then stalls inside its append until it is interrupted.
       stalling.stallNextRead();
@@ -1165,13 +961,8 @@ describe("BackgroundTaskService", () => {
       const waiting = yield* service.wait(exitWait(started.id)).pipe(forkNow);
 
       // The monitor abandons the held output, then interrupts the stalled reader and settles.
-      for (let second = 0; second < 10 && waiting.pollUnsafe() === undefined; second += 1)
-        yield* TestClock.adjust("1 second");
-      expect(yield* Fiber.join(waiting)).toMatchObject({
-        outcome: "completed",
-        droppedBytes: 5,
-        snapshot: { state: "exited", droppedLogBytes: 5 },
-      });
+      for (let second = 0; second < 10 && waiting.pollUnsafe() === undefined; second += 1) yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(waiting)).toMatchObject({ outcome: "completed", droppedBytes: 5, snapshot: { state: "exited", droppedLogBytes: 5 } });
     });
   });
 
@@ -1183,9 +974,7 @@ describe("BackgroundTaskService", () => {
       const first = yield* service.start(taskInput());
       expect(first.state).toBe("running");
       harness.controls[0]?.complete({ exitCode: 0 });
-      expect(yield* service.wait(exitWait(first.id))).toMatchObject({
-        snapshot: { state: "exited" },
-      });
+      expect(yield* service.wait(exitWait(first.id))).toMatchObject({ snapshot: { state: "exited" } });
       const second = yield* service.start(taskInput({ command: "second" }));
       expect((yield* service.stop(second.id)).snapshot.state).toBe("stopped");
       expect(yield* service.list("active")).toEqual([]);
@@ -1213,9 +1002,7 @@ describe("BackgroundTaskService", () => {
       yield* Scope.close(scope, Exit.void);
       expect(harness.controls[0]?.modes).toContain("graceful");
       // The warning carries the termination failure it could not resolve.
-      expect(Arr.join(Arr.map(captured.entries, String), "\n")).toContain(
-        "Fixture termination failed",
-      );
+      expect(Arr.join(Arr.map(captured.entries, String), "\n")).toContain("Fixture termination failed");
       expect(started.state).toBe("running");
     }).pipe(Effect.provide(captured.layer));
   });
@@ -1320,37 +1107,30 @@ describe("BackgroundTaskService exit notices", () => {
         yield* service.start(taskInput({ notify: "exit" }));
         yield* service.start(taskInput({ notify: "failure", timeoutSeconds: 60 }));
       });
-      expect(Arr.map(harness.controls, (control) => control.modes)).toEqual([
-        ["graceful"],
-        ["graceful"],
-      ]);
+      expect(Arr.map(harness.controls, (control) => control.modes)).toEqual([["graceful"], ["graceful"]]);
       expect(harness.notices).toEqual([]);
     });
   });
 
-  it.effect(
-    "sends a deferred notice once a read in progress ends without reporting the finish",
-    () => {
-      // The read is cancelled in the same registry transition that finishes the task, so it never
-      // inspects the finished task, as a cancelled tool call or an earlier return would not.
-      let reading: Fiber.Fiber<unknown, unknown> | undefined;
-      const harness = serviceHarness({}, (projection) => {
-        if (Arr.some(projection.tasks, (task) => !isActiveTaskState(task.state)))
-          reading?.interruptUnsafe();
-      });
-      return harness.run(function* (service) {
-        const started = yield* service.start(taskInput({ notify: "exit" }));
-        const read = yield* service.logs({ id: started.id, waitSeconds: 30 }).pipe(forkNow);
-        reading = read;
-        yield* Effect.yieldNow;
-        harness.controls[0]?.complete({ exitCode: 1 });
-        const exit = yield* Fiber.await(read);
-        expect(Exit.hasInterrupts(exit)).toBe(true);
-        expect(noticeStates(harness.notices)).toEqual([[started.id, "failed"]]);
-        expect(harness.notices[0]?.retained).toBe(true);
-      });
-    },
-  );
+  it.effect("sends a deferred notice once a read in progress ends without reporting the finish", () => {
+    // The read is cancelled in the same registry transition that finishes the task, so it never
+    // inspects the finished task, as a cancelled tool call or an earlier return would not.
+    let reading: Fiber.Fiber<unknown, unknown> | undefined;
+    const harness = serviceHarness({}, (projection) => {
+      if (Arr.some(projection.tasks, (task) => !isActiveTaskState(task.state))) reading?.interruptUnsafe();
+    });
+    return harness.run(function* (service) {
+      const started = yield* service.start(taskInput({ notify: "exit" }));
+      const read = yield* service.logs({ id: started.id, waitSeconds: 30 }).pipe(forkNow);
+      reading = read;
+      yield* Effect.yieldNow;
+      harness.controls[0]?.complete({ exitCode: 1 });
+      const exit = yield* Fiber.await(read);
+      expect(Exit.hasInterrupts(exit)).toBe(true);
+      expect(noticeStates(harness.notices)).toEqual([[started.id, "failed"]]);
+      expect(harness.notices[0]?.retained).toBe(true);
+    });
+  });
 
   it.effect("sends no failure notice for a stop from the user", () => {
     const watcher = finishWatcher();
@@ -1367,9 +1147,7 @@ describe("BackgroundTaskService exit notices", () => {
     const harness = serviceHarness({}, () => {}, { failSpawn: true });
     return harness.run(function* (service) {
       for (const notify of ["exit", "failure"] as const)
-        expect(yield* service.start(taskInput({ notify })).pipe(Effect.flip)).toBeInstanceOf(
-          BackgroundSpawnError,
-        );
+        expect(yield* service.start(taskInput({ notify })).pipe(Effect.flip)).toBeInstanceOf(BackgroundSpawnError);
       expect(Arr.map(yield* service.list(), (task) => task.state)).toEqual(["failed", "failed"]);
       expect(harness.notices).toEqual([]);
     });
@@ -1391,9 +1169,7 @@ describe("BackgroundTaskService exit notices", () => {
       harness.controls[1]?.complete();
       // A trimmed task never appears finished in a projection; its notice shows it finished.
       yield* yieldUntil(() => harness.notices.length >= 2);
-      expect(
-        Arr.map(harness.notices, (notice) => [notice.task.id, notice.retained] as const),
-      ).toEqual([
+      expect(Arr.map(harness.notices, (notice) => [notice.task.id, notice.retained] as const)).toEqual([
         [kept.id, true],
         [trimmed.id, false],
       ]);
@@ -1405,19 +1181,12 @@ describe("BackgroundTaskService exit notices", () => {
 describe("BackgroundTaskService wait results", () => {
   it.effect("matches whichever alternative appears first and reports its line", () =>
     withTask(function* (service, id, control) {
-      const waiting = yield* service
-        .wait(outputWait(id, { contains: ["error", "ready in"] }))
-        .pipe(forkNow);
+      const waiting = yield* service.wait(outputWait(id, { contains: ["error", "ready in"] })).pipe(forkNow);
       control.offer("stdout", "  VITE ready");
       yield* Effect.yieldNow;
       control.offer("stdout", " in 312 ms\nnext line\n");
       const result = yield* Fiber.join(waiting);
-      expect(result).toMatchObject({
-        outcome: "matched",
-        matchCursor: 2,
-        matchedText: "ready in",
-        matchedLine: "VITE ready in 312 ms",
-      });
+      expect(result).toMatchObject({ outcome: "matched", matchCursor: 2, matchedText: "ready in", matchedLine: "VITE ready in 312 ms" });
       expect(combinedLogOutput(result.recent.events)).toBe("  VITE ready in 312 ms\nnext line\n");
       yield* service.stop(id);
     }),
@@ -1429,17 +1198,14 @@ describe("BackgroundTaskService wait results", () => {
       control.offer("stdout", line);
       const result = yield* service.wait(outputWait(id));
       expect(result.matchedLine).toContain(" ready ");
-      expect(result.matchedLine?.length).toBeLessThanOrEqual(
-        BACKGROUND_TASK_FIELD_BOUNDS.maxMatchedLineChars,
-      );
+      expect(result.matchedLine?.length).toBeLessThanOrEqual(BACKGROUND_TASK_FIELD_BOUNDS.maxMatchedLineChars);
       yield* service.stop(id);
     }),
   );
 
   it.effect("marks a matched line whose start came before the output it scanned", () =>
     withTask(function* (service, id, control) {
-      const matchedAfter = (afterCursor: number, contains: string) =>
-        service.wait(outputWait(id, { contains: [contains], afterCursor }));
+      const matchedAfter = (afterCursor: number, contains: string) => service.wait(outputWait(id, { contains: [contains], afterCursor }));
       control.offer("stdout", "Compiling... ");
       yield* matchedAfter(0, "Compiling");
       control.offer("stdout", "done, ready\n");
@@ -1453,9 +1219,7 @@ describe("BackgroundTaskService wait results", () => {
 
   it.effect("returns at once with the recent output when the task exits without a match", () =>
     withTask(function* (service, id, control) {
-      const waiting = yield* service
-        .wait(outputWait(id, { contains: ["ready", "listening"] }))
-        .pipe(forkNow);
+      const waiting = yield* service.wait(outputWait(id, { contains: ["ready", "listening"] })).pipe(forkNow);
       control.offer("stderr", "Error: port in use\n");
       yield* Effect.yieldNow;
       control.complete({ exitCode: 1 });

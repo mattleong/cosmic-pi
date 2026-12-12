@@ -24,9 +24,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 export type ExtensionEventName = ExtensionEvent["type"];
-export type ExtensionEventNamed<Name extends ExtensionEventName> = string extends Name
-  ? never
-  : Extract<ExtensionEvent, { readonly type: Name }>;
+export type ExtensionEventNamed<Name extends ExtensionEventName> = string extends Name ? never : Extract<ExtensionEvent, { readonly type: Name }>;
 
 interface ExtensionEventResults {
   readonly project_trust: ProjectTrustEventResult;
@@ -49,8 +47,7 @@ interface ExtensionEventResults {
   readonly input: InputEventResult;
 }
 
-export type ExtensionEventResult<Name extends ExtensionEventName> =
-  Name extends keyof ExtensionEventResults ? ExtensionEventResults[Name] : undefined;
+export type ExtensionEventResult<Name extends ExtensionEventName> = Name extends keyof ExtensionEventResults ? ExtensionEventResults[Name] : undefined;
 
 export type RecordedHandler<Name extends ExtensionEventName> = (
   event: ExtensionEventNamed<Name>,
@@ -121,9 +118,7 @@ const makeDefaultEvents = () =>
 
 export type DefaultedEventName = keyof ReturnType<typeof makeDefaultEvents>;
 
-export const defaultEvent = <Name extends ExtensionEventName>(
-  name: Name,
-): ExtensionEventNamed<Name> | undefined => {
+export const defaultEvent = <Name extends ExtensionEventName>(name: Name): ExtensionEventNamed<Name> | undefined => {
   const defaults: EventDefaults = makeDefaultEvents();
   return defaults[name];
 };
@@ -141,9 +136,7 @@ interface AgentBeforeSettleEventOverrides {
 }
 
 /** Pi's `agent_before_settle` event for a completed run that may continue, with fresh arrays. */
-export const agentBeforeSettleEventFixture = (
-  overrides: AgentBeforeSettleEventOverrides = {},
-): AgentBeforeSettleEvent => ({
+export const agentBeforeSettleEventFixture = (overrides: AgentBeforeSettleEventOverrides = {}): AgentBeforeSettleEvent => ({
   type: "agent_before_settle",
   outcome: overrides.outcome ?? "completed",
   entries: [...(overrides.entries ?? [])],

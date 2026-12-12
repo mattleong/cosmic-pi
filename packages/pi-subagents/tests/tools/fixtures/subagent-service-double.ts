@@ -14,15 +14,11 @@ const unexpectedService: SubagentServiceContract = {
   startSessionOwnedFrom: () => unexpected("startSessionOwnedFrom"),
   captureLaunchParent: () => unexpected("captureLaunchParent"),
   capacityUse: (_parentRunId, nesting) =>
-    Effect.succeed({
-      direct: { used: 0, limit: nesting.maxDirectChildren },
-      tree: { used: 0, limit: nesting.maxActiveRuns ?? 16 },
-    }),
+    Effect.succeed({ direct: { used: 0, limit: nesting.maxDirectChildren }, tree: { used: 0, limit: nesting.maxActiveRuns ?? 16 } }),
   visibleList: () => unexpected("visibleList"),
   authorizeTargets: () => unexpected("authorizeTargets"),
   withAwaitTerminalObservations: () => unexpected("withAwaitTerminalObservations"),
-  consumeCompletions: (receipts) =>
-    receipts.length === 0 ? Effect.void : unexpected("consumeCompletions"),
+  consumeCompletions: (receipts) => (receipts.length === 0 ? Effect.void : unexpected("consumeCompletions")),
   withStartFailureHold: () => unexpected("withStartFailureHold"),
   send: () => unexpected("send"),
   interrupt: () => unexpected("interrupt"),
@@ -52,8 +48,7 @@ const unexpectedService: SubagentServiceContract = {
 const heldStarts = (service: SubagentServiceContract): SubagentHeldStarts => ({
   startSessionOwned: (request) => service.startSessionOwned(request),
   startScriptSessionOwned: (request) => service.startScriptSessionOwned(request),
-  startSessionOwnedFrom: (callerRunId, request) =>
-    service.startSessionOwnedFrom(callerRunId, request),
+  startSessionOwnedFrom: (callerRunId, request) => service.startSessionOwnedFrom(callerRunId, request),
   workspaceRevise: (...args) => service.workspaceRevise(...args),
 });
 

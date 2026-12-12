@@ -5,11 +5,7 @@ import * as Filter from "effect/Filter";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
-import type {
-  CosmicFooterColor,
-  CosmicFooterTextContribution,
-  CosmicFooterTheme,
-} from "../protocol/protocol.ts";
+import type { CosmicFooterColor, CosmicFooterTextContribution as Entry, CosmicFooterTheme } from "../protocol/protocol.ts";
 import { clipToWidth, INLINE_SEPARATOR } from "../manager/chrome.ts";
 import type { GitCounter } from "./git.ts";
 import { webHyperlink } from "./hyperlink.ts";
@@ -19,15 +15,11 @@ export function alignSides(left: string, right: string, width: number): string {
   if (!right) return clipToWidth(left, width, "");
   const rightWidth = Math.min(visibleWidth(right), width);
   const clippedRight = clipToWidth(right, rightWidth, "");
-  if (!left)
-    return `${Fn.pipe(" ", Str.repeat(Math.max(0, width - visibleWidth(clippedRight))))}${clippedRight}`;
+  if (!left) return `${Fn.pipe(" ", Str.repeat(Math.max(0, width - visibleWidth(clippedRight))))}${clippedRight}`;
 
   const leftWidth = Math.max(0, width - visibleWidth(clippedRight) - 2);
   const clippedLeft = clipToWidth(left, leftWidth, "…");
-  const padding = Fn.pipe(
-    " ",
-    Str.repeat(Math.max(1, width - visibleWidth(clippedLeft) - visibleWidth(clippedRight))),
-  );
+  const padding = Fn.pipe(" ", Str.repeat(Math.max(1, width - visibleWidth(clippedLeft) - visibleWidth(clippedRight))));
   return clipToWidth(`${clippedLeft}${padding}${clippedRight}`, width, "");
 }
 
@@ -43,24 +35,16 @@ const CONTRIBUTION_COLORS: ReadonlyMap<string, CosmicFooterColor> = new Map([
   ["metrics.cost", "syntaxNumber"],
 ]);
 
-function contributionColor(entry: CosmicFooterTextContribution): CosmicFooterColor {
+function contributionColor(entry: Entry): CosmicFooterColor {
   const { id, tone: style, color } = entry;
   if (style === "warning" || style === "error") return style;
-  return (
-    color ?? CONTRIBUTION_COLORS.get(id) ?? (style === "normal" ? "text" : (style ?? "accent"))
-  );
+  return color ?? CONTRIBUTION_COLORS.get(id) ?? (style === "normal" ? "text" : (style ?? "accent"));
 }
 
 /** Built-in counter metadata stays local to rendering, outside the producer protocol. */
-export type FooterRenderEntry = CosmicFooterTextContribution & {
-  readonly gitCounters?: readonly GitCounter[];
-};
+export type FooterRenderEntry = Entry & { readonly gitCounters?: readonly GitCounter[] };
 
-export function tone(
-  theme: CosmicFooterTheme,
-  contribution: FooterRenderEntry,
-  text: string,
-): string {
+export function tone(theme: CosmicFooterTheme, contribution: FooterRenderEntry, text: string): string {
   if (contribution.gitCounters) {
     const counters = contribution.gitCounters;
     const raw = Arr.join(
@@ -103,102 +87,37 @@ export function tone(
 }
 
 export const DEFAULT_CONTRIBUTION_ORDER = 500;
+export const contributionOrder = Order.mapInput(Order.Number, (entry: Entry) => entry.order ?? DEFAULT_CONTRIBUTION_ORDER);
+const priority = (entry: Entry) => entry.priority ?? 50;
+const rank = Order.combine(contributionOrder, Order.mapInput(Order.flip(Order.Number), priority));
+export const ranked = (entries: readonly Entry[]) => Arr.sort(entries, rank);
 
-export function ranked(
-  contributions: readonly CosmicFooterTextContribution[],
-): CosmicFooterTextContribution[] {
-  return Arr.sort(
-    contributions,
-    Order.combine(
-      Order.mapInput(
-        Order.Number,
-        (entry: CosmicFooterTextContribution) => entry.order ?? DEFAULT_CONTRIBUTION_ORDER,
-      ),
-      Order.mapInput(
-        Order.flip(Order.Number),
-        (entry: CosmicFooterTextContribution) => entry.priority ?? 50,
-      ),
-    ),
-  );
+export const contributionText = (entry: Entry, compact: boolean) => sanitizeTerminalLine(compact ? (entry.compactText ?? entry.text) : entry.text);
+
+export function contributionLine(entries: readonly Entry[], compact: boolean, theme?: CosmicFooterTheme, url?: string) {
+  const parts = Arr.flatMap(entries, (entry) => {
+    const text = contributionText(entry, compact);
+    if (!text) return [];
+    if (!theme) return [text];
+    const styled = tone(theme, entry, text);
+    return [entry.id === "pullRequest" ? webHyperlink(styled, url) : styled];
+  });
+  return Arr.join(parts, theme ? theme.fg("dim", INLINE_SEPARATOR) : INLINE_SEPARATOR);
 }
 
-export function contributionText(entry: CosmicFooterTextContribution, compact: boolean): string {
-  return sanitizeTerminalLine(
-    compact && entry.compactText !== undefined ? entry.compactText : entry.text,
-  );
-}
-
-export function fitContributions(
-  entries: CosmicFooterTextContribution[],
-  available: number,
-  compact: boolean,
-): CosmicFooterTextContribution[] {
-  const kept = [...entries];
-  while (kept.length > 1) {
-    const value = rawContributionLine(kept, compact);
-    if (visibleWidth(value) <= available) break;
-    let lowest = 0;
-    for (let index = 1; index < kept.length; index++) {
-      if ((kept[index]?.priority ?? 50) < (kept[lowest]?.priority ?? 50)) lowest = index;
-    }
-    kept.splice(lowest, 1);
+function fitSide(entries: Entry[], room: number, compact: boolean, marker: string) {
+  const fitted = [...entries];
+  let raw = contributionLine(fitted, compact);
+  while (fitted.length > 1 && visibleWidth(raw) > room) {
+    const lowest = Arr.reduce(fitted, 0, (index, entry, i) => (priority(entry) < (fitted[index]?.priority ?? 50) ? i : index));
+    fitted.splice(lowest, 1);
+    raw = contributionLine(fitted, compact);
   }
-  return kept;
-}
-
-export function rawContributionLine(
-  entries: readonly CosmicFooterTextContribution[],
-  compact: boolean,
-): string {
-  return Arr.join(
-    Arr.flatMap(entries, (entry) => {
-      const text = contributionText(entry, compact);
-      return text ? [text] : [];
-    }),
-    INLINE_SEPARATOR,
-  );
-}
-
-export function styledContributionLine(
-  entries: readonly CosmicFooterTextContribution[],
-  compact: boolean,
-  clipped: string,
-  raw: string,
-  theme: CosmicFooterTheme,
-  pullRequestUrl?: string,
-): string {
-  // Link only complete, fitted text so clipping cannot leave an open hyperlink.
-  if (clipped !== raw) return theme.fg("text", clipped);
-  return Arr.join(
-    Arr.flatMap(entries, (entry) => {
-      const text = contributionText(entry, compact);
-      if (!text) return [];
-      const styled = tone(theme, entry, text);
-      return [entry.id === "pullRequest" ? webHyperlink(styled, pullRequestUrl) : styled];
-    }),
-    theme.fg("dim", INLINE_SEPARATOR),
-  );
-}
-
-function fitSide(
-  entries: CosmicFooterTextContribution[],
-  room: number,
-  compact: boolean,
-  marker: string,
-) {
-  const fitted = fitContributions(entries, room, compact);
-  const raw = rawContributionLine(fitted, compact);
   const clipped = clipToWidth(raw, room, marker);
   return { fitted, compact, raw, clipped, width: visibleWidth(clipped) };
 }
 
-export function renderContributionLine(
-  contributions: CosmicFooterTextContribution[],
-  width: number,
-  theme: CosmicFooterTheme,
-  compact: boolean,
-  pullRequestUrl?: string,
-): string {
+export function renderContributionLine(contributions: Entry[], width: number, theme: CosmicFooterTheme, compact: boolean, pullRequestUrl?: string): string {
   if (width <= 0) return "";
   const [right, left] = Arr.partition(
     ranked(contributions),
@@ -216,15 +135,9 @@ export function renderContributionLine(
     const shorter = fit(true);
     if (shorter.start.fitted.length >= start.fitted.length) ({ start, end } = shorter);
   }
+  // Link only complete, fitted text so clipping cannot leave an open hyperlink.
   const style = (side: ReturnType<typeof fitSide>) =>
-    styledContributionLine(
-      side.fitted,
-      side.compact,
-      side.clipped,
-      side.raw,
-      theme,
-      pullRequestUrl,
-    );
+    side.clipped === side.raw ? contributionLine(side.fitted, side.compact, theme, pullRequestUrl) : theme.fg("text", side.clipped);
   const first = style(start);
   const last = style(end);
   if (!end.clipped) return clipToWidth(first, width, "");

@@ -26,70 +26,53 @@ describe("SubagentService", () => {
     return withService(layer, function* (service) {
       const parent = yield* service.start(request({ nestingPolicy }));
       yield* service.start(request({ nestingPolicy, parentRunId: parent.id }));
-      expect(yield* service.start(request({ nestingPolicy })).pipe(Effect.flip)).toMatchObject({
-        code: "tree_capacity",
-        limit: 2,
-      });
+      expect(yield* service.start(request({ nestingPolicy })).pipe(Effect.flip)).toMatchObject({ code: "tree_capacity", limit: 2 });
     });
   });
 
-  it.effect(
-    "cancels preownership writer validation without waiting for its promise or holding the lock",
-    () => {
-      let gate = false;
-      let entered = false;
-      const pending = Promise.race<never>([]);
-      const writerLayer = Layer.effect(
-        WriterLeaseService,
-        Effect.gen(function* () {
-          const base = yield* WriterLeaseService;
-          return {
-            ...base,
-            canonicalize: (cwd: string) =>
-              gate
-                ? Effect.promise(() => {
-                    entered = true;
-                    return pending;
-                  })
-                : base.canonicalize(cwd),
-          };
-        }),
-      ).pipe(Layer.provide(fakeWriterLeaseLayer()));
-      const { fake, layer } = localServiceFixture(
-        {},
-        fakeChildLayer(),
-        profileLayerFor({}),
-        writerLayer,
-      );
-      return withService(layer, function* (service) {
-        const run = yield* service.start(request({ writeIntent: "writer" }));
-        yield* completeLocalRun(service, fake.controls[0]!, run.id, "Done.");
-        const before = yield* runView(service, run.id);
-        gate = true;
-        const waiter = yield* service.resume(run.id).pipe(Effect.forkChild);
-        yield* yieldUntil(() => entered);
-        yield* service.rename(run.id, "lock-reused");
-        yield* Fiber.interrupt(waiter);
-        expect(yield* runView(service, run.id)).toMatchObject({
-          state: "completed",
-          reportGeneration: before.reportGeneration,
-        });
-        expect(fake.controls).toHaveLength(1);
-        gate = false;
-        expect((yield* service.resume(run.id)).state).toBe("running");
-        yield* service.stop(run.id);
-      });
-    },
-  );
+  it.effect("cancels preownership writer validation without waiting for its promise or holding the lock", () => {
+    let gate = false;
+    let entered = false;
+    const pending = Promise.race<never>([]);
+    const writerLayer = Layer.effect(
+      WriterLeaseService,
+      Effect.gen(function* () {
+        const base = yield* WriterLeaseService;
+        return {
+          ...base,
+          canonicalize: (cwd: string) =>
+            gate
+              ? Effect.promise(() => {
+                  entered = true;
+                  return pending;
+                })
+              : base.canonicalize(cwd),
+        };
+      }),
+    ).pipe(Layer.provide(fakeWriterLeaseLayer()));
+    const { fake, layer } = localServiceFixture({}, fakeChildLayer(), profileLayerFor({}), writerLayer);
+    return withService(layer, function* (service) {
+      const run = yield* service.start(request({ writeIntent: "writer" }));
+      yield* completeLocalRun(service, fake.controls[0]!, run.id, "Done.");
+      const before = yield* runView(service, run.id);
+      gate = true;
+      const waiter = yield* service.resume(run.id).pipe(Effect.forkChild);
+      yield* yieldUntil(() => entered);
+      yield* service.rename(run.id, "lock-reused");
+      yield* Fiber.interrupt(waiter);
+      expect(yield* runView(service, run.id)).toMatchObject({ state: "completed", reportGeneration: before.reportGeneration });
+      expect(fake.controls).toHaveLength(1);
+      gate = false;
+      expect((yield* service.resume(run.id)).state).toBe("running");
+      yield* service.stop(run.id);
+    });
+  });
 
   it.effect("keeps a claimed resume owned after waiter cancellation", () =>
     Effect.gen(function* () {
       const spawnGate = yield* Deferred.make<void>();
       let gate = false;
-      const { fake, projections, layer } = localServiceFixture(
-        {},
-        fakeChildLayer(Effect.suspend(() => (gate ? Deferred.await(spawnGate) : Effect.void))),
-      );
+      const { fake, projections, layer } = localServiceFixture({}, fakeChildLayer(Effect.suspend(() => (gate ? Deferred.await(spawnGate) : Effect.void))));
       yield* withService(layer, function* (service) {
         const run = yield* service.start(request({ writeIntent: "writer" }));
         yield* completeLocalRun(service, fake.controls[0]!, run.id, "Done.");
@@ -110,20 +93,10 @@ describe("SubagentService", () => {
     const { fake, projections, layer } = localServiceFixture();
     return withService(layer, function* (service) {
       const started = yield* service.start(request({ name: "auth-reader" }));
-      expect(started).toMatchObject({
-        name: "auth-reader",
-        state: "running",
-        model: "openai-codex/gpt-5.6-sol",
-        sessionFile: "/tmp/child-session.jsonl",
-      });
+      expect(started).toMatchObject({ name: "auth-reader", state: "running", model: "openai-codex/gpt-5.6-sol", sessionFile: "/tmp/child-session.jsonl" });
       expect(started.id).toMatch(/\S/);
 
-      fake.controls[0]?.offer({
-        type: "tool_execution_start",
-        toolCallId: "tool-1",
-        toolName: "read",
-        args: { path: "src/auth.ts" },
-      });
+      fake.controls[0]?.offer({ type: "tool_execution_start", toolCallId: "tool-1", toolName: "read", args: { path: "src/auth.ts" } });
       fake.controls[0]?.offer({
         type: "tool_execution_end",
         toolCallId: "tool-1",
@@ -131,10 +104,7 @@ describe("SubagentService", () => {
         result: { content: [{ type: "text", text: "auth source" }] },
         isError: false,
       });
-      fake.controls[0]?.offer({
-        type: "message_update",
-        assistantMessageEvent: { type: "text_delta", delta: "Review complete." },
-      });
+      fake.controls[0]?.offer({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Review complete." } });
       fake.controls[0]?.offer({
         type: "message_end",
         message: {
@@ -188,9 +158,7 @@ describe("SubagentService", () => {
       fake.controls[0]?.settle();
       yield* yieldUntil(() => projections.at(-1)?.runs[0]?.state === "completed");
 
-      const resuming = yield* service
-        .resume(run.id, "Continue after cleanup.")
-        .pipe(Effect.forkScoped);
+      const resuming = yield* service.resume(run.id, "Continue after cleanup.").pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       expect(fake.controls).toHaveLength(1);
 
@@ -204,22 +172,15 @@ describe("SubagentService", () => {
   it.effect("finalizes and releases slots when a backend awaitExit fails", () => {
     const { fake, projections, layer } = localServiceFixture();
     return withService(layer, function* (service) {
-      const failedRun = yield* service.start(
-        request({ name: "await-exit-failure", writeIntent: "writer" }),
-      );
+      const failedRun = yield* service.start(request({ name: "await-exit-failure", writeIntent: "writer" }));
       fake.controls[0]?.failExit("Fixture awaitExit failure.");
       yield* yieldUntil(() => latestProjectedRun(projections, failedRun.id)?.state === "failed");
       yield* yieldUntil(() => fake.controls[0]?.released() === 1);
       const failed = yield* runView(service, failedRun.id);
-      expect(failed).toMatchObject({
-        state: "failed",
-        error: stringContaining("Fixture awaitExit failure"),
-      });
+      expect(failed).toMatchObject({ state: "failed", error: stringContaining("Fixture awaitExit failure") });
       expect(failed.pid).toBeUndefined();
 
-      const replacement = yield* service.start(
-        request({ name: "replacement-after-await-failure", writeIntent: "writer" }),
-      );
+      const replacement = yield* service.start(request({ name: "replacement-after-await-failure", writeIntent: "writer" }));
       expect(replacement.state).toBe("running");
       expect(fake.controls).toHaveLength(2);
     });
@@ -245,17 +206,13 @@ describe("SubagentService", () => {
       const cleanupOrder: string[] = [];
       const { fake, projections, layer } = localServiceFixture(
         {},
-        fakeChildLayer(Deferred.await(spawnGate), {
-          onRelease: () => cleanupOrder.push("backend"),
-        }),
+        fakeChildLayer(Deferred.await(spawnGate), { onRelease: () => cleanupOrder.push("backend") }),
         profileLayerFor({}),
         fakeWriterLeaseLayer({ onRelease: () => cleanupOrder.push("lease") }),
       );
 
       yield* withService(layer, function* (service) {
-        const starting = yield* service
-          .start(request({ name: "slow-start", writeIntent: "writer" }))
-          .pipe(Effect.forkScoped);
+        const starting = yield* service.start(request({ name: "slow-start", writeIntent: "writer" })).pipe(Effect.forkScoped);
         yield* yieldUntil(() => projections.at(-1)?.runs[0]?.state === "starting");
         const id = projections.at(-1)?.runs[0]?.id;
         expect(id).toBeDefined();

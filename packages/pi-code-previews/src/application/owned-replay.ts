@@ -18,10 +18,7 @@ export interface CodePreviewReplay {
   readonly retire: () => void;
 }
 
-export function registerCodePreviewReplay(
-  pi: ExtensionAPI,
-  options: CodePreviewReplayOptions,
-): CodePreviewReplay {
+export function registerCodePreviewReplay(pi: ExtensionAPI, options: CodePreviewReplayOptions): CodePreviewReplay {
   const names = new Set(options.tools);
   const staged = new Map<string, ToolRenderers>();
   const selected = new Map<string, ToolRenderers>();
@@ -29,9 +26,7 @@ export function registerCodePreviewReplay(
   const stagedLive = new Map<string, ToolRenderers>();
   const live = new Map<string, ToolRenderers>();
   const gate = new RetainedRendererGate();
-  answerToolRendererLookups(pi.events, (name) =>
-    gate.live && gate.ready ? live.get(name) : undefined,
-  );
+  answerToolRendererLookups(pi.events, (name) => (gate.live && gate.ready ? live.get(name) : undefined));
   pi.registerToolRenderer((name, next) => {
     const downstream = rendererFields(next());
     if (!gate.live || gate.ready || !names.has(name) || downstream) return downstream;
@@ -60,12 +55,8 @@ export function registerCodePreviewReplay(
     shell,
     publish: () => {
       if (!gate.live || gate.ready) return;
-      const host = invokeHostCallback(
-        () => capturePreviewHostTools(pi, options.command),
-        undefined,
-      );
-      const owns = (name: string) =>
-        host !== undefined && isSameExtensionSource(host.tools.get(name), host.previewSource);
+      const host = invokeHostCallback(() => capturePreviewHostTools(pi, options.command), undefined);
+      const owns = (name: string) => host !== undefined && isSameExtensionSource(host.tools.get(name), host.previewSource);
       for (const [name, renderers] of staged) if (owns(name)) selected.set(name, renderers);
       for (const [name, renderers] of stagedLive) if (owns(name)) live.set(name, renderers);
       staged.clear();

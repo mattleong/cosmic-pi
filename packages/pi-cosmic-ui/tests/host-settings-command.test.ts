@@ -30,23 +30,13 @@ const harness = (
 ) => {
   const notify = vi.fn();
   const apply = vi.fn<Options["apply"]>(() => Promise.resolve(Result.succeed(undefined)));
-  const open = vi.fn<Options["open"]>(() =>
-    Promise.resolve(OwnedSurfaceOutcome.Settled({ value: undefined })),
-  );
+  const open = vi.fn<Options["open"]>(() => Promise.resolve(OwnedSurfaceOutcome.Settled({ value: undefined })));
   const create = (isCurrent = overrides.isCurrent ?? (() => true), owner?: SettingsCommandOwner) =>
     settingsSubcommand({
       root: "demo",
       description: "Configure the demo provider",
       title: "Demo",
-      descriptors: [
-        {
-          id: "mode",
-          label: "Mode",
-          description: "Demo mode.",
-          values: ["on", "off"],
-          currentValue: (cfg: DemoConfig) => cfg.mode,
-        },
-      ],
+      descriptors: [{ id: "mode", label: "Mode", description: "Demo mode.", values: ["on", "off"], currentValue: (cfg: DemoConfig) => cfg.mode }],
       examples: ["mode on"],
       config: () => undefined,
       status: () => "demo diagnostics",
@@ -76,54 +66,44 @@ const harness = (
 };
 
 describe("provider settings command shell", () => {
-  it.effect(
-    "orders different rows across invocation recreation and recovers after a rejected save",
-    () =>
-      Effect.gen(function* () {
-        const pending = deferredPromise<Awaited<ReturnType<Options["apply"]>>>();
-        const document = new Map<string, string>();
-        let captured = 0;
-        const h = harness(
-          {
-            descriptors: Arr.map(["mode", "other"], (id) => ({
-              id,
-              label: id,
-              description: id,
-              values: ["on", "off"],
-              currentValue: () => "off",
-            })),
-          },
-          {},
-          () => {
-            captured += 1;
-            return () => true;
-          },
-        );
-        h.apply.mockImplementation((_ctx, id, value) => {
-          const before = new Map(document);
-          if (value === "on") return pending.promise;
-          return Promise.resolve().then(() => {
-            document.clear();
-            for (const [key, entry] of before) document.set(key, entry);
-            document.set(id, value);
-            return Result.succeed(undefined);
-          });
+  it.effect("orders different rows across invocation recreation and recovers after a rejected save", () =>
+    Effect.gen(function* () {
+      const pending = deferredPromise<Awaited<ReturnType<Options["apply"]>>>();
+      const document = new Map<string, string>();
+      let captured = 0;
+      const h = harness(
+        { descriptors: Arr.map(["mode", "other"], (id) => ({ id, label: id, description: id, values: ["on", "off"], currentValue: () => "off" })) },
+        {},
+        () => {
+          captured += 1;
+          return () => true;
+        },
+      );
+      h.apply.mockImplementation((_ctx, id, value) => {
+        const before = new Map(document);
+        if (value === "on") return pending.promise;
+        return Promise.resolve().then(() => {
+          document.clear();
+          for (const [key, entry] of before) document.set(key, entry);
+          document.set(id, value);
+          return Result.succeed(undefined);
         });
-        const first = yield* h.invoke("mode on").pipe(Effect.forkScoped);
-        yield* yieldUntil(() => h.apply.mock.calls.length === 1);
-        const second = yield* h.invoke("other off").pipe(Effect.forkScoped);
-        const last = yield* h.invoke("mode off").pipe(Effect.forkScoped);
-        yield* yieldUntil(() => captured === 3);
-        pending.reject(new Error("failed save"));
-        yield* Fiber.join(first);
-        yield* Fiber.join(second);
-        yield* Fiber.join(last);
-        expect([...document]).toEqual([
-          ["other", "off"],
-          ["mode", "off"],
-        ]);
-        expect(Arr.some(h.notify.mock.calls, ([, level]) => level === "warning")).toBe(true);
-      }),
+      });
+      const first = yield* h.invoke("mode on").pipe(Effect.forkScoped);
+      yield* yieldUntil(() => h.apply.mock.calls.length === 1);
+      const second = yield* h.invoke("other off").pipe(Effect.forkScoped);
+      const last = yield* h.invoke("mode off").pipe(Effect.forkScoped);
+      yield* yieldUntil(() => captured === 3);
+      pending.reject(new Error("failed save"));
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+      yield* Fiber.join(last);
+      expect([...document]).toEqual([
+        ["other", "off"],
+        ["mode", "off"],
+      ]);
+      expect(Arr.some(h.notify.mock.calls, ([, level]) => level === "warning")).toBe(true);
+    }),
   );
 
   it.effect("drops retired queued saves and lets a replacement bypass an unsettled old save", () =>
@@ -208,31 +188,24 @@ describe("provider settings command shell", () => {
   );
 
   for (const outcome of ["success", "typed failure", "rejection"] as const) {
-    it.effect(
-      `retired ${outcome} cannot notify, redraw or run afterApply on a frozen host context`,
-      () =>
-        Effect.gen(function* () {
-          let current = true;
-          const pending = deferredPromise<Awaited<ReturnType<Options["apply"]>>>();
-          const afterApply = vi.fn();
-          const h = harness({ isCurrent: () => current, afterApply });
-          Object.freeze(h.ctx.ui);
-          Object.freeze(h.ctx);
-          h.apply.mockReturnValueOnce(pending.promise);
-          const work = yield* h.invoke("mode on").pipe(Effect.forkScoped);
-          yield* yieldUntil(() => h.apply.mock.calls.length === 1);
-          current = false;
-          if (outcome === "rejection") pending.reject(new Error("unavailable"));
-          else
-            pending.resolve(
-              outcome === "success"
-                ? Result.succeed(undefined)
-                : Result.fail({ message: "unavailable" }),
-            );
-          yield* Fiber.join(work);
-          expect(h.notify).not.toHaveBeenCalled();
-          expect(afterApply).not.toHaveBeenCalled();
-        }),
+    it.effect(`retired ${outcome} cannot notify, redraw or run afterApply on a frozen host context`, () =>
+      Effect.gen(function* () {
+        let current = true;
+        const pending = deferredPromise<Awaited<ReturnType<Options["apply"]>>>();
+        const afterApply = vi.fn();
+        const h = harness({ isCurrent: () => current, afterApply });
+        Object.freeze(h.ctx.ui);
+        Object.freeze(h.ctx);
+        h.apply.mockReturnValueOnce(pending.promise);
+        const work = yield* h.invoke("mode on").pipe(Effect.forkScoped);
+        yield* yieldUntil(() => h.apply.mock.calls.length === 1);
+        current = false;
+        if (outcome === "rejection") pending.reject(new Error("unavailable"));
+        else pending.resolve(outcome === "success" ? Result.succeed(undefined) : Result.fail({ message: "unavailable" }));
+        yield* Fiber.join(work);
+        expect(h.notify).not.toHaveBeenCalled();
+        expect(afterApply).not.toHaveBeenCalled();
+      }),
     );
   }
 
@@ -245,15 +218,12 @@ describe("provider settings command shell", () => {
           { name: "global", description: "Everywhere" },
           { name: "project", description: "This project" },
         ],
-        scopeBlocked: (_ctx, scope) =>
-          scope === "project" && !trusted ? "Trust the project first" : undefined,
+        scopeBlocked: (_ctx, scope) => (scope === "project" && !trusted ? "Trust the project first" : undefined),
         config: () => ({ mode: "off" }),
       });
       h.open.mockImplementationOnce((_ctx, session) => {
         trusted = false;
-        return session
-          .apply("mode", "on", (value) => void shown.push(value), "project")
-          .then(() => OwnedSurfaceOutcome.Settled({ value: undefined }));
+        return session.apply("mode", "on", (value) => void shown.push(value), "project").then(() => OwnedSurfaceOutcome.Settled({ value: undefined }));
       });
       yield* h.invoke("");
       expect(h.apply).not.toHaveBeenCalled();
@@ -261,36 +231,32 @@ describe("provider settings command shell", () => {
       expect(h.notify).toHaveBeenLastCalledWith(expect.stringContaining("Trust"), "warning");
     }),
   );
-  it.effect(
-    "an interactive change confirms nothing and reports a failure that settles after closing",
-    () =>
-      Effect.gen(function* () {
-        const saves = Arr.map([0, 1, 2], () =>
-          deferredPromise<Awaited<ReturnType<Options["apply"]>>>(),
-        );
-        const h = harness({ config: () => ({ mode: "off" }) });
-        for (const save of saves) h.apply.mockReturnValueOnce(save.promise);
-        let latest = 0;
-        const settled: Promise<void>[] = [];
-        h.open.mockImplementationOnce((_ctx, session) => {
-          // Each change is superseded by the next; only the last one's failure is reported.
-          for (const [index, value] of Arr.map(["on", "off", "on"], (v, i) => [i, v] as const)) {
-            latest = index;
-            settled.push(session.apply("mode", value, () => latest === index));
-          }
-          return Promise.resolve(OwnedSurfaceOutcome.Settled({ value: undefined }));
-        });
-        yield* h.invoke("");
-        yield* yieldUntil(() => h.apply.mock.calls.length === 1);
-        saves[0]?.resolve(Result.succeed(undefined));
-        yield* yieldUntil(() => h.apply.mock.calls.length === 2);
-        saves[1]?.resolve(Result.fail({ message: "superseded failure" }));
-        yield* yieldUntil(() => h.apply.mock.calls.length === 3);
-        expect(h.notify).not.toHaveBeenCalled();
-        saves[2]?.resolve(Result.fail({ message: "Couldn't save demo settings" }));
-        yield* Effect.promise(() => Promise.all(settled));
-        expect(h.notify.mock.calls).toEqual([["Couldn't save demo settings", "error"]]);
-      }),
+  it.effect("an interactive change confirms nothing and reports a failure that settles after closing", () =>
+    Effect.gen(function* () {
+      const saves = Arr.map([0, 1, 2], () => deferredPromise<Awaited<ReturnType<Options["apply"]>>>());
+      const h = harness({ config: () => ({ mode: "off" }) });
+      for (const save of saves) h.apply.mockReturnValueOnce(save.promise);
+      let latest = 0;
+      const settled: Promise<void>[] = [];
+      h.open.mockImplementationOnce((_ctx, session) => {
+        // Each change is superseded by the next; only the last one's failure is reported.
+        for (const [index, value] of Arr.map(["on", "off", "on"], (v, i) => [i, v] as const)) {
+          latest = index;
+          settled.push(session.apply("mode", value, () => latest === index));
+        }
+        return Promise.resolve(OwnedSurfaceOutcome.Settled({ value: undefined }));
+      });
+      yield* h.invoke("");
+      yield* yieldUntil(() => h.apply.mock.calls.length === 1);
+      saves[0]?.resolve(Result.succeed(undefined));
+      yield* yieldUntil(() => h.apply.mock.calls.length === 2);
+      saves[1]?.resolve(Result.fail({ message: "superseded failure" }));
+      yield* yieldUntil(() => h.apply.mock.calls.length === 3);
+      expect(h.notify).not.toHaveBeenCalled();
+      saves[2]?.resolve(Result.fail({ message: "Couldn't save demo settings" }));
+      yield* Effect.promise(() => Promise.all(settled));
+      expect(h.notify.mock.calls).toEqual([["Couldn't save demo settings", "error"]]);
+    }),
   );
 
   it.effect("a command-line change confirms once", () =>
@@ -308,23 +274,18 @@ describe("provider settings command shell", () => {
       const rule = `mode must be on or off, not ${Fn.pipe("x", Str.repeat(449))}`;
       h.apply
         .mockResolvedValueOnce(Result.fail({ message: "mode must be on or off" }))
-        .mockResolvedValueOnce(
-          Result.fail(InvalidSettingError.make({ id: "mode", message: "mode must be on or off" })),
-        )
+        .mockResolvedValueOnce(Result.fail(InvalidSettingError.make({ id: "mode", message: "mode must be on or off" })))
         .mockResolvedValueOnce(Result.fail({ message: rule }))
         .mockResolvedValueOnce(Result.fail({ message: "Couldn't save demo settings: disk full" }));
       // The shell's own check, then three owner rejections, then a save that couldn't be written.
-      for (const args of ["mode maybe", "mode on", "mode on", "mode on", "mode on"])
-        yield* h.invoke(args);
+      for (const args of ["mode maybe", "mode on", "mode on", "mode on", "mode on"]) yield* h.invoke(args);
       const [shell, owner, tagged, long, failed] = h.notify.mock.calls;
       for (const rejection of [shell, owner, tagged, long]) {
         expect(rejection?.[1]).toBe("warning");
         expect(String(rejection?.[0])).toMatch(/^Mode \(mode\) must be /u);
       }
       expect(owner).toEqual(tagged);
-      const longLines = Arr.map(Str.split(String(long?.[0]), "\n"), (line, index) =>
-        index === 0 ? `Warning: ${line}` : line,
-      );
+      const longLines = Arr.map(Str.split(String(long?.[0]), "\n"), (line, index) => (index === 0 ? `Warning: ${line}` : line));
       for (const line of longLines) expect(line.length).toBeLessThanOrEqual(55);
       expect(failed).toEqual(["Couldn't save demo settings: disk full", "error"]);
     }),
@@ -341,16 +302,13 @@ describe("provider settings command shell", () => {
           {
             id: "logBufferBytesPerTask",
             label: "Log buffer per task",
-            description:
-              "How much recent output each task keeps in memory before older lines are dropped.",
+            description: "How much recent output each task keeps in memory before older lines are dropped.",
             values: ["64KiB", "256KiB", "1MiB"],
             currentValue: () => "256 KB",
           },
         ],
         examples: ["project logBufferBytesPerTask 1MiB"],
-        notes: () => [
-          "Scope defaults to global; inherit removes a scope's own value, and changes apply after /reload.",
-        ],
+        notes: () => ["Scope defaults to global; inherit removes a scope's own value, and changes apply after /reload."],
         config: () => ({ mode: "on" }),
         status: undefined,
       });
@@ -365,9 +323,7 @@ describe("provider settings command shell", () => {
         yield* h.invoke(args);
       // Pi leads a warning's first line with `Warning: `.
       const lines = Arr.flatMap(h.notify.mock.calls, ([message, level]) =>
-        Arr.map(Str.split(String(message), "\n"), (line, index) =>
-          index === 0 && level === "warning" ? `Warning: ${line}` : line,
-        ),
+        Arr.map(Str.split(String(message), "\n"), (line, index) => (index === 0 && level === "warning" ? `Warning: ${line}` : line)),
       );
       expect(lines.length).toBeGreaterThan(12);
       for (const line of lines) expect(line.length).toBeLessThanOrEqual(55);

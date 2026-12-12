@@ -15,12 +15,6 @@ const CREDENTIAL_GUIDELINE =
 
 // Scripts can admit an async questionnaire but can't call ask_user or await one: Pi and the
 // await boundary enforce that, so only what a script can't infer from its result remains.
-export const SCRIPT_GUIDELINE =
-  "A rejected or cancelled codemode script doesn't undo a questionnaire it admitted, so don't ask again blindly.";
+export const SCRIPT_GUIDELINE = "A rejected or cancelled codemode script doesn't undo a questionnaire it admitted, so don't ask again blindly.";
 
-export const QUESTIONNAIRE_GUIDELINES = [
-  ASK_WHEN_GUIDELINE,
-  RECOMMENDED_CHOICE_GUIDELINE,
-  RELAY_GUIDELINE,
-  CREDENTIAL_GUIDELINE,
-] as const;
+export const QUESTIONNAIRE_GUIDELINES = [ASK_WHEN_GUIDELINE, RECOMMENDED_CHOICE_GUIDELINE, RELAY_GUIDELINE, CREDENTIAL_GUIDELINE] as const;

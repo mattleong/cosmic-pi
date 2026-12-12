@@ -10,19 +10,10 @@ import { processControlOperations } from "../../src/run/process-lifecycle.ts";
 import { subtreeStopper } from "../../src/run/subtree-stop.ts";
 import { turnInputGates } from "../../src/run/turn-input.ts";
 import { view } from "../fixtures/run-view.ts";
-import {
-  backendHandleFixture,
-  makeRunContext,
-  runningAssignment,
-  runRecordFixture,
-} from "./fixtures/run-context.ts";
+import { backendHandleFixture, makeRunContext, runningAssignment, runRecordFixture } from "./fixtures/run-context.ts";
 import { localServiceFixture, request, runView, withService } from "./fixtures/service-harness.ts";
 
-const userMessage = (text: string): RunControlMessage => ({
-  answer: text,
-  guidance: text,
-  recordNoticeLocked: () => undefined,
-});
+const userMessage = (text: string): RunControlMessage => ({ answer: text, guidance: text, recordNoticeLocked: () => undefined });
 
 const fixture = Effect.gen(function* () {
   const deliveries: string[] = [];
@@ -42,8 +33,7 @@ const fixture = Effect.gen(function* () {
   });
   const context = yield* makeRunContext({ records: new Map([[record.view.id, record]]) });
   const waiting = yield* Deferred.make<void>();
-  const withLock: typeof context.withLock = (effect) =>
-    Deferred.succeed(waiting, undefined).pipe(Effect.andThen(context.withLock(effect)));
+  const withLock: typeof context.withLock = (effect) => Deferred.succeed(waiting, undefined).pipe(Effect.andThen(context.withLock(effect)));
   const controls = controlOperations({
     ...context,
     withLock,
@@ -61,22 +51,13 @@ describe("captured fleet control authority", () => {
   it.effect("rejects a reply when another question replaces it while admission waits", () =>
     Effect.gen(function* () {
       const { context, controls, deliveries, record, waiting } = yield* fixture;
-      record.view = {
-        ...record.view,
-        state: "waiting_for_parent",
-        question: { requestId: "old-question", message: "Change directory A?" },
-      };
+      record.view = { ...record.view, state: "waiting_for_parent", question: { requestId: "old-question", message: "Change directory A?" } };
       const expected = captureSubagentControlExpectation(snapshotRun(record));
       const pending = yield* context.withLock(
         Effect.gen(function* () {
-          const replying = yield* controls
-            .deliver(record.view.id, userMessage("Yes"), expected)
-            .pipe(Effect.flip, Effect.forkScoped);
+          const replying = yield* controls.deliver(record.view.id, userMessage("Yes"), expected).pipe(Effect.flip, Effect.forkScoped);
           yield* Deferred.await(waiting);
-          record.view = {
-            ...record.view,
-            question: { requestId: "new-question", message: "Delete directory B?" },
-          };
+          record.view = { ...record.view, question: { requestId: "new-question", message: "Delete directory B?" } };
           return replying;
         }),
       );
@@ -85,11 +66,7 @@ describe("captured fleet control authority", () => {
       expect(record.replyPendingRequestId).toBeUndefined();
       expect(record.view.question?.requestId).toBe("new-question");
 
-      yield* controls.deliver(
-        record.view.id,
-        userMessage("No"),
-        captureSubagentControlExpectation(snapshotRun(record)),
-      );
+      yield* controls.deliver(record.view.id, userMessage("No"), captureSubagentControlExpectation(snapshotRun(record)));
       expect(deliveries).toEqual(["new-question: No"]);
     }),
   );
@@ -101,9 +78,7 @@ describe("captured fleet control authority", () => {
         const expected = captureSubagentControlExpectation(snapshotRun(record));
         const stopSubtree = subtreeStopper({ ...context, withLock, stopRun: controls.stop });
         const control = Match.value(action).pipe(
-          Match.when("send", () =>
-            controls.deliver(record.view.id, userMessage("Old guidance"), expected),
-          ),
+          Match.when("send", () => controls.deliver(record.view.id, userMessage("Old guidance"), expected)),
           Match.when("rename", () => controls.rename(record.view.id, "Old name", expected)),
           Match.when("stop subtree", () => stopSubtree(record.view.id, expected)),
           Match.orElse((other) => controls[other](record.view.id, expected)),
@@ -137,11 +112,7 @@ describe("captured fleet control authority", () => {
       const pausedAgain = yield* service.interrupt(run.id);
       expect(pausedAgain.sessionId).toBe(paused.sessionId);
       expect(pausedAgain.reportGeneration).toBe(paused.reportGeneration);
-      expect(
-        yield* service.resume(run.id, "Stale input", expected).pipe(Effect.flip),
-      ).toMatchObject({
-        code: "run_control_changed",
-      });
+      expect(yield* service.resume(run.id, "Stale input", expected).pipe(Effect.flip)).toMatchObject({ code: "run_control_changed" });
       expect((yield* runView(service, run.id)).state).toBe("paused");
       expect((yield* service.resume(run.id)).state).toBe("running");
     });

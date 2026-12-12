@@ -14,10 +14,7 @@ import {
 
 const PROFILE_RELOAD_HANDOFF_KEY = Symbol.for("@cosmic-pi/pi-subagents/profile-reload-handoff/v1");
 
-const ProfileReloadSessionKeySchema = Schema.String.check(
-  Schema.isNonEmpty(),
-  Schema.isMaxLength(1_024),
-);
+const ProfileReloadSessionKeySchema = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1_024));
 const isProfileReloadSessionKey = Schema.is(ProfileReloadSessionKeySchema);
 
 interface ProfileReloadEnvelope {
@@ -28,37 +25,19 @@ interface ProfileReloadEnvelope {
 
 // An envelope may come from an earlier module instance, so it is decoded as unknown input. Its
 // session key decodes alone, so a session recognizes its own envelope even in another shape.
-const decodeEnvelopeSessionKey = decodeUnknownOrUndefined(
-  Schema.Struct({ sessionKey: ProfileReloadSessionKeySchema }),
-);
+const decodeEnvelopeSessionKey = decodeUnknownOrUndefined(Schema.Struct({ sessionKey: ProfileReloadSessionKeySchema }));
 const decodeEnvelope = decodeUnknownOrUndefined(
-  Schema.Struct({
-    version: Schema.Literal(2),
-    sessionKey: ProfileReloadSessionKeySchema,
-    seed: Schema.Unknown,
-  }),
+  Schema.Struct({ version: Schema.Literal(2), sessionKey: ProfileReloadSessionKeySchema, seed: Schema.Unknown }),
   { onExcessProperty: "error" },
 );
 
-const deleteEnvelope = () =>
-  invokeBestEffort(() => Reflect.deleteProperty(globalThis, PROFILE_RELOAD_HANDOFF_KEY));
+const deleteEnvelope = () => invokeBestEffort(() => Reflect.deleteProperty(globalThis, PROFILE_RELOAD_HANDOFF_KEY));
 
 /** The handoff slot as it is; a missing slot or an accessor has no value. */
-const readEnvelope = () =>
-  invokeHostCallback(
-    () => Object.getOwnPropertyDescriptor(globalThis, PROFILE_RELOAD_HANDOFF_KEY),
-    undefined,
-  );
+const readEnvelope = () => invokeHostCallback(() => Object.getOwnPropertyDescriptor(globalThis, PROFILE_RELOAD_HANDOFF_KEY), undefined);
 
 const writeEnvelope = ({ value }: Pick<PropertyDescriptor, "value">) =>
-  invokeBestEffort(() =>
-    Reflect.defineProperty(globalThis, PROFILE_RELOAD_HANDOFF_KEY, {
-      configurable: true,
-      enumerable: true,
-      writable: true,
-      value,
-    }),
-  );
+  invokeBestEffort(() => Reflect.defineProperty(globalThis, PROFILE_RELOAD_HANDOFF_KEY, { configurable: true, enumerable: true, writable: true, value }));
 
 export const profileReloadSessionKey = (ctx: ExtensionContext): string | undefined =>
   invokeHostCallback(() => {
@@ -70,30 +49,23 @@ export const profileReloadSessionKey = (ctx: ExtensionContext): string | undefin
 export interface ProfileReloadCapture {
   readonly restore: SessionProfileRestore;
   /**
-   * Puts the captured handoff back unchanged, for a runtime that never applied it, so the next
-   * reload decodes, fails closed, and reports exactly as this one would have.
+   * Puts the captured handoff back unchanged, for a runtime that never applied it, so the next reload decodes, fails closed, and reports exactly as this one
+   * would have.
    */
   readonly retain: () => void;
 }
 
 export const profileReloadHandoff = {
   /**
-   * Restores what still decodes from this session's handoff. Reading clears any handoff, so one
-   * that no longer decodes affects only the reload that read it unless it is retained.
+   * Restores what still decodes from this session's handoff. Reading clears any handoff, so one that no longer decodes affects only the reload that read it
+   * unless it is retained.
    */
   capture: (sessionKey: string): ProfileReloadCapture | undefined => {
     const slot = readEnvelope();
     deleteEnvelope();
-    if (
-      slot?.value === undefined ||
-      !isProfileReloadSessionKey(sessionKey) ||
-      decodeEnvelopeSessionKey(slot.value)?.sessionKey !== sessionKey
-    )
+    if (slot?.value === undefined || !isProfileReloadSessionKey(sessionKey) || decodeEnvelopeSessionKey(slot.value)?.sessionKey !== sessionKey)
       return undefined;
-    return {
-      restore: decodeSessionProfileRestore(decodeEnvelope(slot.value)?.seed),
-      retain: () => writeEnvelope(slot),
-    };
+    return { restore: decodeSessionProfileRestore(decodeEnvelope(slot.value)?.seed), retain: () => writeEnvelope(slot) };
   },
   publish: (sessionKey: string, seed: SessionProfileOverrideSeed): void => {
     try {
@@ -103,44 +75,27 @@ export const profileReloadHandoff = {
       }
       const decodedSeed = decodeSessionProfileOverrideSeed(seed);
       if (!decodedSeed?.baseline) return;
-      writeEnvelope({
-        value: Object.freeze({
-          version: 2,
-          sessionKey,
-          seed: decodedSeed,
-        } satisfies ProfileReloadEnvelope),
-      });
+      writeEnvelope({ value: Object.freeze({ version: 2, sessionKey, seed: decodedSeed } satisfies ProfileReloadEnvelope) });
     } catch {}
   },
   clear: deleteEnvelope,
 };
 
 const listed = (items: ReadonlyArray<string>): string =>
-  Arr.isReadonlyArrayNonEmpty(items) && items.length > 1
-    ? `${Arr.join(Arr.dropRight(items, 1), ", ")} and ${Arr.lastNonEmpty(items)}`
-    : Arr.join(items, "");
+  Arr.isReadonlyArrayNonEmpty(items) && items.length > 1 ? `${Arr.join(Arr.dropRight(items, 1), ", ")} and ${Arr.lastNonEmpty(items)}` : Arr.join(items, "");
 
 /** The user's notice naming the session settings a reload couldn't keep. */
 export const sessionRestoreNotice = (resets: SessionProfileRestoreResets): string => {
   if (resets.unreadable)
     return "Subagents couldn't read this session's settings after reload, so they use the saved configuration with writer routes read-only and nesting limits at their minimum.";
   const reset = [
-    ...(resets.routes.length === PROFILE_IDS.length
-      ? ["profile routes"]
-      : Arr.map(resets.routes, (profile) => `${profile} route`)),
+    ...(resets.routes.length === PROFILE_IDS.length ? ["profile routes"] : Arr.map(resets.routes, (profile) => `${profile} route`)),
     ...(resets.profileSet ? ["profile set"] : []),
     ...(resets.delegation ? ["delegation mode"] : []),
   ];
   const notices: string[] = [];
-  if (reset.length > 0)
-    notices.push(`Subagents reset this session's ${listed(reset)} to the saved configuration.`);
-  if (resets.readOnly.length > 0)
-    notices.push(
-      `The ${listed(resets.readOnly)} ${resets.readOnly.length === 1 ? "route stays" : "routes stay"} read-only.`,
-    );
-  if (resets.nesting)
-    notices.push(
-      "Invalid session nesting limits were brought within their bounds or set to their minimum.",
-    );
+  if (reset.length > 0) notices.push(`Subagents reset this session's ${listed(reset)} to the saved configuration.`);
+  if (resets.readOnly.length > 0) notices.push(`The ${listed(resets.readOnly)} ${resets.readOnly.length === 1 ? "route stays" : "routes stay"} read-only.`);
+  if (resets.nesting) notices.push("Invalid session nesting limits were brought within their bounds or set to their minimum.");
   return Arr.join(notices, " ");
 };

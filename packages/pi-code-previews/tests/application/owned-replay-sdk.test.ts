@@ -6,10 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { registerCodePreviewReplay } from "../../index";
-import {
-  CodePreviewPresentationOwner,
-  createCodePreviewRendererResolver,
-} from "../../src/application/tool-renderers";
+import { CodePreviewPresentationOwner, createCodePreviewRendererResolver } from "../../src/application/tool-renderers";
 import { step } from "../support/effect-test";
 import { offlineModels, scopedSession } from "../support/sdk-session";
 import { quietLoader, quietSettings } from "pi-cosmic-core/testing/sdk";
@@ -53,30 +50,18 @@ it.live(
             name: "code-previews",
             factory: (pi) => {
               const owner = new CodePreviewPresentationOwner();
-              pi.registerToolRenderer(
-                createCodePreviewRendererResolver(pi, () => owner, new Set()),
-              );
+              pi.registerToolRenderer(createCodePreviewRendererResolver(pi, () => owner, new Set()));
               pi.on("session_shutdown", () => owner.retire());
             },
           },
           {
             name: "fixture-owner",
             factory: (pi) => {
-              pi.registerCommand("fixture-owner", {
-                description: "Ownership anchor",
-                handler: () => Promise.resolve(),
-              });
-              const replay = registerCodePreviewReplay(pi, {
-                command: "fixture-owner",
-                tools: [tool.name],
-              });
+              pi.registerCommand("fixture-owner", { description: "Ownership anchor", handler: () => Promise.resolve() });
+              const replay = registerCodePreviewReplay(pi, { command: "fixture-owner", tools: [tool.name] });
               pi.on("session_start", () => {
                 try {
-                  pi.registerTool(
-                    replay.shell(tool, {
-                      compactSummary: () => ({ subject: "OWNED_SUMMARY", outcome: "returned" }),
-                    }),
-                  );
+                  pi.registerTool(replay.shell(tool, { compactSummary: () => ({ subject: "OWNED_SUMMARY", outcome: "returned" }) }));
                   replay.publish();
                 } finally {
                   replay.finishStartup();
@@ -90,44 +75,30 @@ it.live(
       const session = yield* scopedSession({ cwd: directory, models, settings, loader });
       setPlainPreviewSettings({ toolCallCollapsedStyle: "compact" });
       const historyRow = () => {
-        const renderers = session.extensionRunner.resolveToolRenderers(tool.name, () =>
-          session.getToolDefinition(tool.name),
-        );
+        const renderers = session.extensionRunner.resolveToolRenderers(tool.name, () => session.getToolDefinition(tool.name));
         return hostToolRow(tool.name, { input: "FULL_INPUT" }, renderers, {
           cwd: directory,
-          result: {
-            content: [{ type: "text", text: "FULL_OUTPUT recovery /tmp/receipt.txt" }],
-            isError: false,
-          },
+          result: { content: [{ type: "text", text: "FULL_OUTPUT recovery /tmp/receipt.txt" }], isError: false },
         });
       };
       let retained = historyRow();
       assert.ok(!Fn.pipe(Arr.join(retained.render(160), "\n"), Str.includes("OWNED_SUMMARY")));
       const errors: string[] = [];
-      yield* step(() =>
-        session.bindExtensions({ mode: "print", onError: (error) => errors.push(error.error) }),
-      );
+      yield* step(() => session.bindExtensions({ mode: "print", onError: (error) => errors.push(error.error) }));
       assert.ok(Fn.pipe(Arr.join(retained.render(160), "\n"), Str.includes("OWNED_SUMMARY")));
       const active = session.getActiveToolNames();
       const callable = session.getCallableToolNames();
-      const originalSource = findOrUndefined(
-        session.getAllTools(),
-        (entry) => entry.name === tool.name,
-      )?.sourceInfo;
+      const originalSource = findOrUndefined(session.getAllTools(), (entry) => entry.name === tool.name)?.sourceInfo;
       yield* step(() =>
         session.reload({
           beforeSessionStart: () => {
             retained = historyRow();
-            assert.ok(
-              !Fn.pipe(Arr.join(retained.render(160), "\n"), Str.includes("OWNED_SUMMARY")),
-            );
+            assert.ok(!Fn.pipe(Arr.join(retained.render(160), "\n"), Str.includes("OWNED_SUMMARY")));
           },
         }),
       );
       assert.ok(Fn.pipe(Arr.join(retained.render(160), "\n"), Str.includes("OWNED_SUMMARY")));
-      const [expanded, , reexpanded] = Arr.map([true, false, true], (state) =>
-        drawToolRow(retained, state, 160),
-      );
+      const [expanded, , reexpanded] = Arr.map([true, false, true], (state) => drawToolRow(retained, state, 160));
       for (const text of [expanded!, reexpanded!]) {
         assert.ok(Fn.pipe(text, Str.includes("FULL_OUTPUT recovery /tmp/receipt.txt")));
         assert.ok(Fn.pipe(text, Str.includes("FULL_INPUT")));

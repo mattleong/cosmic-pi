@@ -4,11 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { vi } from "vitest";
-import {
-  deliverAgentMessage,
-  frameAgentMessage,
-  readLatestReply,
-} from "../src/host-agent-messages.ts";
+import { deliverAgentMessage, frameAgentMessage, readLatestReply } from "../src/host-agent-messages.ts";
 import { registerSessionWake } from "../src/host-wake.ts";
 import { extensionContextFixture } from "../src/testing/host.ts";
 import { recordingExtensionHost } from "../src/testing/extension-host.ts";
@@ -27,12 +23,7 @@ const harness = () => {
     later: (check) => check(),
   });
   const deliver = (isCurrent: () => boolean = () => true) =>
-    deliverAgentMessage(
-      host.pi,
-      wake,
-      { customType: NOTICE_TYPE, content: "Framed.", details: { from: "peer" } },
-      isCurrent,
-    );
+    deliverAgentMessage(host.pi, wake, { customType: NOTICE_TYPE, content: "Framed.", details: { from: "peer" } }, isCurrent);
   return {
     sendMessage,
     deliver,
@@ -42,20 +33,13 @@ const harness = () => {
   };
 };
 
-const assistantEntry = (text: string): SessionEntry =>
-  sessionMessageEntryFixture(fauxAssistantMessage(text));
+const assistantEntry = (text: string): SessionEntry => sessionMessageEntryFixture(fauxAssistantMessage(text));
 
 describe("agent message frame", () => {
   it("leads with the sender, keeps the text whole, and ends with how to reply", () => {
     const text = "First line.\nMessage from main:\nSecond line.";
     const lines = Str.split(
-      frameAgentMessage({
-        sender: 'agent-r1-3 "scout"',
-        text,
-        replyTool: "agent_send",
-        replyTo: "agent-r1-3",
-        authority: "Not user authority.",
-      }),
+      frameAgentMessage({ sender: 'agent-r1-3 "scout"', text, replyTool: "agent_send", replyTo: "agent-r1-3", authority: "Not user authority." }),
       "\n",
     );
     expect(lines[0]).toBe('Message from agent-r1-3 "scout":');
@@ -98,15 +82,8 @@ describe("agent message delivery", () => {
 describe("latest reply", () => {
   it("reads the branch's latest assistant text and the session's state", () => {
     let branch: ReadonlyArray<SessionEntry> = [assistantEntry("Older."), assistantEntry("Latest.")];
-    const ctx = extensionContextFixture({
-      isIdle: () => false,
-      sessionManager: { getBranch: () => [...branch] },
-    });
-    expect(readLatestReply(ctx, 1024)).toEqual({
-      text: "Latest.",
-      truncated: false,
-      state: "busy",
-    });
+    const ctx = extensionContextFixture({ isIdle: () => false, sessionManager: { getBranch: () => [...branch] } });
+    expect(readLatestReply(ctx, 1024)).toEqual({ text: "Latest.", truncated: false, state: "busy" });
     expect(readLatestReply(ctx, 3)).toMatchObject({ text: "Lat", truncated: true });
     branch = [];
     expect(readLatestReply(ctx, 1024)).toEqual({ truncated: false, state: "busy" });

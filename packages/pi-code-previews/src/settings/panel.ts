@@ -6,26 +6,15 @@ import * as Arr from "effect/Array";
 import { isCodePreviewSettingKey, type CodePreviewSettings } from "../config/schema";
 import { cloneCodePreviewSettings, codePreviewSettings } from "../config/state";
 import { updateSetting } from "../config/values";
-import {
-  CodePreviewSettingsSuperseded,
-  flushSettingsSaveQueue,
-  formatSettingsSaveError,
-  queueSettingsReset,
-  queueSettingsSave,
-  type LoadSettingsOptions,
-} from "../config/store";
+import * as Config from "../config/store";
 import { initializeShiki } from "../syntax/shiki";
 import { createSettingsCategoryItems } from "./ui/index";
 
 type SettingKey = keyof CodePreviewSettings;
 
-const isSettingsSuperseded = Schema.is(CodePreviewSettingsSuperseded);
+const isSettingsSuperseded = Schema.is(Config.CodePreviewSettingsSuperseded);
 
-function copySetting<K extends SettingKey>(
-  target: Pick<CodePreviewSettings, K>,
-  source: Pick<CodePreviewSettings, K>,
-  key: K,
-): void {
+function copySetting<K extends SettingKey>(target: Pick<CodePreviewSettings, K>, source: Pick<CodePreviewSettings, K>, key: K): void {
   target[key] = source[key];
 }
 
@@ -33,7 +22,7 @@ interface SettingsListControllerOptions {
   theme?: Theme;
   notify: (message: string, level: "info" | "warning") => void;
   done: () => void;
-  loadOptions: LoadSettingsOptions;
+  loadOptions: Config.LoadSettingsOptions;
   isCurrent?: () => boolean;
   effects?: SettingsPanelSaveEffects;
 }
@@ -41,24 +30,24 @@ interface SettingsListControllerOptions {
 interface SettingsPanelSaveEffects {
   readonly queueSave: (
     settings: CodePreviewSettings,
-    options: LoadSettingsOptions,
+    options: Config.LoadSettingsOptions,
     previous: CodePreviewSettings,
     editedKeys?: readonly (keyof CodePreviewSettings)[],
   ) => Promise<void>;
-  readonly queueReset: (options: LoadSettingsOptions) => Promise<void>;
+  readonly queueReset: (options: Config.LoadSettingsOptions) => Promise<void>;
   readonly initializeSyntax: (theme: CodePreviewSettings["shikiTheme"]) => Promise<void>;
 }
 
 const liveSettingsPanelSaveEffects: SettingsPanelSaveEffects = {
-  queueSave: queueSettingsSave,
-  queueReset: queueSettingsReset,
+  queueSave: Config.queueSettingsSave,
+  queueReset: Config.queueSettingsReset,
   initializeSyntax: initializeShiki,
 };
 
 export function persistSettingsChange(
   settings: CodePreviewSettings,
   previous: CodePreviewSettings,
-  loadOptions: LoadSettingsOptions,
+  loadOptions: Config.LoadSettingsOptions,
   effects: SettingsPanelSaveEffects = liveSettingsPanelSaveEffects,
   isCurrent: () => boolean = Fn.constTrue,
   editedKeys?: readonly (keyof CodePreviewSettings)[],
@@ -92,17 +81,12 @@ export function createCodePreviewSettingsModel({
   const pendingEdits = new Map<SettingKey, number>();
   const sync = (list: SettingsList) => {
     if (!isCurrent()) return;
-    for (const item of createSettingsCategoryItems(() => draftSettings, Fn.constVoid))
-      list.updateValue(item.id, item.currentValue);
+    for (const item of createSettingsCategoryItems(() => draftSettings, Fn.constVoid)) list.updateValue(item.id, item.currentValue);
   };
   // Saves may settle out of admission order, so each settlement rebases the draft on the canonical
   // settings rather than trusting whichever save happened to be admitted last.
-  const settle = (
-    list: SettingsList,
-    settled: (key: SettingKey, pendingRevision: number) => boolean,
-  ) => {
-    for (const [key, pendingRevision] of pendingEdits)
-      if (settled(key, pendingRevision)) pendingEdits.delete(key);
+  const settle = (list: SettingsList, settled: (key: SettingKey, pendingRevision: number) => boolean) => {
+    for (const [key, pendingRevision] of pendingEdits) if (settled(key, pendingRevision)) pendingEdits.delete(key);
     const rebased = cloneCodePreviewSettings(codePreviewSettings);
     for (const key of pendingEdits.keys()) copySetting(rebased, draftSettings, key);
     draftSettings = rebased;
@@ -123,8 +107,7 @@ export function createCodePreviewSettingsModel({
         if (!isCurrent()) return undefined;
         // The reset superseded every earlier panel edit, whichever order they settle in.
         settle(list, (_key, pendingRevision) => pendingRevision < changeRevision);
-        if (codePreviewSettings.shikiTheme !== previous.shikiTheme)
-          void effects.initializeSyntax(codePreviewSettings.shikiTheme).catch(() => undefined);
+        if (codePreviewSettings.shikiTheme !== previous.shikiTheme) void effects.initializeSyntax(codePreviewSettings.shikiTheme).catch(() => undefined);
         notify("Code Previews settings restored to defaults", "info");
         return undefined;
       });
@@ -135,21 +118,9 @@ export function createCodePreviewSettingsModel({
       for (const edited of editedKeys) pendingEdits.set(edited, changeRevision);
       sync(list);
       // An explicit assignment is an edit even when a stale draft already shows the same value.
-      saved = persistSettingsChange(
-        next,
-        previous,
-        loadOptions,
-        effects,
-        isCurrent,
-        editedKeys,
-      ).finally(() => {
+      saved = persistSettingsChange(next, previous, loadOptions, effects, isCurrent, editedKeys).finally(() => {
         if (!isCurrent()) return;
-        settle(list, (pending, pendingRevision) =>
-          Arr.some(
-            editedKeys,
-            (edited) => edited === pending && pendingRevision === changeRevision,
-          ),
-        );
+        settle(list, (pending, pendingRevision) => Arr.some(editedKeys, (edited) => edited === pending && pendingRevision === changeRevision));
       });
     }
     void saved.catch((cause: unknown) => {
@@ -157,7 +128,7 @@ export function createCodePreviewSettingsModel({
       if (id === "resetToDefaults") settle(list, () => false);
       // A later panel change to the same setting already saved the user's newest value.
       if (revision !== changeRevision && isSettingsSuperseded(cause)) return;
-      notify(formatSettingsSaveError(cause, loadOptions.projectCwd ?? ""), "warning");
+      notify(Config.formatSettingsSaveError(cause, loadOptions.projectCwd ?? ""), "warning");
     });
   };
   const routeBoundChange = (id: string, value: string): void => {
@@ -173,7 +144,7 @@ export function createCodePreviewSettingsModel({
       handleSettingChange(list, id, value);
     },
     onCancel: () => {
-      void flushSettingsSaveQueue()
+      void Config.flushSettingsSaveQueue()
         .catch(() => undefined)
         .finally(done);
     },

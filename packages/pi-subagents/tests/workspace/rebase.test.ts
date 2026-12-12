@@ -41,10 +41,7 @@ test("rebases onto current parent files, keeping conflict markers for the writer
   yield* writeFile(path.join(root, "src/a.ts"), "a\nparent\nc\n");
   yield* writeFile(path.join(root, "src/b.ts"), "parent b\n");
   const rebased = yield* service.rebase(target);
-  expect(rebased).toEqual({
-    reappliedPaths: ["src/a.ts", "src/gone.ts", "src/new.ts"],
-    conflictedPaths: ["src/a.ts"],
-  });
+  expect(rebased).toEqual({ reappliedPaths: ["src/a.ts", "src/gone.ts", "src/new.ts"], conflictedPaths: ["src/a.ts"] });
   const conflicted = yield* readText(handle.cwd, "src/a.ts");
   expect(conflicted).toContain("<<<<<<<");
   expect(conflicted).toContain("parent");
@@ -83,12 +80,10 @@ test("refuses a rebase the three-way merge can't run, leaving the worker and rec
   expect(yield* preparedTrees(path.dirname(handle.cwd))).toEqual([]);
 });
 
-const artifactOf = (agent: string, handle: WorkspaceHandle) =>
-  path.join(registryOf(agent), handle.workspaceId);
+const artifactOf = (agent: string, handle: WorkspaceHandle) => path.join(registryOf(agent), handle.workspaceId);
 
 /** Runs `effect` while `spy` is installed, restoring it however `effect` ends. */
-const spied = <A, E, R>(spy: { mockRestore: () => void }, effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())));
+const spied = <A, E, R>(spy: { mockRestore: () => void }, effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())));
 
 const ioFailure = () => Promise.reject(Object.assign(new Error("injected"), { code: "EIO" }));
 
@@ -163,10 +158,7 @@ const expectWorkerRestored = (handle: WorkspaceHandle) =>
 
 test("restores the worker when saving the rebuilt record fails past the trial", function* (service, root, agent) {
   const { handle, revision, before } = yield* rebaseScenario(service, root);
-  yield* spied(
-    failRecordSave(artifactOf(agent, handle), { matches: isRebuilt, failRename: true }),
-    failureOf(service.rebase(workspaceTarget(handle))),
-  );
+  yield* spied(failRecordSave(artifactOf(agent, handle), { matches: isRebuilt, failRename: true }), failureOf(service.rebase(workspaceTarget(handle))));
   yield* expectWorkerRestored(handle);
   const record = yield* service.inspect(workspaceTarget(handle));
   expect(unstamped(record)).toEqual(before);
@@ -187,11 +179,7 @@ test("puts the previous record back before restoring when the rebuilt one landed
 test("keeps the rebuilt worker when its record landed and the previous one can't be put back", function* (service, root, agent) {
   const { handle, before } = yield* rebaseScenario(service, root);
   yield* spied(
-    failRecordSave(artifactOf(agent, handle), {
-      matches: isRebuilt,
-      failSync: true,
-      failLaterRenames: (text) => !isRebuilt(text),
-    }),
+    failRecordSave(artifactOf(agent, handle), { matches: isRebuilt, failSync: true, failLaterRenames: (text) => !isRebuilt(text) }),
     failureOf(service.rebase(workspaceTarget(handle))),
   );
   const record = yield* service.inspect(workspaceTarget(handle));
@@ -219,10 +207,7 @@ test("names the rebase-worker ref when restoring the worker fails, and it holds 
   });
   const failure = yield* spied(
     gitSpy,
-    spied(
-      failRecordSave(artifact, { matches: isRebuilt, failRename: true }),
-      failureOf(service.rebase(workspaceTarget(handle))),
-    ),
+    spied(failRecordSave(artifact, { matches: isRebuilt, failRename: true }), failureOf(service.rebase(workspaceTarget(handle)))),
   );
   expect(resets).toBe(2);
   const ref = `refs/pi/workspaces/${handle.workspaceId}/rebase-worker`;

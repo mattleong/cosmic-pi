@@ -6,9 +6,7 @@ import { JsonDocumentStore } from "../../src/platform/json-document.ts";
 import { JsonDocumentLock } from "../../src/platform/json-document-lock.ts";
 
 /** Leaves exclusion to the store's in-process serialization, for fake file systems. */
-export const inProcessDocumentLock = Layer.succeed(JsonDocumentLock, {
-  withLock: (_documentPath, effect) => effect,
-});
+export const inProcessDocumentLock = Layer.succeed(JsonDocumentLock, { withLock: (_documentPath, effect) => effect });
 
 const decodeCount = Schema.decodeUnknownOption(Schema.Finite);
 
@@ -18,13 +16,7 @@ export const incrementDocumentCount = (documentPath: string) =>
     store.modifyObject(documentPath, (document) =>
       Effect.succeed({
         value: undefined,
-        document: {
-          ...document,
-          count: Option.match(decodeCount(document.count), {
-            onNone: () => 1,
-            onSome: (count) => count + 1,
-          }),
-        },
+        document: { ...document, count: Option.match(decodeCount(document.count), { onNone: () => 1, onSome: (count) => count + 1 }) },
       }),
     ),
   );

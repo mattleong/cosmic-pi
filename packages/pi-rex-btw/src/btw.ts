@@ -20,10 +20,7 @@ const makeRexBtw = Effect.fn("RexBtw.make")(function* (input: RexBtwInput) {
   const panes: string[] = [];
   const gate = yield* Semaphore.make(1);
 
-  const splitBeside = Effect.fn("RexBtw.splitBeside")(function* (
-    anchorBlockId: string,
-    request: BtwRequest,
-  ) {
+  const splitBeside = Effect.fn("RexBtw.splitBeside")(function* (anchorBlockId: string, request: BtwRequest) {
     const anchor = { callerBlockId: input.callerBlockId, anchorBlockId };
     const columns = yield* rex.paneColumns(anchor);
     const { shell, extensionPath, agentDirectory } = input;
@@ -58,8 +55,6 @@ const makeRexBtw = Effect.fn("RexBtw.make")(function* (input: RexBtwInput) {
   return { open };
 });
 
-export class RexBtw extends Context.Service<RexBtw>()("pi-rex-btw/btw/RexBtw", {
-  make: makeRexBtw,
-}) {
+export class RexBtw extends Context.Service<RexBtw>()("pi-rex-btw/btw/RexBtw", { make: makeRexBtw }) {
   static readonly layer = (input: RexBtwInput) => Layer.effect(this, makeRexBtw(input));
 }

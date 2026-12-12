@@ -13,20 +13,11 @@ import { withoutRelayMarker } from "./support/extension.ts";
 import { makeTuiHost, waitMounted } from "./support/host.ts";
 import { installedCodemodeSession } from "./support/installed-session.ts";
 import { nativeCodemodeSession } from "./support/native-codemode-session.ts";
-import {
-  acquireService,
-  asyncRequest,
-  keyedRequest,
-  submitted as submittedOutcome,
-} from "./support/questionnaire.ts";
+import { acquireService, asyncRequest, keyedRequest, submitted as submittedOutcome } from "./support/questionnaire.ts";
 
 const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-const decodeScripted = Schema.decodeUnknownSync(
-  Schema.Struct({ requestId: Schema.String, refusal: Schema.String, status: Schema.String }),
-);
-const decodeInstalled = Schema.decodeUnknownSync(
-  Schema.Struct({ reached: Schema.Boolean, refusal: Schema.String, status: Schema.String }),
-);
+const decodeScripted = Schema.decodeUnknownSync(Schema.Struct({ requestId: Schema.String, refusal: Schema.String, status: Schema.String }));
+const decodeInstalled = Schema.decodeUnknownSync(Schema.Struct({ reached: Schema.Boolean, refusal: Schema.String, status: Schema.String }));
 const literal = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const output = (text: string) => {
   const line = findOrUndefined(Str.split(text, "\n"), Str.startsWith("WORKFLOW_RESULT "));
@@ -34,12 +25,7 @@ const output = (text: string) => {
   return decodeOutput(Fn.pipe(line!, Str.slice("WORKFLOW_RESULT ".length)));
 };
 const print = (expression: string) => `text('WORKFLOW_RESULT ' + JSON.stringify(${expression}));`;
-const submitted = submittedOutcome({
-  key: "choice",
-  kind: "choices",
-  values: ["a"],
-  labels: ["A"],
-});
+const submitted = submittedOutcome({ key: "choice", kind: "choices", values: ["a"], labels: ["A"] });
 
 // Opens every questionnaire; "choice" settles with `answer`, any other key stays open.
 const answeringService = (answer: Deferred.Deferred<AskUserOutcome>, seen: string[]) =>
@@ -62,9 +48,7 @@ describe("native scripted questionnaire boundary", () => {
         const host = makeTuiHost();
         const h = yield* installedCodemodeSession(host.ctx.ui);
         // The tools are there for the model, so the script's failures below come from the boundary.
-        expect(h.session.getActiveToolNames()).toEqual(
-          expect.arrayContaining(["ask_user", "ask_user_async", "ask_user_async_control"]),
-        );
+        expect(h.session.getActiveToolNames()).toEqual(expect.arrayContaining(["ask_user", "ask_user_async", "ask_user_async_control"]));
         const running = yield* h
           .run(
             `
@@ -141,15 +125,11 @@ describe("native scripted questionnaire boundary", () => {
         expect(status).toBe("pending");
 
         // The refused await left the questionnaire open for the model to await directly.
-        const awaiting = yield* h
-          .call("ask_user_async_control", { action: "await", requestId })
-          .pipe(Effect.forkScoped);
+        const awaiting = yield* h.call("ask_user_async_control", { action: "await", requestId }).pipe(Effect.forkScoped);
         yield* Deferred.succeed(answer, submitted);
         const awaited = yield* Fiber.join(awaiting);
         expect(awaited.isError, awaited.text).toBe(false);
-        expect(awaited.message.details).toMatchObject({
-          requests: [{ requestId, status: "submitted", outcome: submitted }],
-        });
+        expect(awaited.message.details).toMatchObject({ requests: [{ requestId, status: "submitted", outcome: submitted }] });
 
         const cancelling = yield* h.run(`
           const admitted = await tools.ask_user_async(${literal({ ...asyncRequest, ...keyedRequest("later") })});

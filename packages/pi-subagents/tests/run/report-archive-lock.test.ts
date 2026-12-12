@@ -11,30 +11,15 @@ import { ReportArchiveError, type ReportArchive } from "../../src/boundary/repor
 import { REPORT_SAVE_DEADLINE_MILLIS } from "../../src/run/limits.ts";
 import type { RunNotificationDelivery } from "../../src/run/notification-delivery.ts";
 import { view } from "../fixtures/run-view.ts";
-import {
-  gatedReportArchive,
-  makeRunContext,
-  runningAssignment,
-  runRecordFixture,
-  quietDelivery,
-  testSettlement,
-} from "./fixtures/run-context.ts";
+import { gatedReportArchive, makeRunContext, runningAssignment, runRecordFixture, quietDelivery, testSettlement } from "./fixtures/run-context.ts";
 import { yieldTurns } from "./fixtures/service-harness.ts";
 
-const fixture = (
-  archive: ReportArchive,
-  delivery: RunNotificationDelivery = quietDelivery,
-  overrides: Parameters<typeof makeRunContext>[0] = {},
-) =>
+const fixture = (archive: ReportArchive, delivery: RunNotificationDelivery = quietDelivery, overrides: Parameters<typeof makeRunContext>[0] = {}) =>
   Effect.gen(function* () {
     const context = yield* makeRunContext(overrides);
     const settlement = testSettlement(context, { delivery, archiveReport: archive });
-    const record = yield* runRecordFixture({
-      view: view({ state: "running" }),
-      assignment: runningAssignment(1),
-    });
-    const settle = (text: string) =>
-      settlement.runSettledFromBackend(record, 1, { stopReason: "stop", text });
+    const record = yield* runRecordFixture({ view: view({ state: "running" }), assignment: runningAssignment(1) });
+    const settle = (text: string) => settlement.runSettledFromBackend(record, 1, { stopReason: "stop", text });
     return { context, record, settle, settlement };
   });
 
@@ -92,9 +77,7 @@ describe("report files saved during settlement", () => {
 
       const settling = yield* Effect.forkChild(settle("Final report."));
       yield* Deferred.await(gate.entered);
-      const interrupting = yield* Effect.forkChild(Fiber.interrupt(settling), {
-        startImmediately: true,
-      });
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(settling), { startImmediately: true });
       yield* Deferred.succeed(gate.release, undefined);
       yield* Fiber.join(interrupting);
 
@@ -111,8 +94,7 @@ describe("report files saved during settlement", () => {
       const removed = yield* Deferred.make<void>();
       const { context, record, settle } = yield* fixture({
         ...gate.archive,
-        discard: (file) =>
-          gate.archive.discard(file).pipe(Effect.andThen(Deferred.succeed(removed, undefined))),
+        discard: (file) => gate.archive.discard(file).pipe(Effect.andThen(Deferred.succeed(removed, undefined))),
       });
 
       const settling = yield* Effect.forkChild(settle("Final report."));
@@ -139,10 +121,7 @@ describe("report files saved during settlement", () => {
       const gate = yield* gatedReportArchive;
       const ownerScope = yield* Scope.make();
       // Removal yields as a real one does, so the scope's close can't finish it in passing.
-      const archive: ReportArchive = {
-        ...gate.archive,
-        discard: (file) => Effect.yieldNow.pipe(Effect.andThen(gate.archive.discard(file))),
-      };
+      const archive: ReportArchive = { ...gate.archive, discard: (file) => Effect.yieldNow.pipe(Effect.andThen(gate.archive.discard(file))) };
       const { record, settle } = yield* fixture(archive, quietDelivery, { ownerScope });
 
       const settling = yield* Effect.forkChild(settle("Final report."));
@@ -200,11 +179,7 @@ describe("report files saved during settlement", () => {
       const queued: Array<string | undefined> = [];
       const { record, settle } = yield* fixture(
         gate.archive,
-        {
-          ...quietDelivery,
-          insertCompletionLocked: (_record, completion) =>
-            void queued.push(completion.reportArchive?.path),
-        },
+        { ...quietDelivery, insertCompletionLocked: (_record, completion) => void queued.push(completion.reportArchive?.path) },
         { publish: Effect.die("projection publish failed") },
       );
 
@@ -218,35 +193,26 @@ describe("report files saved during settlement", () => {
     }),
   );
 
-  it.effect(
-    "settles without a file, logs a redacted warning, and removes nothing on failure",
-    () => {
-      const warnings: Array<string> = [];
-      const logger = Logger.make((options) => {
-        const entry = Logger.formatStructured.log(options);
-        if (entry.level === "WARN") warnings.push(JSON.stringify(entry));
+  it.effect("settles without a file, logs a redacted warning, and removes nothing on failure", () => {
+    const warnings: Array<string> = [];
+    const logger = Logger.make((options) => {
+      const entry = Logger.formatStructured.log(options);
+      if (entry.level === "WARN") warnings.push(JSON.stringify(entry));
+    });
+    return Effect.gen(function* () {
+      const discarded: Array<string> = [];
+      const { record, settle } = yield* fixture({
+        save: () => Effect.fail(ReportArchiveError.make({ reason: "write_failed", message: "/private/report/path" })),
+        discard: (file) => Effect.sync(() => void discarded.push(file.path)),
       });
-      return Effect.gen(function* () {
-        const discarded: Array<string> = [];
-        const { record, settle } = yield* fixture({
-          save: () =>
-            Effect.fail(
-              ReportArchiveError.make({ reason: "write_failed", message: "/private/report/path" }),
-            ),
-          discard: (file) => Effect.sync(() => void discarded.push(file.path)),
-        });
 
-        yield* settle("Final report.");
+      yield* settle("Final report.");
 
-        expect(record.view).toMatchObject({ state: "completed", finalText: "Final report." });
-        expect(record.view.reportArchive).toBeUndefined();
-        expect(discarded).toEqual([]);
-        expect(warnings).toHaveLength(1);
-        expect(warnings[0]).not.toContain("/private/report/path");
-      }).pipe(
-        Effect.provide(Logger.layer([logger])),
-        Effect.provideService(References.MinimumLogLevel, "All"),
-      );
-    },
-  );
+      expect(record.view).toMatchObject({ state: "completed", finalText: "Final report." });
+      expect(record.view.reportArchive).toBeUndefined();
+      expect(discarded).toEqual([]);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).not.toContain("/private/report/path");
+    }).pipe(Effect.provide(Logger.layer([logger])), Effect.provideService(References.MinimumLogLevel, "All"));
+  });
 });

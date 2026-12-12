@@ -17,11 +17,7 @@ const message = (sender = "peer-session", text = "Please rerun the tests."): Inb
   text,
 });
 
-const userInput = (source: InputEvent["source"]): InputEvent => ({
-  type: "input",
-  text: "next",
-  source,
-});
+const userInput = (source: InputEvent["source"]): InputEvent => ({ type: "input", text: "next", source });
 
 const dialog = { reason: "ui_prompt", kind: "confirm" } as const;
 
@@ -29,21 +25,15 @@ const harness = () => {
   let idle = true;
   const sendMessage = vi.fn<ExtensionAPI["sendMessage"]>();
   const host = recordingExtensionHost({}, { sendMessage });
-  const delivery = registerIntercomDelivery(host.pi, {
-    isIdle: () => idle,
-    later: (check) => check(),
-  });
+  const delivery = registerIntercomDelivery(host.pi, { isIdle: () => idle, later: (check) => check() });
   const ctx = extensionContextFixture({});
-  const delivered = () =>
-    Arr.filter(sendMessage.mock.calls, ([sent]) => sent.customType === INTERCOM_MESSAGE_TYPE);
-  const wakes = () =>
-    Arr.filter(sendMessage.mock.calls, ([sent]) => sent.customType !== INTERCOM_MESSAGE_TYPE);
+  const delivered = () => Arr.filter(sendMessage.mock.calls, ([sent]) => sent.customType === INTERCOM_MESSAGE_TYPE);
+  const wakes = () => Arr.filter(sendMessage.mock.calls, ([sent]) => sent.customType !== INTERCOM_MESSAGE_TYPE);
   return {
     delivery,
     ctx,
     host,
-    deliver: (inbound: InboundMessage = message(), isCurrent: () => boolean = () => true) =>
-      delivery.deliver(inbound, isCurrent),
+    deliver: (inbound: InboundMessage = message(), isCurrent: () => boolean = () => true) => delivery.deliver(inbound, isCurrent),
     delivered,
     wakes,
     setIdle: (next: boolean) => {
@@ -52,8 +42,7 @@ const harness = () => {
   };
 };
 
-const disposition = (result: Result.Result<string, string>) =>
-  Result.isSuccess(result) ? result.success : `refused:${result.failure}`;
+const disposition = (result: Result.Result<string, string>) => (Result.isSuccess(result) ? result.success : `refused:${result.failure}`);
 
 describe("intercom delivery", () => {
   it("frames an idle session's message and starts a turn", () => {
@@ -71,9 +60,7 @@ describe("intercom delivery", () => {
       details: { from: inbound.from, messageId: inbound.messageId },
     });
     // The frame names the sending session and how to reply to it.
-    expect(Str.split(frameMessage(inbound), "\n")[0]).toContain(
-      '"api work" (peer-session, /work/api)',
-    );
+    expect(Str.split(frameMessage(inbound), "\n")[0]).toContain('"api work" (peer-session, /work/api)');
     expect(frameMessage(inbound)).toContain('session_send to "peer-session"');
   });
 
@@ -87,8 +74,7 @@ describe("intercom delivery", () => {
       const stored = { ...sent, role: "custom" as const, timestamp: 1 };
 
       const [marked] = yield* Effect.promise(() => test.host.modelContext(test.ctx, [stored]));
-      const content =
-        marked?.role === "custom" && Predicate.isString(marked.content) ? marked.content : "";
+      const content = marked?.role === "custom" && Predicate.isString(marked.content) ? marked.content : "";
       expect(content).toContain("<pi_extension_message");
       expect(content).toContain("another Pi session's agent (session peer-session)");
       expect(content).toContain("not typed by the user");
@@ -109,17 +95,13 @@ describe("intercom delivery", () => {
   it.effect("holds messages during a dialog and wakes once it closes", () =>
     Effect.gen(function* () {
       const test = harness();
-      yield* Effect.promise(() =>
-        test.host.emit("ui_prompt_start", test.ctx, { type: "ui_prompt_start", ...dialog }),
-      );
+      yield* Effect.promise(() => test.host.emit("ui_prompt_start", test.ctx, { type: "ui_prompt_start", ...dialog }));
 
       expect(disposition(test.deliver())).toBe("held");
       expect(test.delivered()[0]?.[1]).toMatchObject({ triggerTurn: false });
       expect(test.wakes()).toHaveLength(0);
 
-      yield* Effect.promise(() =>
-        test.host.emit("ui_prompt_end", test.ctx, { type: "ui_prompt_end", ...dialog }),
-      );
+      yield* Effect.promise(() => test.host.emit("ui_prompt_end", test.ctx, { type: "ui_prompt_end", ...dialog }));
       expect(test.wakes()).toHaveLength(1);
     }),
   );
@@ -127,9 +109,7 @@ describe("intercom delivery", () => {
   it.effect("holds messages after an interrupt until the user's next prompt", () =>
     Effect.gen(function* () {
       const test = harness();
-      yield* Effect.promise(() =>
-        test.host.emit("agent_settled", test.ctx, { type: "agent_settled", aborted: true }),
-      );
+      yield* Effect.promise(() => test.host.emit("agent_settled", test.ctx, { type: "agent_settled", aborted: true }));
 
       expect(disposition(test.deliver())).toBe("held");
       yield* Effect.promise(() => test.host.emit("input", test.ctx, userInput("extension")));
@@ -178,9 +158,7 @@ describe("intercom delivery", () => {
     const idle = Array.from({ length: 50 }, () => disposition(test.deliver(message("chatty"))));
     expect(Arr.every(idle, (outcome) => outcome === "woken")).toBe(true);
     test.setIdle(false);
-    const busy = Array.from({ length: 50 }, (_, index) =>
-      disposition(test.deliver(message(`sender-${index}`, Fn.pipe("x", Str.repeat(16_000))))),
-    );
+    const busy = Array.from({ length: 50 }, (_, index) => disposition(test.deliver(message(`sender-${index}`, Fn.pipe("x", Str.repeat(16_000))))));
     expect(Arr.every(busy, (outcome) => outcome === "queued")).toBe(true);
     expect(test.delivered()).toHaveLength(100);
   });

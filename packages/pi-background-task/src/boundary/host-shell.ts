@@ -11,8 +11,8 @@ const setting = (read: (settings: SettingsManager) => string | undefined, pi: Ex
   }, undefined);
 
 /**
- * Pi's shell settings as its bash tool reads them, with `~` expanded in the shell path. Each is
- * read on its own, so one that can't be read leaves the other in effect.
+ * Pi's shell settings as its bash tool reads them, with `~` expanded in the shell path. Each is read on its own, so one that can't be read leaves the other in
+ * effect.
  */
 export const readHostShellSettings = (pi: ExtensionAPI): HostShellSettings => {
   const shellPath = setting((settings) => settings.getShellPath(), pi);

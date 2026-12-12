@@ -3,59 +3,32 @@ import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
-import {
-  MAX_AGENT_TARGETS,
-  MAX_MAIN_READ_CHARS,
-  MAX_RUN_READ_CHARS,
-} from "../run/agent-messaging.ts";
-import {
-  MAX_CONTACT_TEXT_CHARS,
-  MAX_LIFECYCLE_TARGET_RUNS,
-  MAX_OUTCOME_FILE_PATH_CHARS,
-  MAX_OUTCOME_PREVIEW_CHARS,
-  MAX_PROTOCOL_ID_CHARS,
-  MAX_START_BATCH,
-  MAX_TARGET_RUNS,
-} from "../run/limits.ts";
+import { MAX_AGENT_TARGETS, MAX_MAIN_READ_CHARS, MAX_RUN_READ_CHARS } from "../run/agent-messaging.ts";
+import * as Limits from "../run/limits.ts";
 import { FAILED_START_CLEANUP_DISPOSITIONS, SUBAGENT_RUN_STATES } from "../run/model.ts";
 import { MAX_NAME_CHARS } from "../run/state.ts";
 import { AGENT_TOOL_NAME, SUBAGENT_TOOL_NAME } from "../run/tool-policy.ts";
-import {
-  AgentNameSchema,
-  MAX_FAILURE_CODE_CHARS,
-  ModelOverrideCardSchema,
-  NonEmptyText,
-  ProfileIdSchema,
-  RunCleanupSchema,
-  WriteIntentSchema,
-} from "./details-schema.ts";
+import * as Details from "./details-schema.ts";
 import { ModelsContractFields } from "./discovery-contract-schema.ts";
 import type { ActionFailureDisposition } from "./outcome.ts";
 import { AWAIT_UNTIL, LIFECYCLE_ACTIONS } from "./schema.ts";
 
 /**
- * A target's report text without a file, error, question, and warnings are previews, so each
- * target stays bounded; agent_read returns the rest, and a read's status carries them whole.
+ * A target's report text without a file, error, question, and warnings are previews, so each target stays bounded; agent_read returns the rest, and a read's
+ * status carries them whole.
  */
-export const MAX_CONTRACT_PREVIEW_CHARS = MAX_OUTCOME_PREVIEW_CHARS;
+export const MAX_CONTRACT_PREVIEW_CHARS = Limits.MAX_OUTCOME_PREVIEW_CHARS;
 export const MAX_CONTRACT_MESSAGE_CHARS = 1_024;
 export const MAX_CONTRACT_TASK_CHARS = 256;
 export const MAX_CONTRACT_MODEL_CHARS = 256;
 export const MAX_CONTRACT_TOOL_NAME_CHARS = 128;
 
-const FAILURE_DISPOSITIONS = [
-  "unconfirmed",
-  "failed",
-] as const satisfies ReadonlyArray<ActionFailureDisposition>;
+const FAILURE_DISPOSITIONS = ["unconfirmed", "failed"] as const satisfies ReadonlyArray<ActionFailureDisposition>;
 
-const count = Schema.Number.check(
-  Schema.isInt(),
-  Schema.isGreaterThanOrEqualTo(0),
-  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
-);
-const RunIdSchema = NonEmptyText(MAX_PROTOCOL_ID_CHARS);
-const RunIdsSchema = Schema.Array(RunIdSchema).check(Schema.isMaxLength(MAX_TARGET_RUNS));
-const NameSchema = NonEmptyText(MAX_NAME_CHARS);
+const count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER));
+const RunIdSchema = Details.NonEmptyText(Limits.MAX_PROTOCOL_ID_CHARS);
+const RunIdsSchema = Details.boundedArray(RunIdSchema, Limits.MAX_TARGET_RUNS);
+const NameSchema = Details.NonEmptyText(MAX_NAME_CHARS);
 const StateSchema = Schema.Literals(SUBAGENT_RUN_STATES);
 const UntilSchema = Schema.Literals(AWAIT_UNTIL);
 
@@ -73,22 +46,13 @@ const WITHHELD_REPORT_STATUSES = [
 
 const WithheldReportSchema = Schema.Struct({ status: Schema.Literals(WITHHELD_REPORT_STATUSES) });
 /** The private file holding an assignment's report; `complete` is false past the 1 MiB archive cap. */
-const ReportFileFields = {
-  path: NonEmptyText(MAX_OUTCOME_FILE_PATH_CHARS),
-  chars: count,
-  lines: count,
-  complete: Schema.Boolean,
-};
+const ReportFileFields = Details.archiveFields(Limits.MAX_OUTCOME_FILE_PATH_CHARS, count);
 const ReportSchema = Schema.Union([
   // Delivering a report hands over its file; the parent reads the report from it.
   Schema.Struct({ status: Schema.Literal("delivered"), ...ReportFileFields }),
   // Only a report whose file couldn't be saved arrives inline, as a preview cut when `truncated`;
   // agent_read returns the retained report.
-  Schema.Struct({
-    status: Schema.Literal("delivered"),
-    text: NonEmptyText(MAX_CONTRACT_PREVIEW_CHARS),
-    truncated: Schema.Boolean,
-  }),
+  Schema.Struct({ status: Schema.Literal("delivered"), text: Details.NonEmptyText(MAX_CONTRACT_PREVIEW_CHARS), truncated: Schema.Boolean }),
   WithheldReportSchema,
 ]);
 
@@ -96,91 +60,68 @@ const attentionSchema = (questionChars: number) =>
   Schema.Union([
     Schema.Struct({ kind: Schema.Literal("question-unavailable") }),
     Schema.Struct({ kind: Schema.Literal("paused") }),
-    Schema.Struct({ kind: Schema.Literal("question"), message: NonEmptyText(questionChars) }),
+    Schema.Struct({ kind: Schema.Literal("question"), message: Details.NonEmptyText(questionChars) }),
   ]);
 /** A question's preview; its notice delivers the whole question. */
 const AttentionSchema = attentionSchema(MAX_CONTRACT_PREVIEW_CHARS);
 
 /**
- * A running run's stall sign when the result was produced, in whole seconds: a tool open for 5
- * minutes, 3 failed tools in a row, or 2 minutes without activity. Elapsed time alone doesn't show
- * that a run is stuck, and a sign never ends a wait.
+ * A running run's stall sign when the result was produced, in whole seconds: a tool open for 5 minutes, 3 failed tools in a row, or 2 minutes without activity.
+ * Elapsed time alone doesn't show that a run is stuck, and a sign never ends a wait.
  */
 const StallSchema = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("tool-open"),
-    tool: NonEmptyText(MAX_CONTRACT_TOOL_NAME_CHARS),
-    seconds: count,
-  }),
+  Schema.Struct({ kind: Schema.Literal("tool-open"), tool: Details.NonEmptyText(MAX_CONTRACT_TOOL_NAME_CHARS), seconds: count }),
   Schema.Struct({ kind: Schema.Literal("failing-tools"), count }),
   Schema.Struct({ kind: Schema.Literal("idle"), seconds: count }),
 ]);
 
 const FailureSchema = Schema.Struct({
   disposition: Schema.Literals(FAILURE_DISPOSITIONS),
-  code: Schema.optionalKey(NonEmptyText(MAX_FAILURE_CODE_CHARS)),
-  message: NonEmptyText(MAX_CONTRACT_MESSAGE_CHARS),
+  code: Schema.optionalKey(Details.NonEmptyText(Details.MAX_FAILURE_CODE_CHARS)),
+  message: Details.NonEmptyText(MAX_CONTRACT_MESSAGE_CHARS),
 });
+
+const RoleFields = { profile: Schema.optionalKey(Details.ProfileIdSchema), agent: Schema.optionalKey(Details.AgentNameSchema) };
+const RunFields = { runId: RunIdSchema, name: NameSchema, ...RoleFields, state: StateSchema };
+const IntentFields = { writeIntent: Details.WriteIntentSchema, modelOverride: Schema.optionalKey(Details.ModelOverrideCardSchema) };
 
 /** `detailChars` bounds the question, warnings, and error: previews, or a read's whole text. */
 const runTargetFields = <Report extends Schema.Top>(report: Report, detailChars: number) => ({
-  runId: RunIdSchema,
-  name: NameSchema,
-  profile: Schema.optionalKey(ProfileIdSchema),
-  agent: Schema.optionalKey(AgentNameSchema),
-  state: StateSchema,
+  ...RunFields,
   finished: Schema.Boolean,
-  writeIntent: WriteIntentSchema,
-  modelOverride: Schema.optionalKey(ModelOverrideCardSchema),
+  ...IntentFields,
   parentActionRequired: Schema.Boolean,
   writerCleanupQuarantined: Schema.optionalKey(Schema.Boolean),
   attention: Schema.optionalKey(attentionSchema(detailChars)),
   stall: Schema.optionalKey(StallSchema),
-  warnings: Schema.Array(
-    Schema.Struct({
-      source: Schema.optionalKey(Schema.Literals(["child", "system"])),
-      message: NonEmptyText(detailChars),
-    }),
-  ).check(Schema.isMaxLength(2)),
-  error: Schema.optionalKey(NonEmptyText(detailChars)),
+  warnings: Schema.Array(Schema.Struct({ source: Schema.optionalKey(Schema.Literals(["child", "system"])), message: Details.NonEmptyText(detailChars) })).check(
+    Schema.isMaxLength(2),
+  ),
+  error: Schema.optionalKey(Details.NonEmptyText(detailChars)),
   /** The saved failure when `error` is a cut preview. */
   errorFile: Schema.optionalKey(Schema.Struct(ReportFileFields)),
   report,
 });
 
 const RunTargetSchema = Schema.Struct(runTargetFields(ReportSchema, MAX_CONTRACT_PREVIEW_CHARS));
-/**
- * A read's status, the detail surface, carries the whole pending question, both retained warnings,
- * and the error, plus the run's cleanup evidence.
- */
+/** A read's status, the detail surface, carries the whole pending question, both retained warnings, and the error, plus the run's cleanup evidence. */
 const ReadStatusSchema = Schema.Struct({
-  ...runTargetFields(WithheldReportSchema, MAX_CONTACT_TEXT_CHARS),
-  cleanup: Schema.optionalKey(RunCleanupSchema),
+  ...runTargetFields(WithheldReportSchema, Limits.MAX_CONTACT_TEXT_CHARS),
+  cleanup: Schema.optionalKey(Details.RunCleanupSchema),
 });
-const RunTargetsSchema = Schema.Array(RunTargetSchema).check(Schema.isMaxLength(MAX_TARGET_RUNS));
+const RunTargetsSchema = Details.boundedArray(RunTargetSchema, Limits.MAX_TARGET_RUNS);
 
 const StartContractSchema = Schema.Struct({
   ...envelope(SUBAGENT_TOOL_NAME.start),
   outcome: Schema.Literals(["started", "partial", "failed"]),
   launches: Schema.Array(
     Schema.Union([
-      Schema.Struct({
-        index: count,
-        status: Schema.Literal("started"),
-        runId: RunIdSchema,
-        name: NameSchema,
-        profile: Schema.optionalKey(ProfileIdSchema),
-        agent: Schema.optionalKey(AgentNameSchema),
-        state: StateSchema,
-        writeIntent: WriteIntentSchema,
-        modelOverride: Schema.optionalKey(ModelOverrideCardSchema),
-      }),
+      Schema.Struct({ index: count, status: Schema.Literal("started"), ...RunFields, ...IntentFields }),
       Schema.Struct({
         index: count,
         status: Schema.Literal("failed"),
         name: Schema.optionalKey(NameSchema),
-        profile: Schema.optionalKey(ProfileIdSchema),
-        agent: Schema.optionalKey(AgentNameSchema),
+        ...RoleFields,
         failure: FailureSchema,
         admittedRun: Schema.optionalKey(
           Schema.Struct({
@@ -189,12 +130,12 @@ const StartContractSchema = Schema.Struct({
             /** The saved failure, when it is longer than its preview. */
             errorFile: Schema.optionalKey(Schema.Struct(ReportFileFields)),
             /** A preview of the run's folded child and system warnings. */
-            warning: Schema.optionalKey(NonEmptyText(MAX_CONTRACT_PREVIEW_CHARS)),
+            warning: Schema.optionalKey(Details.NonEmptyText(MAX_CONTRACT_PREVIEW_CHARS)),
           }),
         ),
       }),
     ]),
-  ).check(Schema.isMaxLength(MAX_START_BATCH)),
+  ).check(Schema.isMaxLength(Limits.MAX_START_BATCH)),
 });
 
 // One struct rather than a union per outcome: Pi's codemode summarizes an object result's fields,
@@ -202,24 +143,13 @@ const StartContractSchema = Schema.Struct({
 // every variant's top-level field names, repeating shared fields and hiding nested ones.
 const AwaitContractSchema = Schema.Struct({
   ...envelope(SUBAGENT_TOOL_NAME.await),
-  outcome: Schema.Literals([
-    "finished",
-    "attention",
-    "message",
-    "cancelled",
-    "timed_out",
-    "user_input",
-  ]),
+  outcome: Schema.Literals(["finished", "attention", "message", "cancelled", "timed_out", "user_input"]),
   until: UntilSchema,
   requestedRunIds: RunIdsSchema,
   /** An ended wait (cancelled, timed out, or user input) withholds every report. */
   targets: RunTargetsSchema,
   /** Distinct senders of the first `MAX_TARGET_RUNS` agent messages delivered during the wait. */
-  messagesFrom: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ id: RunIdSchema, name: NameSchema })).check(
-      Schema.isMaxLength(MAX_TARGET_RUNS),
-    ),
-  ),
+  messagesFrom: Schema.optionalKey(Details.boundedArray(Schema.Struct({ id: RunIdSchema, name: NameSchema }), Limits.MAX_TARGET_RUNS)),
   /** Only on an ended wait. */
   unobservedRunIds: Schema.optionalKey(RunIdsSchema),
   /** Only on an ended wait. */
@@ -232,31 +162,17 @@ const LifecycleContractSchema = Schema.Struct({
   outcome: Schema.Literals(["succeeded", "partial", "failed"]),
   results: Schema.Array(
     Schema.Union([
-      Schema.Struct({
-        requestedRunId: RunIdSchema,
-        status: Schema.Literal("succeeded"),
-        target: RunTargetSchema,
-      }),
-      Schema.Struct({
-        requestedRunId: RunIdSchema,
-        status: Schema.Literal("failed"),
-        failure: FailureSchema,
-      }),
+      Schema.Struct({ requestedRunId: RunIdSchema, status: Schema.Literal("succeeded"), target: RunTargetSchema }),
+      Schema.Struct({ requestedRunId: RunIdSchema, status: Schema.Literal("failed"), failure: FailureSchema }),
     ]),
-  ).check(Schema.isMaxLength(MAX_LIFECYCLE_TARGET_RUNS)),
+  ).check(Schema.isMaxLength(Limits.MAX_LIFECYCLE_TARGET_RUNS)),
 });
 
-const ModelsContractSchema = Schema.Struct({
-  ...envelope(SUBAGENT_TOOL_NAME.models),
-  ...ModelsContractFields,
-});
+const ModelsContractSchema = Schema.Struct({ ...envelope(SUBAGENT_TOOL_NAME.models), ...ModelsContractFields });
 
-const AgentIdsSchema = Schema.Array(RunIdSchema).check(Schema.isMaxLength(MAX_AGENT_TARGETS));
+const AgentIdsSchema = Details.boundedArray(RunIdSchema, MAX_AGENT_TARGETS);
 const MainStateSchema = Schema.Literals(["idle", "busy"]);
-const AgentTextFields = {
-  textStatus: Schema.Literals(["text", "none"]),
-  truncated: Schema.Boolean,
-};
+const AgentTextFields = { textStatus: Schema.Literals(["text", "none"]), truncated: Schema.Boolean };
 
 // A listing's entry: `main` or a run in the root tree, parents before children.
 const AgentListEntrySchema = Schema.Struct({
@@ -267,10 +183,9 @@ const AgentListEntrySchema = Schema.Struct({
   parentId: Schema.optionalKey(RunIdSchema),
   depth: Schema.optionalKey(count),
   /** The run's model and effort, such as `provider/model:high`. */
-  model: Schema.optionalKey(NonEmptyText(MAX_CONTRACT_MODEL_CHARS)),
-  profile: Schema.optionalKey(ProfileIdSchema),
-  agent: Schema.optionalKey(AgentNameSchema),
-  writeIntent: Schema.optionalKey(WriteIntentSchema),
+  model: Schema.optionalKey(Details.NonEmptyText(MAX_CONTRACT_MODEL_CHARS)),
+  ...RoleFields,
+  writeIntent: Schema.optionalKey(Details.WriteIntentSchema),
   /** A worktree writer's private tree; its proposal is applied with `agent_worktree`. */
   worktree: Schema.optionalKey(
     Schema.Struct({
@@ -281,7 +196,7 @@ const AgentListEntrySchema = Schema.Struct({
   ),
   attention: Schema.optionalKey(AttentionSchema),
   stall: Schema.optionalKey(StallSchema),
-  task: Schema.optionalKey(NonEmptyText(MAX_CONTRACT_TASK_CHARS)),
+  task: Schema.optionalKey(Details.NonEmptyText(MAX_CONTRACT_TASK_CHARS)),
   self: Schema.Boolean,
 });
 
@@ -291,7 +206,7 @@ const AgentMainReadSchema = Schema.Struct({
   name: NameSchema,
   state: Schema.Union([MainStateSchema, Schema.Literal("unavailable")]),
   ...AgentTextFields,
-  text: Schema.optionalKey(NonEmptyText(MAX_MAIN_READ_CHARS)),
+  text: Schema.optionalKey(Details.NonEmptyText(MAX_MAIN_READ_CHARS)),
 });
 
 const AgentRunReadSchema = Schema.Struct({
@@ -300,7 +215,7 @@ const AgentRunReadSchema = Schema.Struct({
   name: NameSchema,
   state: StateSchema,
   ...AgentTextFields,
-  text: Schema.optionalKey(NonEmptyText(MAX_RUN_READ_CHARS)),
+  text: Schema.optionalKey(Details.NonEmptyText(MAX_RUN_READ_CHARS)),
   source: Schema.optionalKey(Schema.Literals(["assistant", "report", "error"])),
   /** A finished run's saved report; `text` is the copy it retained, cut when `truncated`. */
   reportFile: Schema.optionalKey(Schema.Struct(ReportFileFields)),
@@ -314,9 +229,7 @@ const AgentRunReadSchema = Schema.Struct({
 const AgentReadContractSchema = Schema.Struct({
   ...envelope(AGENT_TOOL_NAME.read),
   view: Schema.Literals(["list", "read"]),
-  agents: Schema.Array(
-    Schema.Union([AgentListEntrySchema, AgentMainReadSchema, AgentRunReadSchema]),
-  ),
+  agents: Schema.Array(Schema.Union([AgentListEntrySchema, AgentMainReadSchema, AgentRunReadSchema])),
   missingIds: AgentIdsSchema,
 });
 
@@ -329,17 +242,14 @@ export const CONTRACT_SCHEMAS = {
 } as const;
 
 export type SubagentContractTool = keyof typeof CONTRACT_SCHEMAS;
-export type SubagentContract<Tool extends SubagentContractTool = SubagentContractTool> =
-  (typeof CONTRACT_SCHEMAS)[Tool]["Type"];
+export type SubagentContract<Tool extends SubagentContractTool = SubagentContractTool> = (typeof CONTRACT_SCHEMAS)[Tool]["Type"];
 export type SubagentStartContract = SubagentContract<typeof SUBAGENT_TOOL_NAME.start>;
 export type SubagentAwaitContract = SubagentContract<typeof SUBAGENT_TOOL_NAME.await>;
 export type SubagentLifecycleContract = SubagentContract<typeof SUBAGENT_TOOL_NAME.lifecycle>;
 export type SubagentModelsContract = SubagentContract<typeof SUBAGENT_TOOL_NAME.models>;
 export type AgentReadContract = SubagentContract<typeof AGENT_TOOL_NAME.read>;
 export type AgentListContractEntry = typeof AgentListEntrySchema.Type;
-export type AgentReadContractEntry =
-  | typeof AgentMainReadSchema.Type
-  | typeof AgentRunReadSchema.Type;
+export type AgentReadContractEntry = typeof AgentMainReadSchema.Type | typeof AgentRunReadSchema.Type;
 export type ContractRunTarget = typeof RunTargetSchema.Type;
 export type ContractReadStatus = typeof ReadStatusSchema.Type;
 export type ContractReport = typeof ReportSchema.Type;
@@ -354,18 +264,13 @@ export type ContractLifecycleAction = SubagentLifecycleContract["action"];
 const STRICT_PARSE_OPTIONS = { errors: "first", onExcessProperty: "error" } as const;
 
 export const SubagentContractSchema = Schema.Union(Rec.values(CONTRACT_SCHEMAS));
-export const encodeSubagentContract = Schema.encodeSync(
-  Schema.toCodecJson(SubagentContractSchema),
-  STRICT_PARSE_OPTIONS,
-);
+export const encodeSubagentContract = Schema.encodeSync(Schema.toCodecJson(SubagentContractSchema), STRICT_PARSE_OPTIONS);
 
 export const isSubagentContractTool = Schema.is(Schema.Literals(Rec.keys(CONTRACT_SCHEMAS)));
 
 export const decodeSubagentContract = <Tool extends SubagentContractTool>(tool: Tool) => {
   const schema: (typeof CONTRACT_SCHEMAS)[Tool] = CONTRACT_SCHEMAS[tool];
-  return Fn.flow(
-    decodeUnknownOrUndefined(schema, STRICT_PARSE_OPTIONS),
-    (decoded): SubagentContract<Tool> | undefined =>
-      decoded === undefined ? undefined : freezeSnapshot(decoded),
+  return Fn.flow(decodeUnknownOrUndefined(schema, STRICT_PARSE_OPTIONS), (decoded): SubagentContract<Tool> | undefined =>
+    decoded === undefined ? undefined : freezeSnapshot(decoded),
   );
 };

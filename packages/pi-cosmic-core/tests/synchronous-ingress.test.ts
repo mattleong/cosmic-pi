@@ -1,10 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import {
-  makeSynchronousIngress,
-  type SynchronousIngress,
-} from "../src/coordination/synchronous-ingress.ts";
+import { makeSynchronousIngress, type SynchronousIngress } from "../src/coordination/synchronous-ingress.ts";
 import { capturedTelemetrySnapshot, makeCapturedLogger, yieldUntil } from "../testing.ts";
 
 it.effect("drains accepted values in offer order and reports dropped overflow", () =>
@@ -15,11 +12,7 @@ it.effect("drains accepted values in offer order and reports dropped overflow", 
       overflow: "drop",
       handle: (value) => Effect.sync(() => void values.push(value)),
     });
-    const offered = yield* Effect.sync(() => [
-      ingress.offer(1),
-      ingress.offer(2),
-      ingress.offer(3),
-    ]);
+    const offered = yield* Effect.sync(() => [ingress.offer(1), ingress.offer(2), ingress.offer(3)]);
     expect(offered).toEqual(["accepted", "accepted", "dropped"]);
     yield* yieldUntil(() => values.length >= 2);
     expect(values).toEqual([1, 2]);
@@ -71,42 +64,29 @@ it.effect("keeps the latest coalesced value behind already queued work", () =>
 
 for (const trigger of ["scope", "shutdown"] as const) {
   for (const active of [false, true]) {
-    it.effect(
-      `${trigger} closure interrupts ${active ? "an active handler" : "an idle worker"}`,
-      () =>
-        Effect.gen(function* () {
-          const started = yield* Deferred.make<void>();
-          const interrupted = yield* Deferred.make<void>();
-          const create = makeSynchronousIngress<number, never>({
-            capacity: 1,
-            overflow: "drop",
-            handle: () =>
-              active
-                ? Deferred.succeed(started, undefined).pipe(
-                    Effect.andThen(Effect.never),
-                    Effect.ensuring(Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid)),
-                  )
-                : Effect.void,
-          });
-          const begin = (ingress: SynchronousIngress<number>) =>
+    it.effect(`${trigger} closure interrupts ${active ? "an active handler" : "an idle worker"}`, () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
+        const create = makeSynchronousIngress<number, never>({
+          capacity: 1,
+          overflow: "drop",
+          handle: () =>
             active
-              ? Effect.sync(() => expect(ingress.offer(1)).toBe("accepted")).pipe(
-                  Effect.andThen(Deferred.await(started)),
+              ? Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.ensuring(Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid)),
                 )
-              : Effect.yieldNow;
-          const ingress = yield* trigger === "scope"
-            ? Effect.scoped(create.pipe(Effect.tap(begin)))
-            : create.pipe(
-                Effect.tap((created) =>
-                  begin(created).pipe(
-                    Effect.andThen(created.shutdown),
-                    Effect.andThen(created.shutdown),
-                  ),
-                ),
-              );
-          if (active) yield* Deferred.await(interrupted);
-          expect(ingress.offer(2)).toBe("closed");
-        }),
+              : Effect.void,
+        });
+        const begin = (ingress: SynchronousIngress<number>) =>
+          active ? Effect.sync(() => expect(ingress.offer(1)).toBe("accepted")).pipe(Effect.andThen(Deferred.await(started))) : Effect.yieldNow;
+        const ingress = yield* trigger === "scope"
+          ? Effect.scoped(create.pipe(Effect.tap(begin)))
+          : create.pipe(Effect.tap((created) => begin(created).pipe(Effect.andThen(created.shutdown), Effect.andThen(created.shutdown))));
+        if (active) yield* Deferred.await(interrupted);
+        expect(ingress.offer(2)).toBe("closed");
+      }),
     );
   }
 }
@@ -120,11 +100,7 @@ it.effect("logs a cause-free diagnostic for handler defects and keeps the worker
       capacity: 4,
       overflow: "drop",
       handle: (value) =>
-        value === 1
-          ? Deferred.succeed(poisonSeen, undefined).pipe(
-              Effect.andThen(Effect.die("ingress-poison")),
-            )
-          : Deferred.succeed(healthyDone, undefined),
+        value === 1 ? Deferred.succeed(poisonSeen, undefined).pipe(Effect.andThen(Effect.die("ingress-poison"))) : Deferred.succeed(healthyDone, undefined),
     });
     expect(ingress.offer(1)).toBe("accepted");
     yield* Deferred.await(poisonSeen);

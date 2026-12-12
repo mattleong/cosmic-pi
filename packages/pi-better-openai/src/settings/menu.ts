@@ -9,10 +9,7 @@ import { redactDiagnosticValue } from "pi-cosmic-core/security";
 import { formatDuration } from "pi-cosmic-core/display";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { type SettingsOptionDescriptor } from "pi-cosmic-core/settings-completion";
-import {
-  openSettingsList,
-  type SettingsSession,
-} from "pi-cosmic-ui/boundary/host-settings-command";
+import { openSettingsList, type SettingsSession } from "pi-cosmic-ui/boundary/host-settings-command";
 import { OwnedSurfaceOutcome } from "pi-cosmic-ui/boundary/host-surface";
 import { TextPanelComponent } from "pi-cosmic-ui/manager/panel";
 import {
@@ -21,12 +18,7 @@ import {
   settingsItemsFromDescriptors,
   type SettingsSurfaceItem,
 } from "pi-cosmic-ui/manager/settings-surface";
-import {
-  COMPACTION_SETTING_DESCRIPTORS,
-  FAST_SETTING_DESCRIPTORS,
-  imageSettingDescriptors,
-  USAGE_SETTING_DESCRIPTORS,
-} from "../config/options.ts";
+import { COMPACTION_SETTING_DESCRIPTORS, FAST_SETTING_DESCRIPTORS, imageSettingDescriptors, USAGE_SETTING_DESCRIPTORS } from "../config/options.ts";
 import type { ResolvedConfig } from "../config/schema.ts";
 import { settingsSummary } from "../fast/controller.ts";
 import { OpenAIConfigService } from "../config/store.ts";
@@ -45,20 +37,12 @@ export function openOpenAISettingsMenu(
   session: SettingsSession<ResolvedConfig>,
   options: SettingsControllerOptions,
   isCurrent: () => boolean,
-  fastEnabledDescriptor: Pick<
-    SettingsOptionDescriptor<ResolvedConfig>,
-    "id" | "label" | "values" | "description" | "currentValue"
-  >,
+  fastEnabledDescriptor: Pick<SettingsOptionDescriptor<ResolvedConfig>, "id" | "label" | "values" | "description" | "currentValue">,
   signal: AbortSignal | undefined,
 ) {
   const { run, fastProjection, diagnosticLines } = options;
   const readRedactedConfig = () =>
-    run(
-      OpenAIConfigService.use((service) => service.readConfigDocument).pipe(
-        Effect.map((value) => redactDiagnosticValue(value)),
-      ),
-      signal,
-    );
+    run(OpenAIConfigService.use((service) => service.readConfigDocument).pipe(Effect.map((value) => redactDiagnosticValue(value))), signal);
 
   return readRedactedConfig()
     .catch(() => ({}))
@@ -73,10 +57,7 @@ export function openOpenAISettingsMenu(
           () => [
             ...new Set(
               Arr.map(
-                Arr.filter(
-                  ctx.modelRegistry.getAll(),
-                  (model) => model.provider === "openai-codex",
-                ),
+                Arr.filter(ctx.modelRegistry.getAll(), (model) => model.provider === "openai-codex"),
                 (model) => model.id,
               ),
             ),
@@ -89,21 +70,14 @@ export function openOpenAISettingsMenu(
         ({ tui, theme }) => {
           let outerList: SettingsList | undefined;
           const textPanel = (title: string, lines: ReadonlyArray<string>, complete: () => void) =>
-            new TextPanelComponent({
-              theme,
-              title,
-              lines,
-              done: complete,
-              exit: "nested",
-            });
+            new TextPanelComponent({ theme, title, lines, done: complete, exit: "nested" });
           const diagnosticItems = (): SettingItem[] => [
             {
               id: "diagnostics",
               label: "Debug info",
               currentValue: "open",
               description: "Show Better OpenAI diagnostics.",
-              submenu: (_value, complete) =>
-                textPanel("Debug info", diagnosticLines(ctx), complete),
+              submenu: (_value, complete) => textPanel("Debug info", diagnosticLines(ctx), complete),
             },
             {
               id: "config.paths",
@@ -126,32 +100,21 @@ export function openOpenAISettingsMenu(
               label: "Redacted config",
               currentValue: "open",
               description: "Show the selected raw config with sensitive fields redacted.",
-              submenu: (_value, complete) =>
-                textPanel(
-                  "Redacted config",
-                  Str.split(JSON.stringify(redactedConfig, null, 2), "\n"),
-                  complete,
-                ),
+              submenu: (_value, complete) => textPanel("Redacted config", Str.split(JSON.stringify(redactedConfig, null, 2), "\n"), complete),
             },
           ];
           const fastGroup: MenuGroup = {
             id: "section.fast",
             label: "Fast mode",
-            description:
-              "Choose a service tier for supported OpenAI models, and remember the choice.",
-            items: () =>
-              settingsItemsFromDescriptors(
-                [fastEnabledDescriptor, ...FAST_SETTING_DESCRIPTORS],
-                cfg,
-              ),
+            description: "Choose a service tier for supported OpenAI models, and remember the choice.",
+            items: () => settingsItemsFromDescriptors([fastEnabledDescriptor, ...FAST_SETTING_DESCRIPTORS], cfg),
             summary: () => settingsSummary(ctx, MutableRef.get(fastProjection)),
           };
           const laterGroups: ReadonlyArray<MenuGroup> = [
             {
               id: "section.usage",
               label: "Usage",
-              description:
-                "How subscription usage refreshes. Footer visibility is in /cosmic-ui settings.",
+              description: "How subscription usage refreshes. Footer visibility is in /cosmic-ui settings.",
               items: () => settingsItemsFromDescriptors(USAGE_SETTING_DESCRIPTORS, cfg),
               summary: () => `refresh every ${formatDuration(cfg.usage.refreshIntervalMs)}`,
             },
@@ -160,10 +123,7 @@ export function openOpenAISettingsMenu(
               label: "Image tool",
               description: "Defaults for the openai_image tool and /openai image.",
               items: () => settingsItemsFromDescriptors(imageDescriptors, cfg),
-              summary: () =>
-                cfg.image.enabled
-                  ? `on · ${cfg.image.defaultModel} · ${cfg.image.outputFormat} to ${cfg.image.defaultSave}`
-                  : "off",
+              summary: () => (cfg.image.enabled ? `on · ${cfg.image.defaultModel} · ${cfg.image.outputFormat} to ${cfg.image.defaultSave}` : "off"),
             },
             {
               id: "section.diagnostics",
@@ -200,9 +160,7 @@ export function openOpenAISettingsMenu(
             invokeBestEffort(() => {
               if (!isCurrent()) return;
               cfg = session.config() ?? cfg;
-              if (outerList)
-                for (const section of sections())
-                  outerList.updateValue(section.id, section.currentValue);
+              if (outerList) for (const section of sections()) outerList.updateValue(section.id, section.currentValue);
               tui.requestRender();
             });
           // Rows reconcile from the saved config once a change settles, so `show` only marks a
@@ -235,8 +193,7 @@ export function openOpenAISettingsMenu(
             items: sections(),
             height: 8,
             // Group rows never reach here, so every change is a top-level setting row's.
-            onChange: (id: string, value: string) =>
-              void writeSetting(id, value).catch(() => reconcilePicker()),
+            onChange: (id: string, value: string) => void writeSetting(id, value).catch(() => reconcilePicker()),
             afterInput: () => invokeBestEffort(() => tui.requestRender()),
             onList: (list) => {
               outerList = list;

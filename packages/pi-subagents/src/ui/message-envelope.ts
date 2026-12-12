@@ -12,12 +12,8 @@ const Envelope = Schema.Struct({
 });
 
 /** A custom message as Pi hands it to a message renderer; its details are decoded by each owner. */
-export const decodeMessageEnvelope = Schema.decodeUnknownOption(Envelope, {
-  onExcessProperty: "ignore",
-});
+export const decodeMessageEnvelope = Schema.decodeUnknownOption(Envelope, { onExcessProperty: "ignore" });
 
 /** A message as its recipient received it, the expanded body of one without a display copy. */
-export const receivedMessageBody = (
-  theme: Pick<Theme, "fg">,
-  content: (typeof Envelope.Type)["content"],
-): Component => indentedBody(theme, new Text(stripTerminalControls(contentText(content)), 0, 0));
+export const receivedMessageBody = (theme: Pick<Theme, "fg">, content: (typeof Envelope.Type)["content"]): Component =>
+  indentedBody(theme, new Text(stripTerminalControls(contentText(content)), 0, 0));

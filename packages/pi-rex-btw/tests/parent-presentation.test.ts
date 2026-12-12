@@ -4,12 +4,7 @@ import { failureIssue, parentCompactSummary } from "../src/parent/presentation.t
 import type { ParentConversation } from "../src/parent/transcript.ts";
 
 const settled = (details: ParentConversation) =>
-  parentCompactSummary({
-    phase: "settled",
-    args: { messages: 15 },
-    result: { content: [], details },
-    context: renderContextFixture({}),
-  });
+  parentCompactSummary({ phase: "settled", args: { messages: 15 }, result: { content: [], details }, context: renderContextFixture({}) });
 
 describe("parent conversation row", () => {
   it("reads neutrally, whatever the conversation holds", () => {

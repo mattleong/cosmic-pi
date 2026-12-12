@@ -14,10 +14,7 @@ const textLines = (text: string): string[] => {
   return lines.length > 1 && lines.at(-1) === "" ? lines.slice(0, -1) : lines;
 };
 
-/**
- * Whether a diff shows every line of the given old and new texts, so listing those texts again
- * would only repeat it. Hidden context declines.
- */
+/** Whether a diff shows every line of the given old and new texts, so listing those texts again would only repeat it. Hidden context declines. */
 function diffShowsText(diff: string, before: readonly string[], after: readonly string[]): boolean {
   const shownBefore = new Set<string>();
   const shownAfter = new Set<string>();
@@ -29,16 +26,12 @@ function diffShowsText(diff: string, before: readonly string[], after: readonly 
     if (marker !== "+") shownBefore.add(text);
     if (marker !== "-") shownAfter.add(text);
   }
-  const covered = (texts: readonly string[], shown: ReadonlySet<string>) =>
-    Arr.every(texts, (text) => Arr.every(textLines(text), (line) => shown.has(line)));
+  const covered = (texts: readonly string[], shown: ReadonlySet<string>) => Arr.every(texts, (text) => Arr.every(textLines(text), (line) => shown.has(line)));
   return covered(before, shownBefore) && covered(after, shownAfter);
 }
 
 /** Whether an applied edit's diff shows every requested old and new line. */
-export function editDiffShowsOperations(
-  diff: string,
-  operations: readonly EditPreviewOperation[],
-): boolean {
+export function editDiffShowsOperations(diff: string, operations: readonly EditPreviewOperation[]): boolean {
   return (
     operations.length > 0 &&
     diffShowsText(

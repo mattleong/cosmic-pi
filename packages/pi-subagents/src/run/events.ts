@@ -5,29 +5,13 @@ import * as Str from "effect/String";
 import { sanitizeDiagnosticContent, sanitizeDiagnosticError } from "pi-cosmic-core/security";
 import type { BackendEvent, BackendHandle } from "../backend/model.ts";
 import { type SubagentError, SubagentProcessError, SubagentProtocolError } from "./errors.ts";
-import {
-  isInactiveRunRecord,
-  recordLatestAssistantText,
-  type RunRecord,
-  type StoredRunView,
-} from "./internal.ts";
+import { isInactiveRunRecord, recordLatestAssistantText, type RunRecord, type StoredRunView } from "./internal.ts";
 import type { SubagentRunView } from "./model.ts";
 import type { RunNotificationDelivery } from "./notification-delivery.ts";
 import type { RunProxyExecution } from "./proxy-execution.ts";
 import type { RunSettlement } from "./settlement.ts";
-import {
-  appendAssistantSessionEvent,
-  appendNoticeSessionEvent,
-  finishToolSessionEvent,
-  startToolSessionEvent,
-  userNotice,
-} from "./session-events.ts";
-import {
-  captureOutputText,
-  clipWithMarker,
-  MAX_ERROR_CHARS,
-  sanitizeDiagnosticText,
-} from "./state.ts";
+import { appendAssistantSessionEvent, appendNoticeSessionEvent, finishToolSessionEvent, startToolSessionEvent, userNotice } from "./session-events.ts";
+import { captureOutputText, clipWithMarker, MAX_ERROR_CHARS, sanitizeDiagnosticText } from "./state.ts";
 import { childWarningReport, recordRunWarning } from "./warnings.ts";
 import type { ChildWarningLogContract } from "../boundary/child-warning-log.ts";
 import { MAX_CONTACT_TEXT_CHARS, MAX_PARENT_MESSAGE_CHARS } from "./limits.ts";
@@ -38,11 +22,7 @@ const ACTIVITY_PUBLISH_INTERVAL_MILLIS = 1_000;
 
 /** A child's contact message is kept to the retained bound, saying how much was cut. */
 const retainedContactText = (message: string): string =>
-  clipWithMarker(
-    message,
-    MAX_CONTACT_TEXT_CHARS,
-    ` … [message cut to ${formatCount(MAX_CONTACT_TEXT_CHARS)} of ${formatCount(message.length)} characters]`,
-  );
+  clipWithMarker(message, MAX_CONTACT_TEXT_CHARS, ` … [message cut to ${formatCount(MAX_CONTACT_TEXT_CHARS)} of ${formatCount(message.length)} characters]`);
 
 interface RunEventDependencies {
   readonly settlement: RunSettlement;
@@ -53,14 +33,10 @@ interface RunEventDependencies {
   readonly recordChildWarning?: ChildWarningLogContract["record"] | undefined;
 }
 
-type HandledBackendEvent = Exclude<
-  BackendEvent,
-  { readonly type: "usage" | "proxy_request" | "proxy_cancel" }
->;
+type HandledBackendEvent = Exclude<BackendEvent, { readonly type: "usage" | "proxy_request" | "proxy_cancel" }>;
 
 export function backendEventHandler(dependencies: RunEventDependencies) {
-  const { settlement, allocateQuestionId, queueQuestionLocked, onProxyEvent, recordChildWarning } =
-    dependencies;
+  const { settlement, allocateQuestionId, queueQuestionLocked, onProxyEvent, recordChildWarning } = dependencies;
 
   // Runs after the warning reached the run's status, outside the run lock.
   const keepChildWarning = (run: SubagentRunView | undefined, warning: string) =>
@@ -70,56 +46,26 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
           Effect.catchDefect(() => Effect.logWarning("A subagent warning wasn't recorded.")),
         );
 
-  const mutateAt = (
-    record: RunRecord,
-    assignmentEpoch: number | undefined,
-    update: (view: StoredRunView, now: number) => StoredRunView | undefined,
-  ) =>
-    Clock.currentTimeMillis.pipe(
-      Effect.flatMap((now) =>
-        settlement.mutateEventView(record, assignmentEpoch, (view) => update(view, now)),
-      ),
-    );
+  const mutateAt = (record: RunRecord, assignmentEpoch: number | undefined, update: (view: StoredRunView, now: number) => StoredRunView | undefined) =>
+    Clock.currentTimeMillis.pipe(Effect.flatMap((now) => settlement.mutateEventView(record, assignmentEpoch, (view) => update(view, now))));
 
-  const handleContact = (
-    record: RunRecord,
-    envelope: Extract<BackendEvent, { readonly type: "supervisor_contact" }>,
-  ) => {
+  const handleContact = (record: RunRecord, envelope: Extract<BackendEvent, { readonly type: "supervisor_contact" }>) => {
     // A question keeps its line breaks: its notice and agent_read deliver it whole.
     const message = retainedContactText(
       envelope.kind === "question"
-        ? Str.trim(
-            sanitizeDiagnosticContent(envelope.message, {
-              maximumLength: MAX_PARENT_MESSAGE_CHARS,
-            }),
-          )
+        ? Str.trim(sanitizeDiagnosticContent(envelope.message, { maximumLength: MAX_PARENT_MESSAGE_CHARS }))
         : sanitizeDiagnosticError(envelope.message, { maximumLength: MAX_PARENT_MESSAGE_CHARS }),
     );
     const delivered = mutateAt(record, envelope.assignmentEpoch, (current, now) => {
       if (envelope.kind !== "question" && current.state === "paused") return undefined;
       if (envelope.kind === "progress")
-        return {
-          ...current,
-          progress: message,
-          lastActivityAt: now,
-          sessionEvents: appendNoticeSessionEvent(current.sessionEvents, "progress", message, now),
-        };
-      if (envelope.kind === "warning")
-        return {
-          ...current,
-          ...recordRunWarning(record, current.sessionEvents, "child", message, now),
-          lastActivityAt: now,
-        };
+        return { ...current, progress: message, lastActivityAt: now, sessionEvents: appendNoticeSessionEvent(current.sessionEvents, "progress", message, now) };
+      if (envelope.kind === "warning") return { ...current, ...recordRunWarning(record, current.sessionEvents, "child", message, now), lastActivityAt: now };
       if (current.state !== "running") return undefined;
       if (record.replyPendingRequestId === envelope.requestId) return undefined;
       record.replyPendingRequestId = undefined;
       const question = { questionId: allocateQuestionId(), requestId: envelope.requestId, message };
-      queueQuestionLocked(record, {
-        type: "question",
-        id: current.id,
-        name: record.launch.name,
-        ...question,
-      });
+      queueQuestionLocked(record, { type: "question", id: current.id, name: record.launch.name, ...question });
       return {
         ...current,
         state: "waiting_for_parent",
@@ -130,21 +76,13 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
     });
     // Only warnings are kept: they are the child's reports of problems with its task or
     // environment, while progress and questions are ordinary coordination.
-    return envelope.kind === "warning"
-      ? delivered.pipe(Effect.tap((run) => keepChildWarning(run, message)))
-      : delivered;
+    return envelope.kind === "warning" ? delivered.pipe(Effect.tap((run) => keepChildWarning(run, message))) : delivered;
   };
 
-  const handleAssistantMessage = (
-    record: RunRecord,
-    event: Extract<BackendEvent, { readonly type: "assistant_message" }>,
-  ) => {
+  const handleAssistantMessage = (record: RunRecord, event: Extract<BackendEvent, { readonly type: "assistant_message" }>) => {
     // Only the bounded text and its cut are kept: a report is recaptured from its settlement, so
     // no intermediate message needs a full copy.
-    const captured = captureOutputText({
-      text: event.text ?? "",
-      originalSize: event.originalSize,
-    });
+    const captured = captureOutputText({ text: event.text ?? "", originalSize: event.originalSize });
     const retained = captured && { text: captured.text, truncation: captured.truncation };
     const latestAssistantText = retained?.text;
     const replyModel = event.model;
@@ -154,29 +92,19 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
         ...current,
         ...(replyModel && !samePiModel(replyModel, current.model) && { model: replyModel }),
         lastActivityAt: now,
-        ...(latestAssistantText && {
-          sessionEvents: appendAssistantSessionEvent(
-            current.sessionEvents,
-            latestAssistantText,
-            now,
-          ),
-        }),
+        ...(latestAssistantText && { sessionEvents: appendAssistantSessionEvent(current.sessionEvents, latestAssistantText, now) }),
       };
     });
   };
 
-  const handleExit = (
-    record: RunRecord,
-    event: Extract<BackendEvent, { readonly type: "exit" }>,
-  ) => {
+  const handleExit = (record: RunRecord, event: Extract<BackendEvent, { readonly type: "exit" }>) => {
     const processFailure =
       record.backendFailure ??
       event.failure ??
       SubagentProcessError.make({
         operation: "run",
         message: sanitizeDiagnosticText(
-          Str.trim(event.diagnostic) ||
-            `Subagent process exited${event.exitCode === null ? "" : ` with code ${event.exitCode}`}.`,
+          Str.trim(event.diagnostic) || `Subagent process exited${event.exitCode === null ? "" : ` with code ${event.exitCode}`}.`,
           MAX_ERROR_CHARS,
         ),
       });
@@ -185,17 +113,10 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
       ? Effect.void
       : event.failure
         ? settlement.failRun(record, processFailure.message, processFailure)
-        : settlement.settle(
-            record,
-            "failed",
-            sanitizeDiagnosticText(processFailure.message, MAX_ERROR_CHARS),
-          );
+        : settlement.settle(record, "failed", sanitizeDiagnosticText(processFailure.message, MAX_ERROR_CHARS));
   };
 
-  const handleEvent = (
-    record: RunRecord,
-    event: HandledBackendEvent,
-  ): Effect.Effect<unknown, SubagentError> => {
+  const handleEvent = (record: RunRecord, event: HandledBackendEvent): Effect.Effect<unknown, SubagentError> => {
     if (event.type !== "exit" && isInactiveRunRecord(record)) return Effect.void;
     switch (event.type) {
       case "run_started":
@@ -219,9 +140,7 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
         return handleExit(record, event);
       case "activity":
         return mutateAt(record, event.assignmentEpoch, (current, now) =>
-          now - current.lastActivityAt < ACTIVITY_PUBLISH_INTERVAL_MILLIS
-            ? undefined
-            : { ...current, lastActivityAt: now },
+          now - current.lastActivityAt < ACTIVITY_PUBLISH_INTERVAL_MILLIS ? undefined : { ...current, lastActivityAt: now },
         );
       case "tool_started":
       case "tool_finished":
@@ -234,9 +153,7 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
             ...current,
             currentTool: [...record.activeTools.values()].at(-1),
             lastActivityAt: now,
-            ...(started && {
-              toolUses: Math.min(Number.MAX_SAFE_INTEGER, (current.toolUses ?? 0) + 1),
-            }),
+            ...(started && { toolUses: Math.min(Number.MAX_SAFE_INTEGER, (current.toolUses ?? 0) + 1) }),
             sessionEvents: started
               ? startToolSessionEvent(current.sessionEvents, { ...event, startedAt: now })
               : finishToolSessionEvent(current.sessionEvents, { ...event, endedAt: now }),
@@ -244,38 +161,23 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
         });
       case "parent_question_cancelled":
         return settlement.mutateEventView(record, event.assignmentEpoch, (current) => {
-          const waitingForQuestion =
-            current.state === "waiting_for_parent" &&
-            current.question?.requestId === event.requestId;
+          const waitingForQuestion = current.state === "waiting_for_parent" && current.question?.requestId === event.requestId;
           const replyingToQuestion = record.replyPendingRequestId === event.requestId;
           if (!waitingForQuestion && !replyingToQuestion) return undefined;
           record.replyPendingRequestId = undefined;
-          return waitingForQuestion
-            ? { ...current, state: "running", question: undefined }
-            : { ...current };
+          return waitingForQuestion ? { ...current, state: "running", question: undefined } : { ...current };
         });
       // The user typed into the run's own session: its parent is told with the outcome, as for
       // a message sent from the root.
       case "user_input": {
-        const text = sanitizeDiagnosticContent(event.text, {
-          maximumLength: MAX_PARENT_MESSAGE_CHARS,
-        });
-        return mutateAt(record, event.assignmentEpoch, (current, now) =>
-          userNotice(current, "Guidance", text, now),
-        );
+        const text = sanitizeDiagnosticContent(event.text, { maximumLength: MAX_PARENT_MESSAGE_CHARS });
+        return mutateAt(record, event.assignmentEpoch, (current, now) => userNotice(current, "Guidance", text, now));
       }
       case "warning": {
         const message = sanitizeDiagnosticText(event.message, MAX_ERROR_CHARS);
         return mutateAt(record, undefined, (current, now) => ({
           ...current,
-          ...recordRunWarning(
-            record,
-            current.sessionEvents,
-            "system",
-            message,
-            now,
-            `Extension error: ${message}`,
-          ),
+          ...recordRunWarning(record, current.sessionEvents, "system", message, now, `Extension error: ${message}`),
           lastActivityAt: now,
         }));
       }
@@ -284,10 +186,8 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
   };
 
   return (record: RunRecord, event: BackendEvent, source?: BackendHandle) => {
-    if (event.type === "usage")
-      return settlement.mergeProcessUsage(record, source, event.usage).pipe(Effect.asVoid);
-    if (event.type === "proxy_request" || event.type === "proxy_cancel")
-      return onProxyEvent(record, event).pipe(Effect.asVoid);
+    if (event.type === "usage") return settlement.mergeProcessUsage(record, source, event.usage).pipe(Effect.asVoid);
+    if (event.type === "proxy_request" || event.type === "proxy_cancel") return onProxyEvent(record, event).pipe(Effect.asVoid);
     return handleEvent(record, event).pipe(Effect.asVoid);
   };
 }

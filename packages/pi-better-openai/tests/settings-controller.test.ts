@@ -13,8 +13,7 @@ import { beforeAll, describe, vi } from "vitest";
 import { makeResolvedConfig, waitUntil } from "./helpers.ts";
 import { input, settingsHarnessWith, type SettingsHarnessOptions } from "./settings-harness.ts";
 
-const settingsHarness = (options?: SettingsHarnessOptions) =>
-  settingsHarnessWith(makeResolvedConfig({ configPath: "/tmp/openai-settings.json" }), options);
+const settingsHarness = (options?: SettingsHarnessOptions) => settingsHarnessWith(makeResolvedConfig({ configPath: "/tmp/openai-settings.json" }), options);
 
 beforeAll(() => initTheme(undefined, false));
 
@@ -157,9 +156,7 @@ describe("Better OpenAI settings controller", () => {
       yield* waitUntil(() => updateSetting.mock.calls.length > 0);
 
       write.reject(new Error("disk full"));
-      yield* waitUntil(
-        () => !Fn.pipe(renderedRow(component, "OpenAI compaction") ?? "", Str.includes(" on")),
-      );
+      yield* waitUntil(() => !Fn.pipe(renderedRow(component, "OpenAI compaction") ?? "", Str.includes(" on")));
       expect(renderedRow(component, "OpenAI compaction")).toContain("off");
       expect(h.notify).toHaveBeenCalledWith(expect.any(String), "warning");
       component.handleInput?.(input.escape);
@@ -170,13 +167,7 @@ describe("Better OpenAI settings controller", () => {
   it.effect("renders redacted config as terminal-safe JSON", () =>
     Effect.gen(function* () {
       const syntheticToken = Arr.join(["sk", "private-token-123456"], "-");
-      const h = settingsHarness({
-        configDocument: {
-          access: syntheticToken,
-          message: "before\u001b]2;unsafe-title\u0007after",
-          enabled: true,
-        },
-      });
+      const h = settingsHarness({ configDocument: { access: syntheticToken, message: "before\u001b]2;unsafe-title\u0007after", enabled: true } });
       const { closed } = yield* h.open;
       const component = h.selectedComponent();
 

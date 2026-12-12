@@ -3,30 +3,14 @@ import { FullWidthDiffText } from "../src/diff/full-width-text";
 import { renderSyntaxHighlightedDiff } from "../src/diff/render";
 import { startBenchmarkShikiSession } from "./shiki-session";
 import { codePreviewSettings, setCodePreviewSettings } from "../src/config/state";
-import {
-  benchLog,
-  benchTheme,
-  numberedLines,
-  printBenchHeader,
-  printLayerSummary,
-  printResults,
-  runBench,
-} from "./helpers";
+import { benchLog, benchTheme, numberedLines, printBenchHeader, printLayerSummary, printResults, runBench } from "./helpers";
 
 const WIDTHS = [80, 140];
 let sink = 0;
 
-type WrapCase = {
-  name: string;
-  diff: string;
-  lang?: string;
-  limit: number;
-};
+type WrapCase = { name: string; diff: string; lang?: string; limit: number };
 
-type RenderedCase = WrapCase & {
-  mode: "plain" | "highlight";
-  rendered: string;
-};
+type RenderedCase = WrapCase & { mode: "plain" | "highlight"; rendered: string };
 
 const theme = benchTheme();
 const previousSettings = { ...codePreviewSettings };
@@ -58,15 +42,10 @@ try {
       const reflowComponent = new FullWidthDiffText(benchCase.rendered, theme);
       let currentWidth = width;
       results.push(
-        runBench(
-          benchCase.name,
-          "component/reflow",
-          `${benchCase.mode}/${width}<->${width + 37} cols`,
-          () => {
-            currentWidth = currentWidth === width ? width + 37 : width;
-            sink += reflowComponent.render(currentWidth).length;
-          },
-        ),
+        runBench(benchCase.name, "component/reflow", `${benchCase.mode}/${width}<->${width + 37} cols`, () => {
+          currentWidth = currentWidth === width ? width + 37 : width;
+          sink += reflowComponent.render(currentWidth).length;
+        }),
       );
     }
   }
@@ -87,21 +66,8 @@ function renderCases(cases: WrapCase[]): RenderedCase[] {
   const rendered: RenderedCase[] = [];
   for (const benchCase of cases) {
     for (const mode of ["plain", "highlight"] as const) {
-      setCodePreviewSettings({
-        ...codePreviewSettings,
-        syntaxHighlighting: mode === "highlight",
-        wordEmphasis: "smart",
-      });
-      rendered.push({
-        ...benchCase,
-        mode,
-        rendered: renderSyntaxHighlightedDiff(
-          benchCase.diff,
-          benchCase.lang,
-          theme,
-          benchCase.limit,
-        ),
-      });
+      setCodePreviewSettings({ ...codePreviewSettings, syntaxHighlighting: mode === "highlight", wordEmphasis: "smart" });
+      rendered.push({ ...benchCase, mode, rendered: renderSyntaxHighlightedDiff(benchCase.diff, benchCase.lang, theme, benchCase.limit) });
     }
   }
   return rendered;
@@ -109,32 +75,13 @@ function renderCases(cases: WrapCase[]): RenderedCase[] {
 
 function makeWrapCases(): WrapCase[] {
   return [
-    {
-      name: "many short changed lines",
-      lang: "typescript",
-      diff: Arr.join(changedPairs(160, codeLikeBefore, codeLikeAfter), "\n"),
-      limit: 320,
-    },
-    {
-      name: "long minified json lines",
-      lang: "json",
-      diff: `- 1 ${minifiedJson("old", 260)}\n+ 1 ${minifiedJson("new", 260)}`,
-      limit: 2,
-    },
-    {
-      name: "unicode wide chars and tabs",
-      lang: "markdown",
-      diff: Arr.join(changedPairs(120, unicodeBefore, unicodeAfter), "\n"),
-      limit: 240,
-    },
+    { name: "many short changed lines", lang: "typescript", diff: Arr.join(changedPairs(160, codeLikeBefore, codeLikeAfter), "\n"), limit: 320 },
+    { name: "long minified json lines", lang: "json", diff: `- 1 ${minifiedJson("old", 260)}\n+ 1 ${minifiedJson("new", 260)}`, limit: 2 },
+    { name: "unicode wide chars and tabs", lang: "markdown", diff: Arr.join(changedPairs(120, unicodeBefore, unicodeAfter), "\n"), limit: 240 },
   ];
 }
 
-function changedPairs(
-  count: number,
-  before: (index: number) => string,
-  after: (index: number) => string,
-): string[] {
+function changedPairs(count: number, before: (index: number) => string, after: (index: number) => string): string[] {
   return [
     ...Array.from({ length: count }, (_, index) => `- ${index + 1} ${before(index)}`),
     ...Array.from({ length: count }, (_, index) => `+ ${index + 1} ${after(index)}`),

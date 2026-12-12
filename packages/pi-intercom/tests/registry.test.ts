@@ -13,38 +13,16 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
-import {
-  AgentDirectory,
-  currentProcessIdentity,
-  nodeFilePlatformLayer,
-  runBoundedProcessNode,
-} from "pi-cosmic-core";
+import { AgentDirectory, currentProcessIdentity, nodeFilePlatformLayer, runBoundedProcessNode } from "pi-cosmic-core";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { reusedProcessIdentity } from "pi-cosmic-core/testing";
-import {
-  sessionRecord,
-  SessionRecordFromJson,
-  SocketOwnerFromJson,
-  socketOwner,
-  type SessionRecord,
-  type SessionRecordInput,
-} from "../src/registry/schema.ts";
-import {
-  FALLBACK_NAMESPACE_PREFIX,
-  IntercomRegistry,
-  MAX_SOCKET_PATH_BYTES,
-  OwnerLiveness,
-} from "../src/registry/store.ts";
+import { sessionRecord, SessionRecordFromJson, SocketOwnerFromJson, socketOwner, type SessionRecord, type SessionRecordInput } from "../src/registry/schema.ts";
+import { FALLBACK_NAMESPACE_PREFIX, IntercomRegistry, MAX_SOCKET_PATH_BYTES, OwnerLiveness } from "../src/registry/store.ts";
 import { IntercomRefused } from "../src/transport/protocol.ts";
-import {
-  IntercomInbound,
-  serveIntercom,
-  type IntercomInboundContract,
-} from "../src/transport/server.ts";
+import { IntercomInbound, serveIntercom, type IntercomInboundContract } from "../src/transport/server.ts";
 import { hangingListener, sharedAgentDirectory } from "./support/session-harness.ts";
 
-const hex = (seed: string, bytes: number) =>
-  Fn.pipe(seed, Str.repeat(bytes * 2), Str.slice(0, bytes * 2));
+const hex = (seed: string, bytes: number) => Fn.pipe(seed, Str.repeat(bytes * 2), Str.slice(0, bytes * 2));
 
 /** A PID that belonged to a process which has since exited. */
 const exitedPid = runBoundedProcessNode({
@@ -55,22 +33,15 @@ const exitedPid = runBoundedProcessNode({
   timeoutMillis: 10_000,
 }).pipe(Effect.map(({ stdout }) => Number(stdout)));
 
-const permissions = (fs: FileSystem.FileSystem, path: string) =>
-  Effect.map(fs.stat(path), (info) => info.mode & 0o777);
+const permissions = (fs: FileSystem.FileSystem, path: string) => Effect.map(fs.stat(path), (info) => info.mode & 0o777);
 
 const registryHarness = (options: { readonly longAgentDirectory?: boolean } = {}) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const paths = yield* Path.Path;
-    const { agentDirectory, fallbackRoot } = yield* sharedAgentDirectory(
-      options.longAgentDirectory ? { long: true } : {},
-    );
+    const { agentDirectory, fallbackRoot } = yield* sharedAgentDirectory(options.longAgentDirectory ? { long: true } : {});
     const registry = yield* Effect.service(IntercomRegistry).pipe(
-      Effect.provide(
-        IntercomRegistry.layer({ fallbackRoot }).pipe(
-          Layer.provide(Layer.merge(nodeFilePlatformLayer, AgentDirectory.layer(agentDirectory))),
-        ),
-      ),
+      Effect.provide(IntercomRegistry.layer({ fallbackRoot }).pipe(Layer.provide(Layer.merge(nodeFilePlatformLayer, AgentDirectory.layer(agentDirectory))))),
     );
     const root = paths.join(agentDirectory, "intercom");
     const sessions = paths.join(root, "sessions");
@@ -98,36 +69,17 @@ const registryHarness = (options: { readonly longAgentDirectory?: boolean } = {}
         yield* fs.chmod(recordPath(instance), 0o600);
       });
     const readRecord = (instance: string) =>
-      Effect.flatMap(fs.readFileString(recordPath(instance)), (source) =>
-        Schema.decodeEffect(SessionRecordFromJson)(source),
-      );
-    const namespace = paths.join(
-      fallbackRoot,
-      `${FALLBACK_NAMESPACE_PREFIX}${process.getuid?.() ?? 0}`,
-    );
-    return {
-      fs,
-      paths,
-      registry,
-      agentDirectory,
-      fallbackRoot,
-      namespace,
-      root,
-      sessions,
-      sockets,
-      record,
-      recordPath,
-      writeRaw,
-      readRecord,
-    };
+      Effect.flatMap(fs.readFileString(recordPath(instance)), (source) => Schema.decodeEffect(SessionRecordFromJson)(source));
+    const namespace = paths.join(fallbackRoot, `${FALLBACK_NAMESPACE_PREFIX}${process.getuid?.() ?? 0}`);
+    return { fs, paths, registry, agentDirectory, fallbackRoot, namespace, root, sessions, sockets, record, recordPath, writeRaw, readRecord };
   });
 
 const encodeOwner = (instance: string, pid: number, started: string | undefined) =>
   Schema.encodeEffect(SocketOwnerFromJson)(socketOwner(instance, pid, started));
 
 /**
- * A clock that stands still until told to move. A sleep, such as a probe's timeout, ends only once
- * the clock is moved past its end, so no real delay can expire one early.
+ * A clock that stands still until told to move. A sleep, such as a probe's timeout, ends only once the clock is moved past its end, so no real delay can expire
+ * one early.
  */
 const manualClock = (live: Clock.Clock) => {
   let now = live.currentTimeMillisUnsafe();
@@ -142,10 +94,7 @@ const manualClock = (live: Clock.Clock) => {
     monotonicTimeNanos: Effect.sync(nanos),
     sleep: (duration) =>
       Effect.callback<void>((resume) => {
-        const sleeper = {
-          until: now + Duration.toMillis(duration),
-          wake: () => resume(Effect.void),
-        };
+        const sleeper = { until: now + Duration.toMillis(duration), wake: () => resume(Effect.void) };
         sleepers.add(sleeper);
         return Effect.sync(() => void sleepers.delete(sleeper));
       }),
@@ -225,9 +174,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
     Effect.gen(function* () {
       const h = yield* registryHarness();
       const blocked = h.record("b");
-      yield* h.fs.makeDirectory(h.paths.join(h.recordPath(blocked.instance), "occupied"), {
-        recursive: true,
-      });
+      yield* h.fs.makeDirectory(h.paths.join(h.recordPath(blocked.instance), "occupied"), { recursive: true });
 
       const failure = yield* Effect.flip(h.registry.write(blocked));
 
@@ -243,10 +190,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       yield* h.registry.write(valid);
       yield* h.writeRaw(hex("d", 16), "{ not json");
       // A record whose content names another instance than its file.
-      yield* h.writeRaw(
-        hex("e", 16),
-        yield* Schema.encodeEffect(SessionRecordFromJson)(h.record("f")),
-      );
+      yield* h.writeRaw(hex("e", 16), yield* Schema.encodeEffect(SessionRecordFromJson)(h.record("f")));
       yield* h.fs.makeDirectory(h.recordPath(hex("1", 16)));
       yield* h.writeRaw(hex("2", 16), "{}");
       yield* h.fs.chmod(h.recordPath(hex("2", 16)), 0o000);
@@ -256,10 +200,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       yield* h.fs.chmod(h.recordPath(loose.instance), 0o644);
       const linked = h.record("4");
       const target = h.paths.join(h.fallbackRoot, "linked.json");
-      yield* h.fs.writeFileString(
-        target,
-        yield* Schema.encodeEffect(SessionRecordFromJson)(linked),
-      );
+      yield* h.fs.writeFileString(target, yield* Schema.encodeEffect(SessionRecordFromJson)(linked));
       yield* h.fs.chmod(target, 0o600);
       yield* h.fs.symlink(target, h.recordPath(linked.instance));
       yield* h.writeRaw(hex("5", 16), Fn.pipe(" ", Str.repeat(64 * 1024)));
@@ -306,10 +247,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
           return path;
         });
       const encode = Schema.encodeEffect(SessionRecordFromJson);
-      const abandoned = yield* tombstone(
-        "7",
-        yield* encode(h.record("7", { pid: yield* exitedPid })),
-      );
+      const abandoned = yield* tombstone("7", yield* encode(h.record("7", { pid: yield* exitedPid })));
       const liveTombstone = yield* tombstone("8", yield* encode(h.record("8")));
       const malformedTombstone = yield* tombstone("9", "{}");
 
@@ -335,8 +273,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
     Effect.gen(function* () {
       const h = yield* registryHarness();
       const own = currentProcessIdentity();
-      const ownerOf = (pid: number) =>
-        JSON.stringify({ version: 0, pid, started: own.started, cwd: "/project" });
+      const ownerOf = (pid: number) => JSON.stringify({ version: 0, pid, started: own.started, cwd: "/project" });
       const deadOwner = hex("1", 16);
       const liveOwner = hex("2", 16);
       const fresh = hex("3", 16);
@@ -370,13 +307,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       expect(swept.records).toBe(2);
       const remaining = yield* h.fs.readDirectory(h.sessions);
       expect(Arr.sort(remaining, Order.String)).toEqual(
-        Arr.sort(
-          [
-            ...Arr.map([liveOwner, oldLiveOwner, fresh, unsafe], (instance) => `${instance}.json`),
-            liveTombstoneName,
-          ],
-          Order.String,
-        ),
+        Arr.sort([...Arr.map([liveOwner, oldLiveOwner, fresh, unsafe], (instance) => `${instance}.json`), liveTombstoneName], Order.String),
       );
     }),
   );
@@ -390,40 +321,26 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       yield* h.fs.makeDirectory(h.namespace, { mode: 0o700 });
       yield* h.fs.makeDirectory(directory, { mode: 0o700 });
       const ownerPath = h.paths.join(directory, "owner.json");
-      yield* h.fs.writeFileString(
-        ownerPath,
-        yield* encodeOwner(answeringInstance, own.pid, own.started),
-      );
+      yield* h.fs.writeFileString(ownerPath, yield* encodeOwner(answeringInstance, own.pid, own.started));
       yield* h.fs.chmod(ownerPath, 0o600);
       const answering = h.record("1", { socket: h.paths.join(directory, "intercom.sock") });
       const inbound: IntercomInboundContract = {
-        describe: Effect.succeed({
-          sessionId: answering.sessionId,
-          cwd: "/project",
-          state: "idle",
-        }),
+        describe: Effect.succeed({ sessionId: answering.sessionId, cwd: "/project", state: "idle" }),
         deliver: () => Effect.succeed("woken"),
         readLast: Effect.succeed({ truncated: false, state: "idle" }),
       };
-      yield* serveIntercom({ socket: answering.socket, token: answering.token }).pipe(
-        Effect.provideService(IntercomInbound, inbound),
-      );
+      yield* serveIntercom({ socket: answering.socket, token: answering.token }).pipe(Effect.provideService(IntercomInbound, inbound));
       // A refusal comes from a listener that proved it holds the record's token.
       const refusing = h.record("3");
       yield* h.fs.makeDirectory(h.sockets, { recursive: true });
       yield* serveIntercom({ socket: refusing.socket, token: refusing.token }).pipe(
-        Effect.provideService(IntercomInbound, {
-          ...inbound,
-          describe: Effect.fail(IntercomRefused.make({ code: "session_unavailable" })),
-        }),
+        Effect.provideService(IntercomInbound, { ...inbound, describe: Effect.fail(IntercomRefused.make({ code: "session_unavailable" })) }),
       );
       const silent = h.record("2");
       for (const record of [answering, refusing, silent]) yield* h.registry.write(record);
 
       // Liveness that calls every owner dead shows which records were judged by it.
-      const swept = yield* h.registry
-        .sweep()
-        .pipe(Effect.provideService(OwnerLiveness, () => Effect.succeed("dead")));
+      const swept = yield* h.registry.sweep().pipe(Effect.provideService(OwnerLiveness, () => Effect.succeed("dead")));
 
       expect(swept).toEqual({ records: 1, socketDirectories: 0 });
       expect(
@@ -441,9 +358,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       const h = yield* registryHarness();
       yield* h.fs.makeDirectory(h.sockets, { recursive: true });
       const records = Arr.map(["1", "2", "3"], (seed) => h.record(seed));
-      const listeners = yield* Effect.forEach(records, (record) =>
-        Effect.andThen(h.registry.write(record), hangingListener(record.socket)),
-      );
+      const listeners = yield* Effect.forEach(records, (record) => Effect.andThen(h.registry.write(record), hangingListener(record.socket)));
       const time = manualClock(yield* Clock.Clock);
       let asked = 0;
       const sweep = yield* h.registry.sweep().pipe(
@@ -479,8 +394,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
           const directory = h.paths.join(h.namespace, name);
           yield* h.fs.makeDirectory(directory, { mode: 0o700 });
           yield* h.fs.writeFileString(h.paths.join(directory, "intercom.sock"), "socket");
-          for (const file of extra)
-            yield* h.fs.writeFileString(h.paths.join(directory, file), "other");
+          for (const file of extra) yield* h.fs.writeFileString(h.paths.join(directory, file), "other");
           if (owner !== undefined) {
             const path = h.paths.join(directory, "owner.json");
             yield* h.fs.writeFileString(path, owner);
@@ -489,39 +403,20 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
           return directory;
         });
       const deadPid = yield* exitedPid;
-      const live = yield* socketDirectory(
-        hex("1", 16),
-        yield* encodeOwner(hex("1", 16), own.pid, own.started),
-      );
-      const dead = yield* socketDirectory(
-        hex("2", 16),
-        yield* encodeOwner(hex("2", 16), deadPid, "x"),
-      );
+      const live = yield* socketDirectory(hex("1", 16), yield* encodeOwner(hex("1", 16), own.pid, own.started));
+      const dead = yield* socketDirectory(hex("2", 16), yield* encodeOwner(hex("2", 16), deadPid, "x"));
       const starting = yield* socketDirectory(hex("3", 16));
       const abandoned = yield* socketDirectory(hex("4", 16));
       yield* ancient(h.fs, abandoned);
-      const tombstone = yield* socketDirectory(
-        `${hex("5", 16)}.${hex("0", 8)}.tombstone`,
-        yield* encodeOwner(hex("5", 16), deadPid, "x"),
-      );
+      const tombstone = yield* socketDirectory(`${hex("5", 16)}.${hex("0", 8)}.tombstone`, yield* encodeOwner(hex("5", 16), deadPid, "x"));
       // An owner record naming another instance proves nothing about this directory.
-      const mismatched = yield* socketDirectory(
-        hex("6", 16),
-        yield* encodeOwner(hex("7", 16), deadPid, "x"),
-      );
+      const mismatched = yield* socketDirectory(hex("6", 16), yield* encodeOwner(hex("7", 16), deadPid, "x"));
       // Only the entries a socket directory holds are removed; anything else keeps it.
-      const cluttered = yield* socketDirectory(
-        hex("8", 16),
-        yield* encodeOwner(hex("8", 16), deadPid, "x"),
-        ["notes.txt"],
-      );
+      const cluttered = yield* socketDirectory(hex("8", 16), yield* encodeOwner(hex("8", 16), deadPid, "x"), ["notes.txt"]);
       // A link named like a socket directory is never followed.
       const target = h.paths.join(h.fallbackRoot, "target");
       yield* h.fs.makeDirectory(target);
-      yield* h.fs.writeFileString(
-        h.paths.join(target, "owner.json"),
-        yield* encodeOwner(hex("9", 16), deadPid, "x"),
-      );
+      yield* h.fs.writeFileString(h.paths.join(target, "owner.json"), yield* encodeOwner(hex("9", 16), deadPid, "x"));
       yield* h.fs.symlink(target, h.paths.join(h.namespace, hex("9", 16)));
       const unrelated = h.paths.join(h.namespace, "unrelated");
       yield* h.fs.makeDirectory(unrelated);
@@ -530,18 +425,13 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
 
       expect(swept.socketDirectories).toBe(3);
       for (const kept of [live, starting, mismatched]) expect(yield* h.fs.exists(kept)).toBe(true);
-      for (const removed of [dead, abandoned, tombstone])
-        expect(yield* h.fs.exists(removed)).toBe(false);
+      for (const removed of [dead, abandoned, tombstone]) expect(yield* h.fs.exists(removed)).toBe(false);
       expect(yield* h.fs.readDirectory(target)).toEqual(["owner.json"]);
       expect(yield* h.fs.exists(unrelated)).toBe(true);
       const remaining = yield* h.fs.readDirectory(h.namespace);
-      const claimed = findOrUndefined(remaining, (name) =>
-        Fn.pipe(name, Str.startsWith(`${h.paths.basename(cluttered)}.`)),
-      );
+      const claimed = findOrUndefined(remaining, (name) => Fn.pipe(name, Str.startsWith(`${h.paths.basename(cluttered)}.`)));
       expect(claimed).toBeDefined();
-      expect(
-        Arr.sort(yield* h.fs.readDirectory(h.paths.join(h.namespace, claimed ?? "")), Order.String),
-      ).toEqual(["intercom.sock", "notes.txt", "owner.json"]);
+      expect(Arr.sort(yield* h.fs.readDirectory(h.paths.join(h.namespace, claimed ?? "")), Order.String)).toEqual(["intercom.sock", "notes.txt", "owner.json"]);
     }),
   );
 
@@ -553,9 +443,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       yield* h.fs.makeDirectory(victim, { recursive: true });
       yield* h.fs.writeFileString(
         h.paths.join(victim, "owner.json"),
-        yield* Schema.encodeEffect(SocketOwnerFromJson)(
-          socketOwner(hex("1", 16), yield* exitedPid, "x"),
-        ),
+        yield* Schema.encodeEffect(SocketOwnerFromJson)(socketOwner(hex("1", 16), yield* exitedPid, "x")),
       );
       yield* h.fs.chmod(h.paths.join(victim, "owner.json"), 0o600);
       yield* h.fs.symlink(elsewhere, h.namespace);
@@ -586,9 +474,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       const instance = hex("a", 16);
       const scope = yield* Scope.make();
 
-      const socket = yield* h.registry
-        .reserveSocket(instance, currentProcessIdentity())
-        .pipe(Scope.provide(scope));
+      const socket = yield* h.registry.reserveSocket(instance, currentProcessIdentity()).pipe(Scope.provide(scope));
 
       const directory = h.paths.dirname(socket);
       expect(Buffer.byteLength(socket)).toBeLessThanOrEqual(MAX_SOCKET_PATH_BYTES);
@@ -597,9 +483,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       expect(yield* permissions(h.fs, directory)).toBe(0o700);
       const ownerPath = h.paths.join(directory, "owner.json");
       expect(yield* permissions(h.fs, ownerPath)).toBe(0o600);
-      expect(
-        yield* Schema.decodeEffect(SocketOwnerFromJson)(yield* h.fs.readFileString(ownerPath)),
-      ).toMatchObject({ instance, pid: process.pid });
+      expect(yield* Schema.decodeEffect(SocketOwnerFromJson)(yield* h.fs.readFileString(ownerPath))).toMatchObject({ instance, pid: process.pid });
 
       yield* Scope.close(scope, Exit.void);
       expect(yield* h.fs.exists(directory)).toBe(false);
@@ -614,9 +498,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       yield* h.fs.makeDirectory(elsewhere, { mode: 0o755 });
       yield* h.fs.symlink(elsewhere, h.namespace);
 
-      const failure = yield* Effect.flip(
-        h.registry.reserveSocket(hex("b", 16), currentProcessIdentity()),
-      );
+      const failure = yield* Effect.flip(h.registry.reserveSocket(hex("b", 16), currentProcessIdentity()));
 
       expect(failure.operation).toBe("reserve");
       expect(yield* h.fs.readDirectory(elsewhere)).toEqual([]);

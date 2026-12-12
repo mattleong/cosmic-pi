@@ -28,32 +28,25 @@ export interface ScriptOutputParts {
 export function splitScriptError(text: string): ScriptOutputParts {
   const lineStart = Fn.pipe(text, Str.lastIndexOf(`\n${SCRIPT_ERROR}`));
   if (Option.isSome(lineStart))
-    return {
-      output: Fn.pipe(text, Str.slice(0, lineStart.value)),
-      scriptError: Fn.pipe(text, Str.slice(lineStart.value + 1 + SCRIPT_ERROR.length)),
-    };
-  if (Fn.pipe(text, Str.startsWith(SCRIPT_ERROR)))
-    return { output: "", scriptError: Fn.pipe(text, Str.slice(SCRIPT_ERROR.length)) };
+    return { output: Fn.pipe(text, Str.slice(0, lineStart.value)), scriptError: Fn.pipe(text, Str.slice(lineStart.value + 1 + SCRIPT_ERROR.length)) };
+  if (Fn.pipe(text, Str.startsWith(SCRIPT_ERROR))) return { output: "", scriptError: Fn.pipe(text, Str.slice(SCRIPT_ERROR.length)) };
   return { output: text };
 }
 
 const ERROR_PREFIX = /^[A-Za-z]*Error: /u;
 
 /**
- * The script error without its first line when that line only restates a failed call's error,
- * which the call already shows. Stack frames and Pi's call summary remain.
+ * The script error without its first line when that line only restates a failed call's error, which the call already shows. Stack frames and Pi's call summary
+ * remain.
  */
 export function withoutRestatedError(scriptError: string, callErrors: readonly string[]): string {
   const [first, ...rest] = Str.split(scriptError, "\n");
   const restated = Str.trim(Fn.pipe(first, Str.replace(ERROR_PREFIX, "")));
-  return Arr.some(callErrors, (error) => Str.trim(Str.split(error, "\n")[0] ?? "") === restated)
-    ? Arr.join(rest, "\n")
-    : scriptError;
+  return Arr.some(callErrors, (error) => Str.trim(Str.split(error, "\n")[0] ?? "") === restated) ? Arr.join(rest, "\n") : scriptError;
 }
 
 // Pi's closing summary of the calls made, which a complete Calls section already lists.
-const CALL_SUMMARY =
-  /^(?:Tool calls made before the failure \(they are not undone\): .*|No tool calls were made\.?)$/u;
+const CALL_SUMMARY = /^(?:Tool calls made before the failure \(they are not undone\): .*|No tool calls were made\.?)$/u;
 
 export function withoutCallSummary(scriptError: string): string {
   return Arr.join(
@@ -65,8 +58,7 @@ export function withoutCallSummary(scriptError: string): string {
 type Json = Schema.Json;
 
 const isJsonArray = (value: Json): value is Schema.JsonArray => Arr.isArray(value);
-const isJsonObject = (value: Json): value is Schema.JsonObject =>
-  Predicate.isObject(value) && !Arr.isArray(value);
+const isJsonObject = (value: Json): value is Schema.JsonObject => Predicate.isObject(value) && !Arr.isArray(value);
 
 const SCALAR_LOOKING = /^(?:true|false|null|-?\d[\d.eE+-]*)$/u;
 
@@ -77,8 +69,7 @@ function scalarText(value: Json): string | undefined {
     const ambiguous = value === "" || value !== Str.trim(value) || SCALAR_LOOKING.test(value);
     return ambiguous ? JSON.stringify(value) : escapeControlChars(value);
   }
-  if (value === null || Predicate.isNumber(value) || Predicate.isBoolean(value))
-    return String(value);
+  if (value === null || Predicate.isNumber(value) || Predicate.isBoolean(value)) return String(value);
   if (isJsonArray(value) && value.length === 0) return "[]";
   if (isJsonObject(value) && Rec.isEmptyRecord(value)) return "{}";
   return undefined;
@@ -97,8 +88,7 @@ function jsonLines(value: Json, theme: Theme, depth: number): string[] {
   if (scalar !== undefined) return [theme.fg("toolOutput", scalar)];
   const text = multilineString(value);
   if (text) return Arr.map(text, (line) => theme.fg("toolOutput", line));
-  if (depth >= MAX_DEPTH)
-    return [theme.fg("toolOutput", escapeControlChars(JSON.stringify(value)))];
+  if (depth >= MAX_DEPTH) return [theme.fg("toolOutput", escapeControlChars(JSON.stringify(value)))];
   if (isJsonArray(value))
     return Arr.flatMap(value, (item) => {
       const [first = "", ...rest] = jsonLines(item, theme, depth + 1);
@@ -127,8 +117,8 @@ function blockLines(lines: readonly string[], theme: Theme): string[] {
 }
 
 /**
- * Script output with Pi's `==> text N/M <==` and console markers as muted labels, and each text
- * item that is a JSON object or array laid out readably instead of as one escaped line.
+ * Script output with Pi's `==> text N/M <==` and console markers as muted labels, and each text item that is a JSON object or array laid out readably instead
+ * of as one escaped line.
  */
 export function renderScriptOutput(text: string, theme: Theme): string {
   const rows: string[] = [];
@@ -141,10 +131,7 @@ export function renderScriptOutput(text: string, theme: Theme): string {
     const marker = TEXT_MARKER.exec(line);
     if (marker || line === CONSOLE_OPEN || line === CONSOLE_CLOSE) {
       flush();
-      if (line !== CONSOLE_CLOSE)
-        rows.push(
-          theme.fg("muted", marker ? `text ${marker[1] ?? ""}/${marker[2] ?? ""}` : "console"),
-        );
+      if (line !== CONSOLE_CLOSE) rows.push(theme.fg("muted", marker ? `text ${marker[1] ?? ""}/${marker[2] ?? ""}` : "console"));
       continue;
     }
     block.push(line);

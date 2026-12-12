@@ -7,14 +7,9 @@ const PARENT_ID = "019fd4cd-4c88-7564-8b67-3b917b42df51";
 const SECTION = "rex_btw_parent_reference";
 
 const harness = (flags: Record<string, string | undefined>, existing: Set<string>) => {
-  const { pi, handlers } = recordingExtensionHost(
-    {},
-    { registerFlag() {}, getFlag: (name: string) => flags[name] },
-  );
+  const { pi, handlers } = recordingExtensionHost({}, { registerFlag() {}, getFlag: (name: string) => flags[name] });
   registerParentReference(pi, { fileExists: (path) => existing.has(path) });
-  const sections: BeforeAgentStartEvent["systemPromptOptions"]["sections"] = {
-    another_extension: "keep me",
-  };
+  const sections: BeforeAgentStartEvent["systemPromptOptions"]["sections"] = { another_extension: "keep me" };
   const run = () => {
     for (const handler of handlers.get("before_agent_start")) {
       const result = handler(
@@ -62,11 +57,6 @@ describe("parent reference", () => {
 
   it("adds nothing to ordinary sessions or malformed markers", () => {
     expect(harness({}, new Set()).run()).toBeUndefined();
-    expect(
-      harness(
-        { "rex-btw-parent": PARENT_ID, "rex-btw-parent-file": "relative.jsonl" },
-        new Set(["relative.jsonl"]),
-      ).run(),
-    ).toBeUndefined();
+    expect(harness({ "rex-btw-parent": PARENT_ID, "rex-btw-parent-file": "relative.jsonl" }, new Set(["relative.jsonl"])).run()).toBeUndefined();
   });
 });

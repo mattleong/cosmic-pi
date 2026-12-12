@@ -2,13 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Str from "effect/String";
 import * as Fn from "effect/Function";
-import {
-  clipProse,
-  countLabel,
-  formatBytes,
-  formatClockTime,
-  nameListForms,
-} from "../src/display.ts";
+import { clipProse, countLabel, formatBytes, formatClockTime, nameListForms } from "../src/display.ts";
 
 it("drops a trailing .0 from sizes, as durations do", () => {
   expect(formatBytes(18 * 1024)).toBe("18 KB");

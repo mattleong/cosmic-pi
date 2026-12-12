@@ -22,10 +22,7 @@ const readInput = Effect.gen(function* () {
     file === undefined
       ? yield* stdio.stdin.pipe(Stream.decodeText, Stream.mkString)
       : yield* FileSystem.FileSystem.pipe(Effect.flatMap((fs) => fs.readFileString(file)));
-  return {
-    mode: args.includes("--smart") ? ("smart" as const) : ("all" as const),
-    diff: Fn.pipe(text, Str.replace(/\r?\n$/, "")),
-  };
+  return { mode: args.includes("--smart") ? ("smart" as const) : ("all" as const), diff: Fn.pipe(text, Str.replace(/\r?\n$/, "")) };
 });
 
 const { mode, diff } = await Effect.runPromise(readInput.pipe(Effect.provide(NodeServices.layer)));
@@ -33,20 +30,7 @@ const { mode, diff } = await Effect.runPromise(readInput.pipe(Effect.provide(Nod
 setCodePreviewSettings({ ...codePreviewSettings, wordEmphasis: mode });
 
 const lineLimit = Math.max(1, Str.split(diff, /\r?\n/).length);
-const rendered = Str.split(
-  renderSyntaxHighlightedDiff(diff, undefined, plainTheme, lineLimit),
-  "\n",
-);
+const rendered = Str.split(renderSyntaxHighlightedDiff(diff, undefined, plainTheme, lineLimit), "\n");
 const spans = Arr.map(rendered, renderedWordEmphasisSpans);
 
-benchLog(
-  JSON.stringify(
-    {
-      mode,
-      spans,
-      telemetry: wordEmphasisTelemetry(diff, lineLimit, mode),
-    },
-    null,
-    2,
-  ),
-);
+benchLog(JSON.stringify({ mode, spans, telemetry: wordEmphasisTelemetry(diff, lineLimit, mode) }, null, 2));

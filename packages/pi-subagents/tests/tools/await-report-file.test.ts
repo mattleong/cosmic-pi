@@ -8,24 +8,11 @@ import { sessionReportArchive } from "../../src/boundary/report-archive.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import { decodeSubagentContract } from "../../src/tools/contract-schema.ts";
 import { proposalGuidance } from "../../src/tools/format.ts";
-import {
-  fakeEventBackendLayer,
-  eventBackendRequest,
-  eventBackendServiceFixture,
-  runView,
-} from "../run/fixtures/service-harness.ts";
+import { fakeEventBackendLayer, eventBackendRequest, eventBackendServiceFixture, runView } from "../run/fixtures/service-harness.ts";
 import { effectTest, step } from "../support/effect-test.ts";
 import { temporaryDirectory } from "../workspace/fixtures/repository.ts";
 import { subagentServiceDouble } from "./fixtures/subagent-service-double.ts";
-import {
-  captureSubagentTools,
-  executeTool,
-  managedToolHost,
-  observedCall,
-  receiptFor,
-  resultText,
-  view,
-} from "./fixtures/tool-harness.ts";
+import { captureSubagentTools, executeTool, managedToolHost, observedCall, receiptFor, resultText, view } from "./fixtures/tool-harness.ts";
 import * as Str from "effect/String";
 import * as Option from "effect/Option";
 import { decodeAgentReadContract } from "../fixtures/agent-read-contract.ts";
@@ -46,31 +33,15 @@ const reportedRun = (): SubagentRunView =>
     warning: "Disk nearly full.",
     warningSource: "child",
     finalText: "RETAINED REPORT BODY",
-    finalTextTruncation: {
-      retainedChars: 20,
-      originalChars: REPORT_FILE.chars,
-      originalLines: REPORT_FILE.lines,
-    },
+    finalTextTruncation: { retainedChars: 20, originalChars: REPORT_FILE.chars, originalLines: REPORT_FILE.lines },
     reportArchive: REPORT_FILE,
   });
 
 const SHORT_REPORT = "Short finding: the parser drops trailing commas.";
-const SHORT_FILE = {
-  path: `${ARCHIVE_PATH}.short`,
-  chars: SHORT_REPORT.length,
-  lines: 1,
-  complete: true,
-};
+const SHORT_FILE = { path: `${ARCHIVE_PATH}.short`, chars: SHORT_REPORT.length, lines: 1, complete: true };
 
 const shortReportRun = (overrides: Partial<SubagentRunView> = {}): SubagentRunView =>
-  view({
-    id: "agent-2",
-    state: "completed",
-    reportGeneration: 1,
-    finalText: SHORT_REPORT,
-    reportArchive: SHORT_FILE,
-    ...overrides,
-  });
+  view({ id: "agent-2", state: "completed", reportGeneration: 1, finalText: SHORT_REPORT, reportArchive: SHORT_FILE, ...overrides });
 
 describe("await report delivery", () => {
   effectTest("delivers and consumes a cut report as its file, keeping the card", function* () {
@@ -78,8 +49,7 @@ describe("await report delivery", () => {
     const consumed: Array<{ readonly id: string }> = [];
     const tool = captureSubagentTools(
       subagentServiceDouble({
-        withAwaitTerminalObservations: (_ids, _until, _onUpdate, use) =>
-          use([{ run, completionReceipt: receiptFor(run.id) }]),
+        withAwaitTerminalObservations: (_ids, _until, _onUpdate, use) => use([{ run, completionReceipt: receiptFor(run.id) }]),
         consumeCompletions: (receipts) =>
           Effect.sync(() => {
             consumed.push(...receipts);
@@ -87,9 +57,7 @@ describe("await report delivery", () => {
       }),
     ).get("agent_await")!;
 
-    const response = yield* step(() =>
-      executeTool(tool, { runIds: [run.id], until: "all_finished" }),
-    );
+    const response = yield* step(() => executeTool(tool, { runIds: [run.id], until: "all_finished" }));
 
     const text = resultText(response);
     expect(text).toContain(ARCHIVE_PATH);
@@ -107,15 +75,12 @@ describe("await report delivery", () => {
     const run = shortReportRun();
     const tool = captureSubagentTools(
       subagentServiceDouble({
-        withAwaitTerminalObservations: (_ids, _until, _onUpdate, use) =>
-          use([{ run, completionReceipt: receiptFor(run.id) }]),
+        withAwaitTerminalObservations: (_ids, _until, _onUpdate, use) => use([{ run, completionReceipt: receiptFor(run.id) }]),
         consumeCompletions: () => Effect.void,
       }),
     ).get("agent_await")!;
 
-    const text = resultText(
-      yield* step(() => executeTool(tool, { runIds: [run.id], until: "all_finished" })),
-    );
+    const text = resultText(yield* step(() => executeTool(tool, { runIds: [run.id], until: "all_finished" })));
 
     expect(text).toContain(SHORT_FILE.path);
     expect(text).toContain(SHORT_REPORT);
@@ -127,15 +92,11 @@ describe("await report delivery", () => {
 
   effectTest("inlines no report the result only shows as delivered earlier", function* () {
     const run = shortReportRun({ reportStatus: "delivered" });
-    const tool = captureSubagentTools(
-      subagentServiceDouble({
-        withAwaitTerminalObservations: (_ids, _until, _onUpdate, use) => use([{ run }]),
-      }),
-    ).get("agent_await")!;
+    const tool = captureSubagentTools(subagentServiceDouble({ withAwaitTerminalObservations: (_ids, _until, _onUpdate, use) => use([{ run }]) })).get(
+      "agent_await",
+    )!;
 
-    const text = resultText(
-      yield* step(() => executeTool(tool, { runIds: [run.id], until: "all_finished" })),
-    );
+    const text = resultText(yield* step(() => executeTool(tool, { runIds: [run.id], until: "all_finished" })));
 
     expect(text).not.toContain(SHORT_REPORT);
   });
@@ -172,11 +133,7 @@ describe("await report delivery", () => {
       expect(text).toContain(run.reportArchive?.path);
       expect(text).toContain(run.finalText);
       const contract = decodeAgentReadContract(response.structuredContent);
-      expect(contract?.agents[0]).toMatchObject({
-        text: run.finalText,
-        reportFile: run.reportArchive,
-        truncated: run.finalTextTruncation !== undefined,
-      });
+      expect(contract?.agents[0]).toMatchObject({ text: run.finalText, reportFile: run.reportArchive, truncated: run.finalTextTruncation !== undefined });
     }
   });
 });
@@ -184,14 +141,10 @@ describe("await report delivery", () => {
 it.live("delivers every report file of a full await even when warnings fill the result", () =>
   Effect.gen(function* () {
     const agentDirectory = yield* temporaryDirectory("await-report-file-");
-    const fixture = eventBackendServiceFixture(fakeEventBackendLayer(), {
-      archiveReport: sessionReportArchive(agentDirectory, "session-1"),
-    });
+    const fixture = eventBackendServiceFixture(fakeEventBackendLayer(), { archiveReport: sessionReportArchive(agentDirectory, "session-1") });
     const { tools, runtime, service } = yield* managedToolHost(fixture);
     const runs = yield* Effect.forEach(Array.from({ length: 12 }), (_, index) =>
-      step(() =>
-        runtime.run(service.startSessionOwned(eventBackendRequest({ name: `worker-${index}` }))),
-      ),
+      step(() => runtime.run(service.startSessionOwned(eventBackendRequest({ name: `worker-${index}` })))),
     );
     const runIds = Arr.map(runs, (run) => run.id);
     const tool = tools.get("agent_await")!;
@@ -223,14 +176,10 @@ it.live("delivers every report file of a full await even when warnings fill the 
       expect(contract?.targets[index]?.report).toEqual({ status: "delivered", ...archive });
     }
 
-    const repeated = yield* step(() =>
-      executeTool(tool, { runIds, until: "all_finished" }, { callID: "repeat-await" }),
-    );
+    const repeated = yield* step(() => executeTool(tool, { runIds, until: "all_finished" }, { callID: "repeat-await" }));
     const repeatedContract = decodeSubagentContract("agent_await")(repeated.structuredContent);
     assert(repeatedContract !== undefined);
-    expect(Arr.map(repeatedContract.targets, (target) => target.report)).toEqual(
-      Arr.map(runIds, () => ({ status: "already_delivered" })),
-    );
+    expect(Arr.map(repeatedContract.targets, (target) => target.report)).toEqual(Arr.map(runIds, () => ({ status: "already_delivered" })));
     // The await consumed every report, so none reaches the parent again as a notice.
     yield* Effect.sleep(Duration.millis(200));
     expect(Arr.filter(fixture.notifications, (item) => item.type === "completed")).toHaveLength(0);

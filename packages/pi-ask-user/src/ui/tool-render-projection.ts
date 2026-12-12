@@ -9,27 +9,12 @@ import { countLabel } from "pi-cosmic-core/display";
 import { joinInline } from "pi-cosmic-ui/manager";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { stripTerminalControls } from "pi-cosmic-core/security";
-import {
-  AsyncDeliverySchema,
-  AsyncPresentationSchema,
-  AsyncStatusSchema,
-  MAX_RETAINED_REQUESTS,
-  PendingPresentationSchema,
-  type PendingPresentation,
-} from "../questionnaire/async-model.ts";
-import {
-  ASYNC_CONTROL_ACTIONS,
-  MAX_CHOICES,
-  MAX_KEY_LENGTH,
-  MAX_QUESTIONS,
-  MAX_TITLE_LENGTH,
-} from "../questionnaire/schema.ts";
+import * as Receipts from "../questionnaire/async-model.ts";
+import { ASYNC_CONTROL_ACTIONS, MAX_CHOICES, MAX_KEY_LENGTH, MAX_QUESTIONS, MAX_TITLE_LENGTH } from "../questionnaire/schema.ts";
 import { titleLabel } from "./layout.ts";
 
-const questions = <S extends Schema.Top>(item: S) =>
-  Schema.Array(item).check(Schema.isMaxLength(MAX_QUESTIONS));
-const choices = <S extends Schema.Top>(item: S) =>
-  Schema.Array(item).check(Schema.isMaxLength(MAX_CHOICES));
+const questions = <S extends Schema.Top>(item: S) => Schema.Array(item).check(Schema.isMaxLength(MAX_QUESTIONS));
+const choices = <S extends Schema.Top>(item: S) => Schema.Array(item).check(Schema.isMaxLength(MAX_CHOICES));
 const answerFields = { key: Schema.String, note: Schema.optional(Schema.String) };
 
 export const answerOutcome = Schema.Union([
@@ -38,50 +23,31 @@ export const answerOutcome = Schema.Union([
     outcome: Schema.Literal("submitted"),
     answers: questions(
       Schema.Union([
-        Schema.Struct({
-          ...answerFields,
-          kind: Schema.Literal("choices"),
-          labels: choices(Schema.String),
-        }),
-        Schema.Struct({
-          ...answerFields,
-          kind: Schema.Literals(["custom", "text"]),
-          text: Schema.String,
-        }),
+        Schema.Struct({ ...answerFields, kind: Schema.Literal("choices"), labels: choices(Schema.String) }),
+        Schema.Struct({ ...answerFields, kind: Schema.Literals(["custom", "text"]), text: Schema.String }),
       ]),
     ),
   }),
 ]);
 export type ReplayedOutcome = typeof answerOutcome.Type;
 
-/**
- * The progress a live call reports about its questions: on screen, hidden, or queued behind
- * others. A blocking questionnaire reports only that it opened.
- */
-const PresentationProgressSchema = Schema.Struct({ questionnaire: PendingPresentationSchema });
+/** The progress a live call reports about its questions: on screen, hidden, or queued behind others. A blocking questionnaire reports only that it opened. */
+const PresentationProgressSchema = Schema.Struct({ questionnaire: Receipts.PendingPresentationSchema });
 export type PresentationProgress = typeof PresentationProgressSchema.Type;
-export const presentationProgress = (presentation: PendingPresentation): PresentationProgress => ({
-  questionnaire: presentation,
-});
+export const presentationProgress = (presentation: Receipts.PendingPresentation): PresentationProgress => ({ questionnaire: presentation });
 export const QUESTIONS_SHOWN = presentationProgress("open");
 const decodePresentationProgress = decodeUnknownOrUndefined(PresentationProgressSchema);
 /** The presentation a live call's progress `details` report, if any. */
-export const decodePresentation = Fn.flow(
-  decodePresentationProgress,
-  (progress): PendingPresentation | undefined => progress?.questionnaire,
-);
+export const decodePresentation = Fn.flow(decodePresentationProgress, (progress): Receipts.PendingPresentation | undefined => progress?.questionnaire);
 export type ReplayedAnswer = Extract<ReplayedOutcome, { outcome: "submitted" }>["answers"][number];
 
 /**
- * The lone short answer a heading may carry as its fact, `✓ ask_user_answers Colour · red`: one
- * answer without a note, a single choice or written words short enough for `headingValue`.
- * `labels` names a choice answer's labels, or undefined where they can't be shown verbatim.
+ * The lone short answer a heading may carry as its fact, `✓ ask_user_answers Colour · red`: one answer without a note, a single choice or written words short
+ * enough for `headingValue`. `labels` names a choice answer's labels, or undefined where they can't be shown verbatim.
  */
 export function headingAnswer(
   answers: readonly ReplayedAnswer[],
-  labels: (
-    answer: Extract<ReplayedAnswer, { kind: "choices" }>,
-  ) => readonly string[] | undefined = (answer) => answer.labels,
+  labels: (answer: Extract<ReplayedAnswer, { kind: "choices" }>) => readonly string[] | undefined = (answer) => answer.labels,
 ): string | undefined {
   const [answer, ...others] = answers;
   if (answer === undefined || others.length > 0) return undefined;
@@ -95,50 +61,37 @@ export const decodeOutcome = decodeUnknownOrUndefined(answerOutcome);
 const asyncSnapshot = Schema.Struct({
   requestId: Schema.String,
   deliveryId: Schema.String,
-  status: AsyncStatusSchema,
-  delivery: AsyncDeliverySchema,
+  status: Receipts.AsyncStatusSchema,
+  delivery: Receipts.AsyncDeliverySchema,
   outcome: Schema.optional(answerOutcome),
-  presentation: Schema.optional(AsyncPresentationSchema),
+  presentation: Schema.optional(Receipts.AsyncPresentationSchema),
   // Decoded on its own by titlesOf, so a malformed label never hides the row.
   titles: Schema.optional(Schema.Unknown),
 });
 export type ReplayedSnapshot = typeof asyncSnapshot.Type;
 
-const asyncList = Schema.Struct({
-  requests: Schema.Array(asyncSnapshot).check(Schema.isMaxLength(MAX_RETAINED_REQUESTS)),
-});
-const isAsyncList = Schema.is(asyncList);
+const asyncList = Schema.Struct({ requests: Schema.Array(asyncSnapshot).check(Schema.isMaxLength(Receipts.MAX_RETAINED_REQUESTS)) });
 
 /** One stored async snapshot or a list of them, as rows. */
 export const decodeAsyncRows = Fn.flow(
   decodeUnknownOrUndefined(Schema.Union([asyncSnapshot, asyncList])),
   (decoded): readonly ReplayedSnapshot[] | undefined => {
     if (decoded === undefined) return undefined;
-    return isAsyncList(decoded) ? decoded.requests : [decoded];
+    return "requests" in decoded ? decoded.requests : [decoded];
   },
 );
 
 export const decodeAsyncControl = decodeUnknownOrUndefined(
-  Schema.Struct({
-    action: Schema.Literals(ASYNC_CONTROL_ACTIONS),
-    requestId: Schema.optional(Schema.String),
-  }),
+  Schema.Struct({ action: Schema.Literals(ASYNC_CONTROL_ACTIONS), requestId: Schema.optional(Schema.String) }),
 );
 
-export const isStatusList = Fn.flow(
-  decodeAsyncControl,
-  (control) => control?.action === "status" && control.requestId === undefined,
-);
+export const isStatusList = Fn.flow(decodeAsyncControl, (control) => control?.action === "status" && control.requestId === undefined);
 
 export const decodeCallQuestions = decodeUnknownOrUndefined(
-  Schema.Struct({
-    questions: questions(
-      Schema.Struct({ title: Schema.String, key: Schema.optional(Schema.String) }),
-    ),
-  }),
+  Schema.Struct({ questions: questions(Schema.Struct({ title: Schema.String, key: Schema.optional(Schema.String) })) }),
 );
 
-const titlesLabel = (titles: ReadonlyArray<{ readonly title: string }>): string | undefined => {
+export const titlesLabel = (titles: ReadonlyArray<{ readonly title: string }>): string | undefined => {
   const label = Arr.join(
     Arr.map(titles, ({ title }) => titleLabel(title)),
     ", ",
@@ -146,31 +99,18 @@ const titlesLabel = (titles: ReadonlyArray<{ readonly title: string }>): string 
   return label === "" ? undefined : label;
 };
 
-export const callTitles = Fn.flow(decodeCallQuestions, (decoded) =>
-  titlesLabel(decoded?.questions ?? []),
-);
+export const callTitles = Fn.flow(decodeCallQuestions, (decoded) => titlesLabel(decoded?.questions ?? []));
 
 const decodeTitles = decodeUnknownOrUndefined(
-  questions(
-    Schema.Struct({
-      key: Schema.String.check(Schema.isMaxLength(MAX_KEY_LENGTH)),
-      title: Schema.String.check(Schema.isMaxLength(MAX_TITLE_LENGTH)),
-    }),
-  ),
+  questions(Schema.Struct({ key: Schema.String.check(Schema.isMaxLength(MAX_KEY_LENGTH)), title: Schema.String.check(Schema.isMaxLength(MAX_TITLE_LENGTH)) })),
 );
 
 /** Stored async question titles as one heading subject, or undefined when they don't decode. */
 export const storedTitlesLabel = Fn.flow(decodeTitles, (titles) => titlesLabel(titles ?? []));
 
 /** Question titles by answer key from stored async details; none when they don't decode. */
-const titleMap = (
-  titles: ReadonlyArray<{ readonly key?: string | undefined; readonly title: string }> = [],
-): ReadonlyMap<string, string> =>
-  new Map(
-    Arr.filterMap(titles, ({ key, title }) =>
-      key === undefined ? Result.failVoid : Result.succeed([key, title] as const),
-    ),
-  );
+const titleMap = (titles: ReadonlyArray<{ readonly key?: string | undefined; readonly title: string }> = []): ReadonlyMap<string, string> =>
+  new Map(Arr.filterMap(titles, ({ key, title }) => (key === undefined ? Result.failVoid : Result.succeed([key, title] as const))));
 export const titlesOf = Fn.flow(decodeTitles, titleMap);
 export const titlesByKey = Fn.flow(decodeCallQuestions, (decoded) => titleMap(decoded?.questions));
 
@@ -183,13 +123,7 @@ const decodeRequestView = decodeUnknownOrUndefined(
         prompt: Schema.String,
         mode: Schema.optional(Schema.Literals(["single", "multiple", "text"])),
         choices: Schema.optional(
-          choices(
-            Schema.Struct({
-              label: Schema.String,
-              description: Schema.optional(Schema.String),
-              preview: Schema.optional(Schema.String),
-            }),
-          ),
+          choices(Schema.Struct({ label: Schema.String, description: Schema.optional(Schema.String), preview: Schema.optional(Schema.String) })),
         ),
       }),
     ),
@@ -208,31 +142,18 @@ export type RequestArguments = NonNullable<ReturnType<typeof requestArguments>>;
 
 export const requestArguments = Fn.flow(
   decodeUnknownOrUndefined(ArgumentFields),
-  (fields) =>
-    fields && {
-      fields,
-      control: decodeAsyncControl(fields),
-      request: decodeRequestView(fields),
-    },
+  (fields) => fields && { fields, control: decodeAsyncControl(fields), request: decodeRequestView(fields) },
 );
 
 export const decodeCompactChoices = decodeUnknownOrUndefined(
   Schema.Struct({
     questions: questions(
-      Schema.Struct({
-        key: Schema.String,
-        title: Schema.String,
-        choices: Schema.optional(choices(Schema.Struct({ label: Schema.String }))),
-      }),
+      Schema.Struct({ key: Schema.String, title: Schema.String, choices: Schema.optional(choices(Schema.Struct({ label: Schema.String }))) }),
     ),
   }),
 );
-const textPart = decodeUnknownOrUndefined(
-  Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
-);
-const replayContent = decodeUnknownOrUndefined(
-  Schema.Union([Schema.String, Schema.Array(Schema.Unknown)]),
-);
+const textPart = decodeUnknownOrUndefined(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }));
+const replayContent = decodeUnknownOrUndefined(Schema.Union([Schema.String, Schema.Array(Schema.Unknown)]));
 
 // Each part is stripped alone, so an unterminated control string in one part can't swallow the next.
 const partsText = (decoded: ReadonlyArray<unknown> | undefined): string =>
@@ -244,17 +165,11 @@ const partsText = (decoded: ReadonlyArray<unknown> | undefined): string =>
     "\n",
   );
 
-export const contentText = Fn.flow(replayContent, (decoded) =>
-  Predicate.isString(decoded) ? stripTerminalControls(decoded) : partsText(decoded),
-);
+export const contentText = Fn.flow(replayContent, (decoded) => (Predicate.isString(decoded) ? stripTerminalControls(decoded) : partsText(decoded)));
 
 /** `waiting` is on screen; `hidden` is open but hidden until the user resumes it. */
 const STATE_ORDER = ["failed", "waiting", "hidden", "queued", "answered", "cancelled"] as const;
 export type QuestionnaireState = (typeof STATE_ORDER)[number];
-
-/** Waiting, hidden, and queued questionnaires still need the user's answers. */
-export const isPendingState = (state: QuestionnaireState): boolean =>
-  state === "waiting" || state === "hidden" || state === "queued";
 
 type StateRow = Pick<ReplayedSnapshot, "status" | "delivery" | "presentation" | "outcome">;
 
@@ -282,35 +197,25 @@ export function questionnaireStates(rows: readonly ReplayedSnapshot[] | undefine
   return Arr.every(states, Predicate.isNotUndefined) ? states : undefined;
 }
 
-const stateWord = (state: QuestionnaireState, count: number): string =>
-  state !== "waiting" ? state : count === 1 ? "needs your input" : "need your input";
+const stateWord = (state: QuestionnaireState, count: number): string => (state !== "waiting" ? state : count === 1 ? "needs your input" : "need your input");
 
 export const stateWords = (state: QuestionnaireState): readonly string[] => [stateWord(state, 1)];
 
 /**
- * Alternatives, widest first: every state's count, then the most pressing state among them all
- * (`1 of 3 needs your input`, then `1 needs your input`), so a narrow row keeps that state's count
- * before only a total. A `partial` list covers only some of a call's questionnaires, so its shorter
- * forms never total it: `1 needs your input`, not `1 of 4 needs your input`.
+ * Alternatives, widest first: every state's count, then the most pressing state among them all (`1 of 3 needs your input`, then `1 needs your input`), so a
+ * narrow row keeps that state's count before only a total. A `partial` list covers only some of a call's questionnaires, so its shorter forms never total it:
+ * `1 needs your input`, not `1 of 4 needs your input`.
  */
-export function stateCounts(
-  states: readonly QuestionnaireState[],
-  partial = false,
-): readonly string[] {
+export function stateCounts(states: readonly QuestionnaireState[], partial = false): readonly string[] {
   if (states.length === 0) return ["no questionnaires", "none"];
   const counted = Arr.filterMap(STATE_ORDER, (state) => {
     const count = Arr.filter(states, (entry) => entry === state).length;
-    return count === 0
-      ? Result.failVoid
-      : Result.succeed([count, stateWord(state, count)] as const);
+    return count === 0 ? Result.failVoid : Result.succeed([count, stateWord(state, count)] as const);
   });
   const wording = joinInline(Arr.map(counted, ([count, word]) => `${count} ${word}`));
   const [first, ...others] = counted;
   if (partial) return [...new Set([wording, ...(first ? [`${first[0]} ${first[1]}`] : [])])];
-  const pressing =
-    first && others.length > 0
-      ? [`${first[0]} of ${states.length} ${first[1]}`, `${first[0]} ${first[1]}`]
-      : [];
+  const pressing = first && others.length > 0 ? [`${first[0]} of ${states.length} ${first[1]}`, `${first[0]} ${first[1]}`] : [];
   return [...new Set([wording, ...pressing, countLabel(states.length, "questionnaire")])];
 }
 
@@ -323,27 +228,12 @@ const DELIVERY_WORDS = {
   none: undefined,
 } as const satisfies Readonly<Record<ReplayedSnapshot["delivery"], string | undefined>>;
 
-const factLine = (segments: ReadonlyArray<string | undefined>): string =>
-  Arr.join(
-    Arr.filter(segments, (segment): segment is string => segment !== undefined && segment !== ""),
-    " · ",
-  );
-
-/**
- * IDs and delivery of async requests, for expanded details; a list leads each with the titles its
- * Questionnaires section names it by, as `Colour: request-1`.
- */
+/** IDs and delivery of async requests, for expanded details; a list leads each with the titles its Questionnaires section names it by, as `Colour: request-1`. */
 export function requestFacts(rows: readonly ReplayedSnapshot[], list: boolean): string[] {
   return Arr.map(rows, (row) => {
     const titles = list ? storedTitlesLabel(row.titles) : undefined;
-    return factLine([
-      titles === undefined ? row.requestId : `${titles}: ${row.requestId}`,
-      `delivery ID ${row.deliveryId}`,
-      DELIVERY_WORDS[row.delivery],
-    ]);
+    return joinInline([titles === undefined ? row.requestId : `${titles}: ${row.requestId}`, `delivery ID ${row.deliveryId}`, DELIVERY_WORDS[row.delivery]]);
   });
 }
 
-export const deliveryFacts = (requestId: string, deliveryId: string): string[] => [
-  factLine([requestId, `delivery ID ${deliveryId}`]),
-];
+export const deliveryFacts = (requestId: string, deliveryId: string): string[] => [joinInline([requestId, `delivery ID ${deliveryId}`])];

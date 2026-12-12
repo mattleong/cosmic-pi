@@ -5,9 +5,8 @@ import type { DelegationMode } from "../config/schema.ts";
 export const DELEGATION_PROMPT_SECTION = "subagent_delegation";
 
 /**
- * The root session's `agent_start` guideline that decides when to delegate. It states what a
- * subagent costs and when that pays off rather than mandating delegation. Each stronger mode
- * replaces it with its own guideline, which the user opted in to, so the two never conflict.
+ * The root session's `agent_start` guideline that decides when to delegate. It states what a subagent costs and when that pays off rather than mandating
+ * delegation. Each stronger mode replaces it with its own guideline, which the user opted in to, so the two never conflict.
  */
 export const NORMAL_START_GUIDELINE =
   "Subagents cost a briefing and a separate context. Delegate a slice when it is independent of what you are doing and can run in parallel, or when it would fill your context with material you only need the conclusion of (broad exploration, external research, an independent review). Do the work yourself when it is small, serial, or quicker to do than to brief.";

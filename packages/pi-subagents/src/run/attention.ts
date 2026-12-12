@@ -10,23 +10,11 @@ export interface AttentionRun {
   readonly writerCleanupQuarantined?: boolean | undefined;
 }
 
-/**
- * Cleanup is independent of the run state; both may need attention. Pending cleanup settles on
- * its own, so only quarantine needs the parent.
- */
-export const runCleanupAttention = (
-  run: Pick<AttentionRun, "cleanup" | "writerCleanupQuarantined">,
-): "quarantined" | "pool-quarantined" | undefined =>
-  run.cleanup?.disposition === "quarantined"
-    ? "quarantined"
-    : run.writerCleanupQuarantined === true
-      ? "pool-quarantined"
-      : undefined;
+/** Cleanup is independent of the run state; both may need attention. Pending cleanup settles on its own, so only quarantine needs the parent. */
+export const runCleanupAttention = (run: Pick<AttentionRun, "cleanup" | "writerCleanupQuarantined">): "quarantined" | "pool-quarantined" | undefined =>
+  run.cleanup?.disposition === "quarantined" ? "quarantined" : run.writerCleanupQuarantined === true ? "pool-quarantined" : undefined;
 
-type RunAttention =
-  | { readonly kind: "paused" }
-  | { readonly kind: "question"; readonly message: string }
-  | { readonly kind: "question-unavailable" };
+type RunAttention = { readonly kind: "paused" } | { readonly kind: "question"; readonly message: string } | { readonly kind: "question-unavailable" };
 
 export const runAttention = (run: AttentionRun): RunAttention | undefined =>
   run.state === "paused"

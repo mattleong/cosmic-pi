@@ -20,17 +20,14 @@ const spawnWriter = (documentPath: string, mode: "increment" | "hold", rounds = 
 
 const promise = <A>(evaluate: () => Promise<A>) => Effect.promise(evaluate);
 const readJson = (file: string) => JsonDocumentStore.use((store) => store.readObject(file));
-const isSymlink = (file: string) =>
-  promise(() => fs.lstat(file)).pipe(Effect.map((stat) => stat.isSymbolicLink()));
+const isSymlink = (file: string) => promise(() => fs.lstat(file)).pipe(Effect.map((stat) => stat.isSymbolicLink()));
 const addField = (documentPath: string, field: string) =>
   JsonDocumentStore.use((store) =>
-    store.modifyObject(documentPath, (document) =>
-      Effect.succeed({ value: undefined, document: { ...document, [field]: true } }),
-    ),
+    store.modifyObject(documentPath, (document) => Effect.succeed({ value: undefined, document: { ...document, [field]: true } })),
   );
-const quickLockStore = JsonDocumentStore.layerWith(
-  JsonDocumentLock.layerWith({ timeout: "200 millis" }),
-).pipe(Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
+const quickLockStore = JsonDocumentStore.layerWith(JsonDocumentLock.layerWith({ timeout: "200 millis" })).pipe(
+  Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+);
 
 it.live("updates a symlinked document's target and keeps the link", () =>
   Effect.gen(function* () {
@@ -48,14 +45,8 @@ it.live("updates a symlinked document's target and keeps the link", () =>
 
     expect(yield* isSymlink(linked)).toBe(true);
     expect(yield* promise(() => fs.readlink(linked))).toBe("../dotfiles/pi/settings.json");
-    expect(yield* readJson(path.join(real, "settings.json"))).toEqual({
-      replaced: true,
-      again: true,
-    });
-    expect(yield* promise(() => fs.readdir(real))).toEqual([
-      ".settings.json.lock",
-      "settings.json",
-    ]);
+    expect(yield* readJson(path.join(real, "settings.json"))).toEqual({ replaced: true, again: true });
+    expect(yield* promise(() => fs.readdir(real))).toEqual([".settings.json.lock", "settings.json"]);
     expect(yield* promise(() => fs.readdir(path.join(root, "agent")))).toEqual(["settings.json"]);
   }).pipe(Effect.provide(fileLayer), Effect.scoped),
 );
@@ -114,9 +105,7 @@ it.live("fails as locked while another process holds the real path, then reclaim
 
     const busy = yield* Effect.flip(addField(linked, "blocked"));
     expect(busy.operation).toBe("lock");
-    const removal = yield* Effect.flip(
-      JsonDocumentStore.use((store) => store.removeObjectIfUnchanged(real, {})),
-    );
+    const removal = yield* Effect.flip(JsonDocumentStore.use((store) => store.removeObjectIfUnchanged(real, {})));
     expect(removal.operation).toBe("lock");
     expect(yield* readJson(real)).toEqual({});
 

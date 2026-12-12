@@ -14,32 +14,14 @@ type Result = Awaited<ReturnType<Definition["execute"]>>;
 const result: Result = { content: [{ type: "text", text: "raw result" }], details: undefined };
 const modes = ["on", "off", "border"] as const;
 
-beforeEach(() =>
-  applyPresentationSettings({
-    ...defaultCodePreviewSettings,
-    toolCallCollapsedStyle: "compact",
-    toolCallTiming: false,
-  }),
-);
+beforeEach(() => applyPresentationSettings({ ...defaultCodePreviewSettings, toolCallCollapsedStyle: "compact", toolCallTiming: false }));
 
 const context = (overrides: Partial<Context> = {}): Context =>
-  renderContextFixture<Context["args"]>({
-    args: { path: "file.ts" },
-    argsComplete: false,
-    isPartial: false,
-    expanded: true,
-    showImages: false,
-    ...overrides,
-  });
+  renderContextFixture<Context["args"]>({ args: { path: "file.ts" }, argsComplete: false, isPartial: false, expanded: true, showImages: false, ...overrides });
 
 function paint(tool: Definition, ctx: Context, value = result) {
   const call = tool.renderCall!(ctx.args, plainTheme, ctx);
-  const output = tool.renderResult!(
-    value,
-    { expanded: ctx.expanded, isPartial: ctx.isPartial },
-    plainTheme,
-    ctx,
-  );
+  const output = tool.renderResult!(value, { expanded: ctx.expanded, isPartial: ctx.isPartial }, plainTheme, ctx);
   const rows = [...call.render(100), ...output.render(100)];
   return { call, output, rows };
 }
@@ -58,8 +40,7 @@ test("an expanded failed call renderer still shows the exact arguments, inertly"
     );
     const args = { path: "src/\u009b31mfile.ts", offset: 17, limit: 42 };
     const text = Arr.join(paint(tool, context({ args })).rows, "\n");
-    for (const value of [/31mfile\.ts/u, /offset\D+17/u, /limit\D+42/u])
-      assert.match(text, value, mode);
+    for (const value of [/31mfile\.ts/u, /offset\D+17/u, /limit\D+42/u]) assert.match(text, value, mode);
     assert.doesNotMatch(text, /\u009b/u);
     assert.match(text, /BODY/u);
   }
@@ -107,11 +88,7 @@ test("render-time failures revoke component ownership before invalidation and re
   };
   const tool = withCodePreviewShell(definition, {
     mode: "off",
-    compactSummary: () => ({
-      subject: "operation",
-      outcome: "warning",
-      issues: [{ severity: "warning", code: "cleanup", message: "Check cleanup" }],
-    }),
+    compactSummary: () => ({ subject: "operation", outcome: "warning", issues: [{ severity: "warning", code: "cleanup", message: "Check cleanup" }] }),
   });
   const ctx = context();
   const failed = paint(tool, ctx);

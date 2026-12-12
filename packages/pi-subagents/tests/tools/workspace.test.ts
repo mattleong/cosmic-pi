@@ -9,10 +9,7 @@ import type { WorkspaceApplyResult } from "../../src/run/workspace-apply.ts";
 import { createSubagentCompactSummary } from "../../src/tools/compact-summary.ts";
 import type { WorkspaceToolDetails } from "../../src/tools/details-schema.ts";
 import { executeWorkspaceAction } from "../../src/tools/execute-workspace.ts";
-import {
-  subagentServiceDouble,
-  type SubagentServiceDoubleInput,
-} from "./fixtures/subagent-service-double.ts";
+import { subagentServiceDouble, type SubagentServiceDoubleInput } from "./fixtures/subagent-service-double.ts";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
@@ -20,34 +17,18 @@ import { view } from "../fixtures/run-view.ts";
 import { workspaceRecord } from "../fixtures/workspace-record.ts";
 import { issueStyle, settledSummary } from "./fixtures/tool-harness.ts";
 
-const run = (
-  operation: Parameters<typeof executeWorkspaceAction>[0],
-  caller?: string,
-  overrides: SubagentServiceDoubleInput = {},
-) =>
-  executeWorkspaceAction(operation, caller).pipe(
-    Effect.provideService(SubagentService, subagentServiceDouble(overrides)),
-  );
+const run = (operation: Parameters<typeof executeWorkspaceAction>[0], caller?: string, overrides: SubagentServiceDoubleInput = {}) =>
+  executeWorkspaceAction(operation, caller).pipe(Effect.provideService(SubagentService, subagentServiceDouble(overrides)));
 
-const summarize = (
-  args: Parameters<typeof executeWorkspaceAction>[0],
-  result: AgentToolResult<WorkspaceToolDetails>,
-) =>
-  settledSummary(createSubagentCompactSummary("agent_worktree"), args, {
-    details: result.details,
-  });
+const summarize = (args: Parameters<typeof executeWorkspaceAction>[0], result: AgentToolResult<WorkspaceToolDetails>) =>
+  settledSummary(createSubagentCompactSummary("agent_worktree"), args, { details: result.details });
 
 const expectStyledIssues = (summary: ReturnType<typeof summarize>) => {
   expect(summary?.issues?.length).toBeGreaterThan(0);
   expect(issueStyle(summary, { forbidden: ["ws-1"] })).toEqual([]);
 };
 
-const integrated = {
-  workerRoot: "/agent/ws-1/worker",
-  untouchedDriftPaths: [],
-  treeRemovalFailed: false,
-  leaseReleaseUnconfirmed: false,
-} as const;
+const integrated = { workerRoot: "/agent/ws-1/worker", untouchedDriftPaths: [], treeRemovalFailed: false, leaseReleaseUnconfirmed: false } as const;
 
 const applied = (overrides: Partial<WorkspaceApplyResult> = {}): WorkspaceApplyResult => ({
   revisionId: "rev-1",
@@ -76,19 +57,14 @@ describe("workspace heading", () => {
       }),
     }).pipe(Effect.orDie);
     expect(summarize(operation, result)?.subject).toBe("refresh-fix");
-    const unnamed = yield* run(operation, undefined, {
-      workspaceDiscard: () => Effect.void,
-    }).pipe(Effect.orDie);
+    const unnamed = yield* run(operation, undefined, { workspaceDiscard: () => Effect.void }).pipe(Effect.orDie);
     expect(summarize(operation, unnamed)?.subject).toBe("");
   });
 });
 
 describe("workspace apply", () => {
   effectTest("requires a workspace and refuses review paging", function* () {
-    for (const operation of [
-      { action: "apply" },
-      { action: "apply", workspaceId: "ws-1", offset: 1 },
-    ] as const) {
+    for (const operation of [{ action: "apply" }, { action: "apply", workspaceId: "ws-1", offset: 1 }] as const) {
       const failed = yield* run(operation).pipe(Effect.flip, Effect.orDie);
       expect(failed).toMatchObject({ code: "workspace_input_invalid" });
     }
@@ -96,11 +72,7 @@ describe("workspace apply", () => {
 
   effectTest("forwards the caller and the optional revision pin", function* () {
     const calls: Array<readonly [string, unknown, string | undefined]> = [];
-    const workspaceApply: SubagentServiceDoubleInput["workspaceApply"] = (
-      workspaceId,
-      options,
-      caller,
-    ) => {
+    const workspaceApply: SubagentServiceDoubleInput["workspaceApply"] = (workspaceId, options, caller) => {
       calls.push([workspaceId, options, caller]);
       return Effect.succeed(applied());
     };
@@ -114,13 +86,8 @@ describe("workspace apply", () => {
       ["ws-1", { revisionId: "rev-1" }, "parent"],
     ]);
     // The coordinator's refusal reaches the caller unchanged.
-    const denial = InvalidSubagentRequestError.make({
-      code: "workspace_owner_unavailable",
-      message: "Direct parent required.",
-    });
-    const failed = yield* run({ action: "apply", workspaceId: "ws-1" }, "child", {
-      workspaceApply: () => Effect.fail(denial),
-    }).pipe(Effect.flip, Effect.orDie);
+    const denial = InvalidSubagentRequestError.make({ code: "workspace_owner_unavailable", message: "Direct parent required." });
+    const failed = yield* run({ action: "apply", workspaceId: "ws-1" }, "child", { workspaceApply: () => Effect.fail(denial) }).pipe(Effect.flip, Effect.orDie);
     expect(failed).toBe(denial);
   });
 
@@ -130,13 +97,7 @@ describe("workspace apply", () => {
     const prepareArgs = { action: "prepare", workspaceId: "ws-1", revisionId: "rev-1" } as const;
     const service: SubagentServiceDoubleInput = {
       workspaceApply: () => Effect.succeed(applied({ leftOutPaths: leftOut })),
-      workspacePrepare: () =>
-        Effect.succeed({
-          preparationId: "prep-1",
-          revisionId: "rev-1",
-          cwd: "/agent/ws-1/prepared",
-          leftOutPaths: leftOut,
-        }),
+      workspacePrepare: () => Effect.succeed({ preparationId: "prep-1", revisionId: "rev-1", cwd: "/agent/ws-1/prepared", leftOutPaths: leftOut }),
     };
     for (const args of [applyArgs, prepareArgs]) {
       const result = yield* run(args, "parent", service).pipe(Effect.orDie);
@@ -161,9 +122,7 @@ describe("workspace apply", () => {
     ] as const;
     for (const [outcome, testing] of cases) {
       const args = { action: "apply", workspaceId: "ws-1" } as const;
-      const result = yield* run(args, "parent", {
-        workspaceApply: () => Effect.succeed(outcome),
-      }).pipe(Effect.orDie);
+      const result = yield* run(args, "parent", { workspaceApply: () => Effect.succeed(outcome) }).pipe(Effect.orDie);
       expect(result.details).toMatchObject({
         operation: "apply",
         workspaceId: "ws-1",
@@ -184,14 +143,7 @@ describe("workspace apply", () => {
   effectTest("warns about every integration leftover the apply leaves behind", function* () {
     const args = { action: "apply", workspaceId: "ws-1" } as const;
     const result = yield* run(args, "parent", {
-      workspaceApply: () =>
-        Effect.succeed(
-          applied({
-            untouchedDriftPaths: ["src/notes.md"],
-            treeRemovalFailed: true,
-            leaseReleaseUnconfirmed: true,
-          }),
-        ),
+      workspaceApply: () => Effect.succeed(applied({ untouchedDriftPaths: ["src/notes.md"], treeRemovalFailed: true, leaseReleaseUnconfirmed: true })),
     }).pipe(Effect.orDie);
     const summary = summarize(args, result);
     expect(summary?.outcome).toBe("warning");
@@ -206,11 +158,7 @@ describe("workspace refusals", () => {
     const summary = settledSummary(
       createSubagentCompactSummary("agent_worktree"),
       { action, workspaceId: "ws-1" },
-      {
-        details: undefined,
-        isError: true,
-        text: "Child workspaces of this workspace are still unresolved; integrate or discard them first.",
-      },
+      { details: undefined, isError: true, text: "Child workspaces of this workspace are still unresolved; integrate or discard them first." },
     );
     expect(summary?.outcome).toBe("error");
     assert(summary?.issues !== undefined);
@@ -237,21 +185,14 @@ describe("workspace list", () => {
     const args = { action: "list" } as const;
     const result = yield* run(args, undefined, {
       workspaceList: () =>
-        Effect.succeed({
-          records: [orphan("ws-1")],
-          unavailable: [
-            { workspaceId: "ws-3", status: "unavailable", reason: "recovery-record-unavailable" },
-          ],
-        }),
+        Effect.succeed({ records: [orphan("ws-1")], unavailable: [{ workspaceId: "ws-3", status: "unavailable", reason: "recovery-record-unavailable" }] }),
     }).pipe(Effect.orDie);
     expect(getTextContent(result.content)).toContain("recovery-record-unavailable");
     expect(result.details).toMatchObject({ workspaceCount: 2, unavailableCount: 1 });
     const summary = summarize(args, result);
     expect(summary?.outcome).toBe("warning");
     assert(summary?.issues !== undefined);
-    expect(Arr.map(summary.issues, (issue) => issue.code)).toContain(
-      "workspace-records-unavailable",
-    );
+    expect(Arr.map(summary.issues, (issue) => issue.code)).toContain("workspace-records-unavailable");
     expectStyledIssues(summary);
   });
 
@@ -281,76 +222,48 @@ describe("workspace list", () => {
 });
 
 describe("workspace tool", () => {
-  effectTest(
-    "returns complete immutable pages without persisting patches in details",
-    function* () {
-      const diff = "diff --git a/file b/file\n" + Fn.pipe("content\n", Str.repeat(3_000));
-      const service = {
-        workspaceReview: (
-          workspaceId: string,
-          options: { revisionId?: string; offset?: number } = {},
-          caller?: string,
-        ) => {
-          expect(caller).toBe("parent");
-          expect(workspaceId).toBe("workspace");
-          if (options.offset) expect(options.revisionId).toBe("immutable");
-          const offset = options.offset ?? 0;
-          const next = Math.min(diff.length, offset + 16_000);
-          return Effect.succeed({
-            revisionId: "immutable",
-            changedPaths: ["file"],
-            text: Fn.pipe(diff, Str.slice(offset, next)),
-            offset,
-            totalChars: diff.length,
-            ...(next < diff.length && { nextOffset: next }),
-          });
-        },
-      };
-      const first = yield* run(
-        { action: "review", workspaceId: "workspace" },
-        "parent",
-        service,
-      ).pipe(Effect.orDie);
-      expect(first.details).toMatchObject({
-        revisionId: "immutable",
-        offset: 0,
-        totalChars: diff.length,
-        nextOffset: 16_000,
-      });
-      const second = yield* run(
-        { action: "review", workspaceId: "workspace", revisionId: "immutable", offset: 16_000 },
-        "parent",
-        service,
-      ).pipe(Effect.orDie);
-      for (const [page, expected] of [
-        [first, Fn.pipe(diff, Str.slice(0, 16_000))],
-        [second, Fn.pipe(diff, Str.slice(16_000))],
-      ] as const) {
-        const content = page.content[0];
-        const span = page.details.displayContent!;
-        expect(
-          content?.type === "text" &&
-            Fn.pipe(content.text, Str.slice(span.offset, span.offset + span.length)),
-        ).toBe(expected);
-      }
-      expect(JSON.stringify(first.details)).not.toContain("content");
-      expect(JSON.stringify(second.details)).not.toContain("content");
-      // A page's counter has narrower alternatives, widest first.
-      const firstCounters =
-        summarize({ action: "review", workspaceId: "workspace" }, first)?.counters ?? [];
-      expect(firstCounters.length).toBeGreaterThan(1);
-      expect(
-        Arr.every(Arr.drop(firstCounters, 1), (entry, index) => {
-          const wider = firstCounters[index];
-          return wider !== undefined && entry.length < wider.length;
-        }),
-      ).toBe(true);
-      const lastCounters =
-        summarize(
-          { action: "review", workspaceId: "workspace", revisionId: "immutable", offset: 16_000 },
-          second,
-        )?.counters ?? [];
-      expect(lastCounters.length).toBeGreaterThan(0);
-    },
-  );
+  effectTest("returns complete immutable pages without persisting patches in details", function* () {
+    const diff = "diff --git a/file b/file\n" + Fn.pipe("content\n", Str.repeat(3_000));
+    const service = {
+      workspaceReview: (workspaceId: string, options: { revisionId?: string; offset?: number } = {}, caller?: string) => {
+        expect(caller).toBe("parent");
+        expect(workspaceId).toBe("workspace");
+        if (options.offset) expect(options.revisionId).toBe("immutable");
+        const offset = options.offset ?? 0;
+        const next = Math.min(diff.length, offset + 16_000);
+        return Effect.succeed({
+          revisionId: "immutable",
+          changedPaths: ["file"],
+          text: Fn.pipe(diff, Str.slice(offset, next)),
+          offset,
+          totalChars: diff.length,
+          ...(next < diff.length && { nextOffset: next }),
+        });
+      },
+    };
+    const first = yield* run({ action: "review", workspaceId: "workspace" }, "parent", service).pipe(Effect.orDie);
+    expect(first.details).toMatchObject({ revisionId: "immutable", offset: 0, totalChars: diff.length, nextOffset: 16_000 });
+    const second = yield* run({ action: "review", workspaceId: "workspace", revisionId: "immutable", offset: 16_000 }, "parent", service).pipe(Effect.orDie);
+    for (const [page, expected] of [
+      [first, Fn.pipe(diff, Str.slice(0, 16_000))],
+      [second, Fn.pipe(diff, Str.slice(16_000))],
+    ] as const) {
+      const content = page.content[0];
+      const span = page.details.displayContent!;
+      expect(content?.type === "text" && Fn.pipe(content.text, Str.slice(span.offset, span.offset + span.length))).toBe(expected);
+    }
+    expect(JSON.stringify(first.details)).not.toContain("content");
+    expect(JSON.stringify(second.details)).not.toContain("content");
+    // A page's counter has narrower alternatives, widest first.
+    const firstCounters = summarize({ action: "review", workspaceId: "workspace" }, first)?.counters ?? [];
+    expect(firstCounters.length).toBeGreaterThan(1);
+    expect(
+      Arr.every(Arr.drop(firstCounters, 1), (entry, index) => {
+        const wider = firstCounters[index];
+        return wider !== undefined && entry.length < wider.length;
+      }),
+    ).toBe(true);
+    const lastCounters = summarize({ action: "review", workspaceId: "workspace", revisionId: "immutable", offset: 16_000 }, second)?.counters ?? [];
+    expect(lastCounters.length).toBeGreaterThan(0);
+  });
 });

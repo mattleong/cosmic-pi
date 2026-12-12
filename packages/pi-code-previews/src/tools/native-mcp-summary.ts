@@ -13,7 +13,7 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
 import { hostContainer, type HostContainer } from "../shared/untrusted-value";
 import { getBoundedTextContent } from "./data/results";
-import type { CompactIssue } from "./compact-issues";
+import { infoIssue, warningIssue, type CompactIssue } from "./compact-issues";
 import type { CompactSummary, CompactSummaryProvider } from "./compact-summary";
 import type { RendererState } from "./renderers/shared/types";
 import { nativeMcpReceiptMatches, type NativeMcpIdentity } from "./native-mcp-identity";
@@ -21,17 +21,11 @@ import { nativeMcpArgumentText, nativeMcpHeading } from "./native-mcp-subject";
 import { EvidenceText, nativeFailureIssue, visibleDiagnosticLine } from "./native-safe-content";
 import { nativeTruncationIssues, parseNativeTruncatedOutput } from "./native-truncation";
 
-const Evidence = Schema.Struct({
-  server: EvidenceText,
-  tool: EvidenceText,
-  fullOutputPath: Schema.optionalKey(EvidenceText),
-});
+const Evidence = Schema.Struct({ server: EvidenceText, tool: EvidenceText, fullOutputPath: Schema.optionalKey(EvidenceText) });
 const decodeEvidence = decodeUnknownOrUndefined(Evidence);
 export type NativeMcpEvidence = typeof Evidence.Type;
 
-export function nativeMcpEvidence(
-  details: HostContainer | undefined,
-): NativeMcpEvidence | undefined {
+export function nativeMcpEvidence(details: HostContainer | undefined): NativeMcpEvidence | undefined {
   return invokeHostCallback(() => {
     if (!Predicate.isObject(details)) return undefined;
     const input: Partial<Record<string, string>> = {};
@@ -54,9 +48,7 @@ export function nativeMcpReceipt(
   args: HostContainer | undefined,
 ): NativeMcpEvidence | undefined {
   const evidence = nativeMcpEvidence(hostContainer(result.details));
-  return evidence &&
-    nativeMcpReceiptMatches(identity, evidence) &&
-    (identity.kind !== "resource" || evidence.server === nativeMcpArgumentText(args, "server"))
+  return evidence && nativeMcpReceiptMatches(identity, evidence) && (identity.kind !== "resource" || evidence.server === nativeMcpArgumentText(args, "server"))
     ? evidence
     : undefined;
 }
@@ -67,24 +59,13 @@ const listingFields = {
   nextCursor: Schema.optionalKey(Schema.String),
   errors: Schema.optionalKey(Schema.Array(ListingFailure)),
 };
-const ResourceListing = Schema.fromJsonString(
-  Schema.Struct({
-    ...listingFields,
-    resources: Schema.Array(
-      Schema.Struct({ server: Schema.String, uri: Schema.String, name: Schema.String }),
-    ),
-  }),
+const listingItem = { server: Schema.String, name: Schema.String };
+const decodeResourceListing = decodeUnknownOrUndefined(
+  Schema.fromJsonString(Schema.Struct({ ...listingFields, resources: Schema.Array(Schema.Struct({ ...listingItem, uri: Schema.String })) })),
 );
-const TemplateListing = Schema.fromJsonString(
-  Schema.Struct({
-    ...listingFields,
-    resourceTemplates: Schema.Array(
-      Schema.Struct({ server: Schema.String, uriTemplate: Schema.String, name: Schema.String }),
-    ),
-  }),
+const decodeTemplateListing = decodeUnknownOrUndefined(
+  Schema.fromJsonString(Schema.Struct({ ...listingFields, resourceTemplates: Schema.Array(Schema.Struct({ ...listingItem, uriTemplate: Schema.String })) })),
 );
-const decodeResourceListing = decodeUnknownOrUndefined(ResourceListing);
-const decodeTemplateListing = decodeUnknownOrUndefined(TemplateListing);
 const MAX_LISTING_TEXT = 64 * 1024;
 const MAX_LISTED_FAILURES = 3;
 
@@ -100,19 +81,11 @@ function nativeMcpListing(
   server: string,
 ): NativeMcpListing | undefined {
   const [part, ...rest] = result.content;
-  if (rest.length > 0 || part?.type !== "text" || part.text.length > MAX_LISTING_TEXT)
-    return undefined;
-  const listing =
-    name === "list_mcp_resources"
-      ? decodeResourceListing(part.text)
-      : decodeTemplateListing(part.text);
+  if (rest.length > 0 || part?.type !== "text" || part.text.length > MAX_LISTING_TEXT) return undefined;
+  const listing = name === "list_mcp_resources" ? decodeResourceListing(part.text) : decodeTemplateListing(part.text);
   if (!listing || (listing.server ?? "") !== server) return undefined;
   const items = "resources" in listing ? listing.resources : listing.resourceTemplates;
-  return {
-    count: items.length,
-    more: listing.nextCursor !== undefined,
-    failures: listing.errors ?? [],
-  };
+  return { count: items.length, more: listing.nextCursor !== undefined, failures: listing.errors ?? [] };
 }
 
 function listingFailureIssues(listing: NativeMcpListing): CompactIssue[] {
@@ -121,52 +94,31 @@ function listingFailureIssues(listing: NativeMcpListing): CompactIssue[] {
     const server = visibleDiagnosticLine(failure.server, 60) || "A server";
     const reason = isAgentGuidance(failure.error) ? "" : failureMessage(failure.error, "", 100);
     const detail = Str.trim(sanitizeDiagnosticContent(failure.error));
-    const issue: CompactIssue = {
-      severity: "warning",
-      code: "mcp-listing-server-failed",
-      message: reason ? `${server} couldn't be listed: ${reason}` : `${server} couldn't be listed`,
-    };
-    issues.push(detail !== "" && detail !== reason ? { ...issue, detail } : issue);
+    const message = `${server} couldn't be listed${reason ? `: ${reason}` : ""}`;
+    issues.push(warningIssue("mcp-listing-server-failed", message, detail && detail !== reason ? detail : undefined));
   }
   const hidden = listing.failures.length - issues.length;
-  if (hidden > 0)
-    issues.push({
-      severity: "warning",
-      code: "mcp-listing-servers-failed",
-      message: `${countLabel(hidden, "more server")} couldn't be listed`,
-    });
+  if (hidden > 0) issues.push(warningIssue("mcp-listing-servers-failed", `${countLabel(hidden, "more server")} couldn't be listed`));
   return issues;
 }
 
-function outputIssues(
-  result: AgentToolResult<unknown>,
-  evidence: NativeMcpEvidence,
-): CompactIssue[] {
+function outputIssues(result: AgentToolResult<unknown>, evidence: NativeMcpEvidence): CompactIssue[] {
   const first = result.content[0];
   const envelope = first?.type === "text" ? parseNativeTruncatedOutput(first.text) : undefined;
-  return nativeTruncationIssues(envelope, evidence.fullOutputPath, {
-    code: "mcp",
-    subject: "Output",
-  });
+  return nativeTruncationIssues(envelope, evidence.fullOutputPath, { code: "mcp", subject: "Output" });
 }
 
 const MAX_ERROR_TEXT = 8192;
 
-export function nativeMcpErrorIssue(
-  identity: NativeMcpIdentity,
-  result: AgentToolResult<unknown>,
-): CompactIssue {
+export function nativeMcpErrorIssue(identity: NativeMcpIdentity, result: AgentToolResult<unknown>): CompactIssue {
   const text = Fn.pipe(
     Arr.join(
-      Arr.flatMap(result.content, (part) =>
-        part.type === "text" ? [parseNativeTruncatedOutput(part.text)?.body ?? part.text] : [],
-      ),
+      Arr.flatMap(result.content, (part) => (part.type === "text" ? [parseNativeTruncatedOutput(part.text)?.body ?? part.text] : [])),
       "\n",
     ),
     Str.slice(0, MAX_ERROR_TEXT),
   );
-  const fallback =
-    identity.kind === "tool" ? "The MCP tool reported an error" : "The resource request failed";
+  const fallback = identity.kind === "tool" ? "The MCP tool reported an error" : "The resource request failed";
   return nativeFailureIssue(text, "mcp-error", fallback);
 }
 
@@ -204,50 +156,23 @@ export const nativeMcpSummary =
     const owned = nativeMcpReceipt(identity, result, args);
     const heading = { ...nativeMcpHeading(identity, args, owned), showTiming: true as const };
     const output = owned ? outputIssues(result, owned) : [];
-    if (context.isError)
-      return {
-        ...heading,
-        outcome: "error",
-        expandLabel: "error",
-        issues: [nativeMcpErrorIssue(identity, result), ...output],
-      };
+    if (context.isError) return { ...heading, outcome: "error", expandLabel: "error", issues: [nativeMcpErrorIssue(identity, result), ...output] };
     if (!owned) return undefined;
     const summary: CompactSummary = { ...heading, outcome: "returned", issues: output };
     if (identity.kind === "tool" || identity.name === "read_mcp_resource")
       return output.length > 0 ? summary : { ...summary, counters: contentCounters(result) };
     const listing = nativeMcpListing(identity.name, result, owned.server);
+    if (!listing) {
+      if (!owned.server) output.push(warningIssue("mcp-listing-unverified", "Listing failures couldn't be checked"));
+      return summary;
+    }
     const noun = identity.name === "list_mcp_resources" ? "resource" : "template";
-    if (!listing)
-      return owned.server === ""
-        ? {
-            ...summary,
-            issues: [
-              ...output,
-              {
-                severity: "warning",
-                code: "mcp-listing-unverified",
-                message: "Listing failures couldn't be checked",
-              },
-            ],
-          }
-        : summary;
+    if (listing.more) output.push(infoIssue("mcp-listing-more", `More ${noun}s are available`));
     return {
       ...summary,
       counters: [countLabel(listing.count, noun)],
       // Expansion shows the listing the row counts.
       ...(listing.count > 0 && { expandLabel: `${noun}s` }),
-      issues: [
-        ...listingFailureIssues(listing),
-        ...output,
-        ...(listing.more
-          ? [
-              {
-                severity: "info" as const,
-                code: "mcp-listing-more",
-                message: `More ${noun}s are available`,
-              },
-            ]
-          : []),
-      ],
+      issues: [...listingFailureIssues(listing), ...output],
     };
   };

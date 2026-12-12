@@ -34,16 +34,11 @@ export interface ConnectionLimits {
   readonly idleDeadline: Duration.Input;
 }
 
-export const DEFAULT_CONNECTION_LIMITS: ConnectionLimits = {
-  maxConnections: 32,
-  authenticationDeadline: "2 seconds",
-  idleDeadline: "10 seconds",
-};
+export const DEFAULT_CONNECTION_LIMITS: ConnectionLimits = { maxConnections: 32, authenticationDeadline: "2 seconds", idleDeadline: "10 seconds" };
 
 /**
- * `fresh`: no request yet; `challenged`: the server answered the client's challenge; `refused`:
- * the client's proof failed and nothing more is admitted; `authenticated`: both sides proved the
- * token.
+ * `fresh`: no request yet; `challenged`: the server answered the client's challenge; `refused`: the client's proof failed and nothing more is admitted;
+ * `authenticated`: both sides proved the token.
  */
 export type ConnectionPhase = "fresh" | "challenged" | "refused" | "authenticated";
 
@@ -53,9 +48,8 @@ export interface IntercomConnection {
   clientNonce: string;
   serverNonce: string;
   /**
-   * Moves the handshake from `from` to `to` and reports whether it did. A connection that has
-   * moved on or closed since, as the authentication deadline may while a handler awaits, stays
-   * where it is: a refused or ended connection never advances.
+   * Moves the handshake from `from` to `to` and reports whether it did. A connection that has moved on or closed since, as the authentication deadline may
+   * while a handler awaits, stays where it is: a refused or ended connection never advances.
    */
   readonly advance: (from: Exclude<ConnectionPhase, "refused">, to: ConnectionPhase) => boolean;
   readonly close: () => void;
@@ -98,41 +92,28 @@ const isClientMessages = Schema.is(
 );
 
 const validRequestId = (id: string | number): boolean =>
-  Predicate.isNumber(id)
-    ? Number.isSafeInteger(id)
-    : id.length > 0 && id.length <= MAX_REQUEST_ID_CHARS;
+  Predicate.isNumber(id) ? Number.isSafeInteger(id) : id.length > 0 && id.length <= MAX_REQUEST_ID_CHARS;
 
 const responseRequestId = (response: RpcMessage.FromServerEncoded): string | number | undefined =>
-  "requestId" in response &&
-  (Predicate.isString(response.requestId) || Predicate.isNumber(response.requestId))
-    ? response.requestId
-    : undefined;
+  "requestId" in response && (Predicate.isString(response.requestId) || Predicate.isNumber(response.requestId)) ? response.requestId : undefined;
 
 /**
- * Whether a connection in `phase` may make request `tag`. The handshake is strictly sequential:
- * `Hello`, then `Authenticate`, each with nothing else in flight; only an authenticated
- * connection reaches the session.
+ * Whether a connection in `phase` may make request `tag`. The handshake is strictly sequential: `Hello`, then `Authenticate`, each with nothing else in flight;
+ * only an authenticated connection reaches the session.
  */
 const admits = (phase: ConnectionPhase, tag: string, inFlight: number): boolean =>
   Match.value(phase).pipe(
     Match.when("fresh", () => inFlight === 0 && tag === HANDSHAKE_REQUESTS.hello),
     Match.when("challenged", () => inFlight === 0 && tag === HANDSHAKE_REQUESTS.authenticate),
     Match.when("refused", () => false),
-    Match.when(
-      "authenticated",
-      () => tag !== HANDSHAKE_REQUESTS.hello && tag !== HANDSHAKE_REQUESTS.authenticate,
-    ),
+    Match.when("authenticated", () => tag !== HANDSHAKE_REQUESTS.hello && tag !== HANDSHAKE_REQUESTS.authenticate),
     Match.exhaustive,
   );
 
 const ignoreRequest = (): Effect.Effect<void> => Effect.void;
 
 /** Queues an answer for the peer, closing it when the answer can't be encoded or queued. */
-const queueResponse = (
-  transport: ConnectionTransport,
-  response: RpcMessage.FromServerEncoded,
-  now: number,
-): void => {
+const queueResponse = (transport: ConnectionTransport, response: RpcMessage.FromServerEncoded, now: number): void => {
   transport.lastActivity = now;
   const encoded = Result.try(() => transport.encode(response));
   if (Result.isFailure(encoded) || encoded.success === undefined) {
@@ -191,17 +172,15 @@ export interface GuardedProtocol {
   /** The connection a request arrived on, while it is open. */
   readonly connection: (clientId: number) => IntercomConnection | undefined;
   /**
-   * Closes connections as they arrive from now on, then waits until each open one has nothing in
-   * flight and its answers have reached the peer. The caller bounds the wait.
+   * Closes connections as they arrive from now on, then waits until each open one has nothing in flight and its answers have reached the peer. The caller
+   * bounds the wait.
    */
   readonly drain: Effect.Effect<void>;
 }
 
 /**
- * Serves RPC over the socket server's connections while bounding what each peer can hold: at
- * most `maxConnections` at once, a deadline to authenticate, an idle deadline, a few requests in
- * flight, and a bounded write backlog. Anything outside the handshake order or those bounds
- * closes the connection.
+ * Serves RPC over the socket server's connections while bounding what each peer can hold: at most `maxConnections` at once, a deadline to authenticate, an idle
+ * deadline, a few requests in flight, and a bounded write backlog. Anything outside the handshake order or those bounds closes the connection.
  */
 export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProtocol")(function* (
   server: SocketServer.SocketServer["Service"],
@@ -213,10 +192,7 @@ export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProto
   let draining = false;
   const idleMillis = Duration.toMillis(Duration.fromInputUnsafe(limits.idleDeadline));
   let nextClientId = 0;
-  let writeRequest: (
-    clientId: number,
-    message: RpcMessage.FromClientEncoded,
-  ) => Effect.Effect<void> = ignoreRequest;
+  let writeRequest: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void> = ignoreRequest;
 
   const protocol = yield* RpcServer.Protocol.make((write) => {
     writeRequest = write;
@@ -316,8 +292,7 @@ export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProto
         );
         yield* Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
-          if (transport.activeRequests.size === 0 && now - transport.lastActivity >= idleMillis)
-            connection.close();
+          if (transport.activeRequests.size === 0 && now - transport.lastActivity >= idleMillis) connection.close();
         }).pipe(Effect.delay(limits.idleDeadline), Effect.forever, Effect.forkScoped);
 
         const admit = (message: RpcMessage.FromClientEncoded): boolean =>
@@ -369,10 +344,7 @@ export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProto
     connection: (clientId: number) => transports.get(clientId)?.connection,
     drain: Effect.suspend(() => {
       draining = true;
-      return Effect.forEach([...transports.values()], drainConnection, {
-        concurrency: "unbounded",
-        discard: true,
-      });
+      return Effect.forEach([...transports.values()], drainConnection, { concurrency: "unbounded", discard: true });
     }),
   } satisfies GuardedProtocol;
 });

@@ -1,8 +1,4 @@
-import {
-  getAgentDir,
-  type ExtensionAPI,
-  type ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as MutableRef from "effect/MutableRef";
@@ -33,19 +29,11 @@ import { registerExtensionCommand } from "pi-cosmic-core/host-command";
 import { createCosmicFooterClient, createHostStateWatch } from "pi-cosmic-ui/client";
 import { makeSetStatusSafely } from "pi-cosmic-ui/boundary/host-status";
 import { joinInline } from "pi-cosmic-ui/manager";
-import {
-  createCodexTransportReset,
-  resetOpenAICodexTransport,
-} from "./boundary/host-codex-transport.ts";
+import { createCodexTransportReset, resetOpenAICodexTransport } from "./boundary/host-codex-transport.ts";
 import { piRetryPolicy } from "./boundary/host-compaction.ts";
 import { containCommandFailure } from "./boundary/host-ui.ts";
 import { latestOwnedCheckpoint } from "./compaction/context.ts";
-import {
-  isEligibleOpenAICompactionModel,
-  piAiVersions,
-  projectionMatchesHost,
-  type PiAiVersions,
-} from "./compaction/projection.ts";
+import { isEligibleOpenAICompactionModel, piAiVersions, projectionMatchesHost, type PiAiVersions } from "./compaction/projection.ts";
 import { decodeOpenAICompactionDetails } from "./compaction/protocol.ts";
 import { OpenAICompactionService } from "./compaction/service.ts";
 import { OpenAIConfigService, type OpenAIConfigError } from "./config/store.ts";
@@ -61,12 +49,7 @@ import {
 } from "./fast/controller.ts";
 import { applyCodexRoutingHint, childOpenAIFastMode } from "./fast/models.ts";
 import { FastModeService, type FastInjectionIngress } from "./fast/service.ts";
-import {
-  openAIApplicationLayer,
-  type OpenAIApplication,
-  type OpenAIRuntimeError,
-  type OpenAISessionInput,
-} from "./layer.ts";
+import { openAIApplicationLayer, type OpenAIApplication, type OpenAIRuntimeError, type OpenAISessionInput } from "./layer.ts";
 import {
   OPENAI_IMAGE_TOOL,
   registerOpenAIImage,
@@ -75,11 +58,7 @@ import {
   type OpenAIImageMessageRenderer,
 } from "./image/register.ts";
 import { registerSettingsController } from "./settings/controller.ts";
-import {
-  fastModeFooterPrimitive,
-  openAIUsageFooterPrimitive,
-  openAIUsageStatusText,
-} from "./ui/primitives.ts";
+import { fastModeFooterPrimitive, openAIUsageFooterPrimitive, openAIUsageStatusText } from "./ui/primitives.ts";
 import { OpenAIUsageService, sessionNotStarted } from "./usage/controller.ts";
 import { diagnosticLines } from "./settings/diagnostics.ts";
 import { usageProjectionRef, resetProjection } from "./usage/projection.ts";
@@ -90,51 +69,36 @@ const COMMAND = "openai";
 const ignoreFastInjection: FastInjectionIngress = () => undefined;
 
 // Fast mode waiting for an OpenAI model is a normal state, not a problem, so every state is info.
-const notifyFastState = (ctx: ExtensionContext, fast: FastSnapshot) =>
-  notifyAtHostBoundary(ctx, fastStateText(ctx, fast), "info");
+const notifyFastState = (ctx: ExtensionContext, fast: FastSnapshot) => notifyAtHostBoundary(ctx, fastStateText(ctx, fast), "info");
 
-const needsContextRepair = (ctx: ExtensionContext) =>
-  invokeHostCallback(() => Boolean(latestOwnedCheckpoint(ctx.sessionManager.getBranch())), true);
+const startFailed = (ctx: ExtensionContext) => notifyAtHostBoundary(ctx, "Better OpenAI couldn't start", "warning");
+
+const needsContextRepair = (ctx: ExtensionContext) => invokeHostCallback(() => Boolean(latestOwnedCheckpoint(ctx.sessionManager.getBranch())), true);
 
 const abortIncompleteContext = (ctx: ExtensionContext) => {
   invokeBestEffort(() => ctx.abort());
-  notifyAtHostBoundary(
-    ctx,
-    "Couldn't restore the full conversation, so the request was cancelled",
-    "warning",
-  );
+  notifyAtHostBoundary(ctx, "Couldn't restore the full conversation, so the request was cancelled", "warning");
 };
 
 export interface BetterOpenAIExtensionDependencies {
-  readonly loadPreviewSettings?: (
-    projectCwd: string,
-    projectTrusted: boolean,
-    signal?: AbortSignal,
-  ) => PromiseLike<CodePreviewSettings | void>;
+  readonly loadPreviewSettings?: (projectCwd: string, projectTrusted: boolean, signal?: AbortSignal) => PromiseLike<CodePreviewSettings | void>;
   readonly resetOpenAICodexTransport?: (ctx: ExtensionContext) => void;
   readonly imageMessageRenderer?: OpenAIImageMessageRenderer;
   readonly piAiVersions?: PiAiVersions;
   readonly loadSettingsMenu?: () => PromiseLike<typeof import("./settings/menu.ts")>;
 }
 
-export function betterOpenAIWithDependencies(
-  pi: ExtensionAPI,
-  dependencies: BetterOpenAIExtensionDependencies = {},
-): void {
+export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: BetterOpenAIExtensionDependencies = {}): void {
   // In child Pi processes the subagent profile alone selects the request tier.
   const profileMode = childOpenAIFastMode(process.env);
   const ownsFastMode = profileMode === undefined;
   const projection = usageProjectionRef();
   const configProjection = MutableRef.make<ResolvedConfig | undefined>(undefined);
   const fastProjection = MutableRef.make(initialFastSnapshot());
-  const providerTransport = createCodexTransportReset(
-    dependencies.resetOpenAICodexTransport ?? resetOpenAICodexTransport,
-  );
+  const providerTransport = createCodexTransportReset(dependencies.resetOpenAICodexTransport ?? resetOpenAICodexTransport);
   const loadPreviewSettings = dependencies.loadPreviewSettings ?? loadCodePreviewSettings;
   const versions = dependencies.piAiVersions ?? piAiVersions;
-  const projectionMismatch = projectionMatchesHost(versions)
-    ? undefined
-    : `Better OpenAI's pi-ai ${versions.projection} doesn't match Pi's ${versions.host}`;
+  const projectionMismatch = projectionMatchesHost(versions) ? undefined : `Better OpenAI's pi-ai ${versions.projection} doesn't match Pi's ${versions.host}`;
   let recordFastInjection = ignoreFastInjection;
   let currentContext: MutableRef.MutableRef<ExtensionContext> | undefined;
   let clearImageProgress: ((ctx: ExtensionContext) => void) | undefined;
@@ -142,10 +106,7 @@ export function betterOpenAIWithDependencies(
     if (currentContext) MutableRef.set(currentContext, ctx);
   };
   const cosmicUi = createCosmicFooterClient(pi.events, "pi-better-openai");
-  const command = registerExtensionCommand(pi, {
-    name: COMMAND,
-    description: "OpenAI usage, fast mode, images, and settings",
-  });
+  const command = registerExtensionCommand(pi, { name: COMMAND, description: "OpenAI usage, fast mode, images, and settings" });
   const noteImageCwd = registerOpenAIImageMessageRenderer(pi, dependencies.imageMessageRenderer);
   registerOpenAIImageMessageOrigin(pi);
   const replay = registerCodePreviewReplay(pi, { command: COMMAND, tools: [OPENAI_IMAGE_TOOL] });
@@ -166,13 +127,9 @@ export function betterOpenAIWithDependencies(
     const ctx = currentContext ? MutableRef.get(currentContext) : fallback;
     const cfg = MutableRef.get(configProjection);
     if (!cfg) return;
-    const fast = cosmicUi.isVisible("openai.fast")
-      ? fastModeFooterPrimitive(ctx, MutableRef.get(fastProjection))
-      : undefined;
+    const fast = cosmicUi.isVisible("openai.fast") ? fastModeFooterPrimitive(ctx, MutableRef.get(fastProjection)) : undefined;
     const now = synchronousNow();
-    const usage = isUsageVisible()
-      ? openAIUsageFooterPrimitive(ctx, cfg, projection, now)
-      : undefined;
+    const usage = isUsageVisible() ? openAIUsageFooterPrimitive(ctx, cfg, projection, now) : undefined;
     if (hasTerminalUI(ctx) && cosmicUi.installed) {
       if (fast) cosmicUi.upsert(fast);
       else cosmicUi.remove("openai.fast");
@@ -207,10 +164,7 @@ export function betterOpenAIWithDependencies(
     OpenAIApplication,
     OpenAIConfigError,
     OpenAIRuntimeError,
-    {
-      readonly injectionIngress: FastInjectionIngress;
-      readonly scheduler: CodePreviewSchedulerServiceContract;
-    }
+    { readonly injectionIngress: FastInjectionIngress; readonly scheduler: CodePreviewSchedulerServiceContract }
   >({
     makeRuntime: (input) =>
       makePiManagedRuntime(
@@ -229,9 +183,7 @@ export function betterOpenAIWithDependencies(
         { agentDirectory: getAgentDir, packageName: "pi-better-openai" },
       ),
     startup: Effect.fn("BetterOpenAI.startup")(function* ({ ctx, cwd, projectTrusted }) {
-      yield* bestEffortHostBootstrap("pi-better-openai.preview-settings", (signal) =>
-        loadPreviewSettings(cwd, projectTrusted, signal),
-      );
+      yield* bestEffortHostBootstrap("pi-better-openai.preview-settings", (signal) => loadPreviewSettings(cwd, projectTrusted, signal));
       const fast = yield* FastModeService;
       const configService = yield* OpenAIConfigService;
       if (profileMode !== undefined) yield* fast.followProfile(ctx, profileMode);
@@ -239,24 +191,16 @@ export function betterOpenAIWithDependencies(
         const flag = pi.getFlag("ultrafast") === true ? "ultrafast" : pi.getFlag("fast") === true;
         yield* fast.initialize(ctx, yield* configService.get, flag);
       }
-      return {
-        injectionIngress: fast.recordInjection,
-        scheduler: yield* CodePreviewSchedulerService,
-      };
+      return { injectionIngress: fast.recordInjection, scheduler: yield* CodePreviewSchedulerService };
     }),
-    onActivated: (
-      { ctx, context, cwd, publicationOwner },
-      token,
-      { injectionIngress, scheduler },
-    ) => {
+    onActivated: ({ ctx, context, cwd, publicationOwner }, token, { injectionIngress, scheduler }) => {
       currentContext = context;
       recordFastInjection = injectionIngress;
       noteImageCwd({ cwd });
       const isCurrent = () => MutableRef.get(publicationOwner) && slot.isCurrent(token);
       clearImageProgress = registerOpenAIImage(pi, command, runWhen(isCurrent), updateContext, {
         noteCwd: noteImageCwd,
-        scheduleAnimation: (intervalMs, tick) =>
-          isCurrent() ? scheduler.schedule(intervalMs, tick) : undefined,
+        scheduleAnimation: (intervalMs, tick) => (isCurrent() ? scheduler.schedule(intervalMs, tick) : undefined),
         isCurrent,
         shell: replay.shell,
       });
@@ -281,15 +225,17 @@ export function betterOpenAIWithDependencies(
       MutableRef.set(configProjection, undefined);
       MutableRef.set(fastProjection, initialFastSnapshot());
     },
-    onStartFailure: ({ ctx }) => {
-      notifyAtHostBoundary(ctx, "Better OpenAI couldn't start", "warning");
-    },
+    onStartFailure: ({ ctx }) => startFailed(ctx),
   });
   const runWhen =
     (admit: () => boolean) =>
     <A, E>(effect: Effect.Effect<A, E, OpenAIApplication>, signal?: AbortSignal) =>
       admit() ? slot.run(effect, signal) : Promise.reject(sessionNotStarted());
-  const run = runWhen(() => slot.isActive());
+  const run = runWhen(slot.isActive);
+  const authorityFor = (signal?: AbortSignal) => {
+    const current = slot.captureAuthority();
+    return () => current() && !signal?.aborted;
+  };
 
   const COMMAND_VERBS = { "fast mode": "change fast mode", usage: "check OpenAI usage" } as const;
   const runHostCommand = <A>(
@@ -298,23 +244,20 @@ export function betterOpenAIWithDependencies(
     ctx: ExtensionContext,
     signal: AbortSignal | undefined,
   ) => {
-    const isCurrent = slot.captureAuthority();
-    return run(
-      containCommandFailure(
-        effect,
-        ctx,
-        {
-          failed: (message) =>
-            `Couldn't ${COMMAND_VERBS[operation]}: ${failureMessage(message, "unknown error")}`,
-          unexpected: `Couldn't ${COMMAND_VERBS[operation]}`,
-          defect: `Better OpenAI ${operation} raised an unexpected defect.`,
-        },
-        () => isCurrent() && !signal?.aborted,
-      ).pipe(Effect.asVoid),
-      signal,
-    ).catch(() => {
-      if (isCurrent() && !signal?.aborted)
-        notifyAtHostBoundary(ctx, `Couldn't ${COMMAND_VERBS[operation]}`, "warning");
+    const isCurrent = authorityFor(signal);
+    const unexpected = `Couldn't ${COMMAND_VERBS[operation]}`;
+    const commandEffect = containCommandFailure(
+      effect,
+      ctx,
+      {
+        failed: (message) => `${unexpected}: ${failureMessage(message, "unknown error")}`,
+        unexpected,
+        defect: `Better OpenAI ${operation} raised an unexpected defect.`,
+      },
+      isCurrent,
+    );
+    return run(Effect.asVoid(commandEffect), signal).catch(() => {
+      if (isCurrent()) notifyAtHostBoundary(ctx, unexpected, "warning");
     });
   };
 
@@ -324,9 +267,7 @@ export function betterOpenAIWithDependencies(
     handler: (_args, ctx) => {
       updateContext(ctx);
       const signal = capturedHostSignal(ctx);
-      const refresh = OpenAIUsageService.use((service) =>
-        service.refresh({ notify: true, force: true }),
-      );
+      const refresh = OpenAIUsageService.use((service) => service.refresh({ notify: true, force: true }));
       return runHostCommand(refresh, "usage", ctx, signal);
     },
   });
@@ -346,11 +287,7 @@ export function betterOpenAIWithDependencies(
       handler: (args, ctx) => {
         updateContext(ctx);
         if (Str.trim(args)) {
-          notifyAtHostBoundary(
-            ctx,
-            `/openai ${name} takes no arguments; it toggles ${name} mode`,
-            "warning",
-          );
+          notifyAtHostBoundary(ctx, `/openai ${name} takes no arguments; it toggles ${name} mode`, "warning");
           return Promise.resolve();
         }
         const isCurrent = slot.captureAuthority();
@@ -394,7 +331,7 @@ export function betterOpenAIWithDependencies(
   const startSession = (ctx: ExtensionContext): Promise<void> => {
     const captured = captureSessionHost(ctx);
     if (!Predicate.isTagged(captured, "Captured") || captured.aborted) {
-      notifyAtHostBoundary(ctx, "Better OpenAI couldn't start", "warning");
+      startFailed(ctx);
       return slot.shutdown();
     }
     const { cwd, signal } = captured;
@@ -402,9 +339,7 @@ export function betterOpenAIWithDependencies(
     providerTransport.request(ctx);
     const context = MutableRef.make(ctx);
     const publicationOwner = MutableRef.make(true);
-    return slot
-      .start({ ctx, context, cwd, projectTrusted, publicationOwner }, signal)
-      .then(() => undefined);
+    return slot.start({ ctx, context, cwd, projectTrusted, publicationOwner }, signal).then(() => undefined);
   };
   pi.on("session_start", (_event, ctx) => {
     try {
@@ -423,8 +358,7 @@ export function betterOpenAIWithDependencies(
     );
   });
   const openAICompactionRequested = (ctx: ExtensionContext) =>
-    MutableRef.get(configProjection)?.compaction.enabled === true &&
-    invokeHostCallback(() => isEligibleOpenAICompactionModel(ctx.model), false);
+    MutableRef.get(configProjection)?.compaction.enabled === true && invokeHostCallback(() => isEligibleOpenAICompactionModel(ctx.model), false);
   const runCompaction = <A, E>(
     use: (service: OpenAICompactionService["Service"]) => Effect.Effect<A, E>,
     signal: AbortSignal | undefined,
@@ -434,17 +368,12 @@ export function betterOpenAIWithDependencies(
     updateContext(ctx);
     if (!currentContext) return needsContextRepair(ctx) ? { cancel: true } : undefined;
     const signal = event.signal;
-    const sessionCurrent = slot.captureAuthority();
-    const isCurrent = () => sessionCurrent() && !signal.aborted;
+    const isCurrent = authorityFor(signal);
     return runCompaction((service) => service.compact(event), signal, isCurrent)
       .then((compaction) => {
         if (!isCurrent()) return { cancel: true };
         if (projectionMismatch && openAICompactionRequested(ctx))
-          notifyAtHostBoundary(
-            ctx,
-            `OpenAI compaction is unavailable because ${projectionMismatch}, so Pi compacted the context instead`,
-            "warning",
-          );
+          notifyAtHostBoundary(ctx, `OpenAI compaction is unavailable because ${projectionMismatch}, so Pi compacted the context instead`, "warning");
         return compaction ? { compaction } : undefined;
       })
       .catch(() => {
@@ -453,9 +382,7 @@ export function betterOpenAIWithDependencies(
         if (!event.signal.aborted)
           notifyAtHostBoundary(
             ctx,
-            cancel
-              ? "Compaction cancelled to keep the full conversation"
-              : "OpenAI compaction failed, so Pi compacted the context instead",
+            cancel ? "Compaction cancelled to keep the full conversation" : "OpenAI compaction failed, so Pi compacted the context instead",
             "warning",
           );
         return cancel ? { cancel: true } : undefined;
@@ -463,17 +390,12 @@ export function betterOpenAIWithDependencies(
   });
   pi.on("session_compact", (event, ctx) => {
     refreshFooter(ctx);
-    if (event.fromExtension && decodeOpenAICompactionDetails(event.compactionEntry.details))
-      notifyAtHostBoundary(ctx, "Context compacted with OpenAI", "info");
+    if (event.fromExtension && decodeOpenAICompactionDetails(event.compactionEntry.details)) notifyAtHostBoundary(ctx, "Context compacted with OpenAI", "info");
   });
   pi.on("session_tree", (_event, ctx) => {
     refreshFooter(ctx);
     if (!currentContext) return undefined;
-    return runCompaction(
-      (service) => service.resetRetryOmissions(),
-      capturedHostSignal(ctx),
-      slot.captureAuthority(),
-    ).catch(() => undefined);
+    return runCompaction((service) => service.resetRetryOmissions(), capturedHostSignal(ctx), slot.captureAuthority()).catch(() => undefined);
   });
   pi.on("model_select", (event, ctx) => {
     const signal = capturedHostSignal(ctx);
@@ -508,8 +430,7 @@ export function betterOpenAIWithDependencies(
       return undefined;
     }
     const signal = capturedHostSignal(ctx);
-    const sessionCurrent = slot.captureAuthority();
-    const isCurrent = () => sessionCurrent() && !signal?.aborted;
+    const isCurrent = authorityFor(signal);
     return runCompaction((service) => service.filterContext(event.messages), signal, isCurrent)
       .then((messages) => (isCurrent() && messages ? { messages } : undefined))
       .catch(() => {
@@ -520,22 +441,14 @@ export function betterOpenAIWithDependencies(
   pi.on("before_provider_headers", (event, ctx) => {
     updateContext(ctx);
     providerTransport.beforeProviderRequest(ctx);
-    if (ownsFastMode)
-      applyCodexRoutingHint(
-        event.headers,
-        ctx.model,
-        activeFastTier(ctx, MutableRef.get(fastProjection)),
-      );
+    if (ownsFastMode) applyCodexRoutingHint(event.headers, ctx.model, activeFastTier(ctx, MutableRef.get(fastProjection)));
   });
   pi.on("before_provider_request", (event, ctx) => {
     updateContext(ctx);
-    const fastPayload = ownsFastMode
-      ? injectProviderPayload(event, ctx, MutableRef.get(fastProjection), recordFastInjection)
-      : undefined;
+    const fastPayload = ownsFastMode ? injectProviderPayload(event, ctx, MutableRef.get(fastProjection), recordFastInjection) : undefined;
     if (!currentContext) return fastPayload;
     const signal = capturedHostSignal(ctx);
-    const sessionCurrent = slot.captureAuthority();
-    const isCurrent = () => sessionCurrent() && !signal?.aborted;
+    const isCurrent = authorityFor(signal);
     return runWhen(isCurrent)(
       OpenAICompactionService.use((service) => service.inject(fastPayload ?? event.payload)),
       signal,

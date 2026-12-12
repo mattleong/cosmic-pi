@@ -9,10 +9,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import * as Effect from "effect/Effect";
 import { makePiManagedRuntime } from "pi-cosmic-core";
-import {
-  codePreviewsWithDependencies,
-  type CodePreviewExtensionDependencies,
-} from "../../src/application/lifecycle";
+import { codePreviewsWithDependencies, type CodePreviewExtensionDependencies } from "../../src/application/lifecycle";
 import { defaultCodePreviewSettings } from "../../src/config/defaults";
 import type { CodePreviewSettings } from "../../src/config/schema";
 import { setCodePreviewSettings } from "../../src/config/state";
@@ -75,13 +72,8 @@ export const codePreviewsUnderTest =
     codePreviewsWithDependencies(
       { ...pi, ...options.api?.(pi) },
       {
-        makeRuntime: (api) =>
-          makePiManagedRuntime(api, codePreviewApplicationLayer, {
-            agentDirectory: () => agentDir,
-            packageName: "pi-code-previews",
-          }),
-        registerCommands: (api) =>
-          api.registerCommand("code-previews", { handler: () => Promise.resolve() }),
+        makeRuntime: (api) => makePiManagedRuntime(api, codePreviewApplicationLayer, { agentDirectory: () => agentDir, packageName: "pi-code-previews" }),
+        registerCommands: (api) => api.registerCommand("code-previews", { handler: () => Promise.resolve() }),
         loadSettings: () =>
           Effect.sync(() => {
             const settings = { ...defaultCodePreviewSettings, ...preview };

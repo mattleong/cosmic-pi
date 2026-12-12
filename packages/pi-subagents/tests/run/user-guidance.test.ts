@@ -7,13 +7,7 @@ import { yieldUntil } from "pi-cosmic-core/testing";
 import { completionBlock } from "../../src/boundary/host-notifier.ts";
 import { MAX_USER_GUIDANCE_CHARS } from "../../src/run/model.ts";
 import { formatRunBlock, runViewBlock } from "../../src/tools/run-block.ts";
-import {
-  completeLocalRun,
-  localServiceFixture,
-  request,
-  runView,
-  withService,
-} from "./fixtures/service-harness.ts";
+import { completeLocalRun, localServiceFixture, request, runView, withService } from "./fixtures/service-harness.ts";
 
 describe("what the user told a run directly", () => {
   it.effect("reaches the run's parent with the outcome it led to, and no later one", () => {
@@ -24,18 +18,14 @@ describe("what the user told a run directly", () => {
       yield* service.send(run.id, "Check the public API too.");
       const guided = yield* runView(service, run.id);
       expect(guided.userGuidance).toEqual({ count: 2, latest: "Check the public API too." });
-      expect(formatRunBlock(runViewBlock(guided, undefined))).toContain(
-        "The user messaged this agent directly 2 times; latest: Check the public API too.",
-      );
+      expect(formatRunBlock(runViewBlock(guided, undefined))).toContain("The user messaged this agent directly 2 times; latest: Check the public API too.");
 
       yield* completeLocalRun(service, fake.controls[0]!, run.id, "First report.");
       yield* TestClock.adjust("100 millis");
       yield* yieldUntil(() => notifications.length === 1);
       const first = notifications[0];
       if (first?.type !== "completed") throw new Error("expected a completion notice");
-      expect(formatRunBlock(completionBlock(first.runs[0]!))).toContain(
-        "The user messaged this agent directly 2 times",
-      );
+      expect(formatRunBlock(completionBlock(first.runs[0]!))).toContain("The user messaged this agent directly 2 times");
 
       // The user's resume is the next assignment's own guidance; the earlier messages are spent.
       const resumed = yield* service.resume(run.id, "Now document it.");
@@ -45,9 +35,7 @@ describe("what the user told a run directly", () => {
       yield* yieldUntil(() => notifications.length === 2);
       const second = notifications[1];
       if (second?.type !== "completed") throw new Error("expected a completion notice");
-      expect(formatRunBlock(completionBlock(second.runs[0]!))).toContain(
-        "The user messaged this agent directly: Now document it.",
-      );
+      expect(formatRunBlock(completionBlock(second.runs[0]!))).toContain("The user messaged this agent directly: Now document it.");
     });
   });
 
@@ -55,11 +43,7 @@ describe("what the user told a run directly", () => {
     const { fake, layer } = localServiceFixture();
     return withService(layer, function* (service) {
       const run = yield* service.start(request());
-      fake.controls[0]!.offerIpc({
-        channel: "pi-subagents",
-        type: "user_input",
-        text: "Look at the tests first.",
-      });
+      fake.controls[0]!.offerIpc({ channel: "pi-subagents", type: "user_input", text: "Look at the tests first." });
       yield* yieldUntil(() => fake.controls[0] !== undefined);
       let guided = yield* runView(service, run.id);
       for (let attempt = 0; attempt < 50 && !guided.userGuidance; attempt += 1) {
@@ -67,11 +51,7 @@ describe("what the user told a run directly", () => {
         guided = yield* runView(service, run.id);
       }
       expect(guided.userGuidance).toEqual({ count: 1, latest: "Look at the tests first." });
-      expect(guided.sessionEvents.at(-1)).toMatchObject({
-        type: "notice",
-        kind: "parent",
-        text: "Guidance: Look at the tests first.",
-      });
+      expect(guided.sessionEvents.at(-1)).toMatchObject({ type: "notice", kind: "parent", text: "Guidance: Look at the tests first." });
     });
   });
 

@@ -5,20 +5,8 @@ import * as Predicate from "effect/Predicate";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { ForeignCallable } from "pi-cosmic-core/schema/foreign-callable";
 import { querySessionCapability } from "pi-cosmic-core/session-capability";
-import {
-  MAX_CHOICES,
-  MAX_CUSTOM_ANSWER_LENGTH,
-  MAX_KEY_LENGTH,
-  MAX_NOTE_LENGTH,
-  MAX_QUESTIONS,
-  MAX_TITLE_LENGTH,
-  type AskUserRequest,
-} from "./schema.ts";
-import {
-  normalizeAskUserRequest,
-  validateAskUserRequest,
-  validateQuestionnaireInput,
-} from "./validation.ts";
+import { MAX_CHOICES, MAX_CUSTOM_ANSWER_LENGTH, MAX_KEY_LENGTH, MAX_NOTE_LENGTH, MAX_QUESTIONS, MAX_TITLE_LENGTH, type AskUserRequest } from "./schema.ts";
+import { normalizeAskUserRequest, validateAskUserRequest, validateQuestionnaireInput } from "./validation.ts";
 
 export type { AskUserRequest } from "./schema.ts";
 export const QUESTIONNAIRE_CAPABILITY_QUERY = "pi-ask-user:capability-query:v1";
@@ -37,29 +25,18 @@ export interface QuestionnaireCapability {
   readonly generation: string;
   readonly cancel: (owner: QuestionnaireOwner) => Promise<void>;
   /** `shown` runs once the questionnaire opens on screen, never while it is queued. */
-  readonly ask: (
-    request: AskUserRequest,
-    owner: QuestionnaireOwner,
-    signal: AbortSignal,
-    shown?: () => void,
-  ) => Promise<AskUserOutcome>;
+  readonly ask: (request: AskUserRequest, owner: QuestionnaireOwner, signal: AbortSignal, shown?: () => void) => Promise<AskUserOutcome>;
 }
 /** The agent a questionnaire is asked for, as the extension that runs such agents knows it. */
 export interface QuestionnaireAsker {
   /** The agent's display name, shown above its questions. */
   readonly name: string;
   /**
-   * Shows the questionnaire where the agent's own session is on screen, and resolves with what
-   * the user answered there. Resolves `undefined` when that session isn't on screen, or stops
-   * being before the user answers, so the caller asks in its own session instead. Aborting the
-   * signal requests withdrawal. Settlement (including rejection) acknowledges that the pane
-   * can no longer answer and its presentation cleanup has finished.
+   * Shows the questionnaire where the agent's own session is on screen, and resolves with what the user answered there. Resolves `undefined` when that session
+   * isn't on screen, or stops being before the user answers, so the caller asks in its own session instead. Aborting the signal requests withdrawal. Settlement
+   * (including rejection) acknowledges that the pane can no longer answer and its presentation cleanup has finished.
    */
-  readonly present: (
-    request: AskUserRequest,
-    signal: AbortSignal,
-    shown: () => void,
-  ) => Promise<AskUserOutcome | undefined>;
+  readonly present: (request: AskUserRequest, signal: AbortSignal, shown: () => void) => Promise<AskUserOutcome | undefined>;
 }
 /** Resolves the `askedBy` of a questionnaire asked in this session to the agent it names. */
 export interface QuestionnaireAskers {
@@ -69,11 +46,7 @@ export interface QuestionnaireAskers {
   readonly find: (askedBy: string) => QuestionnaireAsker | undefined;
 }
 
-const questionFields = {
-  key: text(MAX_KEY_LENGTH),
-  title: text(MAX_TITLE_LENGTH),
-  prompt: text(500),
-};
+const questionFields = { key: text(MAX_KEY_LENGTH), title: text(MAX_TITLE_LENGTH), prompt: text(500) };
 export const QuestionnaireRequestSchema = Schema.Struct({
   questions: Schema.Array(
     Schema.Union([
@@ -89,47 +62,26 @@ export const QuestionnaireRequestSchema = Schema.Struct({
           }),
         ).check(Schema.isMinLength(2), Schema.isMaxLength(MAX_CHOICES)),
       }),
-      Schema.Struct({
-        ...questionFields,
-        mode: Schema.Literal("text"),
-        choices: Schema.optionalKey(Schema.Never),
-      }),
+      Schema.Struct({ ...questionFields, mode: Schema.Literal("text"), choices: Schema.optionalKey(Schema.Never) }),
     ]),
   ).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_QUESTIONS)),
   /** Whose question this is, when not the caller's own; blank means the caller's. */
   askedBy: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_TITLE_LENGTH))),
 });
-const answerFields = {
-  key: text(MAX_KEY_LENGTH),
-  note: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_NOTE_LENGTH))),
-};
+const answerFields = { key: text(MAX_KEY_LENGTH), note: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_NOTE_LENGTH))) };
 export const QuestionnaireOutcomeSchema = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("cancelled"), answers: Schema.Tuple([]) }),
   Schema.Struct({
     outcome: Schema.Literal("submitted"),
     answers: Schema.Array(
       Schema.Union([
-        Schema.Struct({
-          ...answerFields,
-          kind: Schema.Literal("custom"),
-          text: text(MAX_CUSTOM_ANSWER_LENGTH),
-        }),
-        Schema.Struct({
-          ...answerFields,
-          kind: Schema.Literal("text"),
-          text: text(MAX_CUSTOM_ANSWER_LENGTH).check(Schema.isPattern(/\S/)),
-        }),
+        Schema.Struct({ ...answerFields, kind: Schema.Literal("custom"), text: text(MAX_CUSTOM_ANSWER_LENGTH) }),
+        Schema.Struct({ ...answerFields, kind: Schema.Literal("text"), text: text(MAX_CUSTOM_ANSWER_LENGTH).check(Schema.isPattern(/\S/)) }),
         Schema.Struct({
           ...answerFields,
           kind: Schema.Literal("choices"),
-          values: Schema.Array(text(64)).check(
-            Schema.isMinLength(1),
-            Schema.isMaxLength(MAX_CHOICES),
-          ),
-          labels: Schema.Array(text(60)).check(
-            Schema.isMinLength(1),
-            Schema.isMaxLength(MAX_CHOICES),
-          ),
+          values: Schema.Array(text(64)).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_CHOICES)),
+          labels: Schema.Array(text(60)).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_CHOICES)),
         }),
       ]),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_QUESTIONS)),
@@ -139,92 +91,58 @@ export type AskUserOutcome = typeof QuestionnaireOutcomeSchema.Type;
 // Capture foreign fields once, before union dispatch and normalization. Even fields that
 // don't match the selected variant can have hostile getters.
 const optional = Schema.optionalKey(Schema.Unknown);
-const raw = <Fields extends Record<string, typeof Schema.Unknown | typeof optional>>(
-  fields: Fields,
-) => decodeUnknownOrUndefined(Schema.Struct(fields));
-const boundedArray = (maximum: number) =>
-  decodeUnknownOrUndefined(Schema.Array(Schema.Unknown).check(Schema.isMaxLength(maximum)));
+const raw = <Fields extends Record<string, typeof Schema.Unknown | typeof optional>>(fields: Fields) => decodeUnknownOrUndefined(Schema.Struct(fields));
+const boundedArray = (maximum: number) => decodeUnknownOrUndefined(Schema.Array(Schema.Unknown).check(Schema.isMaxLength(maximum)));
 const captureQuestions = boundedArray(MAX_QUESTIONS);
 const captureChoices = boundedArray(MAX_CHOICES);
-const decodeQuestion = raw({
-  key: Schema.Unknown,
-  title: Schema.Unknown,
-  prompt: Schema.Unknown,
-  mode: Schema.Unknown,
-  choices: optional,
-});
-const decodeAnswer = raw({
-  key: Schema.Unknown,
-  kind: Schema.Unknown,
-  note: optional,
-  text: optional,
-  values: optional,
-  labels: optional,
-});
-const decodeChoice = raw({
-  value: Schema.Unknown,
-  label: Schema.Unknown,
-  description: Schema.Unknown,
-  preview: optional,
-});
+const decodeQuestion = raw({ key: Schema.Unknown, title: Schema.Unknown, prompt: Schema.Unknown, mode: Schema.Unknown, choices: optional });
+const decodeAnswer = raw({ key: Schema.Unknown, kind: Schema.Unknown, note: optional, text: optional, values: optional, labels: optional });
+const decodeChoice = raw({ value: Schema.Unknown, label: Schema.Unknown, description: Schema.Unknown, preview: optional });
 const decodeRequest = decodeUnknownOrUndefined(QuestionnaireRequestSchema);
 const decodeOutcome = decodeUnknownOrUndefined(QuestionnaireOutcomeSchema);
 
-export const decodeQuestionnaireRequest = Fn.flow(
-  raw({ questions: Schema.Unknown, askedBy: optional }),
-  (root): AskUserRequest | undefined => {
-    const items = root && captureQuestions(root.questions);
-    if (!root || !items) return undefined;
-    const questions = [];
-    for (const item of items) {
-      const question = decodeQuestion(item);
-      if (!question) return undefined;
-      if (question.mode === "text") {
-        questions.push(question);
-        continue;
-      }
-      const choices = [];
-      for (const candidate of captureChoices(question.choices) ?? []) {
-        const choice = decodeChoice(candidate);
-        if (!choice) return undefined;
-        choices.push(choice);
-      }
-      questions.push({ ...question, choices });
+export const decodeQuestionnaireRequest = Fn.flow(raw({ questions: Schema.Unknown, askedBy: optional }), (root): AskUserRequest | undefined => {
+  const items = root && captureQuestions(root.questions);
+  if (!root || !items) return undefined;
+  const questions = [];
+  for (const item of items) {
+    const question = decodeQuestion(item);
+    if (!question) return undefined;
+    if (question.mode === "text") {
+      questions.push(question);
+      continue;
     }
-    const decoded = decodeRequest({
-      questions,
-      ...(root.askedBy !== undefined && { askedBy: root.askedBy }),
-    });
-    if (!decoded) return undefined;
-    const request = normalizeAskUserRequest(decoded);
-    return validateAskUserRequest(request) ? undefined : request;
-  },
-);
+    const choices = [];
+    for (const candidate of captureChoices(question.choices) ?? []) {
+      const choice = decodeChoice(candidate);
+      if (!choice) return undefined;
+      choices.push(choice);
+    }
+    questions.push({ ...question, choices });
+  }
+  const decoded = decodeRequest({ questions, ...(root.askedBy !== undefined && { askedBy: root.askedBy }) });
+  if (!decoded) return undefined;
+  const request = normalizeAskUserRequest(decoded);
+  return validateAskUserRequest(request) ? undefined : request;
+});
 
-export const decodeQuestionnaireOutcome = Fn.flow(
-  raw({ outcome: Schema.Unknown, answers: Schema.Unknown }),
-  (root) => {
-    const items = root && captureQuestions(root.answers);
-    if (!root || !items) return undefined;
-    const answers = [];
-    for (const item of items) {
-      const answer = decodeAnswer(item);
-      if (!answer) return undefined;
-      if (answer.kind === "text" && Predicate.isString(answer.text)) {
-        const checked = validateQuestionnaireInput(answer.text, "text");
-        if (checked.error !== undefined) return undefined;
-        answers.push({ ...answer, text: checked.value });
-      } else if (answer.kind === "choices") {
-        answers.push({
-          ...answer,
-          values: captureChoices(answer.values),
-          labels: captureChoices(answer.labels),
-        });
-      } else answers.push(answer);
-    }
-    return decodeOutcome({ outcome: root.outcome, answers });
-  },
-);
+export const decodeQuestionnaireOutcome = Fn.flow(raw({ outcome: Schema.Unknown, answers: Schema.Unknown }), (root) => {
+  const items = root && captureQuestions(root.answers);
+  if (!root || !items) return undefined;
+  const answers = [];
+  for (const item of items) {
+    const answer = decodeAnswer(item);
+    if (!answer) return undefined;
+    if (answer.kind === "text" && Predicate.isString(answer.text)) {
+      const checked = validateQuestionnaireInput(answer.text, "text");
+      if (checked.error !== undefined) return undefined;
+      answers.push({ ...answer, text: checked.value });
+    } else if (answer.kind === "choices") {
+      answers.push({ ...answer, values: captureChoices(answer.values), labels: captureChoices(answer.labels) });
+    } else answers.push(answer);
+  }
+  return decodeOutcome({ outcome: root.outcome, answers });
+});
 
 // Candidates come from other extensions: their callbacks are admitted only as callable, so
 // consumers invoke them through Effect.tryPromise and decode what they return.
@@ -240,10 +158,7 @@ const DiscoveredAskersSchema = Schema.Struct({
   sessionId: Schema.String,
   find: ForeignCallable<Parameters<QuestionnaireAskers["find"]>>(),
 });
-const DiscoveredAskerSchema = Schema.Struct({
-  name: text(MAX_TITLE_LENGTH),
-  present: ForeignCallable<Parameters<QuestionnaireAsker["present"]>>(),
-});
+const DiscoveredAskerSchema = Schema.Struct({ name: text(MAX_TITLE_LENGTH), present: ForeignCallable<Parameters<QuestionnaireAsker["present"]>>() });
 const isDiscoveredAskers = Schema.is(DiscoveredAskersSchema);
 /** What an askers capability found: admitted only as a name and a callable. */
 export const decodeQuestionnaireAsker = decodeUnknownOrUndefined(DiscoveredAskerSchema);
@@ -251,16 +166,10 @@ type DiscoveredQuestionnaireCapability = typeof DiscoveredCapabilitySchema.Type;
 const isDiscoveredCapability = Schema.is(DiscoveredCapabilitySchema);
 
 export const queryQuestionnaireCapability = (events: QuestionnaireEvents, sessionId: string) =>
-  querySessionCapability<unknown, DiscoveredQuestionnaireCapability>(
-    events,
-    QUESTIONNAIRE_CAPABILITY_QUERY,
-    { version: 1, sessionId },
-    (value) => (isDiscoveredCapability(value) && value.sessionId === sessionId ? value : undefined),
+  querySessionCapability<unknown, DiscoveredQuestionnaireCapability>(events, QUESTIONNAIRE_CAPABILITY_QUERY, { version: 1, sessionId }, (value) =>
+    isDiscoveredCapability(value) && value.sessionId === sessionId ? value : undefined,
   ).candidates.at(-1);
 export const queryQuestionnaireAskers = (events: QuestionnaireEvents, sessionId: string) =>
-  querySessionCapability<unknown, typeof DiscoveredAskersSchema.Type>(
-    events,
-    QUESTIONNAIRE_ASKERS_QUERY,
-    { version: 1, sessionId },
-    (value) => (isDiscoveredAskers(value) && value.sessionId === sessionId ? value : undefined),
+  querySessionCapability<unknown, typeof DiscoveredAskersSchema.Type>(events, QUESTIONNAIRE_ASKERS_QUERY, { version: 1, sessionId }, (value) =>
+    isDiscoveredAskers(value) && value.sessionId === sessionId ? value : undefined,
   ).candidates.at(-1);

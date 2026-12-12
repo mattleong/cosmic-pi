@@ -11,26 +11,16 @@ import { type JsonDocumentStore } from "pi-cosmic-core/platform/json-document";
 import { decodeTolerantFields } from "pi-cosmic-core/config/tolerant-fields";
 import { makeScopedConfigStore } from "pi-cosmic-core/config/scoped-config-store";
 import { normalizeConfig } from "./options.ts";
-import {
-  BackgroundTaskConfigSchema,
-  type BackgroundTaskConfig,
-  type BackgroundTaskSettingId,
-  type BackgroundTaskSettingValue,
-} from "./schema.ts";
+import { BackgroundTaskConfigSchema, type BackgroundTaskConfig, type BackgroundTaskSettingId, type BackgroundTaskSettingValue } from "./schema.ts";
 
-export class BackgroundTaskConfigError extends Schema.TaggedError<
-  BackgroundTaskConfigError,
-  { readonly brand: unique symbol }
->()("BackgroundTaskConfigError", {
+export class BackgroundTaskConfigError extends Schema.TaggedError<BackgroundTaskConfigError, { readonly brand: unique symbol }>()("BackgroundTaskConfigError", {
   operation: Schema.String,
   path: Schema.String,
   message: Schema.String,
 }) {}
 
 // Fields decode independently: a wrong-typed value falls back alone, keeping the rest of the file.
-const decodeConfigFields = decodeTolerantFields(BackgroundTaskConfigSchema.fields, {
-  path: "config",
-});
+const decodeConfigFields = decodeTolerantFields(BackgroundTaskConfigSchema.fields, { path: "config" });
 
 const store = makeScopedConfigStore({
   error: BackgroundTaskConfigError,
@@ -39,10 +29,7 @@ const store = makeScopedConfigStore({
   projectConfigDirectory: CONFIG_DIR_NAME,
   basename: "pi-background-task.json",
   decode: (value) => decodeConfigFields(value).value,
-  resolve: (metadata, project, global) => ({
-    ...metadata,
-    config: normalizeConfig({ ...global, ...project }),
-  }),
+  resolve: (metadata, project, global) => ({ ...metadata, config: normalizeConfig({ ...global, ...project }) }),
 });
 
 export interface BackgroundTaskSettingsLocation {
@@ -51,9 +38,7 @@ export interface BackgroundTaskSettingsLocation {
 }
 
 export interface BackgroundTaskSettingsFilesContract {
-  readonly read: (
-    location: BackgroundTaskSettingsLocation,
-  ) => Effect.Effect<Partial<BackgroundTaskConfig>, BackgroundTaskConfigError>;
+  readonly read: (location: BackgroundTaskSettingsLocation) => Effect.Effect<Partial<BackgroundTaskConfig>, BackgroundTaskConfigError>;
   /** Sets one field in the scope's file; `undefined` removes it so the scope inherits. */
   readonly write: <Id extends BackgroundTaskSettingId>(
     location: BackgroundTaskSettingsLocation,
@@ -62,21 +47,16 @@ export interface BackgroundTaskSettingsFilesContract {
   ) => Effect.Effect<void, BackgroundTaskConfigError>;
 }
 
-export class BackgroundTaskSettingsFiles extends Context.Service<
-  BackgroundTaskSettingsFiles,
-  BackgroundTaskSettingsFilesContract
->()("pi-background-task/config/store/BackgroundTaskSettingsFiles") {
+export class BackgroundTaskSettingsFiles extends Context.Service<BackgroundTaskSettingsFiles, BackgroundTaskSettingsFilesContract>()(
+  "pi-background-task/config/store/BackgroundTaskSettingsFiles",
+) {
   static readonly layer = Layer.effect(
     this,
     Effect.gen(function* () {
       const directory = yield* AgentDirectory;
       const services = yield* Effect.context<JsonDocumentStore | Path.Path>();
       const pathOf = (location: BackgroundTaskSettingsLocation) =>
-        store
-          .configPaths(location.cwd, directory)
-          .pipe(
-            Effect.map((paths) => (location.scope === "project" ? paths.project : paths.global)),
-          );
+        store.configPaths(location.cwd, directory).pipe(Effect.map((paths) => (location.scope === "project" ? paths.project : paths.global)));
       return {
         read: (location) =>
           pathOf(location).pipe(
@@ -89,10 +69,7 @@ export class BackgroundTaskSettingsFiles extends Context.Service<
             Effect.flatMap((path) =>
               store.modifyConfig(path, (document) => ({
                 value: undefined,
-                document:
-                  value === undefined
-                    ? Rec.fromEntries(Arr.filter(Rec.toEntries(document), ([key]) => key !== id))
-                    : { ...document, [id]: value },
+                document: value === undefined ? Rec.fromEntries(Arr.filter(Rec.toEntries(document), ([key]) => key !== id)) : { ...document, [id]: value },
               })),
             ),
             Effect.provide(services),
@@ -102,15 +79,12 @@ export class BackgroundTaskSettingsFiles extends Context.Service<
   );
 }
 
-export class BackgroundTaskConfigStore extends Context.Service<
-  BackgroundTaskConfigStore,
-  BackgroundTaskConfig
->()("pi-background-task/config/store/BackgroundTaskConfigStore") {
+export class BackgroundTaskConfigStore extends Context.Service<BackgroundTaskConfigStore, BackgroundTaskConfig>()(
+  "pi-background-task/config/store/BackgroundTaskConfigStore",
+) {
   static readonly layer = (options: { readonly cwd: string; readonly projectTrusted: boolean }) =>
     Layer.effect(
       this,
-      AgentDirectory.use((directory) =>
-        store.resolveConfig(options.cwd, directory, options.projectTrusted),
-      ).pipe(Effect.map(({ config }) => config)),
+      AgentDirectory.use((directory) => store.resolveConfig(options.cwd, directory, options.projectTrusted)).pipe(Effect.map(({ config }) => config)),
     );
 }

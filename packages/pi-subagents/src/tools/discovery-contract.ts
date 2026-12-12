@@ -3,14 +3,9 @@ import { MAX_CUSTOM_AGENT_DESCRIPTION_CHARS } from "../profiles/agents.ts";
 import { MAX_PROFILE_MODEL_SELECTOR_CHARS } from "../profiles/model.ts";
 import { SUBAGENT_TOOL_NAME } from "../run/tool-policy.ts";
 import type { SubagentModelsContract } from "./contract-schema.ts";
-import { envelope, metadata } from "./contract.ts";
+import { metadata } from "./contract.ts";
 import { MAX_DISCOVERY_TEXT_CHARS } from "./discovery-contract-schema.ts";
-import type {
-  ProfileCandidateDiscovery,
-  SubagentAgentView,
-  SubagentInvalidAgentView,
-  SubagentProfileView,
-} from "./model.ts";
+import type { ProfileCandidateDiscovery, SubagentAgentView, SubagentInvalidAgentView, SubagentProfileView } from "./model.ts";
 
 const contractCandidates = (candidates: ReadonlyArray<ProfileCandidateDiscovery>) =>
   Arr.map(candidates, (candidate) => ({
@@ -28,7 +23,7 @@ export const modelsContract = (
   agents: ReadonlyArray<SubagentAgentView> = [],
   invalidAgents: ReadonlyArray<SubagentInvalidAgentView> = [],
 ): SubagentModelsContract => ({
-  ...envelope(SUBAGENT_TOOL_NAME.models),
+  tool: SUBAGENT_TOOL_NAME.models,
   profiles: Arr.map(profiles, (profile) => ({
     id: profile.id,
     description: metadata(profile.description, MAX_DISCOVERY_TEXT_CHARS) ?? profile.id,
@@ -41,8 +36,7 @@ export const modelsContract = (
   ...(agents.length > 0 && {
     agents: Arr.map(agents, (agent) => ({
       name: agent.name,
-      description:
-        metadata(agent.description, MAX_CUSTOM_AGENT_DESCRIPTION_CHARS) ?? "Custom agent.",
+      description: metadata(agent.description, MAX_CUSTOM_AGENT_DESCRIPTION_CHARS) ?? "Custom agent.",
       profile: agent.profile,
       source: agent.source,
       ...(agent.effort !== undefined && { effort: agent.effort }),
@@ -59,9 +53,6 @@ export const modelsContract = (
     })),
   }),
   ...(invalidAgents.length > 0 && {
-    invalidAgents: Arr.map(invalidAgents, (entry) => ({
-      scope: entry.scope,
-      ...(entry.name !== undefined && { name: entry.name }),
-    })),
+    invalidAgents: Arr.map(invalidAgents, (entry) => ({ scope: entry.scope, ...(entry.name !== undefined && { name: entry.name }) })),
   }),
 });

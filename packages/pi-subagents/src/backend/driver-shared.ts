@@ -9,8 +9,7 @@ import { MAX_PROCESS_LINE_BYTES } from "../boundary/process-transport.ts";
 import type { BackendEvent } from "./model.ts";
 import { SubagentProtocolError, type SubagentError } from "../run/errors.ts";
 
-export const protocolError = (message: string): SubagentProtocolError =>
-  SubagentProtocolError.make({ message });
+export const protocolError = (message: string): SubagentProtocolError => SubagentProtocolError.make({ message });
 
 /** Stands in for tool output whose transport line exceeded the limit. */
 export const omittedOutputPreview = (bytes: number): string =>
@@ -25,33 +24,43 @@ export const oversizedLineError = (line: OversizedLine): BackendEvent => {
   };
 };
 
-interface CorrelatedRequestOptions<Frame, Response> {
-  readonly timeout: Duration.Input;
-  readonly register: (deferred: Deferred.Deferred<Response, SubagentError>) => {
-    readonly frame: Frame;
-    readonly unregister: Effect.Effect<void>;
-  };
-  readonly send: (frame: Frame) => Effect.Effect<void, SubagentError>;
-  readonly timeoutError: (frame: Frame) => SubagentError;
-}
-
-export const correlatedRequest = <Frame, Response>(
-  options: CorrelatedRequestOptions<Frame, Response>,
-): Effect.Effect<Response, SubagentError> =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const deferred = Deferred.makeUnsafe<Response, SubagentError>();
-      return { deferred, ...options.register(deferred) };
-    }),
-    ({ deferred, frame }) => {
-      // A response can arrive before a send settles, so either one settles the request.
-      const correlated = options.send(frame).pipe(Effect.andThen(Deferred.await(deferred)));
-      return Effect.raceFirst(correlated, Deferred.await(deferred)).pipe(
-        Effect.timeoutOrElse({
-          duration: options.timeout,
-          orElse: () => Effect.fail(options.timeoutError(frame)),
+/** Request ids are independent per transport. Only a request's own finalizer can retire its slot. */
+export const requestRegistry = <Response, Header = undefined>() => {
+  type Pending = { header: Header; deferred: Deferred.Deferred<Response, SubagentError> };
+  const entries = new Map<string, Pending>();
+  let sequence = 0;
+  const request = (
+    prefix: string,
+    header: Header,
+    send: (id: string) => Effect.Effect<void, SubagentError>,
+    timeoutError: () => SubagentError,
+    duration: Duration.Input,
+  ) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const id = `${prefix}-${++sequence}`;
+        const deferred = Deferred.makeUnsafe<Response, SubagentError>();
+        entries.set(id, { header, deferred });
+        return { id, deferred };
+      }),
+      ({ deferred, id }) => {
+        // A response can arrive before a send settles, so either one settles the request.
+        const response = Deferred.await(deferred);
+        return Effect.raceFirst(send(id).pipe(Effect.andThen(response)), response).pipe(
+          Effect.timeoutOrElse({ duration, orElse: () => Effect.fail(timeoutError()) }),
+        );
+      },
+      ({ id, deferred }) =>
+        Effect.sync(() => {
+          if (entries.get(id)?.deferred === deferred) entries.delete(id);
         }),
-      );
+    );
+  return {
+    request,
+    get: (id: string) => entries.get(id),
+    cancel: (error: SubagentError) => {
+      for (const { deferred } of entries.values()) Deferred.doneUnsafe(deferred, Effect.fail(error));
+      entries.clear();
     },
-    ({ unregister }) => unregister,
-  );
+  };
+};

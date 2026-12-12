@@ -11,9 +11,7 @@ export const collectBoundedText = <E, TooLarge>(
     let total = 0;
     return bytes.pipe(
       Stream.mapEffect((chunk) =>
-        (total += chunk.byteLength) > maximumBytes
-          ? Effect.fail(tooLarge())
-          : Effect.succeed(decoder.decode(chunk, { stream: true })),
+        (total += chunk.byteLength) > maximumBytes ? Effect.fail(tooLarge()) : Effect.succeed(decoder.decode(chunk, { stream: true })),
       ),
       Stream.mkString,
       Effect.map((text) => text + decoder.decode()),

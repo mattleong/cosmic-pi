@@ -14,7 +14,6 @@ export interface CodePreviewRendererPresentation extends CodePreviewRendererSess
   readonly selfShell: boolean;
 }
 
-export type CodePreviewRendererAppearance = Pick<
-  CodePreviewRendererPresentation,
-  "scheduleAnimation" | "mode" | "collapsedStyle"
-> & { readonly selfShell?: boolean };
+export type CodePreviewRendererAppearance = Pick<CodePreviewRendererPresentation, "scheduleAnimation" | "mode" | "collapsedStyle"> & {
+  readonly selfShell?: boolean;
+};

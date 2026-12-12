@@ -15,10 +15,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 /** `lstart` in the C locale, such as `Sun Oct 18 20:54:19 2026`. */
 const C_LSTART = /^[A-Z][a-z]{2} ([A-Z][a-z]{2}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
 
-/**
- * Each platform reports start identities in one scheme. Identities compare only within the
- * current platform's scheme; anything else is incomparable evidence.
- */
+/** Each platform reports start identities in one scheme. Identities compare only within the current platform's scheme; anything else is incomparable evidence. */
 const PROC_SCHEME = "proc";
 const PS_UTC_SCHEME = "ps-utc";
 const currentScheme = process.platform === "linux" ? PROC_SCHEME : PS_UTC_SCHEME;
@@ -30,14 +27,7 @@ const utcSeconds = (lstart: string): number | undefined => {
   const [, month = "", day, hours, minutes, seconds, year] = match;
   const monthIndex = MONTHS.indexOf(month);
   if (monthIndex === -1) return undefined;
-  const millis = Date.UTC(
-    Number(year),
-    monthIndex,
-    Number(day),
-    Number(hours),
-    Number(minutes),
-    Number(seconds),
-  );
+  const millis = Date.UTC(Number(year), monthIndex, Number(day), Number(hours), Number(minutes), Number(seconds));
   return Number.isFinite(millis) ? millis / 1000 : undefined;
 };
 
@@ -55,23 +45,17 @@ const psStartIdentity = (status: number | null, stdout: string): string | undefi
 };
 
 /**
- * When a process started, as the OS reports it, or undefined when that can't be read. Together
- * with the PID it identifies one process, so a reused PID can be told apart from its predecessor.
- * Linux reports start ticks since boot as `proc:<ticks>`; macOS reports `lstart` read in UTC and
- * the C locale as `ps-utc:<epoch seconds>`, so the identity doesn't depend on the environment.
+ * When a process started, as the OS reports it, or undefined when that can't be read. Together with the PID it identifies one process, so a reused PID can be
+ * told apart from its predecessor. Linux reports start ticks since boot as `proc:<ticks>`; macOS reports `lstart` read in UTC and the C locale as
+ * `ps-utc:<epoch seconds>`, so the identity doesn't depend on the environment.
  *
- * On macOS this blocks the event loop on `ps` for up to two seconds. It exists for synchronous
- * ownership commits, such as the cross-process lock's, where an asynchronous gap would let another
- * owner act between the check and the commit; everything else uses `probeProcessLiveness`.
+ * On macOS this blocks the event loop on `ps` for up to two seconds. It exists for synchronous ownership commits, such as the cross-process lock's, where an
+ * asynchronous gap would let another owner act between the check and the commit; everything else uses `probeProcessLiveness`.
  */
 export const processStartIdentity = (pid: number): string | undefined => {
   try {
     if (process.platform === "linux") return procStartIdentity(pid);
-    const result = nodeSpawnSync(PS_EXECUTABLE, psArguments(pid), {
-      encoding: "utf8",
-      env: PS_ENVIRONMENT,
-      timeout: PS_TIMEOUT_MILLIS,
-    });
+    const result = nodeSpawnSync(PS_EXECUTABLE, psArguments(pid), { encoding: "utf8", env: PS_ENVIRONMENT, timeout: PS_TIMEOUT_MILLIS });
     return psStartIdentity(result.status, result.stdout);
   } catch {
     return undefined;
@@ -79,8 +63,8 @@ export const processStartIdentity = (pid: number): string | undefined => {
 };
 
 /**
- * `processStartIdentity` without blocking: macOS runs `ps` through the bounded process runner
- * under the same deadline. A failed, overflowing, or late `ps` reads as undefined.
+ * `processStartIdentity` without blocking: macOS runs `ps` through the bounded process runner under the same deadline. A failed, overflowing, or late `ps`
+ * reads as undefined.
  */
 const probeStartIdentity = (pid: number): Effect.Effect<string | undefined> =>
   process.platform === "linux"
@@ -99,11 +83,7 @@ const probeStartIdentity = (pid: number): Effect.Effect<string | undefined> =>
             timeoutMillis: PS_TIMEOUT_MILLIS,
           }),
         ),
-        Effect.map((result) =>
-          result.overflowed || result.timedOut
-            ? undefined
-            : psStartIdentity(result.code, result.stdout),
-        ),
+        Effect.map((result) => (result.overflowed || result.timedOut ? undefined : psStartIdentity(result.code, result.stdout))),
         Effect.orElseSucceed(() => undefined),
       );
 
@@ -114,8 +94,8 @@ export interface ProcessIdentity {
 }
 
 /**
- * `dead` needs positive evidence: the PID is absent, or it now belongs to a process that started
- * at a different time. A present PID without a comparable start identity stays `unknown`.
+ * `dead` needs positive evidence: the PID is absent, or it now belongs to a process that started at a different time. A present PID without a comparable start
+ * identity stays `unknown`.
  */
 export type ProcessLiveness = "alive" | "dead" | "unknown";
 
@@ -135,16 +115,13 @@ const livenessFromStart = (recorded: string, started: string | undefined): Proce
 };
 
 /**
- * Synchronous liveness, which can block on `ps` (see `processStartIdentity`). Only a synchronous
- * ownership commit should use it; other callers use `probeProcessLiveness`.
+ * Synchronous liveness, which can block on `ps` (see `processStartIdentity`). Only a synchronous ownership commit should use it; other callers use
+ * `probeProcessLiveness`.
  */
 export const processLiveness = (identity: ProcessIdentity): ProcessLiveness => {
   if (signalProcess(identity.pid, 0) === "absent") return "dead";
   if (identity.started === undefined) return "unknown";
-  const started =
-    identity.pid === process.pid
-      ? currentProcessIdentity().started
-      : processStartIdentity(identity.pid);
+  const started = identity.pid === process.pid ? currentProcessIdentity().started : processStartIdentity(identity.pid);
   return livenessFromStart(identity.started, started);
 };
 
@@ -154,9 +131,6 @@ export const probeProcessLiveness = (identity: ProcessIdentity): Effect.Effect<P
     if (signalProcess(identity.pid, 0) === "absent") return Effect.succeed("dead" as const);
     const recorded = identity.started;
     if (recorded === undefined) return Effect.succeed("unknown" as const);
-    const started =
-      identity.pid === process.pid && ownIdentity !== undefined
-        ? Effect.succeed(ownIdentity.started)
-        : probeStartIdentity(identity.pid);
+    const started = identity.pid === process.pid && ownIdentity !== undefined ? Effect.succeed(ownIdentity.started) : probeStartIdentity(identity.pid);
     return Effect.map(started, (value) => livenessFromStart(recorded, value));
   });

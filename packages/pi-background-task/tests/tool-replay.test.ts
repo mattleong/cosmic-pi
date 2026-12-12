@@ -2,12 +2,7 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 import { expect, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type { CodePreviewSettings } from "pi-code-previews";
-import {
-  applyPresentationSettings,
-  drawToolRow,
-  hostToolRow,
-  toolRowFrames,
-} from "pi-code-previews/testing";
+import { applyPresentationSettings, drawToolRow, hostToolRow, toolRowFrames } from "pi-code-previews/testing";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { deferredPromise } from "pi-cosmic-core/testing";
 import { afterEach, beforeAll, vi } from "vitest";
@@ -59,13 +54,7 @@ const host = (load: () => Promise<void>) =>
 layer(nodeFilePlatformLayer)("background task history replay", (it) => {
   it.effect("history from before startup adopts the registered tool", () =>
     Effect.gen(function* () {
-      const h = yield* host(
-        loads({
-          toolCallCollapsedStyle: "compact",
-          toolCallBackground: "border",
-          toolCallTiming: false,
-        }),
-      );
+      const h = yield* host(loads({ toolCallCollapsedStyle: "compact", toolCallBackground: "border", toolCallTiming: false }));
       const row = h.row();
       const cold = drawToolRow(row);
       yield* Effect.promise(() => h.emit("session_start", context()));
@@ -92,8 +81,7 @@ layer(nodeFilePlatformLayer)("background task history replay", (it) => {
         });
         const row = h.row();
         const cold = toolRowFrames(row);
-        if (failure === "aborted")
-          yield* Effect.promise(() => h.emit("session_start", context(AbortSignal.abort())));
+        if (failure === "aborted") yield* Effect.promise(() => h.emit("session_start", context(AbortSignal.abort())));
         else {
           const first = h.emit("session_start", context());
           yield* Effect.promise(() => entered.promise);

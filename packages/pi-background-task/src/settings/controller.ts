@@ -6,11 +6,7 @@ import { TASK_SETTINGS_COMMAND } from "./task-settings-options.ts";
 
 export interface TaskCommandActions extends TaskSettingsActions, ActivityCommandActions {}
 
-export function registerTasksCommand(
-  pi: ExtensionAPI,
-  actions: TaskCommandActions,
-  modules = { settings: () => import("./task-settings.ts") },
-): void {
+export function registerTasksCommand(pi: ExtensionAPI, actions: TaskCommandActions, modules = { settings: () => import("./task-settings.ts") }): void {
   const command = activityCommand(actions, "tasks");
   registerExtensionCommand(pi, {
     name: "tasks",

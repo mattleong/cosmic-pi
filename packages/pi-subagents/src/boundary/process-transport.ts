@@ -49,19 +49,14 @@ export interface ProcessTransportHandle<Message, Frame> {
   readonly terminate: (mode: "graceful" | "force") => Effect.Effect<void, SubagentProcessError>;
 }
 
-const processCleanupDiagnostic = (
-  phase: SubagentCleanupDiagnostic["phase"],
-  failure: SubagentProcessError,
-) => cleanupFailureDiagnostic(phase, Cause.fail(failure));
+const processCleanupDiagnostic = (phase: SubagentCleanupDiagnostic["phase"], failure: SubagentProcessError) =>
+  cleanupFailureDiagnostic(phase, Cause.fail(failure));
 
-const observeCleanupPhase = <A, E, R>(
-  phase: SubagentCleanupDiagnostic["phase"],
-  effect: Effect.Effect<A, E, R>,
-) => effect.pipe(Effect.catchCause((cause) => Effect.fail(cleanupFailureDiagnostic(phase, cause))));
+const observeCleanupPhase = <A, E, R>(phase: SubagentCleanupDiagnostic["phase"], effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.catchCause((cause) => Effect.fail(cleanupFailureDiagnostic(phase, cause))));
 
-const cleanupUnconfirmed = (
-  message = "Process tree exit was not confirmed after forced termination.",
-) => processCauseError("confirm subagent process cleanup", message, "cleanup_unconfirmed");
+const cleanupUnconfirmed = (message = "Process tree exit was not confirmed after forced termination.") =>
+  processCauseError("confirm subagent process cleanup", message, "cleanup_unconfirmed");
 
 export interface ProcessTransportRuntime {
   readonly spawn: (...args: Parameters<typeof nodeSpawn>) => NodeChildProcess;
@@ -85,23 +80,15 @@ interface ProcessTransportOptions<Message, Frame, Attachment> {
   readonly message: (value: Schema.Json) => Message;
   /** Writers must not release ownership while a command the child detached may still write. */
   readonly confirmDetachedDescendants: boolean;
-  readonly requestAbort?: (
-    send: (frame: Frame) => Effect.Effect<void, SubagentProcessError>,
-  ) => Effect.Effect<void>;
-  readonly attach: (
-    child: NodeChildProcess,
-    offer: (event: ProcessWireEvent<Message>, bytes?: number) => void,
-  ) => Attachment;
+  readonly requestAbort?: (send: (frame: Frame) => Effect.Effect<void, SubagentProcessError>) => Effect.Effect<void>;
+  readonly attach: (child: NodeChildProcess, offer: (event: ProcessWireEvent<Message>, bytes?: number) => void) => Attachment;
 }
 
 export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(function* <
   Message extends object,
   Frame,
   Attachment extends { readonly detach: () => void },
->(
-  options: ProcessTransportOptions<Message, Frame, Attachment>,
-  runtime: ProcessTransportRuntime = nodeRuntime,
-) {
+>(options: ProcessTransportOptions<Message, Frame, Attachment>, runtime: ProcessTransportRuntime = nodeRuntime) {
   const events = yield* Queue.dropping<ProcessWireEvent<Message>, Cause.Done>(EVENT_CAPACITY);
   const ready = yield* Deferred.make<void, SubagentProcessError>();
   const exited = yield* Deferred.make<ProcessExit>();
@@ -120,10 +107,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
 
   return yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      const child = yield* Effect.try({
-        try: () => options.spawn(runtime.spawn),
-        catch: (error) => processError("spawn", error),
-      });
+      const child = yield* Effect.try({ try: () => options.spawn(runtime.spawn), catch: (error) => processError("spawn", error) });
       const waitForExit = Deferred.await(exited).pipe(
         Effect.interruptible,
         Effect.as(true),
@@ -138,10 +122,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         cleanupFailures.set(failure, evidence);
         return Effect.fail(failure);
       };
-      const attest = <A, E, R>(
-        phase: SubagentCleanupDiagnostic["phase"],
-        effect: Effect.Effect<A, E, R>,
-      ) =>
+      const attest = <A, E, R>(phase: SubagentCleanupDiagnostic["phase"], effect: Effect.Effect<A, E, R>) =>
         effect.pipe(
           Effect.catchCause((cause) => {
             const evidence = cleanupFailureDiagnostic(phase, cause);
@@ -155,8 +136,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
               Effect.map((groups) => {
                 for (const group of groups) detachedGroups.add(group);
                 // A table completed after leader exit cannot prove discovery was complete.
-                if (!settled && child.exitCode === null && child.signalCode === null)
-                  detachedSnapshotComplete = true;
+                if (!settled && child.exitCode === null && child.signalCode === null) detachedSnapshotComplete = true;
               }),
             )
           : Effect.void,
@@ -173,9 +153,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         Effect.uninterruptible(
           Effect.gen(function* () {
             const snapshot = yield* Effect.exit(recordDetachedGroups);
-            yield* runtime
-              .terminate(child, mode)
-              .pipe(Effect.mapError((error) => processError("terminate", error)));
+            yield* runtime.terminate(child, mode).pipe(Effect.mapError((error) => processError("terminate", error)));
             // Incomplete discovery retains quarantine evidence, but must not leave the owned child alive.
             if (Exit.isFailure(snapshot)) return yield* Effect.failCause(snapshot.cause);
             return undefined;
@@ -210,13 +188,8 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         if (backlogOverflowed) return;
         if (queuedBytes + bytes > MAX_QUEUED_BYTES) {
           backlogOverflowed = true;
-          appendStderr(
-            Buffer.from(`\n${label} event backlog exceeded ${formatBytes(MAX_QUEUED_BYTES)}.`),
-          );
-          Queue.offerUnsafe(events, {
-            type: "protocol_error",
-            message: `${label} event backlog exceeded its byte budget.`,
-          });
+          appendStderr(Buffer.from(`\n${label} event backlog exceeded ${formatBytes(MAX_QUEUED_BYTES)}.`));
+          Queue.offerUnsafe(events, { type: "protocol_error", message: `${label} event backlog exceeded its byte budget.` });
           return force();
         }
         if (Queue.offerUnsafe(events, event)) {
@@ -226,9 +199,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         }
         if (queueOverflowed) return;
         queueOverflowed = true;
-        appendStderr(
-          Buffer.from(`\n${label} event queue exceeded ${EVENT_CAPACITY} pending events.`),
-        );
+        appendStderr(Buffer.from(`\n${label} event queue exceeded ${EVENT_CAPACITY} pending events.`));
         force();
       };
       const acknowledge = (event: ProcessWireEvent<Message>) => {
@@ -244,25 +215,13 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
             onLine: (line) => {
               const decoded = decodeUnknownJsonOption(line);
               offer(
-                Option.isSome(decoded)
-                  ? options.message(decoded.value)
-                  : {
-                      type: "protocol_error",
-                      message: `${label} emitted malformed JSONL.`,
-                    },
+                Option.isSome(decoded) ? options.message(decoded.value) : { type: "protocol_error", message: `${label} emitted malformed JSONL.` },
                 Buffer.byteLength(line, "utf8") + 1,
               );
             },
             onOversizedLine: (line) =>
-              offer(
-                { type: "oversized_line", ...line },
-                Buffer.byteLength(line.prefix, "utf8") + Buffer.byteLength(line.suffix, "utf8"),
-              ),
-            onOverflow: () =>
-              offer({
-                type: "protocol_error",
-                message: `${label} output exceeded its bounded parser budget.`,
-              }),
+              offer({ type: "oversized_line", ...line }, Buffer.byteLength(line.prefix, "utf8") + Buffer.byteLength(line.suffix, "utf8")),
+            onOverflow: () => offer({ type: "protocol_error", message: `${label} output exceeded its bounded parser budget.` }),
           })
         : () => {};
       const onStdoutError = (error: Error) => {
@@ -285,14 +244,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         if (settled) return;
         settled = true;
         Queue.endUnsafe(events);
-        Deferred.doneUnsafe(
-          exited,
-          Effect.succeed({
-            exitCode,
-            ...(signal && { signal }),
-            stderr: Buffer.concat(stderr).toString("utf8"),
-          }),
-        );
+        Deferred.doneUnsafe(exited, Effect.succeed({ exitCode, ...(signal && { signal }), stderr: Buffer.concat(stderr).toString("utf8") }));
       };
       const onError = (error: Error) => {
         Deferred.doneUnsafe(ready, Effect.fail(processError("spawn", error)));
@@ -340,11 +292,9 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
       );
       const send = (frame: Frame) =>
         Effect.callback<void, SubagentProcessError>((resume) => {
-          const notSent = (operation: string, cause: unknown) =>
-            resume(Effect.fail(processError(operation, cause, "transport_not_sent")));
+          const notSent = (operation: string, cause: unknown) => resume(Effect.fail(processError(operation, cause, "transport_not_sent")));
           const stdin = child.stdin;
-          if (!stdin || stdin.destroyed || stdinError)
-            return notSent("send frame to", stdinError ?? "Process input is closed.");
+          if (!stdin || stdin.destroyed || stdinError) return notSent("send frame to", stdinError ?? "Process input is closed.");
           let encoded: string;
           try {
             encoded = `${encodeFrame(frame)}\n`;
@@ -352,13 +302,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
             return notSent("encode frame for", error);
           }
           try {
-            stdin.write(encoded, (error) =>
-              resume(
-                error
-                  ? Effect.fail(processError("send frame to", error, "transport_outcome_uncertain"))
-                  : Effect.void,
-              ),
-            );
+            stdin.write(encoded, (error) => resume(error ? Effect.fail(processError("send frame to", error, "transport_outcome_uncertain")) : Effect.void));
           } catch (error) {
             notSent("send frame to", error);
           }
@@ -367,77 +311,38 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
             duration: WRITE_TIMEOUT,
             orElse: () =>
               Effect.fail(
-                processError(
-                  "send frame to",
-                  `Transport write exceeded ${WRITE_TIMEOUT}; delivery may already have occurred.`,
-                  "transport_outcome_uncertain",
-                ),
+                processError("send frame to", `Transport write exceeded ${WRITE_TIMEOUT}; delivery may already have occurred.`, "transport_outcome_uncertain"),
               ),
           }),
         );
       const confirmDetachedGroupsExit = Effect.suspend(() =>
-        Effect.filter(
-          [...detachedGroups],
-          (group) => runtime.confirmGroupExit(group, 2_000).pipe(Effect.map((gone) => !gone)),
-          { concurrency: "unbounded" },
-        ),
+        Effect.filter([...detachedGroups], (group) => runtime.confirmGroupExit(group, 2_000).pipe(Effect.map((gone) => !gone)), { concurrency: "unbounded" }),
       );
       /** The checks after the leader's exit, in order; each failure names its phase. */
-      const confirmTreeGone = Effect.fnUntraced(function* (
-        groupPresent: string | undefined,
-        descendantsPresent: (remaining: ReadonlyArray<number>) => string,
-      ) {
+      const confirmTreeGone = Effect.fnUntraced(function* (groupPresent: string | undefined, descendantsPresent: (remaining: ReadonlyArray<number>) => string) {
         if (detachedSnapshotFailure) return yield* Effect.fail(detachedSnapshotFailure);
         // A child that exited on its own was never snapshotted, and its descendants have
         // reparented, so nothing can show they are gone.
         if (!detachedSnapshotComplete)
           return yield* Effect.fail(
-            processCleanupDiagnostic(
-              "descendant-snapshot",
-              cleanupUnconfirmed("No complete pre-exit descendant snapshot was retained."),
-            ),
+            processCleanupDiagnostic("descendant-snapshot", cleanupUnconfirmed("No complete pre-exit descendant snapshot was retained.")),
           );
         yield* observeCleanupPhase(
           "process-group",
-          runtime
-            .confirmGroupExit(pid, 2_000)
-            .pipe(
-              Effect.flatMap((gone) => (gone ? Effect.void : cleanupUnconfirmed(groupPresent))),
-            ),
+          runtime.confirmGroupExit(pid, 2_000).pipe(Effect.flatMap((gone) => (gone ? Effect.void : cleanupUnconfirmed(groupPresent)))),
         );
-        const remaining = yield* observeCleanupPhase(
-          "descendant-groups",
-          confirmDetachedGroupsExit,
-        );
-        if (remaining.length > 0)
-          return yield* Effect.fail(
-            processCleanupDiagnostic(
-              "descendant-groups",
-              cleanupUnconfirmed(descendantsPresent(remaining)),
-            ),
-          );
+        const remaining = yield* observeCleanupPhase("descendant-groups", confirmDetachedGroupsExit);
+        if (remaining.length > 0) return yield* Effect.fail(processCleanupDiagnostic("descendant-groups", cleanupUnconfirmed(descendantsPresent(remaining))));
         return undefined;
       });
       const observe = Effect.gen(function* () {
         if (!settled && child.exitCode === null && child.signalCode === null)
-          return yield* Effect.fail(
-            processCleanupDiagnostic(
-              "process-exit",
-              cleanupUnconfirmed("The exact child process has not exited."),
-            ),
-          );
-        return yield* confirmTreeGone(
-          "The original process group is still present.",
-          () => "Recorded detached descendant groups are still present.",
-        );
+          return yield* Effect.fail(processCleanupDiagnostic("process-exit", cleanupUnconfirmed("The exact child process has not exited.")));
+        return yield* confirmTreeGone("The original process group is still present.", () => "Recorded detached descendant groups are still present.");
       });
       const cleanupVerifier: BackendCleanupVerifier = {
         diagnostic: (reason) =>
-          Cause.isDieReason(reason)
-            ? cleanupFailures.get(reason.defect)
-            : Cause.isFailReason(reason)
-              ? cleanupFailures.get(reason.error)
-              : undefined,
+          Cause.isDieReason(reason) ? cleanupFailures.get(reason.defect) : Cause.isFailReason(reason) ? cleanupFailures.get(reason.error) : undefined,
         canVerify: () => detachedSnapshotFailure === undefined && detachedSnapshotComplete,
         verify: observe,
       };
@@ -452,29 +357,15 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         } else {
           yield* Effect.exit(terminate("force"));
           if (!(yield* waitForExit))
-            return yield* detachedSnapshotFailure
-              ? failAttested(detachedSnapshotFailure)
-              : attest("process-exit", cleanupUnconfirmed());
+            return yield* detachedSnapshotFailure ? failAttested(detachedSnapshotFailure) : attest("process-exit", cleanupUnconfirmed());
         }
         return yield* confirmTreeGone(
           undefined,
-          (remaining) =>
-            `Detached descendant process groups ${Arr.join(Arr.map(remaining, String), ", ")} were still running after the subagent exited.`,
+          (remaining) => `Detached descendant process groups ${Arr.join(Arr.map(remaining, String), ", ")} were still running after the subagent exited.`,
         ).pipe(Effect.catch(failAttested));
       });
-      yield* Effect.addFinalizer(() =>
-        release.pipe(Effect.ensuring(Effect.sync(cleanup)), Effect.orDie),
-      );
-      return {
-        pid,
-        cleanupVerifier,
-        events,
-        acknowledge,
-        awaitExit: Deferred.await(exited),
-        send,
-        terminate,
-        attachment,
-      };
+      yield* Effect.addFinalizer(() => release.pipe(Effect.ensuring(Effect.sync(cleanup)), Effect.orDie));
+      return { pid, cleanupVerifier, events, acknowledge, awaitExit: Deferred.await(exited), send, terminate, attachment };
     }),
   );
 });

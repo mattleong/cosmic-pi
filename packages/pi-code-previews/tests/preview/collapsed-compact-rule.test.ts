@@ -5,40 +5,22 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import * as Fn from "effect/Function";
 import { stripAnsi } from "pi-cosmic-core";
-import {
-  applyPresentationSettings,
-  createToolPresentationHarness,
-  expansionTag,
-} from "../../testing";
+import { applyPresentationSettings, createToolPresentationHarness, expansionTag } from "../../testing";
 import { withCodePreviewMessageShell } from "../../src/preview/message-shell";
 import { headingValue } from "../../index";
 import type { CompactChild, CompactSummary } from "../../src/tools/compact-summary";
 import { codemodeRenderers, nativeCall, scriptResult } from "../support/native-codemode";
 import { demoShellTool, drawMessage, textResult } from "../support/render";
 
-beforeEach(() =>
-  applyPresentationSettings({
-    toolCallCollapsedStyle: "compact",
-    toolCallTiming: false,
-    toolCallBackground: "off",
-    syntaxHighlighting: false,
-  }),
-);
+beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false, toolCallBackground: "off", syntaxHighlighting: false }));
 
-const plain = (rows: readonly string[]) =>
-  Arr.filter(Str.split(stripAnsi(Arr.join(rows, "\n")), "\n"), (row) => Str.trim(row) !== "");
+const plain = (rows: readonly string[]) => Arr.filter(Str.split(stripAnsi(Arr.join(rows, "\n")), "\n"), (row) => Str.trim(row) !== "");
 
-const child = (
-  subject: string,
-  status: CompactChild["status"],
-  failure?: string,
-): CompactChild => ({
+const child = (subject: string, status: CompactChild["status"], failure?: string): CompactChild => ({
   label: "probe",
   subject,
   status,
-  ...(failure !== undefined && {
-    issues: [{ severity: "error", code: "probe-failed", message: failure }],
-  }),
+  ...(failure !== undefined && { issues: [{ severity: "error", code: "probe-failed", message: failure }] }),
 });
 
 /** A tool whose summary nests calls and whose expansion shows every one of them. */
@@ -55,10 +37,7 @@ const nested = (summary: (phase: string) => CompactSummary) =>
       ),
   });
 
-const tree = {
-  entries: [child("FIRST_CALL", "returned"), child("SECOND_CALL", "error", "SECOND_FAILED")],
-  total: 2,
-};
+const tree = { entries: [child("FIRST_CALL", "returned"), child("SECOND_CALL", "error", "SECOND_FAILED")], total: 2 };
 
 describe("a collapsed compact row", () => {
   it("is its heading row and one line per problem, with its output behind the tag", () => {
@@ -81,9 +60,7 @@ describe("a collapsed compact row", () => {
     expect(Arr.join(rows, "\n")).not.toContain("INFO_LINE");
     expect(expansionTag(harness.render()[0] ?? "")).toBeDefined();
     harness.call({ path: "a.ts" }, { expanded: true });
-    harness.result(textResult(Arr.join(Arr.replicate("OUTPUT_LINE", 30), "\n")), {
-      expanded: true,
-    });
+    harness.result(textResult(Arr.join(Arr.replicate("OUTPUT_LINE", 30), "\n")), { expanded: true });
     const expanded = Arr.join(plain(harness.render()), "\n");
     expect(expanded).toContain("INFO_LINE");
   });
@@ -91,12 +68,7 @@ describe("a collapsed compact row", () => {
   it("shows its call tree only while running, then lifts a hidden failure as a problem line", () => {
     const harness = createToolPresentationHarness(
       // A declaration that expansion adds nothing can't hide the settled tree's expansion.
-      nested((phase) => ({
-        subject: "",
-        children: tree,
-        expandLabel: false,
-        ...(phase === "settled" && { outcome: "warning" }),
-      })),
+      nested((phase) => ({ subject: "", children: tree, expandLabel: false, ...(phase === "settled" && { outcome: "warning" }) })),
     );
     harness.call({ path: "a.ts" }, { executionStarted: true, isPartial: true });
     harness.result(textResult("partial"), { isPartial: true });
@@ -121,28 +93,18 @@ describe("a collapsed compact row", () => {
 
   it("counts the running children it leaves out by the producer's noun", () => {
     const entries = Arr.makeBy(9, (index) => child(`RUN_${index}`, "running"));
-    const harness = createToolPresentationHarness(
-      nested(() => ({ subject: "", children: { entries, total: entries.length, noun: "NOUN" } })),
-    );
+    const harness = createToolPresentationHarness(nested(() => ({ subject: "", children: { entries, total: entries.length, noun: "NOUN" } })));
     harness.call({ path: "a.ts" }, { executionStarted: true, isPartial: true });
     harness.result(textResult("partial"), { isPartial: true });
     const running = Arr.join(plain(harness.render()), "\n");
-    expect(
-      Arr.filter(entries, (entry) => Fn.pipe(running, Str.includes(entry.subject ?? ""))),
-    ).not.toHaveLength(entries.length);
+    expect(Arr.filter(entries, (entry) => Fn.pipe(running, Str.includes(entry.subject ?? "")))).not.toHaveLength(entries.length);
     expect(running).toMatch(/more NOUNs/u);
   });
 
   it("names each hidden failure once, however many calls failed", () => {
-    const failures = Arr.map(Arr.range(1, 8), (index) =>
-      child(`CALL_${index}`, "error", `FAILED_${index}`),
-    );
+    const failures = Arr.map(Arr.range(1, 8), (index) => child(`CALL_${index}`, "error", `FAILED_${index}`));
     const harness = createToolPresentationHarness(
-      nested((phase) => ({
-        subject: "",
-        children: { entries: failures, total: failures.length },
-        ...(phase === "settled" && { outcome: "error" }),
-      })),
+      nested((phase) => ({ subject: "", children: { entries: failures, total: failures.length }, ...(phase === "settled" && { outcome: "error" }) })),
     );
     harness.call({ path: "a.ts" });
     harness.result(textResult("done"));
@@ -162,13 +124,7 @@ describe("a settled codemode row", () => {
     {
       calls: [
         nativeCall({ id: "1", name: "bash", args: '{"command":"echo FIRST_CALL"}' }),
-        nativeCall({
-          id: "2",
-          name: "bash",
-          args: '{"command":"echo SECOND_CALL"}',
-          status: "error",
-          error: "SECOND_FAILED",
-        }),
+        nativeCall({ id: "2", name: "bash", args: '{"command":"echo SECOND_CALL"}', status: "error", error: "SECOND_FAILED" }),
       ],
     },
     { type: "text", text: "SCRIPT_OUTPUT" },
@@ -181,16 +137,14 @@ describe("a settled codemode row", () => {
     const rows = plain(harness.render(120));
     expect(rows[0]).toContain("1 failed");
     const collapsed = Arr.join(rows, "\n");
-    for (const marker of ["FIRST_CALL", "SECOND_CALL", "SECOND_FAILED"])
-      expect(collapsed).toContain(marker);
+    for (const marker of ["FIRST_CALL", "SECOND_CALL", "SECOND_FAILED"]) expect(collapsed).toContain(marker);
     expect(collapsed).not.toContain("SCRIPT_OUTPUT");
     expect(expansionTag(harness.render(120)[0] ?? "")).toBeTruthy();
 
     harness.call(args, { executionStarted: true, expanded: true });
     harness.result(result, { expanded: true });
     const expanded = Arr.join(plain(harness.render(120)), "\n");
-    for (const marker of ["FIRST_CALL", "SECOND_CALL", "SECOND_FAILED", "SCRIPT_OUTPUT"])
-      expect(expanded).toContain(marker);
+    for (const marker of ["FIRST_CALL", "SECOND_CALL", "SECOND_FAILED", "SCRIPT_OUTPUT"]) expect(expanded).toContain(marker);
   });
 });
 
@@ -199,11 +153,7 @@ const draw = (render: MessageRenderer, expanded: boolean) => plain(drawMessage(r
 describe("a collapsed message", () => {
   const report = withCodePreviewMessageShell(() => ({
     name: "agent_report",
-    summary: {
-      subject: "Fan out",
-      outcome: "success",
-      issues: [{ severity: "warning", code: "demo", message: "REPORT_WARNING" }],
-    },
+    summary: { subject: "Fan out", outcome: "success", issues: [{ severity: "warning", code: "demo", message: "REPORT_WARNING" }] },
     bodyLabel: "Report",
     collapsed: () => new Text("REPORT_WORDS", 0, 0),
     expanded: () => new Text("REPORT_WORDS\nREPORT_END", 0, 0),
@@ -221,10 +171,7 @@ describe("a collapsed message", () => {
   });
 
   it("offers nothing in compact style when it has no body", () => {
-    const bare = withCodePreviewMessageShell(() => ({
-      name: "agent_report",
-      summary: { subject: "Fan out", outcome: "success" },
-    }));
+    const bare = withCodePreviewMessageShell(() => ({ name: "agent_report", summary: { subject: "Fan out", outcome: "success" } }));
     const [row = ""] = draw(bare, false);
     expect(expansionTag(row)).toBeUndefined();
   });

@@ -28,22 +28,16 @@ export interface AgentMessageWatch {
 }
 
 /** The distinct senders of `arrivals`, in arrival order. */
-export const agentMessageSenders = (
-  arrivals: AgentMessageArrivals,
-): ReadonlyArray<{ readonly id: string; readonly name: string }> => {
+export const agentMessageSenders = (arrivals: AgentMessageArrivals): ReadonlyArray<{ readonly id: string; readonly name: string }> => {
   const senders = new Map<string, string>();
-  for (const { from, fromName } of arrivals.arrivals)
-    if (!senders.has(from)) senders.set(from, fromName);
+  for (const { from, fromName } of arrivals.arrivals) if (!senders.has(from)) senders.set(from, fromName);
   return Arr.map([...senders], ([id, name]) => ({ id, name }));
 };
 
 /** Enough of a message for a preview after sanitizing, which may shorten it. */
 const MAX_ARRIVAL_TEXT_CHARS = 4 * MAX_OUTCOME_PREVIEW_CHARS;
 
-export const NO_AGENT_MESSAGE_ARRIVALS: AgentMessageArrivals = Object.freeze({
-  count: 0,
-  arrivals: Object.freeze([]),
-});
+export const NO_AGENT_MESSAGE_ARRIVALS: AgentMessageArrivals = Object.freeze({ count: 0, arrivals: Object.freeze([]) });
 
 interface Watch {
   readonly recipient: string;
@@ -51,10 +45,9 @@ interface Watch {
 }
 
 /**
- * Agent messages delivered to agents waiting in `agent_await`. A wait starts its watch in the
- * locked step that claims its completions, and a delivery records itself under the same lock once
- * delivered, so each message either preceded the wait or is in its watch. Arrivals are kept only
- * by waits, and only while they wait.
+ * Agent messages delivered to agents waiting in `agent_await`. A wait starts its watch in the locked step that claims its completions, and a delivery records
+ * itself under the same lock once delivered, so each message either preceded the wait or is in its watch. Arrivals are kept only by waits, and only while they
+ * wait.
  */
 export function agentMessageWatches() {
   const watches = new Set<Watch>();
@@ -71,8 +64,8 @@ export function agentMessageWatches() {
       };
     },
     /**
-     * Records a message delivered to `to` in every wait watching it; under the run lock. True when
-     * some wait watches it, so the caller publishes to wake that wait.
+     * Records a message delivered to `to` in every wait watching it; under the run lock. True when some wait watches it, so the caller publishes to wake that
+     * wait.
      */
     recordLocked: (to: string, from: string, fromName: string, text: string): boolean => {
       let watched = false;
@@ -86,12 +79,7 @@ export function agentMessageWatches() {
             arrivals.length < MAX_TARGET_RUNS
               ? Object.freeze([
                   ...arrivals,
-                  Object.freeze({
-                    from,
-                    fromName,
-                    text: safeTextPrefix(text, MAX_ARRIVAL_TEXT_CHARS),
-                    truncated: text.length > MAX_ARRIVAL_TEXT_CHARS,
-                  }),
+                  Object.freeze({ from, fromName, text: safeTextPrefix(text, MAX_ARRIVAL_TEXT_CHARS), truncated: text.length > MAX_ARRIVAL_TEXT_CHARS }),
                 ])
               : arrivals,
         });

@@ -1,8 +1,4 @@
-import {
-  applyPresentationSettings,
-  createToolPresentationHarness,
-  withPresentationSettings,
-} from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness, withPresentationSettings } from "pi-code-previews/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import { MAX_FINAL_TEXT_CHARS } from "../../src/run/state.ts";
@@ -24,23 +20,11 @@ const cutRun = (complete: boolean | undefined): SubagentRunView =>
     state: "completed",
     reportGeneration: 1,
     finalText: `${Fn.pipe("finding\n", Str.repeat(MAX_FINAL_TEXT_CHARS / 8 - 1))}end`,
-    finalTextTruncation: {
-      retainedChars: MAX_FINAL_TEXT_CHARS,
-      originalChars: MAX_FINAL_TEXT_CHARS * 3,
-      originalLines: 15_000,
-    },
-    ...(complete !== undefined && {
-      reportArchive: {
-        path: ARCHIVE_PATH,
-        chars: MAX_FINAL_TEXT_CHARS * 3,
-        lines: 15_000,
-        complete,
-      },
-    }),
+    finalTextTruncation: { retainedChars: MAX_FINAL_TEXT_CHARS, originalChars: MAX_FINAL_TEXT_CHARS * 3, originalLines: 15_000 },
+    ...(complete !== undefined && { reportArchive: { path: ARCHIVE_PATH, chars: MAX_FINAL_TEXT_CHARS * 3, lines: 15_000, complete } }),
   });
 
-const detailsFor = (run: SubagentRunView) =>
-  awaitDetails({ runs: [run], awaitedRunIds: [run.id], awaitUntil: "all_finished" });
+const detailsFor = (run: SubagentRunView) => awaitDetails({ runs: [run], awaitedRunIds: [run.id], awaitUntil: "all_finished" });
 
 const summarize = (run: SubagentRunView) =>
   settledSummary(
@@ -89,29 +73,20 @@ describe("cut report presentation", () => {
     }
   });
 
-  it.each(["compact", "preview"] as const)(
-    "shows where the full report is in %s expansion",
-    (style) => {
-      const tool = withPresentationSettings({ toolCallCollapsedStyle: style }, awaitTool);
-      const harness = createToolPresentationHarness(tool, { width: 160 });
-      const result = {
-        content: [{ type: "text" as const, text: "await output" }],
-        details: detailsFor(cutRun(true)),
-      };
-      const frames = harness.cycle({ runIds: ["agent-1"], until: "all_finished" }, result, {
-        states: [false, true, false, true],
-      });
-      for (const { expanded, text } of frames) {
-        // Details name the file once beside the retained report; the issue doesn't repeat it.
-        const mentions =
-          Str.split(Fn.pipe(text, Str.replace(/\s+/gu, "")), ARCHIVE_PATH).length - 1;
-        if (expanded) {
-          expect(mentions).toBe(1);
-          expect(text).toContain("finding");
-        }
+  it.each(["compact", "preview"] as const)("shows where the full report is in %s expansion", (style) => {
+    const tool = withPresentationSettings({ toolCallCollapsedStyle: style }, awaitTool);
+    const harness = createToolPresentationHarness(tool, { width: 160 });
+    const result = { content: [{ type: "text" as const, text: "await output" }], details: detailsFor(cutRun(true)) };
+    const frames = harness.cycle({ runIds: ["agent-1"], until: "all_finished" }, result, { states: [false, true, false, true] });
+    for (const { expanded, text } of frames) {
+      // Details name the file once beside the retained report; the issue doesn't repeat it.
+      const mentions = Str.split(Fn.pipe(text, Str.replace(/\s+/gu, "")), ARCHIVE_PATH).length - 1;
+      if (expanded) {
+        expect(mentions).toBe(1);
+        expect(text).toContain("finding");
       }
-    },
-  );
+    }
+  });
 
   it("shows a saved report's text and its file in expansion when nothing was cut", () => {
     const tool = withPresentationSettings({ toolCallCollapsedStyle: "compact" }, awaitTool);

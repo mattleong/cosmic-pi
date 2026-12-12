@@ -1,9 +1,8 @@
-import * as Arr from "effect/Array";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import * as Option from "effect/Option";
 import type { BuiltinCompactTool } from "./builtin-subject";
-import type { CompactIssue } from "./compact-issues";
+import { errorIssue, type CompactIssue } from "./compact-issues";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
 import { errnoMessage } from "./system-diagnostics";
 
@@ -14,75 +13,40 @@ const filesystemFailures = [
 ] as const;
 const EDIT_ACCESS = /^Could not edit file: .+\. Error code: (E[A-Z]+)\.$/u;
 
-const oldText = (index: string | undefined) =>
-  index === undefined ? "oldText" : `edits[${index}].oldText`;
-
-const editFailures: ReadonlyArray<{
-  readonly pattern: RegExp;
-  readonly code: string;
-  readonly message: string;
-  readonly detail?: (match: RegExpExecArray) => string | undefined;
-}> = [
-  {
-    pattern:
-      /^Found (\d+) occurrences of (?:edits\[(\d+)\]|the text) in .+\. (?:Each oldText|The text) must be unique\. Please provide more context to make it unique\.$/u,
-    code: "edit-ambiguous",
-    message: "The replacement text matches more than one location",
-    detail: (match) => {
-      const count = match[1];
-      return count === undefined
-        ? undefined
-        : `${oldText(match[2])} matched ${count} places.\nAdd context to make it unique.`;
-    },
-  },
-  {
-    pattern:
-      /^Could not find (?:edits\[(\d+)\]|the exact text) in .+\. The (?:oldText|old text) must match exactly including all whitespace and newlines\.$/u,
-    code: "edit-no-match",
-    message: "The text to replace was not found",
-    detail: (match) =>
-      `${oldText(match[1])} was not found.\nMatch the original text, including whitespace.`,
-  },
-  {
-    pattern:
-      /^edits\[(\d+)\] and edits\[(\d+)\] overlap in .+\. Merge them into one edit or target disjoint regions\.$/u,
-    code: "edit-overlap",
-    message: "The requested edits overlap",
-    detail: (match) => {
-      const first = match[1];
-      const second = match[2];
-      return first === undefined || second === undefined
-        ? undefined
-        : `edits[${first}] and edits[${second}] overlap.\nMerge them or target disjoint regions.`;
-    },
-  },
-  {
-    pattern: /^(?:edits\[(\d+)\]\.)?oldText must not be empty in .+\.$/u,
-    code: "edit-empty",
-    message: "The text to replace is empty",
-    detail: (match) => `${oldText(match[1])} is empty.\nProvide the exact text to replace.`,
-  },
-  {
-    pattern:
-      /^No changes made to .+\. The replacements? produced identical content\.(?: This might indicate .+)?$/u,
-    code: "edit-unchanged",
-    message: "The replacement would not change the file",
-  },
-];
+const oldText = (index: string | undefined) => (index === undefined ? "oldText" : `edits[${index}].oldText`);
 
 function editFailure(details: string): CompactIssue | undefined {
-  for (const { pattern, code, message, detail } of editFailures) {
-    const match = pattern.exec(details);
-    if (match) {
-      const expanded = detail?.(match);
-      return {
-        severity: "error",
-        code,
-        message,
-        ...(expanded !== undefined && { detail: expanded }),
-      };
-    }
-  }
+  const ambiguous =
+    /^Found (\d+) occurrences of (?:edits\[(\d+)\]|the text) in .+\. (?:Each oldText|The text) must be unique\. Please provide more context to make it unique\.$/u.exec(
+      details,
+    );
+  if (ambiguous?.[1])
+    return errorIssue(
+      "edit-ambiguous",
+      "The replacement text matches more than one location",
+      `${oldText(ambiguous[2])} matched ${ambiguous[1]} places.\nAdd context to make it unique.`,
+    );
+  const missing =
+    /^Could not find (?:edits\[(\d+)\]|the exact text) in .+\. The (?:oldText|old text) must match exactly including all whitespace and newlines\.$/u.exec(
+      details,
+    );
+  if (missing)
+    return errorIssue(
+      "edit-no-match",
+      "The text to replace was not found",
+      `${oldText(missing[1])} was not found.\nMatch the original text, including whitespace.`,
+    );
+  const overlap = /^edits\[(\d+)\] and edits\[(\d+)\] overlap in .+\. Merge them into one edit or target disjoint regions\.$/u.exec(details);
+  if (overlap?.[1] && overlap[2])
+    return errorIssue(
+      "edit-overlap",
+      "The requested edits overlap",
+      `edits[${overlap[1]}] and edits[${overlap[2]}] overlap.\nMerge them or target disjoint regions.`,
+    );
+  const empty = /^(?:edits\[(\d+)\]\.)?oldText must not be empty in .+\.$/u.exec(details);
+  if (empty) return errorIssue("edit-empty", "The text to replace is empty", `${oldText(empty[1])} is empty.\nProvide the exact text to replace.`);
+  if (/^No changes made to .+\. The replacements? produced identical content\.(?: This might indicate .+)?$/u.test(details))
+    return errorIssue("edit-unchanged", "The replacement would not change the file");
   return undefined;
 }
 
@@ -91,18 +55,9 @@ export function fileFailure(tool: BuiltinCompactTool, details: string, lines: st
   const editErrno = tool === "edit" ? EDIT_ACCESS.exec(first)?.[1] : undefined;
   const filesystem =
     errnoMessage(editErrno === undefined ? first : `${editErrno}: `) ??
-    Option.getOrUndefined(
-      Option.map(
-        Arr.findFirst(filesystemFailures, ([prefix]) => Fn.pipe(first, Str.startsWith(prefix))),
-        ([, message]) => message,
-      ),
-    );
-  const issue: CompactIssue = filesystem
-    ? { severity: "error", code: "filesystem", message: filesystem }
-    : ((tool === "edit" ? editFailure(details) : undefined) ?? {
-        severity: "error",
-        code: "failure",
-        message: firstLineMessage(details, `${tool} failed`),
-      });
+    findOrUndefined(filesystemFailures, ([prefix]) => Fn.pipe(first, Str.startsWith(prefix)))?.[1];
+  const issue = filesystem
+    ? errorIssue("filesystem", filesystem)
+    : ((tool === "edit" ? editFailure(details) : undefined) ?? errorIssue("failure", firstLineMessage(details, `${tool} failed`)));
   return { outcome: "error" as const, issues: [issue] };
 }

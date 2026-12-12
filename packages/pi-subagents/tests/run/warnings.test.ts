@@ -22,8 +22,7 @@ import { decodeAgentReadContract } from "../fixtures/agent-read-contract.ts";
 
 const latest = (projections: ReadonlyArray<SubagentProjection>) => projections.at(-1)?.runs[0];
 
-const readRun = (id: string) =>
-  executeAgentActionEffect({ tool: "agent_read", args: { agentIds: [id] } }, { kind: "main" });
+const readRun = (id: string) => executeAgentActionEffect({ tool: "agent_read", args: { agentIds: [id] } }, { kind: "main" });
 
 // The structured status agent_read returns for the run.
 const readWarnings = (id: string) =>
@@ -43,21 +42,12 @@ describe("run warnings", () => {
       const run = yield* service.start(eventBackendRequest({ name: "warned" }));
       const control = backend.controls[0]!;
       const contact = (assignmentEpoch: number, kind: "progress" | "warning", message: string) =>
-        control.offer({
-          type: "supervisor_contact",
-          assignmentEpoch,
-          requestId: `${kind}-${assignmentEpoch}-${message.length}`,
-          kind,
-          message,
-        });
+        control.offer({ type: "supervisor_contact", assignmentEpoch, requestId: `${kind}-${assignmentEpoch}-${message.length}`, kind, message });
 
       contact(1, "warning", "Disk is nearly full.");
       control.offer({ type: "warning", message: "Extension failed to load." });
       yield* yieldUntil(() => latest(projections)?.systemWarning !== undefined);
-      expect(yield* runView(service, run.id)).toMatchObject({
-        childWarning: "Disk is nearly full.",
-        systemWarning: "Extension failed to load.",
-      });
+      expect(yield* runView(service, run.id)).toMatchObject({ childWarning: "Disk is nearly full.", systemWarning: "Extension failed to load." });
       expect(yield* readWarnings(run.id)).toEqual([
         { source: "child", message: "Disk is nearly full." },
         { source: "system", message: "Extension failed to load." },
@@ -96,21 +86,13 @@ describe("run warnings", () => {
     return withService(layer, function* (service) {
       const run = yield* service.start(eventBackendRequest({ name: "repeated" }));
       const warning = "The report was rejected.";
-      backend.controls[0]!.offer({
-        type: "supervisor_contact",
-        assignmentEpoch: 1,
-        requestId: "warning-1",
-        kind: "warning",
-        message: warning,
-      });
+      backend.controls[0]!.offer({ type: "supervisor_contact", assignmentEpoch: 1, requestId: "warning-1", kind: "warning", message: warning });
       backend.controls[0]!.offer({ type: "warning", message: warning });
       yield* yieldUntil(() => latest(projections)?.systemWarning === warning);
 
       expect(yield* readWarnings(run.id)).toEqual([{ source: "system", message: warning }]);
       const text = Arr.join(
-        Arr.map((yield* readRun(run.id)).content, (part) =>
-          part.type === "text" ? part.text : "",
-        ),
+        Arr.map((yield* readRun(run.id)).content, (part) => (part.type === "text" ? part.text : "")),
         "",
       );
       expect(Str.split(text, warning)).toHaveLength(2);

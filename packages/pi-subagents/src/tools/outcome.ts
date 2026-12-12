@@ -1,33 +1,22 @@
 import { isCleanupUnconfirmed, isOutcomeUncertain } from "../run/errors.ts";
-import type {
-  CompactSubagentToolDetails,
-  SubagentStartAwaitCardDetails,
-} from "./details-schema.ts";
+import type { OutcomeDetails as SubagentOutcomeDetails } from "./details-schema.ts";
 import { decodeOutcomeDetails } from "./details-decode.ts";
 
-type SubagentOutcomeDetails = SubagentStartAwaitCardDetails | CompactSubagentToolDetails;
-
-export const decodeSubagentOutcomeDetails = (
-  action: string,
-  result: { readonly details?: unknown },
-): SubagentOutcomeDetails | undefined => {
+export const decodeSubagentOutcomeDetails = (action: string, result: { readonly details?: unknown }): SubagentOutcomeDetails | undefined => {
   const details = decodeOutcomeDetails(result.details);
   return details?.action === action ? details : undefined;
 };
 
 export const hasSubagentToolFailure = (details: SubagentOutcomeDetails): boolean =>
-  details.action === "start"
-    ? (details.startFailures?.length ?? 0) > 0
-    : "actionFailures" in details && (details.actionFailures?.length ?? 0) > 0;
+  details.action === "start" ? (details.startFailures?.length ?? 0) > 0 : "actionFailures" in details && (details.actionFailures?.length ?? 0) > 0;
 
 export const isUncertainToolFailure = (failure: { readonly code?: string | undefined }): boolean =>
   isOutcomeUncertain(failure) || isCleanupUnconfirmed(failure);
 
 export type ActionFailureDisposition = "unconfirmed" | "failed";
 
-export const actionFailureDisposition = (failure: {
-  readonly code?: string | undefined;
-}): ActionFailureDisposition => (isUncertainToolFailure(failure) ? "unconfirmed" : "failed");
+export const actionFailureDisposition = (failure: { readonly code?: string | undefined }): ActionFailureDisposition =>
+  isUncertainToolFailure(failure) ? "unconfirmed" : "failed";
 
 /** Start failures where no configured route candidate can run at all. */
 export const NO_ELIGIBLE_ROUTE_CODES: ReadonlyArray<string> = ["profile_no_eligible_model"];
@@ -46,8 +35,7 @@ export const MODEL_ROUTE_FAILURE_CODES: ReadonlyArray<string> = [
 ];
 
 /** The user's next step for an unavailable route. */
-export const ROUTE_RECOVERY =
-  "Run /subagents doctor to check sign-in, or /subagents profiles to change the route.";
+export const ROUTE_RECOVERY = "Run /subagents doctor to check sign-in, or /subagents profiles to change the route.";
 
 /** The model's next step after a route failure; only the user can repair a route. */
 export const routeFailureRecovery = (code: string | undefined): string | undefined =>

@@ -4,24 +4,11 @@ import * as Fiber from "effect/Fiber";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import type { SubagentRunObservation } from "../../src/run/service.ts";
-import {
-  contactParentFrame,
-  localServiceFixture,
-  request,
-  withService,
-  yieldTurns,
-  latestProjectedRun,
-} from "./fixtures/service-harness.ts";
+import { contactParentFrame, localServiceFixture, request, withService, yieldTurns, latestProjectedRun } from "./fixtures/service-harness.ts";
 import * as Arr from "effect/Array";
 
-const summarize = (
-  observations: ReadonlyArray<SubagentRunObservation>,
-  questions: ReadonlyArray<SubagentRunView> = [],
-) =>
-  Effect.succeed({
-    targets: Arr.map(observations, (observation) => observation.run.id),
-    questions: Arr.map(questions, (run) => run.id),
-  });
+const summarize = (observations: ReadonlyArray<SubagentRunObservation>, questions: ReadonlyArray<SubagentRunView> = []) =>
+  Effect.succeed({ targets: Arr.map(observations, (observation) => observation.run.id), questions: Arr.map(questions, (run) => run.id) });
 
 describe("await and questions the caller is not awaiting", () => {
   it.effect("ends a root wait when another child asks the root a question", () => {
@@ -29,16 +16,11 @@ describe("await and questions the caller is not awaiting", () => {
     return withService(layer, function* (service) {
       const awaited = yield* service.start(request({ name: "awaited" }));
       const asking = yield* service.start(request({ name: "asking" }));
-      const waiting = yield* service
-        .withAwaitTerminalObservations([awaited.id], "all_finished", undefined, summarize)
-        .pipe(Effect.forkScoped);
+      const waiting = yield* service.withAwaitTerminalObservations([awaited.id], "all_finished", undefined, summarize).pipe(Effect.forkScoped);
       yield* yieldTurns(25);
 
       fake.controls[1]!.offerIpc(contactParentFrame("q-1", "question", "Which file?"));
-      expect(yield* Fiber.join(waiting)).toEqual({
-        targets: [awaited.id],
-        questions: [asking.id],
-      });
+      expect(yield* Fiber.join(waiting)).toEqual({ targets: [awaited.id], questions: [asking.id] });
       expect(latestProjectedRun(projections, awaited.id)?.state).toBe("running");
     });
   });
@@ -48,9 +30,7 @@ describe("await and questions the caller is not awaiting", () => {
     return withService(layer, function* (service) {
       const parent = yield* service.start(request({ name: "coordinator" }));
       const child = yield* service.startSessionOwnedFrom(parent.id, request({ name: "worker" }));
-      const waiting = yield* service
-        .withAwaitTerminalObservations([parent.id], "all_finished", undefined, summarize)
-        .pipe(Effect.forkScoped);
+      const waiting = yield* service.withAwaitTerminalObservations([parent.id], "all_finished", undefined, summarize).pipe(Effect.forkScoped);
 
       fake.controls[1]!.offerIpc(contactParentFrame("q-1", "question", "Which file?"));
       yield* yieldUntil(() => fake.controls[0]!.sentIpc("proxy_notification"));
@@ -58,19 +38,8 @@ describe("await and questions the caller is not awaiting", () => {
       expect(waiting.pollUnsafe()).toBeUndefined();
 
       const sibling = yield* service.startSessionOwnedFrom(parent.id, request({ name: "peer" }));
-      const nestedWait = yield* service
-        .withAwaitTerminalObservations(
-          [sibling.id],
-          "all_finished",
-          undefined,
-          summarize,
-          parent.id,
-        )
-        .pipe(Effect.forkScoped);
-      expect(yield* Fiber.join(nestedWait)).toEqual({
-        targets: [sibling.id],
-        questions: [child.id],
-      });
+      const nestedWait = yield* service.withAwaitTerminalObservations([sibling.id], "all_finished", undefined, summarize, parent.id).pipe(Effect.forkScoped);
+      expect(yield* Fiber.join(nestedWait)).toEqual({ targets: [sibling.id], questions: [child.id] });
       expect(waiting.pollUnsafe()).toBeUndefined();
     });
   });

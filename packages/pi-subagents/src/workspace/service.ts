@@ -8,114 +8,81 @@ import { SafeFile } from "pi-cosmic-core/platform/safe-file";
 import type { WorktreeHook } from "../config/schema.ts";
 import { gitWorkspaceEngine, workspaceRegistry } from "../boundary/git-worktree.ts";
 import { workspaceLockDirectory } from "../boundary/git-worktree-store.ts";
-import type {
-  WorkspaceAcquired,
-  WorkspaceAdoptTarget,
-  WorkspaceError,
-  WorkspaceHandle,
-  WorkspaceIntegration,
-  WorkspaceIntegrationTarget,
-  WorkspaceLaunch,
-  WorkspaceListing,
-  WorkspaceOrphanTarget,
-  WorkspacePreparation,
-  WorkspacePreparationTarget,
-  WorkspaceRebase,
-  WorkspaceRecord,
-  WorkspaceRevision,
-  WorkspaceHookTarget,
-  WorkspaceSettledTarget,
-  WorkspaceSweepTarget,
-  WorkspaceSwept,
-  WorkspaceTarget,
-  WorkspaceWorkerChanges,
-} from "./model.ts";
+import type * as Model from "./model.ts";
 
-type Operation<Target, Result = void> = (target: Target) => Effect.Effect<Result, WorkspaceError>;
+type Operation<Target, Result = void> = (target: Target) => Effect.Effect<Result, Model.WorkspaceError>;
 
 export interface WorkspaceServiceContract {
   /**
-   * Snapshots `sourceCwd`, which must be outside private workspace storage, into a new workspace.
-   * Untracked files the source's top-level `.worktreeinclude` matches and the baseline doesn't
-   * carry are copied into the worker tree and every test tree, never into revisions.
+   * Snapshots `sourceCwd`, which must be outside private workspace storage, into a new workspace. Untracked files the source's top-level `.worktreeinclude`
+   * matches and the baseline doesn't carry are copied into the worker tree and every test tree, never into revisions.
    */
   readonly create: (input: {
     readonly sourceCwd: string;
     readonly ownerId: string;
     /** Recorded so a session that adopts the workspace can revise it with the same launch. */
-    readonly launch?: WorkspaceLaunch | undefined;
-    readonly onAcquired?: WorkspaceAcquired | undefined;
-  }) => Effect.Effect<WorkspaceHandle, WorkspaceError>;
-  readonly freeze: Operation<WorkspaceSettledTarget, WorkspaceRevision>;
-  readonly prepare: Operation<WorkspacePreparationTarget, WorkspacePreparation>;
+    readonly launch?: Model.WorkspaceLaunch | undefined;
+    readonly onAcquired?: Model.WorkspaceAcquired | undefined;
+  }) => Effect.Effect<Model.WorkspaceHandle, Model.WorkspaceError>;
+  readonly freeze: Operation<Model.WorkspaceSettledTarget, Model.WorkspaceRevision>;
+  readonly prepare: Operation<Model.WorkspacePreparationTarget, Model.WorkspacePreparation>;
   /**
-   * Writes the prepared changes into the parent checkout's files through a scratch index. A write
-   * that stops partway leaves the record `integrating` until discard rolls it back.
+   * Writes the prepared changes into the parent checkout's files through a scratch index. A write that stops partway leaves the record `integrating` until
+   * discard rolls it back.
    */
-  readonly integrate: Operation<WorkspaceIntegrationTarget, WorkspaceIntegration>;
-  readonly revise: Operation<WorkspaceSettledTarget, WorkspaceHandle>;
+  readonly integrate: Operation<Model.WorkspaceIntegrationTarget, Model.WorkspaceIntegration>;
+  readonly revise: Operation<Model.WorkspaceSettledTarget, Model.WorkspaceHandle>;
   /**
-   * Rebuilds the worker tree in place from a fresh snapshot of its source, reapplies its changes
-   * with a three-way merge, and leaves the workspace active. Refuses, changing nothing, when the
-   * merge can't run at all.
+   * Rebuilds the worker tree in place from a fresh snapshot of its source, reapplies its changes with a three-way merge, and leaves the workspace active.
+   * Refuses, changing nothing, when the merge can't run at all.
    */
-  readonly rebase: Operation<WorkspaceSettledTarget, WorkspaceRebase>;
-  readonly discard: Operation<WorkspaceSettledTarget>;
+  readonly rebase: Operation<Model.WorkspaceSettledTarget, Model.WorkspaceRebase>;
+  readonly discard: Operation<Model.WorkspaceSettledTarget>;
+  /** Discards a workspace whose creating session provably ended; the caller proves its writer stopped. A mid-integration orphan is rolled back first. */
+  readonly discardOrphan: Operation<Model.WorkspaceOrphanTarget>;
   /**
-   * Discards a workspace whose creating session provably ended; the caller proves its writer
-   * stopped. A mid-integration orphan is rolled back first.
+   * Takes over an active, frozen, or prepared orphan whose creating session provably ended; the caller proves its writer stopped. Returns the handle naming the
+   * new owner.
    */
-  readonly discardOrphan: Operation<WorkspaceOrphanTarget>;
-  /**
-   * Takes over an active, frozen, or prepared orphan whose creating session provably ended; the
-   * caller proves its writer stopped. Returns the handle naming the new owner.
-   */
-  readonly adopt: Operation<WorkspaceAdoptTarget, WorkspaceHandle>;
+  readonly adopt: Operation<Model.WorkspaceAdoptTarget, Model.WorkspaceHandle>;
   /** Orphans unchanged for the minimum age that the sweep may discard. */
-  readonly sweepCandidates: (input: {
-    readonly minimumAgeMillis: number;
-  }) => Effect.Effect<ReadonlyArray<WorkspaceRecord>, WorkspaceError>;
+  readonly sweepCandidates: (input: { readonly minimumAgeMillis: number }) => Effect.Effect<ReadonlyArray<Model.WorkspaceRecord>, Model.WorkspaceError>;
   /**
-   * Freezes and discards one old orphan, keeping its revision patch until collection; undefined
-   * when it is no longer eligible. The caller proves its writer stopped.
+   * Freezes and discards one old orphan, keeping its revision patch until collection; undefined when it is no longer eligible. The caller proves its writer
+   * stopped.
    */
-  readonly sweepOrphan: Operation<WorkspaceSweepTarget, WorkspaceSwept | undefined>;
+  readonly sweepOrphan: Operation<Model.WorkspaceSweepTarget, Model.WorkspaceSwept | undefined>;
   /**
-   * Runs WorktreeCreate hooks in order, stopping at the first failure; a timed-out or interrupted
-   * hook's process group is killed. A failed or interrupted run in a prepared tree withdraws that
-   * preparation.
+   * Runs WorktreeCreate hooks in order, stopping at the first failure; a timed-out or interrupted hook's process group is killed. A failed or interrupted run
+   * in a prepared tree withdraws that preparation.
    */
   readonly runCreateHooks: (
-    target: WorkspaceHookTarget & {
+    target: Model.WorkspaceHookTarget & {
       readonly hooks: ReadonlyArray<WorktreeHook>;
       /** The writer run the workspace belongs to, when known; hooks receive it on stdin. */
       readonly runId?: string | undefined;
     },
-  ) => Effect.Effect<void, WorkspaceError>;
+  ) => Effect.Effect<void, Model.WorkspaceError>;
   /** Paths WorktreeCreate hooks changed relative to the tree they ran in. */
-  readonly hookChanges: Operation<WorkspaceHookTarget, ReadonlyArray<string>>;
+  readonly hookChanges: Operation<Model.WorkspaceHookTarget, ReadonlyArray<string>>;
   /** Compares the worker tree with its baseline without freezing or saving anything. */
-  readonly inspectWorkerChanges: Operation<WorkspaceSettledTarget, WorkspaceWorkerChanges>;
-  readonly inspect: Operation<WorkspaceTarget, WorkspaceRecord>;
+  readonly inspectWorkerChanges: Operation<Model.WorkspaceSettledTarget, Model.WorkspaceWorkerChanges>;
+  readonly inspect: Operation<Model.WorkspaceTarget, Model.WorkspaceRecord>;
   /** The record's current revision with its patch, or undefined while it holds none. */
-  readonly revision: Operation<WorkspaceTarget, WorkspaceRevision | undefined>;
-  readonly list: (input: {
-    readonly ownerId: string;
-  }) => Effect.Effect<ReadonlyArray<WorkspaceRecord>, WorkspaceError>;
+  readonly revision: Operation<Model.WorkspaceTarget, Model.WorkspaceRevision | undefined>;
+  readonly list: (input: { readonly ownerId: string }) => Effect.Effect<ReadonlyArray<Model.WorkspaceRecord>, Model.WorkspaceError>;
   /** Every session's records, without probing their owner leases. */
-  readonly listRecords: Effect.Effect<WorkspaceListing, WorkspaceError>;
+  readonly listRecords: Effect.Effect<Model.WorkspaceListing, Model.WorkspaceError>;
   /** Every session's records, naming those whose owner lease is free (`endedOwners`). */
-  readonly listAll: Effect.Effect<WorkspaceListing, WorkspaceError>;
+  readonly listAll: Effect.Effect<Model.WorkspaceListing, Model.WorkspaceError>;
 }
 
-export class WorkspaceService extends Context.Service<WorkspaceService, WorkspaceServiceContract>()(
-  "pi-subagents/workspace/service/WorkspaceService",
-) {
+export class WorkspaceService extends Context.Service<WorkspaceService, WorkspaceServiceContract>()("pi-subagents/workspace/service/WorkspaceService") {
   static readonly layer = (options: {
     readonly agentDirectory: string;
     /** WorktreeRemove hooks, run before the engine removes any tree a workspace handed out. */
     readonly worktreeRemove?: ReadonlyArray<WorktreeHook> | undefined;
-  }): Layer.Layer<WorkspaceService, WorkspaceError> =>
+  }): Layer.Layer<WorkspaceService, Model.WorkspaceError> =>
     Layer.unwrap(
       workspaceRegistry(options.agentDirectory).pipe(
         Effect.map((registry) =>
@@ -126,32 +93,23 @@ export class WorkspaceService extends Context.Service<WorkspaceService, Workspac
       ),
     ).pipe(Layer.provide(SafeFile.layer.pipe(Layer.provide(nodeFilePlatformLayer))));
 
-  private static readonly layerAt = (
-    registry: string,
-    worktreeRemove: ReadonlyArray<WorktreeHook> | undefined,
-  ) =>
+  private static readonly layerAt = (registry: string, worktreeRemove: ReadonlyArray<WorktreeHook> | undefined) =>
     Layer.effect(
       WorkspaceService,
       Effect.gen(function* () {
         const lock = yield* Semaphore.make(1);
-        const engine = yield* gitWorkspaceEngine(registry, lock.withPermits(1), {
-          worktreeRemove,
-        });
+        const engine = yield* gitWorkspaceEngine(registry, lock.withPermits(1), { worktreeRemove });
         const safe = yield* SafeFile;
-        const provided = <A, E>(effect: Effect.Effect<A, E, SafeFile>) =>
-          effect.pipe(Effect.provideService(SafeFile, safe));
+        const provided = <A, E>(effect: Effect.Effect<A, E, SafeFile>) => effect.pipe(Effect.provideService(SafeFile, safe));
         // The session's operations queue here before taking a checkout's store lock, so a launch
         // or rebase behind its own long integration or discard waits for it rather than timing
         // out on that lock, which only other sessions contend for.
-        const run = <A, E>(effect: Effect.Effect<A, E, SafeFile>) =>
-          lock.withPermits(1)(provided(effect));
+        const run = <A, E>(effect: Effect.Effect<A, E, SafeFile>) => lock.withPermits(1)(provided(effect));
         // Collection holds the service's permit, so the first operation sees its result.
         yield* lock.take(1);
         yield* engine.collectGarbage.pipe(
           Effect.provideService(SafeFile, safe),
-          Effect.catch((error) =>
-            Effect.logWarning(`Workspace records were not collected: ${error.message}`),
-          ),
+          Effect.catch((error) => Effect.logWarning(`Workspace records were not collected: ${error.message}`)),
           Effect.ensuring(lock.release(1)),
           Effect.forkScoped,
         );

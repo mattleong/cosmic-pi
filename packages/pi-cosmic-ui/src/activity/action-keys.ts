@@ -18,23 +18,14 @@ const ACTIVITY_ACTION_KEYS: ReadonlyArray<readonly [string, ReadonlyArray<string
 
 const NUMBER_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
 
-export const activityShortcuts: ReadonlySet<string> = new Set([
-  "a",
-  "r",
-  "w",
-  "z",
-  "f",
-  "t",
-  ...Arr.map(ACTIVITY_ACTION_KEYS, ([key]) => key),
-  ...NUMBER_KEYS,
-]);
+export const activityShortcuts: ReadonlySet<string> = new Set(["a", "r", "w", "z", "f", "t", ...Arr.map(ACTIVITY_ACTION_KEYS, ([key]) => key), ...NUMBER_KEYS]);
 
 type KeyedActivityAction = { readonly key: string; readonly action: ActivityAction };
 export type ActivityActionKeys = ReturnType<typeof activityActionKeys>;
 
 /**
- * Gives every action exactly one key: its letter when it has one, otherwise a digit on the
- * current page. The pane, the hint bar, and key handling all read this assignment.
+ * Gives every action exactly one key: its letter when it has one, otherwise a digit on the current page. The pane, the hint bar, and key handling all read this
+ * assignment.
  */
 export const activityActionKeys = (all: readonly ActivityAction[], page = 0) => {
   const letters = new Map<ActivityAction, string>();
@@ -48,10 +39,7 @@ export const activityActionKeys = (all: readonly ActivityAction[], page = 0) => 
   const current = Math.min(Math.max(0, page), pages - 1);
   const start = current * ACTIVITY_ACTION_PAGE_SIZE;
   const keys = new Map(letters);
-  for (const [index, action] of unlettered
-    .slice(start, start + ACTIVITY_ACTION_PAGE_SIZE)
-    .entries())
-    keys.set(action, NUMBER_KEYS[index] ?? "");
+  for (const [index, action] of unlettered.slice(start, start + ACTIVITY_ACTION_PAGE_SIZE).entries()) keys.set(action, NUMBER_KEYS[index] ?? "");
   const shown = Arr.flatMap(all, (action) => {
     const key = keys.get(action);
     return key ? [{ key, action }] : [];
@@ -65,9 +53,8 @@ export const isSectionAction = (action: ActivityAction): boolean => action.scope
 const actionHint = ({ key, action }: KeyedActivityAction) => keyHint(key, action.label);
 
 /**
- * Hints for the actions on screen. A row lists its own actions; its section's actions still run
- * from it but are named only in expanded help. A section heading passes `heading`, where its
- * section actions are its own.
+ * Hints for the actions on screen. A row lists its own actions; its section's actions still run from it but are named only in expanded help. A section heading
+ * passes `heading`, where its section actions are its own.
  */
 export function activityActionHints(keys: ActivityActionKeys, heading: boolean) {
   const primary: string[] = [];
@@ -80,10 +67,7 @@ export function activityActionHints(keys: ActivityActionKeys, heading: boolean) 
   }
   const first = numbered[0];
   const last = numbered.at(-1);
-  if (first && last)
-    primary.push(
-      first === last ? actionHint(first) : keyHint(keyRangeLabel(first.key, last.key), "Actions"),
-    );
+  if (first && last) primary.push(first === last ? actionHint(first) : keyHint(keyRangeLabel(first.key, last.key), "Actions"));
   if (keys.pages > 1) primary.push(keyHint("a", "More actions"));
   return { primary: joinKeyHints(primary) || undefined, section };
 }

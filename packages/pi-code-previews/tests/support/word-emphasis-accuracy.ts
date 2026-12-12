@@ -13,17 +13,9 @@ import { parseRenderedWordEmphasis } from "./rendered-word-emphasis";
 import * as Str from "effect/String";
 import { indexOfFrom } from "pi-cosmic-core";
 
-type AccuracyCounts = {
-  truePositive: number;
-  falsePositive: number;
-  falseNegative: number;
-};
+type AccuracyCounts = { truePositive: number; falsePositive: number; falseNegative: number };
 
-type PrecisionBiasedMetrics = AccuracyCounts & {
-  precision: number;
-  recall: number;
-  f0_5: number;
-};
+type PrecisionBiasedMetrics = AccuracyCounts & { precision: number; recall: number; f0_5: number };
 
 type WordEmphasisAccuracyCaseResult = {
   name: string;
@@ -59,11 +51,7 @@ export function evaluateWordEmphasisAccuracy(): Promise<WordEmphasisAccuracyRepo
     .then(() => {
       const results: WordEmphasisAccuracyCaseResult[] = [];
       for (const accuracyCase of wordEmphasisAccuracyCases) {
-        setCodePreviewSettings({
-          ...previousSettings,
-          syntaxHighlighting: true,
-          wordEmphasis: accuracyCase.mode ?? "all",
-        });
+        setCodePreviewSettings({ ...previousSettings, syntaxHighlighting: true, wordEmphasis: accuracyCase.mode ?? "all" });
         results.push(evaluateCase(accuracyCase));
       }
       return results;
@@ -72,13 +60,9 @@ export function evaluateWordEmphasisAccuracy(): Promise<WordEmphasisAccuracyRepo
     .then(buildWordEmphasisAccuracyReport);
 }
 
-function buildWordEmphasisAccuracyReport(
-  results: WordEmphasisAccuracyCaseResult[],
-): WordEmphasisAccuracyReport {
+function buildWordEmphasisAccuracyReport(results: WordEmphasisAccuracyCaseResult[]): WordEmphasisAccuracyReport {
   const spanCounts = sumMetrics(Arr.map(results, (result) => result.spans));
-  const pairResults = Arr.filterMap(results, (result) =>
-    Result.fromNullishOr(result.pairs, Fn.constVoid),
-  );
+  const pairResults = Arr.filterMap(results, (result) => Result.fromNullishOr(result.pairs, Fn.constVoid));
   const pairCounts = sumMetrics(pairResults);
 
   return {
@@ -87,30 +71,16 @@ function buildWordEmphasisAccuracyReport(
     exactSpanLines: Arr.reduce(results, 0, (total, result) => total + result.exactSpanLines),
     spanLines: Arr.reduce(results, 0, (total, result) => total + result.spanLines),
     labeledPairCases: pairResults.length,
-    spans: {
-      ...metrics(spanCounts),
-      overHighlightRatio:
-        spanCounts.falsePositive / Math.max(1, spanCounts.truePositive + spanCounts.falseNegative),
-    },
+    spans: { ...metrics(spanCounts), overHighlightRatio: spanCounts.falsePositive / Math.max(1, spanCounts.truePositive + spanCounts.falseNegative) },
     pairs: metrics(pairCounts),
     cases: results,
   };
 }
 
 function evaluateCase(accuracyCase: WordEmphasisGoldenCase): WordEmphasisAccuracyCaseResult {
-  const rendered = Str.split(
-    renderSyntaxHighlightedDiff(
-      Arr.join(accuracyCase.diff, "\n"),
-      accuracyCase.lang,
-      plainTheme,
-      accuracyCase.diff.length,
-    ),
-    "\n",
-  );
+  const rendered = Str.split(renderSyntaxHighlightedDiff(Arr.join(accuracyCase.diff, "\n"), accuracyCase.lang, plainTheme, accuracyCase.diff.length), "\n");
   if (rendered.length !== accuracyCase.expectedSpans.length)
-    throw new Error(
-      `${accuracyCase.name}: rendered ${rendered.length} lines, expected ${accuracyCase.expectedSpans.length}`,
-    );
+    throw new Error(`${accuracyCase.name}: rendered ${rendered.length} lines, expected ${accuracyCase.expectedSpans.length}`);
 
   const spanCounts = emptyCounts();
   let exactSpanLines = 0;
@@ -123,21 +93,13 @@ function evaluateCase(accuracyCase: WordEmphasisGoldenCase): WordEmphasisAccurac
     const parsed = parseDiffLine(input);
     if (!parsed) throw new Error(`${accuracyCase.name}: line ${index} is not a parsed diff line`);
 
-    const expectedRanges = rangesForExpectedSpans(
-      parsed.content,
-      expectedSpans,
-      accuracyCase.name,
-      accuracyCase.expectedRanges?.[index],
-    );
+    const expectedRanges = rangesForExpectedSpans(parsed.content, expectedSpans, accuracyCase.name, accuracyCase.expectedRanges?.[index]);
     const actual = parseRenderedWordEmphasis(renderedLine);
     addRangeCounts(spanCounts, expectedRanges, actual.ranges);
-    if (sameRanges(expectedRanges, actual.ranges) && actual.content === parsed.content)
-      exactSpanLines++;
+    if (sameRanges(expectedRanges, actual.ranges) && actual.content === parsed.content) exactSpanLines++;
   }
 
-  const pairCounts = accuracyCase.expectedPairs
-    ? pairAccuracyCounts(accuracyCase, emphasizedLinePairs(accuracyCase))
-    : undefined;
+  const pairCounts = accuracyCase.expectedPairs ? pairAccuracyCounts(accuracyCase, emphasizedLinePairs(accuracyCase)) : undefined;
 
   const summary = {
     name: accuracyCase.name,
@@ -149,15 +111,9 @@ function evaluateCase(accuracyCase: WordEmphasisGoldenCase): WordEmphasisAccurac
   return pairCounts ? { ...summary, pairs: metrics(pairCounts) } : summary;
 }
 
-function rangesForExpectedSpans(
-  content: string,
-  spans: readonly string[],
-  caseName: string,
-  explicitRanges?: readonly Range[],
-): Range[] {
+function rangesForExpectedSpans(content: string, spans: readonly string[], caseName: string, explicitRanges?: readonly Range[]): Range[] {
   if (explicitRanges) {
-    if (explicitRanges.length !== spans.length)
-      throw new Error(`${caseName}: explicit ranges and expected spans differ in length`);
+    if (explicitRanges.length !== spans.length) throw new Error(`${caseName}: explicit ranges and expected spans differ in length`);
     for (let index = 0; index < spans.length; index++) {
       const span = spans[index];
       const range = explicitRanges[index];
@@ -172,10 +128,7 @@ function rangesForExpectedSpans(
   for (const span of spans) {
     if (span.length === 0) throw new Error(`${caseName}: expected spans cannot be empty strings`);
     const start = indexOfFrom(content, span, cursor);
-    if (start < 0)
-      throw new Error(
-        `${caseName}: expected span ${JSON.stringify(span)} is missing from the line`,
-      );
+    if (start < 0) throw new Error(`${caseName}: expected span ${JSON.stringify(span)} is missing from the line`);
     ranges.push([start, start + span.length]);
     cursor = start + span.length;
   }
@@ -189,19 +142,12 @@ function emphasizedLinePairs(accuracyCase: WordEmphasisGoldenCase): LinePair[] {
   );
 }
 
-function pairAccuracyCounts(
-  accuracyCase: WordEmphasisGoldenCase,
-  actualPairs: readonly LinePair[],
-): AccuracyCounts {
+function pairAccuracyCounts(accuracyCase: WordEmphasisGoldenCase, actualPairs: readonly LinePair[]): AccuracyCounts {
   const expected = new Set(Arr.map(accuracyCase.expectedPairs ?? [], pairKey));
   const actual = new Set(Arr.map(actualPairs, pairKey));
   let truePositive = 0;
   for (const pair of actual) if (expected.has(pair)) truePositive++;
-  return {
-    truePositive,
-    falsePositive: actual.size - truePositive,
-    falseNegative: expected.size - truePositive,
-  };
+  return { truePositive, falsePositive: actual.size - truePositive, falseNegative: expected.size - truePositive };
 }
 
 function pairKey(pair: LinePair): string {
@@ -215,25 +161,17 @@ function addRangeCounts(counts: AccuracyCounts, expected: Range[], actual: Range
     if (expectedCharacters.has(character)) counts.truePositive++;
     else counts.falsePositive++;
   }
-  for (const character of expectedCharacters)
-    if (!actualCharacters.has(character)) counts.falseNegative++;
+  for (const character of expectedCharacters) if (!actualCharacters.has(character)) counts.falseNegative++;
 }
 
 function coveredCharacters(ranges: readonly Range[]): Set<number> {
   const characters = new Set<number>();
-  for (const [start, end] of ranges)
-    for (let character = start; character < end; character++) characters.add(character);
+  for (const [start, end] of ranges) for (let character = start; character < end; character++) characters.add(character);
   return characters;
 }
 
 function sameRanges(left: readonly Range[], right: readonly Range[]): boolean {
-  return (
-    left.length === right.length &&
-    Arr.every(
-      left,
-      (range, index) => range[0] === right[index]?.[0] && range[1] === right[index]?.[1],
-    )
-  );
+  return left.length === right.length && Arr.every(left, (range, index) => range[0] === right[index]?.[0] && range[1] === right[index]?.[1]);
 }
 
 function sumMetrics(values: readonly AccuracyCounts[]): AccuracyCounts {
@@ -253,12 +191,7 @@ function metrics(counts: AccuracyCounts): PrecisionBiasedMetrics {
   const recall = ratio(counts.truePositive, counts.truePositive + counts.falseNegative);
   const betaSquared = 0.25;
   const denominator = betaSquared * precision + recall;
-  return {
-    ...counts,
-    precision,
-    recall,
-    f0_5: denominator === 0 ? 0 : ((1 + betaSquared) * precision * recall) / denominator,
-  };
+  return { ...counts, precision, recall, f0_5: denominator === 0 ? 0 : ((1 + betaSquared) * precision * recall) / denominator };
 }
 
 function ratio(numerator: number, denominator: number): number {

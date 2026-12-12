@@ -22,9 +22,7 @@ test.each([
 ])("createSimpleDiff shows an ending-only change from %j to %j", (before, after) => {
   const rows = (kind: string) =>
     Arr.map(
-      Arr.filter(Str.split(createSimpleDiff(before, after), "\n"), (line) =>
-        Fn.pipe(line, Str.startsWith(kind)),
-      ),
+      Arr.filter(Str.split(createSimpleDiff(before, after), "\n"), (line) => Fn.pipe(line, Str.startsWith(kind))),
       (line) => Fn.pipe(line, Str.replace(/^[+-]\d+ /u, "")),
     );
   const removed = rows("-");

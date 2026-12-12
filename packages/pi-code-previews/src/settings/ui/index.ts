@@ -1,10 +1,7 @@
 import * as Arr from "effect/Array";
 import { type Theme } from "@earendil-works/pi-coding-agent";
 import { type SettingItem } from "@earendil-works/pi-tui";
-import {
-  createSettingsGroupSubmenu,
-  type SettingsSurfaceItem,
-} from "pi-cosmic-ui/manager/settings-surface";
+import { createSettingsGroupSubmenu, type SettingsSurfaceItem } from "pi-cosmic-ui/manager/settings-surface";
 import { getSettingsPath } from "../../config/store";
 import { nodeDisplayHomeDirectory } from "pi-cosmic-core/platform/node-builtins";
 import { abbreviateHomePath } from "pi-cosmic-core/platform/paths";
@@ -13,128 +10,22 @@ import type { CodePreviewSettings } from "../../config/schema";
 import { formatOnOff, formatSettingValue } from "../../config/values";
 import { requiredCodePreviewTools } from "../../tools/policy";
 import { getCodePreviewToolStatuses } from "../../tools/status";
-import {
-  createThemeSelectSubmenu,
-  createToolPreviewSettingsSubmenu,
-  enabledToolsSummary,
-  ENABLED_TOOLS_LABEL,
-  settingsListTheme,
-} from "./submenus";
-import {
-  SETTING_ITEM_DEFINITIONS,
-  type SettingItemDefinition,
-  type SettingsUiItemId,
-} from "./registry";
-
-type SettingsProvider = () => CodePreviewSettings;
-type SettingChangeHandler = (id: string, value: string) => void;
-type SettingsGroupDefinition = {
-  name: string;
-  label: string;
-  description: string;
-  summarize: (settings: CodePreviewSettings) => string;
-  ids?: readonly SettingsUiItemId[];
-  groups?: readonly SettingsGroupDefinition[];
-};
-
-const OUTPUT_PREVIEW_GROUPS: SettingsGroupDefinition[] = [
-  {
-    name: "readPreviews",
-    label: "Read previews",
-    description: "File content visibility and collapsed read size.",
-    summarize: (settings) =>
-      `content ${formatOnOff(settings.readContentPreview)} · ${countLabel(settings.readCollapsedLines, "line")}`,
-    ids: ["readContentPreview", "readCollapsedLines"],
-  },
-  {
-    name: "writePreviews",
-    label: "Write previews",
-    description: "Write content/diff visibility and collapsed write content size.",
-    summarize: (settings) =>
-      `content ${formatOnOff(settings.writeContentPreview)} · ${countLabel(settings.writeCollapsedLines, "line")}`,
-    ids: ["writeContentPreview", "writeCollapsedLines"],
-  },
-  {
-    name: "diffPreviews",
-    label: "Edit diff previews",
-    description: "Edit diff visibility, backgrounds, word emphasis, and collapsed size.",
-    summarize: (settings) =>
-      `diff ${formatOnOff(settings.editDiffPreview)} · ${settings.diffIntensity} bg · words ${settings.wordEmphasis}`,
-    ids: ["diffIntensity", "wordEmphasis", "editDiffPreview", "editCollapsedLines"],
-  },
-  {
-    name: "searchListPreviews",
-    label: "Search/list previews",
-    description: "Grep, find, and ls result visibility plus collapsed sizes.",
-    summarize: (settings) =>
-      `grep ${formatOnOff(settings.grepResultPreview)} · paths ${countLabel(settings.pathListCollapsedLines, "line")}`,
-    ids: [
-      "grepResultPreview",
-      "grepCollapsedLines",
-      "findResultPreview",
-      "lsResultPreview",
-      "pathListCollapsedLines",
-    ],
-  },
-];
-
-const SETTINGS_CATEGORY_GROUPS: readonly SettingsGroupDefinition[] = [
-  {
-    name: "appearance",
-    label: "Appearance",
-    description: "Theme, syntax color, collapsed style, tool frames, timing, and path decoration.",
-    summarize: (settings) =>
-      `${settings.shikiTheme} · ${settings.toolCallCollapsedStyle} · syntax ${formatOnOff(settings.syntaxHighlighting)} · timing ${formatOnOff(settings.toolCallTiming)}`,
-    ids: [
-      "shikiTheme",
-      "syntaxHighlighting",
-      "toolCallBackground",
-      "toolCallCollapsedStyle",
-      "toolCallTiming",
-      "readLineNumbers",
-      "pathIcons",
-    ],
-  },
-  {
-    name: "outputPreviews",
-    label: "Output previews",
-    description:
-      "Collapsed output/code visibility and preview lengths in preview style. Compact style hides ordinary previews until expanded.",
-    summarize: (settings) =>
-      `read ${formatOnOff(settings.readContentPreview)} · write ${formatOnOff(settings.writeContentPreview)} · edit ${formatOnOff(settings.editDiffPreview)} · bash ${formatOnOff(settings.bashResultPreview)}`,
-    groups: OUTPUT_PREVIEW_GROUPS,
-    ids: ["bashResultPreview"],
-  },
-  {
-    name: "warningsSafety",
-    label: "Warnings & safety",
-    description: "Preview-only safety warnings for shell commands and secret-looking values.",
-    summarize: (settings) =>
-      `bash ${formatOnOff(settings.bashWarnings)} · secrets ${formatOnOff(settings.secretWarnings)}`,
-    ids: ["bashWarnings", "secretWarnings"],
-  },
-  {
-    name: "advanced",
-    label: "Advanced",
-    description: "Settings file location and restore defaults.",
-    summarize: () => "file & defaults",
-    ids: ["settingsFile", "resetToDefaults"],
-  },
-];
+import { createThemeSelectSubmenu, createToolPreviewSettingsSubmenu, enabledToolsSummary, ENABLED_TOOLS_LABEL, settingsListTheme } from "./submenus";
+import { SETTING_ITEM_DEFINITIONS, type SettingItemDefinition, type SettingsUiItemId } from "./registry";
 
 export function createSettingsCategoryItems(
-  getCurrent: SettingsProvider,
-  onSettingChange: SettingChangeHandler,
+  getCurrent: () => CodePreviewSettings,
+  onChange: (id: string, value: string) => void,
   theme?: Theme,
 ): SettingItem[] {
-  const groupItem = ({
-    name,
-    label,
-    description,
-    ids,
-    groups,
-    summarize,
-  }: SettingsGroupDefinition): SettingsSurfaceItem => {
+  const group = (
+    name: string,
+    label: string,
+    description: string,
+    summarize: (settings: CodePreviewSettings) => string,
+    ids: readonly SettingsUiItemId[],
+    nested?: () => SettingsSurfaceItem[],
+  ): SettingsSurfaceItem => {
     const summary = () => summarize(getCurrent());
     return {
       kind: "group",
@@ -142,69 +33,98 @@ export function createSettingsCategoryItems(
       label,
       description,
       currentValue: summary(),
-      submenu: (_value, done) =>
+      submenu: (_, done) =>
         createSettingsGroupSubmenu({
           title: label,
           description,
-          items: () => [
-            ...Arr.map(groups ?? [], groupItem),
-            ...Arr.map(ids ?? [], (id) => createSettingItem(getCurrent(), id, theme)),
-          ],
-          onChange: onSettingChange,
           done,
           summary,
+          onChange,
           listTheme: settingsListTheme(theme),
+          items: () => [...(nested?.() ?? []), ...Arr.map(ids, (id) => createSettingItem(getCurrent(), id, theme))],
         }),
     };
   };
+  const outputGroups = () => [
+    group(
+      "readPreviews",
+      "Read previews",
+      "File content visibility and collapsed read size.",
+      (settings) => `content ${formatOnOff(settings.readContentPreview)} · ${countLabel(settings.readCollapsedLines, "line")}`,
+      ["readContentPreview", "readCollapsedLines"],
+    ),
+    group(
+      "writePreviews",
+      "Write previews",
+      "Write content/diff visibility and collapsed write content size.",
+      (settings) => `content ${formatOnOff(settings.writeContentPreview)} · ${countLabel(settings.writeCollapsedLines, "line")}`,
+      ["writeContentPreview", "writeCollapsedLines"],
+    ),
+    group(
+      "diffPreviews",
+      "Edit diff previews",
+      "Edit diff visibility, backgrounds, word emphasis, and collapsed size.",
+      (settings) => `diff ${formatOnOff(settings.editDiffPreview)} · ${settings.diffIntensity} bg · words ${settings.wordEmphasis}`,
+      ["diffIntensity", "wordEmphasis", "editDiffPreview", "editCollapsedLines"],
+    ),
+    group(
+      "searchListPreviews",
+      "Search/list previews",
+      "Grep, find, and ls result visibility plus collapsed sizes.",
+      (settings) => `grep ${formatOnOff(settings.grepResultPreview)} · paths ${countLabel(settings.pathListCollapsedLines, "line")}`,
+      ["grepResultPreview", "grepCollapsedLines", "findResultPreview", "lsResultPreview", "pathListCollapsedLines"],
+    ),
+  ];
   const current = getCurrent();
   return [
-    ...Arr.map(SETTINGS_CATEGORY_GROUPS.slice(0, 2), groupItem),
+    group(
+      "appearance",
+      "Appearance",
+      "Theme, syntax color, collapsed style, tool frames, timing, and path decoration.",
+      (settings) =>
+        `${settings.shikiTheme} · ${settings.toolCallCollapsedStyle} · syntax ${formatOnOff(settings.syntaxHighlighting)} · timing ${formatOnOff(settings.toolCallTiming)}`,
+      ["shikiTheme", "syntaxHighlighting", "toolCallBackground", "toolCallCollapsedStyle", "toolCallTiming", "readLineNumbers", "pathIcons"],
+    ),
+    group(
+      "outputPreviews",
+      "Output previews",
+      "Collapsed output/code visibility and preview lengths in preview style. Compact style hides ordinary previews until expanded.",
+      (settings) =>
+        `read ${formatOnOff(settings.readContentPreview)} · write ${formatOnOff(settings.writeContentPreview)} · edit ${formatOnOff(settings.editDiffPreview)} · bash ${formatOnOff(settings.bashResultPreview)}`,
+      ["bashResultPreview"],
+      outputGroups,
+    ),
     {
       id: "tools",
       label: ENABLED_TOOLS_LABEL,
-      description:
-        "Toggle tool previews individually. Changes apply after /reload. Tools already owned by another extension are skipped automatically.",
-      currentValue: enabledToolsSummary(
-        new Set(current.tools),
-        getCodePreviewToolStatuses(),
-        requiredCodePreviewTools(current),
-      ),
+      description: "Toggle tool previews individually. Changes apply after /reload. Tools already owned by another extension are skipped automatically.",
+      currentValue: enabledToolsSummary(new Set(current.tools), getCodePreviewToolStatuses(), requiredCodePreviewTools(current)),
       submenu: (_currentValue, done) => {
         const settings = getCurrent();
-        return createToolPreviewSettingsSubmenu(
-          settings.tools,
-          done,
-          theme,
-          requiredCodePreviewTools(settings),
-        );
+        return createToolPreviewSettingsSubmenu(settings.tools, done, theme, requiredCodePreviewTools(settings));
       },
     },
-    ...Arr.map(SETTINGS_CATEGORY_GROUPS.slice(2), groupItem),
+
+    group(
+      "warningsSafety",
+      "Warnings & safety",
+      "Preview-only safety warnings for shell commands and secret-looking values.",
+      (settings) => `bash ${formatOnOff(settings.bashWarnings)} · secrets ${formatOnOff(settings.secretWarnings)}`,
+      ["bashWarnings", "secretWarnings"],
+    ),
+    group("advanced", "Advanced", "Settings file location and restore defaults.", () => "file & defaults", ["settingsFile", "resetToDefaults"]),
   ];
 }
 
-function createSettingItem(
-  current: CodePreviewSettings,
-  id: SettingsUiItemId,
-  theme?: Theme,
-): SettingsSurfaceItem {
+function createSettingItem(current: CodePreviewSettings, id: SettingsUiItemId, theme?: Theme): SettingsSurfaceItem {
   const definition: SettingItemDefinition = SETTING_ITEM_DEFINITIONS[id];
   const item: SettingItem = {
     id,
     label: definition.label,
     description: definition.description,
-    currentValue:
-      id === "settingsFile"
-        ? abbreviateHomePath(getSettingsPath(), nodeDisplayHomeDirectory())
-        : formatSettingValue(current, id),
+    currentValue: id === "settingsFile" ? abbreviateHomePath(getSettingsPath(), nodeDisplayHomeDirectory()) : formatSettingValue(current, id),
   };
   if (definition.values) item.values = [...definition.values];
-  if (id === "shikiTheme")
-    return {
-      ...item,
-      kind: "setting",
-      submenu: (currentValue, done) => createThemeSelectSubmenu(currentValue, done, theme),
-    };
+  if (id === "shikiTheme") return { ...item, kind: "setting", submenu: (currentValue, done) => createThemeSelectSubmenu(currentValue, done, theme) };
   return item;
 }

@@ -6,9 +6,7 @@ import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import type { CosmicFooterStatusContribution } from "../protocol/protocol.ts";
 import { createHostUiTickerPool, type HostUiTickerPool } from "./host-ui-ticker-pool.ts";
 
-export const makeHostUiTickerOwner = (
-  createPool: () => HostUiTickerPool = createHostUiTickerPool,
-) => {
+export const makeHostUiTickerOwner = (createPool: () => HostUiTickerPool = createHostUiTickerPool) => {
   let pool = createPool();
   return {
     start: (intervalMs: number, tick: () => void) => pool.start(intervalMs, tick),
@@ -32,10 +30,7 @@ export const makeSetStatusSafely =
     if (!ctx) return;
     invokeBestEffort(() => {
       if (ctx.mode !== "tui" && ctx.mode !== "rpc") return;
-      ctx.ui.setStatus(
-        statusKey,
-        text === undefined ? undefined : sanitizeTerminalLine(text) || undefined,
-      );
+      ctx.ui.setStatus(statusKey, text === undefined ? undefined : sanitizeTerminalLine(text) || undefined);
     });
   };
 
@@ -53,11 +48,7 @@ export function makeFooterStatusDeclaration(options: {
   readonly placement: FooterStatusPlacement;
 }): FooterStatusDeclaration {
   const client = createCosmicFooterClient(options.events, options.owner);
-  const contribution: CosmicFooterStatusContribution = Object.freeze({
-    kind: "status",
-    id: options.statusKey,
-    ...options.placement,
-  });
+  const contribution: CosmicFooterStatusContribution = Object.freeze({ kind: "status", id: options.statusKey, ...options.placement });
   let declared = false;
   const watch = createHostStateWatch(client, (state) => {
     if (declared && state.active) client.upsert(contribution);
@@ -102,8 +93,7 @@ export function makeProjectionBridge<P>(options: ProjectionBridgeOptions<P>): Pr
   let footerEnabled = true;
   const listeners = new Set<() => void>();
 
-  const updateFooter = () =>
-    setStatusSafely(context, footerEnabled ? options.footerStatus(projection) : undefined);
+  const updateFooter = () => setStatusSafely(context, footerEnabled ? options.footerStatus(projection) : undefined);
 
   return {
     get: () => projection,

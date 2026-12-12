@@ -13,35 +13,17 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import { AgentDirectory, decodeUnknownOrUndefined, type JsonObject } from "pi-cosmic-core";
-import {
-  deferredPromise,
-  extensionContextFixture,
-  type InMemoryDocuments,
-  makeInMemoryDocuments,
-  provideBuiltLayer,
-  yieldUntil,
-} from "pi-cosmic-core/testing";
-import {
-  abortablePendingExec,
-  execOk,
-  execResult,
-  nativeUsage,
-  usageEntry,
-  type ExecResult,
-} from "./support/host.ts";
+import { deferredPromise, extensionContextFixture, type InMemoryDocuments, makeInMemoryDocuments, provideBuiltLayer, yieldUntil } from "pi-cosmic-core/testing";
+import { abortablePendingExec, execOk, execResult, nativeUsage, usageEntry, type ExecResult } from "./support/host.ts";
 import { createSessionUsageReader } from "../src/boundary/host-usage.ts";
 import { CosmicUiConfigStore } from "../src/config/store.ts";
 import { CosmicUiService, createProjection, resetProjection } from "../src/protocol/service.ts";
 import { PiExec } from "../src/boundary/host-exec.ts";
 import { RepositoryProbe } from "../src/probe/repository-probe.ts";
 
-const SavedFooter = Schema.Struct({
-  hidden: Schema.optional(Schema.Array(Schema.String)),
-  density: Schema.optional(Schema.String),
-});
+const SavedFooter = Schema.Struct({ hidden: Schema.optional(Schema.Array(Schema.String)), density: Schema.optional(Schema.String) });
 
-const context = (cwd = "/project"): ExtensionContext =>
-  extensionContextFixture({ cwd, mode: "tui", sessionManager: { getCwd: () => cwd } });
+const context = (cwd = "/project"): ExtensionContext => extensionContextFixture({ cwd, mode: "tui", sessionManager: { getCwd: () => cwd } });
 
 function serviceLayer(
   options: {
@@ -61,9 +43,7 @@ function serviceLayer(
   const store = options.store ?? makeInMemoryDocuments(options.documents);
   const platform = Layer.mergeAll(store.layer, Path.layer, AgentDirectory.layer("/agent"));
   const repository = CosmicUiConfigStore.layer.pipe(Layer.provide(platform));
-  const probe = RepositoryProbe.layer.pipe(
-    Layer.provide(PiExec.layerFrom(options.exec ?? (() => execOk()))),
-  );
+  const probe = RepositoryProbe.layer.pipe(Layer.provide(PiExec.layerFrom(options.exec ?? (() => execOk()))));
   const layer = CosmicUiService.layer({
     context: contextRef,
     readUsageTotals: createSessionUsageReader(MutableRef.get(contextRef).sessionManager),
@@ -81,142 +61,128 @@ function serviceLayer(
 type SessionEntries = ReturnType<ExtensionContext["sessionManager"]["getEntries"]>;
 
 type Resolve = (value: ExecResult) => void;
-const resolveWith = (resolve: Resolve | undefined, value: ExecResult) =>
-  Effect.sync(() => resolve?.(value));
+const resolveWith = (resolve: Resolve | undefined, value: ExecResult) => Effect.sync(() => resolve?.(value));
 
 describe("Cosmic UI host service", () => {
-  it.effect.each(["print", "json", "rpc"] as const)(
-    "keeps preferences but starts no terminal polling or usage reads in %s",
-    (mode) => {
-      let reads = 0;
-      let probes = 0;
-      const ctx = extensionContextFixture({
-        mode,
-        sessionManager: {
-          getEntries: () => {
-            reads++;
-            return [];
+  it.effect.each(["print", "json", "rpc"] as const)("keeps preferences but starts no terminal polling or usage reads in %s", (mode) => {
+    let reads = 0;
+    let probes = 0;
+    const ctx = extensionContextFixture({
+      mode,
+      sessionManager: {
+        getEntries: () => {
+          reads++;
+          return [];
+        },
+      },
+    });
+    const { layer, projection } = serviceLayer({
+      context: MutableRef.make(ctx),
+      startPolling: true,
+      exec: () => {
+        probes++;
+        return execOk();
+      },
+    });
+    return Effect.gen(function* () {
+      const clock = yield* TestClock.testClockWith(Effect.succeed);
+      let sleeps = 0;
+      yield* Effect.gen(function* () {
+        const service = yield* CosmicUiService;
+        yield* service.refreshAll(true);
+        yield* service.reconcileUsage();
+        yield* clock.adjust("2 minutes");
+        expect(reads).toBe(0);
+        expect(probes).toBe(0);
+        expect(sleeps).toBe(0);
+        expect(MutableRef.get(projection).config).toBeDefined();
+        yield* service.setFooterVisibility("openai.usage", false);
+        expect(MutableRef.get(projection).config?.footer.hidden).toContain("openai.usage");
+      }).pipe(
+        provideBuiltLayer(layer),
+        Effect.provideService(Clock.Clock, {
+          currentTimeMillis: clock.currentTimeMillis,
+          currentTimeNanos: clock.currentTimeNanos,
+          monotonicTimeNanos: clock.monotonicTimeNanos,
+          currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+          currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+          monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+          sleep: (duration) => {
+            sleeps++;
+            return clock.sleep(duration);
           },
-        },
-      });
-      const { layer, projection } = serviceLayer({
-        context: MutableRef.make(ctx),
-        startPolling: true,
-        exec: () => {
-          probes++;
-          return execOk();
-        },
-      });
-      return Effect.gen(function* () {
-        const clock = yield* TestClock.testClockWith(Effect.succeed);
-        let sleeps = 0;
-        yield* Effect.gen(function* () {
-          const service = yield* CosmicUiService;
-          yield* service.refreshAll(true);
-          yield* service.reconcileUsage();
-          yield* clock.adjust("2 minutes");
-          expect(reads).toBe(0);
-          expect(probes).toBe(0);
-          expect(sleeps).toBe(0);
-          expect(MutableRef.get(projection).config).toBeDefined();
-          yield* service.setFooterVisibility("openai.usage", false);
-          expect(MutableRef.get(projection).config?.footer.hidden).toContain("openai.usage");
-        }).pipe(
-          provideBuiltLayer(layer),
-          Effect.provideService(Clock.Clock, {
-            currentTimeMillis: clock.currentTimeMillis,
-            currentTimeNanos: clock.currentTimeNanos,
-            monotonicTimeNanos: clock.monotonicTimeNanos,
-            currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
-            currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
-            monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
-            sleep: (duration) => {
-              sleeps++;
-              return clock.sleep(duration);
-            },
-          }),
-        );
-      });
-    },
-  );
+        }),
+      );
+    });
+  });
 
-  it.effect(
-    "only probes visible footer segments and refreshes newly visible ones immediately",
-    () => {
-      const commands: string[] = [];
-      const { layer, projection } = serviceLayer({
-        startPolling: true,
-        documents: {
-          "/project/.pi/extensions/pi-cosmic-ui.json": { footer: { enabled: false } },
-        },
-        exec: (command) => {
-          commands.push(command);
-          return command === "gh"
-            ? execOk('{"number":7,"url":"https://git.example.test/team/project/pull/7"}')
-            : execOk("## main\n?? new.ts\n");
-        },
-      });
-      return Effect.gen(function* () {
-        const service = yield* CosmicUiService;
-        yield* service.refreshAll(true);
-        yield* TestClock.adjust("30 seconds");
-        expect(commands).toEqual([]);
+  it.effect("only probes visible footer segments and refreshes newly visible ones immediately", () => {
+    const commands: string[] = [];
+    const { layer, projection } = serviceLayer({
+      startPolling: true,
+      documents: { "/project/.pi/extensions/pi-cosmic-ui.json": { footer: { enabled: false } } },
+      exec: (command) => {
+        commands.push(command);
+        return command === "gh" ? execOk('{"number":7,"url":"https://git.example.test/team/project/pull/7"}') : execOk("## main\n?? new.ts\n");
+      },
+    });
+    return Effect.gen(function* () {
+      const service = yield* CosmicUiService;
+      yield* service.refreshAll(true);
+      yield* TestClock.adjust("30 seconds");
+      expect(commands).toEqual([]);
 
-        yield* service.setFooterVisibility("pullRequest", false);
-        yield* service.updateFooterConfig({ enabled: true });
-        yield* yieldUntil(() => MutableRef.get(projection).gitStatus?.untracked === 1);
-        yield* service.refreshAll(true);
-        expect(commands).not.toContain("gh");
+      yield* service.setFooterVisibility("pullRequest", false);
+      yield* service.updateFooterConfig({ enabled: true });
+      yield* yieldUntil(() => MutableRef.get(projection).gitStatus?.untracked === 1);
+      yield* service.refreshAll(true);
+      expect(commands).not.toContain("gh");
 
-        yield* service.setFooterVisibility("git", false);
-        expect(MutableRef.get(projection).gitStatus).toBeUndefined();
-        commands.length = 0;
-        yield* service.invalidateProbes();
-        yield* service.refreshAll(true);
-        yield* TestClock.adjust("30 seconds");
-        expect(commands).toEqual([]);
+      yield* service.setFooterVisibility("git", false);
+      expect(MutableRef.get(projection).gitStatus).toBeUndefined();
+      commands.length = 0;
+      yield* service.invalidateProbes();
+      yield* service.refreshAll(true);
+      yield* TestClock.adjust("30 seconds");
+      expect(commands).toEqual([]);
 
-        yield* service.setFooterVisibility("pullRequest", true);
-        yield* yieldUntil(() => MutableRef.get(projection).pullRequestNumber === 7);
-        yield* service.refreshGit(true);
-        expect(commands).not.toContain("git");
-        yield* service.updateFooterConfig({ enabled: false });
-        expect(MutableRef.get(projection).pullRequestNumber).toBeUndefined();
-        expect(MutableRef.get(projection).pullRequestUrl).toBeUndefined();
-        yield* service.updateFooterConfig({ enabled: true });
-        yield* yieldUntil(() => MutableRef.get(projection).pullRequestNumber === 7);
-      }).pipe(provideBuiltLayer(layer));
-    },
-  );
+      yield* service.setFooterVisibility("pullRequest", true);
+      yield* yieldUntil(() => MutableRef.get(projection).pullRequestNumber === 7);
+      yield* service.refreshGit(true);
+      expect(commands).not.toContain("git");
+      yield* service.updateFooterConfig({ enabled: false });
+      expect(MutableRef.get(projection).pullRequestNumber).toBeUndefined();
+      expect(MutableRef.get(projection).pullRequestUrl).toBeUndefined();
+      yield* service.updateFooterConfig({ enabled: true });
+      yield* yieldUntil(() => MutableRef.get(projection).pullRequestNumber === 7);
+    }).pipe(provideBuiltLayer(layer));
+  });
 
-  it.effect.each(["footer", "git", "pullRequest"] as const)(
-    "hiding %s revokes only its pending probes, including any dirty diff",
-    (hidden) => {
-      const status = deferredPromise<ExecResult>();
-      const pr = deferredPromise<ExecResult>();
-      const commands: string[] = [];
-      const { layer, projection } = serviceLayer({
-        exec: (command) => {
-          commands.push(command);
-          return command === "gh" ? pr.promise : status.promise;
-        },
-      });
-      return Effect.gen(function* () {
-        const service = yield* CosmicUiService;
-        const pending = yield* service.refreshAll(true).pipe(Effect.forkScoped);
-        yield* yieldUntil(() => commands.length === 2);
-        if (hidden === "footer") yield* service.updateFooterConfig({ enabled: false });
-        else yield* service.setFooterVisibility(hidden, false);
-        status.resolve(execResult("## main\n M old.ts\n"));
-        pr.resolve(execResult('{"number":7,"url":"https://git.example.test/team/project/pull/7"}'));
-        yield* Fiber.join(pending);
-        if (hidden !== "pullRequest") expect(commands).toHaveLength(2);
-        const result = MutableRef.get(projection);
-        expect(result.gitStatus?.modified).toBe(hidden === "pullRequest" ? 1 : undefined);
-        expect(result.pullRequestNumber).toBe(hidden === "git" ? 7 : undefined);
-      }).pipe(Effect.scoped, provideBuiltLayer(layer));
-    },
-  );
+  it.effect.each(["footer", "git", "pullRequest"] as const)("hiding %s revokes only its pending probes, including any dirty diff", (hidden) => {
+    const status = deferredPromise<ExecResult>();
+    const pr = deferredPromise<ExecResult>();
+    const commands: string[] = [];
+    const { layer, projection } = serviceLayer({
+      exec: (command) => {
+        commands.push(command);
+        return command === "gh" ? pr.promise : status.promise;
+      },
+    });
+    return Effect.gen(function* () {
+      const service = yield* CosmicUiService;
+      const pending = yield* service.refreshAll(true).pipe(Effect.forkScoped);
+      yield* yieldUntil(() => commands.length === 2);
+      if (hidden === "footer") yield* service.updateFooterConfig({ enabled: false });
+      else yield* service.setFooterVisibility(hidden, false);
+      status.resolve(execResult("## main\n M old.ts\n"));
+      pr.resolve(execResult('{"number":7,"url":"https://git.example.test/team/project/pull/7"}'));
+      yield* Fiber.join(pending);
+      if (hidden !== "pullRequest") expect(commands).toHaveLength(2);
+      const result = MutableRef.get(projection);
+      expect(result.gitStatus?.modified).toBe(hidden === "pullRequest" ? 1 : undefined);
+      expect(result.pullRequestNumber).toBe(hidden === "git" ? 7 : undefined);
+    }).pipe(Effect.scoped, provideBuiltLayer(layer));
+  });
 
   it.effect("coalesces concurrent Git refresh bursts", () => {
     let calls = 0;
@@ -240,26 +206,20 @@ describe("Cosmic UI host service", () => {
   it.effect.each([
     ["/second", undefined],
     ["/project", 1],
-  ] as const)(
-    "keeps a completion only when a fresh callback context stays in the session (%s)",
-    ([cwd, modified]) => {
-      const pending = deferredPromise<ExecResult>();
-      const contextRef = MutableRef.make(context("/project"));
-      const { layer, projection } = serviceLayer({
-        exec: () => pending.promise,
-        context: contextRef,
-      });
-      return Effect.gen(function* () {
-        const service = yield* CosmicUiService;
-        const fiber = yield* service.refreshGit(true).pipe(Effect.forkScoped);
-        yield* Effect.yieldNow;
-        MutableRef.set(contextRef, context(cwd));
-        pending.resolve(execResult("## main\n M a.ts\n"));
-        yield* Fiber.join(fiber);
-        expect(MutableRef.get(projection).gitStatus?.modified).toBe(modified);
-      }).pipe(Effect.scoped, provideBuiltLayer(layer));
-    },
-  );
+  ] as const)("keeps a completion only when a fresh callback context stays in the session (%s)", ([cwd, modified]) => {
+    const pending = deferredPromise<ExecResult>();
+    const contextRef = MutableRef.make(context("/project"));
+    const { layer, projection } = serviceLayer({ exec: () => pending.promise, context: contextRef });
+    return Effect.gen(function* () {
+      const service = yield* CosmicUiService;
+      const fiber = yield* service.refreshGit(true).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+      MutableRef.set(contextRef, context(cwd));
+      pending.resolve(execResult("## main\n M a.ts\n"));
+      yield* Fiber.join(fiber);
+      expect(MutableRef.get(projection).gitStatus?.modified).toBe(modified);
+    }).pipe(Effect.scoped, provideBuiltLayer(layer));
+  });
 
   it.effect("invalidates old-branch Git and PR completions before forced follow-ups", () => {
     const oldResolvers = new Map<string, Resolve>();
@@ -281,47 +241,31 @@ describe("Cosmic UI host service", () => {
       yield* service.invalidateProbes();
       const next = yield* service.refreshAll(true).pipe(Effect.forkScoped);
       yield* resolveWith(oldResolvers.get("git"), execResult("## old\n M old.ts\n"));
-      yield* resolveWith(
-        oldResolvers.get("gh"),
-        execResult('{"number":1,"url":"https://git.example.test/team/project/pull/1"}'),
-      );
+      yield* resolveWith(oldResolvers.get("gh"), execResult('{"number":1,"url":"https://git.example.test/team/project/pull/1"}'));
       yield* yieldUntil(() => nextResolvers.size === 2);
       expect(MutableRef.get(projection).gitStatus).toBeUndefined();
       expect(MutableRef.get(projection).pullRequestNumber).toBeUndefined();
       expect(MutableRef.get(projection).pullRequestUrl).toBeUndefined();
       yield* resolveWith(nextResolvers.get("git"), execResult("## new\n"));
-      yield* resolveWith(
-        nextResolvers.get("gh"),
-        execResult('{"number":2,"url":"https://git.example.test/team/project/pull/2"}'),
-      );
+      yield* resolveWith(nextResolvers.get("gh"), execResult('{"number":2,"url":"https://git.example.test/team/project/pull/2"}'));
       yield* Fiber.join(old);
       yield* Fiber.join(next);
       expect(MutableRef.get(projection).gitStatus).toMatchObject({ modified: 0 });
       expect(MutableRef.get(projection).pullRequestNumber).toBe(2);
-      expect(MutableRef.get(projection).pullRequestUrl).toBe(
-        "https://git.example.test/team/project/pull/2",
-      );
+      expect(MutableRef.get(projection).pullRequestUrl).toBe("https://git.example.test/team/project/pull/2");
     }).pipe(Effect.scoped, provideBuiltLayer(layer));
   });
 
   it.effect("serializes rapid visibility edits against the latest document", () => {
     const configPath = "/project/.pi/extensions/pi-cosmic-ui.json";
-    const { layer, projection, documents } = serviceLayer({
-      documents: { [configPath]: { footer: { hidden: [] } } },
-    });
+    const { layer, projection, documents } = serviceLayer({ documents: { [configPath]: { footer: { hidden: [] } } } });
     return Effect.gen(function* () {
       const service = yield* CosmicUiService;
-      yield* Effect.all(
-        [
-          service.setFooterVisibility("metrics", false),
-          service.setFooterVisibility("session", false),
-        ],
-        { concurrency: "unbounded", discard: true },
-      );
-      expect(Arr.sort(MutableRef.get(projection).config?.footer.hidden ?? [], Str.Order)).toEqual([
-        "metrics",
-        "session",
-      ]);
+      yield* Effect.all([service.setFooterVisibility("metrics", false), service.setFooterVisibility("session", false)], {
+        concurrency: "unbounded",
+        discard: true,
+      });
+      expect(Arr.sort(MutableRef.get(projection).config?.footer.hidden ?? [], Str.Order)).toEqual(["metrics", "session"]);
       const saved = decodeUnknownOrUndefined(SavedFooter)(documents.get(configPath)?.footer);
       expect(Arr.sort(saved?.hidden ?? [], Str.Order)).toEqual(["metrics", "session"]);
     }).pipe(provideBuiltLayer(layer));
@@ -332,21 +276,15 @@ describe("Cosmic UI host service", () => {
       const commitStarted = yield* Deferred.make<void>();
       const releaseCommit = yield* Deferred.make<void>();
       const configPath = "/project/.pi/extensions/pi-cosmic-ui.json";
-      const memory = makeInMemoryDocuments({
-        [configPath]: { footer: { density: "comfortable" } },
-      });
+      const memory = makeInMemoryDocuments({ [configPath]: { footer: { density: "comfortable" } } });
       const { layer, projection } = serviceLayer({ store: memory });
 
       yield* Effect.gen(function* () {
         const service = yield* CosmicUiService;
         memory.blockNextUpdateAtCommit(commitStarted, releaseCommit);
-        const update = yield* service
-          .updateFooterConfig({ density: "compact" })
-          .pipe(Effect.forkScoped);
+        const update = yield* service.updateFooterConfig({ density: "compact" }).pipe(Effect.forkScoped);
         yield* Deferred.await(commitStarted);
-        const saved = decodeUnknownOrUndefined(SavedFooter)(
-          memory.documents.get(configPath)?.footer,
-        );
+        const saved = decodeUnknownOrUndefined(SavedFooter)(memory.documents.get(configPath)?.footer);
         expect(saved?.density).toBe("compact");
         expect(MutableRef.get(projection).config?.footer.density).toBe("comfortable");
 
@@ -361,44 +299,36 @@ describe("Cosmic UI host service", () => {
     }),
   );
 
-  it.effect(
-    "a revoked session keeps a masked config commit durable without republishing or repainting",
-    () =>
-      Effect.gen(function* () {
-        const configPath = "/project/.pi/extensions/pi-cosmic-ui.json";
-        const memory = makeInMemoryDocuments({
-          [configPath]: { footer: { density: "comfortable" } },
-        });
-        let current = true;
-        let changes = 0;
-        const { layer, projection } = serviceLayer({
-          store: memory,
-          canPublish: () => current,
-          onChange: () => {
-            changes++;
-          },
-        });
-        const committed = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        yield* Effect.gen(function* () {
-          const service = yield* CosmicUiService;
-          memory.blockNextUpdateAtCommit(committed, release);
-          const update = yield* service
-            .updateFooterConfig({ density: "compact" })
-            .pipe(Effect.forkScoped);
-          yield* Deferred.await(committed);
-          current = false;
-          resetProjection(projection);
-          const reset = MutableRef.get(projection);
-          yield* Deferred.succeed(release, undefined);
-          yield* Fiber.join(update);
-          expect(memory.documents.get(configPath)).toMatchObject({
-            footer: { density: "compact" },
-          });
-          expect(MutableRef.get(projection)).toBe(reset);
-          expect(changes).toBe(0);
-        }).pipe(provideBuiltLayer(layer));
-      }),
+  it.effect("a revoked session keeps a masked config commit durable without republishing or repainting", () =>
+    Effect.gen(function* () {
+      const configPath = "/project/.pi/extensions/pi-cosmic-ui.json";
+      const memory = makeInMemoryDocuments({ [configPath]: { footer: { density: "comfortable" } } });
+      let current = true;
+      let changes = 0;
+      const { layer, projection } = serviceLayer({
+        store: memory,
+        canPublish: () => current,
+        onChange: () => {
+          changes++;
+        },
+      });
+      const committed = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const service = yield* CosmicUiService;
+        memory.blockNextUpdateAtCommit(committed, release);
+        const update = yield* service.updateFooterConfig({ density: "compact" }).pipe(Effect.forkScoped);
+        yield* Deferred.await(committed);
+        current = false;
+        resetProjection(projection);
+        const reset = MutableRef.get(projection);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(update);
+        expect(memory.documents.get(configPath)).toMatchObject({ footer: { density: "compact" } });
+        expect(MutableRef.get(projection)).toBe(reset);
+        expect(changes).toBe(0);
+      }).pipe(provideBuiltLayer(layer));
+    }),
   );
 
   it.effect("polls on the Effect clock and recovers from failures", () => {
@@ -431,10 +361,7 @@ describe("Cosmic UI host service", () => {
   it.effect("repaints only Git results that change, including outside a repository", () => {
     let status = execResult("## main\n");
     let changes = 0;
-    const { layer, projection } = serviceLayer({
-      exec: () => Promise.resolve(status),
-      onChange: () => void changes++,
-    });
+    const { layer, projection } = serviceLayer({ exec: () => Promise.resolve(status), onChange: () => void changes++ });
     return Effect.gen(function* () {
       const service = yield* CosmicUiService;
       yield* service.refreshGit(true);
@@ -463,9 +390,7 @@ describe("Cosmic UI host service", () => {
       exec: (command) => {
         if (command !== "gh") return execOk("## main\n");
         lookups++;
-        return found
-          ? execOk('{"number":3,"url":"https://git.example.test/team/project/pull/3"}')
-          : Promise.resolve(execResult("", 1));
+        return found ? execOk('{"number":3,"url":"https://git.example.test/team/project/pull/3"}') : Promise.resolve(execResult("", 1));
       },
       startPolling: true,
     });
@@ -519,58 +444,55 @@ describe("Cosmic UI host service", () => {
     }).pipe(provideBuiltLayer(layer));
   });
 
-  it.effect(
-    "reconciles persisted usage on the Effect clock and keeps the last complete totals",
-    () => {
-      let entries: SessionEntries = [];
-      let unreadable = false;
-      let usageChanges = 0;
-      let changes = 0;
-      const contextRef = MutableRef.make(
-        extensionContextFixture({
-          cwd: "/project",
-          mode: "tui",
-          sessionManager: {
-            getCwd: () => "/project",
-            getEntries: () => {
-              if (unreadable) throw new Error("session closed");
-              return entries;
-            },
+  it.effect("reconciles persisted usage on the Effect clock and keeps the last complete totals", () => {
+    let entries: SessionEntries = [];
+    let unreadable = false;
+    let usageChanges = 0;
+    let changes = 0;
+    const contextRef = MutableRef.make(
+      extensionContextFixture({
+        cwd: "/project",
+        mode: "tui",
+        sessionManager: {
+          getCwd: () => "/project",
+          getEntries: () => {
+            if (unreadable) throw new Error("session closed");
+            return entries;
           },
-        }),
-      );
-      const { layer, projection } = serviceLayer({
-        context: contextRef,
-        startPolling: true,
-        onUsageChange: () => void usageChanges++,
-        onChange: () => void changes++,
-      });
-      const input = () => MutableRef.get(projection).totals.input;
-      return Effect.gen(function* () {
-        yield* CosmicUiService;
-        entries = [usageEntry(10)];
-        yield* TestClock.adjust("999 millis");
-        expect(input()).toBe(0);
-        yield* TestClock.adjust("1 millis");
-        yield* yieldUntil(() => input() === 10);
-        expect({ usageChanges, changes }).toEqual({ usageChanges: 1, changes: 1 });
+        },
+      }),
+    );
+    const { layer, projection } = serviceLayer({
+      context: contextRef,
+      startPolling: true,
+      onUsageChange: () => void usageChanges++,
+      onChange: () => void changes++,
+    });
+    const input = () => MutableRef.get(projection).totals.input;
+    return Effect.gen(function* () {
+      yield* CosmicUiService;
+      entries = [usageEntry(10)];
+      yield* TestClock.adjust("999 millis");
+      expect(input()).toBe(0);
+      yield* TestClock.adjust("1 millis");
+      yield* yieldUntil(() => input() === 10);
+      expect({ usageChanges, changes }).toEqual({ usageChanges: 1, changes: 1 });
 
-        // An unreadable session, or one entry with unreadable usage, never replaces complete totals.
-        unreadable = true;
-        yield* TestClock.adjust("1 second");
-        unreadable = false;
-        entries = [usageEntry(10), usageEntry(5, { usage: { ...nativeUsage(5), input: -1 } })];
-        yield* TestClock.adjust("1 second");
-        expect(input()).toBe(10);
-        expect(usageChanges).toBe(1);
+      // An unreadable session, or one entry with unreadable usage, never replaces complete totals.
+      unreadable = true;
+      yield* TestClock.adjust("1 second");
+      unreadable = false;
+      entries = [usageEntry(10), usageEntry(5, { usage: { ...nativeUsage(5), input: -1 } })];
+      yield* TestClock.adjust("1 second");
+      expect(input()).toBe(10);
+      expect(usageChanges).toBe(1);
 
-        entries = [usageEntry(10), usageEntry(15)];
-        yield* TestClock.adjust("1 second");
-        yield* yieldUntil(() => input() === 25);
-        expect(usageChanges).toBe(2);
-      }).pipe(provideBuiltLayer(layer));
-    },
-  );
+      entries = [usageEntry(10), usageEntry(15)];
+      yield* TestClock.adjust("1 second");
+      yield* yieldUntil(() => input() === 25);
+      expect(usageChanges).toBe(2);
+    }).pipe(provideBuiltLayer(layer));
+  });
 
   it.effect("repairs a usage notification interrupted after its totals were published", () => {
     let entries: SessionEntries = [];
@@ -579,11 +501,7 @@ describe("Cosmic UI host service", () => {
     let interruptAtPublication: Fiber.Fiber<void> | undefined;
     const published = Deferred.makeUnsafe<void>();
     const contextRef = MutableRef.make(
-      extensionContextFixture({
-        cwd: "/project",
-        mode: "tui",
-        sessionManager: { getCwd: () => "/project", getEntries: () => entries },
-      }),
+      extensionContextFixture({ cwd: "/project", mode: "tui", sessionManager: { getCwd: () => "/project", getEntries: () => entries } }),
     );
     const { layer, projection } = serviceLayer({
       context: contextRef,

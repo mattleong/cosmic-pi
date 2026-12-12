@@ -18,9 +18,7 @@ import { taskServiceDouble, taskStatus, taskWait } from "./support/task-service-
 const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const literal = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const output = (text: string) => {
-  const line = findOrUndefined(Str.split(text, "\n"), (candidate) =>
-    Fn.pipe(candidate, Str.startsWith("WORKFLOW_RESULT ")),
-  );
+  const line = findOrUndefined(Str.split(text, "\n"), (candidate) => Fn.pipe(candidate, Str.startsWith("WORKFLOW_RESULT ")));
   expect(line, text).toBeDefined();
   return decodeOutput(Fn.pipe(line!, Str.slice("WORKFLOW_RESULT ".length)));
 };
@@ -34,12 +32,7 @@ describe("native scripted background task workflows", () => {
       Effect.gen(function* () {
         const entered = yield* Deferred.make<void>();
         const released = yield* Deferred.make<void>();
-        const running = taskStatus({
-          id: "task-0000000006",
-          name: "server",
-          state: "running",
-          pid: 4747,
-        });
+        const running = taskStatus({ id: "task-0000000006", name: "server", state: "running", pid: 4747 });
         let block = true;
         const service = taskServiceDouble({
           wait: () =>
@@ -51,9 +44,7 @@ describe("native scripted background task workflows", () => {
               : Effect.succeed(taskWait(running, "matched", { matchCursor: 1 })),
         });
         const h = yield* nativeCodemodeSession(service);
-        const script = yield* h
-          .run("await tools.background_task({action:'wait',id:'task-0000000006',until:'exit'});")
-          .pipe(Effect.forkScoped);
+        const script = yield* h.run("await tools.background_task({action:'wait',id:'task-0000000006',until:'exit'});").pipe(Effect.forkScoped);
         yield* Deferred.await(entered);
         yield* Effect.promise(() => h.session.abort());
         yield* Fiber.join(script);
@@ -96,8 +87,7 @@ describe("native scripted background task workflows", () => {
         expect(calls).toEqual([]);
         const outcomes = output(result.text);
         expect(Arr.isArray(outcomes) ? outcomes.length : 0).toBe(2);
-        for (const outcome of Arr.isArray(outcomes) ? outcomes : [])
-          expect(outcome).toMatch(/does not accept id/u);
+        for (const outcome of Arr.isArray(outcomes) ? outcomes : []) expect(outcome).toMatch(/does not accept id/u);
       }).pipe(Effect.provide(nodeFilePlatformLayer)),
     15_000,
   );
@@ -120,21 +110,8 @@ describe("native scripted background task smoke", () => {
         expect(result.isError, result.text).toBe(false);
         expect(output(result.text)).toMatchObject({
           started: { ...envelope, action: "start", task: { name: "smoke" } },
-          exited: {
-            ...envelope,
-            action: "wait",
-            outcome: "completed",
-            task: { name: "smoke", state: "exited", finished: true, exitCode: 0 },
-          },
-          logs: {
-            ...envelope,
-            action: "logs",
-            state: "exited",
-            finished: true,
-            output: "workflow-smoke",
-            truncated: false,
-            droppedBytes: 0,
-          },
+          exited: { ...envelope, action: "wait", outcome: "completed", task: { name: "smoke", state: "exited", finished: true, exitCode: 0 } },
+          logs: { ...envelope, action: "logs", state: "exited", finished: true, output: "workflow-smoke", truncated: false, droppedBytes: 0 },
         });
       }).pipe(Effect.provide(Layer.merge(realServiceLayer(), nodeFilePlatformLayer))),
     30_000,
@@ -160,10 +137,7 @@ describe("native scripted background task smoke", () => {
             truncated: Schema.Boolean,
           }),
         )(output(result.text));
-        expect(exited).toEqual({
-          outcome: "completed",
-          appliedWaitSeconds: DEFAULT_BACKGROUND_TASK_CONFIG.maxWaitSeconds,
-        });
+        expect(exited).toEqual({ outcome: "completed", appliedWaitSeconds: DEFAULT_BACKGROUND_TASK_CONFIG.maxWaitSeconds });
         expect(lines).toHaveLength(2_000);
         expect(lines.at(0)).toBe("501");
         expect(lines.at(-1)).toBe("2500");

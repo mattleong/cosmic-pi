@@ -7,10 +7,7 @@ import * as Rec from "effect/Record";
 const HostObjectSchema = Schema.declare(Predicate.isObject);
 export type HostObject = typeof HostObjectSchema.Type;
 
-export const hostObject = Fn.flow(
-  Schema.decodeUnknownOption(HostObjectSchema),
-  Option.getOrUndefined,
-);
+export const hostObject = Fn.flow(Schema.decodeUnknownOption(HostObjectSchema), Option.getOrUndefined);
 
 export function ownField(value: HostObject | undefined, key: string) {
   if (!value || !Rec.has(value, key)) return undefined;
@@ -24,10 +21,7 @@ export function ownObject(value: HostObject | undefined, key: string): HostObjec
 export const HostContainerSchema = Schema.declare(Predicate.isObjectOrArray);
 export type HostContainer = typeof HostContainerSchema.Type;
 
-export const hostContainer = Fn.flow(
-  Schema.decodeUnknownOption(HostContainerSchema),
-  Option.getOrUndefined,
-);
+export const hostContainer = Fn.flow(Schema.decodeUnknownOption(HostContainerSchema), Option.getOrUndefined);
 
 const HostValueSchema = Schema.Union([
   HostContainerSchema,
@@ -39,7 +33,4 @@ const HostValueSchema = Schema.Union([
 ]);
 export type HostValue = typeof HostValueSchema.Type;
 
-export const hostValue = Fn.flow(
-  Schema.decodeUnknownOption(HostValueSchema),
-  Option.getOrUndefined,
-);
+export const hostValue = Fn.flow(Schema.decodeUnknownOption(HostValueSchema), Option.getOrUndefined);

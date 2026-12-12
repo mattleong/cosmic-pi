@@ -17,38 +17,23 @@ import { OpenAIImageError } from "../src/image/types.ts";
 const body = (value: string) => Stream.make(bytes(value));
 const dataEvent = (value: Schema.Json) => `data: ${JSON.stringify(value)}\n\n`;
 
-const fileLayer = Layer.merge(
-  nodePlatformLayer,
-  SafeFile.layer.pipe(Layer.provide(nodePlatformLayer)),
-);
+const fileLayer = Layer.merge(nodePlatformLayer, SafeFile.layer.pipe(Layer.provide(nodePlatformLayer)));
 
 describe("OpenAI image protocol", () => {
-  it.effect(
-    "keeps b64_json partials nonterminal and rejects malformed or partial-only streams",
-    () =>
-      Effect.gen(function* () {
-        const partial = dataEvent({ b64_json: "cGFydGlhbA==" });
-        const result = yield* parseImageSse(
-          body(
-            partial +
-              dataEvent({
-                type: "image_generation_call",
-                id: "complete",
-                status: "completed",
-                result: "ZmluYWw=",
-              }),
-          ),
-        );
-        expect(result).toMatchObject({ id: "complete", data: "ZmluYWw=" });
+  it.effect("keeps b64_json partials nonterminal and rejects malformed or partial-only streams", () =>
+    Effect.gen(function* () {
+      const partial = dataEvent({ b64_json: "cGFydGlhbA==" });
+      const result = yield* parseImageSse(
+        body(partial + dataEvent({ type: "image_generation_call", id: "complete", status: "completed", result: "ZmluYWw=" })),
+      );
+      expect(result).toMatchObject({ id: "complete", data: "ZmluYWw=" });
 
-        for (const input of [partial, dataEvent({ b64_json: 42 })]) {
-          const failure = yield* parseImageSse(body(input)).pipe(Effect.flip);
-          expect(failure.operation).toBe("stream");
-          expect(failure.message).toContain(
-            input === partial ? "completed image" : "malformed event",
-          );
-        }
-      }),
+      for (const input of [partial, dataEvent({ b64_json: 42 })]) {
+        const failure = yield* parseImageSse(body(input)).pipe(Effect.flip);
+        expect(failure.operation).toBe("stream");
+        expect(failure.message).toContain(input === partial ? "completed image" : "malformed event");
+      }
+    }),
   );
 
   it.effect("accepts provider null fields on completed images", () =>
@@ -58,14 +43,7 @@ describe("OpenAI image protocol", () => {
           dataEvent({ partial_image_b64: null }) +
             dataEvent({
               type: "response.output_item.done",
-              item: {
-                type: "image_generation_call",
-                id: "complete",
-                status: "completed",
-                revised_prompt: null,
-                result: "ZmluYWw=",
-                b64_json: null,
-              },
+              item: { type: "image_generation_call", id: "complete", status: "completed", revised_prompt: null, result: "ZmluYWw=", b64_json: null },
             }),
         ),
       );
@@ -81,21 +59,12 @@ describe("OpenAI image protocol", () => {
         item: { type: "image_generation_call", id: "failed", status: "failed", result: null },
       });
       const withReason = yield* parseImageSse(
-        body(
-          failedItem +
-            dataEvent({
-              type: "response.failed",
-              response: { error: { message: "content policy rejected the prompt" } },
-            }),
-        ),
+        body(failedItem + dataEvent({ type: "response.failed", response: { error: { message: "content policy rejected the prompt" } } })),
       ).pipe(Effect.flip);
       expect(withReason.operation).toBe("response");
       expect(withReason.message).toContain("content policy rejected the prompt");
 
-      for (const input of [
-        failedItem,
-        dataEvent({ type: "response.failed", response: { error: null } }),
-      ]) {
+      for (const input of [failedItem, dataEvent({ type: "response.failed", response: { error: null } })]) {
         const failure = yield* parseImageSse(body(input)).pipe(Effect.flip);
         expect(failure.operation).toBe("response");
         expect(failure.message).not.toContain("malformed");
@@ -105,14 +74,9 @@ describe("OpenAI image protocol", () => {
 
   it.effect("sanitizes provider failure messages", () =>
     Effect.gen(function* () {
-      const failure = yield* parseImageSse(
-        body(
-          dataEvent({
-            type: "response.failed",
-            response: { error: { message: "Bearer provider-secret" } },
-          }),
-        ),
-      ).pipe(Effect.flip);
+      const failure = yield* parseImageSse(body(dataEvent({ type: "response.failed", response: { error: { message: "Bearer provider-secret" } } }))).pipe(
+        Effect.flip,
+      );
 
       expect(failure.operation).toBe("response");
       expect(failure.message).not.toContain("provider-secret");
@@ -135,11 +99,9 @@ describe("OpenAI image byte and path validation", () => {
       const pathService = yield* Path.Path;
       const output = imageOutput({ fs, path: pathService, sharp });
       for (const data of ["Y Q==", "AAA\n", "AAA\r", "AA\r\n", "A===", "AA=A", "===="])
-        expect(
-          yield* output
-            .validatedGeneratedImage({ id: "image", status: "completed", data }, "png")
-            .pipe(Effect.flip),
-        ).toMatchObject({ operation: "response" });
+        expect(yield* output.validatedGeneratedImage({ id: "image", status: "completed", data }, "png").pipe(Effect.flip)).toMatchObject({
+          operation: "response",
+        });
       expect(decodeCount).toBe(0);
     }).pipe(provideBuiltLayer(nodePlatformLayer));
   });
@@ -158,9 +120,7 @@ describe("OpenAI image byte and path validation", () => {
       const output = imageOutput({ fs, path, sharp: pngSharp });
 
       const inputFailure = yield* reader(["../outside.png"], workspace).pipe(Effect.flip);
-      const outputFailure = yield* output
-        .persistImage(path.join(workspace, "..", "escaped"), workspace, bytes("image"), "png", "id")
-        .pipe(Effect.flip);
+      const outputFailure = yield* output.persistImage(path.join(workspace, "..", "escaped"), workspace, bytes("image"), "png", "id").pipe(Effect.flip);
 
       expect(inputFailure.operation).toBe("input");
       expect(outputFailure).toBeInstanceOf(OpenAIImageError);

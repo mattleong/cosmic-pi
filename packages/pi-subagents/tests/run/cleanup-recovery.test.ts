@@ -31,8 +31,7 @@ const child = (fake: ReturnType<typeof fakeChildLayer>, index = 0) => {
   if (!control) throw new Error("Expected acquired fake child.");
   return control;
 };
-const writer = (name: string, path: string) =>
-  request({ name, task: `Edit ${path}`, writeIntent: "writer" });
+const writer = (name: string, path: string) => request({ name, task: `Edit ${path}`, writeIntent: "writer" });
 
 describe("explicit cleanup verification", () => {
   it.effect("singleflights concurrent stops after one waiter is cancelled", () =>
@@ -44,16 +43,11 @@ describe("explicit cleanup verification", () => {
         const control = child(fake, 0);
         control.cleanup.fail(originalFailure);
         control.settle("Final report.");
-        yield* yieldUntil(
-          () => latest(projections, run.id)?.cleanup?.disposition === "quarantined",
-        );
+        yield* yieldUntil(() => latest(projections, run.id)?.cleanup?.disposition === "quarantined");
         control.cleanup.gate(gate);
         const first = yield* service.stop(run.id).pipe(Effect.forkScoped);
         yield* yieldUntil(() => control.cleanup.verifications() === 1);
-        expect(latest(projections, run.id)?.cleanup).toMatchObject({
-          disposition: "pending",
-          diagnostic: originalFailure,
-        });
+        expect(latest(projections, run.id)?.cleanup).toMatchObject({ disposition: "pending", diagnostic: originalFailure });
         const second = yield* service.stop(run.id).pipe(Effect.forkScoped);
         yield* Fiber.interrupt(first);
         expect(control.cleanup.verifications()).toBe(1);
@@ -67,85 +61,56 @@ describe("explicit cleanup verification", () => {
     }),
   );
 
-  it.effect(
-    "recovers each quarantined pool member independently while an active peer retains the lease",
-    () => {
-      const counts = leaseCounts();
-      const { fake, projections, layer } = localServiceFixture(
-        {},
-        fakeChildLayer(),
-        undefined,
-        fakeWriterLeaseLayer({ counts }),
-      );
-      return withService(layer, function* (service) {
-        const first = yield* service.start(writer("first", "src/a.ts"));
-        const second = yield* service.start(writer("second", "src/b.ts"));
-        const active = yield* service.start(writer("active", "src/c.ts"));
-        for (const control of fake.controls.slice(0, 2)) {
-          control.cleanup.fail(originalFailure);
-          control.settle();
-        }
-        yield* yieldUntil(() =>
-          Arr.every(
-            [first, second],
-            (run) => latest(projections, run.id)?.cleanup?.disposition === "quarantined",
-          ),
-        );
-        expect(latest(projections, active.id)?.writerCleanupQuarantined).toBe(true);
-        expect(counts.release).toBe(0);
-        child(fake, 0).cleanup.confirm();
-        expect((yield* service.stop(first.id)).cleanup?.disposition).toBe("confirmed");
-        expect(latest(projections, second.id)?.writerCleanupQuarantined).toBe(true);
-        expect(latest(projections, active.id)?.writerCleanupQuarantined).toBe(true);
-        expect(
-          yield* service.start(writer("blocked", "src/d.ts")).pipe(Effect.flip),
-        ).toBeInstanceOf(SubagentWriterConflictError);
-        child(fake, 1).cleanup.confirm();
-        yield* service.stop(second.id);
-        expect(latest(projections, active.id)?.writerCleanupQuarantined).toBeUndefined();
-        const admitted = yield* service.start(writer("admitted", "src/d.ts"));
-        expect(counts.acquire).toBe(1);
-        expect(counts.release).toBe(0);
-        yield* service.stop(admitted.id);
-        yield* service.stop(active.id);
-        expect(counts.release).toBe(1);
-        expect(Arr.map(fake.controls.slice(0, 2), (control) => control.released())).toEqual([1, 1]);
-      });
-    },
-  );
-
-  it.effect(
-    "never retries an uncertain writer lease commit after successful process verification",
-    () => {
-      const counts = leaseCounts();
-      const { fake, projections, layer } = localServiceFixture(
-        {},
-        fakeChildLayer(),
-        undefined,
-        fakeWriterLeaseLayer({ counts, failRelease: true }),
-      );
-      return withService(layer, function* (service) {
-        const run = yield* service.start(writer("lease-uncertain", "src/a.ts"));
-        const control = child(fake, 0);
+  it.effect("recovers each quarantined pool member independently while an active peer retains the lease", () => {
+    const counts = leaseCounts();
+    const { fake, projections, layer } = localServiceFixture({}, fakeChildLayer(), undefined, fakeWriterLeaseLayer({ counts }));
+    return withService(layer, function* (service) {
+      const first = yield* service.start(writer("first", "src/a.ts"));
+      const second = yield* service.start(writer("second", "src/b.ts"));
+      const active = yield* service.start(writer("active", "src/c.ts"));
+      for (const control of fake.controls.slice(0, 2)) {
         control.cleanup.fail(originalFailure);
         control.settle();
-        yield* yieldUntil(
-          () => latest(projections, run.id)?.cleanup?.disposition === "quarantined",
-        );
-        control.cleanup.confirm();
-        const failedRelease = yield* service.stop(run.id);
-        expect(failedRelease.cleanup).toMatchObject({
-          disposition: "quarantined",
-          recovery: "manual",
-          diagnostic: { phase: "writer-lease" },
-        });
-        expect(counts.release).toBe(1);
-        expect((yield* service.stop(run.id)).cleanup).toEqual(failedRelease.cleanup);
-        expect(counts.release).toBe(1);
-        expect(control.cleanup.verifications()).toBe(1);
-      });
-    },
-  );
+      }
+      yield* yieldUntil(() => Arr.every([first, second], (run) => latest(projections, run.id)?.cleanup?.disposition === "quarantined"));
+      expect(latest(projections, active.id)?.writerCleanupQuarantined).toBe(true);
+      expect(counts.release).toBe(0);
+      child(fake, 0).cleanup.confirm();
+      expect((yield* service.stop(first.id)).cleanup?.disposition).toBe("confirmed");
+      expect(latest(projections, second.id)?.writerCleanupQuarantined).toBe(true);
+      expect(latest(projections, active.id)?.writerCleanupQuarantined).toBe(true);
+      expect(yield* service.start(writer("blocked", "src/d.ts")).pipe(Effect.flip)).toBeInstanceOf(SubagentWriterConflictError);
+      child(fake, 1).cleanup.confirm();
+      yield* service.stop(second.id);
+      expect(latest(projections, active.id)?.writerCleanupQuarantined).toBeUndefined();
+      const admitted = yield* service.start(writer("admitted", "src/d.ts"));
+      expect(counts.acquire).toBe(1);
+      expect(counts.release).toBe(0);
+      yield* service.stop(admitted.id);
+      yield* service.stop(active.id);
+      expect(counts.release).toBe(1);
+      expect(Arr.map(fake.controls.slice(0, 2), (control) => control.released())).toEqual([1, 1]);
+    });
+  });
+
+  it.effect("never retries an uncertain writer lease commit after successful process verification", () => {
+    const counts = leaseCounts();
+    const { fake, projections, layer } = localServiceFixture({}, fakeChildLayer(), undefined, fakeWriterLeaseLayer({ counts, failRelease: true }));
+    return withService(layer, function* (service) {
+      const run = yield* service.start(writer("lease-uncertain", "src/a.ts"));
+      const control = child(fake, 0);
+      control.cleanup.fail(originalFailure);
+      control.settle();
+      yield* yieldUntil(() => latest(projections, run.id)?.cleanup?.disposition === "quarantined");
+      control.cleanup.confirm();
+      const failedRelease = yield* service.stop(run.id);
+      expect(failedRelease.cleanup).toMatchObject({ disposition: "quarantined", recovery: "manual", diagnostic: { phase: "writer-lease" } });
+      expect(counts.release).toBe(1);
+      expect((yield* service.stop(run.id)).cleanup).toEqual(failedRelease.cleanup);
+      expect(counts.release).toBe(1);
+      expect(control.cleanup.verifications()).toBe(1);
+    });
+  });
 
   it.effect("bounds and redacts retained and logged cleanup diagnostics", () => {
     const logs: ReturnType<typeof Logger.formatStructured.log>[] = [];
@@ -165,16 +130,10 @@ describe("explicit cleanup verification", () => {
       expect(JSON.stringify(diagnostic)).not.toContain("private-token");
       expect(JSON.stringify(diagnostic)).not.toContain("private-key");
       expect(failed.cleanup?.diagnostic?.phase).toBe("process-group");
-      const cleanupLog = findOrUndefined(
-        logs,
-        (entry) => entry.annotations.cleanupPhase === "process-group",
-      );
+      const cleanupLog = findOrUndefined(logs, (entry) => entry.annotations.cleanupPhase === "process-group");
       expect(cleanupLog?.annotations.cleanupReason).toBe(diagnostic?.message);
       expect(JSON.stringify(logs)).not.toContain("private-token");
       expect(JSON.stringify(logs)).not.toContain("private-key");
-    }).pipe(
-      Effect.provide(Logger.layer([logger])),
-      Effect.provideService(References.MinimumLogLevel, "All"),
-    );
+    }).pipe(Effect.provide(Logger.layer([logger])), Effect.provideService(References.MinimumLogLevel, "All"));
   });
 });

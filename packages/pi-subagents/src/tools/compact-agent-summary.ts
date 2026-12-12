@@ -1,11 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import {
-  compactIssueSeverity,
-  type CompactIssue,
-  type CompactSummary,
-  type CompactSummaryProvider,
-} from "pi-code-previews";
+import { compactIssueSeverity, type CompactIssue, type CompactSummary, type CompactSummaryProvider } from "pi-code-previews";
 import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -16,20 +11,13 @@ import { AGENT_TOOL_NAME, type AgentToolName } from "../run/tool-policy.ts";
 import { displayName } from "../ui/notice-details.ts";
 import { agentFailureIssues } from "./compact-action-failures.ts";
 import { shortNameList } from "./compact-heading.ts";
+import { nonBlankIds } from "./text-fragments.ts";
 import { quotesPartOfQuestion } from "./compact-run-issues.ts";
 import { rejectedFailure } from "./failure-details.ts";
 import { agentStateLabel, sendStatus } from "./render-agents.ts";
-import {
-  AgentToolDetailsSchema,
-  type AgentListDetails,
-  type AgentReadDetails,
-  type AgentSendDetails,
-  type AgentToolDetails,
-} from "./details-schema.ts";
+import { AgentToolDetailsSchema, type AgentListDetails, type AgentReadDetails, type AgentSendDetails, type AgentToolDetails } from "./details-schema.ts";
 
-export const decodeAgentToolDetails = decodeUnknownOrUndefined(AgentToolDetailsSchema, {
-  onExcessProperty: "error",
-});
+export const decodeAgentToolDetails = decodeUnknownOrUndefined(AgentToolDetailsSchema, { onExcessProperty: "error" });
 
 // What a call's arguments show before the tool validated them, for headings and failures.
 const AgentCallSchema = Schema.Struct({
@@ -41,15 +29,9 @@ export type AgentCallEvidence = typeof AgentCallSchema.Type;
 export const decodeAgentCall = decodeUnknownOrUndefined(AgentCallSchema);
 
 // Before a result names a run, only the main agent has a readable subject.
-const isMain = (id: string | undefined): boolean =>
-  id !== undefined && Str.trim(id) === MAIN_AGENT_ID;
+const isMain = (id: string | undefined): boolean => id !== undefined && Str.trim(id) === MAIN_AGENT_ID;
 
-const requestedIds = (args: AgentCallEvidence): ReadonlyArray<string> =>
-  Fn.pipe(
-    args.agentIds ?? [],
-    Arr.map((id) => Str.trim(id)),
-    Arr.filter(Str.isNonEmpty),
-  );
+const requestedIds = (args: AgentCallEvidence) => nonBlankIds(args.agentIds ?? []);
 
 const missingIssue = (missingIds: ReadonlyArray<string>): CompactIssue[] =>
   missingIds.length === 0
@@ -58,29 +40,18 @@ const missingIssue = (missingIds: ReadonlyArray<string>): CompactIssue[] =>
         {
           severity: "warning",
           code: "agents-missing",
-          message:
-            missingIds.length === 1
-              ? "A requested agent isn't in this session"
-              : `${missingIds.length} requested agents aren't in this session`,
+          message: missingIds.length === 1 ? "A requested agent isn't in this session" : `${missingIds.length} requested agents aren't in this session`,
           detail: `Not found: ${Arr.join(missingIds, ", ")}`,
         },
       ];
 
 const summarizeList = (details: AgentListDetails): CompactSummary => {
-  const states = Arr.map(details.states, ({ state, count }) =>
-    details.agentCount === 1 ? agentStateLabel(state) : `${count} ${agentStateLabel(state)}`,
-  );
+  const states = Arr.map(details.states, ({ state, count }) => (details.agentCount === 1 ? agentStateLabel(state) : `${count} ${agentStateLabel(state)}`));
   const waiting = Arr.some(details.states, ({ state }) => state === "waiting_for_parent");
   const agents = countLabel(details.agentCount, "agent");
   // One combined counter: how many, then how many in each state when they differ.
   const counters =
-    details.agentCount === 0
-      ? ["no agents"]
-      : details.only
-        ? states
-        : states.length > 1
-          ? [`${agents} · ${Arr.join(states, " · ")}`, agents]
-          : [agents];
+    details.agentCount === 0 ? ["no agents"] : details.only ? states : states.length > 1 ? [`${agents} · ${Arr.join(states, " · ")}`, agents] : [agents];
   const noun = details.agentCount === 1 ? "agent" : "agents";
   return {
     subject: details.only ? displayName(details.only.name) : "",
@@ -128,16 +99,12 @@ const readNoun = (agent: ReadAgent): string => {
 };
 
 /**
- * What expanding a read reveals: each agent's words, named for what they are, or a question its
- * `asks:` line only begins. A whole question is that line, so expansion adds only `Details`.
+ * What expanding a read reveals: each agent's words, named for what they are, or a question its `asks:` line only begins. A whole question is that line, so
+ * expansion adds only `Details`.
  */
 const readExpandLabel = (agents: ReadonlyArray<ReadAgent>): string => {
   const nouns = Arr.dedupe(
-    Arr.map(agents, (agent) =>
-      agent.source === "question" && !(agent.text !== undefined && quotesPartOfQuestion(agent.text))
-        ? "details"
-        : readNoun(agent),
-    ),
+    Arr.map(agents, (agent) => (agent.source === "question" && !(agent.text !== undefined && quotesPartOfQuestion(agent.text)) ? "details" : readNoun(agent))),
   );
   const [noun] = nouns;
   if (noun === undefined) return "details";
@@ -150,10 +117,7 @@ const summarizeRead = (details: AgentReadDetails): CompactSummary => {
   const [only] = details.agents;
   const single = details.agents.length === 1 && only !== undefined;
   // A saved report's readout carries its file, not text.
-  const empty = Arr.countBy(
-    details.agents,
-    (agent) => agent.textStatus === "none" && agent.source !== "report",
-  );
+  const empty = Arr.countBy(details.agents, (agent) => agent.textStatus === "none" && agent.source !== "report");
   const truncated = Arr.countBy(details.agents, (agent) => agent.truncated);
   // Each run's status raises its own issues: a question waits on a reply, and the rest describe
   // the run, not the read, so they show expanded.
@@ -174,11 +138,7 @@ const summarizeRead = (details: AgentReadDetails): CompactSummary => {
     subject: single ? displayName(only.name) : (shortNameList(names) ?? ""),
     // The agents' states, such as `failed`, describe the agents; reading them is neutral.
     ...(details.agents.length > 0 && { subjectState: true as const }),
-    counters: single
-      ? [agentStateLabel(only.state)]
-      : details.agents.length > 0
-        ? [states, agents]
-        : [agents],
+    counters: single ? [agentStateLabel(only.state)] : details.agents.length > 0 ? [states, agents] : [agents],
     metadata: [
       ...(empty > 0 ? [single ? "no message yet" : `${empty} without a message`] : []),
       ...(truncated > 0 ? [single ? "truncated" : `${truncated} truncated`] : []),
@@ -189,11 +149,7 @@ const summarizeRead = (details: AgentReadDetails): CompactSummary => {
 };
 
 const summarizeDetails = (details: AgentToolDetails): CompactSummary =>
-  details.action === AGENT_TOOL_NAME.send
-    ? summarizeSend(details)
-    : details.view === "list"
-      ? summarizeList(details)
-      : summarizeRead(details);
+  details.action === AGENT_TOOL_NAME.send ? summarizeSend(details) : details.view === "list" ? summarizeList(details) : summarizeRead(details);
 
 const failureSubject = (tool: AgentToolName, args: AgentCallEvidence): string => {
   if (tool === AGENT_TOOL_NAME.send) return isMain(args.to) ? "The main agent" : "The agent";
@@ -204,25 +160,17 @@ const failureSubject = (tool: AgentToolName, args: AgentCallEvidence): string =>
 
 // The words a send carries, which only its expansion shows.
 const sentWords = (args: AgentCallEvidence): Pick<CompactSummary, "expandLabel"> =>
-  args.message !== undefined && Str.isNonEmpty(Str.trim(args.message))
-    ? { expandLabel: "message" }
-    : {};
+  args.message !== undefined && Str.isNonEmpty(Str.trim(args.message)) ? { expandLabel: "message" } : {};
 
 const argumentLanes = (tool: AgentToolName, args: AgentCallEvidence): CompactSummary => {
-  if (tool === AGENT_TOOL_NAME.send)
-    return { subject: isMain(args.to) ? "main" : "", counters: [], ...sentWords(args) };
+  if (tool === AGENT_TOOL_NAME.send) return { subject: isMain(args.to) ? "main" : "", counters: [], ...sentWords(args) };
   const ids = requestedIds(args);
-  return {
-    subject: ids.length === 1 && ids[0] === MAIN_AGENT_ID ? "main" : "",
-    counters: ids.length > 1 ? [countLabel(ids.length, "agent")] : [],
-  };
+  return { subject: ids.length === 1 && ids[0] === MAIN_AGENT_ID ? "main" : "", counters: ids.length > 1 ? [countLabel(ids.length, "agent")] : [] };
 };
 
 /**
- * Compact headings for `agent_read` and `agent_send`: what was listed, whose message was read,
- * where a message went.
- * A collapsed compact row hides the listing and the words read, so its tag names them; a preview
- * row's body shows them, so its tag names only their `Details`.
+ * Compact headings for `agent_read` and `agent_send`: what was listed, whose message was read, where a message went. A collapsed compact row hides the listing
+ * and the words read, so its tag names them; a preview row's body shows them, so its tag names only their `Details`.
  */
 export const createAgentCompactSummary =
   (tool: AgentToolName, style: "compact" | "preview" = "compact"): CompactSummaryProvider =>
@@ -239,17 +187,11 @@ export const createAgentCompactSummary =
         failureSubject(tool, input),
       );
       // A delivery that may have applied is uncertain, not failed.
-      return {
-        ...lanes,
-        outcome: compactIssueSeverity(issues) === "error" ? "error" : "uncertain",
-        issues,
-      };
+      return { ...lanes, outcome: compactIssueSeverity(issues) === "error" ? "error" : "uncertain", issues };
     }
     const details = decodeAgentToolDetails(result.details);
     if (details?.action !== tool) return undefined;
     const summary = summarizeDetails(details);
     if (tool === AGENT_TOOL_NAME.send) return { ...summary, ...sentWords(input) };
-    return style === "preview" && summary.expandLabel !== false
-      ? { ...summary, expandLabel: "details" }
-      : summary;
+    return style === "preview" && summary.expandLabel !== false ? { ...summary, expandLabel: "details" } : summary;
   };

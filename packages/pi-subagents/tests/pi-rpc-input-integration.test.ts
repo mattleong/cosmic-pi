@@ -22,12 +22,7 @@ import * as Arr from "effect/Array";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 
-class RpcFixtureError extends Schema.TaggedError<
-  RpcFixtureError,
-  { readonly brand: unique symbol }
->()("RpcFixtureError", {
-  message: Schema.String,
-}) {}
+class RpcFixtureError extends Schema.TaggedError<RpcFixtureError, { readonly brand: unique symbol }>()("RpcFixtureError", { message: Schema.String }) {}
 
 interface RpcCommand {
   readonly type: string;
@@ -62,23 +57,11 @@ const rpcFixture = (extension: string, extraArgs: ReadonlyArray<string> = []) =>
             "-e",
             fileURLToPath(new URL(`./fixtures/${extension}`, import.meta.url)),
           ],
-          {
-            cwd: directory,
-            env: {
-              HOME: directory,
-              PATH: executablePath,
-              PI_CODING_AGENT_DIR: directory,
-              PI_OFFLINE: "1",
-            },
-            stdio: ["pipe", "pipe", "pipe"],
-          },
+          { cwd: directory, env: { HOME: directory, PATH: executablePath, PI_CODING_AGENT_DIR: directory, PI_OFFLINE: "1" }, stdio: ["pipe", "pipe", "pipe"] },
         );
         spawned.once("close", (exitCode, signal) => {
           Deferred.doneUnsafe(exited, Effect.void);
-          Deferred.doneUnsafe(
-            exitReceipt,
-            Effect.succeed({ exitCode, ...(signal && { signal }), stderr }),
-          );
+          Deferred.doneUnsafe(exitReceipt, Effect.succeed({ exitCode, ...(signal && { signal }), stderr }));
           Queue.endUnsafe(backendEvents);
         });
         return spawned;
@@ -93,10 +76,7 @@ const rpcFixture = (extension: string, extraArgs: ReadonlyArray<string> = []) =>
     let nextId = 0;
     const eventTypes: string[] = [];
     const runCallback = Effect.runSyncWith(yield* Effect.context());
-    const pending = new Map<
-      string,
-      { resolve: (value: RpcResponse) => void; reject: (error: RpcFixtureError) => void }
-    >();
+    const pending = new Map<string, { resolve: (value: RpcResponse) => void; reject: (error: RpcFixtureError) => void }>();
     const fail = (error: RpcFixtureError) => {
       for (const waiter of pending.values()) waiter.reject(error);
       pending.clear();
@@ -135,9 +115,7 @@ const rpcFixture = (extension: string, extraArgs: ReadonlyArray<string> = []) =>
         }
       }
     });
-    child.once("close", () =>
-      fail(RpcFixtureError.make({ message: `RPC fixture exited: ${stderr}` })),
-    );
+    child.once("close", () => fail(RpcFixtureError.make({ message: `RPC fixture exited: ${stderr}` })));
     child.on("error", (error) => fail(RpcFixtureError.make({ message: error.message })));
     const request = (command: RpcCommand) =>
       Effect.callback<RpcResponse, RpcFixtureError>((resume) => {
@@ -155,8 +133,7 @@ const rpcFixture = (extension: string, extraArgs: ReadonlyArray<string> = []) =>
           pending.delete(id);
         });
       });
-    const count = (type: string) =>
-      Arr.filter(eventTypes, (eventType) => eventType === type).length;
+    const count = (type: string) => Arr.filter(eventTypes, (eventType) => eventType === type).length;
     const spawnBackend = spawnPi(
       Effect.succeed(
         piChild(backendEvents, {
@@ -167,12 +144,7 @@ const rpcFixture = (extension: string, extraArgs: ReadonlyArray<string> = []) =>
               child.stdin.write(`${encodeJson(command)}\n`, (error) =>
                 resume(
                   error
-                    ? Effect.fail(
-                        SubagentProcessError.make({
-                          operation: "send fixture command to",
-                          message: "RPC fixture command could not be sent.",
-                        }),
-                      )
+                    ? Effect.fail(SubagentProcessError.make({ operation: "send fixture command to", message: "RPC fixture command could not be sent." }))
                     : Effect.void,
                 ),
               );
@@ -193,20 +165,14 @@ describe("installed Pi RPC input hooks", () => {
         const backend = yield* pi.spawnBackend;
         yield* Effect.gen(function* () {
           yield* backend.controls.initialize;
-          expect(yield* backend.controls.start("handled", 1).pipe(Effect.flip)).toMatchObject({
-            code: "prompt_not_delivered",
-          });
-          expect(yield* backend.controls.steer("handled").pipe(Effect.flip)).toMatchObject({
-            code: "guidance_not_delivered",
-          });
+          expect(yield* backend.controls.start("handled", 1).pipe(Effect.flip)).toMatchObject({ code: "prompt_not_delivered" });
+          expect(yield* backend.controls.steer("handled").pipe(Effect.flip)).toMatchObject({ code: "guidance_not_delivered" });
           // A subsequent RPC response establishes that Pi processed the handled task. It did not
           // publish an assignment lifecycle for either input.
           yield* pi.request({ type: "get_state" });
           expect(pi.count("agent_start")).toBe(0);
           expect(pi.count("agent_settled")).toBe(0);
-          expect(
-            yield* backend.controls.start("/fixture-shutdown", 2).pipe(Effect.flip),
-          ).toMatchObject({ code: "prompt_not_delivered" });
+          expect(yield* backend.controls.start("/fixture-shutdown", 2).pipe(Effect.flip)).toMatchObject({ code: "prompt_not_delivered" });
           yield* Deferred.await(pi.exited);
         }).pipe(Effect.timeout("25 seconds"));
       }),

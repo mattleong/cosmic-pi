@@ -7,114 +7,79 @@ import type * as Schema from "effect/Schema";
 import type { ChildProcessHandle } from "../boundary/child-process.ts";
 import { processError, type SubagentError } from "../run/errors.ts";
 import { boundOutputText, MAX_ERROR_CHARS, sanitizeDiagnosticText } from "../run/state.ts";
-import {
-  assistantModel,
-  assistantText,
-  decodeAssistantMessage,
-  type LocalPiContact,
-  type RpcChildEnvelope,
-} from "./local-pi-protocol.ts";
+import { assistantModel, assistantText, decodeAssistantMessage, type LocalPiContact, type RpcChildEnvelope } from "./local-pi-protocol.ts";
 import type { BackendEvent } from "./model.ts";
 
-type LocalPiContactAck = Extract<
-  LocalPiContact,
-  { readonly type: "parent_reply_ack" | "proxy_notification_ack" | "turn_input_barrier_ack" }
->;
+type LocalPiContactAck = Extract<LocalPiContact, { readonly type: "parent_reply_ack" | "proxy_notification_ack" | "turn_input_barrier_ack" }>;
 
-export const normalizeRpcEvent = (
+export const normalizeRpcEvent = Effect.fnUntraced(function* (
   envelope: RpcChildEnvelope,
   assignmentEpoch: number,
-): Effect.Effect<BackendEvent | undefined, Schema.SchemaError> => {
+): Effect.fn.Return<BackendEvent | undefined, Schema.SchemaError> {
   switch (envelope.type) {
     case "agent_start":
-      return Effect.succeed<BackendEvent>({ type: "run_started", assignmentEpoch });
+      return { type: "run_started", assignmentEpoch };
     case "agent_settled":
-      return Effect.succeed<BackendEvent>({ type: "run_settled", assignmentEpoch });
+      return { type: "run_settled", assignmentEpoch };
     case "message_update":
-      return Effect.succeed<BackendEvent>({ type: "activity", assignmentEpoch });
-    case "message_end":
-      return decodeAssistantMessage(envelope.message).pipe(
-        Effect.map((message): BackendEvent | undefined => {
-          if (!message) return undefined;
-          // Bounded once here, to the archive cap: the run keeps less in memory and archives up to
-          // this much of a final report.
-          const { text, originalSize } = boundOutputText(assistantText(message));
-          const model = assistantModel(message);
-          return {
-            type: "assistant_message",
-            assignmentEpoch,
-            ...(text && { text, ...(originalSize && { originalSize }) }),
-            ...(model && { model }),
-            terminal: {
-              stopReason: message.stopReason,
-              text,
-              ...(originalSize && { originalSize }),
-              ...(message.errorMessage && {
-                errorMessage: sanitizeDiagnosticText(message.errorMessage, MAX_ERROR_CHARS),
-              }),
-            },
-          };
-        }),
-      );
-    case "tool_execution_start":
-      return Effect.succeed<BackendEvent>({
-        type: "tool_started",
+      return { type: "activity", assignmentEpoch };
+    case "message_end": {
+      const message = yield* decodeAssistantMessage(envelope.message);
+      if (!message) return undefined;
+      // Bounded once here, to the archive cap: the run keeps less in memory and archives up to
+      // this much of a final report.
+      const { text, originalSize } = boundOutputText(assistantText(message));
+      const model = assistantModel(message);
+      return {
+        type: "assistant_message",
         assignmentEpoch,
-        toolCallId: envelope.toolCallId,
-        toolName: envelope.toolName,
-        args: envelope.args,
-      });
+        ...(text && { text, ...(originalSize && { originalSize }) }),
+        ...(model && { model }),
+        terminal: {
+          stopReason: message.stopReason,
+          text,
+          ...(originalSize && { originalSize }),
+          ...(message.errorMessage && { errorMessage: sanitizeDiagnosticText(message.errorMessage, MAX_ERROR_CHARS) }),
+        },
+      };
+    }
+    case "tool_execution_start": {
+      const { toolCallId, toolName, args } = envelope;
+      return { type: "tool_started", assignmentEpoch, toolCallId, toolName, args };
+    }
     case "tool_execution_end": {
       // An owned agent tool's content is a delivery envelope for the model; Activity shows its
       // phrased result instead.
-      const activity = agentToolActivity(
-        envelope.toolName,
-        decodeAgentToolResult(envelope.result),
-        envelope.isError,
-      );
-      return Effect.succeed<BackendEvent>({
+      const { toolName, toolCallId, result, isError } = envelope;
+      const activity = agentToolActivity(toolName, decodeAgentToolResult(result), isError);
+      return {
         type: "tool_finished",
         assignmentEpoch,
-        toolCallId: envelope.toolCallId,
-        toolName: envelope.toolName,
-        isError: envelope.isError,
-        ...(isCoordinationTool(envelope.toolName)
-          ? activity && { activity }
-          : { outputPreview: toolOutputPreview(envelope.result) }),
-      });
+        toolCallId,
+        toolName,
+        isError,
+        ...(isCoordinationTool(toolName) ? activity && { activity } : { outputPreview: toolOutputPreview(result) }),
+      };
     }
     case "extension_error":
-      return Effect.succeed<BackendEvent>({
-        type: "warning",
-        message: envelope.error,
-      });
+      return { type: "warning", message: envelope.error };
     case "agent_end":
     case "extension_ui_request":
     case "ignored":
     case "message_start":
     case "response":
-      return Effect.undefined;
+      return undefined;
   }
   return Fn.absurd(envelope);
-};
+});
 
-export const parentContactAckOutcome = (
-  contact: LocalPiContactAck,
-): Effect.Effect<void, SubagentError> =>
+export const parentContactAckOutcome = (contact: LocalPiContactAck): Effect.Effect<void, SubagentError> =>
   contact.type === "turn_input_barrier_ack" || contact.ok
     ? Effect.void
     : Effect.fail(
         contact.type === "parent_reply_ack"
-          ? processError(
-              "deliver parent reply to",
-              "question_ownership_mismatch",
-              "Subagent no longer owns the parent question, so the reply was not applied.",
-            )
-          : processError(
-              "deliver descendant notification to",
-              "transport_not_sent",
-              "Subagent rejected a descendant notification before queueing it.",
-            ),
+          ? processError("deliver parent reply to", "question_ownership_mismatch", "Subagent no longer owns the parent question, so the reply was not applied.")
+          : processError("deliver descendant notification to", "transport_not_sent", "Subagent rejected a descendant notification before queueing it."),
       );
 
 export const normalizeParentContact = (
@@ -122,40 +87,23 @@ export const normalizeParentContact = (
   assignmentEpoch: number,
   child: Pick<ChildProcessHandle, "sendContactControl">,
 ): BackendEvent => {
-  switch (contact.type) {
+  if (contact.type === "user_input") return { type: "user_input", assignmentEpoch, text: contact.text };
+  const { requestId, type } = contact;
+  switch (type) {
     case "contact_request":
-      return {
-        type: "supervisor_contact",
-        assignmentEpoch,
-        requestId: contact.requestId,
-        kind: contact.kind,
-        message: contact.message,
-      };
+      return { type: "supervisor_contact", assignmentEpoch, requestId, kind: contact.kind, message: contact.message };
     case "contact_cancel":
-      return {
-        type: "parent_question_cancelled",
-        assignmentEpoch,
-        requestId: contact.requestId,
-      };
+      return { type: "parent_question_cancelled", assignmentEpoch, requestId };
     case "proxy_request":
       return {
-        type: "proxy_request",
-        requestId: contact.requestId,
+        type,
+        requestId,
         tool: contact.tool,
         argumentsJson: contact.argumentsJson,
-        respond: (ok, payloadJson) =>
-          child.sendContactControl({
-            channel: "pi-subagents",
-            type: "proxy_response",
-            requestId: contact.requestId,
-            ok,
-            payloadJson,
-          }),
+        respond: (ok, payloadJson) => child.sendContactControl({ channel: "pi-subagents", type: "proxy_response", requestId, ok, payloadJson }),
       };
     case "proxy_cancel":
-      return { type: "proxy_cancel", requestId: contact.requestId };
-    case "user_input":
-      return { type: "user_input", assignmentEpoch, text: contact.text };
+      return { type, requestId };
   }
   return Fn.absurd(contact);
 };

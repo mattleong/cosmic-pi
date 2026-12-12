@@ -26,10 +26,7 @@ benchTable([
 
 const misses = Arr.filter(
   report.cases,
-  (result) =>
-    !result.exactSpans ||
-    (result.pairs !== undefined &&
-      (result.pairs.falsePositive > 0 || result.pairs.falseNegative > 0)),
+  (result) => !result.exactSpans || (result.pairs !== undefined && (result.pairs.falsePositive > 0 || result.pairs.falseNegative > 0)),
 );
 if (misses.length > 0) {
   benchLog("Cases with misses");
@@ -46,10 +43,7 @@ if (misses.length > 0) {
 }
 
 function exactPairCases(): number {
-  return Arr.filter(
-    report.cases,
-    (result) => result.pairs?.falsePositive === 0 && result.pairs.falseNegative === 0,
-  ).length;
+  return Arr.filter(report.cases, (result) => result.pairs?.falsePositive === 0 && result.pairs.falseNegative === 0).length;
 }
 
 function percent(value: number): string {

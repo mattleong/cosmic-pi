@@ -42,22 +42,16 @@ describe("headless parent drain", () => {
     return withService(layer, function* (service) {
       const asking = yield* service.start(request({ name: "asking" }));
       const sibling = yield* service.start(request({ name: "running-sibling" }));
-      const drain = yield* service.awaitParentDrain.pipe(
-        Effect.forkScoped({ startImmediately: true }),
-      );
+      const drain = yield* service.awaitParentDrain.pipe(Effect.forkScoped({ startImmediately: true }));
       expect(drain.pollUnsafe()).toBeUndefined();
 
-      fake.controls[0]!.offerIpc(
-        contactParentFrame("question-1", "question", "Which path should I take?"),
-      );
+      fake.controls[0]!.offerIpc(contactParentFrame("question-1", "question", "Which path should I take?"));
       yield* yieldUntil(() => latestProjectedRun(projections, asking.id)?.question !== undefined);
       yield* TestClock.adjust("1 second");
 
       expect(drain.pollUnsafe()).toBeDefined();
       yield* Fiber.join(drain);
-      expect(findOrUndefined(yield* runViews(service), (run) => run.id === sibling.id)?.state).toBe(
-        "running",
-      );
+      expect(findOrUndefined(yield* runViews(service), (run) => run.id === sibling.id)?.state).toBe("running");
     });
   });
 
@@ -67,9 +61,7 @@ describe("headless parent drain", () => {
     const { fake, layer } = localServiceFixture({
       notify: (notification) => {
         delivered.push(notification);
-        return acknowledging
-          ? acknowledgeCompletions(notification)
-          : { deliveredCompletionKeys: [] };
+        return acknowledging ? acknowledgeCompletions(notification) : { deliveredCompletionKeys: [] };
       },
     });
     return withService(layer, function* (service) {
@@ -80,9 +72,7 @@ describe("headless parent drain", () => {
 
       yield* completeLocalRun(service, fake.controls[0]!, run.id, "Done.");
       yield* TestClock.adjust("2 seconds");
-      yield* yieldUntil(() =>
-        Arr.some(delivered, (notification) => notification.type === "completed"),
-      );
+      yield* yieldUntil(() => Arr.some(delivered, (notification) => notification.type === "completed"));
       expect(drain.pollUnsafe()).toBeUndefined();
 
       // The acknowledgement publishes no revision, so only its signal can end the drain once the

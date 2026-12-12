@@ -6,11 +6,7 @@ import * as Str from "effect/String";
 import { afterEach, expect, test } from "vitest";
 import { applyPresentationSettings, createToolPresentationHarness } from "../../testing";
 import { planCompactPresentation } from "../../src/tools/compact-presentation";
-import {
-  compactStatus,
-  type CompactSummary,
-  type CompactSummaryProvider,
-} from "../../src/tools/compact-summary";
+import { compactStatus, type CompactSummary, type CompactSummaryProvider } from "../../src/tools/compact-summary";
 import { withCodePreviewShell } from "../../src/tools/cooperative-tools";
 import { textResult } from "../support/render";
 
@@ -18,20 +14,12 @@ let restore: (() => void) | undefined;
 afterEach(() => restore?.());
 
 const HOST_TEXT = "[raw_code] HOST-FAILURE-LINE may already have applied. RECOVERY-STEP";
-const unconfirmed = {
-  severity: "warning",
-  code: "unconfirmed",
-  message: "OWN-WARNING",
-} as const;
+const unconfirmed = { severity: "warning", code: "unconfirmed", message: "OWN-WARNING" } as const;
 
 const tool = (compactSummary: CompactSummaryProvider) =>
-  withCodePreviewShell(
-    { ...createReadToolDefinition("/project"), renderResult: () => new Text("", 0, 0) },
-    { compactSummary },
-  );
+  withCodePreviewShell({ ...createReadToolDefinition("/project"), renderResult: () => new Text("", 0, 0) }, { compactSummary });
 
-const occurrences = (lines: readonly string[], marker: string) =>
-  Arr.filter(lines, (line) => Fn.pipe(line, Str.includes(marker))).length;
+const occurrences = (lines: readonly string[], marker: string) => Arr.filter(lines, (line) => Fn.pipe(line, Str.includes(marker))).length;
 
 const settledFailure = (summary: CompactSummary, expanded: boolean) => {
   const harness = createToolPresentationHarness(tool(() => summary));
@@ -41,11 +29,7 @@ const settledFailure = (summary: CompactSummary, expanded: boolean) => {
 };
 
 const status = (summary: CompactSummary) =>
-  compactStatus(
-    "settled",
-    planCompactPresentation({ summary, phase: "settled", isError: true, errorText: HOST_TEXT })
-      .collapsedSummary,
-  );
+  compactStatus("settled", planCompactPresentation({ summary, phase: "settled", isError: true, errorText: HOST_TEXT }).collapsedSummary);
 
 for (const style of ["compact", "preview"] as const)
   test(`${style}: a summary that explains the failure gets no second host issue`, () => {
@@ -63,11 +47,7 @@ for (const style of ["compact", "preview"] as const)
 
 test("an issue detail that already carries the host text is not repeated", () => {
   restore = applyPresentationSettings({ toolCallCollapsedStyle: "compact" });
-  const summary: CompactSummary = {
-    subject: "a.ts",
-    outcome: "error",
-    issues: [{ ...unconfirmed, detail: HOST_TEXT }],
-  };
+  const summary: CompactSummary = { subject: "a.ts", outcome: "error", issues: [{ ...unconfirmed, detail: HOST_TEXT }] };
   expect(occurrences(settledFailure(summary, true), "RECOVERY-STEP")).toBe(1);
 });
 

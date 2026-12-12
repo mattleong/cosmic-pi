@@ -5,42 +5,23 @@ import { isActiveRunState } from "./model.ts";
 import { countLabel } from "pi-cosmic-core/display";
 import * as Str from "effect/String";
 import { safeTextPrefix } from "pi-cosmic-core/text";
-import {
-  MAX_NOTICE_PEERS,
-  noticeFact,
-  noticeName,
-  type PeerNoticeDetails,
-} from "../ui/notice-details.ts";
+import { MAX_NOTICE_PEERS, noticeFact, noticeName, type PeerNoticeDetails } from "../ui/notice-details.ts";
 import { runStateLabel } from "../ui/run-state.ts";
 
-const isSharedCheckoutWriter = (record: RunRecord): boolean =>
-  record.view.writeIntent === "writer" && record.view.workspaceId === undefined;
+const isSharedCheckoutWriter = (record: RunRecord): boolean => record.view.writeIntent === "writer" && record.view.workspaceId === undefined;
 
 const ownershipSummary = (record: RunRecord): string =>
-  record.view.writeIntent === "writer"
-    ? record.view.workspaceId !== undefined
-      ? "isolated writer"
-      : "shared-checkout writer"
-    : "read-only";
+  record.view.writeIntent === "writer" ? (record.view.workspaceId !== undefined ? "isolated writer" : "shared-checkout writer") : "read-only";
 
 /** A run's role as people read it, as its facts name it elsewhere: `shared checkout writer`. */
 const ownershipLabel = (record: RunRecord): string =>
-  record.view.writeIntent === "writer"
-    ? record.view.workspaceId !== undefined
-      ? "worktree writer"
-      : "shared checkout writer"
-    : "read-only";
+  record.view.writeIntent === "writer" ? (record.view.workspaceId !== undefined ? "worktree writer" : "shared checkout writer") : "read-only";
 
 /**
- * The other active runs in the run's working directory whose work can affect its own or be
- * affected by it, in record order: every one for a shared-checkout writer, and only
- * shared-checkout writers for anyone else, since read-only runs and isolated writers can't change
- * each other's files.
+ * The other active runs in the run's working directory whose work can affect its own or be affected by it, in record order: every one for a shared-checkout
+ * writer, and only shared-checkout writers for anyone else, since read-only runs and isolated writers can't change each other's files.
  */
-const relevantPeers = (
-  records: ReadonlyMap<string, RunRecord>,
-  self: RunRecord,
-): ReadonlyArray<RunRecord> =>
+const relevantPeers = (records: ReadonlyMap<string, RunRecord>, self: RunRecord): ReadonlyArray<RunRecord> =>
   Arr.filter(
     [...records.values()],
     (record) =>
@@ -53,8 +34,7 @@ const relevantPeers = (
 const SHARED_CHECKOUT_RULES =
   "Shared-checkout writers coordinate by task scope: never edit files that belong to a peer's task. Before work that could overlap a running peer's task, agree on it with that peer through agent_send, and tell peers about changes they depend on. Ask the parent if you can't agree.";
 
-const UNAVAILABLE_NOTICE =
-  "Your current ownership record is unavailable; contact the parent before modifying files.";
+const UNAVAILABLE_NOTICE = "Your current ownership record is unavailable; contact the parent before modifying files.";
 
 const peerLine = (record: RunRecord): string =>
   `- ${record.launch.name} (${record.view.id}): ${ownershipSummary(record)}; task: ${safeTextPrefix(record.view.task, 160)}`;
@@ -67,8 +47,8 @@ interface PeerNotice {
 }
 
 /**
- * The run's workspace-coordination notice. Peer states are left out, so a peer that only starts,
- * waits, or pauses doesn't change it; who shares the directory and with what task does.
+ * The run's workspace-coordination notice. Peer states are left out, so a peer that only starts, waits, or pauses doesn't change it; who shares the directory
+ * and with what task does.
  */
 const peerNotice = (records: ReadonlyMap<string, RunRecord>, self: RunRecord): PeerNotice => {
   const peers = relevantPeers(records, self);
@@ -114,14 +94,10 @@ const peerNotice = (records: ReadonlyMap<string, RunRecord>, self: RunRecord): P
 };
 
 /**
- * The coordination notice for a run's task prompt, or `undefined` when the run needn't hear about
- * peers. It is recorded as the notice the run received, so a peer notice repeats it only once it
- * changes.
+ * The coordination notice for a run's task prompt, or `undefined` when the run needn't hear about peers. It is recorded as the notice the run received, so a
+ * peer notice repeats it only once it changes.
  */
-export const peerNoticeText = (
-  records: ReadonlyMap<string, RunRecord>,
-  selfId: string,
-): string | undefined => {
+export const peerNoticeText = (records: ReadonlyMap<string, RunRecord>, selfId: string): string | undefined => {
   const self = records.get(selfId);
   if (!self) return UNAVAILABLE_NOTICE;
   const notice = peerNotice(records, self);
@@ -131,10 +107,7 @@ export const peerNoticeText = (
 };
 
 /** The peer notice's display receipt: the run's own role and each peer the notice names. */
-const peerNoticeDetails = (
-  self: RunRecord,
-  peers: ReadonlyArray<RunRecord>,
-): PeerNoticeDetails => ({
+const peerNoticeDetails = (self: RunRecord, peers: ReadonlyArray<RunRecord>): PeerNoticeDetails => ({
   version: 1,
   kind: "peers",
   ownership: ownershipLabel(self),
@@ -143,17 +116,14 @@ const peerNoticeDetails = (
     name: noticeName(record.launch.name),
     ownership: ownershipLabel(record),
     state: runStateLabel(record.view.state),
-    ...(Str.trim(record.view.task) && {
-      task: noticeFact(safeTextPrefix(record.view.task, 160)),
-    }),
+    ...(Str.trim(record.view.task) && { task: noticeFact(safeTextPrefix(record.view.task, 160)) }),
   })),
   total: peers.length,
 });
 
 /**
- * Notifies each active run whose coordination notice changed since it last received one. A run
- * that never needed one isn't told it still doesn't; one that was told about a writer hears when
- * none is left.
+ * Notifies each active run whose coordination notice changed since it last received one. A run that never needed one isn't told it still doesn't; one that was
+ * told about a writer hears when none is left.
  */
 export const peerNotifier = (records: ReadonlyMap<string, RunRecord>): Effect.Effect<void> =>
   Effect.suspend(() => {

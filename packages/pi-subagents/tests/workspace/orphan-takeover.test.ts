@@ -9,11 +9,7 @@ import { readWorkspaceRecord } from "../../src/boundary/git-worktree-store.ts";
 import { nodeFsPromises as fs, nodePath as path } from "../support/node-builtins.ts";
 import { WriterLeaseService } from "../../src/boundary/writer-lease.ts";
 import { type RunWorkspaceControl, workspaceControl } from "../../src/run/workspace-control.ts";
-import {
-  type WorkspaceHandle,
-  type WorkspaceRecord,
-  WorkspaceRecordSchema,
-} from "../../src/workspace/model.ts";
+import { type WorkspaceHandle, type WorkspaceRecord, WorkspaceRecordSchema } from "../../src/workspace/model.ts";
 import type { WorkspaceServiceContract } from "../../src/workspace/service.ts";
 import {
   commitRepository,
@@ -41,13 +37,8 @@ const FILES = [
 const laterSession = (agent: string, source: string) =>
   Effect.gen(function* () {
     const successor = yield* openWorkspaceService(agent);
-    const leases = yield* WriterLeaseService.pipe(
-      Effect.provide(WriterLeaseService.layer({ agentDirectory: agent })),
-    );
-    const control = yield* workspaceControl({
-      ...(yield* successorDependencies(leases, successor.service, source)),
-      publish: Effect.void,
-    });
+    const leases = yield* WriterLeaseService.pipe(Effect.provide(WriterLeaseService.layer({ agentDirectory: agent })));
+    const control = yield* workspaceControl({ ...(yield* successorDependencies(leases, successor.service, source)), publish: Effect.void });
     return { control, leases, successor };
   });
 
@@ -55,20 +46,14 @@ const laterSession = (agent: string, source: string) =>
 const reviewAll = (control: RunWorkspaceControl, workspaceId: string) =>
   Effect.gen(function* () {
     let page = yield* control.workspaceReview(workspaceId);
-    while (page.nextOffset !== undefined)
-      page = yield* control.workspaceReview(workspaceId, {
-        revisionId: page.revisionId,
-        offset: page.nextOffset,
-      });
+    while (page.nextOffset !== undefined) page = yield* control.workspaceReview(workspaceId, { revisionId: page.revisionId, offset: page.nextOffset });
     return page.revisionId;
   });
 
 const neverStarts = () => Effect.die("A discard-only orphan never launches a successor.");
 
 const savedRecord = (agent: string, workspaceId: string) =>
-  readWorkspaceRecord(registryOf(agent), workspaceId).pipe(
-    Effect.provide(SafeFile.layer.pipe(Layer.provide(nodeFilePlatformLayer))),
-  );
+  readWorkspaceRecord(registryOf(agent), workspaceId).pipe(Effect.provide(SafeFile.layer.pipe(Layer.provide(nodeFilePlatformLayer))));
 
 /** Makes a record look last changed `days` ago. */
 const ageRecord = (agent: string, workspaceId: string, days: number) =>
@@ -81,11 +66,7 @@ const ageRecord = (agent: string, workspaceId: string, days: number) =>
   });
 
 // The integration stops before it removes other.txt, after it wrote src/main.ts.
-const stopIntegrationMidway = (
-  service: WorkspaceServiceContract,
-  handle: WorkspaceHandle,
-  root: string,
-) =>
+const stopIntegrationMidway = (service: WorkspaceServiceContract, handle: WorkspaceHandle, root: string) =>
   Effect.gen(function* () {
     yield* writeFile(path.join(handle.cwd, "src/main.ts"), "worker main\n");
     yield* io(() => fs.unlink(path.join(handle.cwd, "other.txt")));
@@ -103,9 +84,7 @@ it.live(
       yield* writeFile(path.join(handle.cwd, "src/main.ts"), "adopted change\n");
       const { control, successor } = yield* laterSession(agent, source);
       // A live owner refuses takeover and keeps the workspace as it is.
-      expect(yield* control.workspaceReview(handle.workspaceId).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_owner_unavailable",
-      });
+      expect(yield* control.workspaceReview(handle.workspaceId).pipe(Effect.flip)).toMatchObject({ code: "workspace_owner_unavailable" });
       expect((yield* control.workspaceList()).orphans).toBeUndefined();
       yield* creator.close;
       expect((yield* control.workspaceList()).orphans?.get(handle.workspaceId)).toBe("adoptable");
@@ -132,13 +111,8 @@ it.live(
       const held = yield* creator.service.create({ sourceCwd: source, ownerId: "old/root" });
       yield* creator.close;
       const { control, leases, successor } = yield* laterSession(agent, source);
-      const lease = yield* leases.acquire({
-        cwd: yield* leases.canonicalize(held.cwd),
-        runId: "live-writer",
-      });
-      expect(yield* control.workspaceReview(held.workspaceId).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_process_unsettled",
-      });
+      const lease = yield* leases.acquire({ cwd: yield* leases.canonicalize(held.cwd), runId: "live-writer" });
+      expect(yield* control.workspaceReview(held.workspaceId).pipe(Effect.flip)).toMatchObject({ code: "workspace_process_unsettled" });
       yield* leases.release(lease);
       expect((yield* control.workspaceReview(held.workspaceId)).changedPaths).toEqual([]);
       yield* successor.close;
@@ -155,15 +129,9 @@ it.live(
       yield* stopIntegrationMidway(creator.service, handle, source);
       yield* creator.close;
       const { control, successor } = yield* laterSession(agent, source);
-      expect((yield* control.workspaceList()).orphans?.get(handle.workspaceId)).toBe(
-        "discard-only",
-      );
-      expect(yield* control.workspaceReview(handle.workspaceId).pipe(Effect.flip)).toMatchObject({
-        code: "workspace_orphan_discard_only",
-      });
-      expect(
-        yield* control.revise(neverStarts)(handle.workspaceId, "Continue").pipe(Effect.flip),
-      ).toMatchObject({ code: "workspace_orphan_discard_only" });
+      expect((yield* control.workspaceList()).orphans?.get(handle.workspaceId)).toBe("discard-only");
+      expect(yield* control.workspaceReview(handle.workspaceId).pipe(Effect.flip)).toMatchObject({ code: "workspace_orphan_discard_only" });
+      expect(yield* control.revise(neverStarts)(handle.workspaceId, "Continue").pipe(Effect.flip)).toMatchObject({ code: "workspace_orphan_discard_only" });
 
       yield* control.workspaceDiscard(handle.workspaceId);
       expect(yield* readText(source, "src/main.ts")).toBe("baseline\n");

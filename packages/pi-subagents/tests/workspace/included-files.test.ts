@@ -2,17 +2,7 @@ import { describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { git, gitResult, gitSucceeded } from "../../src/boundary/git-worktree-process.ts";
 import { nodeFsPromises as fs, nodePath as path } from "../support/node-builtins.ts";
-import {
-  exists,
-  failureOf,
-  io,
-  prepareIntegration,
-  readText,
-  registryOf,
-  workspaceTarget,
-  workspaceTests,
-  writeFile,
-} from "./fixtures/repository.ts";
+import { exists, failureOf, io, prepareIntegration, readText, registryOf, workspaceTarget, workspaceTests, writeFile } from "./fixtures/repository.ts";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 
@@ -22,20 +12,14 @@ const test = workspaceTests([
 ]);
 
 /** Writes the checkout's `.worktreeinclude`. */
-const includeFile = (root: string, text: string) =>
-  writeFile(path.join(root, ".worktreeinclude"), text);
+const includeFile = (root: string, text: string) => writeFile(path.join(root, ".worktreeinclude"), text);
 
-const permissions = (...parts: ReadonlyArray<string>) =>
-  io(() => fs.lstat(path.join(...parts))).pipe(Effect.map((stat) => stat.mode & 0o777));
+const permissions = (...parts: ReadonlyArray<string>) => io(() => fs.lstat(path.join(...parts))).pipe(Effect.map((stat) => stat.mode & 0o777));
 
 /** Whether the repository holds a blob with exactly `content`. */
 const holdsBlob = (root: string, content: string) =>
   Effect.gen(function* () {
-    const id = Str.trim(
-      yield* git(root, ["hash-object", "--stdin"], {
-        stdin: new TextEncoder().encode(content),
-      }),
-    );
+    const id = Str.trim(yield* git(root, ["hash-object", "--stdin"], { stdin: new TextEncoder().encode(content) }));
     return gitSucceeded(yield* gitResult(root, ["cat-file", "-e", id]));
   });
 
@@ -55,10 +39,7 @@ describe(".worktreeinclude", () => {
     expect(yield* permissions(handle.cwd, ".env")).toBe(0o640);
     expect(yield* permissions(handle.cwd, "config/db.local")).toBe(0o750);
     expect(yield* exists(path.join(handle.cwd, "other.local"))).toBe(false);
-    expect((yield* service.inspect(workspaceTarget(handle))).includedPaths).toEqual([
-      ".env",
-      "config/db.local",
-    ]);
+    expect((yield* service.inspect(workspaceTarget(handle))).includedPaths).toEqual([".env", "config/db.local"]);
 
     yield* writeFile(path.join(handle.cwd, "src/main.ts"), "edited\n");
     const { revision, prepared, integration } = yield* prepareIntegration(service, handle);
@@ -145,9 +126,7 @@ describe(".worktreeinclude", () => {
     yield* includeFile(root, "credentials.json\nnotes.md\nsrc/main.ts\n");
     const handle = yield* service.create({ sourceCwd: root, ownerId: "parent" });
     expect(yield* readText(handle.cwd, "credentials.json")).toBe('{"key":"secret"}\n');
-    expect((yield* service.inspect(workspaceTarget(handle))).includedPaths).toEqual([
-      "credentials.json",
-    ]);
+    expect((yield* service.inspect(workspaceTarget(handle))).includedPaths).toEqual(["credentials.json"]);
     const revision = yield* service.freeze(workspaceTarget(handle));
     expect(revision.changedPaths).toEqual([]);
     expect(revision.uncapturedPaths).toBeUndefined();
@@ -172,8 +151,7 @@ describe(".worktreeinclude", () => {
 
   test("refuses more files than the cap before creating anything", function* (service, root, agent) {
     yield* io(() => fs.mkdir(path.join(root, "many")));
-    for (let index = 0; index <= 256; index += 1)
-      yield* writeFile(path.join(root, "many", `${index}.local`), `${index}\n`);
+    for (let index = 0; index <= 256; index += 1) yield* writeFile(path.join(root, "many", `${index}.local`), `${index}\n`);
     yield* includeFile(root, "many/\n");
     const error = yield* failureOf(service.create({ sourceCwd: root, ownerId: "parent" }));
     expect(error.operation).toBe("create");
@@ -203,13 +181,9 @@ describe(".worktreeinclude", () => {
         "\n",
       ),
     );
-    expect(
-      (yield* failureOf(service.create({ sourceCwd: root, ownerId: "parent" }))).operation,
-    ).toBe("create");
+    expect((yield* failureOf(service.create({ sourceCwd: root, ownerId: "parent" }))).operation).toBe("create");
     yield* io(() => fs.rm(path.join(root, ".worktreeinclude")));
     yield* io(() => fs.symlink(path.join(root, ".env"), path.join(root, ".worktreeinclude")));
-    expect(
-      (yield* failureOf(service.create({ sourceCwd: root, ownerId: "parent" }))).operation,
-    ).toBe("create");
+    expect((yield* failureOf(service.create({ sourceCwd: root, ownerId: "parent" }))).operation).toBe("create");
   });
 });

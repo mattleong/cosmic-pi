@@ -1,12 +1,4 @@
-import {
-  parse,
-  type AnyNode,
-  type CallExpression,
-  type Expression,
-  type MemberExpression,
-  type Pattern,
-  type SpreadElement,
-} from "acorn";
+import { parse, type AnyNode, type CallExpression, type Expression, type MemberExpression, type Pattern, type SpreadElement } from "acorn";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
@@ -16,6 +8,7 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { isNativeMcpName, isNativeMcpNamespaced } from "./native-mcp-identity";
 import type { HostContainer } from "../shared/untrusted-value";
 import { ownDataReader } from "./native-safe-content";
+import { lastDraw } from "../preview/last-draw";
 import { syntaxChildren } from "./native-codemode-syntax";
 
 const MAX_SOURCE_CHARS = 32768;
@@ -28,12 +21,9 @@ export interface NativeDiscoveryIntent {
   readonly kind: "mcp" | "tools";
   readonly discoveryOnly: boolean;
 }
-export type NativeDiscoveryProjector = (
-  args: HostContainer | undefined,
-) => NativeDiscoveryIntent | undefined;
+export type NativeDiscoveryProjector = (args: HostContainer | undefined) => NativeDiscoveryIntent | undefined;
 
-export const nativeDiscoveryNote =
-  "Discovery labels reflect program source, not executed helper calls";
+export const nativeDiscoveryNote = "Discovery labels reflect program source, not executed helper calls";
 
 function literalText(node: AnyNode | undefined): string | undefined {
   return node?.type === "Literal" && Predicate.isString(node.value) ? node.value : undefined;
@@ -43,16 +33,7 @@ function literalText(node: AnyNode | undefined): string | undefined {
 // as `_`). Only discovery arguments get that leniency; tool-name identity elsewhere stays exact.
 function looseMcpTarget(matches: (name: string) => boolean) {
   return (value: string | undefined) =>
-    value !== undefined &&
-    matches(
-      Fn.pipe(
-        value,
-        Str.trim,
-        Str.replaceAll(/[./]/g, "__"),
-        Str.replaceAll(/[^A-Za-z0-9_]/g, "_"),
-        Str.toLowerCase,
-      ),
-    );
+    value !== undefined && matches(Fn.pipe(value, Str.trim, Str.replaceAll(/[./]/g, "__"), Str.replaceAll(/[^A-Za-z0-9_]/g, "_"), Str.toLowerCase));
 }
 
 const mcpNamespace = looseMcpTarget(isNativeMcpNamespaced);
@@ -64,13 +45,7 @@ function objectNamespace(node: AnyNode | null | undefined): string | undefined {
   let namespace: string | undefined;
   let seen = false;
   for (const property of node.properties) {
-    if (
-      property.type !== "Property" ||
-      property.computed ||
-      property.method ||
-      property.kind !== "init"
-    )
-      return undefined;
+    if (property.type !== "Property" || property.computed || property.method || property.kind !== "init") return undefined;
     const key = property.key.type === "Identifier" ? property.key.name : literalText(property.key);
     if (key !== "namespace") continue;
     if (seen) return undefined;
@@ -84,15 +59,11 @@ type ArgumentNode = Expression | SpreadElement | null;
 
 /** `api()` arguments as Pi reads them: array-literal arguments are flattened one level. */
 function apiEntries(call: CallExpression): readonly ArgumentNode[] {
-  return Arr.flatMap(call.arguments, (arg): readonly ArgumentNode[] =>
-    arg.type === "ArrayExpression" ? arg.elements : [arg],
-  );
+  return Arr.flatMap(call.arguments, (arg): readonly ArgumentNode[] => (arg.type === "ArrayExpression" ? arg.elements : [arg]));
 }
 
 function apiEntryTargetsMcp(entry: ArgumentNode): boolean {
-  return entry?.type === "ObjectExpression"
-    ? mcpNamespace(objectNamespace(entry))
-    : mcpName(literalText(entry ?? undefined));
+  return entry?.type === "ObjectExpression" ? mcpNamespace(objectNamespace(entry)) : mcpName(literalText(entry ?? undefined));
 }
 
 const plumbingGlobals: ReadonlySet<string> = new Set(["console", "Promise"]);
@@ -106,20 +77,18 @@ function memberName(member: MemberExpression): string | undefined {
   return member.property.type === "Identifier" ? member.property.name : undefined;
 }
 
-function globalThisBindings(member: MemberExpression): readonly string[] {
-  const name = memberName(member);
-  if (name) return [name];
-  return member.computed ? [...helpers] : [];
-}
-
 function memberBindings(pattern: MemberExpression): readonly string[] {
-  const object = pattern.object;
+  const { object } = pattern;
+  if (isGlobalThis(object)) {
+    const name = memberName(pattern);
+    return name ? [name] : pattern.computed ? [...helpers] : [];
+  }
   if (object.type === "Identifier" && plumbingGlobals.has(object.name)) return [object.name];
   if (object.type === "MemberExpression" && isGlobalThis(object.object)) {
     const root = memberName(object);
     if (root !== undefined && plumbingGlobals.has(root)) return [root];
   }
-  return isGlobalThis(object) ? globalThisBindings(pattern) : [];
+  return [];
 }
 
 function bindings(pattern: Pattern | Expression): readonly string[] {
@@ -127,32 +96,19 @@ function bindings(pattern: Pattern | Expression): readonly string[] {
   if (pattern.type === "MemberExpression") return memberBindings(pattern);
   if (pattern.type === "AssignmentPattern") return bindings(pattern.left);
   if (pattern.type === "RestElement") return bindings(pattern.argument);
-  if (pattern.type === "ArrayPattern")
-    return Arr.flatMap(pattern.elements, (entry) => (entry ? bindings(entry) : []));
+  if (pattern.type === "ArrayPattern") return Arr.flatMap(pattern.elements, (entry) => (entry ? bindings(entry) : []));
   if (pattern.type === "ObjectPattern")
-    return Arr.flatMap(pattern.properties, (entry) =>
-      bindings(entry.type === "RestElement" ? entry.argument : entry.value),
-    );
+    return Arr.flatMap(pattern.properties, (entry) => bindings(entry.type === "RestElement" ? entry.argument : entry.value));
   return [];
 }
 
-function plumbing(call: CallExpression, shadowed: ReadonlySet<string>): boolean {
-  if (call.callee.type === "Identifier")
-    return call.callee.name === "text" && !shadowed.has("text");
-  if (
-    call.callee.type !== "MemberExpression" ||
-    call.callee.computed ||
-    call.callee.object.type !== "Identifier" ||
-    call.callee.property.type !== "Identifier"
-  )
-    return false;
-  const object = call.callee.object.name;
-  const method = call.callee.property.name;
-  return (
-    !shadowed.has(object) &&
-    ((object === "console" && ["log", "info", "warn", "error", "debug"].includes(method)) ||
-      (object === "Promise" && ["all", "allSettled"].includes(method)))
-  );
+function plumbing({ callee }: CallExpression, shadowed: ReadonlySet<string>): boolean {
+  if (callee.type === "Identifier") return callee.name === "text" && !shadowed.has("text");
+  if (callee.type !== "MemberExpression" || callee.computed) return false;
+  const { object, property } = callee;
+  if (object.type !== "Identifier" || property.type !== "Identifier" || shadowed.has(object.name)) return false;
+  if (object.name === "Promise") return ["all", "allSettled"].includes(property.name);
+  return object.name === "console" && ["log", "info", "warn", "error", "debug"].includes(property.name);
 }
 
 interface Frame {
@@ -161,16 +117,7 @@ interface Frame {
   readonly depth: number;
 }
 
-interface Inspection {
-  readonly calls: CallExpression[];
-  readonly shadowed: Set<string>;
-  exclusive: boolean;
-}
-
-const isFunction = (node: AnyNode) =>
-  node.type === "FunctionDeclaration" ||
-  node.type === "FunctionExpression" ||
-  node.type === "ArrowFunctionExpression";
+const isFunction = (node: AnyNode) => node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression";
 
 const nonExclusiveTypes: ReadonlySet<string> = new Set([
   "NewExpression",
@@ -200,37 +147,20 @@ function reassignedPatterns(node: AnyNode): readonly (Pattern | Expression)[] {
   if (node.type === "VariableDeclarator") return [node.id];
   if (node.type === "CatchClause" && node.param) return [node.param];
   if (node.type === "AssignmentExpression") return [node.left];
-  if (
-    node.type === "UpdateExpression" ||
-    (node.type === "UnaryExpression" && node.operator === "delete")
-  )
-    return [node.argument];
-  if (
-    (node.type === "ForInStatement" || node.type === "ForOfStatement") &&
-    node.left.type !== "VariableDeclaration"
-  )
-    return [node.left];
+  if (node.type === "UpdateExpression" || (node.type === "UnaryExpression" && node.operator === "delete")) return [node.argument];
+  if ((node.type === "ForInStatement" || node.type === "ForOfStatement") && node.left.type !== "VariableDeclaration") return [node.left];
   return [];
 }
 
 function recordShadowing(node: AnyNode, shadowed: Set<string>): void {
-  if (
-    (isFunction(node) || node.type === "ClassDeclaration" || node.type === "ClassExpression") &&
-    node.id?.name
-  )
-    shadowed.add(node.id.name);
-  for (const pattern of reassignedPatterns(node))
-    for (const binding of bindings(pattern)) shadowed.add(binding);
+  if ((isFunction(node) || node.type === "ClassDeclaration" || node.type === "ClassExpression") && node.id?.name) shadowed.add(node.id.name);
+  for (const pattern of reassignedPatterns(node)) for (const binding of bindings(pattern)) shadowed.add(binding);
 }
 
 function forbidden(node: AnyNode): boolean {
   if (node.type === "WithStatement") return true;
   if (node.type !== "CallExpression" && node.type !== "NewExpression") return false;
-  return (
-    node.callee.type === "Identifier" &&
-    (node.callee.name === "Function" ||
-      (node.type === "CallExpression" && node.callee.name === "eval"))
-  );
+  return node.callee.type === "Identifier" && (node.callee.name === "Function" || (node.type === "CallExpression" && node.callee.name === "eval"));
 }
 
 function breaksExclusivity(node: AnyNode): boolean {
@@ -238,42 +168,44 @@ function breaksExclusivity(node: AnyNode): boolean {
   return nonExclusiveTypes.has(node.type);
 }
 
-function inspect(program: AnyNode): Inspection | undefined {
-  const inspection: Inspection = { calls: [], shadowed: new Set(), exclusive: true };
-  const stack: Frame[] = [{ node: program, active: true, depth: 0 }];
+function classify(source: string): NativeDiscoveryIntent | undefined {
+  const calls: CallExpression[] = [];
+  const shadowed = new Set<string>();
+  let exclusive = true;
+  const stack: Frame[] = [{ node: parseProgram(source), active: true, depth: 0 }];
   let inspected = 0;
   for (let frame = stack.pop(); frame; frame = stack.pop()) {
     const { node, active, depth } = frame;
     if (++inspected > MAX_NODES || depth > MAX_DEPTH) return undefined;
     // Even inactive declarations can shadow helpers, but their calls aren't program intent.
-    recordShadowing(node, inspection.shadowed);
+    recordShadowing(node, shadowed);
     if (active) {
       if (forbidden(node)) return undefined;
-      if (node.type === "CallExpression") inspection.calls.push(node);
-      if (breaksExclusivity(node)) inspection.exclusive = false;
+      if (node.type === "CallExpression") calls.push(node);
+      if (breaksExclusivity(node)) exclusive = false;
     }
     const descend = active && !isFunction(node);
     for (const child of syntaxChildren(node)) {
-      const initializer =
-        node.type === "PropertyDefinition" && !node.static && child === node.value;
+      const initializer = node.type === "PropertyDefinition" && !node.static && child === node.value;
       stack.push({ node: child, active: descend && !initializer, depth: depth + 1 });
     }
   }
-  return inspection;
+  // Check calls only after collecting every binding, including later declarations.
+  let kind: NativeDiscoveryIntent["kind"] | undefined;
+  for (const call of calls) {
+    const helper = discoveryHelper(call, shadowed);
+    if (!helper) {
+      if (!plumbing(call, shadowed)) exclusive = false;
+    } else if (targetsMcp(call, helper)) kind = "mcp";
+    else kind ??= "tools";
+  }
+  return kind ? { kind, discoveryOnly: exclusive } : undefined;
 }
 
 function discoveryHelper(call: CallExpression, shadowed: ReadonlySet<string>): string | undefined {
-  if (
-    call.callee.type !== "Identifier" ||
-    !helpers.has(call.callee.name) ||
-    shadowed.has(call.callee.name) ||
-    call.optional
-  )
-    return undefined;
+  if (call.callee.type !== "Identifier" || !helpers.has(call.callee.name) || shadowed.has(call.callee.name) || call.optional) return undefined;
   const entries = call.callee.name === "api" ? apiEntries(call) : call.arguments;
-  return Arr.some(entries, (entry) => entry?.type === "SpreadElement")
-    ? undefined
-    : call.callee.name;
+  return Arr.some(entries, (entry) => entry?.type === "SpreadElement") ? undefined : call.callee.name;
 }
 
 function targetsMcp(call: CallExpression, helper: string): boolean {
@@ -283,42 +215,14 @@ function targetsMcp(call: CallExpression, helper: string): boolean {
   return helper === "describeNamespace" ? mcpNamespace(name) : mcpName(name);
 }
 
-function discoveryIntent(inspection: Inspection): NativeDiscoveryIntent | undefined {
-  let kind: NativeDiscoveryIntent["kind"] | undefined;
-  let exclusive = inspection.exclusive;
-  for (const call of inspection.calls) {
-    const helper = discoveryHelper(call, inspection.shadowed);
-    if (helper === undefined) {
-      if (!plumbing(call, inspection.shadowed)) exclusive = false;
-      continue;
-    }
-    if (targetsMcp(call, helper)) kind = "mcp";
-    else kind ??= "tools";
-  }
-  return kind ? { kind, discoveryOnly: exclusive } : undefined;
-}
-
-function classify(source: string): NativeDiscoveryIntent | undefined {
-  const inspection = inspect(parseProgram(source));
-  return inspection && discoveryIntent(inspection);
-}
-
 export function createNativeDiscoveryProjector(): NativeDiscoveryProjector {
-  let previous: string | undefined;
-  let intent: NativeDiscoveryIntent | undefined;
+  const cached = lastDraw((source: string) => invokeHostCallback(() => classify(source), undefined));
   return (args) => {
     const source = ownSource(args, "code");
-    if (source === undefined) return undefined;
-    if (source !== previous) {
-      previous = source;
-      intent = invokeHostCallback(() => classify(source), undefined);
-    }
-    return intent;
+    return source === undefined ? undefined : cached.render(source);
   };
 }
 
-export function nativeDiscoveryLabel(
-  intent: NativeDiscoveryIntent | undefined,
-): string | undefined {
+export function nativeDiscoveryLabel(intent: NativeDiscoveryIntent | undefined): string | undefined {
   return intent ? (intent.kind === "mcp" ? "MCP discovery" : "tool discovery") : undefined;
 }

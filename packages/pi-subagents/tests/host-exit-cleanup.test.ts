@@ -19,12 +19,10 @@ const hostScript = fileURLToPath(new URL("./fixtures/abrupt-exit-host.ts", impor
 
 const groupGone = (pid: number) => pollUntil(() => signalProcessGroup(pid, 0) === "absent");
 
-const killGroupAfterward = (pid: number) =>
-  Effect.addFinalizer(() => Effect.sync(() => signalProcessGroup(pid, "SIGKILL")));
+const killGroupAfterward = (pid: number) => Effect.addFinalizer(() => Effect.sync(() => signalProcessGroup(pid, "SIGKILL")));
 
 // The host-exit guard holds one process `exit` listener exactly while any group is guarded.
-const exitListenersReach = (expected: number) =>
-  pollUntil(() => process.listenerCount("exit") === expected);
+const exitListenersReach = (expected: number) => pollUntil(() => process.listenerCount("exit") === expected);
 
 const openShell = (script: string) =>
   Effect.gen(function* () {
@@ -51,10 +49,7 @@ describe("host exit cleanup", () => {
         // loaded machine.
         const host = yield* spawnIpcChild(hostScript, [agentDirectory], { timeout: "100 seconds" });
         yield* host.wait("ready");
-        const announced = findOrUndefined(
-          Arr.filter(host.messages, Predicate.isString),
-          (message) => Fn.pipe(message, Str.startsWith("group:")),
-        );
+        const announced = findOrUndefined(Arr.filter(host.messages, Predicate.isString), (message) => Fn.pipe(message, Str.startsWith("group:")));
         assert(announced !== undefined);
         const pid = Number(Fn.pipe(announced, Str.slice("group:".length)));
         expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);

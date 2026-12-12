@@ -85,7 +85,5 @@ export interface GitCounter {
 }
 
 export function gitCounters(status: FooterGitStatus): GitCounter[] {
-  return Arr.flatMap(GIT_STATUS_PARTS, ([key, glyph, color]) =>
-    status[key] ? [{ text: `${glyph}${status[key]}`, color }] : [],
-  );
+  return Arr.flatMap(GIT_STATUS_PARTS, ([key, glyph, color]) => (status[key] ? [{ text: `${glyph}${status[key]}`, color }] : []));
 }

@@ -1,9 +1,5 @@
 import { initTheme, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import {
-  KeybindingsManager as TuiKeybindingsManager,
-  setKeybindings,
-  TUI_KEYBINDINGS,
-} from "@earendil-works/pi-tui";
+import { KeybindingsManager as TuiKeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -26,22 +22,13 @@ const harness = (options: { readonly trusted?: boolean; readonly started?: boole
   const write = vi.fn<TaskSettingsActions["write"]>(() => Promise.resolve());
   const read = vi.fn<TaskSettingsActions["read"]>(() => Promise.resolve({}));
   const command = taskSettingsSubcommand({
-    config: () =>
-      options.started === false
-        ? undefined
-        : { ...DEFAULT_BACKGROUND_TASK_CONFIG, shellPath: SPOOFED_SHELL },
+    config: () => (options.started === false ? undefined : { ...DEFAULT_BACKGROUND_TASK_CONFIG, shellPath: SPOOFED_SHELL }),
     captureAuthority: () => () => true,
     read,
     write,
   });
   const notify = vi.fn<ExtensionUIContext["notify"]>();
-  const ctx = extensionContextFixture({
-    cwd: "/project",
-    mode: "rpc",
-    hasUI: true,
-    isProjectTrusted: () => options.trusted ?? true,
-    ui: { notify },
-  });
+  const ctx = extensionContextFixture({ cwd: "/project", mode: "rpc", hasUI: true, isProjectTrusted: () => options.trusted ?? true, ui: { notify } });
   const run = (args: string) => Effect.promise(() => Promise.resolve(command.handler(args, ctx)));
   return { write, read, notify, run };
 };
@@ -55,12 +42,7 @@ const pickerHarness = (
   setKeybindings(new TuiKeybindingsManager(TUI_KEYBINDINGS));
   const write = vi.fn<TaskSettingsActions["write"]>(() => Promise.resolve());
   const notify = vi.fn<ExtensionUIContext["notify"]>();
-  const command = taskSettingsSubcommand({
-    config: () => DEFAULT_BACKGROUND_TASK_CONFIG,
-    captureAuthority,
-    read,
-    write,
-  });
+  const command = taskSettingsSubcommand({ config: () => DEFAULT_BACKGROUND_TASK_CONFIG, captureAuthority, read, write });
   const host = fakeCustomSurfaceHost();
   const ctx = extensionContextFixture({
     cwd: "/project",
@@ -85,16 +67,12 @@ const pickerHarness = (
     /** The first screen row that starts with `label`, whether or not the cursor is on it. */
     line: (label: string) =>
       Fn.pipe(
-        Arr.findFirst(Str.split(screen(), "\n"), (entry) =>
-          Fn.pipe(Str.trim(Fn.pipe(entry, Str.replace(/^›/u, ""))), Str.startsWith(label)),
-        ),
+        Arr.findFirst(Str.split(screen(), "\n"), (entry) => Fn.pipe(Str.trim(Fn.pipe(entry, Str.replace(/^›/u, ""))), Str.startsWith(label))),
         Option.getOrElse(() => ""),
       ),
     /** Steps down a row's choices to `value`: the list leads with its inherit choice. */
     stepsTo: (id: string, value: string) =>
-      Option.getOrThrow(
-        Arr.findFirst(BACKGROUND_TASK_SETTINGS, (setting) => setting.id === id),
-      ).values.indexOf(value) + 1,
+      Option.getOrThrow(Arr.findFirst(BACKGROUND_TASK_SETTINGS, (setting) => setting.id === id)).values.indexOf(value) + 1,
     opened,
     open,
     close: () => input("\u001b"),
@@ -135,10 +113,7 @@ describe("/tasks settings", () => {
       yield* untrusted.run("project maxRunning 4");
       yield* untrusted.run("project maxRunning inherit");
       expect(untrusted.write).not.toHaveBeenCalled();
-      expect(Arr.map(untrusted.notify.mock.calls, ([, level]) => level)).toEqual([
-        "warning",
-        "warning",
-      ]);
+      expect(Arr.map(untrusted.notify.mock.calls, ([, level]) => level)).toEqual(["warning", "warning"]);
     }),
   );
 
@@ -148,9 +123,7 @@ describe("/tasks settings", () => {
       const cap = BACKGROUND_TASK_FIELD_BOUNDS.maxWaitSeconds;
       yield* h.run(`maxWaitSeconds ${cap}`);
       yield* h.run(`maxWaitSeconds ${cap + 1}`);
-      expect(h.write.mock.calls).toEqual([
-        [{ cwd: "/project", scope: "global" }, "maxWaitSeconds", cap],
-      ]);
+      expect(h.write.mock.calls).toEqual([[{ cwd: "/project", scope: "global" }, "maxWaitSeconds", cap]]);
       expect(h.notify).toHaveBeenLastCalledWith(expect.any(String), "warning");
     }),
   );
@@ -158,16 +131,12 @@ describe("/tasks settings", () => {
   it.effect("accepts byte sizes with binary unit suffixes in any case", () =>
     Effect.gen(function* () {
       const h = harness();
-      for (const value of ["262144", "256k", "256KiB", "1MiB", "1.5m", "4mb"])
-        yield* h.run(`logBufferBytesPerTask ${value}`);
+      for (const value of ["262144", "256k", "256KiB", "1MiB", "1.5m", "4mb"]) yield* h.run(`logBufferBytesPerTask ${value}`);
       yield* h.run("project totalLogBufferBytes 8M");
-      expect(Arr.map(h.write.mock.calls, ([, , value]) => value)).toEqual([
-        262_144, 262_144, 262_144, 1_048_576, 1_572_864, 4_194_304, 8_388_608,
-      ]);
+      expect(Arr.map(h.write.mock.calls, ([, , value]) => value)).toEqual([262_144, 262_144, 262_144, 1_048_576, 1_572_864, 4_194_304, 8_388_608]);
       expect(Arr.filter(h.notify.mock.calls, ([, level]) => level === "warning")).toEqual([]);
 
-      for (const value of ["1.5", "0.1k", "10x", "8MiB", "-1k", "k"])
-        yield* h.run(`logBufferBytesPerTask ${value}`);
+      for (const value of ["1.5", "0.1k", "10x", "8MiB", "-1k", "k"]) yield* h.run(`logBufferBytesPerTask ${value}`);
       expect(h.write).toHaveBeenCalledTimes(7);
       expect(Arr.filter(h.notify.mock.calls, ([, level]) => level === "warning")).toHaveLength(6);
     }),
@@ -190,8 +159,7 @@ describe("/tasks settings", () => {
       ]);
       expect(Arr.filter(h.notify.mock.calls, ([, level]) => level === "warning")).toEqual([]);
 
-      for (const value of ["1.5s", "500ms", "2x", "-1s", "1d"])
-        yield* h.run(`maxWaitSeconds ${value}`);
+      for (const value of ["1.5s", "500ms", "2x", "-1s", "1d"]) yield* h.run(`maxWaitSeconds ${value}`);
       yield* h.run("stopGraceMs 31s");
       expect(h.write).toHaveBeenCalledTimes(8);
       expect(Arr.filter(h.notify.mock.calls, ([, level]) => level === "warning")).toHaveLength(6);
@@ -199,9 +167,7 @@ describe("/tasks settings", () => {
   );
 
   it("shows a wait in the whole seconds its command accepts back", () => {
-    const wait = Option.getOrThrow(
-      Arr.findFirst(BACKGROUND_TASK_SETTINGS, (setting) => setting.id === "maxWaitSeconds"),
-    );
+    const wait = Option.getOrThrow(Arr.findFirst(BACKGROUND_TASK_SETTINGS, (setting) => setting.id === "maxWaitSeconds"));
     for (const seconds of [0, 1, 30, 59, 60, 90, 3_600]) {
       const shown = formatSettingValue("seconds", seconds);
       expect(shown).not.toMatch(/ms$/u);
@@ -221,9 +187,7 @@ describe("/tasks settings", () => {
       h.input("k");
       h.input("\r");
       yield* macrotask;
-      expect(
-        Arr.map(h.write.mock.calls, ([location, id, value]) => [location.scope, id, value]),
-      ).toEqual([["global", "logBufferBytesPerTask", 1_048_576]]);
+      expect(Arr.map(h.write.mock.calls, ([location, id, value]) => [location.scope, id, value])).toEqual([["global", "logBufferBytesPerTask", 1_048_576]]);
       h.input("\u001b");
       h.close();
       yield* Effect.promise(() => h.opened);
@@ -243,9 +207,7 @@ describe("/tasks settings", () => {
         const shellLines = Arr.filter(lines, (line) => Fn.pipe(line, Str.includes("/bin/")));
         expect(shellLines).toHaveLength(1);
         expect(shellLines[0]).toContain("shellPath");
-        expect(
-          Arr.some(lines, (line) => Fn.pipe(Str.trimStart(line), Str.startsWith("spoof"))),
-        ).toBe(false);
+        expect(Arr.some(lines, (line) => Fn.pipe(Str.trimStart(line), Str.startsWith("spoof")))).toBe(false);
       }
       expect(h.write).not.toHaveBeenCalled();
     }),
@@ -255,19 +217,8 @@ describe("/tasks settings", () => {
     Effect.gen(function* () {
       const h = harness();
       const path = "/project/.pi/extensions/pi-background-task.json";
-      h.write.mockImplementationOnce(() =>
-        Promise.reject(
-          BackgroundTaskConfigError.make({ operation: "write", path, message: "Unable to write." }),
-        ),
-      );
-      h.write.mockImplementationOnce(() =>
-        Promise.reject(
-          Object.assign(new Error(`EACCES: permission denied, open '${path}'`), {
-            code: "EACCES",
-            path,
-          }),
-        ),
-      );
+      h.write.mockImplementationOnce(() => Promise.reject(BackgroundTaskConfigError.make({ operation: "write", path, message: "Unable to write." })));
+      h.write.mockImplementationOnce(() => Promise.reject(Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: "EACCES", path })));
       yield* h.run("project maxRunning 16");
       yield* h.run("project maxRunning 16");
       const errors = Arr.filter(h.notify.mock.calls, ([, level]) => level === "error");
@@ -292,9 +243,7 @@ describe("/tasks settings", () => {
 
   it.effect("choosing a row's inherited value removes the scope's own value", () =>
     Effect.gen(function* () {
-      const h = pickerHarness(true, (location) =>
-        Promise.resolve(location.scope === "global" ? { enabled: false } : {}),
-      );
+      const h = pickerHarness(true, (location) => Promise.resolve(location.scope === "global" ? { enabled: false } : {}));
       yield* macrotask;
       expect(h.isOpen()).toBe(true);
       // The Global group's first row shows its own `off`; its list offers the inherited default,
@@ -304,129 +253,111 @@ describe("/tasks settings", () => {
       h.input("j");
       h.input("\r");
       yield* macrotask;
-      expect(
-        Arr.map(h.write.mock.calls, ([location, id, value]) => [location.scope, id, value]),
-      ).toEqual([["global", "enabled", undefined]]);
+      expect(Arr.map(h.write.mock.calls, ([location, id, value]) => [location.scope, id, value])).toEqual([["global", "enabled", undefined]]);
       h.input("\u001b");
       h.close();
       yield* Effect.promise(() => h.opened);
     }),
   );
 
-  it.effect(
-    "a global save shows at once in the project's inherited rows, choices, and summary",
-    () =>
-      Effect.gen(function* () {
-        const h = pickerHarness(true);
-        yield* macrotask;
-        expect(h.isOpen()).toBe(true);
-        const { line } = h;
-        const steps = h.stepsTo("maxRunning", "16");
-        expect(steps).toBeGreaterThan(0);
-        // Global's running limit, from inherited 8 to 16.
-        h.input("\r");
-        h.input("j");
-        h.input("\r");
-        for (const _ of Arr.range(1, steps)) h.input("j");
-        h.input("\r");
-        yield* macrotask;
-        expect(h.write).toHaveBeenLastCalledWith(
-          { cwd: "/project", scope: "global" },
-          "maxRunning",
-          16,
-        );
-        h.input("\u001b");
-        expect(line("Project")).toContain("16 running");
-        // The project row inherits the new value, and its choices lead with it.
-        h.input("j");
-        h.input("\r");
-        expect(line("Running at once")).toContain("inherit (16)");
-        h.input("j");
-        h.input("\r");
-        expect(line("(•)")).toContain("inherit (16)");
-        h.input("\u001b");
-        h.input("\u001b");
-        // Restoring Global's inheritance shows the default again everywhere.
-        h.input("k");
-        h.input("\r");
-        h.input("j");
-        h.input("\r");
-        for (const _ of Arr.range(1, steps)) h.input("k");
-        h.input("\r");
-        yield* macrotask;
-        expect(h.write).toHaveBeenLastCalledWith(
-          { cwd: "/project", scope: "global" },
-          "maxRunning",
-          undefined,
-        );
-        h.input("\u001b");
-        expect(line("Global")).toContain("8 running");
-        expect(line("Project")).toContain("8 running");
-        h.input("j");
-        h.input("\r");
-        expect(line("Running at once")).toContain("inherit (8)");
-        h.input("\u001b");
-        h.close();
-        yield* Effect.promise(() => h.opened);
-      }),
+  it.effect("a global save shows at once in the project's inherited rows, choices, and summary", () =>
+    Effect.gen(function* () {
+      const h = pickerHarness(true);
+      yield* macrotask;
+      expect(h.isOpen()).toBe(true);
+      const { line } = h;
+      const steps = h.stepsTo("maxRunning", "16");
+      expect(steps).toBeGreaterThan(0);
+      // Global's running limit, from inherited 8 to 16.
+      h.input("\r");
+      h.input("j");
+      h.input("\r");
+      for (const _ of Arr.range(1, steps)) h.input("j");
+      h.input("\r");
+      yield* macrotask;
+      expect(h.write).toHaveBeenLastCalledWith({ cwd: "/project", scope: "global" }, "maxRunning", 16);
+      h.input("\u001b");
+      expect(line("Project")).toContain("16 running");
+      // The project row inherits the new value, and its choices lead with it.
+      h.input("j");
+      h.input("\r");
+      expect(line("Running at once")).toContain("inherit (16)");
+      h.input("j");
+      h.input("\r");
+      expect(line("(•)")).toContain("inherit (16)");
+      h.input("\u001b");
+      h.input("\u001b");
+      // Restoring Global's inheritance shows the default again everywhere.
+      h.input("k");
+      h.input("\r");
+      h.input("j");
+      h.input("\r");
+      for (const _ of Arr.range(1, steps)) h.input("k");
+      h.input("\r");
+      yield* macrotask;
+      expect(h.write).toHaveBeenLastCalledWith({ cwd: "/project", scope: "global" }, "maxRunning", undefined);
+      h.input("\u001b");
+      expect(line("Global")).toContain("8 running");
+      expect(line("Project")).toContain("8 running");
+      h.input("j");
+      h.input("\r");
+      expect(line("Running at once")).toContain("inherit (8)");
+      h.input("\u001b");
+      h.close();
+      yield* Effect.promise(() => h.opened);
+    }),
   );
 
-  it.effect(
-    "a global save that settles after the project group opens updates its rows and open choices",
-    () =>
-      Effect.gen(function* () {
-        const h = pickerHarness(true);
-        yield* macrotask;
-        expect(h.isOpen()).toBe(true);
-        const { line } = h;
-        const cursor = () =>
-          Fn.pipe(
-            Arr.findFirst(Str.split(h.screen(), "\n"), (entry) =>
-              Fn.pipe(Str.trim(entry), Str.startsWith("›")),
-            ),
-            Option.getOrElse(() => ""),
-          );
-        const steps = h.stepsTo("maxRunning", "16");
-        const written = deferredPromise();
-        const landed = deferredPromise();
-        h.write.mockImplementationOnce(() => {
-          written.resolve();
-          return landed.promise;
-        });
-        // Global's running limit to 16, still being written when Project opens.
-        h.input("\r");
-        h.input("j");
-        h.input("\r");
-        for (const _ of Arr.range(1, steps)) h.input("j");
-        h.input("\r");
-        yield* Effect.promise(() => written.promise);
-        h.input("\u001b");
-        h.input("j");
-        h.input("\r");
-        h.input("j");
-        expect(line("Running at once")).toContain("inherit (8)");
-        // Project's choice list is open on its inherit choice when Global's write lands.
-        h.input("\r");
-        expect(cursor()).toContain("inherit (8)");
-        landed.resolve();
-        yield* macrotask;
-        expect(line("(•)")).toContain("inherit (16)");
-        expect(cursor()).toContain("inherit (16)");
-        h.input("\u001b");
-        expect(line("Running at once")).toContain("inherit (16)");
-        expect(cursor()).toContain("Running at once");
-        h.input("\u001b");
-        expect(line("Project")).toContain("16 running");
-        h.close();
-        yield* Effect.promise(() => h.opened);
-      }),
+  it.effect("a global save that settles after the project group opens updates its rows and open choices", () =>
+    Effect.gen(function* () {
+      const h = pickerHarness(true);
+      yield* macrotask;
+      expect(h.isOpen()).toBe(true);
+      const { line } = h;
+      const cursor = () =>
+        Fn.pipe(
+          Arr.findFirst(Str.split(h.screen(), "\n"), (entry) => Fn.pipe(Str.trim(entry), Str.startsWith("›"))),
+          Option.getOrElse(() => ""),
+        );
+      const steps = h.stepsTo("maxRunning", "16");
+      const written = deferredPromise();
+      const landed = deferredPromise();
+      h.write.mockImplementationOnce(() => {
+        written.resolve();
+        return landed.promise;
+      });
+      // Global's running limit to 16, still being written when Project opens.
+      h.input("\r");
+      h.input("j");
+      h.input("\r");
+      for (const _ of Arr.range(1, steps)) h.input("j");
+      h.input("\r");
+      yield* Effect.promise(() => written.promise);
+      h.input("\u001b");
+      h.input("j");
+      h.input("\r");
+      h.input("j");
+      expect(line("Running at once")).toContain("inherit (8)");
+      // Project's choice list is open on its inherit choice when Global's write lands.
+      h.input("\r");
+      expect(cursor()).toContain("inherit (8)");
+      landed.resolve();
+      yield* macrotask;
+      expect(line("(•)")).toContain("inherit (16)");
+      expect(cursor()).toContain("inherit (16)");
+      h.input("\u001b");
+      expect(line("Running at once")).toContain("inherit (16)");
+      expect(cursor()).toContain("Running at once");
+      h.input("\u001b");
+      expect(line("Project")).toContain("16 running");
+      h.close();
+      yield* Effect.promise(() => h.opened);
+    }),
   );
 
   it.effect("a scope's summary resolves the values it inherits", () =>
     Effect.gen(function* () {
-      const h = pickerHarness(true, (location) =>
-        Promise.resolve(location.scope === "global" ? { maxRunning: 16 } : {}),
-      );
+      const h = pickerHarness(true, (location) => Promise.resolve(location.scope === "global" ? { maxRunning: 16 } : {}));
       yield* macrotask;
       expect(h.isOpen()).toBe(true);
       // The project sets nothing, so it reads the global count rather than a bare `inherit`.
@@ -443,9 +374,7 @@ describe("/tasks settings", () => {
       const path = "/project/.pi/extensions/pi-background-task.json";
       const h = pickerHarness(true, (location) =>
         location.scope === "project"
-          ? Promise.reject(
-              BackgroundTaskConfigError.make({ operation: "read", path, message: "Unreadable." }),
-            )
+          ? Promise.reject(BackgroundTaskConfigError.make({ operation: "read", path, message: "Unreadable." }))
           : Promise.resolve({}),
       );
       yield* macrotask;

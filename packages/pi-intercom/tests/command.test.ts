@@ -1,10 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import {
-  deferredPromise,
-  extensionContextFixture,
-  recordingExtensionHost,
-} from "pi-cosmic-core/testing";
+import { deferredPromise, extensionContextFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { describe, expect, it, vi } from "vitest";
 import { listReport, registerIntercomCommand } from "../src/command.ts";
 import { contractEnvelope, SESSION_TOOL, type SessionListContract } from "../src/tools/contract.ts";
@@ -50,8 +46,7 @@ it.each(["result", "failure"])("drops a late list %s after replacement", (outcom
 });
 
 describe("/intercom list example", () => {
-  const mentions = (names: ReadonlyArray<string>, word: string) =>
-    Str.split(listReport(listing(names)), word).length - 1;
+  const mentions = (names: ReadonlyArray<string>, word: string) => Str.split(listReport(listing(names)), word).length - 1;
 
   it("names a listed session the user could type", () => {
     // Once in the list and once in the example.
@@ -71,11 +66,7 @@ describe("/intercom list example", () => {
     expect(report).toContain("api");
     expect(report).not.toMatch(/ask|message/iu);
 
-    const busy = Arr.map(listing(["frontend"]).sessions, (session) => ({
-      ...session,
-      sessionId: "other",
-      state: "busy" as const,
-    }));
+    const busy = Arr.map(listing(["frontend"]).sessions, (session) => ({ ...session, sessionId: "other", state: "busy" as const }));
     const mixed = listReport({ ...result, sessions: [...sessions, ...busy] });
     expect(Str.split(mixed, "frontend").length - 1).toBe(2);
     expect(Str.split(mixed, "api").length - 1).toBe(1);

@@ -4,15 +4,8 @@ import * as Predicate from "effect/Predicate";
 import type { SubagentRunView } from "../src/run/model.ts";
 import { awaitDetails, compactToolDetails, startDetails } from "../src/tools/details.ts";
 import { compactRunIssues } from "../src/tools/compact-run-issues.ts";
-import {
-  SUBAGENT_CARD_DETAILS_VERSION,
-  type SubagentRunCard,
-  type SubagentStartEntry,
-} from "../src/tools/details-schema.ts";
-import {
-  decodeCompactToolDetails,
-  decodeStartAwaitCardDetails,
-} from "../src/tools/details-decode.ts";
+import { SUBAGENT_CARD_DETAILS_VERSION, type SubagentRunCard, type SubagentStartEntry } from "../src/tools/details-schema.ts";
+import { decodeCompactToolDetails, decodeStartAwaitCardDetails } from "../src/tools/details-decode.ts";
 import { runIdFixture, view } from "./fixtures/run-view.ts";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
@@ -29,14 +22,7 @@ const run = (index = 1, cost?: number): SubagentRunView =>
       routeSource: "session",
       candidateIndex: 1,
       reason: "Selected in configured order.",
-      skippedCandidates: [
-        {
-          candidateIndex: 0,
-          candidate: { model: "first", effort: "high" },
-          code: "unavailable",
-          reason: "Unavailable.",
-        },
-      ],
+      skippedCandidates: [{ candidateIndex: 0, candidate: { model: "first", effort: "high" }, code: "unavailable", reason: "Unavailable." }],
     },
     nextCandidate: { model: "private/next-model", effort: "high" },
     cwd: "/private/project",
@@ -50,20 +36,10 @@ const run = (index = 1, cost?: number): SubagentRunView =>
     question: { requestId: "private-question", message: "May I continue?" },
     sessionEvents: [{ type: "assistant", text: "private transcript", createdAt: 2 }],
     finalText: `Report ${index}: ${Fn.pipe("x", Str.repeat(32_000))}`,
-    usage: {
-      input: 1,
-      output: 1,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 2,
-      ...(cost !== undefined && { cost }),
-    },
+    usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, ...(cost !== undefined && { cost }) },
   });
 
-const startedEntry = (
-  index = 0,
-  name = "review",
-): Extract<SubagentStartEntry, { readonly status: "started" }> => ({
+const startedEntry = (index = 0, name = "review"): Extract<SubagentStartEntry, { readonly status: "started" }> => ({
   index,
   name,
   profile: "reviewer",
@@ -77,10 +53,7 @@ const startedEntry = (
 });
 
 // Long route provenance makes twelve bounded cards exceed the persisted bound before condensing.
-const oversizedBatch = (
-  base: SubagentRunView,
-  overrides: Partial<SubagentRunView> = {},
-): ReadonlyArray<SubagentRunView> =>
+const oversizedBatch = (base: SubagentRunView, overrides: Partial<SubagentRunView> = {}): ReadonlyArray<SubagentRunView> =>
   Array.from({ length: 12 }, (_, index) => ({
     ...base,
     ...overrides,
@@ -91,10 +64,7 @@ const oversizedBatch = (
       ...base.selection,
       skippedCandidates: Array.from({ length: 8 }, (_skipped, skip) => ({
         candidateIndex: skip,
-        candidate: {
-          model: `candidate-${skip}-${Fn.pipe("c", Str.repeat(1_000))}`,
-          effort: "high",
-        },
+        candidate: { model: `candidate-${skip}-${Fn.pipe("c", Str.repeat(1_000))}`, effort: "high" },
         code: "unavailable",
         reason: Fn.pipe("r", Str.repeat(1_000)),
       })),
@@ -103,20 +73,10 @@ const oversizedBatch = (
 
 const clone = <Value>(value: Value): Value => structuredClone(value);
 
-const replaceAt = <Item, Next>(
-  items: ReadonlyArray<Item>,
-  index: number,
-  next: (item: Item) => Next,
-): Array<Item | Next> =>
+const replaceAt = <Item, Next>(items: ReadonlyArray<Item>, index: number, next: (item: Item) => Next): Array<Item | Next> =>
   Arr.map(items, (item, position) => (position === index ? next(item) : item));
 
-type FrozenJson =
-  | null
-  | boolean
-  | number
-  | string
-  | ReadonlyArray<FrozenJson>
-  | { readonly [key: string]: FrozenJson };
+type FrozenJson = null | boolean | number | string | ReadonlyArray<FrozenJson> | { readonly [key: string]: FrozenJson };
 
 const isDeeplyFrozen = (value: FrozenJson | undefined): boolean =>
   Object.isFrozen(value) &&
@@ -128,10 +88,7 @@ const awaitWire = () => clone(awaitDetails({ runs: [run()], awaitUntil: "all_fin
 
 describe("persisted subagent details version 2", () => {
   it("makes and decodes aggregate-bounded, deeply frozen private await cards", () => {
-    const details = awaitDetails({
-      runs: Array.from({ length: 12 }, (_, index) => run(index + 1)),
-      awaitUntil: "all_finished",
-    });
+    const details = awaitDetails({ runs: Array.from({ length: 12 }, (_, index) => run(index + 1)), awaitUntil: "all_finished" });
     const serialized = JSON.stringify(details);
 
     expect(details.version).toBe(SUBAGENT_CARD_DETAILS_VERSION);
@@ -164,27 +121,10 @@ describe("persisted subagent details version 2", () => {
   });
 
   it("persists awaited targets with bounded descendant context but never descendant reports", () => {
-    const target = {
-      ...run(1),
-      parentRunId: "root",
-      finalText: "Claimed target report.",
-    };
-    const child = {
-      ...run(2),
-      parentRunId: target.id,
-      finalText: "Unclaimed descendant report.",
-    };
-    const extraContext = Array.from({ length: 12 }, (_, index) => ({
-      ...run(index + 3),
-      parentRunId: target.id,
-      finalText: `Unclaimed context ${index}.`,
-    }));
-    const details = awaitDetails({
-      runs: [target],
-      contextRuns: [child, ...extraContext],
-      awaitedRunIds: [target.id],
-      awaitUntil: "all_finished",
-    });
+    const target = { ...run(1), parentRunId: "root", finalText: "Claimed target report." };
+    const child = { ...run(2), parentRunId: target.id, finalText: "Unclaimed descendant report." };
+    const extraContext = Array.from({ length: 12 }, (_, index) => ({ ...run(index + 3), parentRunId: target.id, finalText: `Unclaimed context ${index}.` }));
+    const details = awaitDetails({ runs: [target], contextRuns: [child, ...extraContext], awaitedRunIds: [target.id], awaitUntil: "all_finished" });
 
     expect(details.awaitedRunIds).toEqual([target.id]);
     expect(details.cards).toHaveLength(12);
@@ -194,13 +134,7 @@ describe("persisted subagent details version 2", () => {
     expect(details.contextOmitted).toBe(true);
     expect(JSON.stringify(details)).not.toContain("Unclaimed descendant report");
 
-    const forged = {
-      ...details,
-      cards: replaceAt(details.cards, 1, (card) => ({
-        ...card,
-        finalText: "Forged descendant report.",
-      })),
-    };
+    const forged = { ...details, cards: replaceAt(details.cards, 1, (card) => ({ ...card, finalText: "Forged descendant report." })) };
     expect(decodeStartAwaitCardDetails(forged)).toBeUndefined();
   });
   it("returns undefined for known throwing getters and proxies", () => {
@@ -225,34 +159,11 @@ describe("persisted subagent details version 2", () => {
     const awaitWireDetails = awaitWire();
     expect(decodeStartAwaitCardDetails({ ...awaitWireDetails, version: 1 })).toBeUndefined();
     expect(decodeStartAwaitCardDetails({ ...awaitWireDetails, version: 3 })).toBeUndefined();
-    expect(
-      decodeStartAwaitCardDetails({ ...awaitWireDetails, awaitedRunIds: ["missing-run"] }),
-    ).toBeUndefined();
+    expect(decodeStartAwaitCardDetails({ ...awaitWireDetails, awaitedRunIds: ["missing-run"] })).toBeUndefined();
     expect(decodeStartAwaitCardDetails({ ...awaitWireDetails, action: "start" })).toBeUndefined();
-    expect(
-      decodeStartAwaitCardDetails({
-        version: 2,
-        action: "await",
-        cards: [],
-      }),
-    ).toBeUndefined();
-    expect(
-      decodeStartAwaitCardDetails({
-        version: 2,
-        action: "await",
-        cards: [],
-        awaitUntil: "all_finished",
-        startEntries: [startedEntry()],
-      }),
-    ).toBeUndefined();
-    expect(
-      decodeStartAwaitCardDetails({
-        version: 2,
-        action: "start",
-        startEntries: [startedEntry()],
-        cards: [],
-      }),
-    ).toBeUndefined();
+    expect(decodeStartAwaitCardDetails({ version: 2, action: "await", cards: [] })).toBeUndefined();
+    expect(decodeStartAwaitCardDetails({ version: 2, action: "await", cards: [], awaitUntil: "all_finished", startEntries: [startedEntry()] })).toBeUndefined();
+    expect(decodeStartAwaitCardDetails({ version: 2, action: "start", startEntries: [startedEntry()], cards: [] })).toBeUndefined();
     expect(decodeStartAwaitCardDetails(null)).toBeUndefined();
     expect(decodeStartAwaitCardDetails([])).toBeUndefined();
   });
@@ -275,21 +186,11 @@ describe("persisted subagent details version 2", () => {
       { outcome: { status: "proposal", changedFileCount: 3, uncapturedFileCount: 1 } },
       {
         outcome: { status: "proposal", changedFileCount: 2, diffStat },
-        condensed: {
-          status: "proposal",
-          changedFileCount: 2,
-          diffStat: { ...diffStat, files: [] },
-        },
+        condensed: { status: "proposal", changedFileCount: 2, diffStat: { ...diffStat, files: [] } },
       },
     ];
     for (const { outcome, condensed = outcome } of outcomes) {
-      const writer: SubagentRunView = {
-        ...run(),
-        writeIntent: "writer",
-        writerWorkspaceMode: "worktree",
-        workspaceId: "ws-1",
-        workspaceOutcome: outcome,
-      };
+      const writer: SubagentRunView = { ...run(), writeIntent: "writer", writerWorkspaceMode: "worktree", workspaceId: "ws-1", workspaceOutcome: outcome };
       const persisted = Arr.map([[writer], oversizedBatch(writer)], (runs) => {
         const decoded = decodeCompactToolDetails(compactToolDetails({ action: "stop", runs }));
         return decoded && runCards(decoded)[0]?.workspaceOutcome;
@@ -301,8 +202,7 @@ describe("persisted subagent details version 2", () => {
 
 const writerRun = (): SubagentRunView => ({ ...run(), writeIntent: "writer" });
 
-const runCards = (details: ReturnType<typeof compactToolDetails>) =>
-  details.action === "models" ? [] : details.cards;
+const runCards = (details: ReturnType<typeof compactToolDetails>) => (details.action === "models" ? [] : details.cards);
 
 /** A launch admitted and then failed, with a saved failure and a long warning. */
 const failedAdmittedStart = (index: number) => ({
@@ -312,26 +212,17 @@ const failedAdmittedStart = (index: number) => ({
   admittedRun: {
     runId: `agent-admitted-${index}`,
     cleanupDisposition: "confirmed" as const,
-    failureFile: {
-      path: `/agent/subagent-reports/${Fn.pipe("p", Str.repeat(300))}-${index}-failure.md`,
-      chars: 9_000,
-      lines: 12,
-      complete: true,
-    },
+    failureFile: { path: `/agent/subagent-reports/${Fn.pipe("p", Str.repeat(300))}-${index}-failure.md`, chars: 9_000, lines: 12, complete: true },
     warning: `System warning: ${Fn.pipe("w", Str.repeat(600))}`,
   },
 });
 
-const startRunIds = (items: ReadonlyArray<SubagentStartEntry>) =>
-  Arr.map(items, (entry) => (entry.status === "started" ? entry.runId : undefined));
+const startRunIds = (items: ReadonlyArray<SubagentStartEntry>) => Arr.map(items, (entry) => (entry.status === "started" ? entry.runId : undefined));
 
 const issueMessages = (cards: ReadonlyArray<SubagentRunCard>) =>
   new Map(
     Arr.map(
-      Arr.filter(
-        compactRunIssues(cards),
-        (issue) => !Fn.pipe(issue.code, Str.endsWith(":selection-skipped")),
-      ),
+      Arr.filter(compactRunIssues(cards), (issue) => !Fn.pipe(issue.code, Str.endsWith(":selection-skipped"))),
       (issue) => [issue.code, issue.message],
     ),
   );
@@ -339,20 +230,12 @@ const issueMessages = (cards: ReadonlyArray<SubagentRunCard>) =>
 describe("persisted subagent detail fitting", () => {
   it("fits oversized batches within the bound and keeps IDs and recovery evidence", () => {
     const runs = oversizedBatch(writerRun(), {
-      cleanup: {
-        disposition: "quarantined",
-        recovery: "stop",
-        diagnostic: { phase: "process-group", code: "cleanup_unconfirmed", message: "Unconfirmed" },
-      },
+      cleanup: { disposition: "quarantined", recovery: "stop", diagnostic: { phase: "process-group", code: "cleanup_unconfirmed", message: "Unconfirmed" } },
       writerWorkspaceMode: "worktree",
       workspaceId: "ws-oversized",
     });
     for (const action of ["stop", "interrupt"] as const) {
-      const details = compactToolDetails({
-        action,
-        runs,
-        actionFailures: [{ id: "agent-missing", code: "not_found", message: "Run not found." }],
-      });
+      const details = compactToolDetails({ action, runs, actionFailures: [{ id: "agent-missing", code: "not_found", message: "Run not found." }] });
       expect(JSON.stringify(details).length).toBeLessThanOrEqual(48_000);
       expect(decodeCompactToolDetails(details)).toEqual(details);
       expect(details).toMatchObject({
@@ -375,11 +258,7 @@ describe("persisted subagent detail fitting", () => {
       for (const card of cards) {
         expect(card).toMatchObject({
           workspaceId: "ws-oversized",
-          cleanup: {
-            disposition: "quarantined",
-            recovery: "stop",
-            diagnostic: { phase: "process-group", code: "cleanup_unconfirmed" },
-          },
+          cleanup: { disposition: "quarantined", recovery: "stop", diagnostic: { phase: "process-group", code: "cleanup_unconfirmed" } },
         });
         expect(card.finalText).toBeUndefined();
       }
@@ -414,11 +293,8 @@ describe("persisted subagent detail fitting", () => {
     expect(decodeStartAwaitCardDetails(details)).toEqual(details);
     expect(startRunIds(details.startEntries)).toEqual(startRunIds(entries));
     assert(details.startFailures !== undefined);
-    expect(Arr.map(details.startFailures, (failure) => failure.admittedRun)).toEqual(
-      Arr.map(failures, (failure) => failure.admittedRun),
-    );
-    for (const entry of details.startEntries)
-      expect(entry.routeStatus === "selected" && entry.warning).toMatch(/^Route warning \d+: w/u);
+    expect(Arr.map(details.startFailures, (failure) => failure.admittedRun)).toEqual(Arr.map(failures, (failure) => failure.admittedRun));
+    for (const entry of details.startEntries) expect(entry.routeStatus === "selected" && entry.warning).toMatch(/^Route warning \d+: w/u);
   });
 
   it("keeps a failed start's saved failure and warning, and still fits a full batch of them", () => {
@@ -426,10 +302,7 @@ describe("persisted subagent detail fitting", () => {
       const { runId: _runId, ...selected } = startedEntry(index, `launch-${index}`);
       return { ...selected, status: "failed" };
     });
-    const one = startDetails({
-      startEntries: entries.slice(0, 1),
-      startFailures: [failedAdmittedStart(0)],
-    });
+    const one = startDetails({ startEntries: entries.slice(0, 1), startFailures: [failedAdmittedStart(0)] });
     const recovery = one.startFailures?.[0]?.admittedRun;
     expect(recovery?.failureFile).toEqual(failedAdmittedStart(0).admittedRun.failureFile);
     expect(recovery?.warning).toMatch(/^System warning: w/u);
@@ -437,9 +310,7 @@ describe("persisted subagent detail fitting", () => {
     const all = startDetails({ startEntries: entries, startFailures: failures });
     expect(JSON.stringify(all).length).toBeLessThanOrEqual(48_000);
     expect(decodeStartAwaitCardDetails(all)).toEqual(all);
-    expect(Arr.map(all.startFailures ?? [], (failure) => failure.admittedRun?.runId)).toEqual(
-      Arr.map(failures, (failure) => failure.admittedRun.runId),
-    );
+    expect(Arr.map(all.startFailures ?? [], (failure) => failure.admittedRun?.runId)).toEqual(Arr.map(failures, (failure) => failure.admittedRun.runId));
   });
 
   it("keeps collapsed issue messages when cards are condensed", () => {
@@ -452,9 +323,7 @@ describe("persisted subagent detail fitting", () => {
         warningSource: "child",
       }),
     );
-    const bounded = Arr.flatMap(runs, (item) =>
-      runCards(compactToolDetails({ action: "stop", runs: [item] })),
-    );
+    const bounded = Arr.flatMap(runs, (item) => runCards(compactToolDetails({ action: "stop", runs: [item] })));
     const details = compactToolDetails({ action: "stop", runs });
     expect(details.contentOmitted).toBe(true);
     const condensed = issueMessages(runCards(details));

@@ -2,19 +2,10 @@ import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import {
-  captureSessionHost,
-  invokeHostCallback,
-  isProjectTrusted,
-  notifyAtHostBoundary,
-} from "pi-cosmic-core/host-session";
+import { captureSessionHost, invokeHostCallback, isProjectTrusted, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { makePiManagedRuntime, type PiManagedRuntime } from "pi-cosmic-core/runtime";
 import { makePiSessionRuntimeSlot } from "pi-cosmic-core/runtime/session-runtime";
-import {
-  codePreviewApplicationLayer,
-  type CodePreviewApplication,
-  type CodePreviewRuntimeError,
-} from "../layer";
+import { codePreviewApplicationLayer, type CodePreviewApplication, type CodePreviewRuntimeError } from "../layer";
 import { registerCodePreviewsCommand } from "../commands/register";
 import { nextSettingsAdmission, type SettingsAdmission } from "../config/coordinator";
 import type { CodePreviewSettings } from "../config/schema";
@@ -33,12 +24,7 @@ import { registerWritePreviewTool } from "../tools/renderers/registration";
 import { getEnabledCodePreviewTools } from "../tools/selection";
 import { capturePreviewHostTools } from "../boundary/host-tool-renderers";
 import { answerToolRendererLookups } from "./renderer-lookup";
-import {
-  CodePreviewPresentationOwner,
-  createCodePreviewRendererLookup,
-  createCodePreviewRendererResolver,
-  publishPreviewToolStatuses,
-} from "./tool-renderers";
+import { CodePreviewPresentationOwner, createCodePreviewRendererLookup, createCodePreviewRendererResolver, publishPreviewToolStatuses } from "./tool-renderers";
 
 type CodePreviewRuntime = PiManagedRuntime<CodePreviewApplication, CodePreviewRuntimeError>;
 
@@ -59,10 +45,10 @@ function retirePresentation(input: SessionInput): void {
   if (input.capability) clearCodePreviewSessionCapability(input.capability);
 }
 
-class CodePreviewRendererRegistrationError extends Schema.TaggedError<
-  CodePreviewRendererRegistrationError,
-  { readonly brand: unique symbol }
->()("CodePreviewRendererRegistrationError", { message: Schema.String }) {}
+class CodePreviewRendererRegistrationError extends Schema.TaggedError<CodePreviewRendererRegistrationError, { readonly brand: unique symbol }>()(
+  "CodePreviewRendererRegistrationError",
+  { message: Schema.String },
+) {}
 
 export interface CodePreviewExtensionDependencies {
   readonly makeRuntime: (pi: ExtensionAPI) => CodePreviewRuntime;
@@ -71,32 +57,20 @@ export interface CodePreviewExtensionDependencies {
     cwd: string,
     projectTrusted: boolean,
   ) => Effect.Effect<CodePreviewSettings, never, CodePreviewSettingsService>;
-  readonly initializeSyntax: (
-    theme: string,
-  ) => Effect.Effect<void, never, CodePreviewSyntaxService>;
+  readonly initializeSyntax: (theme: string) => Effect.Effect<void, never, CodePreviewSyntaxService>;
   readonly registerCommands: typeof registerCodePreviewsCommand;
   readonly registerRenderers: typeof registerWritePreviewTool;
 }
 
 const defaultDependencies: CodePreviewExtensionDependencies = {
-  makeRuntime: (pi) =>
-    makePiManagedRuntime(pi, codePreviewApplicationLayer, {
-      agentDirectory: getAgentDir,
-      packageName: "pi-code-previews",
-    }),
-  loadSettings: (admission, cwd, projectTrusted) =>
-    CodePreviewSettingsService.use((service) =>
-      service.load(admission, { projectCwd: cwd, projectTrusted }),
-    ),
+  makeRuntime: (pi) => makePiManagedRuntime(pi, codePreviewApplicationLayer, { agentDirectory: getAgentDir, packageName: "pi-code-previews" }),
+  loadSettings: (admission, cwd, projectTrusted) => CodePreviewSettingsService.use((service) => service.load(admission, { projectCwd: cwd, projectTrusted })),
   initializeSyntax: (theme) => CodePreviewSyntaxService.use((service) => service.initialize(theme)),
   registerCommands: registerCodePreviewsCommand,
   registerRenderers: registerWritePreviewTool,
 };
 
-export function codePreviewsWithDependencies(
-  pi: ExtensionAPI,
-  dependencies: CodePreviewExtensionDependencies = defaultDependencies,
-): Promise<void> {
+export function codePreviewsWithDependencies(pi: ExtensionAPI, dependencies: CodePreviewExtensionDependencies = defaultDependencies): Promise<void> {
   const ownedTools = new Set<CodePreviewToolName>();
   const installedTools = new Set<CodePreviewToolName>();
   let presentation = new CodePreviewPresentationOwner();
@@ -113,17 +87,10 @@ export function codePreviewsWithDependencies(
     const scheduler = yield* CodePreviewSchedulerService;
     yield* Effect.try({
       try: () => {
-        publishPreviewToolStatuses(
-          capturePreviewHostTools(pi),
-          getEnabledCodePreviewTools(),
-          ownedTools,
-        );
+        publishPreviewToolStatuses(capturePreviewHostTools(pi), getEnabledCodePreviewTools(), ownedTools);
         dependencies.registerRenderers(pi, input.cwd, { ownedTools, installedTools });
       },
-      catch: () =>
-        CodePreviewRendererRegistrationError.make({
-          message: "Code Previews renderer registration failed.",
-        }),
+      catch: () => CodePreviewRendererRegistrationError.make({ message: "Code Previews renderer registration failed." }),
     });
     return scheduler;
   });
@@ -138,27 +105,21 @@ export function codePreviewsWithDependencies(
     startup,
     onActivated: (input, token, scheduler) => {
       const capability: CodePreviewSessionCapability = {
-        run: (effect, signal) =>
-          slot.isCurrent(token)
-            ? slot.run(effect, signal)
-            : rejectInactiveCodePreviewSession("run"),
+        run: (effect, signal) => (slot.isCurrent(token) ? slot.run(effect, signal) : rejectInactiveCodePreviewSession("run")),
         defer: (task) =>
           input.presentation.live
             ? scheduler.defer(() => {
                 if (input.presentation.live) task();
               })
             : () => undefined,
-        schedule: (interval, tick) =>
-          input.presentation.scheduleAnimation(interval, tick) ?? (() => undefined),
+        schedule: (interval, tick) => input.presentation.scheduleAnimation(interval, tick) ?? (() => undefined),
       };
       input.capability = capability;
       installCodePreviewSessionCapability(capability);
       input.presentation.publish(input.cwd, getEnabledCodePreviewTools(), scheduler);
-      for (const problem of codePreviewSettingsProblems)
-        input.warn(describeSettingsProblem(problem, input.cwd));
+      for (const problem of codePreviewSettingsProblems) input.warn(describeSettingsProblem(problem, input.cwd));
       // Headless history/export still initializes on demand through the same scoped ingress.
-      if (input.prewarmSyntax && codePreviewSettings.syntaxHighlighting)
-        slot.fork(dependencies.initializeSyntax(codePreviewSettings.shikiTheme), input.signal);
+      if (input.prewarmSyntax && codePreviewSettings.syntaxHighlighting) slot.fork(dependencies.initializeSyntax(codePreviewSettings.shikiTheme), input.signal);
     },
     onDeactivated: retirePresentation,
     onStartFailure: (input) => {
@@ -168,14 +129,10 @@ export function codePreviewsWithDependencies(
   });
 
   pi.on("session_start", (_event, ctx) => {
-    const notifyFailure = () =>
-      notifyAtHostBoundary(ctx, "Code Previews couldn't start", "warning");
+    const notifyFailure = () => notifyAtHostBoundary(ctx, "Code Previews couldn't start", "warning");
     const capturedHost = captureSessionHost(ctx);
     const projectTrusted = isProjectTrusted(ctx);
-    if (
-      !Predicate.isTagged(capturedHost, "Captured") ||
-      !invokeHostCallback(() => capturePreviewHostTools(pi), undefined)
-    ) {
+    if (!Predicate.isTagged(capturedHost, "Captured") || !invokeHostCallback(() => capturePreviewHostTools(pi), undefined)) {
       presentation.retire();
       notifyFailure();
       return slot.shutdown();

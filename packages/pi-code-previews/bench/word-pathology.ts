@@ -26,28 +26,16 @@ const theme = benchTheme();
 const previousSettings = { ...codePreviewSettings };
 const MODES: DiffWordEmphasis[] = ["smart", "all"];
 
-type WordCase = {
-  name: string;
-  before: string;
-  after: string;
-};
+type WordCase = { name: string; before: string; after: string };
 
-type PairingCase = {
-  name: string;
-  diff: string;
-  lines: number;
-};
+type PairingCase = { name: string; diff: string; lines: number };
 
 const wordCases = makeWordCases();
 const pairingCases = makePairingCases();
 
 try {
   printBenchHeader("word-emphasis and changed-line pathology");
-  setCodePreviewSettings({
-    ...codePreviewSettings,
-    syntaxHighlighting: false,
-    wordEmphasis: "smart",
-  });
+  setCodePreviewSettings({ ...codePreviewSettings, syntaxHighlighting: false, wordEmphasis: "smart" });
 
   const results = [];
   for (const benchCase of wordCases) {
@@ -67,12 +55,7 @@ try {
       setCodePreviewSettings({ ...codePreviewSettings, wordEmphasis: mode });
       results.push(
         runBench(benchCase.name, "renderChangedBlock", mode, () => {
-          sink += renderSyntaxHighlightedDiff(
-            benchCase.diff,
-            "typescript",
-            theme,
-            benchCase.lines,
-          ).length;
+          sink += renderSyntaxHighlightedDiff(benchCase.diff, "typescript", theme, benchCase.lines).length;
         }),
       );
     }
@@ -102,83 +85,35 @@ function makeWordCases(): WordCase[] {
       before: Arr.join(numberedLines("tok", 513), " "),
       after: Arr.join(Arr.reverse(numberedLines("tok", 513)), " "),
     },
-    {
-      name: "repeated tokens no unique anchors fallback",
-      before: repeatedTokens("before", 520),
-      after: repeatedTokens("after", 520),
-    },
+    { name: "repeated tokens no unique anchors fallback", before: repeatedTokens("before", 520), after: repeatedTokens("after", 520) },
     {
       name: "very long identifier refinement",
       before: `const ${longIdentifier("Old", 28)} = source.${longIdentifier("Value", 24)};`,
       after: `const ${longIdentifier("New", 28)} = target.${longIdentifier("Value", 24)};`,
     },
-    {
-      name: "identifier separator deletion",
-      before: "snake_case",
-      after: "snakecase",
-    },
-    {
-      name: "wrapper syntax smart-filter noise",
-      before: "  .map((item) => item.title)",
-      after: "  (item) => item.title",
-    },
-    {
-      name: "extended grapheme refinement",
-      before: "const avatar = '👩🏽‍💻';",
-      after: "const avatar = '👩🏻‍💻';",
-    },
-    {
-      name: "Unicode comparison smart-filter signal",
-      before: "if (count ≤ limit)",
-      after: "if (count ≥ limit)",
-    },
-    {
-      name: "long non-ASCII grapheme snapping",
-      before: `${Fn.pipe("é", Str.repeat(10_000))}Old`,
-      after: `${Fn.pipe("é", Str.repeat(10_000))}New`,
-    },
+    { name: "identifier separator deletion", before: "snake_case", after: "snakecase" },
+    { name: "wrapper syntax smart-filter noise", before: "  .map((item) => item.title)", after: "  (item) => item.title" },
+    { name: "extended grapheme refinement", before: "const avatar = '👩🏽‍💻';", after: "const avatar = '👩🏻‍💻';" },
+    { name: "Unicode comparison smart-filter signal", before: "if (count ≤ limit)", after: "if (count ≥ limit)" },
+    { name: "long non-ASCII grapheme snapping", before: `${Fn.pipe("é", Str.repeat(10_000))}Old`, after: `${Fn.pipe("é", Str.repeat(10_000))}New` },
   ];
 }
 
 function makePairingCases(): PairingCase[] {
   return [
     { name: "line pairing exact boundary 32x32", ...pairingDiff(32, similarBefore, similarAfter) },
-    {
-      name: "line pairing unique reordered exact 32x32",
-      ...reorderedPairingDiff(32),
-    },
-    {
-      name: "line pairing fallback boundary 33x33",
-      ...pairingDiff(33, similarBefore, similarAfter),
-    },
-    {
-      name: "line pairing unique reordered sparse 33x33",
-      ...reorderedPairingDiff(33),
-    },
-    {
-      name: "line pairing shifted sparse 32x33",
-      ...shiftedPairingDiff(32),
-    },
+    { name: "line pairing unique reordered exact 32x32", ...reorderedPairingDiff(32) },
+    { name: "line pairing fallback boundary 33x33", ...pairingDiff(33, similarBefore, similarAfter) },
+    { name: "line pairing unique reordered sparse 33x33", ...reorderedPairingDiff(33) },
+    { name: "line pairing shifted sparse 32x33", ...shiftedPairingDiff(32) },
     { name: "line pairing fallback 100x100", ...pairingDiff(100, similarBefore, similarAfter) },
-    {
-      name: "line pairing unique reordered sparse 100x100",
-      ...reorderedPairingDiff(100),
-    },
-    {
-      name: "line pairing medium reordered sparse 100x100",
-      ...mediumReorderedPairingDiff(100),
-    },
-    {
-      name: "line pairing repeated reordered 32x32",
-      ...pairingDiff(32, repeatedBefore, repeatedAfter),
-    },
+    { name: "line pairing unique reordered sparse 100x100", ...reorderedPairingDiff(100) },
+    { name: "line pairing medium reordered sparse 100x100", ...mediumReorderedPairingDiff(100) },
+    { name: "line pairing repeated reordered 32x32", ...pairingDiff(32, repeatedBefore, repeatedAfter) },
   ];
 }
 
-function printOverheadSummary(
-  results: Array<{ caseName: string; layer: string; mode: string; meanMs: number }>,
-  benchCases: PairingCase[],
-): void {
+function printOverheadSummary(results: Array<{ caseName: string; layer: string; mode: string; meanMs: number }>, benchCases: PairingCase[]): void {
   const rows = Arr.map(benchCases, (benchCase) => {
     const off = findResult(results, benchCase.name, "renderChangedBlock", "off");
     const smart = findResult(results, benchCase.name, "renderChangedBlock", "smart");
@@ -195,21 +130,13 @@ function printOverheadSummary(
   benchLog("");
 }
 
-function printConfidenceSummary(
-  wordBenchCases: WordCase[],
-  pairingBenchCases: PairingCase[],
-): void {
+function printConfidenceSummary(wordBenchCases: WordCase[], pairingBenchCases: PairingCase[]): void {
   setCodePreviewSettings({ ...codePreviewSettings, wordEmphasis: "smart" });
   benchLog("Word emphasis confidence summary");
   benchTable(
     Arr.map(wordBenchCases, (benchCase) => {
       const ranges = changedRangesWithConfidence(benchCase.before, benchCase.after, "smart");
-      return {
-        case: benchCase.name,
-        confidence: ranges.confidence,
-        removedRanges: ranges.removed.length,
-        addedRanges: ranges.added.length,
-      };
+      return { case: benchCase.name, confidence: ranges.confidence, removedRanges: ranges.removed.length, addedRanges: ranges.added.length };
     }),
   );
   benchLog("Changed-line pair confidence summary");
@@ -238,17 +165,10 @@ function findResult(
   layer: string,
   mode: string,
 ): { meanMs: number } | undefined {
-  return findOrUndefined(
-    results,
-    (result) => result.caseName === caseName && result.layer === layer && result.mode === mode,
-  );
+  return findOrUndefined(results, (result) => result.caseName === caseName && result.layer === layer && result.mode === mode);
 }
 
-function pairingDiff(
-  count: number,
-  before: (index: number) => string,
-  after: (index: number) => string,
-) {
+function pairingDiff(count: number, before: (index: number) => string, after: (index: number) => string) {
   const lines = [
     ...Array.from({ length: count }, (_, index) => `- ${index + 1} ${before(index)}`),
     ...Array.from({ length: count }, (_, index) => `+ ${index + 1} ${after(index)}`),
@@ -277,15 +197,9 @@ function mediumReorderedPairingDiff(count: number): { diff: string; lines: numbe
 
 function shiftedPairingDiff(count: number) {
   const lines = [
-    ...Array.from(
-      { length: count },
-      (_, index) => `- ${index + 1} const item${index} = transform${index}(old${index});`,
-    ),
+    ...Array.from({ length: count }, (_, index) => `- ${index + 1} const item${index} = transform${index}(old${index});`),
     "+ 1 const insertedOnly = initializeNewPath();",
-    ...Array.from(
-      { length: count },
-      (_, index) => `+ ${index + 2} const item${index} = transform${index}(new${index});`,
-    ),
+    ...Array.from({ length: count }, (_, index) => `+ ${index + 2} const item${index} = transform${index}(new${index});`),
   ];
   return { diff: Arr.join(lines, "\n"), lines: lines.length };
 }

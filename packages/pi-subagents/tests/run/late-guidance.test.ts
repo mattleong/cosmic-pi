@@ -8,15 +8,7 @@ import { gatedReportArchive } from "./fixtures/run-context.ts";
 import type { SubagentNotification } from "../../src/boundary/host-notifier.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import type { SubagentServiceContract } from "../../src/run/service.ts";
-import {
-  type FakeChildControl,
-  localServiceFixture,
-  request,
-  runView,
-  withService,
-  yieldTurns,
-  reportsAtRoot,
-} from "./fixtures/service-harness.ts";
+import { type FakeChildControl, localServiceFixture, request, runView, withService, yieldTurns, reportsAtRoot } from "./fixtures/service-harness.ts";
 import * as Arr from "effect/Array";
 
 interface SavingReport {
@@ -28,10 +20,7 @@ interface SavingReport {
 }
 
 /** Runs `body` while a run named `name` saves its report's file, until `gate.release`. */
-const whileReportSaves = <E, R>(
-  name: string,
-  body: (saving: SavingReport) => Effect.Effect<void, E, R>,
-) =>
+const whileReportSaves = <E, R>(name: string, body: (saving: SavingReport) => Effect.Effect<void, E, R>) =>
   Effect.gen(function* () {
     const gate = yield* gatedReportArchive;
     const { fake, notifications, layer } = localServiceFixture({ archiveReport: gate.archive });
@@ -46,11 +35,7 @@ const whileReportSaves = <E, R>(
 
 const expectOldReportKept = ({ gate, service, run }: SavingReport) =>
   Effect.gen(function* () {
-    expect(yield* runView(service, run.id)).toMatchObject({
-      state: "completed",
-      finalText: "Old report.",
-      reportArchive: { path: "/archive/1.md" },
-    });
+    expect(yield* runView(service, run.id)).toMatchObject({ state: "completed", finalText: "Old report.", reportArchive: { path: "/archive/1.md" } });
     expect(gate.discarded).toEqual([]);
   });
 
@@ -67,14 +52,8 @@ describe("guidance that reaches a finishing local Pi child", () => {
       yield* yieldUntil(() => control.commandTypes("get_session_stats").length > stats);
 
       control.answerNextGuidance("started");
-      expect(yield* service.send(run.id, "Also check the lexer.")).toMatchObject({
-        run: { state: "running" },
-      });
-      expect(control.commands.at(-1)).toMatchObject({
-        type: "prompt",
-        message: "Also check the lexer.",
-        streamingBehavior: "steer",
-      });
+      expect(yield* service.send(run.id, "Also check the lexer.")).toMatchObject({ run: { state: "running" } });
+      expect(control.commands.at(-1)).toMatchObject({ type: "prompt", message: "Also check the lexer.", streamingBehavior: "steer" });
       yield* Deferred.succeed(statsGate, undefined);
       yield* yieldTurns(25);
       expect((yield* runView(service, run.id)).state).toBe("running");
@@ -96,9 +75,7 @@ describe("guidance that reaches a finishing local Pi child", () => {
       const steerGate = yield* Deferred.make<void>();
       control.gateNextSend("steer", steerGate);
       control.answerNextGuidance("started");
-      const sending = yield* service
-        .send(run.id, "Also check the lexer.")
-        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const sending = yield* service.send(run.id, "Also check the lexer.").pipe(Effect.forkScoped({ startImmediately: true }));
       yield* yieldUntil(() => control.sent("steer"));
 
       const stats = control.commandTypes("get_session_stats").length;
@@ -130,9 +107,7 @@ describe("guidance that reaches a finishing local Pi child", () => {
         const prompts = control.commandTypes("prompt").length;
 
         control.answerNextGuidance("started");
-        const sending = yield* service
-          .send(run.id, "Also check the lexer.")
-          .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+        const sending = yield* service.send(run.id, "Also check the lexer.").pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
         yield* yieldTurns(25);
         yield* Deferred.succeed(gate.release, undefined);
 
@@ -151,9 +126,7 @@ describe("guidance that reaches a finishing local Pi child", () => {
     whileReportSaves("paused-while-archiving", (saving) =>
       Effect.gen(function* () {
         const { gate, service, run } = saving;
-        const pausing = yield* service
-          .interrupt(run.id)
-          .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+        const pausing = yield* service.interrupt(run.id).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
         yield* yieldTurns(25);
         yield* Deferred.succeed(gate.release, undefined);
 
@@ -168,9 +141,7 @@ describe("guidance that reaches a finishing local Pi child", () => {
       Effect.gen(function* () {
         const { gate, service, run, control, notifications } = saving;
         control.answerNextGuidance("handled");
-        const sending = yield* service
-          .send(run.id, "/compact")
-          .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+        const sending = yield* service.send(run.id, "/compact").pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
         yield* yieldTurns(25);
         control.failExit("transport read failed");
         yield* yieldTurns(25);

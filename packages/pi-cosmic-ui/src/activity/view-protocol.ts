@@ -23,10 +23,7 @@ export const isActivitySection = Schema.is(ActivitySectionSchema);
 const decodeViewCapability = decodeUnknownOrUndefined(ViewCapability);
 const decodeOpened = decodeUnknownOrUndefined(Schema.Boolean);
 
-export function discoverActivityView(
-  events: ActivityEvents,
-  sessionId: string,
-): ActivityViewCapability | undefined {
+export function discoverActivityView(events: ActivityEvents, sessionId: string): ActivityViewCapability | undefined {
   const found = querySessionCapability(
     events,
     ACTIVITY_VIEW_DISCOVER,

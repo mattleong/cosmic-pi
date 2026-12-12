@@ -6,42 +6,27 @@ import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { stripAnsi } from "pi-cosmic-core";
 import { beforeEach, expect, test } from "vitest";
-import {
-  applyPresentationSettings,
-  createToolPresentationHarness,
-  expansionOffers,
-  expansionTag,
-} from "../../testing";
+import { applyPresentationSettings, createToolPresentationHarness, expansionOffers, expansionTag } from "../../testing";
 import { isAffordanceRow } from "../../src/preview/affordance-row";
 import { renderCompactToolCall } from "../../src/preview/compact-tool-call";
 import { placeHeadingTag } from "../../src/preview/heading-tag";
 import { previewHeadingText } from "../../src/preview/heading-wrap";
-import {
-  BorderedToolCall,
-  renderHiddenPreviewExpandHint,
-} from "../../src/preview/bordered-tool-call";
+import { BorderedToolCall, renderHiddenPreviewExpandHint } from "../../src/preview/bordered-tool-call";
 import { withCodePreviewShell } from "../../src/tools/cooperative-tools";
 import type { CompactSummary } from "../../src/tools/compact-summary";
 import { renderExpansionAffordance } from "pi-cosmic-ui/tool";
 import { demoShellTool, plainTheme, textResult } from "../support/render";
 
-beforeEach(() =>
-  applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }),
-);
+beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }));
 
 // A theme that styles every color, so rows carry styling as they do in a terminal.
 const styled: Pick<Theme, "fg"> = { fg: (_color, text) => `\u001b[38;5;2m${text}\u001b[39m` };
 
 /** The row's content before its tag, which the tag must never overlap. */
-const contentBeforeTag = (row: string) =>
-  Fn.pipe(stripAnsi(row), Str.replace(/\s{2,}▸(?: [^▸]+)?$/u, ""));
+const contentBeforeTag = (row: string) => Fn.pipe(stripAnsi(row), Str.replace(/\s{2,}▸(?: [^▸]+)?$/u, ""));
 
 const compactRow = (summary: CompactSummary, width: number, expandLabel?: string) =>
-  renderCompactToolCall(
-    { name: "bash", phase: "settled", summary, expandLabel },
-    plainTheme,
-    width,
-  );
+  renderCompactToolCall({ name: "bash", phase: "settled", summary, expandLabel }, plainTheme, width);
 
 test("a collapsed compact row that hides content is one row ending in its tag", () => {
   const summary: CompactSummary = { subject: "pnpm test", outcome: "success" };
@@ -59,11 +44,7 @@ test("a collapsed compact row that hides content is one row ending in its tag", 
 test("a compact row shortens its subject for the tag and keeps its counter", () => {
   const subject = "cd /Users/someone/dev/project && pnpm vitest run --reporter=dot tests/unit";
   for (const width of [24, 40, 57, 80, 100, 120]) {
-    const [row = ""] = compactRow(
-      { subject, outcome: "success", counters: ["3 failed"] },
-      width,
-      "output",
-    );
+    const [row = ""] = compactRow({ subject, outcome: "success", counters: ["3 failed"] }, width, "output");
     expect(visibleWidth(row)).toBeLessThanOrEqual(width);
     expect(expansionTag(row)).toBeDefined();
     const content = contentBeforeTag(row);
@@ -84,20 +65,13 @@ test("a compact row gives up the tag's label before it would lose its counter", 
 
 test("the label never costs a compact row any of its subject or counter", () => {
   // Beside a bare ▸ this subject and its widest counter fit at 100 columns; beside the label they don't.
-  const subject = Fn.pipe(
-    "Deployment environment, Rollback plan, Release notes",
-    Str.padEnd(60, "."),
-  );
+  const subject = Fn.pipe("Deployment environment, Rollback plan, Release notes", Str.padEnd(60, "."));
   const counters = ["3 answers · Blue/green", "3 answers"];
   const [row = ""] = compactRow({ subject, outcome: "success", counters }, 100, "questions");
   expect(contentBeforeTag(row)).toBe(`✓ bash ${subject} · 3 answers · Blue/green`);
   expect(expansionTag(row)).toBe("");
   // Where the label leaves the same row, it shows.
-  const [short = ""] = compactRow(
-    { subject: "Rollback plan", outcome: "success", counters },
-    100,
-    "questions",
-  );
+  const [short = ""] = compactRow({ subject: "Rollback plan", outcome: "success", counters }, 100, "questions");
   expect(contentBeforeTag(short)).toBe("✓ bash Rollback plan · 3 answers · Blue/green");
   expect(expansionTag(short)).toBe("questions");
 });
@@ -107,12 +81,7 @@ test("a bare tag shortens the subject further before it would drop the first fac
     const input = {
       name: "ask_user_async_control",
       phase: "settled" as const,
-      summary: {
-        subject: "Environment, Library",
-        action: "await",
-        outcome: "success" as const,
-        counters,
-      },
+      summary: { subject: "Environment, Library", action: "await", outcome: "success" as const, counters },
     };
     const untagged = stripAnsi(renderCompactToolCall(input, plainTheme, 57)[0] ?? "");
     expect(untagged).toContain("· 2 answers");
@@ -124,12 +93,7 @@ test("a bare tag shortens the subject further before it would drop the first fac
 
 test("a row too narrow for its tool name beside a tag draws no tag", () => {
   const [row = ""] = renderCompactToolCall(
-    {
-      name: "status_demo",
-      phase: "settled",
-      summary: { subject: "Search", outcome: "returned" },
-      expandLabel: "output",
-    },
+    { name: "status_demo", phase: "settled", summary: { subject: "Search", outcome: "returned" }, expandLabel: "output" },
     plainTheme,
     16,
   );
@@ -157,10 +121,7 @@ test("wide glyphs and styling never push a tagged row past its width", () => {
 
 const shellTool = (summary: (phase: string) => CompactSummary, result: "empty" | "text") =>
   demoShellTool(summary, {
-    result: (value) =>
-      result === "empty"
-        ? new Container()
-        : new Text(value.content[0]?.type === "text" ? value.content[0].text : "", 0, 0),
+    result: (value) => (result === "empty" ? new Container() : new Text(value.content[0]?.type === "text" ? value.content[0].text : "", 0, 0)),
   });
 
 test("a collapsed preview row that hides its result is its heading, ending in the tag", () => {
@@ -170,14 +131,7 @@ test("a collapsed preview row that hides its result is its heading, ending in th
     [57, ""],
   ] as const) {
     const harness = createToolPresentationHarness(
-      shellTool(
-        () => ({
-          subject: "a.ts",
-          outcome: "error",
-          issues: [{ severity: "error", code: "x", message: "Couldn't read", detail: "ENOENT" }],
-        }),
-        "empty",
-      ),
+      shellTool(() => ({ subject: "a.ts", outcome: "error", issues: [{ severity: "error", code: "x", message: "Couldn't read", detail: "ENOENT" }] }), "empty"),
     );
     harness.call({ path: "a.ts" });
     harness.result(textResult("ENOENT: no such file"), { isError: true });
@@ -204,9 +158,7 @@ test("a preview row whose result decides the tag shows it on the heading, not th
 
 test("a preview row that hides nothing draws no tag", () => {
   applyPresentationSettings({ toolCallCollapsedStyle: "preview" });
-  const harness = createToolPresentationHarness(
-    shellTool(() => ({ subject: "a.ts", outcome: "success" }), "text"),
-  );
+  const harness = createToolPresentationHarness(shellTool(() => ({ subject: "a.ts", outcome: "success" }), "text"));
   harness.call({ path: "a.ts" });
   harness.result(textResult("all of it"));
   expect(expansionOffers(harness.render(100))).toEqual([]);
@@ -215,18 +167,14 @@ test("a preview row that hides nothing draws no tag", () => {
 // A heading one column narrower than a 57-column row: it fits the row, but not beside a tag.
 const nearWidthHeading = "Demo call reading packages/pi-code-previews/src/a.ts mar";
 
-const headingTool = (
-  result: "hidden" | "empty" | "text",
-  options: { readonly standIn?: true; readonly draws?: { count: number } } = {},
-) =>
+const headingTool = (result: "hidden" | "empty" | "text", options: { readonly standIn?: true; readonly draws?: { count: number } } = {}) =>
   withCodePreviewShell(
     {
       ...createReadToolDefinition("/project"),
       renderCall: (_args, theme) => {
         const call = new Container();
         call.addChild(previewHeadingText(() => nearWidthHeading));
-        if (options.standIn)
-          call.addChild(new Text(renderExpansionAffordance("3 more lines", false, theme), 0, 0));
+        if (options.standIn) call.addChild(new Text(renderExpansionAffordance("3 more lines", false, theme), 0, 0));
         return call;
       },
       renderResult: (_result, _options, theme, context) => {
@@ -304,8 +252,7 @@ const hidingTool = () =>
     {
       ...createReadToolDefinition("/project"),
       renderCall: () => new Text("Demo call", 0, 0),
-      renderResult: (_result, _options, theme, context) =>
-        renderHiddenPreviewExpandHint(context, theme, "content"),
+      renderResult: (_result, _options, theme, context) => renderHiddenPreviewExpandHint(context, theme, "content"),
     },
     { compactSummary: () => ({ subject: "a.ts", outcome: "success" }) },
   );
@@ -323,9 +270,7 @@ test("a body's hidden-content hint names the heading's tag instead of drawing a 
   const framed = createToolPresentationHarness(hidingTool());
   framed.call({ path: "a.ts" });
   framed.result(textResult("export const a = 1;"));
-  const corner = Arr.findLast(Arr.map(framed.render(100), stripAnsi), (row) =>
-    Fn.pipe(row, Str.startsWith("╰")),
-  );
+  const corner = Arr.findLast(Arr.map(framed.render(100), stripAnsi), (row) => Fn.pipe(row, Str.startsWith("╰")));
   expect(Option.getOrThrow(corner)).toContain("▸ content");
   expect(expansionOffers(framed.render(100))).toEqual([]);
 });

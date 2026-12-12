@@ -1,12 +1,5 @@
 import * as Arr from "effect/Array";
-import {
-  activityAttentionCounts,
-  activityAttentionLabels,
-  activityAwaitingTurn,
-  addAttention,
-  emptyAttention,
-  type ActivityAttentionCounts,
-} from "./attention.ts";
+import * as Attention from "./attention.ts";
 import { isFinished, type ActivityRow } from "./model.ts";
 
 export interface GroupSummary {
@@ -19,7 +12,7 @@ export interface GroupSummary {
   readonly terminal: number;
   readonly stopped: number;
   readonly awaited: number;
-  readonly attention: ActivityAttentionCounts;
+  readonly attention: Attention.ActivityAttentionCounts;
 }
 
 export const emptyGroupSummary: GroupSummary = {
@@ -32,7 +25,7 @@ export const emptyGroupSummary: GroupSummary = {
   terminal: 0,
   stopped: 0,
   awaited: 0,
-  attention: emptyAttention,
+  attention: Attention.emptyAttention,
 };
 
 export const addGroupSummaries = (left: GroupSummary, right: GroupSummary): GroupSummary => ({
@@ -45,20 +38,20 @@ export const addGroupSummaries = (left: GroupSummary, right: GroupSummary): Grou
   terminal: left.terminal + right.terminal,
   stopped: left.stopped + right.stopped,
   awaited: left.awaited + right.awaited,
-  attention: addAttention(left.attention, right.attention),
+  attention: Attention.addAttention(left.attention, right.attention),
 });
 
 const rowSummary = (row: ActivityRow): GroupSummary => ({
   items: 1,
   running: Number(row.status === "running"),
   pending: Number(row.status === "pending"),
-  queued: Number(activityAwaitingTurn(row)),
+  queued: Number(Attention.activityAwaitingTurn(row)),
   stopping: Number(row.status === "stopping"),
   paused: Number(row.status === "paused"),
   terminal: Number(isFinished(row)),
   stopped: Number(row.status === "cancelled"),
   awaited: Number(row.awaited === true),
-  attention: activityAttentionCounts(row),
+  attention: Attention.activityAttentionCounts(row),
 });
 
 export const summarizeGroup = (rows: readonly ActivityRow[]): GroupSummary =>
@@ -72,24 +65,17 @@ export const activeWorkLabels = (summary: GroupSummary): string[] => [
   ...(summary.paused ? [`${summary.paused} paused`] : []),
 ];
 
-export const endedWorkLabels = (summary: Pick<GroupSummary, "stopped">): string[] =>
-  summary.stopped ? [`${summary.stopped} stopped`] : [];
+export const endedWorkLabels = (summary: Pick<GroupSummary, "stopped">): string[] => (summary.stopped ? [`${summary.stopped} stopped`] : []);
 
-const finishedWork = (summary: GroupSummary): number =>
-  Math.max(0, summary.terminal - summary.stopped - summary.attention.failed);
+const finishedWork = (summary: GroupSummary): number => Math.max(0, summary.terminal - summary.stopped - summary.attention.failed);
 
 /**
- * Section rows use the same attention words as the title and the Needs-your-input banner. As
- * room runs out, ended work and awaits go first, then live work, then parent waits.
+ * Section rows use the same attention words as the title and the Needs-your-input banner. As room runs out, ended work and awaits go first, then live work,
+ * then parent waits.
  */
-export const groupSummaryLabels = (
-  summary: GroupSummary,
-  detail: "full" | "live" | "attention" | "urgent" = "full",
-): string[] => [
+export const groupSummaryLabels = (summary: GroupSummary, detail: "full" | "live" | "attention" | "urgent" = "full"): string[] => [
   // Last of all, parent waits give way: the agent's own row still says it is waiting for reply.
-  ...activityAttentionLabels(
-    detail === "urgent" ? { ...summary.attention, parent: 0 } : summary.attention,
-  ),
+  ...Attention.activityAttentionLabels(detail === "urgent" ? { ...summary.attention, parent: 0 } : summary.attention),
   ...(detail === "attention" || detail === "urgent" ? [] : activeWorkLabels(summary)),
   ...(detail === "full" ? endedWorkLabels(summary) : []),
   ...(detail === "full" && summary.awaited ? [`${summary.awaited} awaited`] : []),
@@ -99,7 +85,7 @@ export const workStateLabels = (summary: GroupSummary): string[] => {
   const finished = finishedWork(summary);
   return [
     ...activeWorkLabels(summary),
-    ...activityAttentionLabels(summary.attention),
+    ...Attention.activityAttentionLabels(summary.attention),
     ...(finished ? [`${finished} finished`] : []),
     ...endedWorkLabels(summary),
   ];

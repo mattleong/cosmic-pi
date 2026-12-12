@@ -14,17 +14,9 @@ import { profileCandidate as candidate } from "./fixtures/profiles.ts";
 
 type ProfileSetSeed = Readonly<Record<string, DeclaredProfileRoute>>;
 
-const currentDocument = (profiles: ProfileSetSeed) =>
-  jsonObject({
-    version: 6,
-    defaultProfileSet: "default",
-    profileSets: { default: { profiles } },
-  });
+const currentDocument = (profiles: ProfileSetSeed) => jsonObject({ version: 6, defaultProfileSet: "default", profileSets: { default: { profiles } } });
 
-const inspection = (
-  global: ProfileSetSeed = {},
-  project?: ProfileSetSeed,
-): ProfileSettingsInspection => {
+const inspection = (global: ProfileSetSeed = {}, project?: ProfileSetSeed): ProfileSettingsInspection => {
   return profileSettingsInspection({
     globalDocument: currentDocument(global),
     projectDocument: project ? currentDocument(project) : undefined,
@@ -32,11 +24,7 @@ const inspection = (
   });
 };
 
-const load = (
-  value: ProfileSettingsInspection,
-  profile: ProfileId,
-  scope: SubagentConfigScope = "global",
-) =>
+const load = (value: ProfileSettingsInspection, profile: ProfileId, scope: SubagentConfigScope = "global") =>
   loadProfileRouteDraft(value, { kind: "profile-set", set: { scope, name: "default" } }, profile);
 
 const threeRoute = [
@@ -57,27 +45,14 @@ describe("ordered profile-route editor state", () => {
   });
 
   it("models reset, inherit, disabled, and invalid fail-closed declarations distinctly", () => {
-    const value = inspection(
-      {
-        reviewer: threeRoute,
-        explorer: "disabled",
-        worker: candidate("bare"),
-      },
-      {},
-    );
+    const value = inspection({ reviewer: threeRoute, explorer: "disabled", worker: candidate("bare") }, {});
     expect(load(value, "explorer")).toEqual({ kind: "disabled", candidates: [] });
     expect(load(value, "explorer", "project")).toEqual({ kind: "inherit", candidates: [] });
     expect(load(value, "reviewer", "project")).toEqual({ kind: "inherit", candidates: threeRoute });
-    expect(load(value, "planner")).toEqual({
-      kind: "reset",
-      candidates: BUILTIN_PROFILE_ROUTES.planner.candidates,
-    });
+    expect(load(value, "planner")).toEqual({ kind: "reset", candidates: BUILTIN_PROFILE_ROUTES.planner.candidates });
     expect(load(value, "worker")).toEqual({ kind: "invalid", candidates: [] });
     expect(declaredRouteForDraft(load(value, "worker"))).toMatchObject({ valid: false });
-    expect(declaredRouteForDraft(disableRouteDraft())).toEqual({
-      valid: true,
-      route: "disabled",
-    });
+    expect(declaredRouteForDraft(disableRouteDraft())).toEqual({ valid: true, route: "disabled" });
     expect(declaredRouteForDraft({ kind: "reset", candidates: [] })).toEqual({ valid: true });
     expect(declaredRouteForDraft({ kind: "inherit", candidates: [] })).toEqual({ valid: true });
   });
@@ -85,7 +60,6 @@ describe("ordered profile-route editor state", () => {
 
 describe("profile candidate normalization and validation", () => {
   it("rejects unsafe selectors with the same bounded config rules", () => {
-    for (const model of ["provider/model,(glob)*", "model"])
-      expect(updateCandidateModel(candidate("openai/model"), model).candidate).toBe(undefined);
+    for (const model of ["provider/model,(glob)*", "model"]) expect(updateCandidateModel(candidate("openai/model"), model).candidate).toBe(undefined);
   });
 });

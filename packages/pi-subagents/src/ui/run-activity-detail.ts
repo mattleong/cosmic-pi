@@ -1,21 +1,13 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import type {
-  ActivityDetail,
-  ActivityDetailField,
-  ActivityDetailSection,
-} from "pi-cosmic-ui/activity";
+import type { ActivityDetail, ActivityDetailField, ActivityDetailSection } from "pi-cosmic-ui/activity";
 import { countLabel, formatCost, formatTokens } from "pi-cosmic-core/display";
 import { SUITE_STATUS_GLYPHS } from "pi-cosmic-ui/manager";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
 import type { SubagentRunView, SubagentSessionEvent } from "../run/model.ts";
 import { userRunText } from "../run/warnings.ts";
-import {
-  cleanupEvidenceText,
-  cleanupRecoveryText,
-  workspaceOutcomeLabel,
-} from "../tools/format.ts";
+import { cleanupEvidenceText, cleanupRecoveryText, workspaceOutcomeLabel } from "../tools/format.ts";
 import { isCoordinationTool, SUBAGENT_TOOL_NAME } from "../run/tool-policy.ts";
 import { type RunNameLookup, type ToolEvent, waitingOn } from "./run-live-activity.ts";
 import { isTextFragment } from "../tools/text-fragments.ts";
@@ -24,8 +16,7 @@ import { homeDisplayPath } from "./display-path.ts";
 
 const RECENT_EVENTS = 12;
 
-const bounded = (text: string, maximumLength: number): string =>
-  sanitizeDiagnosticContent(text, { maximumLength });
+const bounded = (text: string, maximumLength: number): string => sanitizeDiagnosticContent(text, { maximumLength });
 
 const section = (
   title: string | undefined,
@@ -39,8 +30,7 @@ const section = (
         {
           ...(title && { title }),
           body: bounded(body, maximumLength),
-          ...(expandedBody !== undefined &&
-            expandedBody !== body && { expandedBody: bounded(expandedBody, maximumLength) }),
+          ...(expandedBody !== undefined && expandedBody !== body && { expandedBody: bounded(expandedBody, maximumLength) }),
           ...(format && { format }),
         },
       ]
@@ -52,10 +42,7 @@ const firstLine = (text: string): string => Str.trim(Str.split(Str.trim(text), "
 const problems = (run: SubagentRunView): ActivityDetailSection[] => {
   const shown = userRunText(run);
   const warnings = Arr.dedupe(Arr.filter([shown.warning, shown.systemWarning], isTextFragment));
-  return [
-    ...section("Error", firstLine(shown.error ?? ""), 1_000),
-    ...section(warnings.length > 1 ? "Warnings" : "Warning", Arr.join(warnings, "\n"), 1_000),
-  ];
+  return [...section("Error", firstLine(shown.error ?? ""), 1_000), ...section(warnings.length > 1 ? "Warnings" : "Warning", Arr.join(warnings, "\n"), 1_000)];
 };
 
 // A finished call leads with the glyph that says how it ended. Details don't redraw, so a call
@@ -74,9 +61,8 @@ interface ToolLines {
 }
 
 /**
- * A tool call as one line: its state's glyph, then an owned agent tool's phrased result, or
- * another tool's target, with its output as printed kept apart for an inspected item. Agent
- * tools' model-facing envelopes never reach this view.
+ * A tool call as one line: its state's glyph, then an owned agent tool's phrased result, or another tool's target, with its output as printed kept apart for an
+ * inspected item. Agent tools' model-facing envelopes never reach this view.
  */
 const toolLines = (event: ToolEvent, nameOf: RunNameLookup): ToolLines => {
   const { activity } = event;
@@ -86,10 +72,7 @@ const toolLines = (event: ToolEvent, nameOf: RunNameLookup): ToolLines => {
       ? [event.toolName === SUBAGENT_TOOL_NAME.await ? waitingOn(event, nameOf) : "running"]
       : [];
   return {
-    line: `${TOOL_EVENT_GLYPHS[event.state]} ${Arr.join(
-      Arr.filter([event.toolName, event.target, ...outcome], isTextFragment),
-      " · ",
-    )}`,
+    line: `${TOOL_EVENT_GLYPHS[event.state]} ${Arr.join(Arr.filter([event.toolName, event.target, ...outcome], isTextFragment), " · ")}`,
     output:
       activity || event.outputPreview === undefined || isCoordinationTool(event.toolName)
         ? []
@@ -99,20 +82,14 @@ const toolLines = (event: ToolEvent, nameOf: RunNameLookup): ToolLines => {
 
 // The final report is shown once, as the Result, so recent activity leaves it out.
 const isFinalReport = (run: SubagentRunView, event: SubagentSessionEvent): boolean =>
-  event.type === "assistant" &&
-  run.finalText !== undefined &&
-  Str.trim(event.text) === Str.trim(run.finalText);
+  event.type === "assistant" && run.finalText !== undefined && Str.trim(event.text) === Str.trim(run.finalText);
 
 /**
- * Recent events in order: tool calls and notices stay verbatim, while the agent's own messages and
- * the words its agent tools returned render as Markdown, the way the transcript shows them. A
- * preview lists each tool call on one line; an inspected item shows each call's output beneath it.
+ * Recent events in order: tool calls and notices stay verbatim, while the agent's own messages and the words its agent tools returned render as Markdown, the
+ * way the transcript shows them. A preview lists each tool call on one line; an inspected item shows each call's output beneath it.
  */
 const recentActivity = (run: SubagentRunView, nameOf: RunNameLookup): ActivityDetailSection[] => {
-  const events = Arr.filter(
-    run.sessionEvents.slice(-RECENT_EVENTS),
-    (event) => !isFinalReport(run, event),
-  );
+  const events = Arr.filter(run.sessionEvents.slice(-RECENT_EVENTS), (event) => !isFinalReport(run, event));
   const groups: Array<{ markdown: boolean; lines: string[]; expanded: string[] }> = [];
   const push = (markdown: boolean, text: string, output: readonly string[] = []) => {
     const last = groups.at(-1);
@@ -146,16 +123,10 @@ const recentActivity = (run: SubagentRunView, nameOf: RunNameLookup): ActivityDe
 const usageLine = (run: SubagentRunView): string =>
   Fn.pipe(
     [
-      run.usage.totalTokens === 0
-        ? ""
-        : `${formatTokens(run.usage.totalTokens)} tokens (${formatTokens(run.usage.output)} output)`,
-      run.usage.cost === undefined || run.usage.totalTokens === 0
-        ? ""
-        : `~${formatCost(run.usage.cost)}`,
+      run.usage.totalTokens === 0 ? "" : `${formatTokens(run.usage.totalTokens)} tokens (${formatTokens(run.usage.output)} output)`,
+      run.usage.cost === undefined || run.usage.totalTokens === 0 ? "" : `~${formatCost(run.usage.cost)}`,
       run.toolUses === undefined ? "" : countLabel(run.toolUses, "tool use"),
-      run.usage.contextPercent === undefined
-        ? ""
-        : `context ${Math.round(run.usage.contextPercent)}% full`,
+      run.usage.contextPercent === undefined ? "" : `context ${Math.round(run.usage.contextPercent)}% full`,
     ],
     Arr.filter(Str.isNonEmpty),
     Arr.join(" · "),
@@ -195,41 +166,22 @@ const technical = (run: SubagentRunView): ActivityDetailField[] =>
         value: `${WRITER_WORKSPACE_LABELS[run.writerWorkspaceMode ?? "shared-checkout"]}${run.workspaceId ? ` · ${run.workspaceId}` : ""}`,
       },
       { label: "Session", value: run.sessionFile ? homeDisplayPath(run.sessionFile) : "" },
-      {
-        label: "Error detail",
-        value:
-          run.error !== undefined && Str.trim(run.error) !== firstLine(run.error) ? run.error : "",
-      },
+      { label: "Error detail", value: run.error !== undefined && Str.trim(run.error) !== firstLine(run.error) ? run.error : "" },
     ],
     (field) => Str.isNonEmpty(field.value),
   );
 
 /** Leads with what needs the user or what the run produced; identity sits behind Technical. */
-export const runActivityDetail = (
-  run: SubagentRunView,
-  nameOf: RunNameLookup = () => undefined,
-): ActivityDetail => ({
+export const runActivityDetail = (run: SubagentRunView, nameOf: RunNameLookup = () => undefined): ActivityDetail => ({
   sections: [
     ...section("Question for parent", run.question?.message ?? "", 1_000),
     ...problems(run),
-    ...section(
-      undefined,
-      run.workspaceOutcome ? Str.capitalize(workspaceOutcomeLabel(run.workspaceOutcome)) : "",
-      512,
-      "facts",
-    ),
+    ...section(undefined, run.workspaceOutcome ? Str.capitalize(workspaceOutcomeLabel(run.workspaceOutcome)) : "", 512, "facts"),
     ...section("Result", run.finalText ?? "", 6_000, "markdown"),
-    ...section(
-      "Cleanup",
-      Arr.join(cleanupRecoveryText(run), "\n") || cleanupEvidenceText(run),
-      3_000,
-    ),
+    ...section("Cleanup", Arr.join(cleanupRecoveryText(run), "\n") || cleanupEvidenceText(run), 3_000),
     ...section("Task", run.task, 2_000),
     ...recentActivity(run, nameOf),
     ...section(undefined, usageLine(run), 512),
   ],
-  technical: Arr.map([...technical(run), ...agentToolFacts(run)], (field) => ({
-    label: field.label,
-    value: bounded(field.value, 1_024),
-  })),
+  technical: Arr.map([...technical(run), ...agentToolFacts(run)], (field) => ({ label: field.label, value: bounded(field.value, 1_024) })),
 });

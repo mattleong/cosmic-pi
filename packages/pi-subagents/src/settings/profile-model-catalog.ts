@@ -8,11 +8,7 @@ import { freezeSnapshot } from "pi-cosmic-core/projection";
 import { modelSelector } from "pi-cosmic-ui/manager/model-picker";
 import { decodeSubagentEffort, type SubagentEffort } from "../domain/routing.ts";
 import { isSafeNativeModelSelector, type ProfileCandidate } from "../profiles/model.ts";
-import {
-  createPiModelOptions,
-  retainUnavailableCurrent,
-  type ProfileModelOption,
-} from "./ui/model-picker.ts";
+import { createPiModelOptions, retainUnavailableCurrent, type ProfileModelOption } from "./ui/model-picker.ts";
 import { profileFastModes, type ProfileFastModes } from "./profile-route-editor.ts";
 
 export interface ProjectedPiModel {
@@ -38,22 +34,13 @@ export interface ProfileModelRegistryRefreshResult {
 export interface ProfileModelRegistry {
   readonly getAvailable: () => ReadonlyArray<Model<Api>>;
   readonly getError: () => string | undefined;
-  readonly refresh: (options?: {
-    readonly signal: AbortSignal;
-  }) => Promise<ProfileModelRegistryRefreshResult>;
+  readonly refresh: (options?: { readonly signal: AbortSignal }) => Promise<ProfileModelRegistryRefreshResult>;
 }
 
 type ProfileModelCatalogRefresh = "updated" | "failed" | "aborted";
 
-const freezeCatalogSnapshot = (
-  models: ReadonlyArray<ProjectedPiModel>,
-  scopedModels: ReadonlyArray<ProjectedPiModel> = models,
-): ProfileModelCatalogSnapshot =>
-  freezeSnapshot({
-    piModels: models,
-    scopedPiModels: scopedModels,
-    bySelector: Rec.fromIterableBy(models, modelSelector),
-  });
+const freezeCatalogSnapshot = (models: ReadonlyArray<ProjectedPiModel>, scopedModels: ReadonlyArray<ProjectedPiModel> = models): ProfileModelCatalogSnapshot =>
+  freezeSnapshot({ piModels: models, scopedPiModels: scopedModels, bySelector: Rec.fromIterableBy(models, modelSelector) });
 
 const projectPiModel = (model: Model<Api>): ProjectedPiModel => {
   const efforts = Arr.flatMap(getSupportedThinkingLevels(model), (effort) => {
@@ -70,16 +57,10 @@ const projectPiModel = (model: Model<Api>): ProjectedPiModel => {
   };
 };
 
-const projectRegistry = (
-  registry: ProfileModelRegistry,
-  scopedSelectors: ReadonlySet<string>,
-): ProfileModelCatalogSnapshot | undefined =>
+const projectRegistry = (registry: ProfileModelRegistry, scopedSelectors: ReadonlySet<string>): ProfileModelCatalogSnapshot | undefined =>
   invokeHostCallback(() => {
     const models = Arr.map(registry.getAvailable(), projectPiModel);
-    const scopedModels =
-      scopedSelectors.size === 0
-        ? models
-        : Arr.filter(models, (model) => scopedSelectors.has(modelSelector(model)));
+    const scopedModels = scopedSelectors.size === 0 ? models : Arr.filter(models, (model) => scopedSelectors.has(modelSelector(model)));
     return freezeCatalogSnapshot(models, scopedModels);
   }, undefined);
 
@@ -104,9 +85,7 @@ export class ProfileModelCatalog {
       if (refreshResult.aborted) return "aborted" as const;
       if (refreshResult.errors && refreshResult.errors.size > 0) return "failed" as const;
       // A registry that throws or reports an error leaves the previous snapshot in place.
-      const projected = yield* Effect.try(() =>
-        this.registry.getError() ? undefined : projectRegistry(this.registry, this.scopedSelectors),
-      );
+      const projected = yield* Effect.try(() => (this.registry.getError() ? undefined : projectRegistry(this.registry, this.scopedSelectors)));
       if (!projected) return "failed" as const;
       this.snapshot = projected;
       return "updated" as const;
@@ -126,44 +105,24 @@ interface CandidateModelPickerInput {
   readonly parentSelector?: string | undefined;
 }
 
-const piModelOptions = (
-  { piCatalog, parentSelector }: CandidateModelPickerInput,
-  models = piCatalog.piModels,
-) =>
-  createPiModelOptions({
-    models,
-    parentModel: parentSelector ? piCatalog.bySelector[parentSelector] : undefined,
-  });
+const piModelOptions = ({ piCatalog, parentSelector }: CandidateModelPickerInput, models = piCatalog.piModels) =>
+  createPiModelOptions({ models, parentModel: parentSelector ? piCatalog.bySelector[parentSelector] : undefined });
 
-export const availableCandidateModel = (
-  selector: string,
-  catalog: ProfileModelCatalogSnapshot,
-  parentSelector?: string,
-) => {
+export const availableCandidateModel = (selector: string, catalog: ProfileModelCatalogSnapshot, parentSelector?: string) => {
   const resolved = selector === "parent" ? parentSelector : selector;
   return resolved ? catalog.bySelector[resolved] : undefined;
 };
 
-export function loadCandidateModelPicker(
-  input: CandidateModelPickerInput,
-): CandidateModelPickerData {
+export function loadCandidateModelPicker(input: CandidateModelPickerInput): CandidateModelPickerData {
   const candidate = input.candidate;
   const snapshot = input.piCatalog;
-  const optionsFor = (models: ReadonlyArray<ProjectedPiModel>) =>
-    retainUnavailableCurrent(candidate.model, piModelOptions(input, models));
+  const optionsFor = (models: ReadonlyArray<ProjectedPiModel>) => retainUnavailableCurrent(candidate.model, piModelOptions(input, models));
   const choices = optionsFor(snapshot.piModels);
-  const unsafeModels = Arr.filter(
-    snapshot.piModels,
-    (model) => !isSafeNativeModelSelector(modelSelector(model)),
-  ).length;
+  const unsafeModels = Arr.filter(snapshot.piModels, (model) => !isSafeNativeModelSelector(modelSelector(model))).length;
   const warnings = Arr.filter(
     [
-      choices[0]?.available === false
-        ? "The configured model is not available right now. Keep it unchanged or choose another model."
-        : undefined,
-      unsafeModels > 0
-        ? `${unsafeModels} model${unsafeModels === 1 ? " was" : "s were"} left out because the model name could not be used safely.`
-        : undefined,
+      choices[0]?.available === false ? "The configured model is not available right now. Keep it unchanged or choose another model." : undefined,
+      unsafeModels > 0 ? `${unsafeModels} model${unsafeModels === 1 ? " was" : "s were"} left out because the model name could not be used safely.` : undefined,
     ],
     (warning) => warning !== undefined,
   );

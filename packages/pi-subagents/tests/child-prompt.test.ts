@@ -5,27 +5,12 @@ import { request } from "./run/fixtures/service-harness.ts";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
-const workspace = (cwd: string) => ({
-  workspaceId: `ws-${cwd}`,
-  ownerId: "root",
-  sourceCwd: "/repo",
-  sourceRoot: "/repo",
-  artifactRoot: cwd,
-  cwd,
-});
+const workspace = (cwd: string) => ({ workspaceId: `ws-${cwd}`, ownerId: "root", sourceCwd: "/repo", sourceRoot: "/repo", artifactRoot: cwd, cwd });
 
 const writer = (task: string, cwd: string) =>
-  request({
-    task,
-    profile: "worker",
-    profileGuidance: "Act as a worker.",
-    writeIntent: "writer",
-    writerWorkspaceMode: "worktree",
-    workspace: workspace(cwd),
-  });
+  request({ task, profile: "worker", profileGuidance: "Act as a worker.", writeIntent: "writer", writerWorkspaceMode: "worktree", workspace: workspace(cwd) });
 
-const offersWorktrees = (overrides: Partial<StartSubagentRequest>) =>
-  Fn.pipe(childSystemPrompt(request(overrides), 2), Str.includes("agent_worktree"));
+const offersWorktrees = (overrides: Partial<StartSubagentRequest>) => Fn.pipe(childSystemPrompt(request(overrides), 2), Str.includes("agent_worktree"));
 
 const offersWriterDelegation = (overrides: Partial<StartSubagentRequest>, nestingLevels = 2) =>
   Fn.pipe(childSystemPrompt(request(overrides), nestingLevels), Str.includes("Use profile=worker"));
@@ -37,13 +22,7 @@ describe("child prompts", () => {
   it("offers writer delegation only to a writer child that can start subagents", () => {
     expect(offersWriterDelegation({ writeIntent: "read-only" })).toBe(false);
     expect(offersWriterDelegation({ writeIntent: "writer" })).toBe(true);
-    expect(
-      offersWriterDelegation({
-        writeIntent: "writer",
-        writerWorkspaceMode: "worktree",
-        workspace: workspace("/private/ws-1"),
-      }),
-    ).toBe(true);
+    expect(offersWriterDelegation({ writeIntent: "writer", writerWorkspaceMode: "worktree", workspace: workspace("/private/ws-1") })).toBe(true);
     expect(offersWriterDelegation({ writeIntent: "writer" }, 0)).toBe(false);
   });
 
@@ -59,9 +38,7 @@ describe("child prompts", () => {
   it("omits workspace coordination from a task prompt without a peer notice", () => {
     const reader = request({ task: "Inspect src/a.ts" });
     expect(taskPrompt(reader, undefined)).not.toContain("Workspace coordination");
-    expect(taskPrompt(reader, "A writer shares this directory.")).toContain(
-      "A writer shares this directory.",
-    );
+    expect(taskPrompt(reader, "A writer shares this directory.")).toContain("A writer shares this directory.");
   });
 
   it("keeps per-run paths out of the system prompt so sibling writers share it", () => {
@@ -75,15 +52,9 @@ describe("child prompts", () => {
   });
 
   it("offers no child, not even a worktree writer, worktrees of its own", () => {
-    const worktree = {
-      writeIntent: "writer",
-      writerWorkspaceMode: "worktree",
-      workspace: workspace("/private/ws-1"),
-    } as const;
+    const worktree = { writeIntent: "writer", writerWorkspaceMode: "worktree", workspace: workspace("/private/ws-1") } as const;
     expect(offersWorktrees(worktree)).toBe(false);
     expect(offersWorktrees({})).toBe(false);
-    expect(offersWorktrees({ writeIntent: "writer", writerWorkspaceMode: "shared-checkout" })).toBe(
-      false,
-    );
+    expect(offersWorktrees({ writeIntent: "writer", writerWorkspaceMode: "shared-checkout" })).toBe(false);
   });
 });

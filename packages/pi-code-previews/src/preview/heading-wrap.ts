@@ -32,8 +32,7 @@ const STYLING = new RegExp(`${ESC}\\[[0-9;:]*m`, "gu");
 function items(text: string): Item[] {
   const result: Item[] = [];
   const pushText = (part: string) => {
-    for (const { segment } of graphemes.segment(part))
-      result.push({ text: segment, width: visibleWidth(segment) });
+    for (const { segment } of graphemes.segment(part)) result.push({ text: segment, width: visibleWidth(segment) });
   };
   let last = 0;
   for (const match of Fn.pipe(text, Str.matchAll(STYLING))) {
@@ -63,9 +62,8 @@ const atomWidth = (atom: Atom) => Arr.reduce(atom.items, 0, (sum, item) => sum +
 const ARROWS: ReadonlySet<string> = new Set(["→", "←"]);
 
 /**
- * Splits a heading into atoms: words between spaces, and path parts after each `/` inside a word.
- * Each fact after a ` · ` separator is one atom led by the separator, and a lone `→` or `←` leads
- * the word after it, so no row ends with either.
+ * Splits a heading into atoms: words between spaces, and path parts after each `/` inside a word. Each fact after a ` · ` separator is one atom led by the
+ * separator, and a lone `→` or `←` leads the word after it, so no row ends with either.
  */
 function atoms(text: string, command: boolean): Atom[] {
   const result: Atom[] = [];
@@ -101,8 +99,7 @@ function atoms(text: string, command: boolean): Atom[] {
     const shown = visibleText(atom);
     const separator = shown === "·";
     facts ||= separator;
-    if (previous && atom.spaced && (open || (facts && !separator)))
-      previous.items.push({ text: " ", width: 1 }, ...atom.items);
+    if (previous && atom.spaced && (open || (facts && !separator))) previous.items.push({ text: " ", width: 1 }, ...atom.items);
     else joined.push({ items: [...atom.items], spaced: atom.spaced, fact: facts });
     open = separator || ARROWS.has(shown);
   }
@@ -113,21 +110,15 @@ function atoms(text: string, command: boolean): Atom[] {
 const NAME_BREAKS: ReadonlySet<string> = new Set(["-", "_", "."]);
 
 /**
- * A word too wide for a row split after each `-`, `_`, or `.` when every part then fits a row, as
- * `wrapFacts` breaks a long name; otherwise it stays whole and breaks mid-word where a row ends.
- * Such a name after a path's `/` starts a row, so the path breaks after its directory first.
+ * A word too wide for a row split after each `-`, `_`, or `.` when every part then fits a row, as `wrapFacts` breaks a long name; otherwise it stays whole and
+ * breaks mid-word where a row ends. Such a name after a path's `/` starts a row, so the path breaks after its directory first.
  */
 const nameParts = (atom: Atom, room: number): Atom[] => {
   if (atomWidth(atom) <= room) return [atom];
   const parts: Atom[] = [];
   let pending: Item[] = [];
   const finish = () => {
-    parts.push({
-      items: pending,
-      spaced: parts.length === 0 && atom.spaced,
-      fact: atom.fact === true,
-      wideName: parts.length === 0,
-    });
+    parts.push({ items: pending, spaced: parts.length === 0 && atom.spaced, fact: atom.fact === true, wideName: parts.length === 0 });
     pending = [];
   };
   for (const item of atom.items) {
@@ -141,8 +132,8 @@ const nameParts = (atom: Atom, room: number): Atom[] => {
 };
 
 /**
- * A fact's width from its first atom through the path parts that follow it without a space, so a
- * fact that fits on a row moves to the next one whole rather than breaking after a `/`.
+ * A fact's width from its first atom through the path parts that follow it without a space, so a fact that fits on a row moves to the next one whole rather
+ * than breaking after a `/`.
  */
 const factWidth = (all: readonly Atom[], start: number): number => {
   let width = 0;
@@ -155,11 +146,9 @@ const factWidth = (all: readonly Atom[], start: number): number => {
 };
 
 /**
- * A styled preview heading wrapped to `width`: between words, or after a `/` in a long path, with
- * continuation rows hanging two columns in. A `·` fact that fits on a row stays whole; a word wider
- * than a row breaks after `-`, `_`, or `.` when every part fits a row, else mid-word. The first row
- * keeps `firstRowReserve` columns clear, for the row's tag, even where that takes one more row, so
- * the tag never cuts the heading.
+ * A styled preview heading wrapped to `width`: between words, or after a `/` in a long path, with continuation rows hanging two columns in. A `·` fact that
+ * fits on a row stays whole; a word wider than a row breaks after `-`, `_`, or `.` when every part fits a row, else mid-word. The first row keeps
+ * `firstRowReserve` columns clear, for the row's tag, even where that takes one more row, so the tag never cuts the heading.
  */
 export function wrapPreviewHeading(text: string, width: number, firstRowReserve = 0): string[] {
   return wrapRows(text, width, firstRowReserve, false);
@@ -170,12 +159,7 @@ export function wrapCommandLine(text: string, width: number, firstRowReserve = 0
   return wrapRows(text, width, firstRowReserve, true);
 }
 
-function wrapRows(
-  text: string,
-  width: number,
-  firstRowReserve: number,
-  command: boolean,
-): string[] {
+function wrapRows(text: string, width: number, firstRowReserve: number, command: boolean): string[] {
   if (width <= 0) return [];
   const reserve = Math.max(0, Math.min(firstRowReserve, width - HANG.length * 4));
   if (visibleWidth(text) <= width - reserve) return [text];
@@ -236,9 +220,8 @@ export interface HeadingRoom {
 let pendingRoom: HeadingRoom | undefined;
 
 /**
- * Builds a collapsed preview body whose first {@link previewHeadingText} keeps `room.reserve`
- * columns clear on its first row when it wraps, read each time it draws, so the shell's tag fits
- * beside it without cutting it.
+ * Builds a collapsed preview body whose first {@link previewHeadingText} keeps `room.reserve` columns clear on its first row when it wraps, read each time it
+ * draws, so the shell's tag fits beside it without cutting it.
  */
 export function reservingHeadingRoom<I, A>(room: HeadingRoom, build: (input: I) => A, input: I): A {
   const previous = pendingRoom;
@@ -250,10 +233,7 @@ export function reservingHeadingRoom<I, A>(room: HeadingRoom, build: (input: I) 
   }
 }
 
-/**
- * The room the collapsed preview body being built keeps for its tag, taken by the first heading
- * built, which alone carries the row's tag.
- */
+/** The room the collapsed preview body being built keeps for its tag, taken by the first heading built, which alone carries the row's tag. */
 export function takeHeadingRoom(): HeadingRoom | undefined {
   const room = pendingRoom;
   pendingRoom = undefined;
@@ -261,10 +241,9 @@ export function takeHeadingRoom(): HeadingRoom | undefined {
 }
 
 /**
- * A component that draws a preview heading with {@link wrapPreviewHeading}. Given the row's renderer
- * `state`, a heading whose text holds the subject whole records each draw for `headingShowedSubject`,
- * so a body drawn after it in the same pass can leave out a field that only repeats the subject; a
- * row that ends in `…` records the subject incomplete.
+ * A component that draws a preview heading with {@link wrapPreviewHeading}. Given the row's renderer `state`, a heading whose text holds the subject whole
+ * records each draw for `headingShowedSubject`, so a body drawn after it in the same pass can leave out a field that only repeats the subject; a row that ends
+ * in `…` records the subject incomplete.
  */
 export function previewHeadingText(text: () => string, state?: WeakKey): Component {
   const room = takeHeadingRoom();

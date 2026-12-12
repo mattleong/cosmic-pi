@@ -1,8 +1,4 @@
-import {
-  getAgentDir,
-  type ExtensionAPI,
-  type ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { makePiManagedRuntime } from "pi-cosmic-core/runtime";
 import { makePiSessionRuntimeSlot } from "pi-cosmic-core/runtime/session-runtime";
 import { notifyAtHostBoundary } from "pi-cosmic-core/host-session";
@@ -14,29 +10,18 @@ import { registerDirectoryModelsCommand } from "./command.ts";
 import { decodeThinkingLevel } from "./config/schema.ts";
 import { STORE_DIRECTORY } from "./config/store.ts";
 import { directoryModelsLayer } from "./layer.ts";
-import {
-  DirectoryModelPreferenceService,
-  storeWriteWarning,
-  type DirectoryModelSessionInput,
-} from "./preference/service.ts";
+import { DirectoryModelPreferenceService, storeWriteWarning, type DirectoryModelSessionInput } from "./preference/service.ts";
 
-const warn = (ctx: ExtensionContext, message: string) =>
-  notifyAtHostBoundary(ctx, message, "warning");
+const warn = (ctx: ExtensionContext, message: string) => notifyAtHostBoundary(ctx, message, "warning");
 
 const unavailable = (ctx: ExtensionContext, reason: string) =>
-  warn(
-    ctx,
-    `Directory Models couldn't ${reason}, so models aren't restored or saved\nStart a new session with /new to try again`,
-  );
+  warn(ctx, `Directory Models couldn't ${reason}, so models aren't restored or saved\nStart a new session with /new to try again`);
 
 interface DirectoryModelSession extends DirectoryModelSessionInput {
   readonly ctx: ExtensionContext;
 }
 
-export function registerDirectoryModelsApplication(
-  pi: ExtensionAPI,
-  explicitPreference: boolean = captureExplicitPreferenceArgument(),
-): void {
+export function registerDirectoryModelsApplication(pi: ExtensionAPI, explicitPreference: boolean = captureExplicitPreferenceArgument()): void {
   const slot = makePiSessionRuntimeSlot({
     makeRuntime: (input: DirectoryModelSession) => {
       // Start has already advanced the epoch, so this authority retires with this runtime.
@@ -63,24 +48,18 @@ export function registerDirectoryModelsApplication(
       return slot.shutdown();
     }
     const { cwd, fresh, signal } = captured;
-    return slot
-      .start({ ctx, models: directoryModelHost(ctx), cwd, fresh, explicitPreference }, signal)
-      .then(() => undefined);
+    return slot.start({ ctx, models: directoryModelHost(ctx), cwd, fresh, explicitPreference }, signal).then(() => undefined);
   });
 
   const persist = (ctx: ExtensionContext) => {
     const isCurrent = slot.captureAuthority();
-    return slot
-      .run(DirectoryModelPreferenceService.use((service) => service.remember))
-      .catch(() => {
-        if (isCurrent())
-          warn(ctx, storeWriteWarning(nodePath.join(getAgentDir(), STORE_DIRECTORY), ctx.cwd));
-      });
+    return slot.run(DirectoryModelPreferenceService.use((service) => service.remember)).catch(() => {
+      if (isCurrent()) warn(ctx, storeWriteWarning(nodePath.join(getAgentDir(), STORE_DIRECTORY), ctx.cwd));
+    });
   };
 
   pi.on("model_select", (event, ctx) => {
-    if (!slot.isActive() || event.source === "restore" || !captureSelectedModel(event.model))
-      return undefined;
+    if (!slot.isActive() || event.source === "restore" || !captureSelectedModel(event.model)) return undefined;
     return persist(ctx);
   });
 

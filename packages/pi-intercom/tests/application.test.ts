@@ -15,12 +15,7 @@ import { afterEach, vi } from "vitest";
 import { hostIntercomInbound } from "../src/boundary/host-inbound.ts";
 import { INTERCOM_MESSAGE_TYPE } from "../src/delivery.ts";
 import { IntercomRegistry } from "../src/registry/store.ts";
-import {
-  DESCRIBE_DEADLINE,
-  deliverMessage,
-  describeSession,
-  readLastMessage,
-} from "../src/transport/client.ts";
+import { DESCRIBE_DEADLINE, deliverMessage, describeSession, readLastMessage } from "../src/transport/client.ts";
 import {
   assistantEntry,
   failureOf,
@@ -36,11 +31,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-const peerMessage = {
-  from: { sessionId: "peer", cwd: "/peer" },
-  messageId: "message-1",
-  text: "Hello from another session.",
-};
+const peerMessage = { from: { sessionId: "peer", cwd: "/peer" }, messageId: "message-1", text: "Hello from another session." };
 
 layer(nodeFilePlatformLayer)("intercom application", (it) => {
   it.effect("registers a session at start and removes its record at shutdown", () =>
@@ -50,13 +41,7 @@ layer(nodeFilePlatformLayer)("intercom application", (it) => {
 
       const [record] = yield* h.records;
       expect(yield* h.records).toHaveLength(1);
-      expect(record).toMatchObject({
-        version: 1,
-        pid: process.pid,
-        sessionId: "session-1",
-        name: "first name",
-        cwd: h.base,
-      });
+      expect(record).toMatchObject({ version: 1, pid: process.pid, sessionId: "session-1", name: "first name", cwd: h.base });
       expect(record?.instance).toMatch(/^[0-9a-f]{32}$/);
       expect(record?.token).toMatch(/^[0-9a-f]{64}$/);
       expect(record && Fn.pipe(record.socket, Str.startsWith(h.agentDirectory))).toBe(true);
@@ -131,29 +116,18 @@ layer(nodeFilePlatformLayer)("intercom application", (it) => {
       const other = yield* onlyRecord(second.records);
       first.setBranch([assistantEntry("The latest reply.")]);
 
-      expect(yield* describeSession(record)).toEqual({
-        sessionId: "session-1",
-        name: "first name",
-        cwd: first.base,
-        state: "idle",
-      });
+      expect(yield* describeSession(record)).toEqual({ sessionId: "session-1", name: "first name", cwd: first.base, state: "idle" });
       yield* first.rename("renamed");
       first.setIdle(false);
       expect(yield* describeSession(record)).toMatchObject({ name: "renamed", state: "busy" });
-      expect(yield* readLastMessage(record)).toEqual({
-        text: "The latest reply.",
-        truncated: false,
-        state: "busy",
-      });
+      expect(yield* readLastMessage(record)).toEqual({ text: "The latest reply.", truncated: false, state: "busy" });
       expect((yield* readLastMessage(other)).text).toBeUndefined();
       expect(yield* deliverMessage(record, peerMessage)).toBe("queued");
       expect(first.sendMessage).toHaveBeenCalledWith(
         expect.objectContaining({ customType: INTERCOM_MESSAGE_TYPE }),
         expect.objectContaining({ triggerTurn: false }),
       );
-      expect(
-        yield* failureOf(describeSession({ socket: record.socket, token: other.token })),
-      ).toMatchObject({ reason: "unauthorized" });
+      expect(yield* failureOf(describeSession({ socket: record.socket, token: other.token }))).toMatchObject({ reason: "unauthorized" });
 
       yield* first.shutdown();
 
@@ -178,9 +152,7 @@ layer(nodeFilePlatformLayer)("intercom application", (it) => {
       expect(next.token).not.toBe(first.token);
       expect(yield* h.fs.exists(first.socket)).toBe(false);
       expect((yield* describeSession(next)).sessionId).toBe("session-2");
-      expect(
-        yield* failureOf(describeSession({ socket: next.socket, token: first.token })),
-      ).toMatchObject({ reason: "unauthorized" });
+      expect(yield* failureOf(describeSession({ socket: next.socket, token: first.token }))).toMatchObject({ reason: "unauthorized" });
     }),
   );
 
@@ -196,19 +168,13 @@ layer(nodeFilePlatformLayer)("intercom application", (it) => {
 
       // The stuck peer's describe ends only once the test clock passes its deadline, so a startup
       // that waited for the sweep would never finish.
-      const started = yield* startSessionRuntime(
-        { sessionId: "session-1", name: undefined, cwd: "/project" },
-        "",
-        shared,
-      );
+      const started = yield* startSessionRuntime({ sessionId: "session-1", name: undefined, cwd: "/project" }, "", shared);
       yield* stuck.arrived(1);
       yield* TestClock.adjust(DESCRIBE_DEADLINE);
       yield* started.swept;
 
       // The stuck peer's owner, this process, still runs, so the sweep kept its record.
-      const { records } = yield* Effect.flatMap(Effect.service(IntercomRegistry), (registry) =>
-        registry.list(),
-      ).pipe(Effect.provide(started.context));
+      const { records } = yield* Effect.flatMap(Effect.service(IntercomRegistry), (registry) => registry.list()).pipe(Effect.provide(started.context));
       expect(
         Arr.sort(
           Arr.map(records, ({ sessionId }) => sessionId),
@@ -236,14 +202,9 @@ describe("intercom host inbound", () => {
   effectIt.effect("refuses every request once its runtime is retired", () =>
     Effect.gen(function* () {
       let current = true;
-      const inbound = hostIntercomInbound(
-        extensionContextFixture({ cwd: "/project", sessionManager: { getSessionId: () => "s" } }),
-        () => current,
-        {
-          deliver: (_message, isCurrent) =>
-            isCurrent() ? Result.succeed("woken") : Result.fail("session_unavailable"),
-        },
-      );
+      const inbound = hostIntercomInbound(extensionContextFixture({ cwd: "/project", sessionManager: { getSessionId: () => "s" } }), () => current, {
+        deliver: (_message, isCurrent) => (isCurrent() ? Result.succeed("woken") : Result.fail("session_unavailable")),
+      });
       expect((yield* inbound.describe).sessionId).toBe("s");
 
       current = false;

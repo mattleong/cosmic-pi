@@ -4,10 +4,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import { CrossProcessLock } from "pi-cosmic-core";
 import { git } from "../../src/boundary/git-worktree-process.ts";
-import {
-  sourceLockNamespace,
-  workspaceLockDirectory,
-} from "../../src/boundary/git-worktree-store.ts";
+import { sourceLockNamespace, workspaceLockDirectory } from "../../src/boundary/git-worktree-store.ts";
 import { nodeFsPromises as fs, nodePath as path } from "../support/node-builtins.ts";
 import type { WorkspaceError } from "../../src/workspace/model.ts";
 import { processAlive } from "../support/process-liveness.ts";
@@ -53,31 +50,18 @@ const waitFor = (file: string, attempts = 400): Effect.Effect<void, WorkspaceErr
 // Writes its process ID to `started`, then blocks until `release` exists, without touching the tree
 // it runs in.
 const blockingHook = (started: string, release: string) => ({
-  command: [
-    "/bin/sh",
-    "-c",
-    'echo $$ > "$1.tmp" && mv "$1.tmp" "$1"; while [ ! -e "$2" ]; do sleep 0.05; done',
-    "sh",
-    started,
-    release,
-  ],
+  command: ["/bin/sh", "-c", 'echo $$ > "$1.tmp" && mv "$1.tmp" "$1"; while [ ! -e "$2" ]; do sleep 0.05; done', "sh", started, release],
   timeout: 60,
 });
 
-const shellHook = (script: string, ...args: ReadonlyArray<string>) => ({
-  command: ["/bin/sh", "-c", script, "sh", ...args],
-});
+const shellHook = (script: string, ...args: ReadonlyArray<string>) => ({ command: ["/bin/sh", "-c", script, "sh", ...args] });
 
 // Starts a blocking hook, interrupts it once it runs, and returns the hook's process ID.
-const interruptBlocked = (
-  run: (hook: ReturnType<typeof blockingHook>) => Effect.Effect<unknown, WorkspaceError>,
-) =>
+const interruptBlocked = (run: (hook: ReturnType<typeof blockingHook>) => Effect.Effect<unknown, WorkspaceError>) =>
   Effect.gen(function* () {
     const signals = yield* temporaryDirectory("pi-hook-signal-");
     const started = path.join(signals, "started");
-    const running = yield* Effect.forkChild(
-      run(blockingHook(started, path.join(signals, "never"))),
-    );
+    const running = yield* Effect.forkChild(run(blockingHook(started, path.join(signals, "never"))));
     yield* waitFor(started);
     const pid = Number(Str.trim(yield* readText(started)));
     yield* Fiber.interrupt(running);
@@ -88,10 +72,7 @@ const interruptBlocked = (
 
 test("runs WorktreeCreate hooks in order in worker and prepared trees with the event on stdin", function* (service, root) {
   const handle = yield* service.create({ sourceCwd: root, ownerId: "parent" });
-  const hooks = [
-    shellHook("mkdir -p scratch && cat > scratch/first.json"),
-    shellHook("test -e scratch/first.json && cat > scratch/second.json"),
-  ];
+  const hooks = [shellHook("mkdir -p scratch && cat > scratch/first.json"), shellHook("test -e scratch/first.json && cat > scratch/second.json")];
   yield* service.runCreateHooks({ ...workspaceTarget(handle), hooks, runId: "run-1" });
   expect(JSON.parse(yield* readText(handle.cwd, "scratch/second.json"))).toEqual({
     event: "WorktreeCreate",
@@ -105,11 +86,7 @@ test("runs WorktreeCreate hooks in order in worker and prepared trees with the e
 
   yield* writeFile(path.join(handle.cwd, "src/main.ts"), "worker\n");
   const { prepared, integration } = yield* prepareIntegration(service, handle);
-  yield* service.runCreateHooks({
-    ...workspaceTarget(handle),
-    preparationId: prepared.preparationId,
-    hooks,
-  });
+  yield* service.runCreateHooks({ ...workspaceTarget(handle), preparationId: prepared.preparationId, hooks });
   expect(JSON.parse(yield* readText(prepared.cwd, "scratch/first.json"))).toEqual({
     event: "WorktreeCreate",
     workspaceId: handle.workspaceId,
@@ -117,12 +94,7 @@ test("runs WorktreeCreate hooks in order in worker and prepared trees with the e
     sourceCwd: root,
     kind: "prepare",
   });
-  expect(
-    yield* service.hookChanges({
-      ...workspaceTarget(handle),
-      preparationId: prepared.preparationId,
-    }),
-  ).toEqual([]);
+  expect(yield* service.hookChanges({ ...workspaceTarget(handle), preparationId: prepared.preparationId })).toEqual([]);
   yield* service.integrate(integration);
   expect(yield* readText(root, "src/main.ts")).toBe("worker\n");
 });
@@ -131,18 +103,12 @@ test("stops at the first failing WorktreeCreate hook and reports project files h
   const handle = yield* service.create({ sourceCwd: root, ownerId: "parent" });
   const signals = yield* temporaryDirectory("pi-hook-signal-");
   const failure = yield* failureOf(
-    service.runCreateHooks({
-      ...workspaceTarget(handle),
-      hooks: [shellHook("exit 3"), shellHook('touch "$1/second-ran"', signals)],
-    }),
+    service.runCreateHooks({ ...workspaceTarget(handle), hooks: [shellHook("exit 3"), shellHook('touch "$1/second-ran"', signals)] }),
   );
   expect(failure.cleanupUnconfirmed).not.toBe(true);
   expect(yield* exists(path.join(signals, "second-ran"))).toBe(false);
 
-  yield* service.runCreateHooks({
-    ...workspaceTarget(handle),
-    hooks: [shellHook("echo changed > other.txt")],
-  });
+  yield* service.runCreateHooks({ ...workspaceTarget(handle), hooks: [shellHook("echo changed > other.txt")] });
   expect(yield* service.hookChanges(workspaceTarget(handle))).toEqual(["other.txt"]);
 });
 
@@ -153,11 +119,7 @@ test("keeps a preparation whose WorktreeCreate hook exited 0 with its cleanup un
   const { workspaceIds, layer } = capturedWarnings();
   const spy = unconfirmedShellCleanup();
   yield* service
-    .runCreateHooks({
-      ...workspaceTarget(handle),
-      preparationId: prepared.preparationId,
-      hooks: [shellHook("exit 0")],
-    })
+    .runCreateHooks({ ...workspaceTarget(handle), preparationId: prepared.preparationId, hooks: [shellHook("exit 0")] })
     .pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => spy.mockRestore())));
   expect(workspaceIds).toEqual([handle.workspaceId]);
   const record = yield* service.inspect(workspaceTarget(handle));
@@ -172,15 +134,13 @@ test("runs WorktreeCreate hooks without holding the service permit or the checko
   const signals = yield* temporaryDirectory("pi-hook-signal-");
   const started = path.join(signals, "started");
   const release = path.join(signals, "release");
-  const running = yield* Effect.forkChild(
-    service.runCreateHooks({ ...workspaceTarget(handle), hooks: [blockingHook(started, release)] }),
-  );
+  const running = yield* Effect.forkChild(service.runCreateHooks({ ...workspaceTarget(handle), hooks: [blockingHook(started, release)] }));
   yield* waitFor(started);
   // Another Pi process could take the checkout lock, and this session keeps working.
   const registry = registryOf(agent);
-  const lease = yield* CrossProcessLock.use((locks) =>
-    locks.tryAcquire(sourceLockNamespace(root)),
-  ).pipe(Effect.provide(CrossProcessLock.layer({ directory: workspaceLockDirectory(registry) })));
+  const lease = yield* CrossProcessLock.use((locks) => locks.tryAcquire(sourceLockNamespace(root))).pipe(
+    Effect.provide(CrossProcessLock.layer({ directory: workspaceLockDirectory(registry) })),
+  );
   expect(lease).toBeDefined();
   lease?.release();
   expect((yield* service.listAll).records).toHaveLength(1);
@@ -193,9 +153,7 @@ test("runs WorktreeCreate hooks without holding the service permit or the checko
 
 test("kills interrupted WorktreeCreate hooks and leaves the workspace usable", function* (service, root) {
   const handle = yield* service.create({ sourceCwd: root, ownerId: "parent" });
-  const { pid } = yield* interruptBlocked((hook) =>
-    service.runCreateHooks({ ...workspaceTarget(handle), hooks: [hook] }),
-  );
+  const { pid } = yield* interruptBlocked((hook) => service.runCreateHooks({ ...workspaceTarget(handle), hooks: [hook] }));
   expect(processAlive(pid)).toBe(false);
   expect((yield* service.inspect(workspaceTarget(handle))).status).toBe("active");
   yield* service.runCreateHooks({ ...workspaceTarget(handle), hooks: [shellHook("true")] });
@@ -210,9 +168,7 @@ test("removes the tree of a preparation that fails to apply", function* (service
   yield* writeFile(path.join(handle.cwd, "src/main.ts"), "worker\n");
   const revision = yield* service.freeze(workspaceTarget(handle));
   yield* writeFile(path.join(root, "src/main.ts"), "conflicting parent edit\n");
-  const conflict = yield* failureOf(
-    service.prepare({ ...workspaceTarget(handle), revisionId: revision.revisionId }),
-  );
+  const conflict = yield* failureOf(service.prepare({ ...workspaceTarget(handle), revisionId: revision.revisionId }));
   expect(conflict.code).toBe("workspace_conflict");
   expect(conflict.detail).toContain('"src/main.ts"');
   expect(yield* preparedTrees(path.join(registryOf(agent), handle.workspaceId))).toEqual([]);
@@ -223,9 +179,7 @@ test("removes what an interrupted create made before acquiring the workspace", f
   // The second creating save names the baseline; interrupt just before the worker tree is added.
   const exit = yield* interruptAtRecordSave(
     service.create({ sourceCwd: root, ownerId: "parent" }),
-    (text) =>
-      Fn.pipe(text, Str.includes('"status":"creating"')) &&
-      !Fn.pipe(text, Str.includes('"baseline":""')),
+    (text) => Fn.pipe(text, Str.includes('"status":"creating"')) && !Fn.pipe(text, Str.includes('"baseline":""')),
   );
   expect(Exit.hasInterrupts(exit)).toBe(true);
   expect(yield* service.listAll).toEqual({ records: [], unavailable: [] });
@@ -241,9 +195,7 @@ test("refuses a session directory the worker wouldn't hold, naming it, and keeps
   yield* writeFile(path.join(root, "scratch/notes.txt"), "ignored\n");
   yield* io(() => fs.mkdir(path.join(root, "empty")));
   for (const name of ["scratch", "empty"]) {
-    const refused = yield* failureOf(
-      service.create({ sourceCwd: path.join(root, name), ownerId: "parent" }),
-    );
+    const refused = yield* failureOf(service.create({ sourceCwd: path.join(root, name), ownerId: "parent" }));
     expect(refused.detail).toContain(`"${name}"`);
     expect(refused.detail).toContain("Remedy:");
   }

@@ -59,10 +59,7 @@ const writeHostLogs = Effect.fn("PiHostLogger.write")(
 
 const makePiHostFileLogger = Effect.fn("PiHostLogger.make")(function* (target: PiHostLogTarget) {
   const lines = yield* Queue.unbounded<string, Cause.Done>();
-  const writer = yield* writeHostLogs(target, lines).pipe(
-    Effect.ensuring(Queue.shutdown(lines)),
-    Effect.forkScoped,
-  );
+  const writer = yield* writeHostLogs(target, lines).pipe(Effect.ensuring(Queue.shutdown(lines)), Effect.forkScoped);
   // End admission and drain before the scope can interrupt the writer, even during first open.
   yield* Effect.addFinalizer(() => Queue.end(lines).pipe(Effect.andThen(Fiber.await(writer))));
   return Logger.map(Logger.formatJson, (line) => {
@@ -71,9 +68,7 @@ const makePiHostFileLogger = Effect.fn("PiHostLogger.make")(function* (target: P
 });
 
 export const piHostFileLoggerLayer = (target: PiHostLogTarget): Layer.Layer<never> =>
-  Logger.layer([Logger.tracerLogger, makePiHostFileLogger(target)]).pipe(
-    Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
-  );
+  Logger.layer([Logger.tracerLogger, makePiHostFileLogger(target)]).pipe(Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
 
 declare const PiManagedRuntimeRuntimeError: unique symbol;
 
@@ -85,9 +80,8 @@ export interface ForwardedAbortSignal {
 }
 
 /**
- * Forwards a host abort signal to a signal this caller owns. The listener is installed before the
- * initial aborted state is read, so an abort in between is not missed; a host signal that throws
- * counts as aborted.
+ * Forwards a host abort signal to a signal this caller owns. The listener is installed before the initial aborted state is read, so an abort in between is not
+ * missed; a host signal that throws counts as aborted.
  */
 export const forwardAbortSignal = (source: AbortSignal): ForwardedAbortSignal => {
   const controller = new AbortController();
@@ -117,30 +111,20 @@ export function makePiRuntime<R, E>(
   log?: PiHostLogTarget,
 ): ManagedRuntime.ManagedRuntime<PiApi | R, E> {
   const loggerLayer = log ? piHostFileLoggerLayer(log) : piHostLoggerLayer;
-  return ManagedRuntime.make(
-    applicationLayer.pipe(Layer.provideMerge(Layer.merge(PiApi.layer(pi), loggerLayer))),
-  );
+  return ManagedRuntime.make(applicationLayer.pipe(Layer.provideMerge(Layer.merge(PiApi.layer(pi), loggerLayer))));
 }
 
 export interface ManagedEffectRuntime<R, RuntimeError = unknown> {
   readonly [PiManagedRuntimeRuntimeError]?: Types.Covariant<RuntimeError>;
   readonly run: <A, E>(effect: Effect.Effect<A, E, R>, signal?: AbortSignal) => Promise<A>;
-  readonly fork: <A, E>(
-    effect: Effect.Effect<A, E, R>,
-    signal?: AbortSignal,
-  ) => Fiber.Fiber<A, E | RuntimeError>;
+  readonly fork: <A, E>(effect: Effect.Effect<A, E, R>, signal?: AbortSignal) => Fiber.Fiber<A, E | RuntimeError>;
   readonly dispose: () => Promise<void>;
 }
 
-export type PiManagedRuntime<R, RuntimeError = unknown> = ManagedEffectRuntime<
-  PiApi | R,
-  RuntimeError
->;
+export type PiManagedRuntime<R, RuntimeError = unknown> = ManagedEffectRuntime<PiApi | R, RuntimeError>;
 
 /** Gives a host boundary an idempotent close and forwards its callers' cancellation. */
-export function manageEffectRuntime<R, E>(
-  runtime: ManagedRuntime.ManagedRuntime<R, E>,
-): ManagedEffectRuntime<R, E> {
+export function manageEffectRuntime<R, E>(runtime: ManagedRuntime.ManagedRuntime<R, E>): ManagedEffectRuntime<R, E> {
   let disposal: Promise<void> | undefined;
   return {
     run: (effect, signal) => {
@@ -161,10 +145,6 @@ export function manageEffectRuntime<R, E>(
   };
 }
 
-export function makePiManagedRuntime<R, E>(
-  pi: ExtensionAPI,
-  applicationLayer: Layer.Layer<R, E, PiApi>,
-  log?: PiHostLogTarget,
-): PiManagedRuntime<R, E> {
+export function makePiManagedRuntime<R, E>(pi: ExtensionAPI, applicationLayer: Layer.Layer<R, E, PiApi>, log?: PiHostLogTarget): PiManagedRuntime<R, E> {
   return manageEffectRuntime(makePiRuntime(pi, applicationLayer, log));
 }

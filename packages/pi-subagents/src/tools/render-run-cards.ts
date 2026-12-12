@@ -11,12 +11,7 @@ import { aggregateUsage } from "../ui/metrics.ts";
 import { savedFileFact, workspaceNote } from "../ui/notice-facts.ts";
 import { agentFactLines, runRouteFact, writerFact } from "../ui/run-facts.ts";
 import { withoutStatusGlyphWords } from "pi-cosmic-ui/manager";
-import {
-  runRowStateLabel,
-  runSnapshotGlyphMeaning,
-  runStateColor,
-  runStateSnapshotGlyph,
-} from "../ui/run-state.ts";
+import { runRowStateLabel, runSnapshotGlyphMeaning, runStateColor, runStateSnapshotGlyph } from "../ui/run-state.ts";
 import type { SubagentRunCard } from "./details-schema.ts";
 import { runTiming } from "./render-run-rows.ts";
 import { isTextFragment } from "./text-fragments.ts";
@@ -29,23 +24,19 @@ const REPORT_STATUS_NOTES = {
 } as const;
 
 /**
- * A finished report's notes: that a cut report has no saved copy, and a writer's proposal. A saved
- * copy's issue already says how much of the report its file holds.
+ * A finished report's notes: that a cut report has no saved copy, and a writer's proposal. A saved copy's issue already says how much of the report its file
+ * holds.
  */
 const reportNotes = (card: SubagentRunCard): ReadonlyArray<string> =>
   Arr.filter(
     [
-      card.finalTextTruncated && card.reportArchive === undefined
-        ? "Only the start of this report was kept"
-        : undefined,
+      card.finalTextTruncated && card.reportArchive === undefined ? "Only the start of this report was kept" : undefined,
       card.state === "completed" && !card.finalText && !card.finalTextTruncated
         ? card.reportStatus === undefined
           ? "Its report isn't part of this result"
           : REPORT_STATUS_NOTES[card.reportStatus]
         : undefined,
-      card.writeIntent === "writer" && card.workspaceId !== undefined && card.state === "completed"
-        ? workspaceNote(card.workspaceOutcome)
-        : undefined,
+      card.writeIntent === "writer" && card.workspaceId !== undefined && card.state === "completed" ? workspaceNote(card.workspaceOutcome) : undefined,
     ],
     isTextFragment,
   );
@@ -61,44 +52,28 @@ const cardWords = (card: SubagentRunCard): string | undefined => {
 /** Whether a run's block shows its pending question: expanded, when its issue quotes only part. */
 export const cardShowsQuestion = (card: SubagentRunCard): boolean => {
   const attention = runAttention(card);
-  return (
-    attention?.kind === "question" &&
-    cardWords(card) === attention.message &&
-    !quotesWhole(attention.message)
-  );
+  return attention?.kind === "question" && cardWords(card) === attention.message && !quotesWhole(attention.message);
 };
 
 /**
- * A run's block: its state where its glyph doesn't say it, then its report or progress. A failure
- * is the row's issue, whose detail keeps its whole text, so the block doesn't repeat it. A question
- * is its issue's quote, and the block adds the rest of a long one when expanded.
+ * A run's block: its state where its glyph doesn't say it, then its report or progress. A failure is the row's issue, whose detail keeps its whole text, so the
+ * block doesn't repeat it. A question is its issue's quote, and the block adds the rest of a long one when expanded.
  */
 const cardBlock = (card: SubagentRunCard, expanded: boolean): AgentTextBlock => {
   const asking = runAttention(card)?.kind === "question";
   const said = cardWords(card);
-  const words =
-    said === card.error || (asking && !(expanded && cardShowsQuestion(card))) ? undefined : said;
+  const words = said === card.error || (asking && !(expanded && cardShowsQuestion(card))) ? undefined : said;
   return {
     glyph: runStateSnapshotGlyph(card.state),
     tone: runStateColor(card.state),
     name: card.name,
     status: runRowStateLabel(asking ? "waiting_for_parent" : card.state),
     ...(words !== undefined && { text: words }),
-    notes: [
-      ...(!isTerminalRunState(card.state) && !asking && words === undefined && card.progress
-        ? [card.progress]
-        : []),
-      ...reportNotes(card),
-    ],
+    notes: [...(!isTerminalRunState(card.state) && !asking && words === undefined && card.progress ? [card.progress] : []), ...reportNotes(card)],
   };
 };
 
-export const cardBlockLines = (
-  cards: ReadonlyArray<SubagentRunCard>,
-  width: number,
-  theme: Theme,
-  expanded: boolean,
-): string[] =>
+export const cardBlockLines = (cards: ReadonlyArray<SubagentRunCard>, width: number, theme: Theme, expanded: boolean): string[] =>
   agentTextBlockLines(
     Arr.map(cards, (card) => cardBlock(card, expanded)),
     width,
@@ -121,11 +96,7 @@ export const cardFactLines = (card: SubagentRunCard): ReadonlyArray<string> =>
     ],
     [
       card.reportArchive && savedFileFact("Report file", card.reportArchive),
-      ...Arr.map(
-        card.selection.skippedCandidates,
-        (skipped) =>
-          `Skipped ${skippedCandidateLabel(skipped.candidate)}: ${sanitizeTerminalLine(skipped.reason)}`,
-      ),
+      ...Arr.map(card.selection.skippedCandidates, (skipped) => `Skipped ${skippedCandidateLabel(skipped.candidate)}: ${sanitizeTerminalLine(skipped.reason)}`),
       // Cleanup evidence is its issue's detail.
       card.selection.warning && `Launch note: ${card.selection.warning}`,
     ],
@@ -143,29 +114,19 @@ const GROUP_VERBS: Readonly<Record<SubagentRunState, string>> = {
 };
 
 /**
- * Runs grouped by state in one line each, such as `⊘ auth-review, schema-check`. A group's verb
- * shows only where its glyph doesn't say it: `✓ Already finished auth-review`, `• Still running`.
+ * Runs grouped by state in one line each, such as `⊘ auth-review, schema-check`. A group's verb shows only where its glyph doesn't say it: `✓ Already finished
+ * auth-review`, `• Still running`.
  */
-export const stateGroupLines = (
-  cards: ReadonlyArray<SubagentRunCard>,
-  width: number,
-  theme: Theme,
-  expanded = false,
-): string[] => {
+export const stateGroupLines = (cards: ReadonlyArray<SubagentRunCard>, width: number, theme: Theme, expanded = false): string[] => {
   const groups = new Map<SubagentRunState, string[]>();
-  for (const card of cards)
-    groups.set(card.state, [...(groups.get(card.state) ?? []), sanitizeTerminalLine(card.name)]);
+  for (const card of cards) groups.set(card.state, [...(groups.get(card.state) ?? []), sanitizeTerminalLine(card.name)]);
   // Expanded, a long list of names wraps beneath the first.
   return Arr.flatMap([...groups], ([state, names]) => {
     const glyph = runStateSnapshotGlyph(state);
     const verb = withoutStatusGlyphWords(GROUP_VERBS[state], runSnapshotGlyphMeaning(state));
     const lead = verb === undefined ? " " : ` ${verb} `;
-    return factRowLines(
-      [[glyph, runStateColor(state)], [lead], [Arr.join(names, ", "), "toolTitle"]],
-      width,
-      theme,
-      expanded,
-      { hang: visibleWidth(`${glyph}${lead}`) },
-    );
+    return factRowLines([[glyph, runStateColor(state)], [lead], [Arr.join(names, ", "), "toolTitle"]], width, theme, expanded, {
+      hang: visibleWidth(`${glyph}${lead}`),
+    });
   });
 };

@@ -8,11 +8,7 @@ import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 
-const call = (index: number) =>
-  nativeCall({
-    id: `private/${index}`,
-    args: JSON.stringify({ path: `/project/file-${index}.ts` }),
-  });
+const call = (index: number) => nativeCall({ id: `private/${index}`, args: JSON.stringify({ path: `/project/file-${index}.ts` }) });
 const summary = (details: HostValue | undefined, failed = false) =>
   settledSummary(scriptResult(failed ? "failed" : "completed", details), { code: "return 1" });
 
@@ -57,8 +53,7 @@ test("invalid records preserve their valid neighbors and never become successful
     const projected = summary(details)!;
     assert.equal(projected.outcome, "uncertain");
     assert.equal(projected.children?.total, 2);
-    for (const issue of projected.issues ?? [])
-      assert.deepEqual(issueMessageStyleProblems(issue.message), []);
+    for (const issue of projected.issues ?? []) assert.deepEqual(issueMessageStyleProblems(issue.message), []);
   }
   assert.equal(summary({ calls: [call(1)], fullOutputPath: {} })?.outcome, "success");
 });
@@ -115,10 +110,7 @@ test("accessors and unreadable slots cannot erase neighbors or execute arbitrary
 test("only observed argument receipts supply targets, never source, output, or persisted nestedCalls", () => {
   const result = scriptResult(
     "completed",
-    {
-      calls: [{ ...call(1), args: "unparseable" }],
-      nestedCalls: [{ ...call(1), args: '{"path":"FORGED_NESTED"}' }],
-    },
+    { calls: [{ ...call(1), args: "unparseable" }], nestedCalls: [{ ...call(1), args: '{"path":"FORGED_NESTED"}' }] },
     { type: "text", text: "FORGED_OUTPUT" },
   );
   const projected = settledSummary(result, { code: 'await tools.read({path:"FORGED_SOURCE"})' });

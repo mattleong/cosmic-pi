@@ -12,19 +12,11 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { JsonHttpClient } from "pi-cosmic-core/platform/json-http";
 import { mergeHeaders } from "pi-cosmic-core/http/headers";
-import {
-  JsonObjectSchema,
-  NonNegativeIntSchema,
-  type OpenAICompactionJsonObject,
-} from "../compaction/protocol.ts";
+import { JsonObjectSchema, NonNegativeIntSchema, type OpenAICompactionJsonObject } from "../compaction/protocol.ts";
 
 const ProviderHeadersSchema = Schema.Record(Schema.String, Schema.NullOr(Schema.String));
 const AuthSchema = Schema.Union([
-  Schema.Struct({
-    ok: Schema.Literal(true),
-    apiKey: Schema.optional(Schema.String),
-    headers: Schema.optional(ProviderHeadersSchema),
-  }),
+  Schema.Struct({ ok: Schema.Literal(true), apiKey: Schema.optional(Schema.String), headers: Schema.optional(ProviderHeadersSchema) }),
   Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
 ]);
 const CompactRequestSchema = Schema.Struct({
@@ -45,17 +37,12 @@ const CompactedResponseSchema = Schema.Struct({
   }),
 });
 
-export class OpenAICompactionBoundaryError extends Schema.TaggedError<
-  OpenAICompactionBoundaryError,
-  { readonly brand: unique symbol }
->()("OpenAICompactionBoundaryError", {
-  operation: Schema.Literals(["auth", "encode", "request", "response", "decode"]),
-  message: Schema.String,
-  status: Schema.optional(Schema.Int),
-}) {}
+export class OpenAICompactionBoundaryError extends Schema.TaggedError<OpenAICompactionBoundaryError, { readonly brand: unique symbol }>()(
+  "OpenAICompactionBoundaryError",
+  { operation: Schema.Literals(["auth", "encode", "request", "response", "decode"]), message: Schema.String, status: Schema.optional(Schema.Int) },
+) {}
 
-const boundaryError = (operation: OpenAICompactionBoundaryError["operation"], message: string) =>
-  OpenAICompactionBoundaryError.make({ operation, message });
+const boundaryError = (operation: OpenAICompactionBoundaryError["operation"], message: string) => OpenAICompactionBoundaryError.make({ operation, message });
 const HTTP_FAILURES = {
   encode: "OpenAI compaction request was invalid.",
   request: "OpenAI compaction request failed.",
@@ -83,48 +70,32 @@ export interface OpenAICompactResult {
 }
 
 export interface OpenAICompactionClientContract {
-  readonly compact: (
-    request: OpenAICompactRequest,
-  ) => Effect.Effect<OpenAICompactResult, OpenAICompactionBoundaryError>;
+  readonly compact: (request: OpenAICompactRequest) => Effect.Effect<OpenAICompactResult, OpenAICompactionBoundaryError>;
 }
 
 type Registry = Pick<ExtensionContext["modelRegistry"], "getApiKeyAndHeaders">;
 
 function hasAuthorization(headers: Readonly<Record<string, string>>): boolean {
-  return Arr.some(
-    Rec.toEntries(headers),
-    ([name, value]) => Str.toLowerCase(name) === "authorization" && Str.trim(value).length > 0,
-  );
+  return Arr.some(Rec.toEntries(headers), ([name, value]) => Str.toLowerCase(name) === "authorization" && Str.trim(value).length > 0);
 }
 
-export class OpenAICompactionClient extends Context.Service<
-  OpenAICompactionClient,
-  OpenAICompactionClientContract
->()("pi-better-openai/boundary/openai-compaction/OpenAICompactionClient") {
+export class OpenAICompactionClient extends Context.Service<OpenAICompactionClient, OpenAICompactionClientContract>()(
+  "pi-better-openai/boundary/openai-compaction/OpenAICompactionClient",
+) {
   static layer(getRegistry: () => Registry) {
     return Layer.effect(
       this,
       Effect.gen(function* () {
         const http = yield* JsonHttpClient;
-        const compact: OpenAICompactionClientContract["compact"] = Effect.fn(
-          "OpenAICompactionClient.compact",
-        )(function* (request) {
+        const compact: OpenAICompactionClientContract["compact"] = Effect.fn("OpenAICompactionClient.compact")(function* (request) {
           const authRaw = yield* Effect.tryPromise({
             try: () => getRegistry().getApiKeyAndHeaders(request.model),
             catch: () => boundaryError("auth", "Unable to resolve OpenAI credentials."),
           });
-          const auth = yield* Schema.decodeEffect(AuthSchema)(authRaw).pipe(
-            Effect.mapError(() => boundaryError("auth", "OpenAI authentication was invalid.")),
-          );
-          if (!auth.ok)
-            return yield* boundaryError("auth", "OpenAI authentication was unavailable.");
-          const headers = mergeHeaders(
-            request.model.headers,
-            auth.apiKey ? { authorization: `Bearer ${auth.apiKey}` } : undefined,
-            auth.headers,
-          );
-          if (!hasAuthorization(headers))
-            return yield* boundaryError("auth", "OpenAI API credentials were unavailable.");
+          const auth = yield* Schema.decodeEffect(AuthSchema)(authRaw).pipe(Effect.mapError(() => boundaryError("auth", "OpenAI authentication was invalid.")));
+          if (!auth.ok) return yield* boundaryError("auth", "OpenAI authentication was unavailable.");
+          const headers = mergeHeaders(request.model.headers, auth.apiKey ? { authorization: `Bearer ${auth.apiKey}` } : undefined, auth.headers);
+          if (!hasAuthorization(headers)) return yield* boundaryError("auth", "OpenAI API credentials were unavailable.");
           const response = yield* http
             .requestJson(
               {
@@ -143,12 +114,8 @@ export class OpenAICompactionClient extends Context.Service<
               },
             )
             .pipe(
-              Effect.mapError((error) =>
-                boundaryError(error.operation, HTTP_FAILURES[error.operation]),
-              ),
-              Effect.withSpan("pi-better-openai.compaction.request", {
-                attributes: { "http.request.method": "POST" },
-              }),
+              Effect.mapError((error) => boundaryError(error.operation, HTTP_FAILURES[error.operation])),
+              Effect.withSpan("pi-better-openai.compaction.request", { attributes: { "http.request.method": "POST" } }),
             );
           if (Predicate.isTagged(response, "Rejected"))
             return yield* OpenAICompactionBoundaryError.make({
@@ -158,19 +125,14 @@ export class OpenAICompactionClient extends Context.Service<
             });
           const { output, usage } = response.body;
           if (!Arr.some(output, (item) => item.type === "compaction"))
-            return yield* boundaryError(
-              "decode",
-              "OpenAI compaction response did not contain a compaction item.",
-            );
+            return yield* boundaryError("decode", "OpenAI compaction response did not contain a compaction item.");
           return {
             output,
             usage: {
               inputTokens: usage.input_tokens,
               outputTokens: usage.output_tokens,
               totalTokens: usage.total_tokens,
-              ...(usage.input_tokens_details && {
-                cachedInputTokens: usage.input_tokens_details.cached_tokens,
-              }),
+              ...(usage.input_tokens_details && { cachedInputTokens: usage.input_tokens_details.cached_tokens }),
             },
           };
         });

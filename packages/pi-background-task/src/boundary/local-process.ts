@@ -1,10 +1,7 @@
 import { StringDecoder } from "node:string_decoder";
 import { getAgentDir, getShellConfig } from "@earendil-works/pi-coding-agent";
 import { awaitProcessGroupExit, signalProcessGroup } from "pi-cosmic-core/platform/process-tree";
-import {
-  guardProcessGroupAtHostExit,
-  type ProcessGroupExitGuard,
-} from "pi-cosmic-core/platform/process-group-exit-guard";
+import { guardProcessGroupAtHostExit, type ProcessGroupExitGuard } from "pi-cosmic-core/platform/process-group-exit-guard";
 import { nodeFilePlatformLayer } from "pi-cosmic-core/platform/node-file";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { nodePath, nodeSpawn, type NodeChildProcess } from "pi-cosmic-core/platform/node-builtins";
@@ -29,14 +26,7 @@ import * as Stream from "effect/Stream";
 import type { BackgroundLogStream } from "../task/model.ts";
 
 const INGRESS_CHUNKS = 32;
-const BLOCKED_ENVIRONMENT_KEYS = new Set([
-  "BASH_ENV",
-  "ENV",
-  "NODE_OPTIONS",
-  "NODE_PATH",
-  "PI_SESSION_FILE",
-  "PI_SESSION_ID",
-]);
+const BLOCKED_ENVIRONMENT_KEYS = new Set(["BASH_ENV", "ENV", "NODE_OPTIONS", "NODE_PATH", "PI_SESSION_FILE", "PI_SESSION_ID"]);
 
 export interface LocalProcessRequest {
   readonly command: string;
@@ -77,49 +67,31 @@ export interface LocalProcessHandle {
   readonly terminate: (mode: "graceful" | "force") => Effect.Effect<void, LocalProcessError>;
 }
 
-export class LocalProcessError extends Schema.TaggedError<
-  LocalProcessError,
-  { readonly brand: unique symbol }
->()("LocalProcessError", {
+export class LocalProcessError extends Schema.TaggedError<LocalProcessError, { readonly brand: unique symbol }>()("LocalProcessError", {
   operation: Schema.String,
   reason: Schema.Literals(["cwd", "spawn", "terminate"]),
   message: Schema.String,
 }) {}
 
 export interface LocalProcessContract {
-  readonly spawn: (
-    request: LocalProcessRequest,
-  ) => Effect.Effect<LocalProcessHandle, LocalProcessError, Scope.Scope>;
+  readonly spawn: (request: LocalProcessRequest) => Effect.Effect<LocalProcessHandle, LocalProcessError, Scope.Scope>;
 }
 
 const PROCESS_FAILURES = {
   cwd: { operation: "inspect working directory", message: "Couldn't find the working directory" },
   spawn: { operation: "spawn", message: "Couldn't start the process" },
   terminate: { operation: "terminate", message: "Couldn't stop the process" },
-} as const satisfies Record<
-  LocalProcessError["reason"],
-  { readonly operation: string; readonly message: string }
->;
+} as const satisfies Record<LocalProcessError["reason"], { readonly operation: string; readonly message: string }>;
 
-const processError = (
-  reason: LocalProcessError["reason"],
-  message: string = PROCESS_FAILURES[reason].message,
-) => LocalProcessError.make({ reason, operation: PROCESS_FAILURES[reason].operation, message });
+const processError = (reason: LocalProcessError["reason"], message: string = PROCESS_FAILURES[reason].message) =>
+  LocalProcessError.make({ reason, operation: PROCESS_FAILURES[reason].operation, message });
 
 /**
- * The task environment: the host's, without the keys that would load Pi's own startup code or
- * session identity into the task, and with Pi's tool directory on `PATH` as its bash tool has it.
+ * The task environment: the host's, without the keys that would load Pi's own startup code or session identity into the task, and with Pi's tool directory on
+ * `PATH` as its bash tool has it.
  */
-export function makeBackgroundProcessEnvironment(
-  source: NodeJS.ProcessEnv,
-  binDirectory?: string,
-): NodeJS.ProcessEnv {
-  const environment = Rec.fromEntries(
-    Arr.filter(
-      Rec.toEntries(source),
-      ([key, value]) => value !== undefined && !BLOCKED_ENVIRONMENT_KEYS.has(key),
-    ),
-  );
+export function makeBackgroundProcessEnvironment(source: NodeJS.ProcessEnv, binDirectory?: string): NodeJS.ProcessEnv {
+  const environment = Rec.fromEntries(Arr.filter(Rec.toEntries(source), ([key, value]) => value !== undefined && !BLOCKED_ENVIRONMENT_KEYS.has(key)));
   if (binDirectory) {
     // Matches Pi's own lookup, which takes the first key that names PATH in any case.
     const pathKey = Option.getOrElse(
@@ -128,9 +100,7 @@ export function makeBackgroundProcessEnvironment(
     );
     const current = environment[pathKey] ?? "";
     if (!Arr.contains(Str.split(current, nodePath.delimiter), binDirectory))
-      environment[pathKey] = current
-        ? `${binDirectory}${nodePath.delimiter}${current}`
-        : binDirectory;
+      environment[pathKey] = current ? `${binDirectory}${nodePath.delimiter}${current}` : binDirectory;
   }
   return environment;
 }
@@ -141,23 +111,16 @@ interface ShellInvocation {
 }
 
 /**
- * Runs the command as Pi's bash tool does: in Pi's shell, normally bash, after Pi's command
- * prefix. The package's `shellPath` replaces both, since a prefix written for Pi's shell may not
- * parse in another; it is spawned as Node's `shell` option would, so a bare name is found on
- * `PATH` and a relative path resolves in the task's cwd. Throws when Pi's shell does not exist.
+ * Runs the command as Pi's bash tool does: in Pi's shell, normally bash, after Pi's command prefix. The package's `shellPath` replaces both, since a prefix
+ * written for Pi's shell may not parse in another; it is spawned as Node's `shell` option would, so a bare name is found on `PATH` and a relative path resolves
+ * in the task's cwd. Throws when Pi's shell does not exist.
  */
-const shellInvocation = (
-  request: LocalProcessRequest,
-  host: HostShellSettings,
-): ShellInvocation => {
-  if (request.shellPath !== undefined)
-    return { file: request.shellPath, args: ["-c", request.command] };
+const shellInvocation = (request: LocalProcessRequest, host: HostShellSettings): ShellInvocation => {
+  if (request.shellPath !== undefined) return { file: request.shellPath, args: ["-c", request.command] };
   // Pi passes the command on stdin or in an environment variable only for Windows shells, which
   // never apply here: on POSIX it always follows `args`.
   const config = getShellConfig(host.shellPath);
-  const command = host.commandPrefix
-    ? `${host.commandPrefix}\n${request.command}`
-    : request.command;
+  const command = host.commandPrefix ? `${host.commandPrefix}\n${request.command}` : request.command;
   return { file: config.shell, args: [...config.args, command] };
 };
 
@@ -199,13 +162,8 @@ const makePosixGroupTermination = Effect.fn("LocalProcess.makePosixGroupTerminat
     if (leader.exited()) return sweepExitedGroup;
     if (signalProcessGroup(pid, "SIGKILL") !== "present") leader.kill();
     return leader.awaitExit.pipe(
-      Effect.timeoutOrElse({
-        duration: "2 seconds",
-        orElse: () => Effect.fail(processError("terminate")),
-      }),
-      Effect.andThen(
-        Effect.suspend(() => (signalProcessGroup(pid, 0) === "absent" ? markSettled : Effect.void)),
-      ),
+      Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.fail(processError("terminate")) }),
+      Effect.andThen(Effect.suspend(() => (signalProcessGroup(pid, 0) === "absent" ? markSettled : Effect.void))),
     );
   });
   // The group ID stays reserved while the leader runs, so it is the only signal target.
@@ -215,61 +173,33 @@ const makePosixGroupTermination = Effect.fn("LocalProcess.makePosixGroupTerminat
     return signalProcessGroup(pid, "SIGTERM") === "absent" ? markSettled : Effect.void;
   });
   return {
-    terminate: (mode) =>
-      mode === "force"
-        ? Deferred.succeed(forceRequested, undefined).pipe(Effect.andThen(forceLeader))
-        : signalGracefully,
+    terminate: (mode) => (mode === "force" ? Deferred.succeed(forceRequested, undefined).pipe(Effect.andThen(forceLeader)) : signalGracefully),
     settleExit: Effect.suspend(() =>
-      gracefulStop
-        ? Effect.raceFirst(
-            awaitProcessGroupExit(pid),
-            Deferred.await(forceRequested).pipe(Effect.as(false)),
-          )
-        : Effect.succeed(false),
+      gracefulStop ? Effect.raceFirst(awaitProcessGroupExit(pid), Deferred.await(forceRequested).pipe(Effect.as(false))) : Effect.succeed(false),
     ).pipe(Effect.flatMap((gone) => (gone ? markSettled : sweepExitedGroup))),
   } satisfies ProcessTreeTermination;
 });
 
 const missingShell = (shellPath: string | undefined) =>
-  processError(
-    "spawn",
-    shellPath
-      ? `Couldn't find the shell ${formatDisplayPath(shellPath, "")}`
-      : "Couldn't find a shell",
-  );
+  processError("spawn", shellPath ? `Couldn't find the shell ${formatDisplayPath(shellPath, "")}` : "Couldn't find a shell");
 
 const verifyCwd = (fs: FileSystem.FileSystem, cwd: string) =>
   fs.stat(cwd).pipe(
     // A task's status shows these messages, so a directory under home reads `~/…`.
-    Effect.mapError(() =>
-      processError("cwd", `${PROCESS_FAILURES.cwd.message} ${formatDisplayPath(cwd, "")}`),
-    ),
+    Effect.mapError(() => processError("cwd", `${PROCESS_FAILURES.cwd.message} ${formatDisplayPath(cwd, "")}`)),
     Effect.flatMap((info) =>
-      info.type === "Directory"
-        ? Effect.void
-        : Effect.fail(
-            processError(
-              "cwd",
-              `The working directory is not a directory: ${formatDisplayPath(cwd, "")}`,
-            ),
-          ),
+      info.type === "Directory" ? Effect.void : Effect.fail(processError("cwd", `The working directory is not a directory: ${formatDisplayPath(cwd, "")}`)),
     ),
   );
 
 /**
- * Starts the shell as the leader of its own process group. The boundary spawns it directly so
- * that it alone signals the group: Effect's process spawner signals a group again after a nonzero
- * exit, including at scope release, when the group may have settled and its ID been reused.
+ * Starts the shell as the leader of its own process group. The boundary spawns it directly so that it alone signals the group: Effect's process spawner signals
+ * a group again after a nonzero exit, including at scope release, when the group may have settled and its ID been reused.
  *
- * It runs inside masked acquisition and registers no interruption handler on purpose: an
- * interrupted monitor waits for Node's spawn or error event, so a started child always reaches
- * the host-exit guard and group terminator that own its cleanup.
+ * It runs inside masked acquisition and registers no interruption handler on purpose: an interrupted monitor waits for Node's spawn or error event, so a
+ * started child always reaches the host-exit guard and group terminator that own its cleanup.
  */
-const spawnGroupLeader = (
-  request: LocalProcessRequest,
-  host: HostShellSettings,
-  leaderExit: Deferred.Deferred<LocalProcessExit>,
-) =>
+const spawnGroupLeader = (request: LocalProcessRequest, host: HostShellSettings, leaderExit: Deferred.Deferred<LocalProcessExit>) =>
   Effect.callback<NodeChildProcess, LocalProcessError>((resume) => {
     let shell: ShellInvocation;
     try {
@@ -294,36 +224,22 @@ const spawnGroupLeader = (
     }
     // Registered at spawn so no exit goes unobserved, and kept for the child's lifetime so a
     // later child error cannot surface as an unhandled host error.
-    child.once("exit", (exitCode, signal) =>
-      Deferred.doneUnsafe(leaderExit, Exit.succeed({ exitCode, ...(signal && { signal }) })),
-    );
+    child.once("exit", (exitCode, signal) => Deferred.doneUnsafe(leaderExit, Exit.succeed({ exitCode, ...(signal && { signal }) })));
     child.on("error", (error) => {
       // After a failed spawn nothing else closes the input pipe; later errors come from a stop.
       child.stdin?.destroy();
       // The working directory was verified, so a missing file is the package's own shell.
-      resume(
-        Effect.fail(
-          request.shellPath !== undefined && isMissingFile(error)
-            ? missingShell(request.shellPath)
-            : processError("spawn"),
-        ),
-      );
+      resume(Effect.fail(request.shellPath !== undefined && isMissingFile(error) ? missingShell(request.shellPath) : processError("spawn")));
     });
     // Nothing writes to stdin, so its errors, such as a task that closed its end, are not failures.
     child.stdin?.on("error", () => undefined);
     child.once("spawn", () => resume(Effect.succeed(child)));
   });
 
-const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (
-  request: LocalProcessRequest,
-  host: HostShellSettings,
-) {
+const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (request: LocalProcessRequest, host: HostShellSettings) {
   const ingressBufferBytes = Math.max(1, Math.floor(request.ingressBufferBytes));
   const outputQueue = yield* Queue.dropping<LocalProcessOutput, Cause.Done>(INGRESS_CHUNKS);
-  const decoders = {
-    stdout: new StringDecoder("utf8"),
-    stderr: new StringDecoder("utf8"),
-  } satisfies Record<BackgroundLogStream, StringDecoder>;
+  const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") } satisfies Record<BackgroundLogStream, StringDecoder>;
   let queuedBytes = 0;
   let totalDroppedBytes = 0;
   let reportedDroppedBytes = 0;
@@ -343,11 +259,7 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (
   const exitGuard = yield* guardProcessGroupAtHostExit(pid);
   const tree = yield* makePosixGroupTermination(
     pid,
-    {
-      exited: () => Deferred.isDoneUnsafe(leaderExit),
-      awaitExit: Deferred.await(leaderExit),
-      kill: () => void child.kill("SIGKILL"),
-    },
+    { exited: () => Deferred.isDoneUnsafe(leaderExit), awaitExit: Deferred.await(leaderExit), kill: () => void child.kill("SIGKILL") },
     exitGuard,
   );
 
@@ -381,11 +293,7 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (
       totalDroppedBytes += tailBytes;
       return;
     }
-    const event = {
-      stream,
-      text: tail,
-      droppedBytes: totalDroppedBytes - reportedDroppedBytes,
-    } satisfies LocalProcessOutput;
+    const event = { stream, text: tail, droppedBytes: totalDroppedBytes - reportedDroppedBytes } satisfies LocalProcessOutput;
     if (Queue.offerUnsafe(outputQueue, event)) {
       queuedBytes += tailBytes;
       reportedDroppedBytes = totalDroppedBytes;
@@ -433,8 +341,7 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (
     Effect.tap(Effect.sync(closeInput)),
     Effect.forkScoped({ startImmediately: true }),
   );
-  const terminate = (mode: "graceful" | "force") =>
-    Effect.sync(closeInput).pipe(Effect.andThen(tree.terminate(mode)));
+  const terminate = (mode: "graceful" | "force") => Effect.sync(closeInput).pipe(Effect.andThen(tree.terminate(mode)));
 
   // Each pull takes the whole queue, so delivery is recorded per event as the reader receives it.
   const output = Stream.fromQueue(outputQueue).pipe(
@@ -471,9 +378,7 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (
   };
 });
 
-export class LocalProcess extends Context.Service<LocalProcess, LocalProcessContract>()(
-  "pi-background-task/boundary/local-process/LocalProcess",
-) {
+export class LocalProcess extends Context.Service<LocalProcess, LocalProcessContract>()("pi-background-task/boundary/local-process/LocalProcess") {
   /** Spawns with Pi's shell settings, read once for the session runtime. */
   static readonly layerFor = (host: HostShellSettings) =>
     Layer.effect(
@@ -485,10 +390,7 @@ export class LocalProcess extends Context.Service<LocalProcess, LocalProcessCont
             verifyCwd(fs, request.cwd).pipe(
               Effect.andThen(
                 // Acquisition stays uninterruptible; see spawnGroupLeader.
-                Effect.acquireRelease(
-                  acquireProcess(request, request.hostShell ?? host),
-                  (handle) => handle.release,
-                ),
+                Effect.acquireRelease(acquireProcess(request, request.hostShell ?? host), (handle) => handle.release),
               ),
               Effect.map(({ release: _release, ...handle }) => handle),
             ),

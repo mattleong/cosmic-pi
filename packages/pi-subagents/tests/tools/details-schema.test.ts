@@ -19,11 +19,7 @@ describe("subagent detail evidence", () => {
       cleanup: {
         disposition: "quarantined",
         recovery: "stop",
-        diagnostic: {
-          phase: "process-group",
-          code: "cleanup_unconfirmed",
-          message: `token=cleanup-secret\n${Fn.pipe("diagnostic ", Str.repeat(200))}`,
-        },
+        diagnostic: { phase: "process-group", code: "cleanup_unconfirmed", message: `token=cleanup-secret\n${Fn.pipe("diagnostic ", Str.repeat(200))}` },
       },
       writerCleanupQuarantined: true,
     });
@@ -34,10 +30,7 @@ describe("subagent detail evidence", () => {
       selection: {
         ...run.selection,
         skippedCandidates: Array.from({ length: 8 }, () => ({
-          candidate: {
-            model: Fn.pipe("c", Str.repeat(1_000)),
-            effort: "high" as const,
-          },
+          candidate: { model: Fn.pipe("c", Str.repeat(1_000)), effort: "high" as const },
           code: "unavailable",
           reason: Fn.pipe("r", Str.repeat(1_000)),
         })),
@@ -48,11 +41,7 @@ describe("subagent detail evidence", () => {
       expect(decodeCompactToolDetails(details)).toEqual(details);
       expect(details.action === "models" ? 0 : details.cards.length).toBe(runs.length);
       for (const card of details.action === "models" ? [] : details.cards) {
-        expect(card).toMatchObject({
-          state: "completed",
-          cleanup: { disposition: "quarantined", recovery: "stop" },
-          writerCleanupQuarantined: true,
-        });
+        expect(card).toMatchObject({ state: "completed", cleanup: { disposition: "quarantined", recovery: "stop" }, writerCleanupQuarantined: true });
         expect(card.cleanup?.diagnostic?.message.length).toBeLessThanOrEqual(1_024);
         expect(JSON.stringify(card.cleanup)).not.toContain("cleanup-secret");
       }

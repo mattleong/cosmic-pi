@@ -14,18 +14,10 @@ import { executeSubagentActionEffect } from "../src/tools/execute.ts";
 import type { SubagentToolInput } from "../src/tools/schema.ts";
 import { profileCandidate } from "./fixtures/profiles.ts";
 import { subagentServiceDouble } from "./tools/fixtures/subagent-service-double.ts";
-import {
-  context,
-  fallbackProfileService,
-  profileServiceFor,
-} from "./tools/fixtures/tool-harness.ts";
+import { context, fallbackProfileService, profileServiceFor } from "./tools/fixtures/tool-harness.ts";
 import { inertDriver } from "./run/fixtures/run-context.ts";
 
-const parentContext: SubagentParentContext = {
-  sessionId: "parent-session",
-  model: "openai-codex/gpt-5.6-sol",
-  effort: "high",
-};
+const parentContext: SubagentParentContext = { sessionId: "parent-session", model: "openai-codex/gpt-5.6-sol", effort: "high" };
 
 /** Mirrors Pi, whose context getters and extension API throw once the session is replaced. */
 const retirableSession = () => {
@@ -72,26 +64,18 @@ describe("profile start on a retired session", () => {
           probes += 1;
           if (probes > 1) return Effect.void;
           session.retire();
-          return Effect.fail(
-            InvalidSubagentRequestError.make({ code: "probe_failed", message: "Probe failed." }),
-          );
+          return Effect.fail(InvalidSubagentRequestError.make({ code: "probe_failed", message: "Probe failed." }));
         },
       };
-      const error = yield* resolveProfileStart(
-        session.pi,
-        { profile: "reviewer", task: "Review" },
-        session.ctx,
-        { cwd: "/project", projectTrusted: true, parentContext },
-      ).pipe(
+      const error = yield* resolveProfileStart(session.pi, { profile: "reviewer", task: "Review" }, session.ctx, {
+        cwd: "/project",
+        projectTrusted: true,
+        parentContext,
+      }).pipe(
         Effect.provideService(
           SubagentProfileService,
           profileServiceFor({
-            profiles: {
-              reviewer: [
-                profileCandidate("openai-codex/gpt-5.6-sol", { effort: "default" }),
-                profileCandidate("parent", { effort: "default" }),
-              ],
-            },
+            profiles: { reviewer: [profileCandidate("openai-codex/gpt-5.6-sol", { effort: "default" }), profileCandidate("parent", { effort: "default" })] },
           }),
         ),
         Effect.provideService(SubagentBackendRegistry, registry),
@@ -105,29 +89,22 @@ describe("profile start on a retired session", () => {
   );
 
   for (const parent of [undefined, parentContext])
-    it.effect(
-      `fails with a typed error when the session already retired (${parent ? "captured" : "live"} parent)`,
-      () =>
-        Effect.gen(function* () {
-          const session = retirableSession();
-          session.retire();
-          const error = yield* resolveProfileStart(
-            session.pi,
-            { profile: "reviewer", task: "Review" },
-            session.ctx,
-            {
-              cwd: "/project",
-              projectTrusted: true,
-              ...(parent && { parentContext: parent }),
-            },
-          ).pipe(
-            Effect.provideService(SubagentProfileService, profileServiceFor(undefined)),
-            Effect.provideService(SubagentBackendRegistry, inertDriver),
-            Effect.flip,
-          );
-          expect(error).toBeInstanceOf(InvalidSubagentRequestError);
-          expect(error.code).toBe("host_session_unavailable");
-        }),
+    it.effect(`fails with a typed error when the session already retired (${parent ? "captured" : "live"} parent)`, () =>
+      Effect.gen(function* () {
+        const session = retirableSession();
+        session.retire();
+        const error = yield* resolveProfileStart(session.pi, { profile: "reviewer", task: "Review" }, session.ctx, {
+          cwd: "/project",
+          projectTrusted: true,
+          ...(parent && { parentContext: parent }),
+        }).pipe(
+          Effect.provideService(SubagentProfileService, profileServiceFor(undefined)),
+          Effect.provideService(SubagentBackendRegistry, inertDriver),
+          Effect.flip,
+        );
+        expect(error).toBeInstanceOf(InvalidSubagentRequestError);
+        expect(error.code).toBe("host_session_unavailable");
+      }),
     );
 });
 
@@ -155,10 +132,7 @@ describe("tool and doctor host reads on a retired session", () => {
       const session = retirableSession();
       session.retire();
       // The service double dies on any launch, so a typed failure proves none was attempted.
-      const error = yield* execute(session, {
-        tool: "agent_start",
-        args: { agents: [{ profile: "reviewer", task: "Review" }] },
-      });
+      const error = yield* execute(session, { tool: "agent_start", args: { agents: [{ profile: "reviewer", task: "Review" }] } });
       expect(error).toMatchObject({ code: "host_session_unavailable" });
     }),
   );

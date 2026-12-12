@@ -8,10 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { provideBuiltLayer } from "pi-cosmic-core/testing";
 import { applyPresentationSettings, expansionTag, renderContextFixture } from "../../testing";
 import { CodePreviewSchedulerService } from "../../src/application/scheduler";
-import {
-  clearCodePreviewSessionCapability,
-  installCodePreviewSessionCapability,
-} from "../../src/application/capability";
+import { clearCodePreviewSessionCapability, installCodePreviewSessionCapability } from "../../src/application/capability";
 import { defaultCodePreviewSettings } from "../../src/config/defaults";
 import type { ToolCallBackgroundMode } from "../../src/config/schema";
 import { setCodePreviewSettings } from "../../src/config/state";
@@ -39,10 +36,7 @@ const textOf = (value: Result | undefined) =>
     "\n",
   );
 const summarize: Provider = ({ args, phase, result: value }) => {
-  const summary: CompactSummary = {
-    subject: args.path ?? "",
-    metadata: value ? [textOf(value)] : [],
-  };
+  const summary: CompactSummary = { subject: args.path ?? "", metadata: value ? [textOf(value)] : [] };
   if (phase === "settled") summary.outcome = "success";
   return summary;
 };
@@ -68,33 +62,17 @@ function installRecordingScheduler() {
 function harness(
   provider: Provider = summarize,
   mode: ToolCallBackgroundMode = "off",
-  options: {
-    call?: NonNullable<Definition["renderCall"]>;
-    result?: NonNullable<Definition["renderResult"]>;
-    timing?: boolean;
-  } = {},
+  options: { call?: NonNullable<Definition["renderCall"]>; result?: NonNullable<Definition["renderResult"]>; timing?: boolean } = {},
 ) {
-  setCodePreviewSettings({
-    ...defaultCodePreviewSettings,
-    toolCallCollapsedStyle: "compact",
-    toolCallTiming: options.timing ?? false,
-  });
+  setCodePreviewSettings({ ...defaultCodePreviewSettings, toolCallCollapsedStyle: "compact", toolCallTiming: options.timing ?? false });
   const definition = {
     ...createReadToolDefinition("/project"),
-    renderCall:
-      options.call ?? ((_args, _theme, context) => new Text(`CALL ${context.args.path}`, 0, 0)),
+    renderCall: options.call ?? ((_args, _theme, context) => new Text(`CALL ${context.args.path}`, 0, 0)),
     renderResult: options.result ?? ((value) => new Text(`BODY ${textOf(value)}`, 0, 0)),
   } satisfies Definition;
-  const tool = withCodePreviewShell(definition, {
-    mode,
-    compactSummary: provider,
-  });
+  const tool = withCodePreviewShell(definition, { mode, compactSummary: provider });
   const state: State = {};
-  let context: Context = renderContextFixture({
-    args: { path: "file.ts" },
-    state,
-    argsComplete: false,
-  });
+  let context: Context = renderContextFixture({ args: { path: "file.ts" }, state, argsComplete: false });
   let callSlot: Component | undefined;
   let resultSlot: Component | undefined;
   let retainedResult: Result | undefined;
@@ -109,12 +87,7 @@ function harness(
     result(value: Result, overrides: Partial<Context> = {}) {
       retainedResult = value;
       context = { ...context, ...overrides, lastComponent: resultSlot };
-      resultSlot = tool.renderResult(
-        value,
-        { expanded: context.expanded, isPartial: context.isPartial },
-        plainTheme,
-        context,
-      );
+      resultSlot = tool.renderResult(value, { expanded: context.expanded, isPartial: context.isPartial }, plainTheme, context);
       return resultSlot;
     },
     update(overrides: Partial<Context> = {}, value = retainedResult) {
@@ -238,56 +211,54 @@ test("timing starts only on observed execution, freezes on final and remains ind
   assert.match(Arr.join(second.rows(), ""), /second-final/u);
 });
 
-it.effect(
-  "running icons animate with timing on or off and stop on settlement and scope cleanup",
-  () =>
-    Effect.gen(function* () {
-      for (const timing of [true, false]) {
-        let ticks = 0;
-        const tickCount = () => ticks;
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const scheduler = yield* CodePreviewSchedulerService;
-            installCodePreviewSessionCapability(inertCapability(scheduler));
-            yield* Effect.addFinalizer(() => Effect.sync(clearCodePreviewSessionCapability));
-            const h = harness(summarize, "off", { timing });
-            h.call({ invalidate: () => ticks++ });
-            const pending = Arr.join(h.rows(), "");
+it.effect("running icons animate with timing on or off and stop on settlement and scope cleanup", () =>
+  Effect.gen(function* () {
+    for (const timing of [true, false]) {
+      let ticks = 0;
+      const tickCount = () => ticks;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const scheduler = yield* CodePreviewSchedulerService;
+          installCodePreviewSessionCapability(inertCapability(scheduler));
+          yield* Effect.addFinalizer(() => Effect.sync(clearCodePreviewSessionCapability));
+          const h = harness(summarize, "off", { timing });
+          h.call({ invalidate: () => ticks++ });
+          const pending = Arr.join(h.rows(), "");
+          yield* TestClock.adjust(2 * SPINNER_FRAME_MS);
+          assert.equal(tickCount(), 0);
+          assert.equal(Arr.join(h.rows(), ""), pending);
+          h.call({ executionStarted: true });
+          const firstFrame = Arr.join(h.rows(), "");
+          h.update({}, result(""));
+          h.update({}, result(""));
+          yield* TestClock.adjust(2 * SPINNER_FRAME_MS);
+          assert.equal(tickCount(), 2, "repeated slot updates must share one animation timer");
+          assert.notEqual(Arr.join(h.rows(), ""), firstFrame);
+          if (!timing) {
+            assert.equal(h.state.codePreviewTimingStartedAt, undefined);
+            assert.doesNotMatch(Arr.join(h.rows(), ""), /\d+(?:ms|s)\b/u);
+            h.update({ expanded: true });
             yield* TestClock.adjust(2 * SPINNER_FRAME_MS);
-            assert.equal(tickCount(), 0);
-            assert.equal(Arr.join(h.rows(), ""), pending);
-            h.call({ executionStarted: true });
-            const firstFrame = Arr.join(h.rows(), "");
-            h.update({}, result(""));
-            h.update({}, result(""));
-            yield* TestClock.adjust(2 * SPINNER_FRAME_MS);
-            assert.equal(tickCount(), 2, "repeated slot updates must share one animation timer");
-            assert.notEqual(Arr.join(h.rows(), ""), firstFrame);
-            if (!timing) {
-              assert.equal(h.state.codePreviewTimingStartedAt, undefined);
-              assert.doesNotMatch(Arr.join(h.rows(), ""), /\d+(?:ms|s)\b/u);
-              h.update({ expanded: true });
-              yield* TestClock.adjust(2 * SPINNER_FRAME_MS);
-              assert.equal(tickCount(), 2);
-              h.update({ expanded: false });
-              yield* TestClock.adjust(SPINNER_FRAME_MS);
-              assert.equal(tickCount(), 3);
-            }
-            h.update({ isPartial: false }, result("final"));
-            const settledTicks = tickCount();
-            const settled = Arr.join(h.rows(), "");
-            yield* TestClock.adjust(500);
-            assert.equal(tickCount(), settledTicks);
-            assert.equal(Arr.join(h.rows(), ""), settled);
-            const activeAtShutdown = harness(summarize, "off", { timing });
-            activeAtShutdown.call({ executionStarted: true, invalidate: () => ticks++ });
+            assert.equal(tickCount(), 2);
+            h.update({ expanded: false });
             yield* TestClock.adjust(SPINNER_FRAME_MS);
-            assert.equal(tickCount(), settledTicks + 1);
-          }).pipe(provideBuiltLayer(CodePreviewSchedulerService.layer)),
-        );
-        const shutdownTicks = tickCount();
-        yield* TestClock.adjust(500);
-        assert.equal(tickCount(), shutdownTicks);
-      }
-    }),
+            assert.equal(tickCount(), 3);
+          }
+          h.update({ isPartial: false }, result("final"));
+          const settledTicks = tickCount();
+          const settled = Arr.join(h.rows(), "");
+          yield* TestClock.adjust(500);
+          assert.equal(tickCount(), settledTicks);
+          assert.equal(Arr.join(h.rows(), ""), settled);
+          const activeAtShutdown = harness(summarize, "off", { timing });
+          activeAtShutdown.call({ executionStarted: true, invalidate: () => ticks++ });
+          yield* TestClock.adjust(SPINNER_FRAME_MS);
+          assert.equal(tickCount(), settledTicks + 1);
+        }).pipe(provideBuiltLayer(CodePreviewSchedulerService.layer)),
+      );
+      const shutdownTicks = tickCount();
+      yield* TestClock.adjust(500);
+      assert.equal(tickCount(), shutdownTicks);
+    }
+  }),
 );

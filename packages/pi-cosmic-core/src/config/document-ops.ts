@@ -1,11 +1,7 @@
 export type ConfigDocumentErrorFactory<E> = (operation: string, path: string) => () => E;
 
 export interface ConfigDocumentErrorClass<E> {
-  readonly make: (props: {
-    readonly operation: string;
-    readonly path: string;
-    readonly message: string;
-  }) => E;
+  readonly make: (props: { readonly operation: string; readonly path: string; readonly message: string }) => E;
 }
 
 export const configDocumentErrorFactory =

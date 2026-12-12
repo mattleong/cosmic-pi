@@ -8,15 +8,10 @@ import { CodePreviewSettingsService } from "../config/service";
 
 const oneShotSettingsLayer = () =>
   Layer.merge(
-    CodePreviewSettingsService.layer.pipe(
-      Layer.provide(Layer.merge(AgentDirectory.layerFromHost(getAgentDir), nodeFilePlatformLayer)),
-    ),
+    CodePreviewSettingsService.layer.pipe(Layer.provide(Layer.merge(AgentDirectory.layerFromHost(getAgentDir), nodeFilePlatformLayer))),
     piHostLoggerLayer,
   );
 
-export function runOneShotSettingsEffect<A, E>(
-  effect: Effect.Effect<A, E, CodePreviewSettingsService>,
-  signal?: AbortSignal,
-): Promise<A> {
+export function runOneShotSettingsEffect<A, E>(effect: Effect.Effect<A, E, CodePreviewSettingsService>, signal?: AbortSignal): Promise<A> {
   return Effect.runPromise(Effect.provide(effect, oneShotSettingsLayer()), { signal });
 }

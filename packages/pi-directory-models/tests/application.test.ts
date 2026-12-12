@@ -16,19 +16,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { findOrUndefined } from "pi-cosmic-core/array";
-import {
-  deferredPromise,
-  extensionContextFixture,
-  modelFixture,
-  recordingExtensionHost,
-} from "pi-cosmic-core/testing";
+import { deferredPromise, extensionContextFixture, modelFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { afterEach, vi } from "vitest";
 import { registerDirectoryModelsApplication } from "../src/application.ts";
 import { preferenceFilename } from "../src/config/path-key.ts";
-import {
-  DirectoryModelPreferenceSchema,
-  type DirectoryModelPreference,
-} from "../src/config/schema.ts";
+import { DirectoryModelPreferenceSchema, type DirectoryModelPreference } from "../src/config/schema.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -44,14 +36,9 @@ const UNCHANGED_STAMP_SECONDS = 978_307_200;
 
 type ThinkingLevel = ThinkingLevelSelectEvent["level"];
 
-const model = (provider: string, id: string): Model =>
-  modelFixture({ provider, id, reasoning: true });
+const model = (provider: string, id: string): Model => modelFixture({ provider, id, reasoning: true });
 
-const preferenceOf = (selected: Model, thinkingLevel: "low" | "medium" | "high") => ({
-  provider: selected.provider,
-  model: selected.id,
-  thinkingLevel,
-});
+const preferenceOf = (selected: Model, thinkingLevel: "low" | "medium" | "high") => ({ provider: selected.provider, model: selected.id, thinkingLevel });
 
 const settled = (emitted: Promise<unknown>) =>
   emitted.then(
@@ -59,34 +46,18 @@ const settled = (emitted: Promise<unknown>) =>
     (cause: unknown) => Effect.die(cause),
   );
 
-const entryBase = (id: string) => ({
-  id,
-  parentId: null,
-  timestamp: "2026-01-01T00:00:00.000Z",
-});
+const entryBase = (id: string) => ({ id, parentId: null, timestamp: "2026-01-01T00:00:00.000Z" });
 
-const userEntry = (id: string): SessionEntry => ({
-  ...entryBase(id),
-  type: "message",
-  message: { role: "user", content: "hello", timestamp: 0 },
-});
+const userEntry = (id: string): SessionEntry => ({ ...entryBase(id), type: "message", message: { role: "user", content: "hello", timestamp: 0 } });
 
-const customEntry = (id: string): SessionEntry => ({
-  ...entryBase(id),
-  type: "custom",
-  customType: "test",
-});
+const customEntry = (id: string): SessionEntry => ({ ...entryBase(id), type: "custom", customType: "test" });
 
 const preferencePath = (agentDirectory: string, cwd: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const canonical = yield* fs.realPath(cwd);
-    return path.join(
-      agentDirectory,
-      "pi-directory-models",
-      preferenceFilename(canonical, path.basename(canonical)),
-    );
+    return path.join(agentDirectory, "pi-directory-models", preferenceFilename(canonical, path.basename(canonical)));
   });
 
 const readPreference = (agentDirectory: string, cwd: string) =>
@@ -96,21 +67,13 @@ const readPreference = (agentDirectory: string, cwd: string) =>
     return yield* Schema.decodeEffect(PreferenceFromJson)(serialized);
   });
 
-const writePreference = (
-  agentDirectory: string,
-  cwd: string,
-  preference: Omit<DirectoryModelPreference, "cwd" | "version">,
-) =>
+const writePreference = (agentDirectory: string, cwd: string, preference: Omit<DirectoryModelPreference, "cwd" | "version">) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const target = yield* preferencePath(agentDirectory, cwd);
     yield* fs.makeDirectory(path.join(agentDirectory, "pi-directory-models"), { recursive: true });
-    const serialized = yield* Schema.encodeEffect(PreferenceFromJson)({
-      ...preference,
-      version: 1,
-      cwd: yield* fs.realPath(cwd),
-    });
+    const serialized = yield* Schema.encodeEffect(PreferenceFromJson)({ ...preference, version: 1, cwd: yield* fs.realPath(cwd) });
     yield* fs.writeFileString(target, `${serialized}\n`);
     return target;
   });
@@ -135,9 +98,7 @@ const harness = (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const realCwd = yield* fs.makeTempDirectoryScoped({ prefix: "pi-directory-models-project-" });
-    const agentDirectory = yield* fs.makeTempDirectoryScoped({
-      prefix: "pi-directory-models-agent-",
-    });
+    const agentDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "pi-directory-models-agent-" });
     const cwd = options.cwd ?? realCwd;
     yield* Effect.sync(() => vi.stubEnv("PI_CODING_AGENT_DIR", agentDirectory));
 
@@ -153,23 +114,14 @@ const harness = (
     const delayedThinkingEvents: ThinkingLevelSelectEvent[] = [];
     const thinkingEvents: Array<Promise<Effect.Effect<void>>> = [];
     const drainThinkingEvents = () =>
-      Effect.promise(() => Promise.all(thinkingEvents.splice(0))).pipe(
-        Effect.flatMap((events) => Effect.all(events, { discard: true })),
-      );
+      Effect.promise(() => Promise.all(thinkingEvents.splice(0))).pipe(Effect.flatMap((events) => Effect.all(events, { discard: true })));
     const setModel = vi.fn((next: Model): Promise<boolean> => {
       options.onSetModel?.();
       return Promise.resolve(options.setModelSettlement).then(() => {
         if (options.setModelDenied) return false;
         const previousModel = activeModel;
         activeModel = next;
-        return host
-          .emit("model_select", ctx, {
-            type: "model_select",
-            model: next,
-            previousModel,
-            source: "set",
-          })
-          .then(() => true);
+        return host.emit("model_select", ctx, { type: "model_select", model: next, previousModel, source: "set" }).then(() => true);
       });
     });
     const setThinkingLevel = vi.fn((level: typeof thinkingLevel) => {
@@ -180,11 +132,7 @@ const harness = (
       }
       const previousLevel = thinkingLevel;
       thinkingLevel = options.clampThinkingTo ?? level;
-      const event: ThinkingLevelSelectEvent = {
-        type: "thinking_level_select",
-        level: thinkingLevel,
-        previousLevel,
-      };
+      const event: ThinkingLevelSelectEvent = { type: "thinking_level_select", level: thinkingLevel, previousLevel };
       if (options.delayThinkingEvents) delayedThinkingEvents.push(event);
       else thinkingEvents.push(settled(host.emit("thinking_level_select", ctx, event)));
     });
@@ -196,14 +144,11 @@ const harness = (
     const sessionField =
       <A>(field: "entries" | "leaf", read: () => A) =>
       () => {
-        if (options.sessionReadFailure === field || options.sessionReadFailure === "both")
-          throw new Error(`${field} read failed`);
+        if (options.sessionReadFailure === field || options.sessionReadFailure === "both") throw new Error(`${field} read failed`);
         return read();
       };
     const getEntries = sessionField("entries", () => [...(options.entries ?? [])]);
-    const getLeafId = sessionField("leaf", () =>
-      options.leafId === undefined ? (options.entries?.at(-1)?.id ?? null) : options.leafId,
-    );
+    const getLeafId = sessionField("leaf", () => (options.leafId === undefined ? (options.entries?.at(-1)?.id ?? null) : options.leafId));
     const ctx = extensionContextFixture({
       cwd,
       get model() {
@@ -215,11 +160,7 @@ const harness = (
           return findOrUndefined(available, (item) => item.provider === provider && item.id === id);
         },
       },
-      sessionManager: {
-        getEntries,
-        getLeafId,
-        buildSessionProjection: () => buildSessionProjection(getEntries(), getLeafId()),
-      },
+      sessionManager: { getEntries, getLeafId, buildSessionProjection: () => buildSessionProjection(getEntries(), getLeafId()) },
       mode: "tui",
       ui: { notify, confirm },
     });
@@ -228,9 +169,7 @@ const harness = (
     const command = host.commands.get("directory-models");
     if (!command) throw new Error("Directory Models command unavailable");
     const start = (reason: SessionStartEvent["reason"] = "startup") =>
-      Effect.promise(() => host.emit("session_start", ctx, { type: "session_start", reason })).pipe(
-        Effect.tap(drainThinkingEvents),
-      );
+      Effect.promise(() => host.emit("session_start", ctx, { type: "session_start", reason })).pipe(Effect.tap(drainThinkingEvents));
     const shutdown = () => Effect.promise(() => host.emit("session_shutdown", ctx));
     yield* Effect.addFinalizer(() => drainThinkingEvents().pipe(Effect.ensuring(shutdown())));
 
@@ -244,57 +183,32 @@ const harness = (
         Effect.gen(function* () {
           const target = yield* writePreference(agentDirectory, cwd, rememberedPreference);
           if (level !== undefined)
-            yield* fs.writeFileString(
-              target,
-              yield* encodeJsonDocument({
-                ...(yield* readPreference(agentDirectory, cwd)),
-                thinkingLevel: level,
-              }),
-            );
+            yield* fs.writeFileString(target, yield* encodeJsonDocument({ ...(yield* readPreference(agentDirectory, cwd)), thinkingLevel: level }));
           return target;
         }),
       readPreference: () => readPreference(agentDirectory, cwd),
       preferenceExists: () => Effect.flatMap(preferencePath(agentDirectory, cwd), fs.exists),
       stampPreference: () =>
-        Effect.flatMap(preferencePath(agentDirectory, cwd), (target) =>
-          fs.utimes(target, UNCHANGED_STAMP_SECONDS, UNCHANGED_STAMP_SECONDS),
-        ),
+        Effect.flatMap(preferencePath(agentDirectory, cwd), (target) => fs.utimes(target, UNCHANGED_STAMP_SECONDS, UNCHANGED_STAMP_SECONDS)),
       preferenceModifiedAt: () =>
         preferencePath(agentDirectory, cwd).pipe(
           Effect.flatMap(fs.stat),
-          Effect.map((info) =>
-            Option.getOrUndefined(Option.map(info.mtime, (date) => date.getTime() / 1000)),
-          ),
+          Effect.map((info) => Option.getOrUndefined(Option.map(info.mtime, (date) => date.getTime() / 1000))),
         ),
       alternate,
       notify,
       confirm,
-      command: (args: string, signal?: AbortSignal) =>
-        Effect.promise(() => command.handler(args, signal ? { ...ctx, signal } : ctx)),
+      command: (args: string, signal?: AbortSignal) => Effect.promise(() => command.handler(args, signal ? { ...ctx, signal } : ctx)),
       /** Notices at one level: the info notice after a restore is separate from any warning. */
-      notices: (level: "info" | "warning") =>
-        Arr.filter(notify.mock.calls, ([, shown]) => shown === level),
+      notices: (level: "info" | "warning") => Arr.filter(notify.mock.calls, ([, shown]) => shown === level),
       setModel,
       setThinkingLevel,
       start,
       shutdown,
       emitModel: (selected: Model, previousModel: Model, source: "set" | "restore" = "set") =>
-        Effect.promise(() =>
-          host.emit("model_select", ctx, {
-            type: "model_select",
-            model: selected,
-            previousModel,
-            source,
-          }),
-        ),
+        Effect.promise(() => host.emit("model_select", ctx, { type: "model_select", model: selected, previousModel, source })),
       emitThinking: (level: ThinkingLevel, previousLevel: ThinkingLevel) =>
-        Effect.promise(() =>
-          host.emit("thinking_level_select", ctx, {
-            type: "thinking_level_select",
-            level,
-            previousLevel,
-          }),
-        ),
+        Effect.promise(() => host.emit("thinking_level_select", ctx, { type: "thinking_level_select", level, previousLevel })),
       select(next: Model, thinking: "low" | "medium" | "high" = thinkingLevel) {
         activeModel = next;
         thinkingLevel = thinking;
@@ -303,11 +217,7 @@ const harness = (
       thinking: () => thinkingLevel,
       flushThinkingEvents: () =>
         Effect.suspend(() =>
-          Effect.forEach(
-            delayedThinkingEvents.splice(0),
-            (event) => Effect.promise(() => host.emit("thinking_level_select", ctx, event)),
-            { discard: true },
-          ),
+          Effect.forEach(delayedThinkingEvents.splice(0), (event) => Effect.promise(() => host.emit("thinking_level_select", ctx, event)), { discard: true }),
         ),
     };
   });
@@ -316,10 +226,7 @@ const delayedModelSwitch = () => {
   const settlement = deferredPromise();
   const admitted = deferredPromise();
   return {
-    harness: harness({
-      setModelSettlement: settlement.promise,
-      onSetModel: () => admitted.resolve(),
-    }),
+    harness: harness({ setModelSettlement: settlement.promise, onSetModel: () => admitted.resolve() }),
     admitted: Effect.promise(() => admitted.promise),
     release: Effect.sync(() => settlement.resolve()),
   };
@@ -339,13 +246,7 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
       yield* h.stampPreference();
       yield* h.command("status");
       const report = h.notices("info").at(-1)?.[0];
-      for (const fact of [
-        yield* fs.realPath(h.cwd),
-        h.initial.id,
-        "low",
-        h.remembered.id,
-        "high",
-      ]) {
+      for (const fact of [yield* fs.realPath(h.cwd), h.initial.id, "low", h.remembered.id, "high"]) {
         expect(report).toContain(fact);
       }
       expect(yield* h.preferenceModifiedAt()).toBe(UNCHANGED_STAMP_SECONDS);
@@ -413,42 +314,39 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
     }),
   );
 
-  it.effect.each(["selection", "external", "replacement"] as const)(
-    "does not act on a stale confirmation after a %s change",
-    (change) => {
-      const confirmation = deferredPromise<boolean>();
-      return Effect.gen(function* () {
-        const opened = deferredPromise();
-        const h = yield* harness();
-        yield* h.seedRememberedPreference();
-        yield* h.start("resume");
-        h.confirm.mockImplementation(() => {
-          opened.resolve();
-          return confirmation.promise;
-        });
-        const pending = yield* h.command("forget").pipe(Effect.forkScoped());
-        yield* Effect.promise(() => opened.promise);
-        const newer = preferenceOf(h.alternate, "medium");
-        if (change === "selection") {
-          h.select(h.alternate, "medium");
-          yield* h.emitModel(h.alternate, h.initial);
-        } else if (change === "external") {
-          yield* writePreference(h.agentDirectory, h.cwd, newer);
-        } else {
-          yield* h.start("reload");
-        }
-        confirmation.resolve(true);
-        yield* Fiber.join(pending);
-        if (change === "replacement") {
-          expect(yield* h.readPreference()).toMatchObject(h.rememberedPreference);
-          expect(h.notify).not.toHaveBeenCalled();
-        } else {
-          expect(yield* h.readPreference()).toMatchObject(newer);
-          expect(h.notices("warning")).not.toHaveLength(0);
-        }
-      }).pipe(Effect.ensuring(Effect.sync(() => confirmation.resolve(false))));
-    },
-  );
+  it.effect.each(["selection", "external", "replacement"] as const)("does not act on a stale confirmation after a %s change", (change) => {
+    const confirmation = deferredPromise<boolean>();
+    return Effect.gen(function* () {
+      const opened = deferredPromise();
+      const h = yield* harness();
+      yield* h.seedRememberedPreference();
+      yield* h.start("resume");
+      h.confirm.mockImplementation(() => {
+        opened.resolve();
+        return confirmation.promise;
+      });
+      const pending = yield* h.command("forget").pipe(Effect.forkScoped());
+      yield* Effect.promise(() => opened.promise);
+      const newer = preferenceOf(h.alternate, "medium");
+      if (change === "selection") {
+        h.select(h.alternate, "medium");
+        yield* h.emitModel(h.alternate, h.initial);
+      } else if (change === "external") {
+        yield* writePreference(h.agentDirectory, h.cwd, newer);
+      } else {
+        yield* h.start("reload");
+      }
+      confirmation.resolve(true);
+      yield* Fiber.join(pending);
+      if (change === "replacement") {
+        expect(yield* h.readPreference()).toMatchObject(h.rememberedPreference);
+        expect(h.notify).not.toHaveBeenCalled();
+      } else {
+        expect(yield* h.readPreference()).toMatchObject(newer);
+        expect(h.notices("warning")).not.toHaveLength(0);
+      }
+    }).pipe(Effect.ensuring(Effect.sync(() => confirmation.resolve(false))));
+  });
 
   it.effect("refuses invalid, foreign and linked preferences without removing their targets", () =>
     Effect.gen(function* () {
@@ -459,10 +357,7 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
       const file = yield* h.seedRememberedPreference();
       const linked = file + ".other";
       const original = yield* fs.readFileString(file);
-      for (const contents of [
-        "{",
-        yield* encodeJsonDocument({ ...h.rememberedPreference, version: 1, cwd: "/other" }),
-      ]) {
+      for (const contents of ["{", yield* encodeJsonDocument({ ...h.rememberedPreference, version: 1, cwd: "/other" })]) {
         yield* fs.writeFileString(file, contents);
         yield* h.command("status");
         yield* h.command("forget");
@@ -487,10 +382,7 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
       const h = yield* harness();
       yield* h.start();
 
-      expect(yield* h.readPreference()).toMatchObject({
-        cwd: yield* fs.realPath(h.cwd),
-        ...preferenceOf(h.initial, "low"),
-      });
+      expect(yield* h.readPreference()).toMatchObject({ cwd: yield* fs.realPath(h.cwd), ...preferenceOf(h.initial, "low") });
     }),
   );
 
@@ -506,9 +398,7 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
       // Restoring what is already saved rewrites nothing.
       expect(yield* h.preferenceModifiedAt()).toBe(UNCHANGED_STAMP_SECONDS);
       // One info notice names what the restore put in use.
-      expect(h.notices("info")).toEqual([
-        [expect.stringContaining(`${h.remembered.provider}/${h.remembered.id}`), "info"],
-      ]);
+      expect(h.notices("info")).toEqual([[expect.stringContaining(`${h.remembered.provider}/${h.remembered.id}`), "info"]]);
       expect(h.notices("warning")).toEqual([]);
 
       h.select(h.initial, "low");
@@ -518,25 +408,22 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
     }),
   );
 
-  it.effect.each(["high", "invalid"] as const)(
-    "keeps a newer selection saved during setModel when restoring thinking level %s",
-    (thinkingLevel) => {
-      const pending = delayedModelSwitch();
-      return Effect.gen(function* () {
-        const h = yield* pending.harness;
-        yield* h.seedRememberedPreference(thinkingLevel);
-        const startup = yield* h.start().pipe(Effect.forkScoped());
-        yield* pending.admitted;
-        const newer = preferenceOf(h.alternate, "medium");
-        yield* writePreference(h.agentDirectory, h.cwd, newer);
-        yield* pending.release;
-        yield* Fiber.join(startup);
+  it.effect.each(["high", "invalid"] as const)("keeps a newer selection saved during setModel when restoring thinking level %s", (thinkingLevel) => {
+    const pending = delayedModelSwitch();
+    return Effect.gen(function* () {
+      const h = yield* pending.harness;
+      yield* h.seedRememberedPreference(thinkingLevel);
+      const startup = yield* h.start().pipe(Effect.forkScoped());
+      yield* pending.admitted;
+      const newer = preferenceOf(h.alternate, "medium");
+      yield* writePreference(h.agentDirectory, h.cwd, newer);
+      yield* pending.release;
+      yield* Fiber.join(startup);
 
-        expect(h.model()).toEqual(h.remembered);
-        expect(yield* h.readPreference()).toMatchObject(newer);
-      }).pipe(Effect.ensuring(pending.release));
-    },
-  );
+      expect(h.model()).toEqual(h.remembered);
+      expect(yield* h.readPreference()).toMatchObject(newer);
+    }).pipe(Effect.ensuring(pending.release));
+  });
 
   it.effect("keeps a valid level Pi clamped until the user changes the selection", () =>
     Effect.gen(function* () {
@@ -594,10 +481,7 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
       const successorSettled = yield* Deferred.make<void>();
       const successor = yield* h
         .start("new")
-        .pipe(
-          Effect.ensuring(Deferred.succeed(successorSettled, undefined)),
-          Effect.forkScoped({ startImmediately: true }),
-        );
+        .pipe(Effect.ensuring(Deferred.succeed(successorSettled, undefined)), Effect.forkScoped({ startImmediately: true }));
       yield* Effect.yieldNow;
 
       expect(yield* Deferred.isDone(successorSettled)).toBe(false);
@@ -638,11 +522,7 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
       const cases = [
         { entries: [userEntry("user")], initializes: false },
         { entries: [customEntry("custom")], initializes: true },
-        {
-          entries: [userEntry("inactive-branch"), customEntry("active-branch")],
-          leafId: "active-branch",
-          initializes: true,
-        },
+        { entries: [userEntry("inactive-branch"), customEntry("active-branch")], leafId: "active-branch", initializes: true },
       ];
       for (const testCase of cases) {
         const h = yield* harness(testCase);
@@ -687,47 +567,43 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
     }),
   );
 
-  it.effect(
-    "persists interactive model and thinking changes once per final state and ignores restore events",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* harness();
-        yield* h.start();
+  it.effect("persists interactive model and thinking changes once per final state and ignores restore events", () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.start();
 
-        h.select(h.remembered, "medium");
-        yield* h.emitModel(h.remembered, h.initial);
-        expect(yield* h.readPreference()).toMatchObject(preferenceOf(h.remembered, "medium"));
-        // A second event for the same final selection writes nothing.
-        yield* h.stampPreference();
-        yield* h.emitThinking("medium", "low");
-        expect(yield* h.preferenceModifiedAt()).toBe(UNCHANGED_STAMP_SECONDS);
+      h.select(h.remembered, "medium");
+      yield* h.emitModel(h.remembered, h.initial);
+      expect(yield* h.readPreference()).toMatchObject(preferenceOf(h.remembered, "medium"));
+      // A second event for the same final selection writes nothing.
+      yield* h.stampPreference();
+      yield* h.emitThinking("medium", "low");
+      expect(yield* h.preferenceModifiedAt()).toBe(UNCHANGED_STAMP_SECONDS);
 
-        h.select(h.remembered, "high");
-        yield* h.emitThinking("high", "medium");
-        expect((yield* h.readPreference()).thinkingLevel).toBe("high");
+      h.select(h.remembered, "high");
+      yield* h.emitThinking("high", "medium");
+      expect((yield* h.readPreference()).thinkingLevel).toBe("high");
 
-        h.select(h.alternate, "low");
-        yield* h.emitModel(h.alternate, h.remembered, "restore");
-        expect(yield* h.readPreference()).toMatchObject(h.rememberedPreference);
-        expect(h.notify).not.toHaveBeenCalled();
-      }),
+      h.select(h.alternate, "low");
+      yield* h.emitModel(h.alternate, h.remembered, "restore");
+      expect(yield* h.readPreference()).toMatchObject(h.rememberedPreference);
+      expect(h.notify).not.toHaveBeenCalled();
+    }),
   );
 
-  it.effect(
-    "replaces a preference another process saved when this session's selection repeats",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* harness();
-        yield* h.start();
+  it.effect("replaces a preference another process saved when this session's selection repeats", () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.start();
 
-        h.select(h.remembered, "medium");
-        yield* h.emitModel(h.remembered, h.initial);
-        yield* writePreference(h.agentDirectory, h.cwd, preferenceOf(h.alternate, "low"));
+      h.select(h.remembered, "medium");
+      yield* h.emitModel(h.remembered, h.initial);
+      yield* writePreference(h.agentDirectory, h.cwd, preferenceOf(h.alternate, "low"));
 
-        yield* h.emitThinking("medium", "low");
-        expect(yield* h.readPreference()).toMatchObject(preferenceOf(h.remembered, "medium"));
-        expect(h.notify).not.toHaveBeenCalled();
-      }),
+      yield* h.emitThinking("medium", "low");
+      expect(yield* h.readPreference()).toMatchObject(preferenceOf(h.remembered, "medium"));
+      expect(h.notify).not.toHaveBeenCalled();
+    }),
   );
 
   it.effect("warns once and saves nothing when Pi's thinking level cannot be read", () =>
@@ -782,22 +658,13 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
   it.effect("retains an unavailable preference and fails open with one warning", () =>
     Effect.gen(function* () {
       const h = yield* harness();
-      yield* writePreference(h.agentDirectory, h.cwd, {
-        provider: "missing-provider",
-        model: "missing-model",
-        thinkingLevel: "high",
-      });
+      yield* writePreference(h.agentDirectory, h.cwd, { provider: "missing-provider", model: "missing-model", thinkingLevel: "high" });
 
       yield* h.start();
       expect(h.setModel).not.toHaveBeenCalled();
-      expect(yield* h.readPreference()).toMatchObject({
-        provider: "missing-provider",
-        model: "missing-model",
-      });
+      expect(yield* h.readPreference()).toMatchObject({ provider: "missing-provider", model: "missing-model" });
       // The warning names the saved model, so the user knows what to sign in to or replace.
-      expect(h.notify.mock.calls).toEqual([
-        [expect.stringContaining("missing-provider/missing-model"), "warning"],
-      ]);
+      expect(h.notify.mock.calls).toEqual([[expect.stringContaining("missing-provider/missing-model"), "warning"]]);
     }),
   );
 
@@ -844,8 +711,7 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
       type Saved = ReturnType<typeof preferenceOf>;
       const documents = [
         () => Effect.succeed("{ not json"),
-        ({ provider, thinkingLevel }: Saved, cwd: string) =>
-          encodeJsonDocument({ version: 1, cwd, provider, thinkingLevel }),
+        ({ provider, thinkingLevel }: Saved, cwd: string) => encodeJsonDocument({ version: 1, cwd, provider, thinkingLevel }),
         (saved: Saved) => encodeJsonDocument({ version: 1, ...saved, cwd: "/somewhere/else" }),
       ];
       for (const document of documents) {
@@ -869,17 +735,13 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const target = yield* fs.makeTempDirectoryScoped({ prefix: "pi-directory-models-target-" });
-      const parent = yield* fs.makeTempDirectoryScoped({
-        prefix: "pi-directory-models-link-parent-",
-      });
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "pi-directory-models-link-parent-" });
       const alias = path.join(parent, "cern-alias");
       yield* fs.symlink(target, alias);
       const h = yield* harness({ cwd: alias });
 
       yield* h.start();
-      expect((yield* readPreference(h.agentDirectory, target)).cwd).toBe(
-        yield* fs.realPath(target),
-      );
+      expect((yield* readPreference(h.agentDirectory, target)).cwd).toBe(yield* fs.realPath(target));
     }),
   );
 });

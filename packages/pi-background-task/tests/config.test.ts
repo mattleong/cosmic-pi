@@ -6,18 +6,10 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Str from "effect/String";
 import { AgentDirectory } from "pi-cosmic-core";
-import {
-  makeInMemoryDocuments,
-  type InMemoryDocuments,
-  provideBuiltLayer,
-} from "pi-cosmic-core/testing";
+import { makeInMemoryDocuments, type InMemoryDocuments, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { normalizeConfig } from "../src/config/options.ts";
 import { DEFAULT_BACKGROUND_TASK_CONFIG } from "../src/config/schema.ts";
-import {
-  BackgroundTaskConfigStore,
-  BackgroundTaskSettingsFiles,
-  type BackgroundTaskSettingsLocation,
-} from "../src/config/store.ts";
+import { BackgroundTaskConfigStore, BackgroundTaskSettingsFiles, type BackgroundTaskSettingsLocation } from "../src/config/store.ts";
 import { BACKGROUND_TASK_FIELD_BOUNDS } from "../src/task/bounds.ts";
 
 const GLOBAL_PATH = "/agent/extensions/pi-background-task.json";
@@ -27,51 +19,32 @@ const PROJECT: BackgroundTaskSettingsLocation = { cwd: "/project", scope: "proje
 
 // The same composition the session layer uses, over in-memory documents.
 const inMemoryConfigLayer = (memory: InMemoryDocuments, projectTrusted: boolean) =>
-  Layer.merge(
-    BackgroundTaskConfigStore.layer({ cwd: "/project", projectTrusted }),
-    BackgroundTaskSettingsFiles.layer,
-  ).pipe(Layer.provide(Layer.mergeAll(memory.layer, Path.layer, AgentDirectory.layer("/agent"))));
+  Layer.merge(BackgroundTaskConfigStore.layer({ cwd: "/project", projectTrusted }), BackgroundTaskSettingsFiles.layer).pipe(
+    Layer.provide(Layer.mergeAll(memory.layer, Path.layer, AgentDirectory.layer("/agent"))),
+  );
 
 /** The configuration a new session would resolve from the documents. */
 const sessionConfig = (memory: InMemoryDocuments, projectTrusted: boolean) =>
-  BackgroundTaskConfigStore.use(Effect.succeed).pipe(
-    provideBuiltLayer(inMemoryConfigLayer(memory, projectTrusted)),
-  );
+  BackgroundTaskConfigStore.use(Effect.succeed).pipe(provideBuiltLayer(inMemoryConfigLayer(memory, projectTrusted)));
 
-const settingsFiles = (memory: InMemoryDocuments) =>
-  BackgroundTaskSettingsFiles.use(Effect.succeed).pipe(
-    provideBuiltLayer(inMemoryConfigLayer(memory, true)),
-  );
+const settingsFiles = (memory: InMemoryDocuments) => BackgroundTaskSettingsFiles.use(Effect.succeed).pipe(provideBuiltLayer(inMemoryConfigLayer(memory, true)));
 
 describe("background task config store", () => {
   it.effect("untrusted resolution performs no project-document I/O at all", () => {
-    const memory = makeInMemoryDocuments({
-      [PROJECT_PATH]: { enabled: false, showFooterStatus: false },
-      [GLOBAL_PATH]: { stopGraceMs: 1_000 },
-    });
+    const memory = makeInMemoryDocuments({ [PROJECT_PATH]: { enabled: false, showFooterStatus: false }, [GLOBAL_PATH]: { stopGraceMs: 1_000 } });
     return Effect.gen(function* () {
       const config = yield* sessionConfig(memory, false);
       expect(config.enabled).toBe(true);
       expect(config.showFooterStatus).toBe(DEFAULT_BACKGROUND_TASK_CONFIG.showFooterStatus);
       expect(config.stopGraceMs).toBe(1_000);
       expect(memory.operations.length).toBeGreaterThan(0);
-      expect(
-        Arr.filter(memory.operations, (operation) =>
-          Fn.pipe(operation, Str.includes(PROJECT_PATH)),
-        ),
-      ).toEqual([]);
-      expect(memory.documents.get(PROJECT_PATH)).toEqual({
-        enabled: false,
-        showFooterStatus: false,
-      });
+      expect(Arr.filter(memory.operations, (operation) => Fn.pipe(operation, Str.includes(PROJECT_PATH)))).toEqual([]);
+      expect(memory.documents.get(PROJECT_PATH)).toEqual({ enabled: false, showFooterStatus: false });
     });
   });
 
   it.effect("trusted resolution still overlays the project document over the global one", () => {
-    const memory = makeInMemoryDocuments({
-      [PROJECT_PATH]: { enabled: false },
-      [GLOBAL_PATH]: { stopGraceMs: 1_000 },
-    });
+    const memory = makeInMemoryDocuments({ [PROJECT_PATH]: { enabled: false }, [GLOBAL_PATH]: { stopGraceMs: 1_000 } });
     return Effect.gen(function* () {
       const config = yield* sessionConfig(memory, true);
       expect(config.enabled).toBe(false);
@@ -91,22 +64,11 @@ describe("background task config store", () => {
 
   it.effect("drops wrong-typed fields individually and keeps the valid ones", () => {
     const memory = makeInMemoryDocuments({
-      [GLOBAL_PATH]: {
-        enabled: "false",
-        maxRunning: "16",
-        showFooterStatus: null,
-        shellPath: 7,
-        stopGraceMs: 1_000,
-        maxWaitSeconds: 45,
-      },
+      [GLOBAL_PATH]: { enabled: "false", maxRunning: "16", showFooterStatus: null, shellPath: 7, stopGraceMs: 1_000, maxWaitSeconds: 45 },
     });
     return Effect.gen(function* () {
       const config = yield* sessionConfig(memory, false);
-      expect(config).toEqual({
-        ...DEFAULT_BACKGROUND_TASK_CONFIG,
-        stopGraceMs: 1_000,
-        maxWaitSeconds: 45,
-      });
+      expect(config).toEqual({ ...DEFAULT_BACKGROUND_TASK_CONFIG, stopGraceMs: 1_000, maxWaitSeconds: 45 });
       const files = yield* settingsFiles(memory);
       expect(yield* files.read(GLOBAL)).toEqual({ stopGraceMs: 1_000, maxWaitSeconds: 45 });
     });
@@ -151,27 +113,13 @@ describe("background task config store", () => {
       yield* files.write(GLOBAL, "maxWaitSeconds", 60);
       yield* files.write(GLOBAL, "maxRunning", undefined);
       yield* files.write(PROJECT, "showFooterStatus", false);
-      expect(memory.documents.get(GLOBAL_PATH)).toEqual({
-        stopGraceMs: 1_000,
-        unrelated: { kept: true },
-        maxWaitSeconds: 60,
-      });
-      expect(memory.documents.get(PROJECT_PATH)).toEqual({
-        maxRunning: 2,
-        showFooterStatus: false,
-      });
-      expect(yield* sessionConfig(memory, true)).toMatchObject({
-        maxRunning: 2,
-        stopGraceMs: 1_000,
-        maxWaitSeconds: 60,
-        showFooterStatus: false,
-      });
+      expect(memory.documents.get(GLOBAL_PATH)).toEqual({ stopGraceMs: 1_000, unrelated: { kept: true }, maxWaitSeconds: 60 });
+      expect(memory.documents.get(PROJECT_PATH)).toEqual({ maxRunning: 2, showFooterStatus: false });
+      expect(yield* sessionConfig(memory, true)).toMatchObject({ maxRunning: 2, stopGraceMs: 1_000, maxWaitSeconds: 60, showFooterStatus: false });
 
       yield* files.write(PROJECT, "maxRunning", undefined);
       expect(memory.documents.get(PROJECT_PATH)).toEqual({ showFooterStatus: false });
-      expect((yield* sessionConfig(memory, true)).maxRunning).toBe(
-        DEFAULT_BACKGROUND_TASK_CONFIG.maxRunning,
-      );
+      expect((yield* sessionConfig(memory, true)).maxRunning).toBe(DEFAULT_BACKGROUND_TASK_CONFIG.maxRunning);
     });
   });
 });

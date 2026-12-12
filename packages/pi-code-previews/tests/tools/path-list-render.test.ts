@@ -22,13 +22,7 @@ function renderCollapsed(paths: string[]): string[] {
 }
 
 test("tree output draws each path under its own folder whatever the input order", () => {
-  const lines = renderCollapsed([
-    "src/a.ts",
-    "tests/b.ts",
-    "src/c.ts",
-    "src/lib/d.ts",
-    "tests/e.ts",
-  ]);
+  const lines = renderCollapsed(["src/a.ts", "tests/b.ts", "src/c.ts", "src/lib/d.ts", "tests/e.ts"]);
   const position = (line: string) => lines.indexOf(line);
 
   assert.equal(Arr.filter(lines, (line) => line === "src/").length, 1);

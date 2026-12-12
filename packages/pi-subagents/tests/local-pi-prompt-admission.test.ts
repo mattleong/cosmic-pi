@@ -18,16 +18,9 @@ type Prompt = Extract<RpcCommand, { readonly type: "prompt" }>;
 const piFixture = Effect.gen(function* () {
   const events = yield* Queue.unbounded<ChildWireEvent, Cause.Done>();
   const prompts = yield* Queue.unbounded<Prompt>();
-  const emit = (value: Schema.Json) =>
-    Queue.offer(events, { type: "rpc_message", value }).pipe(Effect.asVoid);
+  const emit = (value: Schema.Json) => Queue.offer(events, { type: "rpc_message", value }).pipe(Effect.asVoid);
   const respond = (prompt: Prompt, data: Schema.Json | undefined, success = true) =>
-    emit({
-      type: "response",
-      ...(prompt.id && { id: prompt.id }),
-      command: "prompt",
-      success,
-      ...(data !== undefined && { data }),
-    });
+    emit({ type: "response", ...(prompt.id && { id: prompt.id }), command: "prompt", success, ...(data !== undefined && { data }) });
   const backend = yield* spawnPi(
     Effect.succeed(
       piChild(events, {
@@ -41,10 +34,7 @@ const piFixture = Effect.gen(function* () {
             data:
               command.type === "get_state"
                 ? { thinkingLevel: "high", sessionId: "fixture-session" }
-                : {
-                    tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-                    cost: 0,
-                  },
+                : { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0 },
           });
         },
       }),
@@ -53,9 +43,7 @@ const piFixture = Effect.gen(function* () {
   yield* backend.controls.initialize;
   const start = (epoch: number, data: Schema.Json | undefined, success = true) =>
     Effect.gen(function* () {
-      const starting = yield* backend.controls
-        .start("task", epoch)
-        .pipe(Effect.exit, Effect.forkScoped);
+      const starting = yield* backend.controls.start("task", epoch).pipe(Effect.exit, Effect.forkScoped);
       const prompt = yield* Queue.take(prompts);
       yield* respond(prompt, data, success);
       return yield* Fiber.join(starting);
@@ -65,10 +53,7 @@ const piFixture = Effect.gen(function* () {
 
 const expectEpoch = (backend: BackendHandle, epoch: number) =>
   Effect.gen(function* () {
-    expect(yield* takeBackendEvent(backend, { acknowledge: true })).toMatchObject({
-      type: "run_started",
-      assignmentEpoch: epoch,
-    });
+    expect(yield* takeBackendEvent(backend, { acknowledge: true })).toMatchObject({ type: "run_started", assignmentEpoch: epoch });
   });
 
 describe("local Pi task admission", () => {
@@ -95,18 +80,8 @@ describe("local Pi task admission", () => {
       Effect.gen(function* () {
         const { backend, emit, start } = yield* piFixture;
         expect(Exit.isSuccess(yield* start(1, { disposition: "started" }))).toBe(true);
-        yield* emit({
-          type: "message_end",
-          message: {
-            role: "assistant",
-            content: [{ type: "text", text: "prior report" }],
-            stopReason: "stop",
-          },
-        });
-        expect(yield* takeBackendEvent(backend, { acknowledge: true })).toMatchObject({
-          type: "assistant_message",
-          assignmentEpoch: 1,
-        });
+        yield* emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "prior report" }], stopReason: "stop" } });
+        expect(yield* takeBackendEvent(backend, { acknowledge: true })).toMatchObject({ type: "assistant_message", assignmentEpoch: 1 });
 
         const result = yield* start(2, { disposition: "handled" }, rejection !== "rejected");
         const error = yield* Effect.flip(result);
@@ -140,37 +115,31 @@ describe("local Pi task admission", () => {
     }),
   );
 
-  it.effect(
-    "retains attempted ownership after a missing prompt response without replaying the task",
-    () =>
-      Effect.gen(function* () {
-        const { backend, emit, prompts } = yield* piFixture;
-        const starting = yield* backend.controls
-          .start("task", 3)
-          .pipe(Effect.flip, Effect.forkScoped);
-        yield* Queue.take(prompts);
-        yield* TestClock.adjust("10 seconds");
-        const error = yield* Fiber.join(starting);
-        expect(error).toMatchObject({ code: "prompt_outcome_uncertain" });
-        expect(Queue.sizeUnsafe(prompts)).toBe(0);
-        yield* emit({ type: "agent_start" });
-        yield* expectEpoch(backend, 3);
-      }),
+  it.effect("retains attempted ownership after a missing prompt response without replaying the task", () =>
+    Effect.gen(function* () {
+      const { backend, emit, prompts } = yield* piFixture;
+      const starting = yield* backend.controls.start("task", 3).pipe(Effect.flip, Effect.forkScoped);
+      yield* Queue.take(prompts);
+      yield* TestClock.adjust("10 seconds");
+      const error = yield* Fiber.join(starting);
+      expect(error).toMatchObject({ code: "prompt_outcome_uncertain" });
+      expect(Queue.sizeUnsafe(prompts)).toBe(0);
+      yield* emit({ type: "agent_start" });
+      yield* expectEpoch(backend, 3);
+    }),
   );
 
-  it.effect(
-    "keeps cancellation interruptible and does not roll back a possibly admitted task",
-    () =>
-      Effect.gen(function* () {
-        const { backend, emit, prompts, respond } = yield* piFixture;
-        const starting = yield* backend.controls.start("task", 4).pipe(Effect.forkScoped);
-        const prompt = yield* Queue.take(prompts);
-        yield* Fiber.interrupt(starting);
-        expect(Exit.hasInterrupts(yield* Fiber.await(starting))).toBe(true);
-        yield* respond(prompt, { disposition: "started" });
-        yield* emit({ type: "agent_start" });
-        yield* expectEpoch(backend, 4);
-        expect(Queue.sizeUnsafe(prompts)).toBe(0);
-      }),
+  it.effect("keeps cancellation interruptible and does not roll back a possibly admitted task", () =>
+    Effect.gen(function* () {
+      const { backend, emit, prompts, respond } = yield* piFixture;
+      const starting = yield* backend.controls.start("task", 4).pipe(Effect.forkScoped);
+      const prompt = yield* Queue.take(prompts);
+      yield* Fiber.interrupt(starting);
+      expect(Exit.hasInterrupts(yield* Fiber.await(starting))).toBe(true);
+      yield* respond(prompt, { disposition: "started" });
+      yield* emit({ type: "agent_start" });
+      yield* expectEpoch(backend, 4);
+      expect(Queue.sizeUnsafe(prompts)).toBe(0);
+    }),
   );
 });

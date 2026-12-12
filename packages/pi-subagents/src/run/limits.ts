@@ -9,9 +9,8 @@ export const MAX_TOOL_OUTPUT_CHARS = 48_000;
 /** Bounds each root completion or question notice. */
 export const MAX_NOTIFICATION_CHARS = 32 * 1024;
 /**
- * Bounds parent-channel text on the wire, such as contact messages, replies, nested notices, and
- * the guidance or answers a user or agent sends. A message that resumes a run is a new assignment,
- * bounded like a task instead.
+ * Bounds parent-channel text on the wire, such as contact messages, replies, nested notices, and the guidance or answers a user or agent sends. A message that
+ * resumes a run is a new assignment, bounded like a task instead.
  */
 export const MAX_PARENT_MESSAGE_CHARS = 64 * 1024;
 export const MAX_PROTOCOL_ID_CHARS = 1_024;
@@ -22,20 +21,19 @@ export const MAX_TAKEN_REPORTS_PER_RUN = 64;
 export const COMPLETION_RETRY_INITIAL_MILLIS = 100;
 export const COMPLETION_RETRY_MAX_MILLIS = 30_000;
 /**
- * The retained text of a child's progress, warning, or question. The root accepts contact
- * messages of up to `MAX_PARENT_MESSAGE_CHARS` and keeps a longer one's start with a marker naming
- * its size. A question notice delivers the retained question whole, and agent_read returns a
- * question or warning whole; progress shows only as a bounded card field.
+ * The retained text of a child's progress, warning, or question. The root accepts contact messages of up to `MAX_PARENT_MESSAGE_CHARS` and keeps a longer one's
+ * start with a marker naming its size. A question notice delivers the retained question whole, and agent_read returns a question or warning whole; progress
+ * shows only as a bounded card field.
  */
 export const MAX_CONTACT_TEXT_CHARS = 16 * 1024;
 /**
- * Multi-run output shows at most this much of a failure, question, or unsaved report. A longer
- * failure is saved to the session's report directory, and its preview names the file.
+ * Multi-run output shows at most this much of a failure, question, or unsaved report. A longer failure is saved to the session's report directory, and its
+ * preview names the file.
  */
 export const MAX_OUTCOME_PREVIEW_CHARS = 240;
 /**
- * How long a settlement holds the run lock for its report file. A slower save settles without the
- * file, so the parent gets the report inline, and the save removes its file once it finishes.
+ * How long a settlement holds the run lock for its report file. A slower save settles without the file, so the parent gets the report inline, and the save
+ * removes its file once it finishes.
  */
 export const REPORT_SAVE_DEADLINE_MILLIS = 5_000;
 /** The longest outcome file path the archive saves; a longer one saves nothing. */

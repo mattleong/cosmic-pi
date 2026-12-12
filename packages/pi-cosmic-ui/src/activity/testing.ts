@@ -1,12 +1,5 @@
 import * as Schema from "effect/Schema";
-import {
-  ACTIVITY_DISCOVER,
-  ACTIVITY_EVENT,
-  ACTIVITY_HOST,
-  ActivityEnvelopeSchema,
-  type ActivityEnvelope,
-  type ActivityEvents,
-} from "./protocol.ts";
+import { ACTIVITY_DISCOVER, ACTIVITY_EVENT, ACTIVITY_HOST, ActivityEnvelopeSchema, type ActivityEnvelope, type ActivityEvents } from "./protocol.ts";
 
 const isActivityEnvelope = Schema.is(ActivityEnvelopeSchema);
 
@@ -28,9 +21,7 @@ export function fakeActivityHost(sessionId = "session") {
       for (const handler of listeners.get(name) ?? []) handler(value);
     },
   };
-  events.on(ACTIVITY_DISCOVER, () =>
-    events.emit(ACTIVITY_HOST, { version: 1, sessionId, hostToken, available: true }),
-  );
+  events.on(ACTIVITY_DISCOVER, () => events.emit(ACTIVITY_HOST, { version: 1, sessionId, hostToken, available: true }));
   events.on(ACTIVITY_EVENT, (value) => {
     if (!isActivityEnvelope(value)) return;
     envelope = value;

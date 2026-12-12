@@ -1,8 +1,4 @@
-import {
-  registerRevisionedActivityProvider,
-  type ActivityEvents,
-  type ActivityItem,
-} from "pi-cosmic-ui/activity";
+import { registerRevisionedActivityProvider, type ActivityEvents, type ActivityItem } from "pi-cosmic-ui/activity";
 import type { RexPaneState } from "./rex-session-host.ts";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -11,22 +7,13 @@ import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import {
-  captureSubagentControlExpectation,
-  type SubagentControlExpectation,
-  type SubagentRunView,
-} from "../run/model.ts";
+import { captureSubagentControlExpectation, type SubagentControlExpectation, type SubagentRunView } from "../run/model.ts";
 import type { SubagentError } from "../run/errors.ts";
 import type { SubagentServiceContract } from "../run/service.ts";
 import type { SubagentProjectionBridge } from "./host-ui.ts";
 import { MAX_TASK_CHARS } from "../run/state.ts";
 import { MAX_AGENT_MESSAGE_CHARS, MAX_RESUME_MESSAGE_CHARS } from "../run/agent-messaging.ts";
-import {
-  runActions,
-  SUBAGENT_ACTIVITY_PROVIDER,
-  subagentActivityDetail,
-  subagentActivityItems,
-} from "../ui/run-activity.ts";
+import { runActions, SUBAGENT_ACTIVITY_PROVIDER, subagentActivityDetail, subagentActivityItems } from "../ui/run-activity.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
 /** A hosted run's Rex pane, as Activity offers it: shown beside the root's, or hidden again. */
@@ -42,13 +29,7 @@ const PANE_ACTION = Object.freeze({ id: "pane", label: "Pane", handoff: true });
 
 /** `item` with its pane's action; the revision says the action is there. */
 const withPaneAction = (item: ActivityItem, pane: RexPaneState | undefined): ActivityItem =>
-  pane === undefined
-    ? item
-    : Object.freeze({
-        ...item,
-        actions: Object.freeze([...(item.actions ?? []), PANE_ACTION]),
-        revision: `${item.revision}:pane`,
-      });
+  pane === undefined ? item : Object.freeze({ ...item, actions: Object.freeze([...(item.actions ?? []), PANE_ACTION]), revision: `${item.revision}:pane` });
 
 const SubagentActivityInputSchema = Schema.Literals(["resume", "message", "reply", "rename"]);
 type SubagentActivityInput = typeof SubagentActivityInputSchema.Type;
@@ -59,10 +40,9 @@ export type SubagentActivityRequest =
   | { readonly action: "resume"; readonly input: string | undefined }
   | { readonly action: "message" | "reply" | "rename"; readonly input: string };
 
-class SubagentActivityInputError extends Schema.TaggedError<
-  SubagentActivityInputError,
-  { readonly brand: unique symbol }
->()("SubagentActivityInputError", { message: Schema.String }) {}
+class SubagentActivityInputError extends Schema.TaggedError<SubagentActivityInputError, { readonly brand: unique symbol }>()("SubagentActivityInputError", {
+  message: Schema.String,
+}) {}
 
 export const promptSubagentActivityInput = (
   ctx: ExtensionContext,
@@ -88,10 +68,7 @@ export const promptSubagentActivityInput = (
     catch: () => SubagentActivityInputError.make({ message: "Subagent input isn't available" }),
   });
 
-/**
- * Runs an admitted Activity action. Reply and message share the user's send path, which answers
- * a pending question or steers by the target's locked state.
- */
+/** Runs an admitted Activity action. Reply and message share the user's send path, which answers a pending question or steers by the target's locked state. */
 export const runSubagentActivityAction = (
   service: Pick<SubagentServiceContract, "stop" | "interrupt" | "resume" | "send" | "rename">,
   id: string,
@@ -132,25 +109,15 @@ const INPUT_LIMITS = {
   rename: MAX_TASK_CHARS,
 } as const satisfies Record<SubagentActivityInput, number>;
 
-const offers = (run: SubagentRunView, title: string, action: string): boolean =>
-  Arr.some(runActions(run, title), (candidate) => candidate.id === action);
+const offers = (run: SubagentRunView, title: string, action: string): boolean => Arr.some(runActions(run, title), (candidate) => candidate.id === action);
 
 export function registerSubagentActivity(options: {
   readonly events: ActivityEvents;
   readonly sessionId: string;
   readonly bridge: SubagentProjectionBridge;
   readonly isCurrent: () => boolean;
-  readonly input?: (
-    run: SubagentRunView,
-    action: SubagentActivityInput,
-    signal: AbortSignal,
-  ) => Promise<string | undefined>;
-  readonly act: (
-    id: string,
-    request: SubagentActivityRequest,
-    signal: AbortSignal,
-    expected: SubagentControlExpectation,
-  ) => Promise<void>;
+  readonly input?: (run: SubagentRunView, action: SubagentActivityInput, signal: AbortSignal) => Promise<string | undefined>;
+  readonly act: (id: string, request: SubagentActivityRequest, signal: AbortSignal, expected: SubagentControlExpectation) => Promise<void>;
   /** Shows the run's session until the user leaves it; absent where there is no screen for it. */
   readonly open?: (id: string, signal: AbortSignal) => Promise<void>;
   /** The Rex panes of hosted runs; absent where no run is hosted. */
@@ -162,31 +129,23 @@ export function registerSubagentActivity(options: {
     providerId: SUBAGENT_ACTIVITY_PROVIDER,
     isCurrent: options.isCurrent,
     items: () =>
-      Arr.map(
-        subagentActivityItems(options.bridge.get(), options.bridge.getActivityPresentation()),
-        (item) => withPaneAction(item, options.panes?.state(item.id)),
+      Arr.map(subagentActivityItems(options.bridge.get(), options.bridge.getActivityPresentation()), (item) =>
+        withPaneAction(item, options.panes?.state(item.id)),
       ),
-    starting: () =>
-      Arr.reduce(
-        options.bridge.getActivityPresentation().starts,
-        0,
-        (total, lease) => total + lease.requestedCount,
-      ),
+    starting: () => Arr.reduce(options.bridge.getActivityPresentation().starts, 0, (total, lease) => total + lease.requestedCount),
     detail: (item) => subagentActivityDetail(options.bridge.get(), item.id) ?? item.title,
     act: (item, action, signal, invocationCurrent) => {
       const before = findOrUndefined(options.bridge.get().runs, (run) => run.id === item.id);
       if (!before) throw new Error("Subagent action is unavailable");
       const expected = captureSubagentControlExpectation(before);
-      if (action === "stop" || action === "interrupt")
-        return options.act(item.id, { action }, signal, expected);
+      if (action === "stop" || action === "interrupt") return options.act(item.id, { action }, signal, expected);
       if (action === PANE_ACTION.id) {
         // Rex answers at once, and the pane it opens or hides is its own evidence.
         if (!options.panes?.toggle(item.id)) throw new Error("Rex couldn't change that pane");
         return Promise.resolve();
       }
       if (action === "open") {
-        if (!options.open || !offers(before, item.title, action))
-          throw new Error("Subagent action is unavailable");
+        if (!options.open || !offers(before, item.title, action)) throw new Error("Subagent action is unavailable");
         return options.open(item.id, signal);
       }
       if (!isInputAction(action)) throw new Error("Subagent action is unavailable");
@@ -206,19 +165,13 @@ export function registerSubagentActivity(options: {
           throw new Error("Subagent changed while entering input");
         const value = Str.trim(input);
         if (value.length > INPUT_LIMITS[action]) throw new Error("Subagent input is invalid");
-        if (action === "resume")
-          return options.act(item.id, { action, input: value || undefined }, signal, expected);
+        if (action === "resume") return options.act(item.id, { action, input: value || undefined }, signal, expected);
         if (!value) throw new Error("Subagent input is invalid");
         return options.act(item.id, { action, input: value }, signal, expected);
       });
     },
-    subscriptions: [
-      options.bridge.subscribe,
-      options.bridge.subscribeActivityPresentation,
-      ...(options.panes ? [options.panes.subscribe] : []),
-    ],
-    onAvailability: (available, current) =>
-      options.bridge.setActivityAvailable(current() && available),
+    subscriptions: [options.bridge.subscribe, options.bridge.subscribeActivityPresentation, ...(options.panes ? [options.panes.subscribe] : [])],
+    onAvailability: (available, current) => options.bridge.setActivityAvailable(current() && available),
   });
   return () => {
     disposed = true;

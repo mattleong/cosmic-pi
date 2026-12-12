@@ -13,20 +13,13 @@ export const WEB_ACCESS_LABELS = {
 } as const;
 export type WebAccessTool = keyof typeof WEB_ACCESS_LABELS;
 
-export const WEB_ACCESS_TOOLS: readonly WebAccessTool[] = Object.freeze(
-  Struct.keys(WEB_ACCESS_LABELS),
-);
+export const WEB_ACCESS_TOOLS: readonly WebAccessTool[] = Object.freeze(Struct.keys(WEB_ACCESS_LABELS));
 
 export const isWebAccessTool = Schema.is(Schema.Literals(WEB_ACCESS_TOOLS));
 
 export function admitsWebAccessSource(tool: ToolInfo): boolean {
   const { sourceInfo } = tool;
-  if (
-    !isWebAccessTool(tool.name) ||
-    sourceInfo.origin !== "package" ||
-    !/^npm:pi-web-access(?:@[^@:\s/\\]+)?$/.test(sourceInfo.source) ||
-    !sourceInfo.baseDir
-  )
+  if (!isWebAccessTool(tool.name) || sourceInfo.origin !== "package" || !/^npm:pi-web-access(?:@[^@:\s/\\]+)?$/.test(sourceInfo.source) || !sourceInfo.baseDir)
     return false;
   const root = Fn.pipe(sourceInfo.baseDir, Str.replace(/\/$/, ""));
   const path = sourceInfo.path;

@@ -8,11 +8,5 @@ import { BackgroundTaskService } from "../../src/task/service.ts";
 
 export const realServiceLayer = (overrides: Partial<BackgroundTaskConfig> = {}) =>
   BackgroundTaskService.layer().pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        LocalProcess.layer,
-        Layer.succeed(BackgroundTaskConfigStore, normalizeConfig(overrides)),
-        Path.layer,
-      ),
-    ),
+    Layer.provide(Layer.mergeAll(LocalProcess.layer, Layer.succeed(BackgroundTaskConfigStore, normalizeConfig(overrides)), Path.layer)),
   );

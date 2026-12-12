@@ -9,10 +9,7 @@ import { pngPart, textPart } from "./image-fixtures.ts";
 
 it.effect("labels a delivered image as the user's command result and keeps the image", () =>
   Effect.gen(function* () {
-    const host = recordingExtensionHost(
-      {},
-      { registerFlag: vi.fn(), events: { emit: vi.fn(), on: vi.fn() } },
-    );
+    const host = recordingExtensionHost({}, { registerFlag: vi.fn(), events: { emit: vi.fn(), on: vi.fn() } });
     betterOpenAIWithDependencies(host.pi);
     const stored = {
       role: "custom" as const,
@@ -22,12 +19,9 @@ it.effect("labels a delivered image as the user's command result and keeps the i
       timestamp: 1,
     };
 
-    const [sent] = yield* Effect.promise(() =>
-      host.modelContext(extensionContextFixture(), [stored]),
-    );
+    const [sent] = yield* Effect.promise(() => host.modelContext(extensionContextFixture(), [stored]));
 
-    if (sent?.role !== "custom" || Predicate.isString(sent.content))
-      throw new Error("Expected a structured image message.");
+    if (sent?.role !== "custom" || Predicate.isString(sent.content)) throw new Error("Expected a structured image message.");
     expect(sent.content).toContainEqual(pngPart);
     const text = Arr.join(
       Arr.map(sent.content, (part) => (part.type === "text" ? part.text : "")),

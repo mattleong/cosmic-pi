@@ -31,20 +31,14 @@ const childName = (child: CompactChild): string => {
 };
 
 /**
- * The problems of a settled row's nested calls, which its collapsed row lifts beneath itself once
- * the call tree is hidden: each names its call, so a failed call never disappears with the tree.
- * A problem the row's own issues already state isn't lifted again.
+ * The problems of a settled row's nested calls, which its collapsed row lifts beneath itself once the call tree is hidden: each names its call, so a failed
+ * call never disappears with the tree. A problem the row's own issues already state isn't lifted again.
  */
 function childProblemIssues(summary: CompactSummary): CompactIssue[] {
   const { children, issues } = summary;
   if (!children) return [];
-  const troubled = Arr.filter(children.entries, (child) =>
-    Arr.some(problemsOf(child), (issue) => !repeatsIssueMessage(issue.message, issues)),
-  );
-  const { entries } = selectCompactChildren(
-    { entries: troubled, total: troubled.length },
-    MAX_CHILD_PROBLEMS,
-  );
+  const troubled = Arr.filter(children.entries, (child) => Arr.some(problemsOf(child), (issue) => !repeatsIssueMessage(issue.message, issues)));
+  const { entries } = selectCompactChildren({ entries: troubled, total: troubled.length }, MAX_CHILD_PROBLEMS);
   const shown = new Set(entries);
   const lifted = Arr.flatMap(entries, (child) =>
     Arr.filterMap(
@@ -55,10 +49,7 @@ function childProblemIssues(summary: CompactSummary): CompactIssue[] {
           : Result.succeed({
               severity: issue.severity,
               code: issue.code,
-              message:
-                issue.code === CHILD_FAILED
-                  ? `${childName(child)} failed`
-                  : `${childName(child)}: ${issue.message}`,
+              message: issue.code === CHILD_FAILED ? `${childName(child)} failed` : `${childName(child)}: ${issue.message}`,
             }),
     ),
   );
@@ -77,35 +68,24 @@ function childProblemIssues(summary: CompactSummary): CompactIssue[] {
 }
 
 /**
- * A collapsed compact call: its one heading row, then one line per problem or pending question.
- * Everything else waits for expansion. While the call is pending or running its live call tree
- * (`children`) shows beneath the row; unless it requests `showAll`, the settled tree hides and its
- * problems are lifted beneath the row instead. The row ends in its tag, `▸ label` or a bare `▸`, when
- * expansion reveals more (`expandLabel`), unless the tag would reveal only a subject the row shows
- * whole (`expandsSubjectOnly`) and nothing else is hidden.
+ * A collapsed compact call: its one heading row, then one line per problem or pending question. Everything else waits for expansion. While the call is pending
+ * or running its live call tree (`children`) shows beneath the row; unless it requests `showAll`, the settled tree hides and its problems are lifted beneath
+ * the row instead. The row ends in its tag, `▸ label` or a bare `▸`, when expansion reveals more (`expandLabel`), unless the tag would reveal only a subject
+ * the row shows whole (`expandsSubjectOnly`) and nothing else is hidden.
  */
-export function renderCompactToolCall(
-  input: CompactRowInput & { readonly expandLabel?: string | undefined },
-  theme: Theme,
-  width: number,
-): string[] {
+export function renderCompactToolCall(input: CompactRowInput & { readonly expandLabel?: string | undefined }, theme: Theme, width: number): string[] {
   if (width <= 0) return [];
   const { summary } = input;
   const showTree = input.phase !== "settled" || summary.children?.showAll;
   const hiddenTree = !showTree && (summary.children?.total ?? 0) > 0;
   // A hidden call tree is more than the subject, so the tag stays.
-  const row = hiddenTree
-    ? { ...input, summary: Struct.omit(summary, ["expandsSubjectOnly"]) }
-    : input;
+  const row = hiddenTree ? { ...input, summary: Struct.omit(summary, ["expandsSubjectOnly"]) } : input;
   const layout = layoutTaggedCompactRow(row, theme, width, input.expandLabel);
   return [
     layout.row,
     ...renderCompactIssues(summary.issues, theme, width),
     ...(showTree
-      ? renderCompactChildren(summary.children, theme, width, {
-          animationFrame: input.animationFrame,
-          timingEnabled: input.timingEnabled,
-        })
+      ? renderCompactChildren(summary.children, theme, width, { animationFrame: input.animationFrame, timingEnabled: input.timingEnabled })
       : renderCompactIssues(childProblemIssues(summary), theme, width)),
   ];
 }

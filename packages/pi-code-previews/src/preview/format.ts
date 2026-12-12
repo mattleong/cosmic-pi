@@ -50,37 +50,20 @@ export function trimSingleTrailingNewline(text: string): string {
 }
 
 export function metadata(theme: Theme, parts: Array<string | undefined>): string {
-  const present = Arr.filter(
-    parts,
-    (part): part is string => Predicate.isString(part) && Str.isNonEmpty(part),
-  );
+  const present = Arr.filter(parts, (part): part is string => Predicate.isString(part) && Str.isNonEmpty(part));
   return present.length ? theme.fg("dim", ` · ${Arr.join(present, " · ")}`) : "";
 }
 
 /**
- * The one stand-in for rows a clipped preview hides, drawn where they are hidden: between a head
- * and tail, or after a head. It names what it hides and offers expansion: `▸ 12 more lines`.
+ * The one stand-in for rows a clipped preview hides, drawn where they are hidden: between a head and tail, or after a head. It names what it hides and offers
+ * expansion: `▸ 12 more lines`.
  */
-export function hiddenRowsStandIn(
-  theme: Theme,
-  hidden: number,
-  singular: string,
-  plural = `${singular}s`,
-): string {
-  return renderExpansionAffordance(
-    countLabel(hidden, `more ${singular}`, `more ${plural}`),
-    false,
-    theme,
-  );
+export function hiddenRowsStandIn(theme: Theme, hidden: number, singular: string, plural = `${singular}s`): string {
+  return renderExpansionAffordance(countLabel(hidden, `more ${singular}`, `more ${plural}`), false, theme);
 }
 
 /** {@link hiddenRowsStandIn} beneath a preview clipped after its head. */
-export function showingFooter(
-  theme: Theme,
-  hidden: number,
-  singular: string,
-  plural = `${singular}s`,
-): string {
+export function showingFooter(theme: Theme, hidden: number, singular: string, plural = `${singular}s`): string {
   return `\n${hiddenRowsStandIn(theme, hidden, singular, plural)}`;
 }
 

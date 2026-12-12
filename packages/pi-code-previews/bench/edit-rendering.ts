@@ -1,36 +1,13 @@
 import { keybindingHintsFixture } from "pi-cosmic-core/testing";
 import * as Arr from "effect/Array";
-import type {
-  AgentToolResult,
-  EditToolDetails,
-  EditToolInput,
-  ToolRenderers,
-} from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, EditToolDetails, EditToolInput, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import type { ToolRenderContext } from "../src/tools/renderers/shared/types";
-import {
-  benchLog,
-  benchTheme,
-  printBenchHeader,
-  printLayerSummary,
-  printResults,
-  renderComponent,
-  runBench,
-} from "./helpers";
+import { benchLog, benchTheme, printBenchHeader, printLayerSummary, printResults, renderComponent, runBench } from "./helpers";
 
-const {
-  codePreviewPerformanceConfig,
-  codePreviewSettings,
-  setCodePreviewPerformanceConfig,
-  setCodePreviewSettings,
-} = await import("../src/config/state");
+const { codePreviewPerformanceConfig, codePreviewSettings, setCodePreviewPerformanceConfig, setCodePreviewSettings } = await import("../src/config/state");
 const { createBuiltinPreviewRenderers } = await import("../src/tools/renderers/registration");
 const createEditPreviewTool = (cwd: string) =>
-  createBuiltinPreviewRenderers("edit", {
-    cwd,
-    selfShell: false,
-    scheduleAnimation: () => () => undefined,
-    enabledTools: ["edit"],
-  })!;
+  createBuiltinPreviewRenderers("edit", { cwd, selfShell: false, scheduleAnimation: () => () => undefined, enabledTools: ["edit"] })!;
 const { startBenchmarkShikiSession } = await import("./shiki-session");
 
 const WIDTH = 120;
@@ -68,22 +45,13 @@ try {
   for (const benchCase of makeCallCases()) {
     results.push(
       runBench(benchCase.name, "renderCall+coldComponent", benchCase.mode, () => {
-        const component = edit.renderCall!(
-          benchCase.args,
-          theme,
-          callContext(benchCase.args, benchCase.expanded, {}),
-        );
+        const component = edit.renderCall!(benchCase.args, theme, callContext(benchCase.args, benchCase.expanded, {}));
         sink += renderComponent(component, WIDTH).length;
       }),
     );
 
     const state: EditBenchmarkState = {};
-    const warm = () =>
-      edit.renderCall!(
-        benchCase.args,
-        theme,
-        callContext(benchCase.args, benchCase.expanded, state),
-      );
+    const warm = () => edit.renderCall!(benchCase.args, theme, callContext(benchCase.args, benchCase.expanded, state));
     sink += renderComponent(warm(), WIDTH).length;
     results.push(
       runBench(benchCase.name, "renderCall+cachedComponent", benchCase.mode, () => {
@@ -109,12 +77,7 @@ try {
 
     const state: EditBenchmarkState = {};
     const warm = () =>
-      edit.renderResult!(
-        benchCase.result,
-        { expanded: benchCase.expanded, isPartial: false },
-        theme,
-        resultContext(benchCase.args, benchCase.expanded, state),
-      );
+      edit.renderResult!(benchCase.result, { expanded: benchCase.expanded, isPartial: false }, theme, resultContext(benchCase.args, benchCase.expanded, state));
     sink += renderComponent(warm(), WIDTH).length;
     results.push(
       runBench(benchCase.name, "renderResult+cachedComponent", benchCase.mode, () => {
@@ -125,51 +88,31 @@ try {
 
   const shellArgs = editArgs(1, 1);
   for (const mode of ["on", "off", "border"] as const) {
-    setCodePreviewSettings({
-      ...codePreviewSettings,
-      toolCallBackground: mode,
-      toolCallTiming: false,
-    });
+    setCodePreviewSettings({ ...codePreviewSettings, toolCallBackground: mode, toolCallTiming: false });
     const shellEdit = createEditPreviewTool("/tmp/project");
     const state: EditBenchmarkState = {};
     results.push(
       runBench("single edit shell adapter", "renderCall+component", mode, () => {
-        const component = shellEdit.renderCall!(
-          shellArgs,
-          theme,
-          callContext(shellArgs, false, state),
-        );
+        const component = shellEdit.renderCall!(shellArgs, theme, callContext(shellArgs, false, state));
         sink += renderComponent(component, WIDTH).length;
       }),
     );
   }
 
-  setCodePreviewSettings({
-    ...codePreviewSettings,
-    toolCallBackground: "off",
-    toolCallTiming: true,
-  });
+  setCodePreviewSettings({ ...codePreviewSettings, toolCallBackground: "off", toolCallTiming: true });
   const timingEdit = createEditPreviewTool("/tmp/project");
   const timingState: EditBenchmarkState = {};
-  const timingContext = {
-    ...callContext(shellArgs, false, timingState),
-    executionStarted: true,
-  };
+  const timingContext = { ...callContext(shellArgs, false, timingState), executionStarted: true };
   const firstTimingComponent = timingEdit.renderCall!(shellArgs, theme, timingContext);
   results.push(
     runBench("single edit shell adapter", "renderCall+component", "timing-only cached", () => {
-      const component = timingEdit.renderCall!(shellArgs, theme, {
-        ...timingContext,
-        lastComponent: firstTimingComponent,
-      });
+      const component = timingEdit.renderCall!(shellArgs, theme, { ...timingContext, lastComponent: firstTimingComponent });
       sink += renderComponent(component, WIDTH).length;
     }),
   );
 
   printLayerSummary(results);
-  benchLog(
-    "Cold rows create fresh renderer state, render the preview component, and render it to TUI rows.",
-  );
+  benchLog("Cold rows create fresh renderer state, render the preview component, and render it to TUI rows.");
   benchLog("Cached rows reuse renderer state to measure preview-key/component caches.");
   benchLog("");
   printResults(results);
@@ -180,11 +123,7 @@ try {
   await stopShiki();
 }
 
-function callContext(
-  args: EditToolInput,
-  expanded: boolean,
-  state: EditBenchmarkState,
-): RenderContext {
+function callContext(args: EditToolInput, expanded: boolean, state: EditBenchmarkState): RenderContext {
   return {
     args,
     argsComplete: true,
@@ -204,50 +143,17 @@ function callContext(
   };
 }
 
-function resultContext(
-  args: EditToolInput,
-  expanded: boolean,
-  state: EditBenchmarkState,
-): RenderContext {
-  return {
-    ...callContext(args, expanded, state),
-    executionStarted: true,
-    isPartial: false,
-  };
+function resultContext(args: EditToolInput, expanded: boolean, state: EditBenchmarkState): RenderContext {
+  return { ...callContext(args, expanded, state), executionStarted: true, isPartial: false };
 }
 
-function makeCallCases(): Array<{
-  name: string;
-  mode: string;
-  args: EditToolInput;
-  expanded: boolean;
-}> {
+function makeCallCases(): Array<{ name: string; mode: string; args: EditToolInput; expanded: boolean }> {
   return [
-    {
-      name: "single small proposed edit",
-      mode: "collapsed",
-      args: editArgs(1, 1),
-      expanded: false,
-    },
+    { name: "single small proposed edit", mode: "collapsed", args: editArgs(1, 1), expanded: false },
     { name: "single small proposed edit", mode: "expanded", args: editArgs(1, 1), expanded: true },
-    {
-      name: "three multiline proposed edits",
-      mode: "collapsed",
-      args: editArgs(3, 24),
-      expanded: false,
-    },
-    {
-      name: "three multiline proposed edits",
-      mode: "expanded",
-      args: editArgs(3, 24),
-      expanded: true,
-    },
-    {
-      name: "hundred proposed edit blocks",
-      mode: "collapsed",
-      args: editArgs(100, 3),
-      expanded: false,
-    },
+    { name: "three multiline proposed edits", mode: "collapsed", args: editArgs(3, 24), expanded: false },
+    { name: "three multiline proposed edits", mode: "expanded", args: editArgs(3, 24), expanded: true },
+    { name: "hundred proposed edit blocks", mode: "collapsed", args: editArgs(100, 3), expanded: false },
   ];
 }
 
@@ -332,15 +238,11 @@ function editArgs(blocks: number, linesPerBlock: number): EditToolInput {
     path: "src/example.ts",
     edits: Array.from({ length: blocks }, (_, index) => ({
       oldText: Arr.join(
-        Array.from({ length: linesPerBlock }, (__, line) =>
-          codeBefore(index * linesPerBlock + line),
-        ),
+        Array.from({ length: linesPerBlock }, (__, line) => codeBefore(index * linesPerBlock + line)),
         "\n",
       ),
       newText: Arr.join(
-        Array.from({ length: linesPerBlock }, (__, line) =>
-          codeAfter(index * linesPerBlock + line),
-        ),
+        Array.from({ length: linesPerBlock }, (__, line) => codeAfter(index * linesPerBlock + line)),
         "\n",
       ),
     })),
@@ -348,17 +250,10 @@ function editArgs(blocks: number, linesPerBlock: number): EditToolInput {
 }
 
 function resultWithDiff(diff: string): ToolResult {
-  return {
-    content: [{ type: "text", text: "ok" }],
-    details: { diff, patch: diff },
-  };
+  return { content: [{ type: "text", text: "ok" }], details: { diff, patch: diff } };
 }
 
-function diffBlock(
-  count: number,
-  before: (index: number) => string,
-  after: (index: number) => string,
-): string {
+function diffBlock(count: number, before: (index: number) => string, after: (index: number) => string): string {
   return Arr.join(
     [
       ...Array.from({ length: count }, (_, index) => `- ${index + 1} ${before(index)}`),

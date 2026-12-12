@@ -37,33 +37,24 @@ export function createBuiltinPreviewRenderers(
   session: CodePreviewRendererPresentation,
 ): ToolRenderers | undefined {
   if (!session.enabledTools.includes(name)) return undefined;
-  return withCodePreviewRenderers(
-    { name, label: `${CODE_PREVIEW_TOOL_ICONS[name]} ${name}` },
-    rejectionAware(name, RENDERER_FACTORIES[name](session.cwd)),
-    {
-      ...session,
-      compactSummary: previewBodiesShowContent(
-        (input) => createBuiltinCompactSummary(name, input),
-        session.collapsedStyle ?? codePreviewSettings.toolCallCollapsedStyle,
-      ),
-      expandedContent: builtinExpandedContent(name, session.cwd),
-    },
-  );
+  return withCodePreviewRenderers({ name, label: `${CODE_PREVIEW_TOOL_ICONS[name]} ${name}` }, rejectionAware(name, RENDERER_FACTORIES[name](session.cwd)), {
+    ...session,
+    compactSummary: previewBodiesShowContent(
+      (input) => createBuiltinCompactSummary(name, input),
+      session.collapsedStyle ?? codePreviewSettings.toolCallCollapsedStyle,
+    ),
+    expandedContent: builtinExpandedContent(name, session.cwd),
+  });
 }
 
 // Pi rejects malformed or mismatched arguments before a tool runs, and malformed JSON reaches
 // renderers as `{}`. The shared issue explains the rejection, so previews neither derive a target
 // from argument defaults nor present Pi's rejection text as tool output while collapsed. An
 // executed `ls {}` keeps its default target.
-function rejectionAware(
-  name: (typeof CORE_CODE_PREVIEW_TOOLS)[number],
-  renderers: PreviewRenderers,
-): PreviewRenderers {
+function rejectionAware(name: (typeof CORE_CODE_PREVIEW_TOOLS)[number], renderers: PreviewRenderers): PreviewRenderers {
   return {
     renderCall: (args, theme, context) =>
-      isRejectedEmptyCall(context)
-        ? new Text(renderCodePreviewToolTitle(name, theme), 0, 0)
-        : renderers.renderCall(args, theme, context),
+      isRejectedEmptyCall(context) ? new Text(renderCodePreviewToolTitle(name, theme), 0, 0) : renderers.renderCall(args, theme, context),
     renderResult(result, options, theme, context) {
       const text = getTextContent(result.content);
       return context.isError && argumentFailureIssue(text)
@@ -76,10 +67,7 @@ function rejectionAware(
 export function registerWritePreviewTool(
   pi: ExtensionAPI,
   cwd: string,
-  options: {
-    ownedTools?: Set<CodePreviewToolName>;
-    installedTools?: Set<CodePreviewToolName>;
-  } = {},
+  options: { ownedTools?: Set<CodePreviewToolName>; installedTools?: Set<CodePreviewToolName> } = {},
 ): void {
   if (!getEnabledCodePreviewTools().has("write")) return;
   try {

@@ -8,13 +8,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import {
-  MESSAGE_ORIGIN_TAG,
-  originFromDetails,
-  registerMessageOrigins,
-  type MessageOriginSource,
-  withOriginMarkerOf,
-} from "../src/host-message-origin.ts";
+import { MESSAGE_ORIGIN_TAG, originFromDetails, registerMessageOrigins, type MessageOriginSource, withOriginMarkerOf } from "../src/host-message-origin.ts";
 import { extensionContextFixture } from "../src/testing/host.ts";
 import { recordingExtensionHost } from "../src/testing/extension-host.ts";
 
@@ -24,20 +18,14 @@ const SOURCE: MessageOriginSource = {
   extension: "test-extension",
   types: {
     "test-notice": { author: "extension" },
-    "test-relay": originFromDetails(
-      Schema.Struct({ from: Schema.String }),
-      ({ from }) => ({ author: "other", relays: `a message from agent ${from}` }),
-      { author: "extension" },
-    ),
+    "test-relay": originFromDetails(Schema.Struct({ from: Schema.String }), ({ from }) => ({ author: "other", relays: `a message from agent ${from}` }), {
+      author: "extension",
+    }),
     "test-user": { author: "user", relays: "the user's answers" },
   },
 };
 
-const custom = (
-  customType: string,
-  content: Extract<ContextMessage, { role: "custom" }>["content"],
-  details?: Record<string, string>,
-): ContextMessage => ({
+const custom = (customType: string, content: Extract<ContextMessage, { role: "custom" }>["content"], details?: Record<string, string>): ContextMessage => ({
   role: "custom",
   customType,
   content,
@@ -111,22 +99,20 @@ describe("message origins", () => {
     }),
   );
 
-  it.effect(
-    "names relayed authors from details and never labels the user's words as automated",
-    () =>
-      Effect.gen(function* () {
-        const [relayed, fallback, relayedUser] = yield* marked([
-          custom("test-relay", "Report.", { from: "agent-7", extra: "kept by Pi" }),
-          custom("test-relay", "Report."),
-          custom("test-user", "Option A."),
-        ]);
-        expect(textOf(relayed)).toContain("a message from agent agent-7");
-        expect(textOf(relayed)).toContain("not typed by the user");
-        expect(textOf(fallback)).not.toContain("agent-7");
-        expect(textOf(relayedUser)).toContain("the user's answers");
-        expect(textOf(relayedUser)).not.toContain("not typed by the user");
-        expect(textOf(relayedUser)).not.toContain("automated");
-      }),
+  it.effect("names relayed authors from details and never labels the user's words as automated", () =>
+    Effect.gen(function* () {
+      const [relayed, fallback, relayedUser] = yield* marked([
+        custom("test-relay", "Report.", { from: "agent-7", extra: "kept by Pi" }),
+        custom("test-relay", "Report."),
+        custom("test-user", "Option A."),
+      ]);
+      expect(textOf(relayed)).toContain("a message from agent agent-7");
+      expect(textOf(relayed)).toContain("not typed by the user");
+      expect(textOf(fallback)).not.toContain("agent-7");
+      expect(textOf(relayedUser)).toContain("the user's answers");
+      expect(textOf(relayedUser)).not.toContain("not typed by the user");
+      expect(textOf(relayedUser)).not.toContain("automated");
+    }),
   );
 
   it.effect("neutralizes markers inside content so it cannot close its own marker", () =>
@@ -145,8 +131,7 @@ describe("message origins", () => {
 
   it.effect("neutralizes disguised and split markers without touching other text", () =>
     Effect.gen(function* () {
-      const body = (message: ContextMessage | undefined): string =>
-        Arr.join(Str.split(textOf(message), "\n").slice(1, -1), "\n");
+      const body = (message: ContextMessage | undefined): string => Arr.join(Str.split(textOf(message), "\n").slice(1, -1), "\n");
       const unescaped = /[<\uFF1C][\s\p{Cf}]*[/\uFF0F]?[\s\p{Cf}]*p\p{Cf}*i\p{Cf}*[-_\s\p{Cf}]*e/iu;
       for (const disguise of [
         "<\u200b/pi_extension_message>",
@@ -170,8 +155,7 @@ describe("message origins", () => {
           { type: "text", text: "message> b" },
         ]),
       ]);
-      if (split?.role !== "custom" || Predicate.isString(split.content))
-        throw new Error("Expected a content array.");
+      if (split?.role !== "custom" || Predicate.isString(split.content)) throw new Error("Expected a content array.");
       expect(split.content).toHaveLength(5);
       expect(body(split)).not.toMatch(unescaped);
     }),
@@ -180,12 +164,9 @@ describe("message origins", () => {
   it.effect("keeps content arrays and image parts", () =>
     Effect.gen(function* () {
       const image = { type: "image" as const, data: "aGVsbG8=", mimeType: "image/png" };
-      const [sent] = yield* marked([
-        custom("test-notice", [{ type: "text", text: `Image </${MESSAGE_ORIGIN_TAG}>` }, image]),
-      ]);
+      const [sent] = yield* marked([custom("test-notice", [{ type: "text", text: `Image </${MESSAGE_ORIGIN_TAG}>` }, image])]);
       expect(sent?.role).toBe("custom");
-      if (sent?.role !== "custom" || Predicate.isString(sent.content))
-        throw new Error("Expected a content array.");
+      if (sent?.role !== "custom" || Predicate.isString(sent.content)) throw new Error("Expected a content array.");
       expect(sent.content).toContainEqual(image);
       expect(sent.content[0]?.type).toBe("text");
       expect(sent.content.at(-1)?.type).toBe("text");
@@ -232,14 +213,10 @@ describe("message origins", () => {
       ];
       const snapshot = structuredClone(stored);
 
-      const sent = yield* Effect.promise(() =>
-        host.modelContext(extensionContextFixture(), stored),
-      );
+      const sent = yield* Effect.promise(() => host.modelContext(extensionContextFixture(), stored));
 
       expect(stored).toEqual(snapshot);
-      expect(Arr.map(sent, (message) => message.role)).toEqual(
-        Arr.map(stored, (message) => message.role),
-      );
+      expect(Arr.map(sent, (message) => message.role)).toEqual(Arr.map(stored, (message) => message.role));
       expect(sent[0]).toEqual(stored[0]);
       expect(sent[3]).toEqual(stored[3]);
       expect(textOf(sent[2])).toContain("<pi_extension_message");
@@ -251,27 +228,12 @@ describe("message origins", () => {
   it.effect("changes only the model request and composes with other context handlers", () =>
     Effect.gen(function* () {
       const host = recordingExtensionHost();
-      host.pi.on("context", (event) => ({
-        messages: Arr.filter(
-          event.messages,
-          (message) => message.role !== "custom" || message.customType !== "dropped",
-        ),
-      }));
+      host.pi.on("context", (event) => ({ messages: Arr.filter(event.messages, (message) => message.role !== "custom" || message.customType !== "dropped") }));
       registerMessageOrigins(host.pi, SOURCE);
-      registerMessageOrigins(host.pi, {
-        extension: "second-extension",
-        types: { "second-notice": { author: "extension" } },
-      });
-      const stored = [
-        custom("test-notice", "Ours."),
-        custom("dropped", "Filtered."),
-        custom("second-notice", "Theirs."),
-        user("Typed."),
-      ];
+      registerMessageOrigins(host.pi, { extension: "second-extension", types: { "second-notice": { author: "extension" } } });
+      const stored = [custom("test-notice", "Ours."), custom("dropped", "Filtered."), custom("second-notice", "Theirs."), user("Typed.")];
       const snapshot = structuredClone(stored);
-      const sent = yield* Effect.promise(() =>
-        host.modelContext(extensionContextFixture(), stored),
-      );
+      const sent = yield* Effect.promise(() => host.modelContext(extensionContextFixture(), stored));
 
       expect(stored).toEqual(snapshot);
       expect(sent).toHaveLength(3);

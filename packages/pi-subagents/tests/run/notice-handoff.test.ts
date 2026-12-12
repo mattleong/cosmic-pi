@@ -29,9 +29,7 @@ const deliverNotification = () => Effect.void;
 
 const reportKeys = (control: FakeChildControl | undefined, runId: string) =>
   Arr.flatMap(control?.ipc ?? [], (message) =>
-    message.type === "proxy_notification" && Fn.pipe(message.key, Str.startsWith(`${runId}:`))
-      ? [message.key]
-      : [],
+    message.type === "proxy_notification" && Fn.pipe(message.key, Str.startsWith(`${runId}:`)) ? [message.key] : [],
   );
 
 describe("notice hand-off", () => {
@@ -51,16 +49,11 @@ describe("notice hand-off", () => {
       fake.controls[2]?.settle("Sibling report.");
       yield* waitForCompleted(service, sibling.id);
 
-      const retiring = yield* service.retireDelivery.pipe(
-        Effect.timeoutOption("2 seconds"),
-        Effect.forkChild,
-      );
+      const retiring = yield* service.retireDelivery.pipe(Effect.timeoutOption("2 seconds"), Effect.forkChild);
       yield* yieldTurns(50);
       yield* TestClock.adjust("2 seconds");
       expect(Option.isSome(yield* Fiber.join(retiring))).toBe(true);
-      expect(reportsAtRoot(notifications)).toEqual(
-        expect.arrayContaining(["Child report.", "Sibling report."]),
-      );
+      expect(reportsAtRoot(notifications)).toEqual(expect.arrayContaining(["Child report.", "Sibling report."]));
     });
   });
 
@@ -83,9 +76,7 @@ describe("notice hand-off", () => {
 
   for (const ending of ["fails", "is stopped", "pauses"] as const)
     it.effect(`hands on a report its parent took when the parent ${ending}`, () => {
-      const { fake, notifications, layer } = localServiceFixture({
-        notify: acknowledgeCompletions,
-      });
+      const { fake, notifications, layer } = localServiceFixture({ notify: acknowledgeCompletions });
       return withService(layer, function* (service) {
         const top = yield* service.start(request({ name: "top" }));
         const middle = yield* service.startSessionOwnedFrom(top.id, request({ name: "middle" }));
@@ -99,15 +90,11 @@ describe("notice hand-off", () => {
         if (ending === "fails") fake.controls[1]?.exit(1);
         else if (ending === "is stopped") yield* service.stop(middle.id);
         else expect((yield* service.interrupt(middle.id)).state).toBe("paused");
-        expect((yield* runView(service, middle.id)).state).toBe(
-          { fails: "failed", "is stopped": "stopped", pauses: "paused" }[ending],
-        );
+        expect((yield* runView(service, middle.id)).state).toBe({ fails: "failed", "is stopped": "stopped", pauses: "paused" }[ending]);
         yield* TestClock.adjust("100 millis");
         yield* yieldUntil(() => reportKeys(fake.controls[0], leaf.id).length === 1);
         yield* TestClock.adjust("30 seconds");
-        expect(reportKeys(fake.controls[0], leaf.id)).not.toEqual(
-          reportKeys(fake.controls[1], leaf.id),
-        );
+        expect(reportKeys(fake.controls[0], leaf.id)).not.toEqual(reportKeys(fake.controls[1], leaf.id));
         expect(reportKeys(fake.controls[1], leaf.id)).toHaveLength(1);
         expect(reportsAtRoot(notifications)).not.toContain("Leaf report.");
       });
@@ -151,9 +138,7 @@ describe("notice hand-off", () => {
       yield* yieldTurns(50);
       yield* TestClock.adjust("30 seconds");
       yield* yieldTurns(50);
-      expect(Arr.filter(notifications, (notification) => notification.type === "question")).toEqual(
-        [],
-      );
+      expect(Arr.filter(notifications, (notification) => notification.type === "question")).toEqual([]);
     });
   });
 });
@@ -162,21 +147,10 @@ describe("taken reports", () => {
   const takenFixture = Effect.gen(function* () {
     const parent = yield* runRecordFixture({
       view: view({ id: "parent", state: "running" }),
-      process: yield* backendHandleFixture().pipe(
-        Effect.map((handle) => ({
-          ...handle,
-          controls: { ...handle.controls, deliverNotification },
-        })),
-      ),
+      process: yield* backendHandleFixture().pipe(Effect.map((handle) => ({ ...handle, controls: { ...handle.controls, deliverNotification } }))),
     });
-    const leaf = yield* runRecordFixture({
-      view: view({ id: "leaf", parentRunId: "parent", state: "completed" }),
-    });
-    leaf.completionGenerations.set(1, {
-      generation: 1,
-      outcome: "completed",
-      finalText: "Leaf report.",
-    });
+    const leaf = yield* runRecordFixture({ view: view({ id: "leaf", parentRunId: "parent", state: "completed" }) });
+    leaf.completionGenerations.set(1, { generation: 1, outcome: "completed", finalText: "Leaf report." });
     const records = new Map<string, RunRecord>([
       ["parent", parent],
       ["leaf", leaf],

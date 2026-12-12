@@ -3,18 +3,13 @@ import * as Str from "effect/String";
 import type { SubagentProjection, SubagentRunView } from "../../src/run/model.ts";
 
 /** A distinct run ID in the minted `agent-<10 base-36 digits>` shape. */
-export const runIdFixture = (index: number): string =>
-  `agent-${Fn.pipe(`${index}`, Str.padStart(10, "0"))}`;
+export const runIdFixture = (index: number): string => `agent-${Fn.pipe(`${index}`, Str.padStart(10, "0"))}`;
 
 export const view = (overrides: Partial<SubagentRunView> = {}): SubagentRunView => ({
   id: "agent-1",
   name: "auth-review",
   task: "Review auth",
-  selection: {
-    source: "profile-candidate",
-    reason: "Profile model selection.",
-    skippedCandidates: [],
-  },
+  selection: { source: "profile-candidate", reason: "Profile model selection.", skippedCandidates: [] },
   cwd: "/project",
   state: "running",
   context: "fresh",
@@ -43,7 +38,4 @@ export const readoutOf = (run: SubagentRunView) => ({
   run,
 });
 
-export const projectionOf = (runs: ReadonlyArray<SubagentRunView>): SubagentProjection => ({
-  revision: 1,
-  runs,
-});
+export const projectionOf = (runs: ReadonlyArray<SubagentRunView>): SubagentProjection => ({ revision: 1, runs });

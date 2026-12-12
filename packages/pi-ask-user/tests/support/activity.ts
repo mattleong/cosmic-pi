@@ -9,20 +9,14 @@ export const makeActivityFixture = () => {
   const bridge = createAskUserDialogBridge();
   const host = fakeActivityHost("session");
   let current = true;
-  const activity = createQuestionnaireActivity({
-    bridge,
-    isCurrent: () => current,
-    run: (effect, signal) => Effect.runPromise(effect, { signal }),
-  });
+  const activity = createQuestionnaireActivity({ bridge, isCurrent: () => current, run: (effect, signal) => Effect.runPromise(effect, { signal }) });
   activity.activate(host.events, "session");
   return {
     bridge,
     activity,
     items: () => Schema.decodeUnknownSync(ActivitySnapshotSchema)(host.get()?.items ?? []),
     invoke: (id: string, action: string, revision: string) =>
-      Effect.tryPromise((signal) =>
-        Promise.resolve<unknown>(host.capability()!.invoke!(id, action, revision, signal)),
-      ),
+      Effect.tryPromise((signal) => Promise.resolve<unknown>(host.capability()!.invoke!(id, action, revision, signal))),
     replace: () => {
       current = false;
     },

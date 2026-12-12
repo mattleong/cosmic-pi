@@ -9,33 +9,21 @@ import type {
 import { Key, matchesKey, type Component } from "@earendil-works/pi-tui";
 import * as Predicate from "effect/Predicate";
 import * as Match from "effect/Match";
-import {
-  extensionContextFixture,
-  piKeybindingsFixture,
-  type ExtensionContextOverrides,
-} from "pi-cosmic-core/testing";
+import { extensionContextFixture, piKeybindingsFixture, type ExtensionContextOverrides } from "pi-cosmic-core/testing";
 import { fakeCustomSurfaceHost } from "pi-cosmic-ui/testing";
 
-export const sessionContextFixture = (
-  overrides: ExtensionContextOverrides = {},
-  sessionId?: string,
-) =>
+export const sessionContextFixture = (overrides: ExtensionContextOverrides = {}, sessionId?: string) =>
   extensionContextFixture({
     cwd: process.cwd(),
     signal: undefined,
     hasUI: false,
     mode: "rpc",
     isProjectTrusted: () => true,
-    ...(sessionId !== undefined && {
-      sessionManager: { getSessionId: () => sessionId, getSessionFile: () => undefined },
-    }),
+    ...(sessionId !== undefined && { sessionManager: { getSessionId: () => sessionId, getSessionFile: () => undefined } }),
     ...overrides,
   });
 
-export const beforeAgentStartEvent = (
-  prompt: string,
-  options: Partial<NormalizedBuildSystemPromptOptions> = {},
-): BeforeAgentStartEvent => ({
+export const beforeAgentStartEvent = (prompt: string, options: Partial<NormalizedBuildSystemPromptOptions> = {}): BeforeAgentStartEvent => ({
   type: "before_agent_start",
   messageType: "user",
   prompt,
@@ -66,20 +54,10 @@ export const settleEvent = (
   outcome,
   entries: [],
   continue: false,
-  context: {
-    contextEntries: [],
-    contextMessages: [...contextMessages],
-    llmMessages: [],
-    pendingMessages: [...pendingMessages],
-    canContinue: true,
-  },
+  context: { contextEntries: [], contextMessages: [...contextMessages], llmMessages: [], pendingMessages: [...pendingMessages], canContinue: true },
 });
 
-export const mountingCustomUi = (
-  theme: Theme,
-  created: (component: Component) => void,
-  size: { readonly columns?: number; readonly rows?: number } = {},
-) => {
+export const mountingCustomUi = (theme: Theme, created: (component: Component) => void, size: { readonly columns?: number; readonly rows?: number } = {}) => {
   const host = fakeCustomSurfaceHost({
     ...size,
     theme,

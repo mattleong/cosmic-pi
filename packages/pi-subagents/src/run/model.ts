@@ -3,34 +3,14 @@ import type * as Effect from "effect/Effect";
 import { clipText } from "pi-cosmic-core/display";
 import type * as Redacted from "effect/Redacted";
 import type { SubagentError } from "./errors.ts";
-import type {
-  SubagentContextMode,
-  SubagentEffort,
-  SubagentWriteIntent,
-} from "../domain/routing.ts";
+import type { SubagentContextMode, SubagentEffort, SubagentWriteIntent } from "../domain/routing.ts";
 import type { SubagentNestingPolicy, WriterWorkspaceMode } from "../config/schema.ts";
 import type { WorkspaceHandle } from "../workspace/model.ts";
-import type {
-  ProfileCandidate,
-  ProfileId,
-  ProfileRouteContinuation,
-  SkippedProfileCandidate,
-  SubagentModelOverride,
-  SubagentSelectionProvenance,
-} from "../profiles/model.ts";
+import type * as Profiles from "../profiles/model.ts";
 
 export type RuntimeApiKey = Redacted.Redacted;
 
-export const SUBAGENT_RUN_STATES = [
-  "starting",
-  "running",
-  "waiting_for_parent",
-  "paused",
-  "completed",
-  "failed",
-  "stopping",
-  "stopped",
-] as const;
+export const SUBAGENT_RUN_STATES = ["starting", "running", "waiting_for_parent", "paused", "completed", "failed", "stopping", "stopped"] as const;
 export type SubagentRunState = (typeof SUBAGENT_RUN_STATES)[number];
 
 export interface SubagentUsage {
@@ -51,8 +31,8 @@ export interface SubagentToolActivityFact {
 }
 
 /**
- * An owned agent tool's result as the user reads it, written from its display details rather than
- * its model-facing content: a phrased summary, the words it returned, and its technical facts.
+ * An owned agent tool's result as the user reads it, written from its display details rather than its model-facing content: a phrased summary, the words it
+ * returned, and its technical facts.
  */
 export interface SubagentToolActivity {
   /** Such as `started Read tests (explorer)` or `Read tests finished · 23k tokens`. */
@@ -63,11 +43,7 @@ export interface SubagentToolActivity {
 }
 
 export type SubagentSessionEvent =
-  | {
-      readonly type: "assistant";
-      readonly text: string;
-      readonly createdAt: number;
-    }
+  | { readonly type: "assistant"; readonly text: string; readonly createdAt: number }
   | {
       readonly type: "tool";
       readonly toolCallId: string;
@@ -81,12 +57,7 @@ export type SubagentSessionEvent =
       /** The runs an `agent_await` call waits on, so a live row can name them. */
       readonly awaitedRunIds?: ReadonlyArray<string> | undefined;
     }
-  | {
-      readonly type: "notice";
-      readonly kind: "parent" | "progress" | "warning" | "question";
-      readonly text: string;
-      readonly createdAt: number;
-    }
+  | { readonly type: "notice"; readonly kind: "parent" | "progress" | "warning" | "question"; readonly text: string; readonly createdAt: number }
   | {
       readonly type: "notice";
       readonly kind: "message";
@@ -106,19 +77,11 @@ interface PendingParentQuestion {
 }
 
 /** The candidate to suggest once a run failed: only the root's start takes a model. */
-export const failedRunNextCandidate = (
-  run: Pick<SubagentRunView, "nextCandidate" | "parentRunId">,
-): SubagentNextCandidate | undefined =>
+export const failedRunNextCandidate = (run: Pick<SubagentRunView, "nextCandidate" | "parentRunId">): SubagentNextCandidate | undefined =>
   run.parentRunId === SUBAGENT_ROOT_RUN_ID ? run.nextCandidate : undefined;
 
 export interface SubagentCleanupDiagnostic {
-  readonly phase:
-    | "backend-scope"
-    | "process-exit"
-    | "process-group"
-    | "descendant-snapshot"
-    | "descendant-groups"
-    | "writer-lease";
+  readonly phase: "backend-scope" | "process-exit" | "process-group" | "descendant-snapshot" | "descendant-groups" | "writer-lease";
   readonly code?: string | undefined;
   readonly message: string;
 }
@@ -130,8 +93,8 @@ interface SubagentCleanup {
 }
 
 /**
- * What became of a completed worktree writer's workspace once its cleanup was confirmed. Absent
- * while unknown, including when inspection failed or a run still used the tree.
+ * What became of a completed worktree writer's workspace once its cleanup was confirmed. Absent while unknown, including when inspection failed or a run still
+ * used the tree.
  */
 /** A finished worktree writer's workspace: its proposal, or how the workspace was resolved. */
 export type SubagentWorkspaceOutcome =
@@ -151,12 +114,7 @@ export interface SubagentWorkspaceDiffStat {
   readonly addedLines: number;
   readonly deletedLines: number;
   /** At most `MAX_OUTCOME_DIFFSTAT_FILES`; `changedFileCount` counts every file. */
-  readonly files: ReadonlyArray<{
-    readonly path: string;
-    readonly addedLines: number;
-    readonly deletedLines: number;
-    readonly binary?: true | undefined;
-  }>;
+  readonly files: ReadonlyArray<{ readonly path: string; readonly addedLines: number; readonly deletedLines: number; readonly binary?: true | undefined }>;
 }
 
 /** A captured report longer than the in-memory cap; `finalText` keeps only its start. */
@@ -166,31 +124,19 @@ export interface SubagentReportTruncation {
   readonly originalLines: number;
 }
 
-/**
- * The frozen launch route's candidate after the one a run used, which a failed run's parent may
- * start a new run on, or `none` when the route has no other.
- */
-export type SubagentNextCandidate = Pick<ProfileCandidate, "model" | "effort"> | "none";
+/** The frozen launch route's candidate after the one a run used, which a failed run's parent may start a new run on, or `none` when the route has no other. */
+export type SubagentNextCandidate = Pick<Profiles.ProfileCandidate, "model" | "effort"> | "none";
 
-export const nextRouteCandidate = ({
-  candidates,
-  selectedCandidateIndex,
-}: ProfileRouteContinuation): SubagentNextCandidate => {
+export const nextRouteCandidate = ({ candidates, selectedCandidateIndex }: Profiles.ProfileRouteContinuation): SubagentNextCandidate => {
   const next = candidates[selectedCandidateIndex + 1];
   return next ? { model: next.model, effort: next.effort } : "none";
 };
 
 /** The candidate a frozen route selected, as a next-candidate hint names it. */
-export const selectedRouteCandidate = ({
-  candidates,
-  selectedCandidateIndex,
-}: ProfileRouteContinuation): SubagentNextCandidate =>
+export const selectedRouteCandidate = ({ candidates, selectedCandidateIndex }: Profiles.ProfileRouteContinuation): SubagentNextCandidate =>
   nextRouteCandidate({ candidates, selectedCandidateIndex: selectedCandidateIndex - 1 });
 
-/**
- * A completed assignment's report, saved to a private file: the report the parent reads. A failure
- * longer than its preview is saved the same way.
- */
+/** A completed assignment's report, saved to a private file: the report the parent reads. A failure longer than its preview is saved the same way. */
 export interface SubagentReportArchive {
   readonly path: string;
   /** The saved text's size. */
@@ -200,36 +146,40 @@ export interface SubagentReportArchive {
   readonly complete: boolean;
 }
 
-export interface SubagentRunView {
+/** Launch facts carried unchanged into the run view. */
+interface LaunchFacts {
+  readonly task: string;
+  readonly profile?: Profiles.ProfileId | undefined;
+  /** The custom agent launched; `profile` routes it and `profileGuidance` carries its instructions. */
+  readonly agent?: string | undefined;
+  readonly parentRunId?: string | undefined;
+  readonly modelOverride?: Profiles.SubagentModelOverride | undefined;
+  readonly cwd: string;
+  readonly writerWorkspaceMode?: WriterWorkspaceMode | undefined;
+  readonly context: SubagentContextMode;
+  readonly writeIntent: SubagentWriteIntent;
+  readonly openaiFastMode: OpenAIFastMode;
+  readonly model: string;
+  readonly effort: SubagentEffort;
+}
+
+export interface SubagentRunView extends LaunchFacts {
   readonly cleanup?: SubagentCleanup | undefined;
   readonly writerCleanupQuarantined?: boolean | undefined;
   readonly id: string;
   readonly name: string;
-  readonly task: string;
-  readonly profile?: ProfileId | undefined;
-  /** The custom agent launched; `profile` is the profile it routes through. */
-  readonly agent?: string | undefined;
-  readonly selection: SubagentSelectionProvenance;
-  readonly modelOverride?: SubagentModelOverride | undefined;
-  readonly parentRunId?: string | undefined;
+  readonly selection: Profiles.SubagentSelectionProvenance;
   readonly depth?: number | undefined;
   readonly directChildCount?: number | undefined;
   readonly descendantCount?: number | undefined;
   /** The frozen launch route's next candidate; absent for a run launched without a route. */
   readonly nextCandidate?: SubagentNextCandidate | undefined;
-  readonly cwd: string;
-  readonly writerWorkspaceMode?: WriterWorkspaceMode | undefined;
   readonly workspaceId?: string | undefined;
   readonly workspaceOutcome?: SubagentWorkspaceOutcome | undefined;
   readonly sourceCwd?: string | undefined;
   readonly state: SubagentRunState;
-  readonly context: SubagentContextMode;
-  readonly writeIntent: SubagentWriteIntent;
-  readonly openaiFastMode: OpenAIFastMode;
   readonly reportGeneration: number;
   readonly assignmentEpoch: number;
-  readonly model: string;
-  readonly effort: SubagentEffort;
   readonly pid?: number | undefined;
   readonly sessionId?: string | undefined;
   readonly sessionFile?: string | undefined;
@@ -265,10 +215,7 @@ export interface SubagentRunView {
   readonly userGuidance?: SubagentUserGuidance | undefined;
 }
 
-/**
- * The user's own messages to a run: typed into its session or sent from Activity. The run's parent
- * never saw them, so the run's next outcome carries this note.
- */
+/** The user's own messages to a run: typed into its session or sent from Activity. The run's parent never saw them, so the run's next outcome carries this note. */
 export interface SubagentUserGuidance {
   readonly count: number;
   /** The newest message, cut to `MAX_USER_GUIDANCE_CHARS`. */
@@ -278,25 +225,14 @@ export interface SubagentUserGuidance {
 export const MAX_USER_GUIDANCE_CHARS = 240;
 
 /** `view` with one more message from the user counted and kept as the latest. */
-export const withUserGuidance = <View extends Pick<SubagentRunView, "userGuidance">>(
-  view: View,
-  text: string,
-): View => ({
+export const withUserGuidance = <View extends Pick<SubagentRunView, "userGuidance">>(view: View, text: string): View => ({
   ...view,
-  userGuidance: {
-    count: Math.min(Number.MAX_SAFE_INTEGER, (view.userGuidance?.count ?? 0) + 1),
-    latest: clipText(text, MAX_USER_GUIDANCE_CHARS),
-  },
+  userGuidance: { count: Math.min(Number.MAX_SAFE_INTEGER, (view.userGuidance?.count ?? 0) + 1), latest: clipText(text, MAX_USER_GUIDANCE_CHARS) },
 });
 
-export type SubagentControlExpectation = Pick<
-  SubagentRunView,
-  "assignmentEpoch" | "sessionId" | "state"
-> & { readonly questionRequestId?: string | undefined };
+export type SubagentControlExpectation = Pick<SubagentRunView, "assignmentEpoch" | "sessionId" | "state"> & { readonly questionRequestId?: string | undefined };
 
-export const captureSubagentControlExpectation = (
-  run: SubagentRunView,
-): SubagentControlExpectation => ({
+export const captureSubagentControlExpectation = (run: SubagentRunView): SubagentControlExpectation => ({
   assignmentEpoch: run.assignmentEpoch,
   sessionId: run.sessionId,
   state: run.state,
@@ -351,29 +287,16 @@ export interface SubagentLaunchParent {
   readonly parentContext: SubagentParentContext;
 }
 
-export interface StartSubagentRequest {
+export interface StartSubagentRequest extends LaunchFacts {
   readonly name?: string | undefined;
-  readonly parentRunId?: string | undefined;
   readonly nestingPolicy?: SubagentNestingPolicy | undefined;
-  readonly task: string;
-  readonly profile?: ProfileId | undefined;
-  /** A custom agent's name; its instructions arrive as `profileGuidance`. */
-  readonly agent?: string | undefined;
   readonly profileGuidance?: string | undefined;
-  readonly selection?: SubagentSelectionProvenance | undefined;
-  readonly modelOverride?: SubagentModelOverride | undefined;
-  readonly routeContinuation?: ProfileRouteContinuation | undefined;
+  readonly selection?: Profiles.SubagentSelectionProvenance | undefined;
+  readonly routeContinuation?: Profiles.ProfileRouteContinuation | undefined;
   /** Present only on profile-routed launches; a model override never falls back. */
   readonly routeFallback?: RouteFallback | undefined;
   readonly workspace?: WorkspaceHandle | undefined;
-  readonly writerWorkspaceMode?: WriterWorkspaceMode | undefined;
   readonly writerWorkspaceModeOverride?: WriterWorkspaceMode | undefined;
-  readonly cwd: string;
-  readonly context: SubagentContextMode;
-  readonly writeIntent: SubagentWriteIntent;
-  readonly openaiFastMode: OpenAIFastMode;
-  readonly model: string;
-  readonly effort: SubagentEffort;
   readonly effortWasExplicit: boolean;
   readonly runtimeApiKey?: RuntimeApiKey | undefined;
   readonly activeTools: ReadonlyArray<string>;
@@ -386,79 +309,47 @@ export interface StartSubagentRequest {
 /** The launch facts that change with the route candidate a start runs on. */
 export type StartCandidate = Pick<
   StartSubagentRequest,
-  | "model"
-  | "effort"
-  | "effortWasExplicit"
-  | "context"
-  | "writeIntent"
-  | "openaiFastMode"
-  | "runtimeApiKey"
-  | "activeTools"
-> & {
-  readonly selection: SubagentSelectionProvenance;
-  readonly routeContinuation: ProfileRouteContinuation;
-};
+  "model" | "effort" | "effortWasExplicit" | "context" | "writeIntent" | "openaiFastMode" | "runtimeApiKey" | "activeTools"
+> & { readonly selection: Profiles.SubagentSelectionProvenance; readonly routeContinuation: Profiles.ProfileRouteContinuation };
 
 /** The request on another route candidate; nothing the previous candidate resolved carries over. */
-export const onStartCandidate = (
-  request: StartSubagentRequest,
-  candidate: StartCandidate,
-): StartSubagentRequest => {
+export const onStartCandidate = (request: StartSubagentRequest, candidate: StartCandidate): StartSubagentRequest => {
   const { runtimeApiKey: _runtimeApiKey, ...shared } = request;
   return { ...shared, ...candidate };
 };
 
 export interface RouteFallbackRequest {
   /** The selection of the candidate the launch moves past. */
-  readonly selection: SubagentSelectionProvenance;
+  readonly selection: Profiles.SubagentSelectionProvenance;
   /** That candidate, as the launch passed it over. */
-  readonly failed: SkippedProfileCandidate;
+  readonly failed: Profiles.SkippedProfileCandidate;
 }
 
 interface RouteFallbackStep {
   /** Every candidate passed over so far in route order, the failed one included. */
-  readonly skippedCandidates: ReadonlyArray<SkippedProfileCandidate>;
+  readonly skippedCandidates: ReadonlyArray<Profiles.SkippedProfileCandidate>;
   /** The next candidate that passed planning and preflight; absent once the route is exhausted. */
   readonly next?: StartCandidate | undefined;
 }
 
-/**
- * Resolves the route candidate after one whose startup failed before its task was issued, from the
- * launch's frozen plan.
- */
-export type RouteFallback = (
-  request: RouteFallbackRequest,
-) => Effect.Effect<RouteFallbackStep, SubagentError>;
+/** Resolves the route candidate after one whose startup failed before its task was issued, from the launch's frozen plan. */
+export type RouteFallback = (request: RouteFallbackRequest) => Effect.Effect<RouteFallbackStep, SubagentError>;
 
 export const isParentActionRequiredRun = (
-  run: Pick<SubagentRunView, "state" | "cleanup" | "writerCleanupQuarantined"> & {
-    readonly question?: unknown;
-  },
+  run: Pick<SubagentRunView, "state" | "cleanup" | "writerCleanupQuarantined"> & { readonly question?: unknown },
 ): boolean =>
   run.cleanup?.disposition === "quarantined" ||
   run.writerCleanupQuarantined === true ||
   (run.state === "waiting_for_parent" && run.question !== undefined) ||
   run.state === "paused";
 
-const TERMINAL_RUN_STATES: ReadonlySet<SubagentRunState> = new Set([
-  "completed",
-  "failed",
-  "stopped",
-]);
+const TERMINAL_RUN_STATES: ReadonlySet<SubagentRunState> = new Set(["completed", "failed", "stopped"]);
 
-export const isTerminalRunState = (state: SubagentRunState): boolean =>
-  TERMINAL_RUN_STATES.has(state);
+export const isTerminalRunState = (state: SubagentRunState): boolean => TERMINAL_RUN_STATES.has(state);
 
 export const isActiveRunState = (state: SubagentRunState): boolean => !isTerminalRunState(state);
 
 /** A run in one of these states may resume when its backend kept continuation state. */
-export const isResumableRunState = (state: SubagentRunState): boolean =>
-  state === "paused" || isTerminalRunState(state);
+export const isResumableRunState = (state: SubagentRunState): boolean => state === "paused" || isTerminalRunState(state);
 
-export const emptyUsage = (): SubagentUsage => ({
-  input: 0,
-  output: 0,
-  cacheRead: 0,
-  cacheWrite: 0,
-  totalTokens: 0,
-});
+export const emptyUsage = (): SubagentUsage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 });

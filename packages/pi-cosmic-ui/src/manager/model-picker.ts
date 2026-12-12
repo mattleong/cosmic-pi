@@ -1,22 +1,12 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import {
-  Key,
-  matchesKey,
-  type Component,
-  type Focusable,
-  type SelectItem,
-} from "@earendil-works/pi-tui";
+import { Key, matchesKey, type Component, type Focusable, type SelectItem } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { keyHint } from "./key-labels.ts";
 import { managerTone } from "./style.ts";
-import {
-  SearchableSelectPage,
-  type SearchableSelectHostOptions,
-  type SearchableSelectPageChoice,
-} from "./searchable-select.ts";
+import { SearchableSelectPage, type SearchableSelectHostOptions, type SearchableSelectPageChoice } from "./searchable-select.ts";
 
 export interface ModelPickerModel {
   readonly provider: string;
@@ -30,18 +20,13 @@ export interface ModelPickerModel {
   readonly label?: string | undefined;
   readonly description?: string | undefined;
   readonly searchText?: string | undefined;
-  /**
-   * Listed first, outside the provider groups, under its whole label or selector: an inherit row,
-   * or a configured model that is no longer available.
-   */
+  /** Listed first, outside the provider groups, under its whole label or selector: an inherit row, or a configured model that is no longer available. */
   readonly pinned?: boolean | undefined;
 }
 
 type ModelPickerScope = "scoped" | "all";
 
-export const modelSelector = (
-  model: Pick<ModelPickerModel, "provider" | "id" | "selector">,
-): string => model.selector ?? `${model.provider}/${model.id}`;
+export const modelSelector = (model: Pick<ModelPickerModel, "provider" | "id" | "selector">): string => model.selector ?? `${model.provider}/${model.id}`;
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -56,9 +41,7 @@ export const boundedMiddle = (value: string, maximum: number): string => {
 const groupedLabel = (model: ModelPickerModel, selector: string): string => {
   if (model.pinned) return selector;
   const prefix = `${sanitizeTerminalLine(model.provider)}/`;
-  return Fn.pipe(selector, Str.startsWith(prefix))
-    ? Fn.pipe(selector, Str.slice(prefix.length))
-    : selector;
+  return Fn.pipe(selector, Str.startsWith(prefix)) ? Fn.pipe(selector, Str.slice(prefix.length)) : selector;
 };
 
 // The picker marks the current model `(•)`, so the label doesn't repeat it.
@@ -66,9 +49,7 @@ const modelItem = (model: ModelPickerModel): SelectItem => {
   const selector = sanitizeTerminalLine(modelSelector(model));
   const unavailable = model.available === false;
   const status = unavailable ? " (unavailable)" : "";
-  const unavailableReason = unavailable
-    ? sanitizeTerminalLine(model.unavailableReason ?? "Model is unavailable")
-    : undefined;
+  const unavailableReason = unavailable ? sanitizeTerminalLine(model.unavailableReason ?? "Model is unavailable") : undefined;
   if (model.label) {
     const label = sanitizeTerminalLine(model.label);
     const description = unavailableReason ?? model.description;
@@ -78,24 +59,16 @@ const modelItem = (model: ModelPickerModel): SelectItem => {
       ...(description && { description: sanitizeTerminalLine(description) }),
     };
   }
-  const efforts =
-    Arr.join(Arr.map(model.supportedEfforts ?? [], sanitizeTerminalLine), ", ") || "default";
-  const name =
-    model.name && model.name !== model.id
-      ? `${boundedMiddle(sanitizeTerminalLine(model.name), 48)} · `
-      : "";
+  const efforts = Arr.join(Arr.map(model.supportedEfforts ?? [], sanitizeTerminalLine), ", ") || "default";
+  const name = model.name && model.name !== model.id ? `${boundedMiddle(sanitizeTerminalLine(model.name), 48)} · ` : "";
   return {
     value: selector,
     label: `${boundedMiddle(groupedLabel(model, selector), 88)}${status}`,
-    description:
-      unavailableReason ??
-      `${name}${model.reasoning ? "supports reasoning" : "no reasoning"} · reasoning levels: ${efforts}`,
+    description: unavailableReason ?? `${name}${model.reasoning ? "supports reasoning" : "no reasoning"} · reasoning levels: ${efforts}`,
   };
 };
 
-export const createModelPickerChoices = <M extends ModelPickerModel>(
-  models: ReadonlyArray<M>,
-): Array<SearchableSelectPageChoice<M>> =>
+export const createModelPickerChoices = <M extends ModelPickerModel>(models: ReadonlyArray<M>): Array<SearchableSelectPageChoice<M>> =>
   Arr.map(models, (model) => {
     const item = modelItem(model);
     return {
@@ -110,9 +83,7 @@ export const createModelPickerChoices = <M extends ModelPickerModel>(
     };
   });
 
-export interface ModelPickerPageOptions<
-  M extends ModelPickerModel,
-> extends SearchableSelectHostOptions {
+export interface ModelPickerPageOptions<M extends ModelPickerModel> extends SearchableSelectHostOptions {
   readonly theme: Theme;
   readonly breadcrumb?: string | undefined;
   readonly title?: string | undefined;

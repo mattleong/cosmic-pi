@@ -9,14 +9,10 @@ export interface AssistantText {
 }
 
 /**
- * The text of the latest assistant message on `branch`, its text parts concatenated as Pi does and
- * bounded to `limit` UTF-8 bytes. Like Pi, an aborted message without content doesn't count. The
- * text is empty when that message has no text parts; undefined when there is no assistant message.
+ * The text of the latest assistant message on `branch`, its text parts concatenated as Pi does and bounded to `limit` UTF-8 bytes. Like Pi, an aborted message
+ * without content doesn't count. The text is empty when that message has no text parts; undefined when there is no assistant message.
  */
-export const latestAssistantText = (
-  branch: ReadonlyArray<SessionEntry>,
-  limit: number,
-): AssistantText | undefined => {
+export const latestAssistantText = (branch: ReadonlyArray<SessionEntry>, limit: number): AssistantText | undefined => {
   for (let index = branch.length - 1; index >= 0; index--) {
     const entry = branch[index];
     if (entry?.type !== "message" || entry.message.role !== "assistant") continue;
@@ -26,9 +22,7 @@ export const latestAssistantText = (
       Arr.map(message.content, (part) => (part.type === "text" ? part.text : "")),
       "",
     );
-    return utf8ByteLength(text) <= limit
-      ? { text, truncated: false }
-      : { text: utf8Prefix(text, limit), truncated: true };
+    return utf8ByteLength(text) <= limit ? { text, truncated: false } : { text: utf8Prefix(text, limit), truncated: true };
   }
   return undefined;
 };

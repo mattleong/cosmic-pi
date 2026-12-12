@@ -1,12 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import {
-  registerActivityProvider,
-  type ActivityEvents,
-  type ActivityItem,
-  type ActivityProviderRegistration,
-} from "pi-cosmic-ui/activity";
+import { registerActivityProvider, type ActivityEvents, type ActivityItem, type ActivityProviderRegistration } from "pi-cosmic-ui/activity";
 import type { QuestionnaireActivity } from "../questionnaire/service.ts";
 import { titleLabel } from "../ui/layout.ts";
 import { RESUME_HINT, type AskUserDialogBridge } from "./host-ui.ts";
@@ -18,11 +13,7 @@ const PHASE_SUMMARIES = {
   hidden: RESUME_HINT,
   closing: "closing",
 } as const;
-const SETTLED_SUMMARIES = {
-  submitted: "answered",
-  cancelled: "cancelled",
-  failed: "failed",
-} as const;
+const SETTLED_SUMMARIES = { submitted: "answered", cancelled: "cancelled", failed: "failed" } as const;
 
 interface Row {
   readonly item: ActivityItem;
@@ -35,12 +26,7 @@ export function createQuestionnaireActivity(options: {
   readonly isCurrent: () => boolean;
   readonly run: (effect: Effect.Effect<void>, signal: AbortSignal) => Promise<void>;
 }) {
-  const cancelAction = {
-    id: "cancel",
-    label: "Cancel",
-    confirmation: "Cancel this questionnaire? Draft answers will be discarded.",
-    handoff: false,
-  };
+  const cancelAction = { id: "cancel", label: "Cancel", confirmation: "Cancel this questionnaire? Draft answers will be discarded.", handoff: false };
   const resumeAction = { id: "resume", label: "Resume", handoff: true };
   const rows = new Map<string, Row>();
   let registration: ActivityProviderRegistration | undefined;
@@ -105,8 +91,7 @@ export function createQuestionnaireActivity(options: {
             },
           });
           const settled = Arr.filter([...rows.values()], (entry) => !entry.cancel);
-          for (const old of settled.slice(0, Math.max(0, settled.length - 16)))
-            rows.delete(old.item.id);
+          for (const old of settled.slice(0, Math.max(0, settled.length - 16))) rows.delete(old.item.id);
           publish();
         }),
       ),
@@ -144,17 +129,10 @@ export function createQuestionnaireActivity(options: {
         invoke: (id, action, expected, signal) =>
           Promise.resolve().then(() => {
             const row = rows.get(id);
-            if (
-              signal.aborted ||
-              !current() ||
-              !row ||
-              row.item.revision !== expected ||
-              !Arr.some(row.item.actions ?? [], (item) => item.id === action)
-            )
+            if (signal.aborted || !current() || !row || row.item.revision !== expected || !Arr.some(row.item.actions ?? [], (item) => item.id === action))
               throw new Error("Questionnaire action is no longer available.");
             if (action === "resume" && row.token !== undefined) {
-              if (!options.bridge.resume(row.token))
-                throw new Error("Questionnaire is no longer mounted.");
+              if (!options.bridge.resume(row.token)) throw new Error("Questionnaire is no longer mounted.");
               return undefined;
             }
             if (action === "cancel" && row.cancel) return options.run(row.cancel, signal);

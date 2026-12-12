@@ -1,4 +1,5 @@
 import * as Predicate from "effect/Predicate";
+import * as Arr from "effect/Array";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component, type Focusable } from "@earendil-works/pi-tui";
 import { FullScreenKeymap } from "pi-cosmic-ui/manager/keymap";
@@ -7,11 +8,7 @@ import { isProjectTrusted } from "pi-cosmic-core/host-session";
 import type { SubagentCommandActions } from "./controller.ts";
 import { ProfileEditVisit } from "./profile-edit-visit.ts";
 import { ProfileWorkspaceComponent, type ProfileWorkspaceOptions } from "./profile-workspace.ts";
-import {
-  profileTargetKey as keyFor,
-  type ProfileSettingsInspection,
-  type ProfileWorkspaceTarget,
-} from "./profile-route-editor.ts";
+import { profileTargetKey as keyFor, type ProfileSettingsInspection, type ProfileWorkspaceTarget } from "./profile-route-editor.ts";
 import { ProfileSetPickerComponent, type ProfileSetPickerAction } from "./profile-set-picker.ts";
 import { ProfileDashboardDialog } from "./profile-dashboard-dialogs.ts";
 import { runProfileSetAction, type ProfileSetSaveDestination } from "./profile-set-actions.ts";
@@ -24,7 +21,6 @@ import {
 } from "./ui/profile-dashboard-render.ts";
 import { profileSetPickerEntries } from "./ui/profile-set-picker-model.ts";
 import { withoutNavigationKeys } from "./ui/profile-workspace-keys.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 type Pane = ProfileWorkspaceComponent | ProfileSetPickerComponent;
 
@@ -113,14 +109,7 @@ export class ProfileDashboardComponent implements Component, Focusable {
     const entries = profileSetPickerEntries(this.inspection, isProjectTrusted(this.options.ctx));
     for (const [key, { target }] of this.editors) {
       if (target.kind === "session" || key === this.renaming) continue;
-      const entry = findOrUndefined(
-        entries,
-        (candidate) =>
-          candidate.kind === "set" &&
-          candidate.scope === target.set.scope &&
-          candidate.ref.name === target.set.name,
-      );
-      if (entry?.kind === "set" && (!entry.invalid || entry.repairable)) continue;
+      if (Arr.some(entries, (entry) => entry.kind === "set" && entry.key === key && (!entry.invalid || entry.repairable))) continue;
       this.visit.deleteTarget(target);
       this.retire(target);
     }
@@ -131,10 +120,7 @@ export class ProfileDashboardComponent implements Component, Focusable {
     this.editors.delete(key);
     if (this.savedTarget && keyFor(this.savedTarget) === key) this.savedTarget = replacement;
   }
-  private editor(
-    target: ProfileWorkspaceTarget,
-    position?: ReturnType<ProfileWorkspaceComponent["getPosition"]>,
-  ): ProfileWorkspaceComponent {
+  private editor(target: ProfileWorkspaceTarget, position?: ReturnType<ProfileWorkspaceComponent["getPosition"]>): ProfileWorkspaceComponent {
     const key = keyFor(target);
     const existing = this.editors.get(key);
     if (existing) {
@@ -150,8 +136,7 @@ export class ProfileDashboardComponent implements Component, Focusable {
       inspection: this.inspection,
       editVisit: this.visit,
       saveDraft: (editorTarget, profile, draft, restore) => {
-        if (!this.current() || this.blocked)
-          return Promise.reject(new Error("Close and reopen the profile dashboard."));
+        if (!this.current() || this.blocked) return Promise.reject(new Error("Close and reopen the profile dashboard."));
         return workspace.saveDraft(editorTarget, profile, draft, restore).then((result) => {
           if (this.current() && "refreshError" in result) {
             this.blocked = true;
@@ -169,18 +154,14 @@ export class ProfileDashboardComponent implements Component, Focusable {
   }
   private editorClosed(target: ProfileWorkspaceTarget): void {
     if (!this.current()) return;
-    if (target.kind === "session") {
-      this.options.workspace.close();
-      return;
-    }
+    if (target.kind === "session") return this.options.workspace.close();
     this.savedTarget = undefined;
     this.refocus();
   }
   /** The pane the current tab shows: the session editor, a saved set's editor, or the library. */
   private pane(): Pane {
-    const target: ProfileWorkspaceTarget | undefined =
-      this.tab === "session" ? { kind: "session" } : this.savedTarget;
-    return (target && this.editors.get(keyFor(target))) ?? this.library;
+    const key = this.tab === "session" ? "session" : this.savedTarget && keyFor(this.savedTarget);
+    return key ? (this.editors.get(key) ?? this.library) : this.library;
   }
   get focused(): boolean {
     return this.focusState;
@@ -192,9 +173,7 @@ export class ProfileDashboardComponent implements Component, Focusable {
     if (this.overlay) this.overlay.focused = value;
     else this.pane().focused = value;
   }
-  private dialog<T>(
-    make: (close: (value: T | undefined) => void) => ProfileDashboardDialog,
-  ): Promise<T | undefined> {
+  private dialog<T>(make: (close: (value: T | undefined) => void) => ProfileDashboardDialog): Promise<T | undefined> {
     if (!this.current()) return Promise.resolve(undefined);
     return this.options.awaitDialog<T | undefined>((resolve) => {
       const close = (value: T | undefined): void => {
@@ -238,8 +217,7 @@ export class ProfileDashboardComponent implements Component, Focusable {
     }
     this.busy = true;
     this.message = undefined;
-    this.renaming =
-      action.action === "rename" ? keyFor({ kind: "profile-set", set: action.target }) : undefined;
+    this.renaming = action.action === "rename" ? keyFor({ kind: "profile-set", set: action.target }) : undefined;
     void runProfileSetAction(
       {
         actions: this.options.actions,
@@ -248,40 +226,22 @@ export class ProfileDashboardComponent implements Component, Focusable {
         trusted: () => isProjectTrusted(this.options.ctx),
         refresh: () => this.refresh(),
         confirm: (title, body, verb) =>
-          this.dialog<boolean>(
-            (close) =>
-              new ProfileDashboardDialog({
-                ...this.host(),
-                title,
-                body,
-                verb,
-                kind: "confirm",
-                close,
-              }),
-          ).then((value) => value === true),
-        name: (title, initial, verb) =>
-          this.dialog<string>(
-            (close) =>
-              new ProfileDashboardDialog({
-                ...this.host(),
-                title,
-                initial,
-                verb,
-                kind: "name",
-                close,
-              }),
+          this.dialog<boolean>((close) => new ProfileDashboardDialog({ ...this.host(), kind: "confirm", title, body, verb, close })).then(
+            (value) => value === true,
           ),
+        name: (title, initial, verb) =>
+          this.dialog<string>((close) => new ProfileDashboardDialog({ ...this.host(), kind: "name", title, initial, verb, close })),
         save: () =>
           this.dialog<ProfileSetSaveDestination>(
             (close) =>
               new ProfileDashboardDialog({
                 ...this.host(),
+                kind: "name",
+                close,
+                verb: "Save",
                 title: "Save the session's profiles as a set",
                 body: "Copies all profiles. It doesn't change which set the session is based on or the default.",
-                verb: "Save",
-                kind: "name",
                 destination: { projectTrusted: isProjectTrusted(this.options.ctx) },
-                close,
               }),
           ),
         used: (baseline, latest) => {
@@ -308,21 +268,14 @@ export class ProfileDashboardComponent implements Component, Focusable {
     )
       .catch((cause: unknown) => {
         if (!this.current()) return undefined;
-        this.message = {
-          kind: "error",
-          text: cause instanceof Error ? cause.message : "Could not update profiles.",
-        };
+        this.message = { kind: "error", text: cause instanceof Error ? cause.message : "Could not update profiles." };
         return this.refresh().then(
           (inspection) => {
             if (this.current()) this.visit.reconcile(inspection);
             return undefined;
           },
           () => {
-            if (this.current())
-              this.message = {
-                kind: "error",
-                text: "Could not refresh profiles. Close and reopen the dashboard.",
-              };
+            if (this.current()) this.message = { kind: "error", text: "Could not refresh profiles. Close and reopen the dashboard." };
           },
         );
       })
@@ -336,21 +289,11 @@ export class ProfileDashboardComponent implements Component, Focusable {
       });
     this.renderSoon();
   }
-  private ownsInput(pane: Pane): boolean {
-    if (pane instanceof ProfileSetPickerComponent) return pane.hasOverlay;
-    return pane.hasOverlay || pane.isBusy;
-  }
   handleInput(data: string): void {
     if (!this.current()) return;
-    if (this.overlay) {
-      this.overlay.handleInput(data);
-      return;
-    }
+    if (this.overlay) return this.overlay.handleInput(data);
     const child = this.pane();
-    if (this.ownsInput(child)) {
-      child.handleInput(data);
-      return;
-    }
+    if (child.hasOverlay || (child instanceof ProfileWorkspaceComponent && child.isBusy)) return child.handleInput(data);
     if (this.busy) return;
     // A finished action's message gives way to the tab's context at the next key.
     if (!this.blocked) this.message = undefined;
@@ -366,8 +309,7 @@ export class ProfileDashboardComponent implements Component, Focusable {
     }
     if (action === "next-pane" || action === "previous-pane") this.switchTab();
     // `s` saves the session as a set, so it does nothing on the saved tab.
-    else if (!(this.tab === "saved" && Predicate.isTagged(resolution, "Shortcut")))
-      child.handleInput(data);
+    else if (!(this.tab === "saved" && Predicate.isTagged(resolution, "Shortcut"))) child.handleInput(data);
     this.refocus();
   }
   private switchTab(): void {
@@ -382,20 +324,15 @@ export class ProfileDashboardComponent implements Component, Focusable {
   /** The status row: a blocking or transient message, else the tab's standing context. */
   private status(width: number): DashboardStatus {
     const pane = this.pane();
-    if (this.blocked)
-      return this.message ?? { kind: "error", text: "Close and reopen to continue editing." };
+    if (this.blocked) return this.message ?? { kind: "error", text: "Close and reopen to continue editing." };
     if (this.busy && !this.overlay) return { kind: "info", text: "Saving…" };
     const transient = this.message ?? pane.status;
     const editing = pane instanceof ProfileWorkspaceComponent ? pane.target : undefined;
     // A success keeps the tab's context beside it, such as how many profiles now differ.
-    const context = (available: number, compact = false) =>
-      profileDashboardContext(this.inspection, editing, available, compact);
+    const context = (available: number, compact = false) => profileDashboardContext(this.inspection, editing, available, compact);
     if (transient?.kind === "success") {
       const { text } = transient;
-      return {
-        kind: "success",
-        text: joinInline([text, context(width - visibleWidth(text) - 5, true)]),
-      };
+      return { kind: "success", text: joinInline([text, context(width - visibleWidth(text) - 5, true)]) };
     }
     return transient ?? { kind: "plain", text: context(width) };
   }

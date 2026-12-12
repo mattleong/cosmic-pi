@@ -18,15 +18,9 @@ const OpenAICompactionCheckpointSchema = Schema.Struct({
   createdAt: NonNegativeIntSchema,
 });
 
-const OpenAICompactionDetailsSchema = Schema.Struct({
-  type: Schema.Literal(OPENAI_COMPACTION_DETAILS_TYPE),
-  checkpoint: OpenAICompactionCheckpointSchema,
-});
+const OpenAICompactionDetailsSchema = Schema.Struct({ type: Schema.Literal(OPENAI_COMPACTION_DETAILS_TYPE), checkpoint: OpenAICompactionCheckpointSchema });
 
 export type OpenAICompactionJsonObject = typeof JsonObjectSchema.Type;
 export type OpenAICompactionCheckpoint = typeof OpenAICompactionCheckpointSchema.Type;
 
-export const decodeOpenAICompactionDetails = Fn.flow(
-  Schema.decodeUnknownOption(OpenAICompactionDetailsSchema),
-  Option.getOrUndefined,
-);
+export const decodeOpenAICompactionDetails = Fn.flow(Schema.decodeUnknownOption(OpenAICompactionDetailsSchema), Option.getOrUndefined);

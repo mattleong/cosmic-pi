@@ -10,10 +10,7 @@ import type { StartSubagentRequest } from "../../src/run/model.ts";
 import { AGENT_TOOL_NAMES } from "../../src/run/tool-policy.ts";
 import { createSubagentCompactSummary } from "../../src/tools/compact-summary.ts";
 import { decodeSubagentContract } from "../../src/tools/contract-schema.ts";
-import {
-  SubagentModelsDetailsSchema,
-  type SubagentStartDetails,
-} from "../../src/tools/details-schema.ts";
+import { SubagentModelsDetailsSchema, type SubagentStartDetails } from "../../src/tools/details-schema.ts";
 import type { TSchema } from "typebox";
 import { declaredCandidate } from "../fixtures/profiles.ts";
 import { effectTest } from "../support/effect-test.ts";
@@ -39,11 +36,7 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 const decodeModelsDetails = Schema.decodeUnknownSync(SubagentModelsDetailsSchema);
 const decodeStartSchema = Schema.decodeUnknownSync(
   Schema.Struct({
-    properties: Schema.Struct({
-      agents: Schema.Struct({
-        items: Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) }),
-      }),
-    }),
+    properties: Schema.Struct({ agents: Schema.Struct({ items: Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) }) }) }),
   }),
 );
 
@@ -58,237 +51,164 @@ const agentDefinition = (fields: JsonObject = {}): JsonObject => ({
   ...fields,
 });
 
-const servicesWith = (agents: JsonObject, reviewer: JsonObject | JsonObject[] = piParent) =>
-  profileServiceFor({ profiles: { reviewer }, agents });
+const servicesWith = (agents: JsonObject, reviewer: JsonObject | JsonObject[] = piParent) => profileServiceFor({ profiles: { reviewer }, agents });
 
-const summaryOf = (
-  tool: "agent_start" | "agent_profiles",
-  args: JsonObject,
-  details: SubagentStartDetails | typeof SubagentModelsDetailsSchema.Type,
-) =>
-  settledSummary(createSubagentCompactSummary(tool), args, {
-    details,
-    isError: tool === "agent_start",
-  });
+const summaryOf = (tool: "agent_start" | "agent_profiles", args: JsonObject, details: SubagentStartDetails | typeof SubagentModelsDetailsSchema.Type) =>
+  settledSummary(createSubagentCompactSummary(tool), args, { details, isError: tool === "agent_start" });
 
-const agentProperty = (parameters: TSchema | undefined) =>
-  decodeStartSchema(parameters).properties.agents.items.properties.agent;
+const agentProperty = (parameters: TSchema | undefined) => decodeStartSchema(parameters).properties.agents.items.properties.agent;
 
 describe("custom agent launches", () => {
-  effectTest(
-    "replaces the profile's guidance with the agent's instructions and applies its overrides",
-    function* () {
-      const requests: StartSubagentRequest[] = [];
-      const profiles = servicesWith({
-        "auth-reviewer": agentDefinition({
-          effort: "low",
-          writeIntent: "writer",
-          isolation: "worktree",
-        }),
-      });
-      const result = yield* invokeOptionalTool(startToolFor(requests, { profiles }), {
-        agents: [{ task: "Review the login flow", agent: "auth-reviewer" }],
-      });
+  effectTest("replaces the profile's guidance with the agent's instructions and applies its overrides", function* () {
+    const requests: StartSubagentRequest[] = [];
+    const profiles = servicesWith({ "auth-reviewer": agentDefinition({ effort: "low", writeIntent: "writer", isolation: "worktree" }) });
+    const result = yield* invokeOptionalTool(startToolFor(requests, { profiles }), { agents: [{ task: "Review the login flow", agent: "auth-reviewer" }] });
 
-      expect(requests).toHaveLength(1);
-      const [request] = requests;
-      expect(request).toMatchObject({
-        agent: "auth-reviewer",
-        profile: "reviewer",
-        profileGuidance: "Review only authentication code. Cite file and line for every finding.",
-        effort: "low",
-        effortWasExplicit: true,
-        writeIntent: "writer",
-        writerWorkspaceModeOverride: "worktree",
-      });
-      expect(request?.profileGuidance).not.toContain(PROFILE_DEFINITIONS.reviewer.guidance);
-      expect(decodeStartDetails(result?.details).startEntries[0]).toMatchObject({
-        status: "started",
-        agent: "auth-reviewer",
-        profile: "reviewer",
-      });
-      expect(result?.structuredContent).toMatchObject({
-        launches: [{ status: "started", agent: "auth-reviewer", profile: "reviewer" }],
-      });
-    },
-  );
+    expect(requests).toHaveLength(1);
+    const [request] = requests;
+    expect(request).toMatchObject({
+      agent: "auth-reviewer",
+      profile: "reviewer",
+      profileGuidance: "Review only authentication code. Cite file and line for every finding.",
+      effort: "low",
+      effortWasExplicit: true,
+      writeIntent: "writer",
+      writerWorkspaceModeOverride: "worktree",
+    });
+    expect(request?.profileGuidance).not.toContain(PROFILE_DEFINITIONS.reviewer.guidance);
+    expect(decodeStartDetails(result?.details).startEntries[0]).toMatchObject({ status: "started", agent: "auth-reviewer", profile: "reviewer" });
+    expect(result?.structuredContent).toMatchObject({ launches: [{ status: "started", agent: "auth-reviewer", profile: "reviewer" }] });
+  });
 
-  effectTest(
-    "refuses a worktree for a read-only route and ignores a shared checkout, with a warning",
-    function* () {
-      const requests: StartSubagentRequest[] = [];
-      const profiles = profileServiceFor({
-        profiles: {
-          reviewer: piParent,
-          worker: declaredCandidate("parent", { writeIntent: "writer" }),
-        },
-        agents: {
-          isolated: agentDefinition({ isolation: "worktree" }),
-          shared: agentDefinition({ isolation: "shared-checkout" }),
-          plain: agentDefinition(),
-          "isolated-worker": agentDefinition({ profile: "worker", isolation: "worktree" }),
-        },
-      });
-      const result = yield* invokeOptionalTool(startToolFor(requests, { profiles }), {
-        agents: [
-          { task: "Review", agent: "isolated" },
-          { task: "Review", agent: "plain", isolation: "worktree" },
-          { task: "Review", agent: "shared" },
-          { task: "Review", agent: "plain", isolation: "shared-checkout" },
-          { task: "Implement", agent: "isolated-worker" },
-        ],
-      });
-
-      expect(decodeStartDetails(result?.details).startFailures).toMatchObject([
-        { index: 0, code: "isolation_requires_writer" },
-        { index: 1, code: "isolation_requires_writer" },
-      ]);
-      expect(requests).toHaveLength(3);
-      for (const request of requests.slice(0, 2)) {
-        expect(request.writeIntent).toBe("read-only");
-        expect(request).not.toHaveProperty("writerWorkspaceModeOverride");
-        expect(request.selection?.warning).toContain("isolation");
-      }
-      expect(requests[2]).toMatchObject({
-        agent: "isolated-worker",
-        writeIntent: "writer",
-        writerWorkspaceModeOverride: "worktree",
-      });
-      expect(requests[2]?.selection?.warning).toBeUndefined();
-    },
-  );
-
-  effectTest(
-    "filters the Pi child's inherited tools but keeps its supervision tools",
-    function* () {
-      const requests: StartSubagentRequest[] = [];
-      const profiles = servicesWith({
-        denied: agentDefinition({
-          tools: { deny: ["bash", "agent_contact_parent", ...AGENT_TOOL_NAMES] },
-        }),
-        allowed: agentDefinition({ tools: { allow: ["read", "session_send"] } }),
-      });
-      yield* invokeOptionalTool(
-        startToolFor(requests, {
-          profiles,
-          activeTools: [
-            "read",
-            "bash",
-            "grep",
-            "agent_contact_parent",
-            "agent_start",
-            "agent_send",
-            "session_send",
-          ],
-        }),
-        {
-          agents: [
-            { task: "Review", agent: "denied" },
-            { task: "Review", agent: "allowed" },
-          ],
-        },
-      );
-      const toolsFor = (agent: string) =>
-        findOrUndefined(requests, (request) => request.agent === agent)?.activeTools;
-      expect(toolsFor("denied")).toEqual(["read", "grep"]);
-      expect(toolsFor("allowed")).toEqual(["read"]);
-      // The child launch always enables parent contact and agent coordination, and never
-      // cross-session messaging.
-      for (const agent of ["denied", "allowed"]) {
-        const policy = childToolPolicy(toolsFor(agent) ?? [], "read-only", 0);
-        expect(policy.enabled).toEqual(
-          expect.arrayContaining(["agent_contact_parent", ...AGENT_TOOL_NAMES]),
-        );
-        expect(policy.enabled).not.toContain("session_send");
-        expect(Str.split(policy.excluded, ",")).toContain("session_send");
-      }
-    },
-  );
-
-  effectTest(
-    "withholds file-mutation tools from a read-only agent even when its allow list names them",
-    function* () {
-      const requests: StartSubagentRequest[] = [];
-      const allow = ["read", "bash", "edit", "write"];
-      const profiles = servicesWith({
-        reader: agentDefinition({ tools: { allow } }),
-        writer: agentDefinition({ writeIntent: "writer", tools: { allow } }),
+  effectTest("refuses a worktree for a read-only route and ignores a shared checkout, with a warning", function* () {
+    const requests: StartSubagentRequest[] = [];
+    const profiles = profileServiceFor({
+      profiles: { reviewer: piParent, worker: declaredCandidate("parent", { writeIntent: "writer" }) },
+      agents: {
+        isolated: agentDefinition({ isolation: "worktree" }),
+        shared: agentDefinition({ isolation: "shared-checkout" }),
         plain: agentDefinition(),
-      });
-      const args = {
-        agents: [
-          { task: "Review", agent: "reader" },
-          { task: "Fix", agent: "writer" },
-          { task: "Review", agent: "plain" },
-        ],
-      };
-      const result = yield* invokeOptionalTool(
-        startToolFor(requests, { profiles, activeTools: [...allow, "grep"] }),
-        args,
-      );
-      const requestFor = (agent: string) =>
-        findOrUndefined(requests, (request) => request.agent === agent);
-      expect(requestFor("reader")).toMatchObject({
-        writeIntent: "read-only",
-        activeTools: ["read", "bash"],
-      });
-      // Read-only intent wins over the allow list, and the start entry says so.
-      expect(requestFor("reader")?.selection?.warning).toBeDefined();
-      expect(requestFor("writer")).toMatchObject({ writeIntent: "writer", activeTools: allow });
-      expect(requestFor("writer")?.selection?.warning).toBeUndefined();
-      // Without an allow list a reader loses them silently, as every read-only run does.
-      expect(requestFor("plain")).toMatchObject({ activeTools: ["read", "bash", "grep"] });
-      expect(requestFor("plain")?.selection?.warning).toBeUndefined();
-      for (const agent of ["reader", "plain"]) {
-        const policy = childToolPolicy(requestFor(agent)?.activeTools ?? [], "read-only", 0);
-        expect(policy.enabled).not.toContain("edit");
-        expect(policy.enabled).not.toContain("write");
-      }
-      const details = decodeStartDetails(result?.details);
-      expect(details.startEntries[0]).toMatchObject({ warning: stringContaining("edit") });
-      expect(issueStyle(summaryOf("agent_start", args, details))).toEqual([]);
-    },
-  );
+        "isolated-worker": agentDefinition({ profile: "worker", isolation: "worktree" }),
+      },
+    });
+    const result = yield* invokeOptionalTool(startToolFor(requests, { profiles }), {
+      agents: [
+        { task: "Review", agent: "isolated" },
+        { task: "Review", agent: "plain", isolation: "worktree" },
+        { task: "Review", agent: "shared" },
+        { task: "Review", agent: "plain", isolation: "shared-checkout" },
+        { task: "Implement", agent: "isolated-worker" },
+      ],
+    });
 
-  effectTest(
-    "rejects an agent combined with a profile, an unknown agent, and an invalid one",
-    function* () {
-      const requests: StartSubagentRequest[] = [];
-      const profiles = profileServiceFor({
-        agents: { ok: agentDefinition(), broken: agentDefinition({ model: "opus" }) },
-      });
-      const tool = startToolFor(requests, { profiles });
-      const conflicting = { agents: [{ task: "Review", agent: "ok", profile: "reviewer" }] };
-      expect(() => tool?.prepareArguments?.(conflicting)).toThrow(/agent_profile_conflict/u);
-      // An omitted selector sent as null doesn't conflict.
-      for (const agents of [
-        [{ task: "Review", agent: null, profile: "reviewer" }],
-        [{ task: "Review", agent: "ok", profile: null }],
-      ])
-        expect(() => tool?.prepareArguments?.({ agents })).not.toThrow();
+    expect(decodeStartDetails(result?.details).startFailures).toMatchObject([
+      { index: 0, code: "isolation_requires_writer" },
+      { index: 1, code: "isolation_requires_writer" },
+    ]);
+    expect(requests).toHaveLength(3);
+    for (const request of requests.slice(0, 2)) {
+      expect(request.writeIntent).toBe("read-only");
+      expect(request).not.toHaveProperty("writerWorkspaceModeOverride");
+      expect(request.selection?.warning).toContain("isolation");
+    }
+    expect(requests[2]).toMatchObject({ agent: "isolated-worker", writeIntent: "writer", writerWorkspaceModeOverride: "worktree" });
+    expect(requests[2]?.selection?.warning).toBeUndefined();
+  });
 
-      const args = {
+  effectTest("filters the Pi child's inherited tools but keeps its supervision tools", function* () {
+    const requests: StartSubagentRequest[] = [];
+    const profiles = servicesWith({
+      denied: agentDefinition({ tools: { deny: ["bash", "agent_contact_parent", ...AGENT_TOOL_NAMES] } }),
+      allowed: agentDefinition({ tools: { allow: ["read", "session_send"] } }),
+    });
+    yield* invokeOptionalTool(
+      startToolFor(requests, { profiles, activeTools: ["read", "bash", "grep", "agent_contact_parent", "agent_start", "agent_send", "session_send"] }),
+      {
         agents: [
-          { task: "Review", agent: "ok", profile: "reviewer" },
-          { task: "Review", agent: "missing" },
-          { task: "Review", agent: "broken" },
+          { task: "Review", agent: "denied" },
+          { task: "Review", agent: "allowed" },
         ],
-      };
-      const result = yield* invokeOptionalTool(tool, args);
-      expect(requests).toEqual([]);
-      const summary = summaryOf("agent_start", args, decodeStartDetails(result?.details));
-      const issues = summary?.issues ?? [];
-      expect(issues.length).toBeGreaterThan(0);
-      expect(issueStyle(summary)).toEqual([]);
-      expect(result?.details).toMatchObject({
-        startFailures: [
-          { index: 0, code: "agent_profile_conflict" },
-          { index: 1, code: "agent_unknown" },
-          { index: 2, code: "agent_invalid" },
-        ],
-      });
-    },
-  );
+      },
+    );
+    const toolsFor = (agent: string) => findOrUndefined(requests, (request) => request.agent === agent)?.activeTools;
+    expect(toolsFor("denied")).toEqual(["read", "grep"]);
+    expect(toolsFor("allowed")).toEqual(["read"]);
+    // The child launch always enables parent contact and agent coordination, and never
+    // cross-session messaging.
+    for (const agent of ["denied", "allowed"]) {
+      const policy = childToolPolicy(toolsFor(agent) ?? [], "read-only", 0);
+      expect(policy.enabled).toEqual(expect.arrayContaining(["agent_contact_parent", ...AGENT_TOOL_NAMES]));
+      expect(policy.enabled).not.toContain("session_send");
+      expect(Str.split(policy.excluded, ",")).toContain("session_send");
+    }
+  });
+
+  effectTest("withholds file-mutation tools from a read-only agent even when its allow list names them", function* () {
+    const requests: StartSubagentRequest[] = [];
+    const allow = ["read", "bash", "edit", "write"];
+    const profiles = servicesWith({
+      reader: agentDefinition({ tools: { allow } }),
+      writer: agentDefinition({ writeIntent: "writer", tools: { allow } }),
+      plain: agentDefinition(),
+    });
+    const args = {
+      agents: [
+        { task: "Review", agent: "reader" },
+        { task: "Fix", agent: "writer" },
+        { task: "Review", agent: "plain" },
+      ],
+    };
+    const result = yield* invokeOptionalTool(startToolFor(requests, { profiles, activeTools: [...allow, "grep"] }), args);
+    const requestFor = (agent: string) => findOrUndefined(requests, (request) => request.agent === agent);
+    expect(requestFor("reader")).toMatchObject({ writeIntent: "read-only", activeTools: ["read", "bash"] });
+    // Read-only intent wins over the allow list, and the start entry says so.
+    expect(requestFor("reader")?.selection?.warning).toBeDefined();
+    expect(requestFor("writer")).toMatchObject({ writeIntent: "writer", activeTools: allow });
+    expect(requestFor("writer")?.selection?.warning).toBeUndefined();
+    // Without an allow list a reader loses them silently, as every read-only run does.
+    expect(requestFor("plain")).toMatchObject({ activeTools: ["read", "bash", "grep"] });
+    expect(requestFor("plain")?.selection?.warning).toBeUndefined();
+    for (const agent of ["reader", "plain"]) {
+      const policy = childToolPolicy(requestFor(agent)?.activeTools ?? [], "read-only", 0);
+      expect(policy.enabled).not.toContain("edit");
+      expect(policy.enabled).not.toContain("write");
+    }
+    const details = decodeStartDetails(result?.details);
+    expect(details.startEntries[0]).toMatchObject({ warning: stringContaining("edit") });
+    expect(issueStyle(summaryOf("agent_start", args, details))).toEqual([]);
+  });
+
+  effectTest("rejects an agent combined with a profile, an unknown agent, and an invalid one", function* () {
+    const requests: StartSubagentRequest[] = [];
+    const profiles = profileServiceFor({ agents: { ok: agentDefinition(), broken: agentDefinition({ model: "opus" }) } });
+    const tool = startToolFor(requests, { profiles });
+    const conflicting = { agents: [{ task: "Review", agent: "ok", profile: "reviewer" }] };
+    expect(() => tool?.prepareArguments?.(conflicting)).toThrow(/agent_profile_conflict/u);
+    // An omitted selector sent as null doesn't conflict.
+    for (const agents of [[{ task: "Review", agent: null, profile: "reviewer" }], [{ task: "Review", agent: "ok", profile: null }]])
+      expect(() => tool?.prepareArguments?.({ agents })).not.toThrow();
+
+    const args = {
+      agents: [
+        { task: "Review", agent: "ok", profile: "reviewer" },
+        { task: "Review", agent: "missing" },
+        { task: "Review", agent: "broken" },
+      ],
+    };
+    const result = yield* invokeOptionalTool(tool, args);
+    expect(requests).toEqual([]);
+    const summary = summaryOf("agent_start", args, decodeStartDetails(result?.details));
+    const issues = summary?.issues ?? [];
+    expect(issues.length).toBeGreaterThan(0);
+    expect(issueStyle(summary)).toEqual([]);
+    expect(result?.details).toMatchObject({
+      startFailures: [
+        { index: 0, code: "agent_profile_conflict" },
+        { index: 1, code: "agent_unknown" },
+        { index: 2, code: "agent_invalid" },
+      ],
+    });
+  });
 
   effectTest("lets a model override take the agent's defaults", function* () {
     const requests: StartSubagentRequest[] = [];
@@ -298,30 +218,17 @@ describe("custom agent launches", () => {
     });
     const result = yield* invokeOptionalTool(startToolFor(requests, { profiles }), {
       agents: [
-        {
-          task: "Implement",
-          agent: "writer",
-          model: { model: "openai-codex/gpt-5.6-sol" },
-        },
+        { task: "Implement", agent: "writer", model: { model: "openai-codex/gpt-5.6-sol" } },
         { task: "Review", agent: "tooled", model: { model: "opus" } },
       ],
     });
     expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({
-      agent: "writer",
-      effort: "medium",
-      writeIntent: "writer",
-      selection: { routeSource: "override" },
-    });
-    expect(result?.details).toMatchObject({
-      startFailures: [{ index: 1, code: "model_override_invalid" }],
-    });
+    expect(requests[0]).toMatchObject({ agent: "writer", effort: "medium", writeIntent: "writer", selection: { routeSource: "override" } });
+    expect(result?.details).toMatchObject({ startFailures: [{ index: 1, code: "model_override_invalid" }] });
   });
 
   it("lists configured agents in the root start schema only when there are some", () => {
-    const withAgents = startToolFor([], {
-      profiles: servicesWith({ "auth-reviewer": agentDefinition() }),
-    });
+    const withAgents = startToolFor([], { profiles: servicesWith({ "auth-reviewer": agentDefinition() }) });
     const withoutAgents = startToolFor([], {});
     expect(agentProperty(withAgents?.parameters)).toMatchObject({ enum: ["auth-reviewer"] });
     expect(agentProperty(withoutAgents?.parameters)).toBeUndefined();
@@ -329,26 +236,13 @@ describe("custom agent launches", () => {
 });
 
 describe("custom agent status", () => {
-  effectTest(
-    "status cards and contract targets show the agent and its routed profile",
-    function* () {
-      const run = view({ id: "agent-7", profile: "reviewer", agent: "auth-reviewer" });
-      const service = subagentServiceDouble({
-        agentRead: () =>
-          Effect.succeed({
-            agents: [readoutOf(run)],
-            missingIds: [],
-          }),
-      });
-      const result = yield* invokeOptionalTool(captureSubagentTools(service).get("agent_read"), {
-        agentIds: [run.id],
-      });
-      expect(result?.content[0]?.text).toContain("auth-reviewer (reviewer)");
-      expect(result?.structuredContent).toMatchObject({
-        agents: [{ id: run.id, status: { agent: "auth-reviewer", profile: "reviewer" } }],
-      });
-    },
-  );
+  effectTest("status cards and contract targets show the agent and its routed profile", function* () {
+    const run = view({ id: "agent-7", profile: "reviewer", agent: "auth-reviewer" });
+    const service = subagentServiceDouble({ agentRead: () => Effect.succeed({ agents: [readoutOf(run)], missingIds: [] }) });
+    const result = yield* invokeOptionalTool(captureSubagentTools(service).get("agent_read"), { agentIds: [run.id] });
+    expect(result?.content[0]?.text).toContain("auth-reviewer (reviewer)");
+    expect(result?.structuredContent).toMatchObject({ agents: [{ id: run.id, status: { agent: "auth-reviewer", profile: "reviewer" } }] });
+  });
 });
 
 describe("custom agent discovery", () => {
@@ -361,10 +255,7 @@ describe("custom agent discovery", () => {
         broken: agentDefinition({ unknown: true }),
       },
     });
-    const result = yield* invokeOptionalTool(
-      captureSubagentTools(subagentServiceDouble({}), { profiles }).get("agent_profiles"),
-      {},
-    );
+    const result = yield* invokeOptionalTool(captureSubagentTools(subagentServiceDouble({}), { profiles }).get("agent_profiles"), {});
     const details = decodeModelsDetails(result?.details);
     expect(details.agents).toEqual([
       expect.objectContaining({
@@ -378,18 +269,11 @@ describe("custom agent discovery", () => {
           expect.objectContaining({ model: "parent", effort: "low", status: "eligible" }),
         ],
       }),
-      expect.objectContaining({
-        name: "unrouted",
-        candidates: [expect.objectContaining({ model: "openai/missing", status: "skipped" })],
-      }),
+      expect.objectContaining({ name: "unrouted", candidates: [expect.objectContaining({ model: "openai/missing", status: "skipped" })] }),
     ]);
     const summary = summaryOf("agent_profiles", {}, details);
     const issues = summary?.issues ?? [];
-    expect(Arr.map(issues, (issue) => issue.code)).toEqual([
-      "profile:explorer:unavailable",
-      "agent:unrouted:unavailable",
-      "agents:invalid",
-    ]);
+    expect(Arr.map(issues, (issue) => issue.code)).toEqual(["profile:explorer:unavailable", "agent:unrouted:unavailable", "agents:invalid"]);
     // Every warning names a command the user can run to recover.
     for (const issue of issues) expect(issue.detail).toMatch(/\/subagents (?:doctor|profiles)/u);
     expect(issueStyle(summary)).toEqual([]);
@@ -403,50 +287,24 @@ describe("custom agent discovery", () => {
 
 describe("route discovery headings", () => {
   effectTest("narrows a single route to its model before dropping it", function* () {
-    const profiles = profileServiceFor({
-      profiles: { reviewer: [declaredCandidate("openai-codex/gpt-5.6-sol")] },
-    });
-    const result = yield* invokeOptionalTool(
-      captureSubagentTools(subagentServiceDouble({}), { profiles }).get("agent_profiles"),
-      { profile: "reviewer" },
-    );
-    const counters =
-      settledSummary(
-        createSubagentCompactSummary("agent_profiles"),
-        { profile: "reviewer" },
-        { details: result?.details },
-      )?.counters ?? [];
+    const profiles = profileServiceFor({ profiles: { reviewer: [declaredCandidate("openai-codex/gpt-5.6-sol")] } });
+    const result = yield* invokeOptionalTool(captureSubagentTools(subagentServiceDouble({}), { profiles }).get("agent_profiles"), { profile: "reviewer" });
+    const counters = settledSummary(createSubagentCompactSummary("agent_profiles"), { profile: "reviewer" }, { details: result?.details })?.counters ?? [];
     expect(counters[0]).toContain("openai-codex/gpt-5.6-sol");
     // A narrower alternative keeps the model without its provider.
-    expect(
-      Arr.some(
-        counters,
-        (entry) =>
-          Fn.pipe(entry, Str.includes("gpt-5.6-sol")) &&
-          !Fn.pipe(entry, Str.includes("openai-codex")),
-      ),
-    ).toBe(true);
+    expect(Arr.some(counters, (entry) => Fn.pipe(entry, Str.includes("gpt-5.6-sol")) && !Fn.pipe(entry, Str.includes("openai-codex")))).toBe(true);
   });
 });
 
 const discover = (profiles: ReturnType<typeof profileServiceFor>) =>
-  invokeOptionalTool(
-    captureSubagentTools(subagentServiceDouble({}), { profiles }).get("agent_profiles"),
-    {},
-  );
+  invokeOptionalTool(captureSubagentTools(subagentServiceDouble({}), { profiles }).get("agent_profiles"), {});
 
 const longModel = (index: number) => `provider/${Fn.pipe("m", Str.repeat(230))}-${index}`;
 
 describe("route discovery bounds", () => {
   effectTest("lists every agent the global and project layers resolve", function* () {
-    const layer = (scope: string) =>
-      Rec.fromEntries(
-        Array.from({ length: 32 }, (_, index) => [`${scope}-${index}`, agentDefinition()]),
-      );
-    const profiles = profileServiceFor(
-      { profiles: { reviewer: piParent }, agents: layer("global") },
-      { agents: layer("project") },
-    );
+    const layer = (scope: string) => Rec.fromEntries(Array.from({ length: 32 }, (_, index) => [`${scope}-${index}`, agentDefinition()]));
+    const profiles = profileServiceFor({ profiles: { reviewer: piParent }, agents: layer("global") }, { agents: layer("project") });
     const result = yield* discover(profiles);
     const contract = decodeSubagentContract("agent_profiles")(result?.structuredContent);
     expect(contract?.agents).toHaveLength(64);
@@ -454,9 +312,7 @@ describe("route discovery bounds", () => {
 
   effectTest("keeps routes too large for bounded details as plain text", function* () {
     const route = Array.from({ length: 32 }, (_, index) => declaredCandidate(longModel(index)));
-    const profiles = profileServiceFor({
-      profiles: Rec.fromEntries(Arr.map(PROFILE_IDS, (id) => [id, route])),
-    });
+    const profiles = profileServiceFor({ profiles: Rec.fromEntries(Arr.map(PROFILE_IDS, (id) => [id, route])) });
     const result = yield* discover(profiles);
     expect(result?.details).toBeUndefined();
     expect(result?.content).toEqual([objectContaining({ text: stringContaining(longModel(31)) })]);
@@ -481,9 +337,9 @@ const adoptedRevision = (requests: StartSubagentRequest[]) =>
 describe("adopted workspaces launched as custom agents", () => {
   const fixer = agentDefinition({ profile: "worker", writeIntent: "writer", effort: "low" });
   const revise = (requests: StartSubagentRequest[], agents: JsonObject) => {
-    const tool = captureSubagentTools(adoptedRevision(requests), {
-      profiles: profileServiceFor({ profiles: { worker: piParent }, agents }),
-    }).get("agent_worktree");
+    const tool = captureSubagentTools(adoptedRevision(requests), { profiles: profileServiceFor({ profiles: { worker: piParent }, agents }) }).get(
+      "agent_worktree",
+    );
     if (!tool) return Effect.die("agent_worktree is not registered");
     const args = { action: "revise", workspaceId: "orphan", message: "Fix the failing test" };
     return Effect.tryPromise(() => executeTool(tool, args));

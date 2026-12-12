@@ -13,18 +13,12 @@ test("line matching recovers a shifted 33-line block above the full-matrix cutof
   assert.equal(pairs.length, 33);
   assert.deepEqual(
     pairPositions(pairs),
-    Array.from({ length: 33 }, (_, removedPosition) => [
-      removedPosition,
-      removedPosition === 0 ? 32 : removedPosition - 1,
-    ]),
+    Array.from({ length: 33 }, (_, removedPosition) => [removedPosition, removedPosition === 0 ? 32 : removedPosition - 1]),
   );
 });
 
 test("sparse line anchors preserve ambiguity suppression above the cutoff", () => {
-  const removedContents = [
-    "targetFeature commonOne commonTwo old red blue",
-    ...Array.from({ length: 32 }, (_, index) => uniqueLine(index + 1, "old")),
-  ];
+  const removedContents = ["targetFeature commonOne commonTwo old red blue", ...Array.from({ length: 32 }, (_, index) => uniqueLine(index + 1, "old"))];
   const addedContents = [
     "targetFeature commonOne commonTwo new cyan black",
     "targetFeature commonOne commonTwo fresh purple white",
@@ -49,16 +43,11 @@ function uniqueLine(index: number, value: "new" | "old"): string {
 }
 
 function changedLines<Kind extends "-" | "+">(kind: Kind, contents: string[], indexOffset = 0) {
-  return Arr.map(contents, (content, position) => ({
-    index: indexOffset + position,
-    line: { kind, lineNumber: String(position + 1), content },
-  }));
+  return Arr.map(contents, (content, position) => ({ index: indexOffset + position, line: { kind, lineNumber: String(position + 1), content } }));
 }
 
-const removedLines = (contents: string[], indexOffset?: number) =>
-  changedLines("-", contents, indexOffset);
-const addedLines = (contents: string[], indexOffset?: number) =>
-  changedLines("+", contents, indexOffset);
+const removedLines = (contents: string[], indexOffset?: number) => changedLines("-", contents, indexOffset);
+const addedLines = (contents: string[], indexOffset?: number) => changedLines("+", contents, indexOffset);
 
 function pairPositions(pairs: ChangedLinePair[]): number[][] {
   return Arr.map(pairs, (pair) => [pair.removedIndex, pair.addedIndex]);

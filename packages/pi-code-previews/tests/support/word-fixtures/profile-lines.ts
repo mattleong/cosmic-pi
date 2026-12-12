@@ -3,8 +3,7 @@ type ProfileSide = "added" | "removed";
 
 export function profileLine(logicalIndex: number, placement: string, side: ProfileSide): string {
   const code = profileIdentifierCode(logicalIndex);
-  const changedArguments =
-    side === "removed" ? "oldRecord, legacyOptions" : "newAccount, modernSettings, metadata";
+  const changedArguments = side === "removed" ? "oldRecord, legacyOptions" : "newAccount, modernSettings, metadata";
   return `const profile${code} = build${code}Profile(profile${code}Type, slot("${placement}"), rank("${placement}"), ${changedArguments});`;
 }
 

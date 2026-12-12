@@ -1,92 +1,17 @@
-import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { countLabel, formatCount } from "pi-cosmic-core/display";
 import { failureMessage } from "pi-cosmic-core/message-text";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
-import type { CompactIssue } from "../../tools/compact-issues";
+import { errorIssue, warningIssue, infoIssue, type CompactIssue } from "../../tools/compact-issues";
 import type { CompactSummaryProvider } from "../../tools/compact-summary";
-import {
-  webAccessArgumentReference,
-  webAccessEvidence,
-  webAccessSubject,
-  type WebAccessDetails,
-} from "./evidence";
+import { webAccessArgumentReference, webAccessEvidence, webAccessSubject, type WebAccessDetails } from "./evidence";
 import type { WebAccessTool } from "./identity";
-import { nonEmptyText } from "../../shared/helpers";
-import { hostContainer, type HostContainer } from "../../shared/untrusted-value";
-
-function reportedIssues(details: WebAccessDetails, error: string | undefined): CompactIssue[] {
-  const issues: CompactIssue[] = [];
-  if (error && !details.cancelled)
-    issues.push({
-      severity: "error",
-      code: "web-error",
-      message: failureMessage(error, "The web tool reported an error"),
-      detail: sanitizeDiagnosticContent(error),
-    });
-  if (details.browserOpenError && Str.trim(details.browserOpenError))
-    issues.push({
-      severity: "warning",
-      code: "web-browser",
-      message: "The search curator couldn't open automatically",
-      detail: sanitizeDiagnosticContent(details.browserOpenError),
-    });
-  return issues;
-}
-
-const shortfall = (total: number | undefined, succeeded: number | undefined): number =>
-  total !== undefined && succeeded !== undefined ? total - succeeded : 0;
-
-function failureIssues(details: WebAccessDetails, researchErrors: number): CompactIssue[] {
-  const failures = [
-    [
-      shortfall(details.queryCount, details.successfulQueries),
-      "query",
-      "queries",
-      "web-query-failures",
-    ],
-    [shortfall(details.urlCount, details.successful), "URL", "URLs", "web-fetch-failures"],
-    [researchErrors, "source-check operation", "source-check operations", "web-research-failures"],
-    [details.unavailable?.length ?? 0, "web capability", "web capabilities", "web-unavailable"],
-    [details.missing?.length ?? 0, "web tool", "web tools", "web-missing"],
-  ] as const;
-  return Arr.flatMap(failures, ([count, noun, plural, code]): CompactIssue[] =>
-    count > 0
-      ? [{ severity: "warning", code, message: `${countLabel(count, noun, plural)} failed` }]
-      : [],
-  );
-}
-
-function truncationIssues(
-  name: WebAccessTool,
-  args: HostContainer | undefined,
-  details: WebAccessDetails,
-): CompactIssue[] {
-  if (!details.truncated) return [];
-  const reference =
-    nonEmptyText(details.responseId && Str.trim(details.responseId)) ??
-    nonEmptyText(details.searchId && Str.trim(details.searchId)) ??
-    (name === "get_search_content" ? webAccessArgumentReference(args) : "");
-  return [
-    {
-      severity: reference ? "info" : "warning",
-      code: "web-shortened",
-      message: reference
-        ? "The output is a bounded excerpt"
-        : "The output was shortened without a recovery reference",
-      ...(reference && {
-        detail: `Stored content reference: ${sanitizeDiagnosticContent(reference)}`,
-      }),
-    },
-  ];
-}
+import { hostContainer } from "../../shared/untrusted-value";
 
 function storedContentCounters(details: WebAccessDetails): string[] | undefined {
   const { matchCount, returnedMatches, returnedChars, contentLength } = details;
-  if (matchCount !== undefined && returnedMatches !== undefined)
-    return [`${formatCount(returnedMatches)}/${countLabel(matchCount, "match", "matches")}`];
-  if (returnedChars !== undefined && contentLength !== undefined)
-    return [countLabel(returnedChars, "character")];
+  if (matchCount !== undefined && returnedMatches !== undefined) return [`${formatCount(returnedMatches)}/${countLabel(matchCount, "match", "matches")}`];
+  if (returnedChars !== undefined && contentLength !== undefined) return [countLabel(returnedChars, "character")];
   return undefined;
 }
 
@@ -96,15 +21,10 @@ const COUNTERS = {
       ? [countLabel(totalResults, "source"), countLabel(queryCount, "query", "queries")]
       : undefined,
   fetch_content: ({ urlCount, successful }) =>
-    urlCount !== undefined && successful !== undefined
-      ? [`${successful}/${urlCount} URLs`, countLabel(successful, "URL")]
-      : undefined,
+    urlCount !== undefined && successful !== undefined ? [`${successful}/${urlCount} URLs`, countLabel(successful, "URL")] : undefined,
   source_check: ({ sourceCount, passageCount, searchCount }) =>
     sourceCount !== undefined && passageCount !== undefined && searchCount !== undefined
-      ? [
-          `${countLabel(sourceCount, "source")} · ${countLabel(passageCount, "passage")}`,
-          countLabel(sourceCount, "source"),
-        ]
+      ? [`${countLabel(sourceCount, "source")} · ${countLabel(passageCount, "passage")}`, countLabel(sourceCount, "source")]
       : undefined,
   get_search_content: storedContentCounters,
   web_enable: ({ enabled }) => (enabled ? [countLabel(enabled.length, "tool")] : undefined),
@@ -117,13 +37,36 @@ export function webAccessSummary(name: WebAccessTool): CompactSummaryProvider {
     if (!result) return phase === "settled" ? undefined : heading;
     const evidence = webAccessEvidence(name, hostContainer(result.details));
     if (!evidence) return undefined;
-    const { details } = evidence;
+    const { details, researchErrors } = evidence;
     const error = details.error && Str.trim(details.error);
-    const issues = [
-      ...reportedIssues(details, error),
-      ...failureIssues(details, evidence.researchErrors),
-      ...truncationIssues(name, args, details),
-    ];
+    const issues: CompactIssue[] = [];
+    if (error && !details.cancelled) {
+      const reason = failureMessage(error, "The web tool reported an error");
+      issues.push(errorIssue("web-error", reason, sanitizeDiagnosticContent(error)));
+    }
+    if (details.browserOpenError && Str.trim(details.browserOpenError)) {
+      const reason = "The search curator couldn't open automatically";
+      issues.push(warningIssue("web-browser", reason, sanitizeDiagnosticContent(details.browserOpenError)));
+    }
+
+    const failed = (code: string, count: number, noun: string, plural?: string) => {
+      if (count > 0) issues.push(warningIssue(code, `${countLabel(count, noun, plural)} failed`));
+    };
+    const { queryCount, successfulQueries, urlCount, successful } = details;
+    if (queryCount !== undefined && successfulQueries !== undefined) failed("web-query-failures", queryCount - successfulQueries, "query", "queries");
+    if (urlCount !== undefined && successful !== undefined) failed("web-fetch-failures", urlCount - successful, "URL");
+    failed("web-research-failures", researchErrors, "source-check operation");
+    failed("web-unavailable", details.unavailable?.length ?? 0, "web capability", "web capabilities");
+    failed("web-missing", details.missing?.length ?? 0, "web tool");
+
+    if (details.truncated) {
+      const reference =
+        Str.trim(details.responseId ?? "") || Str.trim(details.searchId ?? "") || (name === "get_search_content" ? webAccessArgumentReference(args) : "");
+      if (reference) {
+        const recovery = `Stored content reference: ${sanitizeDiagnosticContent(reference)}`;
+        issues.push(infoIssue("web-shortened", "The output is a bounded excerpt", recovery));
+      } else issues.push(warningIssue("web-shortened", "The output was shortened without a recovery reference"));
+    }
     if (phase !== "settled") return { ...heading, issues };
     if (details.cancelled) return { ...heading, outcome: "cancelled", issues };
     if (error) return { ...heading, outcome: "error", issues };

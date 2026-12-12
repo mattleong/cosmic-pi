@@ -8,11 +8,7 @@ function sameAlignmentScore(a: number, b: number): boolean {
   return Math.abs(a - b) < ALIGNMENT_SCORE_EPSILON;
 }
 
-export function suffixAlignedPairs(
-  beforeLength: number,
-  afterLength: number,
-  scoreAt: PairScoreAt,
-): Array<[number, number]> {
+export function suffixAlignedPairs(beforeLength: number, afterLength: number, scoreAt: PairScoreAt): Array<[number, number]> {
   const columns = afterLength + 1;
   const dp = new Float64Array((beforeLength + 1) * columns);
 
@@ -31,9 +27,7 @@ export function suffixAlignedPairs(
   while (i < beforeLength && j < afterLength) {
     const rowOffset = i * columns;
     const nextRowOffset = rowOffset + columns;
-    if (
-      sameAlignmentScore(dp[rowOffset + j] ?? 0, (dp[nextRowOffset + j + 1] ?? 0) + scoreAt(i, j))
-    ) {
+    if (sameAlignmentScore(dp[rowOffset + j] ?? 0, (dp[nextRowOffset + j + 1] ?? 0) + scoreAt(i, j))) {
       pairs.push([i, j]);
       i++;
       j++;
@@ -46,26 +40,16 @@ export function suffixAlignedPairs(
   return pairs;
 }
 
-export function prefixAlignedPairs(
-  beforeLength: number,
-  afterLength: number,
-  scoreAt: PairScoreAt,
-): Array<[number, number]> {
+export function prefixAlignedPairs(beforeLength: number, afterLength: number, scoreAt: PairScoreAt): Array<[number, number]> {
   return Arr.reverse(
     Arr.map(
-      suffixAlignedPairs(beforeLength, afterLength, (i, j) =>
-        scoreAt(beforeLength - 1 - i, afterLength - 1 - j),
-      ),
+      suffixAlignedPairs(beforeLength, afterLength, (i, j) => scoreAt(beforeLength - 1 - i, afterLength - 1 - j)),
       ([i, j]): [number, number] => [beforeLength - 1 - i, afterLength - 1 - j],
     ),
   );
 }
 
-export function suffixAlignmentScore(
-  beforeLength: number,
-  afterLength: number,
-  scoreAt: PairScoreAt,
-): number {
+export function suffixAlignmentScore(beforeLength: number, afterLength: number, scoreAt: PairScoreAt): number {
   let next = new Float64Array(afterLength + 1);
   let current = new Float64Array(afterLength + 1);
 

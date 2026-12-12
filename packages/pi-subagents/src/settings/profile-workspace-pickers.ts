@@ -1,107 +1,130 @@
+import * as Arr from "effect/Array";
+import * as Str from "effect/String";
+import { ModelPickerPage } from "pi-cosmic-ui/manager/model-picker";
+import { SearchableSelectPage, type SearchableSelectPageOptions } from "pi-cosmic-ui/manager/searchable-select";
+import { PROFILE_DEFINITIONS } from "../profiles/definitions.ts";
 import { PROFILE_IDS, type ProfileCandidate } from "../profiles/model.ts";
-import { updateCandidateModel } from "./profile-route-editor.ts";
-import { profileModelPickerPage } from "./ui/model-picker.ts";
-import type { SelectableCandidateField } from "./ui/profile-workspace-model.ts";
-import {
-  candidateFieldSelector,
-  profileSearchSelector,
-  selectHost,
-  shortTargetLabel,
-} from "./ui/profile-workspace-selectors.ts";
+import { fastModeName, profileRouteOptionLabel, updateCandidateControls, updateCandidateModel } from "./profile-route-editor.ts";
+import { fieldChoices, targetProfilePrimarySummary, type SelectableCandidateField } from "./ui/profile-workspace-model.ts";
+import { profileWorkspaceActionChoices } from "./ui/profile-workspace-actions.ts";
+import { selectChoice } from "./ui/profile-workspace-selectors.ts";
+import { qualifiedProfileSetLabel } from "./ui/profile-set-picker-model.ts";
 import { ProfileWorkspaceSave } from "./profile-workspace-save.ts";
-import type { ProfileWorkspaceSelectPage } from "./profile-workspace-state.ts";
+
 export abstract class ProfileWorkspacePickers extends ProfileWorkspaceSave {
-  protected showSelectPage(page: ProfileWorkspaceSelectPage): void {
-    this.selectPage = page;
-    page.focused = this.focusState;
-    this.renderSoon();
+  private path(label: string, index?: number) {
+    const target = this.target.kind === "session" ? "Current session" : qualifiedProfileSetLabel(this.target.set);
+    return index === undefined ? `${target} › ${label}` : `${target} › ${this.profile()} › ${profileRouteOptionLabel(index)} › ${label}`;
   }
 
-  protected closeSelectPage(): void {
-    this.selectPage = undefined;
+  private readonly cancelPicker = () => {
+    this.selectPage = this.modelPicker = undefined;
+    this.addingCandidate = false;
     this.message = undefined;
     this.renderSoon();
+  };
+
+  private choose<A>(options: Omit<SearchableSelectPageOptions<A>, "theme" | "getHeight" | "requestRender" | "cancel">) {
+    this.selectPage = new SearchableSelectPage({
+      ...this.options,
+      ...options,
+      select: (value) => {
+        this.selectPage = undefined;
+        options.select(value);
+      },
+      cancel: this.cancelPicker,
+    });
+    this.selectPage.focused = this.focusState;
+    this.renderSoon();
   }
 
-  protected showFieldPicker(candidate: ProfileCandidate, field: SelectableCandidateField): void {
-    const candidateIndex = this.candidateIndex;
-    this.showSelectPage(
-      candidateFieldSelector({
-        ...selectHost(this.options),
-        profile: this.profile(),
-        candidateIndex,
-        candidate,
-        field,
-        target: this.options.target,
-        parentModel: this.options.parentModel,
-        availableModel: this.options.availableModel,
-        select: (update) => {
-          this.selectPage = undefined;
-          this.candidateIndex = candidateIndex;
-          this.applyCandidateUpdate(update);
-        },
-        cancel: () => this.closeSelectPage(),
-      }),
-    );
+  protected openActions(): void {
+    const draft = this.draft();
+    const { candidateIndex } = this;
+    if (!draft.candidates[candidateIndex]) return;
+    this.choose({
+      breadcrumb: this.path("Actions", candidateIndex),
+      title: `Manage ${profileRouteOptionLabel(candidateIndex)}`,
+      subtitle: "",
+      choices: profileWorkspaceActionChoices(draft.candidates.length, candidateIndex),
+      current: "",
+      emptyText: "No actions are available",
+      select: (action) => (action === "remove" ? this.arm(action) : this.performDraftAction(action)),
+    });
+  }
+
+  protected showFieldPicker(candidate: ProfileCandidate, field: SelectableCandidateField, rowLabel: string): void {
+    const { candidateIndex } = this;
+    const label = Str.trim(rowLabel);
+    const current = String(candidate[field] ?? false);
+    const model = this.options.availableModel(candidate.model);
+    const fast = candidate.openaiFastMode;
+    this.choose({
+      breadcrumb: this.path(label, candidateIndex),
+      title: `Choose ${Str.toLowerCase(label)}`,
+      subtitle: profileRouteOptionLabel(candidateIndex),
+      choices: fieldChoices(field, this.profile(), model),
+      current,
+      markedValue: current,
+      notice:
+        field === "openaiFastMode" && fast && !model?.fastModes.includes(fast)
+          ? `${fastModeName(fast)} is unavailable. Choose another mode or cancel to keep it.`
+          : undefined,
+      emptyText: "No matching values",
+      select: (patch) => {
+        this.candidateIndex = candidateIndex;
+        this.applyCandidateUpdate(field === "writeIntent" ? updateCandidateControls(candidate, patch) : { candidate: { ...candidate, ...patch }, notices: [] });
+      },
+    });
   }
 
   protected openModelPicker(candidate: ProfileCandidate): void {
-    const candidateIndex = this.addingCandidate
-      ? this.draft().candidates.length
-      : this.candidateIndex;
-    const picker = this.options.loadModelPicker(candidate);
+    const index = this.addingCandidate ? this.draft().candidates.length : this.candidateIndex;
+    const { choices, scopedChoices = [], warning } = this.options.loadModelPicker(candidate);
     this.message = undefined;
-    if (picker.choices.length === 0) {
+    if (choices.length === 0) {
       this.addingCandidate = false;
-      this.notice("warning", picker.warning ?? "No models are available for this selection.");
-      return;
+      return this.notice("warning", warning ?? "No models are available for this selection.");
     }
-    this.modelPicker = profileModelPickerPage({
-      ...selectHost(this.options),
-      choices: picker.choices,
-      scopedChoices: picker.scopedChoices,
-      initialSelection: candidate.model,
-      context: { profile: this.profile(), candidateIndex },
-      targetLabel: shortTargetLabel(this.options.target),
-      notice: picker.warning,
-      select: (option) => {
+    this.modelPicker = new ModelPickerPage({
+      ...this.options,
+      breadcrumb: this.path("Model", index),
+      title: "Choose model",
+      scopedModels: scopedChoices,
+      allModels: choices,
+      current: candidate.model,
+      initialSearchMode: true,
+      initialScope: Arr.some(scopedChoices, (option) => option.selector === candidate.model) ? "scoped" : "all",
+      notice: warning,
+      select: ({ selector, supportedEfforts, fastModes }) => {
         this.modelPicker = undefined;
-        if (!this.addingCandidate) this.candidateIndex = candidateIndex;
-        const update = updateCandidateModel(
-          candidate,
-          option.selector,
-          option.supportedEfforts,
-          option.fastModes,
-        );
-        this.applyCandidateUpdate(update);
+        if (!this.addingCandidate) this.candidateIndex = index;
+        this.applyCandidateUpdate(updateCandidateModel(candidate, selector, supportedEfforts, fastModes));
       },
-      cancel: () => {
-        this.modelPicker = undefined;
-        this.addingCandidate = false;
-        this.message = undefined;
-        this.renderSoon();
-      },
+      cancel: this.cancelPicker,
     });
     this.modelPicker.focused = this.focusState;
     this.renderSoon();
   }
 
   protected openProfileSearch(): void {
-    this.showSelectPage(
-      profileSearchSelector({
-        ...selectHost(this.options),
-        inspection: this.inspection,
-        current: this.profile(),
-        target: this.options.target,
-        parentModel: this.options.parentModel,
-        select: (profile) => {
-          this.selectPage = undefined;
-          this.selectProfileRow(PROFILE_IDS.indexOf(profile));
-          this.focusPane("fields");
-          this.renderSoon();
-        },
-        cancel: () => this.closeSelectPage(),
+    this.choose<(typeof PROFILE_IDS)[number]>({
+      breadcrumb: this.path("Search"),
+      title: "Search profiles",
+      subtitle: "",
+      choices: Arr.map(PROFILE_IDS, (profile) => {
+        const summary = targetProfilePrimarySummary(this.inspection, this.target, profile, this.options.parentModel);
+        return selectChoice(profile, profile, summary, profile, `${profile} ${PROFILE_DEFINITIONS[profile].description} ${summary}`);
       }),
-    );
+      current: this.profile(),
+      initialSearchMode: true,
+      cancelBehavior: "close",
+      emptyText: "No matching profiles",
+      select: (profile) => {
+        this.selectProfileRow(PROFILE_IDS.indexOf(profile));
+        this.focusPane("fields");
+        this.renderSoon();
+      },
+    });
   }
 }

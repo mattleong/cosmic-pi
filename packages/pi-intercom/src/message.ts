@@ -3,13 +3,7 @@ import type { Component } from "@earendil-works/pi-tui";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import {
-  expandedAuthoredText,
-  expandedBody,
-  expandedText,
-  withCodePreviewMessageShell,
-  type CodePreviewMessagePresenter,
-} from "pi-code-previews";
+import { expandedAuthoredText, expandedBody, expandedText, withCodePreviewMessageShell, type CodePreviewMessagePresenter } from "pi-code-previews";
 import { contentText } from "pi-cosmic-core/message-text";
 import { INTERCOM_MESSAGE_TYPE } from "./delivery.ts";
 import { PREVIEW_BODY_INDENT, sessionDetails, sessionText, textBody } from "./display.ts";
@@ -24,21 +18,13 @@ const Envelope = Schema.Struct({
 const decodeOptions = { onExcessProperty: "ignore" } as const;
 const decodeEnvelope = Schema.decodeUnknownOption(Envelope, decodeOptions);
 // Each field decodes alone, so a sender that doesn't decode still leaves the text to show.
-const decodeSender = Schema.decodeUnknownOption(
-  Schema.Struct({ from: SenderSchema }),
-  decodeOptions,
-);
-const decodeText = Schema.decodeUnknownOption(
-  Schema.Struct({ text: Schema.String.check(Schema.isMaxLength(MAX_MESSAGE_CHARS)) }),
-  decodeOptions,
-);
+const decodeSender = Schema.decodeUnknownOption(Schema.Struct({ from: SenderSchema }), decodeOptions);
+const decodeText = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String.check(Schema.isMaxLength(MAX_MESSAGE_CHARS)) }), decodeOptions);
 
 /**
- * Shows a message from another session as what its sender wrote: who sent it, then the message
- * with its line breaks, bounded collapsed and complete expanded with the sender's session id and
- * directory. The frame the model reads, with its reply instructions, is never shown. A stored
- * message without display text shows its sender, and its stored content only expanded; one without
- * a sender names another session.
+ * Shows a message from another session as what its sender wrote: who sent it, then the message with its line breaks, bounded collapsed and complete expanded
+ * with the sender's session id and directory. The frame the model reads, with its reply instructions, is never shown. A stored message without display text
+ * shows its sender, and its stored content only expanded; one without a sender names another session.
  */
 export const presentIntercomMessage: CodePreviewMessagePresenter = (message, options, theme) => {
   const envelope = Option.getOrUndefined(decodeEnvelope(message));
@@ -55,15 +41,7 @@ export const presentIntercomMessage: CodePreviewMessagePresenter = (message, opt
     return {
       ...presentation,
       expandLabel: "message",
-      expanded: () =>
-        expandedBody(
-          expandedText(
-            theme,
-            undefined,
-            Str.split(sessionText(contentText(envelope?.content)), "\n"),
-          ),
-          details(),
-        ),
+      expanded: () => expandedBody(expandedText(theme, undefined, Str.split(sessionText(contentText(envelope?.content)), "\n")), details()),
     };
   return {
     ...presentation,
@@ -71,15 +49,12 @@ export const presentIntercomMessage: CodePreviewMessagePresenter = (message, opt
     // shows the message, so expanding adds the sender's session id and directory, and a clipped
     // message names its own hidden lines.
     expandLabel: options.collapsedStyle === "compact" ? "message" : "details",
-    collapsed: () =>
-      textBody(text, theme, false, options.collapsedStyle === "preview" ? PREVIEW_BODY_INDENT : 0),
-    expanded: () =>
-      expandedBody(expandedAuthoredText(theme, undefined, sessionText(text)), details()),
+    collapsed: () => textBody(text, theme, false, options.collapsedStyle === "preview" ? PREVIEW_BODY_INDENT : 0),
+    expanded: () => expandedBody(expandedAuthoredText(theme, undefined, sessionText(text)), details()),
   };
 };
 
-export const renderIntercomMessage: MessageRenderer =
-  withCodePreviewMessageShell(presentIntercomMessage);
+export const renderIntercomMessage: MessageRenderer = withCodePreviewMessageShell(presentIntercomMessage);
 
 export const registerIntercomMessageRenderer = (pi: ExtensionAPI): void => {
   pi.registerMessageRenderer(INTERCOM_MESSAGE_TYPE, renderIntercomMessage);

@@ -2,12 +2,7 @@ import type { ExtensionCommandContext, ExtensionUIContext } from "@earendil-work
 import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import {
-  commandSessionFixture,
-  deferredPromise,
-  extensionContextFixture,
-  recordingExtensionHost,
-} from "pi-cosmic-core/testing";
+import { commandSessionFixture, deferredPromise, extensionContextFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
 import { registerTasksCommand } from "../src/settings/controller.ts";
 
@@ -15,34 +10,18 @@ const harness = (wait: Promise<void> = Promise.resolve()) => {
   const host = recordingExtensionHost();
   const notify = vi.fn<ExtensionUIContext["notify"]>();
   const { ctx, authority, ...session } = commandSessionFixture(notify);
-  const settingsHandler = vi.fn<(args: string, ctx: ExtensionCommandContext) => Promise<void>>(() =>
-    Promise.resolve(),
-  );
+  const settingsHandler = vi.fn<(args: string, ctx: ExtensionCommandContext) => Promise<void>>(() => Promise.resolve());
   const entered = deferredPromise();
   const modules = {
     settings: vi.fn(() => {
       entered.resolve();
-      return wait.then(() => ({
-        taskSettingsSubcommand: () => ({
-          name: "settings",
-          description: "Settings",
-          handler: settingsHandler,
-        }),
-      }));
+      return wait.then(() => ({ taskSettingsSubcommand: () => ({ name: "settings", description: "Settings", handler: settingsHandler }) }));
     }),
   };
-  const openActivity = vi.fn<(signal?: AbortSignal) => Promise<boolean>>(() =>
-    Promise.resolve(false),
-  );
+  const openActivity = vi.fn<(signal?: AbortSignal) => Promise<boolean>>(() => Promise.resolve(false));
   registerTasksCommand(
     host.pi,
-    {
-      ...authority,
-      openActivity,
-      config: () => undefined,
-      read: () => Promise.resolve({}),
-      write: () => Promise.resolve(),
-    },
+    { ...authority, openActivity, config: () => undefined, read: () => Promise.resolve({}), write: () => Promise.resolve() },
     modules,
   );
   const command = host.commands.get("tasks");
@@ -67,12 +46,8 @@ describe("lazy /tasks command implementations", () => {
       // `help` is a built-in subcommand: it shows the overview without a warning.
       yield* Effect.promise(() => h.run("help"));
       expect(h.notify).toHaveBeenCalledWith(expect.stringContaining("/tasks settings"), "info");
-      const choices = yield* Effect.promise(() =>
-        Promise.resolve(h.command.getArgumentCompletions?.("settings project maxRunning ")),
-      );
-      expect(
-        Arr.some(choices ?? [], (choice) => choice.value === "settings project maxRunning inherit"),
-      ).toBe(true);
+      const choices = yield* Effect.promise(() => Promise.resolve(h.command.getArgumentCompletions?.("settings project maxRunning ")));
+      expect(Arr.some(choices ?? [], (choice) => choice.value === "settings project maxRunning inherit")).toBe(true);
       expect(h.modules.settings).not.toHaveBeenCalled();
       yield* Effect.promise(() => h.run("settings maxRunning 16"));
       expect(h.settingsHandler).toHaveBeenCalledWith("maxRunning 16", h.ctx);
@@ -128,20 +103,18 @@ describe("lazy /tasks command implementations", () => {
     }),
   );
 
-  it.effect.each(["shutdown", "abort-cleared", "abort-replaced"] as const)(
-    "does not report missing Activity after %s while Activity opens",
-    (reason) =>
-      Effect.gen(function* () {
-        const pending = deferredPromise<boolean>();
-        const h = harness();
-        h.openActivity.mockImplementationOnce(() => pending.promise);
-        const running = h.run("");
-        expect(h.openActivity).toHaveBeenCalledWith(h.originalSignal);
-        h.retire(reason);
-        pending.resolve(false);
-        yield* Effect.promise(() => running);
-        expect(h.notify).not.toHaveBeenCalled();
-      }),
+  it.effect.each(["shutdown", "abort-cleared", "abort-replaced"] as const)("does not report missing Activity after %s while Activity opens", (reason) =>
+    Effect.gen(function* () {
+      const pending = deferredPromise<boolean>();
+      const h = harness();
+      h.openActivity.mockImplementationOnce(() => pending.promise);
+      const running = h.run("");
+      expect(h.openActivity).toHaveBeenCalledWith(h.originalSignal);
+      h.retire(reason);
+      pending.resolve(false);
+      yield* Effect.promise(() => running);
+      expect(h.notify).not.toHaveBeenCalled();
+    }),
   );
 
   it.effect("reports a current import failure and allows another invocation", () =>
@@ -172,14 +145,7 @@ describe("lazy /tasks command implementations", () => {
       yield* Effect.promise(() => running);
       expect(h.notify).not.toHaveBeenCalled();
       const rpc = harness();
-      yield* Effect.promise(() =>
-        Promise.resolve(
-          rpc.command.handler(
-            "",
-            extensionContextFixture({ mode: "rpc", hasUI: true, ui: { notify: rpc.notify } }),
-          ),
-        ),
-      );
+      yield* Effect.promise(() => Promise.resolve(rpc.command.handler("", extensionContextFixture({ mode: "rpc", hasUI: true, ui: { notify: rpc.notify } }))));
       expect(rpc.openActivity).not.toHaveBeenCalled();
       expect(rpc.notify).toHaveBeenCalledWith(expect.any(String), "warning");
     }),

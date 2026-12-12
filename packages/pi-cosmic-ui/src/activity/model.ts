@@ -11,62 +11,49 @@ export type ActivityRow = ActivityItem & {
   readonly omittedChildren?: number;
 };
 export type ActivityAction = NonNullable<ActivityItem["actions"]>[number];
-export const isFinished = (item: Pick<ActivityItem, "status">): boolean =>
-  item.status === "done" || item.status === "failed" || item.status === "cancelled";
+export const isFinished = (item: Pick<ActivityItem, "status">): boolean => item.status === "done" || item.status === "failed" || item.status === "cancelled";
 export const COMPLETED_BRANCH_LIMIT = 128;
 const COMPLETED_TOTAL_LIMIT = 1024;
 const HISTORY_ROOT_LIMIT = 100;
 const endedAt = (row: ActivityRow) => row.endedAt ?? row.updatedAt ?? 0;
 
-export function resolveActivityOwnership(byKey: ReadonlyMap<string, ActivityRow>) {
+function resolveActivityOwnership(byKey: ReadonlyMap<string, ActivityRow>) {
   const parents = new Map<string, string>();
   const roots = new Map<string, string>();
   for (const row of byKey.values()) {
     const seen = new Set<string>();
     let cursor = row;
-    while (cursor.parent && !seen.has(cursor.key)) {
-      seen.add(cursor.key);
+    while (cursor.parent) {
       const owner = byKey.get(activityKey(cursor.parent.providerId, cursor.parent.itemId));
       if (!owner) break;
+      if (seen.has(cursor.key)) {
+        // All rows leading into a cycle become independent roots.
+        parents.delete(row.key);
+        cursor = row;
+        break;
+      }
+      if (cursor === row) parents.set(row.key, owner.key);
+      seen.add(cursor.key);
       cursor = owner;
     }
-    const cycle =
-      seen.has(cursor.key) &&
-      cursor.parent !== undefined &&
-      byKey.has(activityKey(cursor.parent.providerId, cursor.parent.itemId));
-    roots.set(row.key, cycle ? row.key : cursor.key);
-    if (!cycle && row.parent) {
-      const parent = activityKey(row.parent.providerId, row.parent.itemId);
-      if (byKey.has(parent)) parents.set(row.key, parent);
-    }
+    roots.set(row.key, cursor.key);
   }
   return { parents, roots };
 }
 
 type Ownership = ReturnType<typeof resolveActivityOwnership>;
 
-const retainedHistory = (row: ActivityRow) =>
-  row.retained === true && row.awaited === false && row.actions?.length === 0;
+const retainedHistory = (row: ActivityRow) => row.retained === true && row.awaited === false && row.actions?.length === 0;
 
 // Unchanged rows keep their identity, so frozen rows stay shared across publications.
-const withRetainedRows = (
-  previous: readonly ActivityRow[],
-  current: readonly ActivityRow[],
-): Map<string, ActivityRow> => {
+const withRetainedRows = (previous: readonly ActivityRow[], current: readonly ActivityRow[]): Map<string, ActivityRow> => {
   const next = new Map(Arr.map(current, (row) => [row.key, row] as const));
   for (const row of previous)
-    if (!next.has(row.key) && isFinished(row))
-      next.set(
-        row.key,
-        retainedHistory(row) ? row : { ...row, retained: true, actions: [], awaited: false },
-      );
+    if (!next.has(row.key) && isFinished(row)) next.set(row.key, retainedHistory(row) ? row : { ...row, retained: true, actions: [], awaited: false });
   return next;
 };
 
-const protectedActivityKeys = (
-  rows: readonly ActivityRow[],
-  parents: ReadonlyMap<string, string>,
-): Set<string> => {
+const protectedActivityKeys = (rows: readonly ActivityRow[], parents: ReadonlyMap<string, string>): Set<string> => {
   const protectedKeys = new Set<string>();
   for (const row of Arr.filter(rows, (value) => !isFinished(value) || value.awaited === true)) {
     let key: string | undefined = row.key;
@@ -78,11 +65,7 @@ const protectedActivityKeys = (
   return protectedKeys;
 };
 
-const keptWithinHistoryLimit = (
-  rows: readonly ActivityRow[],
-  { parents, roots }: Ownership,
-  protectedKeys: ReadonlySet<string>,
-): Set<string> => {
+const keptWithinHistoryLimit = (rows: readonly ActivityRow[], { parents, roots }: Ownership, protectedKeys: ReadonlySet<string>): Set<string> => {
   const history = Arr.filter(rows, (row) => !parents.has(row.key) && !protectedKeys.has(row.key));
   const evictionOrder = [
     ...Arr.reverse(Arr.filter(history, (row) => row.retained === true)),
@@ -91,15 +74,8 @@ const keptWithinHistoryLimit = (
       Order.mapInput(Order.Number, endedAt),
     ),
   ];
-  const evictedRoots = new Set(
-    Arr.map(
-      evictionOrder.slice(0, Math.max(0, history.length - HISTORY_ROOT_LIMIT)),
-      (row) => row.key,
-    ),
-  );
-  return new Set(
-    Arr.flatMap(rows, (row) => (evictedRoots.has(roots.get(row.key) ?? row.key) ? [] : [row.key])),
-  );
+  const evictedRoots = new Set(Arr.map(evictionOrder.slice(0, Math.max(0, history.length - HISTORY_ROOT_LIMIT)), (row) => row.key));
+  return new Set(Arr.flatMap(rows, (row) => (evictedRoots.has(roots.get(row.key) ?? row.key) ? [] : [row.key])));
 };
 
 const trimCompleted = (
@@ -123,22 +99,11 @@ const trimCompleted = (
     }
   }
   const omitted = new Map<string, number>();
-  const queue = Arr.filter(
-    rows,
-    (row) =>
-      keep.has(row.key) &&
-      isFinished(row) &&
-      !protectedKeys.has(row.key) &&
-      !childCounts.get(row.key),
-  );
+  const queue = Arr.filter(rows, (row) => keep.has(row.key) && isFinished(row) && !protectedKeys.has(row.key) && !childCounts.get(row.key));
   queue.sort((left, right) => endedAt(left) - endedAt(right));
   for (const row of queue) {
     const root = roots.get(row.key) ?? row.key;
-    if (
-      completed <= COMPLETED_TOTAL_LIMIT &&
-      (branchCounts.get(root) ?? 0) <= COMPLETED_BRANCH_LIMIT
-    )
-      continue;
+    if (completed <= COMPLETED_TOTAL_LIMIT && (branchCounts.get(root) ?? 0) <= COMPLETED_BRANCH_LIMIT) continue;
     keep.delete(row.key);
     completed--;
     branchCounts.set(root, (branchCounts.get(root) ?? 1) - 1);
@@ -147,17 +112,13 @@ const trimCompleted = (
     if (parent) {
       childCounts.set(parent, (childCounts.get(parent) ?? 1) - 1);
       const owner = byKey.get(parent);
-      if (owner && !childCounts.get(parent) && isFinished(owner) && !protectedKeys.has(parent))
-        queue.push(owner);
+      if (owner && !childCounts.get(parent) && isFinished(owner) && !protectedKeys.has(parent)) queue.push(owner);
     }
   }
   return omitted;
 };
 
-export function retainActivity(
-  previous: readonly ActivityRow[],
-  current: readonly ActivityRow[],
-): readonly ActivityRow[] {
+export function retainActivity(previous: readonly ActivityRow[], current: readonly ActivityRow[]): readonly ActivityRow[] {
   const old = new Map(Arr.map(previous, (row) => [row.key, row] as const));
   const next = withRetainedRows(previous, current);
   const rows = [...next.values()];
@@ -167,27 +128,15 @@ export function retainActivity(
   const omitted = trimCompleted(rows, next, keep, ownership, protectedKeys);
   return Arr.flatMap(rows, (row) => {
     if (!keep.has(row.key)) return [];
-    const omittedChildren = Math.max(
-      omitted.get(row.key) ?? 0,
-      old.get(row.key)?.omittedChildren ?? 0,
-    );
-    return [
-      omittedChildren > 0 && omittedChildren !== row.omittedChildren
-        ? { ...row, omittedChildren }
-        : row,
-    ];
+    const omittedChildren = Math.max(omitted.get(row.key) ?? 0, old.get(row.key)?.omittedChildren ?? 0);
+    return [omittedChildren > 0 && omittedChildren !== row.omittedChildren ? { ...row, omittedChildren } : row];
   });
 }
 
-interface ActivityOwnershipIndex {
-  readonly byKey: ReadonlyMap<string, ActivityRow>;
-  readonly parents: ReadonlyMap<string, string>;
-}
-
-// Published row arrays are immutable snapshots, and renderers ask for paths on every frame.
-const ownershipIndex = Fn.memoize((rows: readonly ActivityRow[]): ActivityOwnershipIndex => {
+// Published row arrays are immutable snapshots. Grouping and details share their index.
+export const ownershipIndex = Fn.memoize((rows: readonly ActivityRow[]) => {
   const byKey = new Map(Arr.map(rows, (row) => [row.key, row] as const));
-  return { byKey, parents: resolveActivityOwnership(byKey).parents };
+  return { byKey, ...resolveActivityOwnership(byKey) };
 });
 
 export function activityPath(rows: readonly ActivityRow[], key: string): readonly ActivityRow[] {

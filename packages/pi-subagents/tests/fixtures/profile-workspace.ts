@@ -6,48 +6,29 @@ import type { SessionProfileOverrideSeed } from "../../src/profiles/session-over
 import type { SubagentCommandActions } from "../../src/settings/controller.ts";
 import { ProfileDashboardComponent } from "../../src/settings/profile-dashboard-component.ts";
 import type { ProfileSettingsInspection } from "../../src/settings/profile-route-editor.ts";
-import {
-  ProfileWorkspaceComponent,
-  type ProfileWorkspaceOptions,
-} from "../../src/settings/profile-workspace.ts";
+import { ProfileWorkspaceComponent, type ProfileWorkspaceOptions } from "../../src/settings/profile-workspace.ts";
 import { profileSettingsInspection } from "./profile-settings-inspection.ts";
 import { profileCandidate } from "./profiles.ts";
 import * as Arr from "effect/Array";
 
-export const settleTurn = (): Promise<void> =>
-  Effect.runPromise(Effect.yieldNow.pipe(Effect.andThen(Effect.yieldNow)));
+export const settleTurn = (): Promise<void> => Effect.runPromise(Effect.yieldNow.pipe(Effect.andThen(Effect.yieldNow)));
 
 export const workspaceInspection = (seed?: SessionProfileOverrideSeed) =>
   profileSettingsInspection(
-    {
-      globalDocument: {
-        version: 6,
-        defaultProfileSet: "default",
-        profileSets: { default: { profiles: {} } },
-      },
-      projectTrusted: true,
-    },
+    { globalDocument: { version: 6, defaultProfileSet: "default", profileSets: { default: { profiles: {} } } }, projectTrusted: true },
     seed,
   );
 
-export const chooseFromPage = (
-  component: { readonly handleInput: (data: string) => void },
-  shortcut: string,
-  query: string,
-): void => {
+export const chooseFromPage = (component: { readonly handleInput: (data: string) => void }, shortcut: string, query: string): void => {
   for (const key of [shortcut, "/", ...Array.from(query), "\r"]) component.handleInput(key);
 };
 
 export const workspaceHarness = (
   overrides: Partial<ProfileWorkspaceOptions> = {},
-  initial: ReadonlyArray<ProfileCandidate> = [
-    profileCandidate("test/first"),
-    profileCandidate("test/second"),
-  ],
+  initial: ReadonlyArray<ProfileCandidate> = [profileCandidate("test/first"), profileCandidate("test/second")],
 ) => {
   let candidates = initial;
-  const inspection = () =>
-    workspaceInspection({ revision: 1, overrides: { reviewer: { candidates } } });
+  const inspection = () => workspaceInspection({ revision: 1, overrides: { reviewer: { candidates } } });
   const close = vi.fn();
   const saveSession = vi.fn();
   const saveDraft = vi.fn<ProfileWorkspaceOptions["saveDraft"]>((_target, _profile, draft) => {
@@ -55,12 +36,7 @@ export const workspaceHarness = (
     return Promise.resolve({ inspection: inspection() });
   });
   const loadModelPicker = vi.fn<ProfileWorkspaceOptions["loadModelPicker"]>(() => ({
-    choices: Arr.map(["test/first", "test/second", "test/changed"], (selector) => ({
-      provider: "test",
-      id: selector,
-      selector,
-      fastModes: [],
-    })),
+    choices: Arr.map(["test/first", "test/second", "test/changed"], (selector) => ({ provider: "test", id: selector, selector, fastModes: [] })),
   }));
   const component = new ProfileWorkspaceComponent({
     theme: plainTheme,
@@ -76,15 +52,7 @@ export const workspaceHarness = (
     availableModel: () => ({ supportedEfforts: ["low", "high"], fastModes: [] }),
     ...overrides,
   });
-  return {
-    component,
-    close,
-    saveSession,
-    saveDraft,
-    loadModelPicker,
-    candidates: () => candidates,
-    inspection,
-  };
+  return { component, close, saveSession, saveDraft, loadModelPicker, candidates: () => candidates, inspection };
 };
 
 /** A focused profile dashboard over `inspection`, with its editor opened on the current session. */
@@ -96,9 +64,7 @@ export const dashboardHarness = (options: {
   readonly workspace?: Partial<ProfileWorkspaceOptions>;
 }) => {
   const close = vi.fn();
-  const saveDraft = vi.fn<ProfileWorkspaceOptions["saveDraft"]>(() =>
-    Promise.resolve({ inspection: options.inspection }),
-  );
+  const saveDraft = vi.fn<ProfileWorkspaceOptions["saveDraft"]>(() => Promise.resolve({ inspection: options.inspection }));
   const component = new ProfileDashboardComponent({
     ctx: extensionContextFixture({ isProjectTrusted: options.trusted ?? (() => true) }),
     actions: options.actions,

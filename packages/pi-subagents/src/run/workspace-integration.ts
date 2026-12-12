@@ -9,17 +9,7 @@ import type { WorkspaceHandle } from "../workspace/model.ts";
 import { invalidRequest as invalid, type SubagentError } from "./errors.ts";
 import { isCleanupOwed } from "./internal.ts";
 import { isActiveRunState } from "./model.ts";
-import {
-  type HeldBinding,
-  integrationQuarantinedError,
-  isTreeInUse,
-  mapWorkspaceError,
-  overlaps,
-  recordWorkspaceOutcomeLocked,
-  revisionKnowledge,
-  settleBinding,
-  type WorkspaceControlContext,
-} from "./workspace-binding.ts";
+import * as Binding from "./workspace-binding.ts";
 
 export interface WorkspaceIntegrationOutcome {
   readonly workerRoot: string;
@@ -39,22 +29,18 @@ export interface WorkspaceIntegrationResult extends WorkspaceIntegrationOutcome 
 }
 
 /**
- * Integration and rollback both write the parent's files, so both refuse while a shared-checkout
- * writer is active or launching in the target and hold its writer-pool leases throughout. Their
- * exclusion of the target keeps this session's new runs out of it until they end.
+ * Integration and rollback both write the parent's files, so both refuse while a shared-checkout writer is active or launching in the target and hold its
+ * writer-pool leases throughout. Their exclusion of the target keeps this session's new runs out of it until they end.
  */
-export function integrationTarget(context: WorkspaceControlContext) {
+export function integrationTarget(context: Binding.WorkspaceControlContext) {
   const { records, writerLeases: leases, state, withLock } = context;
   /** Refuses while a shared-checkout writer of this session is active or launching in the target. */
   const requireIdleLocked = (sourceRoot: string): Effect.Effect<void, SubagentError> =>
     Effect.suspend(() => {
       // Worktree launches need no check: the engine orders their snapshots, queueing this
       // session's behind its operation gate and other sessions' behind the checkout's lock.
-      const overlapsTarget = (cwd: string) => overlaps(cwd, sourceRoot);
-      return Arr.some(
-        [...state.launchReservations],
-        (reservation) => reservation.sharedWriter && overlapsTarget(reservation.cwd),
-      ) ||
+      const overlapsTarget = (cwd: string) => Binding.overlaps(cwd, sourceRoot);
+      return Arr.some([...state.launchReservations], (reservation) => reservation.sharedWriter && overlapsTarget(reservation.cwd)) ||
         Arr.some(
           [...records.values()],
           (record) =>
@@ -63,36 +49,26 @@ export function integrationTarget(context: WorkspaceControlContext) {
             overlapsTarget(record.view.cwd) &&
             (isActiveRunState(record.view.state) || isCleanupOwed(record)),
         )
-        ? Effect.fail(
-            invalid(
-              "workspace_target_busy",
-              "A shared-checkout writer is still active or launching in the integration target.",
-            ),
-          )
+        ? Effect.fail(invalid("workspace_target_busy", "A shared-checkout writer is still active or launching in the integration target."))
         : Effect.void;
     });
   /**
-   * Runs `use`, uninterruptibly, holding the writer-pool leases on the source root and session
-   * directory, so no shared-checkout writer of another session edits the checkout meanwhile.
-   * `beforeRelease` runs once `use` ends, however it ends. A release that can't be confirmed
-   * quarantines integration and writer admission until restart.
+   * Runs `use`, uninterruptibly, holding the writer-pool leases on the source root and session directory, so no shared-checkout writer of another session edits
+   * the checkout meanwhile. `beforeRelease` runs once `use` ends, however it ends. A release that can't be confirmed quarantines integration and writer
+   * admission until restart.
    */
   const holdTarget = Effect.fn("SubagentWorkspace.holdTarget")(function* <A>(
     workspaceId: string,
     handle: WorkspaceHandle,
     use: Effect.Effect<A, SubagentError>,
     beforeRelease: Effect.Effect<void> = Effect.void,
-  ): Effect.fn.Return<
-    { readonly value: A; readonly leaseReleaseUnconfirmed: boolean },
-    SubagentError
-  > {
+  ): Effect.fn.Return<{ readonly value: A; readonly leaseReleaseUnconfirmed: boolean }, SubagentError> {
     const roots = yield* Effect.forEach([handle.sourceRoot, handle.sourceCwd], (cwd) =>
-      leases.canonicalize(cwd).pipe(Effect.mapError(mapWorkspaceError)),
+      leases.canonicalize(cwd).pipe(Effect.mapError(Binding.mapWorkspaceError)),
     );
     const sources = Arr.sort(
       [...new Map(Arr.map(roots, (cwd) => [cwd.digest, cwd] as const)).values()],
-      (left: CanonicalWriterCwd, right: CanonicalWriterCwd) =>
-        Fn.pipe(left.digest, Str.localeCompare(right.digest)),
+      (left: CanonicalWriterCwd, right: CanonicalWriterCwd) => Fn.pipe(left.digest, Str.localeCompare(right.digest)),
     );
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -106,17 +82,13 @@ export function integrationTarget(context: WorkspaceControlContext) {
                 .pipe(
                   Effect.mapError((error) =>
                     Predicate.isTagged(error, "WriterLeaseConflictError") && error.reason === "live"
-                      ? invalid(
-                          "workspace_target_busy",
-                          `A shared-checkout writer of another session holds the integration target.\n${error.message}`,
-                        )
-                      : mapWorkspaceError(error),
+                      ? invalid("workspace_target_busy", `A shared-checkout writer of another session holds the integration target.\n${error.message}`)
+                      : Binding.mapWorkspaceError(error),
                   ),
                 ),
             );
           yield* restore(Effect.void);
-          for (const lease of owned)
-            yield* leases.markSpawnStarted(lease).pipe(Effect.mapError(mapWorkspaceError));
+          for (const lease of owned) yield* leases.markSpawnStarted(lease).pipe(Effect.mapError(Binding.mapWorkspaceError));
           return yield* use;
         }).pipe(
           Effect.ensuring(
@@ -137,9 +109,9 @@ export function integrationTarget(context: WorkspaceControlContext) {
           ),
         );
         if (releaseFailed)
-          yield* Effect.logWarning(
-            "Integration lease release is unconfirmed. Further writer admission is blocked pending manual recovery.",
-          ).pipe(Effect.annotateLogs("workspaceId", workspaceId));
+          yield* Effect.logWarning("Integration lease release is unconfirmed. Further writer admission is blocked pending manual recovery.").pipe(
+            Effect.annotateLogs("workspaceId", workspaceId),
+          );
         return { value, leaseReleaseUnconfirmed: releaseFailed };
       }),
     );
@@ -148,19 +120,15 @@ export function integrationTarget(context: WorkspaceControlContext) {
 }
 
 /** Integration of an exact prepared pair, which apply composes; see `integrateHeld`. */
-export function workspaceIntegrationOperations(
-  context: WorkspaceControlContext,
-  publish: Effect.Effect<void>,
-) {
+export function workspaceIntegrationOperations(context: Binding.WorkspaceControlContext, publish: Effect.Effect<void>) {
   const { records, state, withLock, requireBinding, requireEngine, excludeTrees } = context;
   const checkout = integrationTarget(context);
   /**
-   * Integrates the exact prepared pair of a binding `held` keeps busy. Callers hold the operations
-   * permit. `beforeLocked` runs first in the claim under the run lock; the engine then integrates
-   * outside it, excluding the workspace's trees and the target checkout.
+   * Integrates the exact prepared pair of a binding `held` keeps busy. Callers hold the operations permit. `beforeLocked` runs first in the claim under the run
+   * lock; the engine then integrates outside it, excluding the workspace's trees and the target checkout.
    */
   const integrateHeld = Effect.fn("SubagentWorkspace.integrateHeld")(function* (
-    { binding, token }: HeldBinding,
+    { binding, token }: Binding.HeldBinding,
     caller: string,
     revisionId: string,
     preparationId: string,
@@ -168,19 +136,16 @@ export function workspaceIntegrationOperations(
   ): Effect.fn.Return<WorkspaceIntegrationResult, SubagentError> {
     const service = yield* requireEngine;
     const { workspaceId, ownerId, sourceRoot } = binding.handle;
-    const artifact = yield* service
-      .inspect({ workspaceId, ownerId })
-      .pipe(Effect.mapError(mapWorkspaceError));
+    const artifact = yield* service.inspect({ workspaceId, ownerId }).pipe(Effect.mapError(Binding.mapWorkspaceError));
     const { artifactRoot } = artifact.handle;
     return yield* excludeTrees(
       Effect.gen(function* () {
         yield* beforeLocked;
         yield* requireBinding(workspaceId, caller, token);
-        if (state.integrationQuarantined) return yield* integrationQuarantinedError();
+        if (state.integrationQuarantined) return yield* Binding.integrationQuarantinedError();
         yield* checkout.requireIdleLocked(sourceRoot);
-        const knowledge = revisionKnowledge(binding);
-        const recorded =
-          knowledge?.kind === "prepared" && knowledge.preparationId === preparationId;
+        const knowledge = Binding.revisionKnowledge(binding);
+        const recorded = knowledge?.kind === "prepared" && knowledge.preparationId === preparationId;
         if (
           !recorded ||
           !artifact.preparation ||
@@ -188,18 +153,11 @@ export function workspaceIntegrationOperations(
           artifact.preparation.revisionId !== revisionId ||
           artifact.revision?.revisionId !== revisionId
         )
-          return yield* invalid(
-            "workspace_preparation_stale",
-            "The tested integration preparation no longer matches this revision.",
-          );
+          return yield* invalid("workspace_preparation_stale", "The tested integration preparation no longer matches this revision.");
         return {
           exclusion: { artifactRoot, target: sourceRoot },
-          known: {
-            changedPaths: artifact.revision.changedPaths,
-            leftOutPaths: artifact.revision.uncapturedPaths ?? [],
-            preparedCwd: artifact.preparation.cwd,
-          },
-          retainTrees: isTreeInUse(records, state.launchReservations, artifactRoot),
+          known: { changedPaths: artifact.revision.changedPaths, leftOutPaths: artifact.revision.uncapturedPaths ?? [], preparedCwd: artifact.preparation.cwd },
+          retainTrees: Binding.isTreeInUse(records, state.launchReservations, artifactRoot),
         };
       }),
       ({ known, retainTrees }) =>
@@ -211,20 +169,13 @@ export function workspaceIntegrationOperations(
             Effect.gen(function* () {
               applying = true;
               const integration = yield* service
-                .integrate({
-                  workspaceId,
-                  ownerId,
-                  revisionId,
-                  preparationId,
-                  processCleanupConfirmed: true,
-                  retainTrees,
-                })
-                .pipe(Effect.mapError(mapWorkspaceError));
+                .integrate({ workspaceId, ownerId, revisionId, preparationId, processCleanupConfirmed: true, retainTrees })
+                .pipe(Effect.mapError(Binding.mapWorkspaceError));
               applying = false;
               yield* withLock(
                 Effect.suspend(() => {
-                  settleBinding(binding, { phase: "finished", outcome: "integrated" });
-                  recordWorkspaceOutcomeLocked(binding, { status: "integrated" });
+                  Binding.settleBinding(binding, { phase: "finished", outcome: "integrated" });
+                  Binding.recordWorkspaceOutcomeLocked(binding, { status: "integrated" });
                   return publish;
                 }),
               );
@@ -237,12 +188,11 @@ export function workspaceIntegrationOperations(
                 Effect.sync(() => {
                   if (Option.isNone(current)) {
                     state.integrationQuarantined = true;
-                    settleBinding(binding, { phase: "finished", outcome: "unknown" });
+                    Binding.settleBinding(binding, { phase: "finished", outcome: "unknown" });
                     return;
                   }
                   // Only discard, which rolls the touched files back, may follow.
-                  if (current.value.status === "integrating")
-                    settleBinding(binding, { phase: "stopped-integration" });
+                  if (current.value.status === "integrating") Binding.settleBinding(binding, { phase: "stopped-integration" });
                 }),
               );
             }),

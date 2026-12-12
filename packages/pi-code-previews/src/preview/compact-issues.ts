@@ -4,12 +4,7 @@ import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import {
-  clipToWidth,
-  managerNoticeColor,
-  managerNoticeGlyph,
-  wrapFacts,
-} from "pi-cosmic-ui/manager";
+import { clipToWidth, managerNoticeColor, managerNoticeGlyph, wrapFacts } from "pi-cosmic-ui/manager";
 import { paintFacts } from "pi-cosmic-ui/tool";
 import { compactIssueSeverity, type CompactIssue } from "../tools/compact-issues";
 import type { CompactDetail } from "../tools/compact-summary";
@@ -18,23 +13,16 @@ import { compactPlainText, compactSingleLine } from "./compact-row";
 const sentence = (text: string) => Fn.pipe(compactSingleLine(text), Str.replace(/\.$/u, ""));
 
 /**
- * Whether text says exactly what one of the issues says, apart from spacing and a final period.
- * Expansion omits such text, an error section included, because the issue already shows it.
+ * Whether text says exactly what one of the issues says, apart from spacing and a final period. Expansion omits such text, an error section included, because
+ * the issue already shows it.
  */
-export function repeatsIssueMessage(
-  text: string,
-  issues: readonly Pick<CompactIssue, "message">[] | undefined,
-): boolean {
+export function repeatsIssueMessage(text: string, issues: readonly Pick<CompactIssue, "message">[] | undefined): boolean {
   const said = sentence(text);
   return said !== "" && Arr.some(issues ?? [], (issue) => sentence(issue.message) === said);
 }
 
 /** Labeled plain facts beneath an expanded child call, such as its registered name. */
-export function renderCompactDetails(
-  details: readonly CompactDetail[] | undefined,
-  theme: Pick<Theme, "fg">,
-  width: number,
-): string[] {
+export function renderCompactDetails(details: readonly CompactDetail[] | undefined, theme: Pick<Theme, "fg">, width: number): string[] {
   if (!details?.length || width <= 0) return [];
   return Arr.flatMap(details, ({ label, text, verbatim }) => {
     const value = Str.trim(compactPlainText(text));
@@ -42,10 +30,7 @@ export function renderCompactDetails(
     const first = `  ${theme.fg("muted", compactSingleLine(label))} `;
     const pad = Fn.pipe(" ", Str.repeat(visibleWidth(first)));
     return Arr.flatMap(Str.split(value, "\n"), (line, index) =>
-      wrapHanging(line, width, index === 0 ? first : pad, pad, 8, {
-        style: (row) => theme.fg("toolOutput", row),
-        verbatim: verbatim === true,
-      }),
+      wrapHanging(line, width, index === 0 ? first : pad, pad, 8, { style: (row) => theme.fg("toolOutput", row), verbatim: verbatim === true }),
     );
   });
 }
@@ -61,9 +46,8 @@ export interface HangingWrap {
 }
 
 /**
- * Plain `text` wrapped as Details wrap it, with `first` before its first row and `rest` before the
- * others: between whole `·` facts, then between words, and a long path after its last `/` before
- * inside its file name. Narrower than `minimum` beside `first`, rows drop both leads.
+ * Plain `text` wrapped as Details wrap it, with `first` before its first row and `rest` before the others: between whole `·` facts, then between words, and a
+ * long path after its last `/` before inside its file name. Narrower than `minimum` beside `first`, rows drop both leads.
  */
 export function wrapHanging(
   text: string,
@@ -77,11 +61,7 @@ export function wrapHanging(
   const room = Math.max(1, width - indent);
   const rows = verbatim ? wrapTextWithAnsi(text, room) : wrapFacts(text, room, hang);
   return Arr.map(rows.length > 0 ? rows : [""], (line, index) =>
-    clipToWidth(
-      `${indent ? (index === 0 ? first : rest) : ""}${line === "" ? "" : style(line)}`,
-      width,
-      "",
-    ),
+    clipToWidth(`${indent ? (index === 0 ? first : rest) : ""}${line === "" ? "" : style(line)}`, width, ""),
   );
 }
 
@@ -93,10 +73,7 @@ export function compactIssueText(
   const primary = findOrUndefined(issues, (issue) => issue.severity === severity);
   if (!primary) return undefined;
   const others = Arr.filter(issues, (issue) => issue.severity !== "info").length - 1;
-  return {
-    text: `${compactSingleLine(primary.message)}${others > 0 ? ` (+${others})` : ""}`,
-    color: managerNoticeColor(primary.severity),
-  };
+  return { text: `${compactSingleLine(primary.message)}${others > 0 ? ` (+${others})` : ""}`, color: managerNoticeColor(primary.severity) };
 }
 
 const DETAIL_HANG = "  ";
@@ -115,22 +92,14 @@ export function renderCompactIssues(
     if (!message) return [];
     const color = managerNoticeColor(issue.severity);
     const prefix = `${indent}${managerNoticeGlyph(issue.severity)} `;
-    const pad = Fn.pipe(
-      " ",
-      Str.repeat(width - visibleWidth(prefix) >= 2 ? visibleWidth(prefix) : 0),
-    );
-    const rows = wrapHanging(message, width, theme.fg(color, prefix), pad, 2, {
-      style: (row) => theme.fg(color, row),
-    });
+    const pad = Fn.pipe(" ", Str.repeat(width - visibleWidth(prefix) >= 2 ? visibleWidth(prefix) : 0));
+    const rows = wrapHanging(message, width, theme.fg(color, prefix), pad, 2, { style: (row) => theme.fg(color, row) });
     // Detail that only repeats the message adds nothing: the message already shows those words.
     if (!expanded || !issue.detail || repeatsIssueMessage(issue.detail, [issue])) return rows;
     // A detail line's continuation hangs, so it reads apart from the next detail line.
     return rows.concat(
       Arr.flatMap(Str.split(compactPlainText(issue.detail), "\n"), (line) =>
-        wrapHanging(line, width, pad, pad, 0, {
-          style: (row) => paintFacts(theme, row, "dim"),
-          hang: DETAIL_HANG,
-        }),
+        wrapHanging(line, width, pad, pad, 0, { style: (row) => paintFacts(theme, row, "dim"), hang: DETAIL_HANG }),
       ),
     );
   });

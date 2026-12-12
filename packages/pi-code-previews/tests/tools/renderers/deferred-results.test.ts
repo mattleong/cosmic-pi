@@ -4,10 +4,7 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { afterEach, beforeEach, test } from "vitest";
 import { applyPresentationSettings, createToolPresentationHarness } from "../../../testing";
-import {
-  clearCodePreviewSessionCapability,
-  installCodePreviewSessionCapability,
-} from "../../../src/application/capability";
+import { clearCodePreviewSessionCapability, installCodePreviewSessionCapability } from "../../../src/application/capability";
 import { builtinRenderers, textResult } from "../../support/render";
 import { inertCapability } from "../../support/renderer-host";
 
@@ -36,18 +33,8 @@ const lines = (line: (index: number) => string) =>
   );
 
 for (const { name, args, output, last } of [
-  {
-    name: "read",
-    args: { path: "/project/a.txt" },
-    output: lines((index) => `line ${index}`),
-    last: "line 999",
-  },
-  {
-    name: "grep",
-    args: { pattern: "match", path: "/project" },
-    output: lines((index) => `a.txt:${index + 1}: match ${index}`),
-    last: "match 999",
-  },
+  { name: "read", args: { path: "/project/a.txt" }, output: lines((index) => `line ${index}`), last: "line 999" },
+  { name: "grep", args: { pattern: "match", path: "/project" }, output: lines((index) => `a.txt:${index + 1}: match ${index}`), last: "match 999" },
 ] as const)
   test(`a large expanded ${name} result draws after deferred work while its collapsed preview draws at once`, () => {
     const renderers = builtinRenderers(name);
@@ -80,9 +67,7 @@ for (const style of ["preview", "compact"] as const)
     {
       name: "write",
       args: { path, content },
-      result: textResult("Successfully wrote to a.txt", {
-        codePreviewBeforeWrite: { kind: "content", content: previous },
-      }),
+      result: textResult("Successfully wrote to a.txt", { codePreviewBeforeWrite: { kind: "content", content: previous } }),
     },
   ] as const)
     test(`a large expanded ${name} diff in ${style} draws after deferred work and reaches idle`, () => {

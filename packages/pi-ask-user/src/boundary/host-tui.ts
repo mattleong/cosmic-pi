@@ -55,8 +55,7 @@ export const askUserTuiHost =
             create: ({ tui, theme, keybindings, getHeight, finish }) => {
               // Reading settings takes file locks, so wait until the editor key is first pressed.
               let command: { readonly value: string | undefined } | undefined;
-              const editorCommand = () =>
-                (command ??= { value: readExternalEditorCommand(ctx) }).value;
+              const editorCommand = () => (command ??= { value: readExternalEditorCommand(ctx) }).value;
               const dialog = new AskUserDialog({
                 tui,
                 theme,
@@ -95,16 +94,8 @@ export const askUserTuiHost =
             },
           });
         }).pipe(Effect.scoped);
-        const retrying = (gate?.awaitOpen ?? Effect.void).pipe(
-          Effect.andThen(open),
-          Effect.retry({ while: (error) => error.reason === "blocked" }),
-        );
+        const retrying = (gate?.awaitOpen ?? Effect.void).pipe(Effect.andThen(open), Effect.retry({ while: (error) => error.reason === "blocked" }));
         return queued ? retrying : open;
       }),
-      Effect.mapError(() =>
-        AskUserHostError.make({
-          operation: "render",
-          message: "Couldn't show the questionnaire.",
-        }),
-      ),
+      Effect.mapError(() => AskUserHostError.make({ operation: "render", message: "Couldn't show the questionnaire." })),
     );

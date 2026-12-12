@@ -9,10 +9,7 @@ import type { DoctorCheck } from "../src/application/doctor.ts";
 import { showDoctorReport } from "../src/settings/doctor-report.ts";
 
 const healthy: ReadonlyArray<DoctorCheck> = [{ label: "Pi", status: "ok", detail: "1.5.0" }];
-const degraded: ReadonlyArray<DoctorCheck> = [
-  ...healthy,
-  { label: "Git", status: "warning", detail: "too old for isolated writers" },
-];
+const degraded: ReadonlyArray<DoctorCheck> = [...healthy, { label: "Git", status: "warning", detail: "too old for isolated writers" }];
 
 describe("/subagents doctor report", () => {
   it.effect("falls back to a notice whose level reflects the checks outside a terminal", () =>

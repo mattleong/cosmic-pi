@@ -12,9 +12,8 @@ interface TakenReport {
 }
 
 /**
- * What routing and delivery share about where notices go: the root's retirement, after which
- * every notice goes to the root session, and the reports each ancestor run took during its open
- * assignment, which it hands on unless that assignment completes. Changed only under the run lock.
+ * What routing and delivery share about where notices go: the root's retirement, after which every notice goes to the root session, and the reports each
+ * ancestor run took during its open assignment, which it hands on unless that assignment completes. Changed only under the run lock.
  */
 export function notificationHandoff(records: ReadonlyMap<string, RunRecord>) {
   const retirement = Deferred.makeUnsafe<void>();
@@ -30,10 +29,7 @@ export function notificationHandoff(records: ReadonlyMap<string, RunRecord>) {
     if (records.get(source.view.id) !== source) return false;
     const current = source.completionGenerations.get(completion.generation);
     if (current !== undefined && current !== completion) return false;
-    source.completionGenerations.set(completion.generation, {
-      ...completion,
-      handOns: (completion.handOns ?? 0) + 1,
-    });
+    source.completionGenerations.set(completion.generation, { ...completion, handOns: (completion.handOns ?? 0) + 1 });
     return true;
   };
 
@@ -48,19 +44,14 @@ export function notificationHandoff(records: ReadonlyMap<string, RunRecord>) {
     retired: Deferred.await(retirement),
     isRetiring,
     /**
-     * Records that `recipient` took a report while its turn input was admitted, so no settlement
-     * of it came between. A recipient that already stopped taking notices, or a retiring root,
-     * hands it on at once.
+     * Records that `recipient` took a report while its turn input was admitted, so no settlement of it came between. A recipient that already stopped taking
+     * notices, or a retiring root, hands it on at once.
      */
     takeReportLocked: (recipient: RunRecord, sourceRunId: string, generation: number): void => {
       const source = records.get(sourceRunId);
       const completion = source?.completionGenerations.get(generation);
       if (!source || !completion) return;
-      if (
-        isRetiring() ||
-        records.get(recipient.view.id) !== recipient ||
-        !keepsTakingNotifications(recipient)
-      ) {
+      if (isRetiring() || records.get(recipient.view.id) !== recipient || !keepsTakingNotifications(recipient)) {
         handOnLocked({ source, completion });
         return;
       }
@@ -75,27 +66,21 @@ export function notificationHandoff(records: ReadonlyMap<string, RunRecord>) {
         if (!oldest.done) taken.delete(oldest.value);
       }
     },
-    /**
-     * Forgets every run's take of a report an await or start result consumed, so no hand-on
-     * repeats it.
-     */
+    /** Forgets every run's take of a report an await or start result consumed, so no hand-on repeats it. */
     forgetReportLocked: (sourceRunId: string, generation: number): void => {
       const key = completionNotificationKey(sourceRunId, generation);
       for (const taken of takenReports.values()) taken.delete(key);
     },
     /**
-     * Ends `runId`'s open assignment: one that completed keeps the reports it took as delivered;
-     * otherwise they are handed on. Returns whether any report was queued again.
+     * Ends `runId`'s open assignment: one that completed keeps the reports it took as delivered; otherwise they are handed on. Returns whether any report was
+     * queued again.
      */
     endAssignmentLocked: (runId: string, completed: boolean): boolean => {
       const taken = takenReports.get(runId);
       takenReports.delete(runId);
       return !completed && taken !== undefined && handOnAllLocked(taken.values());
     },
-    /**
-     * Starts the root's retirement: every run that took a report is about to stop, so each goes to
-     * the root. Returns whether any report was queued again.
-     */
+    /** Starts the root's retirement: every run that took a report is about to stop, so each goes to the root. Returns whether any report was queued again. */
     retireLocked: (): boolean => {
       Deferred.doneUnsafe(retirement, Effect.void);
       const taken = [...takenReports.values()];

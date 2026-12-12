@@ -6,76 +6,40 @@ import type { CompactIssue } from "pi-code-previews";
 import { issueMessageStyleProblems } from "pi-code-previews/testing";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { BACKGROUND_TASK_FIELD_BOUNDS } from "../src/task/bounds.ts";
-import {
-  projectBackgroundTaskCompactSummary,
-  taskNoticeSummary,
-} from "../src/ui/compact-summary.ts";
+import { projectBackgroundTaskCompactSummary, taskNoticeSummary } from "../src/ui/compact-summary.ts";
 import type { BackgroundTaskToolInput } from "../src/tools/schema.ts";
 
 type Input = Parameters<typeof projectBackgroundTaskCompactSummary>[0];
-const snapshot = {
-  id: "task-0000000001",
-  command: "test",
-  cwd: "/tmp",
-  state: "running",
-  startedAt: 1,
-  logCursor: 10,
-  droppedLogBytes: 0,
-};
+const snapshot = { id: "task-0000000001", command: "test", cwd: "/tmp", state: "running", startedAt: 1, logCursor: 10, droppedLogBytes: 0 };
 const cursors = { nextCursor: 10, earliestAvailableCursor: 0, droppedBytes: 0 };
-type Cursors = Partial<
-  typeof cursors & { readonly skipped: { readonly bytes: number; readonly atLeast?: true } }
->;
-type Snapshot = typeof snapshot & {
-  readonly exitCode?: number | null;
-  readonly name?: string;
-  readonly failureCause?: string;
-};
+type Cursors = Partial<typeof cursors & { readonly skipped: { readonly bytes: number; readonly atLeast?: true } }>;
+type Snapshot = typeof snapshot & { readonly exitCode?: number | null; readonly name?: string; readonly failureCause?: string };
 const project = (
   details: NonNullable<Input["result"]>["details"],
   action: BackgroundTaskToolInput["action"] = "status",
   args: Partial<BackgroundTaskToolInput> = {},
   phase: Input["phase"] = "settled",
-) =>
-  projectBackgroundTaskCompactSummary({
-    phase,
-    args: { ...args, action },
-    result: { details },
-    isError: false,
-  });
+) => projectBackgroundTaskCompactSummary({ phase, args: { ...args, action }, result: { details }, isError: false });
 const logs = (state = "running", fields: Cursors = {}, omitted?: "earlier" | "later") => ({
   action: "logs" as const,
   logs: { id: snapshot.id, state, ...cursors, ...fields },
   task: { command: snapshot.command },
-  ...(omitted && {
-    truncation: { omitted, omittedBytes: 30_000, resumeAfterCursor: 7, cutBytes: 2_048 },
-  }),
+  ...(omitted && { truncation: { omitted, omittedBytes: 30_000, resumeAfterCursor: 7, cutBytes: 2_048 } }),
 });
 const wait = (
   outcome: string,
   waitSnapshot: Snapshot = snapshot,
-  fields: Cursors & {
-    readonly id?: string;
-    readonly matchCursor?: number;
-    readonly matchedText?: string;
-  } = {},
+  fields: Cursors & { readonly id?: string; readonly matchCursor?: number; readonly matchedText?: string } = {},
   appliedWaitSeconds = 30,
-) => ({
-  action: "wait" as const,
-  wait: { id: snapshot.id, snapshot: waitSnapshot, outcome, ...cursors, ...fields },
-  appliedWaitSeconds,
-});
+) => ({ action: "wait" as const, wait: { id: snapshot.id, snapshot: waitSnapshot, outcome, ...cursors, ...fields }, appliedWaitSeconds });
 type Summary = ReturnType<typeof project>;
-const find = (summary: Summary, code: string): CompactIssue | undefined =>
-  findOrUndefined(summary?.issues ?? [], (issue) => issue.code === code);
+const find = (summary: Summary, code: string): CompactIssue | undefined => findOrUndefined(summary?.issues ?? [], (issue) => issue.code === code);
 
 describe("background task compact semantics", () => {
   it("bounds the call subject of a maximum-size command to the display limit", () => {
     const command = Fn.pipe("x", Str.repeat(BACKGROUND_TASK_FIELD_BOUNDS.maxCommandBytes));
     const summary = project({}, "start", { command }, "running");
-    expect(summary?.subject?.length).toBeLessThanOrEqual(
-      BACKGROUND_TASK_FIELD_BOUNDS.maxCommandDisplayChars,
-    );
+    expect(summary?.subject?.length).toBeLessThanOrEqual(BACKGROUND_TASK_FIELD_BOUNDS.maxCommandDisplayChars);
   });
 
   it("declines missing, malformed and unrelated details rather than inventing success", () => {
@@ -133,10 +97,7 @@ describe("background task compact semantics", () => {
 
   it("states a failing exit code with its cause, or what the code means", () => {
     const message = (fields: Partial<Snapshot>) =>
-      find(
-        project({ action: "status", snapshot: { ...snapshot, ...fields } }),
-        `${snapshot.id}:exit-code`,
-      )?.message;
+      find(project({ action: "status", snapshot: { ...snapshot, ...fields } }), `${snapshot.id}:exit-code`)?.message;
     const caused = message({ state: "exited", exitCode: 2, failureCause: "missing semicolon" });
     expect(caused).toMatch(/\b2\b.*missing semicolon/u);
     expect(caused).not.toMatch(/Exited with code/u);
@@ -157,13 +118,7 @@ describe("background task compact semantics", () => {
     const summaries = [
       ...Arr.map(snapshots, (value) => project({ action: "status", snapshot: value })),
       project(
-        {
-          action: "list",
-          tasks: Arr.map(snapshots, (value, index) => ({
-            ...value,
-            id: `task-${Fn.pipe(`${index}`, Str.padStart(10, "0"))}`,
-          })),
-        },
+        { action: "list", tasks: Arr.map(snapshots, (value, index) => ({ ...value, id: `task-${Fn.pipe(`${index}`, Str.padStart(10, "0"))}` })) },
         "list",
       ),
       project(logs("failed", {}, "later"), "logs"),
@@ -171,45 +126,17 @@ describe("background task compact semantics", () => {
       project(logs("timed_out"), "logs"),
       project(logs("running", { droppedBytes: 18_432, skipped: { bytes: 18_432 } }), "logs"),
       project(logs("running", { skipped: { bytes: 4_096, atLeast: true } }), "logs"),
-      project(wait("timeout", snapshot, { skipped: { bytes: 2_048 } }), "wait", {
-        until: "output",
-        contains: "ready in",
-        afterCursor: 3,
-      }),
-      project(wait("timeout", snapshot), "wait", {
-        until: "output",
-        contains: "ready in",
-        waitSeconds: 120,
-      }),
+      project(wait("timeout", snapshot, { skipped: { bytes: 2_048 } }), "wait", { until: "output", contains: "ready in", afterCursor: 3 }),
+      project(wait("timeout", snapshot), "wait", { until: "output", contains: "ready in", waitSeconds: 120 }),
       project(wait("timeout", snapshot, {}, 0), "wait"),
-      project(wait("timeout", snapshot), "wait", {
-        until: "output",
-        contains: ["ready in", "error", "EADDRINUSE"],
-      }),
-      project(wait("completed", { ...snapshot, state: "exited", exitCode: 0 }), "wait", {
-        until: "output",
-        contains: ["ready", "listening"],
-      }),
-      project(
-        wait("completed", {
-          ...snapshot,
-          state: "failed",
-          exitCode: 1,
-          failureCause: "FAIL tests/auth.test.ts > adds",
-        }),
-        "wait",
-      ),
+      project(wait("timeout", snapshot), "wait", { until: "output", contains: ["ready in", "error", "EADDRINUSE"] }),
+      project(wait("completed", { ...snapshot, state: "exited", exitCode: 0 }), "wait", { until: "output", contains: ["ready", "listening"] }),
+      project(wait("completed", { ...snapshot, state: "failed", exitCode: 1, failureCause: "FAIL tests/auth.test.ts > adds" }), "wait"),
     ];
     const issues = Arr.flatMap(summaries, (summary) => summary?.issues ?? []);
     expect(issues.length).toBeGreaterThan(snapshots.length);
     for (const { message } of issues)
-      expect({
-        message,
-        problems: issueMessageStyleProblems(message, { forbidden: ["task-0000000001"] }),
-      }).toEqual({
-        message,
-        problems: [],
-      });
+      expect({ message, problems: issueMessageStyleProblems(message, { forbidden: ["task-0000000001"] }) }).toEqual({ message, problems: [] });
   });
 });
 
@@ -228,11 +155,7 @@ describe("background task row outcomes", () => {
     ["a stopped task's status", { action: "status", snapshot: stopped }, "returned"],
     ["a failed task's status", { action: "status", snapshot: failed }, "returned"],
     ["a confirmed stop", { action: "stop", snapshot: stopped, alreadyFinished: false }, "success"],
-    [
-      "a stop of a finished task",
-      { action: "stop", snapshot: failed, alreadyFinished: true },
-      "returned",
-    ],
+    ["a stop of a finished task", { action: "stop", snapshot: failed, alreadyFinished: true }, "returned"],
     ["a stop of every task", { action: "stop_all", tasks: [stopped, stopped] }, "success"],
     ["a list of running tasks", { action: "list", tasks: [snapshot] }, "returned"],
     ["a list of finished tasks", { action: "list", tasks: [exited] }, "success"],
@@ -257,16 +180,10 @@ describe("background task row outcomes", () => {
     const quiet = [
       project({ action: "status", snapshot: evicting }),
       project({ action: "list", tasks: [evicting] }, "list"),
-      project(
-        { action: "stop", snapshot: { ...evicting, ...stopped }, alreadyFinished: false },
-        "stop",
-      ),
+      project({ action: "stop", snapshot: { ...evicting, ...stopped }, alreadyFinished: false }, "stop"),
       project(logs("running", evicted), "logs"),
       project(wait("completed", { ...evicting, ...exited }, evicted), "wait"),
-      project(wait("matched", evicting, { ...evicted, matchCursor: 90 }), "wait", {
-        until: "output",
-        contains: "ready",
-      }),
+      project(wait("matched", evicting, { ...evicted, matchCursor: 90 }), "wait", { until: "output", contains: "ready" }),
       taskNoticeSummary({ ...evicting, state: "exited", exitCode: 0, endedAt: 2 }),
     ];
     // Routine eviction is at most expanded-only information, never a warning.
@@ -274,23 +191,14 @@ describe("background task row outcomes", () => {
       expect(Arr.filter(summary?.issues ?? [], (entry) => entry.severity !== "info")).toEqual([]);
       expect(summary?.outcome).not.toBe("warning");
     }
-    expect(
-      find(project({ action: "status", snapshot: evicting }), "task-0000000001:output-discarded")
-        ?.severity,
-    ).toBe("info");
-    expect(
-      find(project(wait("timeout", evicting, evicted), "wait"), "task-0000000001:log-loss"),
-    ).toBeUndefined();
+    expect(find(project({ action: "status", snapshot: evicting }), "task-0000000001:output-discarded")?.severity).toBe("info");
+    expect(find(project(wait("timeout", evicting, evicted), "wait"), "task-0000000001:log-loss")).toBeUndefined();
 
     const missed = { ...evicted, skipped: { bytes: 4_096 } };
     const read = project(logs("running", missed), "logs");
     expect(find(read, "task-0000000001:log-loss")?.severity).toBe("warning");
     expect(read?.outcome).toBe("warning");
-    const scan = project(wait("timeout", snapshot, missed), "wait", {
-      until: "output",
-      contains: "ready",
-      afterCursor: 3,
-    });
+    const scan = project(wait("timeout", snapshot, missed), "wait", { until: "output", contains: "ready", afterCursor: 3 });
     expect(find(scan, "task-0000000001:log-loss")?.severity).toBe("warning");
   });
 
@@ -306,10 +214,7 @@ describe("background task row outcomes", () => {
       { ...failed, id: "task-0000000001", name: "BuildError" },
       { ...failed, id: "task-0000000002", name: "TypeError: lint" },
     ];
-    const messages = Arr.map(
-      project({ action: "stop_all", tasks }, "stop_all")?.issues ?? [],
-      (issue) => issue.message,
-    );
+    const messages = Arr.map(project({ action: "stop_all", tasks }, "stop_all")?.issues ?? [], (issue) => issue.message);
     // A listing leaves each task's issues to its expanded Tasks section.
     expect(project({ action: "list", tasks }, "list")?.issues).toEqual([]);
     expect(messages).toHaveLength(2);
@@ -319,14 +224,7 @@ describe("background task row outcomes", () => {
   });
 
   it("explains a capped wait only in expanded detail", () => {
-    const issueFor = (waitSeconds: number) =>
-      find(
-        project(wait("timeout", snapshot), "wait", {
-          until: "exit",
-          waitSeconds,
-        }),
-        "task-0000000001:wait-timeout",
-      );
+    const issueFor = (waitSeconds: number) => find(project(wait("timeout", snapshot), "wait", { until: "exit", waitSeconds }), "task-0000000001:wait-timeout");
     const capped = issueFor(120);
     const exact = issueFor(30);
     expect(capped?.message).toBe(exact?.message);
@@ -337,17 +235,13 @@ describe("background task row outcomes", () => {
 
 // Strictly narrower each time, widest first.
 const narrowsEachTime = (alternatives: ReadonlyArray<string>) =>
-  Arr.every(
-    Arr.drop(alternatives, 1),
-    (text, index) => text.length < (alternatives[index]?.length ?? 0),
-  );
+  Arr.every(Arr.drop(alternatives, 1), (text, index) => text.length < (alternatives[index]?.length ?? 0));
 
 describe("background task heading facts", () => {
   const failed = { ...snapshot, state: "failed", exitCode: 1, endedAt: 2 };
 
   it("counts listed tasks by state only where their states differ, unless all failed", () => {
-    const first = (tasks: ReadonlyArray<typeof snapshot>) =>
-      project({ action: "list", tasks }, "list")?.counters?.[0];
+    const first = (tasks: ReadonlyArray<typeof snapshot>) => project({ action: "list", tasks }, "list")?.counters?.[0];
     const running = { ...snapshot, id: "task-0000000002" };
     expect(first([snapshot, running])).toBe("2 tasks");
     expect(first([snapshot, failed])).toMatch(/1 running.*1 failed/u);
@@ -362,27 +256,18 @@ describe("background task heading facts", () => {
     expect(narrowsEachTime(counters)).toBe(true);
     expect(counters.length).toBeGreaterThanOrEqual(3);
     // Every alternative but the bare total still reports the three failures.
-    expect(
-      Arr.every(counters.slice(0, -1), (entry) => Fn.pipe(entry, Str.includes("3 failed"))),
-    ).toBe(true);
+    expect(Arr.every(counters.slice(0, -1), (entry) => Fn.pipe(entry, Str.includes("3 failed")))).toBe(true);
     expect(counters.at(-1)).not.toContain("failed");
     // Narrower, the failures outlast the active work.
     const failuresOnly = Arr.filter(
       counters,
-      (entry) =>
-        Fn.pipe(entry, Str.includes("3 failed")) &&
-        !Fn.pipe(entry, Str.includes("active")) &&
-        !Fn.pipe(entry, Str.includes("running")),
+      (entry) => Fn.pipe(entry, Str.includes("3 failed")) && !Fn.pipe(entry, Str.includes("active")) && !Fn.pipe(entry, Str.includes("running")),
     );
     expect(failuresOnly).not.toHaveLength(0);
   });
 
   it("offers a matched wait narrower alternatives that all still say the output was found", () => {
-    const matched = project(
-      wait("matched", snapshot, { matchCursor: 4, matchedText: "Local:" }),
-      "wait",
-      { until: "output", contains: ["error", "Local:"] },
-    );
+    const matched = project(wait("matched", snapshot, { matchCursor: 4, matchedText: "Local:" }), "wait", { until: "output", contains: ["error", "Local:"] });
     const counters = matched?.counters ?? [];
     expect(counters.length).toBeGreaterThanOrEqual(3);
     expect(narrowsEachTime(counters)).toBe(true);

@@ -15,9 +15,8 @@ interface Container {
 type Expectation = "value" | "element-or-end" | "key" | "key-or-end" | "separator";
 
 /**
- * Reads the string and boolean leaves that a truncated JSON document exposes before it was cut,
- * keyed by dotted path such as `message.content.0.tool_use_id`. Scanning stops at the first
- * incomplete or invalid token, so a leaf is reported only when its whole value is present.
+ * Reads the string and boolean leaves that a truncated JSON document exposes before it was cut, keyed by dotted path such as `message.content.0.tool_use_id`.
+ * Scanning stops at the first incomplete or invalid token, so a leaf is reported only when its whole value is present.
  */
 export const jsonPrefixScalars = (text: string): ReadonlyMap<string, JsonPrefixScalar> => {
   const scalars = new Map<string, JsonPrefixScalar>();

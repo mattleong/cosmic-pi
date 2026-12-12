@@ -2,12 +2,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { describe, expect, it } from "vitest";
-import {
-  childCommand,
-  parseParentReference,
-  promptProblem,
-  type ChildLaunch,
-} from "../src/launch.ts";
+import { childCommand, parseParentReference, promptProblem, type ChildLaunch } from "../src/launch.ts";
 
 const PARENT = { id: "019fd4cd-4c88-7564-8b67-3b917b42df51", path: "/sessions/parent.jsonl" };
 
@@ -22,8 +17,7 @@ const launch = (overrides: Partial<ChildLaunch> = {}): ChildLaunch => ({
   ...overrides,
 });
 
-const piArgs = (command: ReturnType<typeof childCommand>) =>
-  command.argv.slice(command.argv.indexOf("pi"));
+const piArgs = (command: ReturnType<typeof childCommand>) => command.argv.slice(command.argv.indexOf("pi"));
 
 describe("child command", () => {
   it("runs Pi through an interactive POSIX shell without reparsing arguments", () => {
@@ -42,14 +36,7 @@ describe("child command", () => {
   });
 
   it("starts an unsaved session with the inherited model, thinking level, and parent", () => {
-    const args = piArgs(
-      childCommand(
-        launch({
-          model: { provider: "anthropic", id: "claude-opus-5-5" },
-          thinkingLevel: "high",
-        }),
-      ),
-    );
+    const args = piArgs(childCommand(launch({ model: { provider: "anthropic", id: "claude-opus-5-5" }, thinkingLevel: "high" })));
     expect(args).toContain("--no-session");
     expect(Arr.join(args, " ")).toContain("-e /extensions/pi-rex-btw/");
     expect(Arr.join(args, " ")).toContain("--provider anthropic --model claude-opus-5-5");
@@ -61,9 +48,7 @@ describe("child command", () => {
   });
 
   it("keeps the parent's moved config directory, before any message", () => {
-    const args = piArgs(
-      childCommand(launch({ agentDirectory: "/work/.pi-profile", prompt: "--help me" })),
-    );
+    const args = piArgs(childCommand(launch({ agentDirectory: "/work/.pi-profile", prompt: "--help me" })));
     expect(Arr.join(args, " ")).toContain("--agent-dir /work/.pi-profile");
     expect(args.indexOf("--agent-dir")).toBeLessThan(args.indexOf("--"));
   });

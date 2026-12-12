@@ -4,25 +4,12 @@ import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 import type { SubagentUsage } from "../run/model.ts";
 
-const Count = Schema.Number.check(
-  Schema.isFinite(),
-  Schema.isInt(),
-  Schema.isGreaterThanOrEqualTo(0),
-  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
-);
+const Count = Schema.Number.check(Schema.isFinite(), Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER));
 const Cost = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0));
 const Stats = Schema.Struct({
-  tokens: Schema.Struct({
-    input: Count,
-    output: Count,
-    cacheRead: Count,
-    cacheWrite: Count,
-    total: Count,
-  }),
+  tokens: Schema.Struct({ input: Count, output: Count, cacheRead: Count, cacheWrite: Count, total: Count }),
   cost: Cost,
-  contextUsage: Schema.optional(
-    Schema.Struct({ percent: Schema.NullOr(Schema.Number.check(Schema.isFinite())) }),
-  ),
+  contextUsage: Schema.optional(Schema.Struct({ percent: Schema.NullOr(Schema.Number.check(Schema.isFinite())) })),
 });
 
 const decodeStats = decodeUnknownOrUndefined(Stats);
@@ -34,8 +21,7 @@ export const localPiUsage = () => {
     if (!decoded) return undefined;
     const { tokens, cost } = decoded;
     const percent = decoded.contextUsage?.percent;
-    const contextPercent =
-      percent === null || percent === undefined ? undefined : Math.min(100, Math.max(0, percent));
+    const contextPercent = percent === null || percent === undefined ? undefined : Math.min(100, Math.max(0, percent));
     const next = { ...tokens, totalTokens: tokens.total, cost };
     if (!previous) {
       previous = next;
@@ -52,9 +38,7 @@ export const localPiUsage = () => {
     const components = Rec.values(delta);
     if (Arr.some(components, (component) => component < 0)) return undefined;
     previous = next;
-    return Arr.some(components, (component) => component > 0)
-      ? { ...delta, ...(contextPercent !== undefined && { contextPercent }) }
-      : undefined;
+    return Arr.some(components, (component) => component > 0) ? { ...delta, ...(contextPercent !== undefined && { contextPercent }) } : undefined;
   };
   return { account, hasBaseline: () => previous !== undefined };
 };

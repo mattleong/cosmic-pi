@@ -11,23 +11,13 @@ import { Text } from "@earendil-works/pi-tui";
 import { beforeAll, expect, it } from "vitest";
 import { extensionApiFixture } from "pi-cosmic-core/testing";
 import { lookupToolRenderers, registerCodePreviewReplay } from "../../index";
-import {
-  createToolPresentationHarness,
-  drawToolRow,
-  hostToolRow,
-  withPresentationSettings,
-} from "../../testing";
+import { createToolPresentationHarness, drawToolRow, hostToolRow, withPresentationSettings } from "../../testing";
 import { resultText } from "../support/render";
 import { executeDescriptor } from "../support/tool-identity";
 import * as Arr from "effect/Array";
 
 beforeAll(() => initTheme("dark", false));
-const source: SourceInfo = {
-  source: "local",
-  path: "/extensions/owned.ts",
-  scope: "user",
-  origin: "top-level",
-};
+const source: SourceInfo = { source: "local", path: "/extensions/owned.ts", scope: "user", origin: "top-level" };
 const args = { value: "COMPLETE_INPUT" };
 const result = {
   content: [
@@ -40,9 +30,7 @@ const result = {
 const fixture = () => {
   let resolver: ToolRendererResolver | undefined;
   let tools: ToolInfo[] = [];
-  const commands: ReturnType<ExtensionAPI["getCommands"]> = [
-    { name: "owner", description: "fixture", source: "extension", sourceInfo: source },
-  ];
+  const commands: ReturnType<ExtensionAPI["getCommands"]> = [{ name: "owner", description: "fixture", source: "extension", sourceInfo: source }];
   let broken = false;
   let observed: typeof result.content | undefined;
   const pi = extensionApiFixture({
@@ -71,18 +59,8 @@ const fixture = () => {
     },
   };
   const stage = () => {
-    const wrapped = replay.shell(tool, {
-      compactSummary: () => ({ subject: "OWNED_SUMMARY", outcome: "returned" }),
-    });
-    tools = [
-      {
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters,
-        exposure: "direct",
-        sourceInfo: source,
-      },
-    ];
+    const wrapped = replay.shell(tool, { compactSummary: () => ({ subject: "OWNED_SUMMARY", outcome: "returned" }) });
+    tools = [{ name: tool.name, description: tool.description, parameters: tool.parameters, exposure: "direct", sourceInfo: source }];
     return wrapped;
   };
   return {
@@ -107,33 +85,26 @@ const fixture = () => {
 };
 
 it("the same cold row adopts complete owned presentation (compact/off)", () => {
-  withPresentationSettings(
-    { toolCallCollapsedStyle: "compact", toolCallBackground: "off", toolCallTiming: false },
-    () => {
-      const h = fixture();
-      const row = hostToolRow("owned", args, h.resolve(), { result });
-      expect(Arr.join(row.render(160), "\n")).not.toContain("OWNED_CALL");
-      const wrapped = h.stage();
-      expect(executeDescriptor(wrapped)).toEqual(executeDescriptor(h.tool));
-      h.replay.publish();
-      h.replay.finishStartup();
-      const frames = Arr.map([true, false, true], (expanded) => ({
-        expanded,
-        text: drawToolRow(row, expanded, 160),
-      }));
-      for (const { text } of Arr.filter(frames, (frame) => frame.expanded)) {
-        expect(text).toContain("OWNED_CALL");
-        expect(text).toContain("COMPLETE_INPUT");
-        expect(text).toContain("COMPLETE_OUTPUT recovery /tmp/evidence.txt");
-      }
-      for (const { text } of Arr.filter(frames, (frame) => !frame.expanded))
-        expect(text).toContain("OWNED_SUMMARY");
-      expect(h.observed).toBe(result.content);
-      h.replay.retire();
-      row.setExpanded(true);
-      expect(Arr.join(row.render(160), "\n")).toContain("OWNED_CALL");
-    },
-  );
+  withPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallBackground: "off", toolCallTiming: false }, () => {
+    const h = fixture();
+    const row = hostToolRow("owned", args, h.resolve(), { result });
+    expect(Arr.join(row.render(160), "\n")).not.toContain("OWNED_CALL");
+    const wrapped = h.stage();
+    expect(executeDescriptor(wrapped)).toEqual(executeDescriptor(h.tool));
+    h.replay.publish();
+    h.replay.finishStartup();
+    const frames = Arr.map([true, false, true], (expanded) => ({ expanded, text: drawToolRow(row, expanded, 160) }));
+    for (const { text } of Arr.filter(frames, (frame) => frame.expanded)) {
+      expect(text).toContain("OWNED_CALL");
+      expect(text).toContain("COMPLETE_INPUT");
+      expect(text).toContain("COMPLETE_OUTPUT recovery /tmp/evidence.txt");
+    }
+    for (const { text } of Arr.filter(frames, (frame) => !frame.expanded)) expect(text).toContain("OWNED_SUMMARY");
+    expect(h.observed).toBe(result.content);
+    h.replay.retire();
+    row.setExpanded(true);
+    expect(Arr.join(row.render(160), "\n")).toContain("OWNED_CALL");
+  });
 });
 
 for (const failure of ["foreign", "duplicateAnchor", "brokenMetadata"] as const)

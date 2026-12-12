@@ -9,31 +9,15 @@ import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { AgentDirectory } from "pi-cosmic-core/platform/agent-directory";
-import {
-  commitPreferredScope,
-  makeScopedConfigStore,
-  type ScopedConfigMetadata,
-} from "pi-cosmic-core/config/scoped-config-store";
+import { commitPreferredScope, makeScopedConfigStore, type ScopedConfigMetadata } from "pi-cosmic-core/config/scoped-config-store";
 import { decodeTolerantFields } from "pi-cosmic-core/config/tolerant-fields";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
-import {
-  isJsonObject,
-  type JsonDocumentStore,
-  type JsonObject,
-} from "pi-cosmic-core/platform/json-document";
-import {
-  DEFAULT_CONFIG,
-  FooterDensitySchema,
-  type CosmicUiConfigFile,
-  type ResolvedCosmicUiConfig,
-} from "./schema.ts";
+import { isJsonObject, type JsonDocumentStore, type JsonObject } from "pi-cosmic-core/platform/json-document";
+import { DEFAULT_CONFIG, FooterDensitySchema, type CosmicUiConfigFile, type ResolvedCosmicUiConfig } from "./schema.ts";
 
 export const CONFIG_BASENAME = "pi-cosmic-ui.json";
 
-export class CosmicUiConfigError extends Schema.TaggedError<
-  CosmicUiConfigError,
-  { readonly brand: unique symbol }
->()("CosmicUiConfigError", {
+export class CosmicUiConfigError extends Schema.TaggedError<CosmicUiConfigError, { readonly brand: unique symbol }>()("CosmicUiConfigError", {
   operation: Schema.String,
   path: Schema.String,
   message: Schema.String,
@@ -42,14 +26,8 @@ export class CosmicUiConfigError extends Schema.TaggedError<
 const decodeStrings = Fn.flow(decodeUnknownOrUndefined(Schema.Array(Schema.Unknown)), (values) =>
   values === undefined ? undefined : Arr.filter(values, Predicate.isString),
 );
-const decodeRoot = decodeTolerantFields(
-  { footer: Schema.Record(Schema.String, Schema.Unknown) },
-  { path: "config" },
-);
-const decodeFooter = decodeTolerantFields(
-  { enabled: Schema.Boolean, density: FooterDensitySchema },
-  { path: "footer" },
-);
+const decodeRoot = decodeTolerantFields({ footer: Schema.Record(Schema.String, Schema.Unknown) }, { path: "config" });
+const decodeFooter = decodeTolerantFields({ enabled: Schema.Boolean, density: FooterDensitySchema }, { path: "footer" });
 
 function decodeConfig(value: JsonObject): CosmicUiConfigFile {
   const root = decodeRoot(value).value;
@@ -65,10 +43,7 @@ const resolveDocuments = (
   global: CosmicUiConfigFile | undefined,
 ): ResolvedCosmicUiConfig => {
   const footer = Object.assign({}, DEFAULT_CONFIG.footer, global?.footer, project?.footer);
-  return {
-    ...metadata,
-    footer: { ...footer, order: [...footer.order], hidden: [...footer.hidden] },
-  };
+  return { ...metadata, footer: { ...footer, order: [...footer.order], hidden: [...footer.hidden] } };
 };
 
 const store = makeScopedConfigStore({
@@ -98,9 +73,7 @@ const modifyFooterConfig = Effect.fn("pi-cosmic-ui.config.modify-footer")(functi
     fresh,
     (raw) => {
       const footer = update(isJsonObject(raw.footer) ? raw.footer : {});
-      return Rec.isEmptyRecord(footer)
-        ? Rec.filter(raw, (_value, key) => key !== "footer")
-        : { ...raw, footer };
+      return Rec.isEmptyRecord(footer) ? Rec.filter(raw, (_value, key) => key !== "footer") : { ...raw, footer };
     },
     afterCommit,
     { fallbackWarning: "Unable to read a Cosmic UI configuration document." },
@@ -137,10 +110,7 @@ export const setFooterVisibility = Effect.fn("pi-cosmic-ui.config.set-visibility
   const fresh = yield* resolveConfig(cwd, agentDir, projectTrusted);
   // A project document's list replaces the global one, so an empty list there still matters
   // while the global document hides something.
-  const inherited =
-    fresh.configPath === fresh.projectConfigPath
-      ? (yield* resolveConfig(cwd, agentDir, false)).footer.hidden
-      : DEFAULT_CONFIG.footer.hidden;
+  const inherited = fresh.configPath === fresh.projectConfigPath ? (yield* resolveConfig(cwd, agentDir, false)).footer.hidden : DEFAULT_CONFIG.footer.hidden;
   return yield* modifyFooterConfig(
     fresh,
     (footer) => {
@@ -148,39 +118,24 @@ export const setFooterVisibility = Effect.fn("pi-cosmic-ui.config.set-visibility
       if (visible) hidden.delete(id);
       else hidden.add(id);
       // Nothing hidden and nothing to override: leave the key out rather than save `[]`.
-      return hidden.size > 0 || inherited.length > 0
-        ? { ...footer, hidden: [...hidden] }
-        : Rec.filter(footer, (_value, key) => key !== "hidden");
+      return hidden.size > 0 || inherited.length > 0 ? { ...footer, hidden: [...hidden] } : Rec.filter(footer, (_value, key) => key !== "hidden");
     },
     afterCommit,
   );
 });
 
-export class CosmicUiConfigStore extends Context.Service<CosmicUiConfigStore>()(
-  "pi-cosmic-ui/config/store/CosmicUiConfigStore",
-  {
-    make: Effect.gen(function* () {
-      const agentDir = yield* AgentDirectory;
-      const provide = Effect.provideContext(yield* Effect.context<JsonDocumentStore | Path.Path>());
-      return {
-        resolve: (cwd: string, projectTrusted: boolean) =>
-          provide(resolveConfig(cwd, agentDir, projectTrusted)),
-        updateFooter: (
-          cwd: string,
-          patch: FooterPatch,
-          projectTrusted: boolean,
-          afterCommit: CosmicUiConfigAfterCommit,
-        ) => provide(updateFooterConfig(cwd, agentDir, patch, projectTrusted, afterCommit)),
-        setVisibility: (
-          cwd: string,
-          id: string,
-          visible: boolean,
-          projectTrusted: boolean,
-          afterCommit: CosmicUiConfigAfterCommit,
-        ) => provide(setFooterVisibility(cwd, agentDir, id, visible, projectTrusted, afterCommit)),
-      };
-    }),
-  },
-) {
+export class CosmicUiConfigStore extends Context.Service<CosmicUiConfigStore>()("pi-cosmic-ui/config/store/CosmicUiConfigStore", {
+  make: Effect.gen(function* () {
+    const agentDir = yield* AgentDirectory;
+    const provide = Effect.provideContext(yield* Effect.context<JsonDocumentStore | Path.Path>());
+    return {
+      resolve: (cwd: string, projectTrusted: boolean) => provide(resolveConfig(cwd, agentDir, projectTrusted)),
+      updateFooter: (cwd: string, patch: FooterPatch, projectTrusted: boolean, afterCommit: CosmicUiConfigAfterCommit) =>
+        provide(updateFooterConfig(cwd, agentDir, patch, projectTrusted, afterCommit)),
+      setVisibility: (cwd: string, id: string, visible: boolean, projectTrusted: boolean, afterCommit: CosmicUiConfigAfterCommit) =>
+        provide(setFooterVisibility(cwd, agentDir, id, visible, projectTrusted, afterCommit)),
+    };
+  }),
+}) {
   static readonly layer = Layer.effect(this, this.make);
 }

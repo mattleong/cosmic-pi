@@ -10,25 +10,14 @@ import {
   type QuestionnaireCapability,
   type QuestionnaireOwner,
 } from "pi-ask-user/protocol";
-import {
-  askSessionQuestionnaire,
-  publishQuestionnaireAskers,
-} from "../src/boundary/host-ask-user.ts";
+import { askSessionQuestionnaire, publishQuestionnaireAskers } from "../src/boundary/host-ask-user.ts";
 import { decodeSubagentProxyRequest } from "../src/tools/proxy-protocol.ts";
 import { InvalidSubagentRequestError } from "../src/run/errors.ts";
-import {
-  answerCapabilityQueries,
-  eventBus as bus,
-  pickQuestionnaire as request,
-} from "./support/questionnaire.ts";
+import { answerCapabilityQueries, eventBus as bus, pickQuestionnaire as request } from "./support/questionnaire.ts";
 import { effectTest, step } from "./support/effect-test.ts";
 import { rejection } from "./support/result.ts";
 
-const owner = (requestId: string): QuestionnaireOwner => ({
-  runId: "run",
-  assignmentEpoch: 1,
-  requestId,
-});
+const owner = (requestId: string): QuestionnaireOwner => ({ runId: "run", assignmentEpoch: 1, requestId });
 const capability = (overrides: Partial<QuestionnaireCapability> = {}): QuestionnaireCapability => ({
   version: 1,
   sessionId: "root",
@@ -44,13 +33,7 @@ describe("a session's own questionnaire, asked on an owner's behalf", () => {
     expect(rejection(decodeSubagentProxyRequest(wire))).toBeInstanceOf(InvalidSubagentRequestError);
   });
 
-  for (const ending of [
-    "answer",
-    "rejection",
-    "invalid",
-    "replacement",
-    "cleanup-rejection",
-  ] as const) {
+  for (const ending of ["answer", "rejection", "invalid", "replacement", "cleanup-rejection"] as const) {
     effectTest(`joins the session's exact cleanup after ${ending}`, function* () {
       const events = bus();
       const questionOwner = owner("q");
@@ -75,46 +58,38 @@ describe("a session's own questionnaire, asked on an owner's behalf", () => {
           });
         },
       }));
-      const asking = yield* Effect.forkChild(
-        Effect.result(askSessionQuestionnaire(events, "root", request, questionOwner)),
-      );
+      const asking = yield* Effect.forkChild(Effect.result(askSessionQuestionnaire(events, "root", request, questionOwner)));
       yield* step(() => cancelled.promise);
       expect(asking.pollUnsafe()).toBeUndefined();
       cleanup.resolve();
       const outcome = yield* Fiber.join(asking);
       expect(Result.isSuccess(outcome)).toBe(ending === "answer");
-      if (Result.isFailure(outcome))
-        expect(outcome.failure).toBeInstanceOf(InvalidSubagentRequestError);
+      if (Result.isFailure(outcome)) expect(outcome.failure).toBeInstanceOf(InvalidSubagentRequestError);
     });
   }
 
-  effectTest(
-    "handback joins the original capability rather than interrupting its answer",
-    function* () {
-      const events = bus();
-      const withdrawal = new AbortController();
-      const admitted = deferredPromise<AbortSignal>();
-      const result = deferredPromise<AskUserOutcome>();
-      const answer = { outcome: "cancelled", answers: [] } satisfies AskUserOutcome;
-      answerCapabilityQueries(events, () =>
-        capability({
-          ask: (_request, _owner, signal) => {
-            admitted.resolve(signal);
-            return result.promise;
-          },
-        }),
-      );
-      const asking = yield* Effect.forkChild(
-        askSessionQuestionnaire(events, "root", request, owner("q"), undefined, withdrawal.signal),
-      );
-      const signal = yield* step(() => admitted.promise);
-      withdrawal.abort();
-      expect(signal.aborted).toBe(true);
-      expect(asking.pollUnsafe()).toBeUndefined();
-      result.resolve(answer);
-      expect(yield* Fiber.join(asking).pipe(Effect.orDie)).toEqual(answer);
-    },
-  );
+  effectTest("handback joins the original capability rather than interrupting its answer", function* () {
+    const events = bus();
+    const withdrawal = new AbortController();
+    const admitted = deferredPromise<AbortSignal>();
+    const result = deferredPromise<AskUserOutcome>();
+    const answer = { outcome: "cancelled", answers: [] } satisfies AskUserOutcome;
+    answerCapabilityQueries(events, () =>
+      capability({
+        ask: (_request, _owner, signal) => {
+          admitted.resolve(signal);
+          return result.promise;
+        },
+      }),
+    );
+    const asking = yield* Effect.forkChild(askSessionQuestionnaire(events, "root", request, owner("q"), undefined, withdrawal.signal));
+    const signal = yield* step(() => admitted.promise);
+    withdrawal.abort();
+    expect(signal.aborted).toBe(true);
+    expect(asking.pollUnsafe()).toBeUndefined();
+    result.resolve(answer);
+    expect(yield* Fiber.join(asking).pipe(Effect.orDie)).toEqual(answer);
+  });
 
   effectTest("does not cancel a rejected capability before ask admission", function* () {
     const events = bus();
@@ -132,9 +107,7 @@ describe("a session's own questionnaire, asked on an owner's behalf", () => {
         },
       }),
     );
-    const outcome = yield* Effect.result(
-      askSessionQuestionnaire(events, "different-session", request, owner("q")),
-    );
+    const outcome = yield* Effect.result(askSessionQuestionnaire(events, "different-session", request, owner("q")));
     expect(rejection(outcome)).toBeInstanceOf(InvalidSubagentRequestError);
     expect(entered).toBe(false);
     expect(cancelled).toBe(false);
@@ -152,9 +125,7 @@ describe("a session's own questionnaire, asked on an owner's behalf", () => {
         },
       }),
     );
-    const outcome = yield* Effect.result(
-      askSessionQuestionnaire(events, "root", request, owner("q")),
-    );
+    const outcome = yield* Effect.result(askSessionQuestionnaire(events, "root", request, owner("q")));
     expect(rejection(outcome)).toBeInstanceOf(InvalidSubagentRequestError);
   });
 });
@@ -207,13 +178,9 @@ describe("who a root questionnaire is asked for", () => {
     const ask = () =>
       step(() =>
         Promise.resolve<unknown>(
-          asker.present(
-            { ...request, askedBy: "Banner colour" },
-            new AbortController().signal,
-            () => {
-              shown += 1;
-            },
-          ),
+          asker.present({ ...request, askedBy: "Banner colour" }, new AbortController().signal, () => {
+            shown += 1;
+          }),
         ),
       );
     expect(yield* ask()).toEqual({ outcome: "cancelled", answers: [] });

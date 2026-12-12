@@ -5,22 +5,9 @@ import * as Fn from "effect/Function";
 import type * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { describe, expect, it } from "vitest";
-import {
-  checkToolArguments,
-  omitBlankOptionalArguments,
-  replacementField,
-  toolArgumentPreparer,
-} from "../src/schema/tool-arguments.ts";
+import { checkToolArguments, omitBlankOptionalArguments, replacementField, toolArgumentPreparer } from "../src/schema/tool-arguments.ts";
 
-const entry = {
-  type: "object",
-  properties: {
-    task: { type: "string" },
-    name: { type: "string" },
-    profile: { type: "string" },
-  },
-  required: ["task"],
-};
+const entry = { type: "object", properties: { task: { type: "string" }, name: { type: "string" }, profile: { type: "string" } }, required: ["task"] };
 
 const parameters = {
   type: "object",
@@ -29,11 +16,7 @@ const parameters = {
     note: { type: "string" },
     limit: { type: "number" },
     agents: { type: "array", items: entry },
-    options: {
-      type: "object",
-      properties: { mode: { type: "string" }, label: { type: "string" } },
-      required: ["mode"],
-    },
+    options: { type: "object", properties: { mode: { type: "string" }, label: { type: "string" } }, required: ["mode"] },
   },
   required: ["action", "agents"],
 };
@@ -42,42 +25,26 @@ const omit = omitBlankOptionalArguments(parameters);
 
 describe("omitBlankOptionalArguments", () => {
   it("drops optional properties that are empty, only whitespace, or a null their schema rejects", () => {
-    expect(omit({ action: "start", note: " \n\t", limit: null, agents: [] })).toEqual({
-      action: "start",
-      agents: [],
-    });
+    expect(omit({ action: "start", note: " \n\t", limit: null, agents: [] })).toEqual({ action: "start", agents: [] });
   });
 
   it("keeps a null that the optional property's schema accepts, as Pi does", () => {
-    const nullable = {
-      type: "object",
-      properties: {
-        parent: { anyOf: [{ type: "string" }, { type: "null" }] },
-        note: { type: "string" },
-      },
-    };
-    expect(omitBlankOptionalArguments(nullable)({ parent: null, note: null })).toEqual({
-      parent: null,
-    });
+    const nullable = { type: "object", properties: { parent: { anyOf: [{ type: "string" }, { type: "null" }] }, note: { type: "string" } } };
+    expect(omitBlankOptionalArguments(nullable)({ parent: null, note: null })).toEqual({ parent: null });
   });
 
   it("keeps whitespace-only text in the named fields but drops their empty strings", () => {
     const keeping = omitBlankOptionalArguments(parameters, ["note", "agents.name"]);
-    expect(
-      keeping({ action: "start", note: "\n", agents: [{ task: "Map", name: " ", profile: " " }] }),
-    ).toEqual({ action: "start", note: "\n", agents: [{ task: "Map", name: " " }] });
-    expect(keeping({ action: "start", note: "", agents: [] })).toEqual({
+    expect(keeping({ action: "start", note: "\n", agents: [{ task: "Map", name: " ", profile: " " }] })).toEqual({
       action: "start",
-      agents: [],
+      note: "\n",
+      agents: [{ task: "Map", name: " " }],
     });
+    expect(keeping({ action: "start", note: "", agents: [] })).toEqual({ action: "start", agents: [] });
   });
 
   it("keeps required properties for validation to report", () => {
-    expect(omit({ action: "  ", agents: null, options: { mode: "" } })).toEqual({
-      action: "  ",
-      agents: null,
-      options: { mode: "" },
-    });
+    expect(omit({ action: "  ", agents: null, options: { mode: "" } })).toEqual({ action: "  ", agents: null, options: { mode: "" } });
   });
 
   it("applies through nested objects and array items", () => {
@@ -115,10 +82,7 @@ describe("omitBlankOptionalArguments", () => {
 });
 
 /** The listed issues of an `[invalid_arguments]` error, or none when preparation succeeds. */
-const issuesOf = (
-  preparer: (args: Record<string, Schema.Json>) => object,
-  args: Record<string, Schema.Json>,
-): ReadonlyArray<string> => {
+const issuesOf = (preparer: (args: Record<string, Schema.Json>) => object, args: Record<string, Schema.Json>): ReadonlyArray<string> => {
   try {
     preparer(args);
     return [];
@@ -132,11 +96,7 @@ const StartParameters = Type.Object(
   {
     agents: Type.Array(
       Type.Object(
-        {
-          task: Type.String({ minLength: 1 }),
-          name: Type.Optional(Type.String()),
-          isolation: Type.Optional(Type.Enum(["none", "worktree"] as const)),
-        },
+        { task: Type.String({ minLength: 1 }), name: Type.Optional(Type.String()), isolation: Type.Optional(Type.Enum(["none", "worktree"] as const)) },
         { additionalProperties: false },
       ),
     ),
@@ -145,21 +105,15 @@ const StartParameters = Type.Object(
   { additionalProperties: false },
 );
 type StartArgs = Static<typeof StartParameters>;
-const prepare = toolArgumentPreparer("agent_start", StartParameters, {
-  aliases: { prompt: "task" },
-});
+const prepare = toolArgumentPreparer("agent_start", StartParameters, { aliases: { prompt: "task" } });
 
 describe("checkToolArguments", () => {
   it("rejects unprepared proxy arguments without coercing or mutating them", () => {
     const args = { agents: [{ task: "Map" }], limit: "3" };
     const snapshot = structuredClone(args);
     expect(checkToolArguments(StartParameters, args)).toBe(false);
-    expect(checkToolArguments(StartParameters, { agents: [{ task: "Map", name: null }] })).toBe(
-      false,
-    );
-    expect(checkToolArguments(StartParameters, { agents: [{ task: "Map", caller: "root" }] })).toBe(
-      false,
-    );
+    expect(checkToolArguments(StartParameters, { agents: [{ task: "Map", name: null }] })).toBe(false);
+    expect(checkToolArguments(StartParameters, { agents: [{ task: "Map", caller: "root" }] })).toBe(false);
     expect(args).toEqual(snapshot);
     expect(checkToolArguments(StartParameters, prepare(args))).toBe(true);
   });
@@ -170,20 +124,11 @@ describe("toolArgumentPreparer", () => {
     const prepared = prepare({ agents: [{ task: 42, name: " ", isolation: null }], limit: "3" });
     expect(prepared).toEqual({ agents: [{ task: "42" }], limit: 3 });
     const tool = { name: "agent_start", description: "", parameters: StartParameters };
-    expect(
-      validateToolArguments(tool, {
-        type: "toolCall",
-        id: "call",
-        name: "agent_start",
-        arguments: prepared,
-      }),
-    ).toEqual(prepared);
+    expect(validateToolArguments(tool, { type: "toolCall", id: "call", name: "agent_start", arguments: prepared })).toEqual(prepared);
   });
 
   it("rejects blank required text and names its path", () => {
-    expect(() => prepare({ agents: [{ task: " \n" }] })).toThrow(
-      /\[invalid_arguments\][\s\S]*agents\[0\]\.task must contain non-whitespace text/u,
-    );
+    expect(() => prepare({ agents: [{ task: " \n" }] })).toThrow(/\[invalid_arguments\][\s\S]*agents\[0\]\.task must contain non-whitespace text/u);
   });
 
   it("names the enum's path, allowed values, and received value", () => {
@@ -208,12 +153,8 @@ describe("toolArgumentPreparer", () => {
   });
 
   it("accepts whitespace-only text in the fields it keeps", () => {
-    const keeping = toolArgumentPreparer("agent_start", StartParameters, {
-      keepWhitespace: ["agents.name"],
-    });
-    expect(keeping({ agents: [{ task: "Map", name: "\n" }] })).toEqual({
-      agents: [{ task: "Map", name: "\n" }],
-    });
+    const keeping = toolArgumentPreparer("agent_start", StartParameters, { keepWhitespace: ["agents.name"] });
+    expect(keeping({ agents: [{ task: "Map", name: "\n" }] })).toEqual({ agents: [{ task: "Map", name: "\n" }] });
     expect(() => keeping({ agents: [{ task: " ", name: " " }] })).toThrow(/agents\[0\]\.task/u);
   });
 
@@ -265,16 +206,12 @@ const ShapeParameters = Type.Object({
   shapes: Type.Array(
     Type.Union([
       Type.Object({ kind: Type.Enum(["circle"] as const), radius: Type.Number() }),
-      Type.Object(
-        { kind: Type.Literal("square"), side: Type.Number() },
-        { additionalProperties: false },
-      ),
+      Type.Object({ kind: Type.Literal("square"), side: Type.Number() }, { additionalProperties: false }),
     ]),
   ),
 });
 const prepareShapes = toolArgumentPreparer("draw", ShapeParameters);
-const issues = (args: Record<string, Schema.Json>): ReadonlyArray<string> =>
-  issuesOf(prepareShapes, args);
+const issues = (args: Record<string, Schema.Json>): ReadonlyArray<string> => issuesOf(prepareShapes, args);
 
 describe("toolArgumentPreparer with a union", () => {
   it("reports only the branch that a received enum or const property selects", () => {
@@ -314,12 +251,7 @@ describe("toolArgumentPreparer with a union", () => {
   });
 
   it("reports the closest branch when the union has no common discriminant", () => {
-    const Loose = Type.Object({
-      entry: Type.Union([
-        Type.Object({ level: Type.Enum(["low", "high"] as const) }),
-        Type.Object({ size: Type.Number() }),
-      ]),
-    });
+    const Loose = Type.Object({ entry: Type.Union([Type.Object({ level: Type.Enum(["low", "high"] as const) }), Type.Object({ size: Type.Number() })]) });
     const loose = toolArgumentPreparer("loose", Loose);
     const reported = Arr.join(issuesOf(loose, { entry: { level: "mid" } }), "\n");
     expect(reported).toContain("entry.level");

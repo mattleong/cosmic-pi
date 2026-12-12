@@ -49,12 +49,7 @@ describe("Cosmic footer client discovery", () => {
       throw new Error("consumer failure");
     });
     for (const hidden of [[], ["openai.usage"], []]) {
-      bus.events.emit(COSMIC_UI_HOST_STATE, {
-        version: COSMIC_UI_PROTOCOL_VERSION,
-        active: true,
-        ready: true,
-        hidden,
-      });
+      bus.events.emit(COSMIC_UI_HOST_STATE, { version: COSMIC_UI_PROTOCOL_VERSION, active: true, ready: true, hidden });
     }
     expect(visible).toEqual([true, false, true]);
     expect(client.active).toBe(true);

@@ -27,8 +27,6 @@ describe("subagent usage state", () => {
     const current = usage();
     expect(addUsage(current, usage({ input: -1 }))).toBe(current);
     expect(addUsage(current, usage({ cost: Number.POSITIVE_INFINITY }))).toBe(current);
-    expect(addUsage(usage({ input: Number.MAX_SAFE_INTEGER }), usage({ input: 1 }))).toEqual(
-      usage({ input: Number.MAX_SAFE_INTEGER }),
-    );
+    expect(addUsage(usage({ input: Number.MAX_SAFE_INTEGER }), usage({ input: 1 }))).toEqual(usage({ input: Number.MAX_SAFE_INTEGER }));
   });
 });

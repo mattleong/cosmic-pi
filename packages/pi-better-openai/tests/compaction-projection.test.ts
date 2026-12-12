@@ -16,25 +16,12 @@ describe("OpenAI compaction transcript projection", () => {
         {
           name: "grammar",
           description: "grammar tool",
-          parameters: {
-            type: "object",
-            properties: { source: { type: "string" } },
-            required: ["source"],
-          },
+          parameters: { type: "object", properties: { source: { type: "string" } }, required: ["source"] },
           constrainedSampling: { type: "grammar", variants: { openai_regex: ".*" } },
         },
       ],
     });
-    manager.appendMessage(
-      assistantMessage([
-        {
-          type: "toolCall",
-          id: "grammar-call",
-          name: "grammar",
-          arguments: { source: "native grammar input" },
-        },
-      ]),
-    );
+    manager.appendMessage(assistantMessage([{ type: "toolCall", id: "grammar-call", name: "grammar", arguments: { source: "native grammar input" } }]));
     manager.appendMessage({
       role: "toolResult",
       toolCallId: "grammar-call",
@@ -44,10 +31,7 @@ describe("OpenAI compaction transcript projection", () => {
       timestamp: 2,
     });
     const input = projectOpenAIResponseInput(
-      {
-        ...model,
-        compat: { supportsMidConvoSystemMessages: true, supportsOpenAIGrammarTools: true },
-      },
+      { ...model, compat: { supportsMidConvoSystemMessages: true, supportsOpenAIGrammarTools: true } },
       manager.buildContextEntries(),
     );
     expect(input).toHaveLength(2);
@@ -59,9 +43,7 @@ describe("OpenAI compaction transcript projection", () => {
   it("preserves cross-model tool calls and results with a composite id", () => {
     const id = "call|fc_item";
     const manager = SessionManager.inMemory("/virtual/projection");
-    const message = assistantMessage([
-      { type: "toolCall", id, name: "read", arguments: { path: "file" } },
-    ]);
+    const message = assistantMessage([{ type: "toolCall", id, name: "read", arguments: { path: "file" } }]);
     manager.appendMessage({ ...message, model: "other-model" });
     manager.appendMessage({
       role: "toolResult",

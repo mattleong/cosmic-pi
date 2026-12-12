@@ -1,15 +1,7 @@
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { deferredPromise } from "pi-cosmic-core/testing";
 import { submitted } from "./support/questionnaire.ts";
-import {
-  DOWN,
-  ENTER,
-  ESCAPE,
-  EXTERNAL_EDITOR,
-  RIGHT,
-  makeDialog as makeSupportDialog,
-  typeText,
-} from "./support/dialog.ts";
+import { DOWN, ENTER, ESCAPE, EXTERNAL_EDITOR, RIGHT, makeDialog as makeSupportDialog, typeText } from "./support/dialog.ts";
 import { CURSOR_MARKER } from "@earendil-works/pi-tui";
 import { it as effectIt } from "@effect/vitest";
 import * as Arr from "effect/Array";
@@ -37,20 +29,12 @@ const request = (mode: "single" | "multiple" = "single") =>
     ],
   }) satisfies AskUserRequest;
 
-const severalQuestions: AskUserRequest = {
-  questions: [
-    ...request().questions,
-    { key: "details", title: "Details", prompt: "Describe it.", mode: "text" },
-  ],
-};
+const severalQuestions: AskUserRequest = { questions: [...request().questions, { key: "details", title: "Details", prompt: "Describe it.", mode: "text" }] };
 
-const makeDialog = (
-  selectedRequest: AskUserRequest = request(),
-  editExternally?: (value: string) => Promise<string | undefined>,
-) => makeSupportDialog(selectedRequest, editExternally);
+const makeDialog = (selectedRequest: AskUserRequest = request(), editExternally?: (value: string) => Promise<string | undefined>) =>
+  makeSupportDialog(selectedRequest, editExternally);
 
-const rendered = (dialog: AskUserDialog, width: number): string =>
-  Arr.join(dialog.render(width), "\n");
+const rendered = (dialog: AskUserDialog, width: number): string => Arr.join(dialog.render(width), "\n");
 
 const PAGE_UP = "\x1b[5~";
 const PAGE_DOWN = "\x1b[6~";
@@ -67,34 +51,20 @@ const openCustomInput = (dialog: AskUserDialog): void => {
   dialog.handleInput(ENTER);
 };
 
-const textRequest: AskUserRequest = {
-  questions: [
-    { key: "details", title: "Details", prompt: "Describe the requirement.", mode: "text" },
-  ],
-};
+const textRequest: AskUserRequest = { questions: [{ key: "details", title: "Details", prompt: "Describe the requirement.", mode: "text" }] };
 
 describe("AskUserDialog", () => {
   it("picks each of six choices by its digit shortcut", () => {
-    const choices = Array.from({ length: 6 }, (_, index) => ({
-      value: `v${index + 1}`,
-      label: `Choice ${index + 1}`,
-      description: "A concrete option.",
-    }));
-    const { dialog, done } = makeDialog({
-      questions: [{ key: "pick", title: "Pick", prompt: "Pick one.", mode: "single", choices }],
-    });
+    const choices = Array.from({ length: 6 }, (_, index) => ({ value: `v${index + 1}`, label: `Choice ${index + 1}`, description: "A concrete option." }));
+    const { dialog, done } = makeDialog({ questions: [{ key: "pick", title: "Pick", prompt: "Pick one.", mode: "single", choices }] });
     dialog.handleInput("6");
-    expect(done).toHaveBeenCalledWith(
-      submitted({ key: "pick", kind: "choices", values: ["v6"], labels: ["Choice 6"] }),
-    );
+    expect(done).toHaveBeenCalledWith(submitted({ key: "pick", kind: "choices", values: ["v6"], labels: ["Choice 6"] }));
   });
 
   it("names the agent whose questions it shows, whether one question or several", () => {
     for (const asked of [request(), severalQuestions]) {
       expect(rendered(makeDialog(asked).dialog, 80)).not.toContain("Pane tour");
-      expect(rendered(makeDialog({ ...asked, askedBy: "Pane tour" }).dialog, 80)).toContain(
-        "Pane tour",
-      );
+      expect(rendered(makeDialog({ ...asked, askedBy: "Pane tour" }).dialog, 80)).toContain("Pane tour");
     }
   });
 
@@ -113,23 +83,11 @@ describe("AskUserDialog", () => {
     dialog.handleInput(ENTER);
     typeText(dialog, " revised");
     dialog.handleInput(ENTER);
-    expect(done).toHaveBeenCalledWith(
-      submitted({
-        key: "details",
-        kind: "text",
-        text: "bq1234\nnext line revised",
-        note: "context",
-      }),
-    );
+    expect(done).toHaveBeenCalledWith(submitted({ key: "details", kind: "text", text: "bq1234\nnext line revised", note: "context" }));
   });
 
   it("keeps a buffered answer on its own question and out of the next question's undo", () => {
-    const { dialog, done } = makeDialog({
-      questions: [
-        ...textRequest.questions,
-        { key: "reason", title: "Reason", prompt: "Why?", mode: "text" },
-      ],
-    });
+    const { dialog, done } = makeDialog({ questions: [...textRequest.questions, { key: "reason", title: "Reason", prompt: "Why?", mode: "text" }] });
     typeText(dialog, "first");
     press(dialog, ESCAPE, RIGHT, UNDO);
     typeText(dialog, "second");
@@ -137,12 +95,7 @@ describe("AskUserDialog", () => {
 
     dialog.handleInput(ENTER); // Review returns to the unanswered question.
     press(dialog, ENTER, ENTER, RIGHT, ENTER);
-    expect(done).toHaveBeenCalledWith(
-      submitted(
-        { key: "details", kind: "text", text: "first" },
-        { key: "reason", kind: "text", text: "second" },
-      ),
-    );
+    expect(done).toHaveBeenCalledWith(submitted({ key: "details", kind: "text", text: "first" }, { key: "reason", kind: "text", text: "second" }));
   });
 
   it("keeps discarded custom answers and notes out of each other's undo", () => {
@@ -158,18 +111,14 @@ describe("AskUserDialog", () => {
     press(dialog, ESCAPE, ENTER, UNDO);
     typeText(dialog, "answer");
     dialog.handleInput(ENTER);
-    expect(done).toHaveBeenCalledWith(
-      submitted({ key: "approach", kind: "custom", text: "answer", note: "context" }),
-    );
+    expect(done).toHaveBeenCalledWith(submitted({ key: "approach", kind: "custom", text: "answer", note: "context" }));
   });
 
   it("submits a lone question as soon as it is answered and ignores tab moves", () => {
     const { dialog, done } = makeDialog();
     press(dialog, RIGHT, DOWN, ENTER);
     expect(done).toHaveBeenCalledOnce();
-    expect(done).toHaveBeenCalledWith(
-      submitted({ key: "approach", kind: "choices", values: ["second"], labels: ["Second"] }),
-    );
+    expect(done).toHaveBeenCalledWith(submitted({ key: "approach", kind: "choices", values: ["second"], labels: ["Second"] }));
   });
 
   it("submits a lone multiple-choice question from its submit row", () => {
@@ -177,14 +126,7 @@ describe("AskUserDialog", () => {
     press(dialog, "1", "2");
     expect(done).not.toHaveBeenCalled();
     press(dialog, DOWN, DOWN, DOWN, ENTER);
-    expect(done).toHaveBeenCalledWith(
-      submitted({
-        key: "approach",
-        kind: "choices",
-        values: ["first", "second"],
-        labels: ["First", "Second"],
-      }),
-    );
+    expect(done).toHaveBeenCalledWith(submitted({ key: "approach", kind: "choices", values: ["first", "second"], labels: ["First", "Second"] }));
   });
 
   it("requires a fresh confirm for a choice, a text answer and the final review", () => {
@@ -198,10 +140,7 @@ describe("AskUserDialog", () => {
     expect(done).not.toHaveBeenCalled();
     dialog.handleInput(ENTER);
     expect(done).toHaveBeenCalledWith(
-      submitted(
-        { key: "approach", kind: "choices", values: ["second"], labels: ["Second"] },
-        { key: "details", kind: "text", text: "Keep it small" },
-      ),
+      submitted({ key: "approach", kind: "choices", values: ["second"], labels: ["Second"] }, { key: "details", kind: "text", text: "Keep it small" }),
     );
   });
 
@@ -215,10 +154,7 @@ describe("AskUserDialog", () => {
   });
 
   it("clears an unanswered warning on a choice shortcut or leaving the question", () => {
-    const questions = [
-      ...request("multiple").questions,
-      { ...request().questions[0]!, key: "other", title: "Other" },
-    ];
+    const questions = [...request("multiple").questions, { ...request().questions[0]!, key: "other", title: "Other" }];
     for (const correction of ["1", RIGHT]) {
       const { dialog } = makeDialog({ questions });
       const clean = makeDialog({ questions }).dialog;
@@ -247,30 +183,26 @@ describe("AskUserDialog", () => {
     });
   });
 
-  effectIt.effect(
-    "suppresses concurrent external editors and ignores a result for a replaced input",
-    () =>
-      Effect.gen(function* () {
-        const external = deferredPromise<string | undefined>();
-        const editExternally = vi.fn(() => external.promise);
-        const { dialog, done } = makeDialog(request(), editExternally);
-        openCustomInput(dialog);
+  effectIt.effect("suppresses concurrent external editors and ignores a result for a replaced input", () =>
+    Effect.gen(function* () {
+      const external = deferredPromise<string | undefined>();
+      const editExternally = vi.fn(() => external.promise);
+      const { dialog, done } = makeDialog(request(), editExternally);
+      openCustomInput(dialog);
 
-        press(dialog, EXTERNAL_EDITOR, EXTERNAL_EDITOR);
-        expect(editExternally).toHaveBeenCalledOnce();
+      press(dialog, EXTERNAL_EDITOR, EXTERNAL_EDITOR);
+      expect(editExternally).toHaveBeenCalledOnce();
 
-        dialog.handleInput(ESCAPE);
-        openCustomInput(dialog);
-        typeText(dialog, "fresh");
-        external.resolve("stale");
+      dialog.handleInput(ESCAPE);
+      openCustomInput(dialog);
+      typeText(dialog, "fresh");
+      external.resolve("stale");
 
-        yield* Effect.promise(() => external.promise);
-        dialog.handleInput(ENTER);
+      yield* Effect.promise(() => external.promise);
+      dialog.handleInput(ENTER);
 
-        expect(done).toHaveBeenCalledWith(
-          submitted({ key: "approach", kind: "custom", text: "fresh" }),
-        );
-      }),
+      expect(done).toHaveBeenCalledWith(submitted({ key: "approach", kind: "custom", text: "fresh" }));
+    }),
   );
 
   effectIt.effect("shows external edits immediately and lets undo restore the current draft", () =>
@@ -285,13 +217,9 @@ describe("AskUserDialog", () => {
       expect(dialog.render(100)).not.toEqual(idle);
 
       external.resolve("written in the editor");
-      yield* Effect.promise(() =>
-        vi.waitFor(() => expect(rendered(dialog, 100)).toContain("written in the editor")),
-      );
+      yield* Effect.promise(() => vi.waitFor(() => expect(rendered(dialog, 100)).toContain("written in the editor")));
       press(dialog, UNDO, ENTER);
-      expect(done).toHaveBeenCalledWith(
-        submitted({ key: "approach", kind: "custom", text: "original" }),
-      );
+      expect(done).toHaveBeenCalledWith(submitted({ key: "approach", kind: "custom", text: "original" }));
     }),
   );
 
@@ -325,11 +253,7 @@ describe("AskUserDialog", () => {
       "The new client needs optional pagination.",
       "How should we roll out the change?",
     ];
-    const { dialog, done } = makeSupportDialog(
-      { questions: [{ ...textRequest.questions[0]!, prompt: Arr.join(prompt, "\n") }] },
-      undefined,
-      5,
-    );
+    const { dialog, done } = makeSupportDialog({ questions: [{ ...textRequest.questions[0]!, prompt: Arr.join(prompt, "\n") }] }, undefined, 5);
     dialog.focused = true;
     dialog.handleInput("\x1b[200~Plan\nKeep\x1b[201~");
     const view = () => rendered(dialog, 57);
@@ -348,9 +272,7 @@ describe("AskUserDialog", () => {
     typeText(dialog, " both");
     expect(view()).toContain(CURSOR_MARKER);
     dialog.handleInput(ENTER);
-    expect(done).toHaveBeenCalledWith(
-      submitted({ key: "details", kind: "text", text: "Plan\nKeep both" }),
-    );
+    expect(done).toHaveBeenCalledWith(submitted({ key: "details", kind: "text", text: "Plan\nKeep both" }));
   });
 
   it("keeps Home and End in the editor and reveals its cursor even with one body row", () => {
@@ -370,9 +292,7 @@ describe("AskUserDialog", () => {
     expect(view()).toContain(CURSOR_MARKER);
     typeText(dialog, " end");
     dialog.handleInput(ENTER);
-    expect(done).toHaveBeenCalledWith(
-      submitted({ key: "details", kind: "text", text: "start middle end" }),
-    );
+    expect(done).toHaveBeenCalledWith(submitted({ key: "details", kind: "text", text: "start middle end" }));
   });
 
   it("places the input cursor only while the dialog has focus", () => {

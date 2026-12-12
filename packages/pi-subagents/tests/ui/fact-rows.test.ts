@@ -5,10 +5,7 @@ import { factRowLines, type FactSpan } from "../../src/ui/agent-text.ts";
 import * as Fn from "effect/Function";
 
 // Marks each colored part so the test can tell which span every visible character came from.
-const theme = {
-  fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
-  bold: (text: string) => text,
-};
+const theme = { fg: (color: string, text: string) => `<${color}>${text}</${color}>`, bold: (text: string) => text };
 
 const spans: ReadonlyArray<FactSpan> = [
   ["explorer", "accent"],
@@ -24,9 +21,7 @@ const COLORED = /<(\w+)>(.*?)<\/\1>/gu;
 
 const textByColor = (rows: ReadonlyArray<string>) => {
   const colored = new Map<string, string>();
-  for (const row of rows)
-    for (const [, color = "", text = ""] of Fn.pipe(row, Str.matchAll(COLORED)))
-      colored.set(color, `${colored.get(color) ?? ""}${text}`);
+  for (const row of rows) for (const [, color = "", text = ""] of Fn.pipe(row, Str.matchAll(COLORED))) colored.set(color, `${colored.get(color) ?? ""}${text}`);
   const uncolored = Arr.join(Arr.map(rows, Str.replace(COLORED, "")), "");
   return { colored, uncolored };
 };
@@ -41,10 +36,8 @@ describe("wrapped fact rows", () => {
     // Only indentation and the space after a leading `·` are left unstyled.
     expect(withoutSpaces(uncolored)).toBe("");
     const expected = new Map<string, string>();
-    for (const [text, color = ""] of spans)
-      expected.set(color, `${expected.get(color) ?? ""}${text}`);
-    for (const [color, text] of expected)
-      expect(withoutSpaces(colored.get(color) ?? "")).toBe(withoutSpaces(text));
+    for (const [text, color = ""] of spans) expected.set(color, `${expected.get(color) ?? ""}${text}`);
+    for (const [color, text] of expected) expect(withoutSpaces(colored.get(color) ?? "")).toBe(withoutSpaces(text));
     expect(Arr.every(rows, (row) => !Fn.pipe(row, Str.endsWith("·</dim>")))).toBe(true);
   });
 });
@@ -64,10 +57,7 @@ describe("collapsed fact rows", () => {
     const kept = Fn.pipe(shown, Str.slice(0, -1));
     // The cut never lands inside a word of the task.
     expect(`${Fn.pipe(kept, Str.replace(/\s+$/u, ""))} `).toSatisfy((text: string) =>
-      Fn.pipe(
-        "db-migration · shared checkout writer · running · Implement the 0007 migration for orders ",
-        Str.includes(text),
-      ),
+      Fn.pipe("db-migration · shared checkout writer · running · Implement the 0007 migration for orders ", Str.includes(text)),
     );
   });
 

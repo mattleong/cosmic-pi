@@ -9,17 +9,12 @@ import { isShikiLanguage } from "../syntax/language";
 
 export type ShikiHighlighter = Awaited<ReturnType<typeof createHighlighter>>;
 
-export class ShikiBoundaryError extends Schema.TaggedError<
-  ShikiBoundaryError,
-  { readonly brand: unique symbol }
->()("ShikiBoundaryError", { operation: Schema.String, message: Schema.String }) {}
+export class ShikiBoundaryError extends Schema.TaggedError<ShikiBoundaryError, { readonly brand: unique symbol }>()("ShikiBoundaryError", {
+  operation: Schema.String,
+  message: Schema.String,
+}) {}
 
-type HighlighterUseState = {
-  activeLoads: number;
-  disposalRequested: boolean;
-  disposalAttempted: boolean;
-  reportDisposalFailure: (() => void) | undefined;
-};
+type HighlighterUseState = { activeLoads: number; disposalRequested: boolean; disposalAttempted: boolean; reportDisposalFailure: (() => void) | undefined };
 
 const highlighterUseState = Fn.memoize<ShikiHighlighter, HighlighterUseState>(() => ({
   activeLoads: 0,
@@ -37,16 +32,12 @@ function disposeShikiHighlighterSafely(highlighter: ShikiHighlighter): boolean {
   }
 }
 
-function attemptHighlighterDisposal(
-  highlighter: ShikiHighlighter,
-  state: HighlighterUseState,
-): void {
+function attemptHighlighterDisposal(highlighter: ShikiHighlighter, state: HighlighterUseState): void {
   if (state.disposalAttempted) return;
   state.disposalRequested = true;
   if (state.activeLoads > 0) return;
   state.disposalAttempted = true;
-  if (!disposeShikiHighlighterSafely(highlighter))
-    invokeHostCallback(() => state.reportDisposalFailure?.(), undefined);
+  if (!disposeShikiHighlighterSafely(highlighter)) invokeHostCallback(() => state.reportDisposalFailure?.(), undefined);
 }
 
 function beginHighlighterLoad(highlighter: ShikiHighlighter): boolean {
@@ -59,57 +50,35 @@ function beginHighlighterLoad(highlighter: ShikiHighlighter): boolean {
 function endHighlighterLoad(highlighter: ShikiHighlighter): void {
   const state = highlighterUseState(highlighter);
   if (state.activeLoads > 0) state.activeLoads--;
-  if (state.activeLoads === 0 && state.disposalRequested)
-    attemptHighlighterDisposal(highlighter, state);
+  if (state.activeLoads === 0 && state.disposalRequested) attemptHighlighterDisposal(highlighter, state);
 }
 
-export function disposeShikiHighlighter(
-  highlighter: ShikiHighlighter | undefined,
-): Effect.Effect<void> {
+export function disposeShikiHighlighter(highlighter: ShikiHighlighter | undefined): Effect.Effect<void> {
   if (!highlighter) return Effect.void;
   return Effect.gen(function* () {
     const services = yield* Effect.context();
     const state = highlighterUseState(highlighter);
-    state.reportDisposalFailure = () =>
-      Effect.runSyncWith(services)(
-        Effect.logWarning("Shiki failed to dispose cleanly; continuing lifecycle cleanup."),
-      );
+    state.reportDisposalFailure = () => Effect.runSyncWith(services)(Effect.logWarning("Shiki failed to dispose cleanly; continuing lifecycle cleanup."));
     attemptHighlighterDisposal(highlighter, state);
   });
 }
 
 export interface ShikiAdapterContract {
-  readonly create: (
-    theme: string,
-    languages: readonly string[],
-  ) => Effect.Effect<ShikiHighlighter, ShikiBoundaryError>;
-  readonly loadLanguage: (
-    highlighter: ShikiHighlighter,
-    language: string,
-  ) => Effect.Effect<void, ShikiBoundaryError>;
+  readonly create: (theme: string, languages: readonly string[]) => Effect.Effect<ShikiHighlighter, ShikiBoundaryError>;
+  readonly loadLanguage: (highlighter: ShikiHighlighter, language: string) => Effect.Effect<void, ShikiBoundaryError>;
 }
 
-export class ShikiAdapter extends Context.Service<ShikiAdapter, ShikiAdapterContract>()(
-  "pi-code-previews/boundary/shiki/ShikiAdapter",
-) {
-  static readonly live = this.of({
-    create: createShikiHighlighter,
-    loadLanguage: loadShikiLanguage,
-  });
+export class ShikiAdapter extends Context.Service<ShikiAdapter, ShikiAdapterContract>()("pi-code-previews/boundary/shiki/ShikiAdapter") {
+  static readonly live = this.of({ create: createShikiHighlighter, loadLanguage: loadShikiLanguage });
   static readonly layer = Layer.succeed(this, this.live);
 }
 
 export function createShikiHighlighter(
   theme: string,
   languages: readonly string[],
-  load: () => Promise<typeof createHighlighter> = () =>
-    import("shiki/bundle/full").then((module) => module.createHighlighter),
+  load: () => Promise<typeof createHighlighter> = () => import("shiki/bundle/full").then((module) => module.createHighlighter),
 ): Effect.Effect<ShikiHighlighter, ShikiBoundaryError> {
-  const initializationFailure = () =>
-    ShikiBoundaryError.make({
-      operation: "initialize",
-      message: "Unable to initialize syntax highlighting.",
-    });
+  const initializationFailure = () => ShikiBoundaryError.make({ operation: "initialize", message: "Unable to initialize syntax highlighting." });
   // Import and creation are not cancellable. A retired owner must not begin creation after
   // import, and a highlighter already being created is disposed on late settlement.
   return Effect.tryPromise({
@@ -127,17 +96,9 @@ export function createShikiHighlighter(
   });
 }
 
-function loadShikiLanguage(
-  highlighter: ShikiHighlighter,
-  language: string,
-): Effect.Effect<void, ShikiBoundaryError> {
+function loadShikiLanguage(highlighter: ShikiHighlighter, language: string): Effect.Effect<void, ShikiBoundaryError> {
   return Effect.callback<void, ShikiBoundaryError>((resume) => {
-    const failure = Effect.fail(
-      ShikiBoundaryError.make({
-        operation: "language",
-        message: "Unable to load syntax language.",
-      }),
-    );
+    const failure = Effect.fail(ShikiBoundaryError.make({ operation: "language", message: "Unable to load syntax language." }));
     if (!isShikiLanguage(language) || !beginHighlighterLoad(highlighter)) return resume(failure);
     // The load is not cancellable: it ends, and disposal may proceed, only when its Promise
     // settles; an interrupted waiter ignores the late result.

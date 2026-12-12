@@ -1,53 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  INVALID_ROUTE,
-  profileSettingsInspection,
-} from "./fixtures/profile-settings-inspection.ts";
+import { INVALID_ROUTE, profileSettingsInspection } from "./fixtures/profile-settings-inspection.ts";
 import { plainTheme } from "pi-cosmic-core/testing";
-import {
-  ProfileSetPickerComponent,
-  type ProfileSetPickerAction,
-} from "../src/settings/profile-set-picker.ts";
+import { ProfileSetPickerComponent, type ProfileSetPickerAction } from "../src/settings/profile-set-picker.ts";
 import type { ProfileSettingsInspection } from "../src/settings/profile-route-editor.ts";
 import { profileSetPickerEntries } from "../src/settings/ui/profile-set-picker-model.ts";
 
-const globalDocument = {
-  version: 6,
-  defaultProfileSet: "gold",
-  profileSets: {
-    common: { profiles: {} },
-    gold: { profiles: {} },
-  },
-};
+const globalDocument = { version: 6, defaultProfileSet: "gold", profileSets: { common: { profiles: {} }, gold: { profiles: {} } } };
 
-const projectDocument = {
-  version: 6,
-  defaultProfileSet: "project",
-  profileSets: {
-    common: { profiles: {} },
-    project: { profiles: {} },
-  },
-};
+const projectDocument = { version: 6, defaultProfileSet: "project", profileSets: { common: { profiles: {} }, project: { profiles: {} } } };
 
-const inspection = (): ProfileSettingsInspection =>
-  profileSettingsInspection({ globalDocument, projectDocument, projectTrusted: true });
+const inspection = (): ProfileSettingsInspection => profileSettingsInspection({ globalDocument, projectDocument, projectTrusted: true });
 
 const invalidInspection = (): ProfileSettingsInspection =>
   profileSettingsInspection({
-    globalDocument: {
-      version: 6,
-      profileSets: { broken: { profiles: { worker: INVALID_ROUTE } }, valid: { profiles: {} } },
-    },
+    globalDocument: { version: 6, profileSets: { broken: { profiles: { worker: INVALID_ROUTE } }, valid: { profiles: {} } } },
     projectTrusted: false,
   });
 
-const makePicker = (
-  options: {
-    readonly value?: ProfileSettingsInspection;
-    readonly projectTrusted?: boolean;
-    readonly height?: number;
-  } = {},
-) => {
+const makePicker = (options: { readonly value?: ProfileSettingsInspection; readonly projectTrusted?: boolean; readonly height?: number } = {}) => {
   const close = vi.fn<(action: ProfileSetPickerAction | undefined) => void>();
   const component = new ProfileSetPickerComponent({
     theme: plainTheme,
@@ -71,10 +41,7 @@ describe("saved profile-set library", () => {
     picker.component.handleInput("g");
     picker.component.handleInput("g");
     picker.component.handleInput("\r");
-    expect(picker.close).toHaveBeenCalledWith({
-      action: "edit",
-      target: { scope: "global", name: "common" },
-    });
+    expect(picker.close).toHaveBeenCalledWith({ action: "edit", target: { scope: "global", name: "common" } });
   });
 
   it("blocks Use for invalid sets without preventing repair", () => {
@@ -82,10 +49,7 @@ describe("saved profile-set library", () => {
     picker.component.handleInput("u");
     expect(picker.close).not.toHaveBeenCalled();
     picker.component.handleInput("\r");
-    expect(picker.close).toHaveBeenCalledWith({
-      action: "edit",
-      target: { scope: "global", name: "broken" },
-    });
+    expect(picker.close).toHaveBeenCalledWith({ action: "edit", target: { scope: "global", name: "broken" } });
   });
 
   it.each([
@@ -96,9 +60,6 @@ describe("saved profile-set library", () => {
     picker.component.handleInput("/");
     for (const key of keys) picker.component.handleInput(key);
     picker.component.handleInput("\r");
-    expect(picker.close).toHaveBeenCalledWith({
-      action: "edit",
-      target: { scope: "global", name: "gold" },
-    });
+    expect(picker.close).toHaveBeenCalledWith({ action: "edit", target: { scope: "global", name: "gold" } });
   });
 });

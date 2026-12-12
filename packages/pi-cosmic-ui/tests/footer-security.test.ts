@@ -1,15 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  extensionApiFixture,
-  extensionContextFixture,
-  footerDataFixture,
-} from "pi-cosmic-core/testing";
+import { extensionApiFixture, extensionContextFixture, footerDataFixture } from "pi-cosmic-core/testing";
 import { materializeFooterHostProjection } from "../src/boundary/host-footer-projection.ts";
 import { makeSetStatusSafely } from "../src/boundary/host-status.ts";
-import {
-  COSMIC_UI_PROTOCOL_VERSION,
-  normalizeCosmicFooterUpsertEvent,
-} from "../src/protocol/protocol.ts";
+import { COSMIC_UI_PROTOCOL_VERSION, normalizeCosmicFooterUpsertEvent } from "../src/protocol/protocol.ts";
 
 describe("footer terminal safety", () => {
   it("sanitizes protocol text, compact text, and labels", () => {
@@ -26,11 +19,7 @@ describe("footer terminal safety", () => {
       },
     });
 
-    expect(event?.contribution).toMatchObject({
-      text: "Usage: safe",
-      compactText: "compact",
-      label: "Provider Name",
-    });
+    expect(event?.contribution).toMatchObject({ text: "Usage: safe", compactText: "compact", label: "Provider Name" });
   });
 
   it("sanitizes materialized host status text", () => {
@@ -39,12 +28,7 @@ describe("footer terminal safety", () => {
       getExtensionStatuses: () => new Map([["hostile", "\x1b]52;c;Y2xpcA==\x07status\ntext"]]),
       getAvailableProviderCount: () => 1,
     });
-    const projection = materializeFooterHostProjection({
-      pi,
-      ctx: undefined,
-      footerData,
-      model: undefined,
-    });
+    const projection = materializeFooterHostProjection({ pi, ctx: undefined, footerData, model: undefined });
     expect(projection.extensionStatuses).toEqual([{ id: "hostile", text: "status text" }]);
   });
 

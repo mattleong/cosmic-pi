@@ -1,9 +1,4 @@
-import type {
-  ExtensionAPI,
-  ExtensionContext,
-  ExtensionEvent,
-  ExtensionUIContext,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ExtensionEvent, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -24,17 +19,8 @@ import {
 import cosmicUi from "../index.ts";
 import { WAITING_MESSAGE } from "../src/working/row.ts";
 import type { CosmicUiApplicationDependencies } from "../src/application.ts";
-import {
-  COSMIC_UI_FOOTER_REMOVE,
-  COSMIC_UI_FOOTER_UPSERT,
-  COSMIC_UI_HOST_QUERY,
-  COSMIC_UI_PROTOCOL_VERSION,
-} from "../src/protocol/protocol.ts";
-import {
-  ACTIVITY_DISCOVER,
-  ACTIVITY_EVENT,
-  registerActivityProvider,
-} from "../src/activity/protocol.ts";
+import { COSMIC_UI_FOOTER_REMOVE, COSMIC_UI_FOOTER_UPSERT, COSMIC_UI_HOST_QUERY, COSMIC_UI_PROTOCOL_VERSION } from "../src/protocol/protocol.ts";
+import { ACTIVITY_DISCOVER, ACTIVITY_EVENT, registerActivityProvider } from "../src/activity/protocol.ts";
 import { ACTIVITY_VIEW_DISCOVER } from "../src/activity/view-protocol.ts";
 import {
   abortablePendingExec,
@@ -66,12 +52,7 @@ function harness(dependencies?: CosmicUiApplicationDependencies) {
   const notify = vi.fn<ExtensionUIContext["notify"]>();
   const { pi, handlers, emit } = recordingExtensionHost(
     {},
-    {
-      registerCommand,
-      getThinkingLevel: vi.fn<ExtensionAPI["getThinkingLevel"]>(() => "high"),
-      exec,
-      events: eventBus(unsubscribed).events,
-    },
+    { registerCommand, getThinkingLevel: vi.fn<ExtensionAPI["getThinkingLevel"]>(() => "high"), exec, events: eventBus(unsubscribed).events },
   );
   const ctx = extensionContextFixture({
     cwd: process.cwd(),
@@ -90,38 +71,16 @@ function harness(dependencies?: CosmicUiApplicationDependencies) {
     isProjectTrusted: vi.fn(() => true),
   });
   cosmicUi(pi, dependencies);
-  return {
-    pi,
-    ctx,
-    handlers,
-    emit,
-    setFooter,
-    setWorkingMessage,
-    exec,
-    unsubscribed,
-    registerCommand,
-    notify,
-  };
+  return { pi, ctx, handlers, emit, setFooter, setWorkingMessage, exec, unsubscribed, registerCommand, notify };
 }
 
-const harnessModel = {
-  id: "model-long-name",
-  provider: "provider",
-  reasoning: true,
-  contextWindow: 100_000,
-};
+const harnessModel = { id: "model-long-name", provider: "provider", reasoning: true, contextWindow: 100_000 };
 
-const emit = (
-  h: ReturnType<typeof harness>,
-  name: DefaultedEventName,
-  context: ExtensionContext = h.ctx,
-): Effect.Effect<void> => Effect.promise(() => h.emit(name, context));
+const emit = (h: ReturnType<typeof harness>, name: DefaultedEventName, context: ExtensionContext = h.ctx): Effect.Effect<void> =>
+  Effect.promise(() => h.emit(name, context));
 
-const emitEvent = (
-  h: ReturnType<typeof harness>,
-  event: ExtensionEvent,
-  context: ExtensionContext = h.ctx,
-): Effect.Effect<void> => Effect.promise(() => h.emit(event.type, context, event));
+const emitEvent = (h: ReturnType<typeof harness>, event: ExtensionEvent, context: ExtensionContext = h.ctx): Effect.Effect<void> =>
+  Effect.promise(() => h.emit(event.type, context, event));
 
 const waitUntil = (predicate: () => boolean): Effect.Effect<void> =>
   Effect.promise(() =>
@@ -135,42 +94,22 @@ const waitUntil = (predicate: () => boolean): Effect.Effect<void> =>
 
 const advanceTimers = (millis: number) => Effect.promise(() => vi.advanceTimersByTimeAsync(millis));
 
-function capturedFooter(
-  h: ReturnType<typeof harness>,
-  call = 0,
-  data: Partial<FooterData> = {},
-  requestRender?: () => void,
-) {
+function capturedFooter(h: ReturnType<typeof harness>, call = 0, data: Partial<FooterData> = {}, requestRender?: () => void) {
   return makeFooter(h.setFooter.mock.calls.at(call)?.[0], data, requestRender);
 }
 
-const expectFooterShows = (
-  footer: { render(width: number): readonly string[] },
-  ...values: string[]
-) => {
+const expectFooterShows = (footer: { render(width: number): readonly string[] }, ...values: string[]) => {
   const rendered = Arr.join(footer.render(100), "\n");
   for (const value of values) expect(rendered).toContain(value);
 };
 
-const withSession = (
-  base: ExtensionContext,
-  session: Partial<ExtensionContext["sessionManager"]>,
-  extra: Partial<ExtensionContext> = {},
-) =>
-  extensionContextFixture({
-    ...base,
-    ...extra,
-    sessionManager: { ...base.sessionManager, ...session },
-  });
+const withSession = (base: ExtensionContext, session: Partial<ExtensionContext["sessionManager"]>, extra: Partial<ExtensionContext> = {}) =>
+  extensionContextFixture({ ...base, ...extra, sessionManager: { ...base.sessionManager, ...session } });
 
 type SessionEntries = ReturnType<ExtensionContext["sessionManager"]["getEntries"]>;
 const entryBase = { id: "entry", parentId: null, timestamp: "2026-01-01T00:00:00Z" };
 function assistantEntries(...inputs: number[]): SessionEntries {
-  return Arr.map(inputs, (input) => ({
-    ...entryBase,
-    type: "message",
-    message: assistantMessage(nativeUsage(input)),
-  }));
+  return Arr.map(inputs, (input) => ({ ...entryBase, type: "message", message: assistantMessage(nativeUsage(input)) }));
 }
 const turnEnd = (message = assistantMessage()): ExtensionEventNamed<"turn_end"> => ({
   type: "turn_end",
@@ -181,18 +120,10 @@ const turnEnd = (message = assistantMessage()): ExtensionEventNamed<"turn_end"> 
   toolResultEntryIds: [],
   entries: [],
   continue: false,
-  context: {
-    contextEntries: [],
-    contextMessages: [],
-    llmMessages: [],
-    pendingMessages: [],
-    canContinue: false,
-  },
+  context: { contextEntries: [], contextMessages: [], llmMessages: [], pendingMessages: [], canContinue: false },
   outcome: "completed",
 });
-const uiPrompt = (
-  type: "ui_prompt_start" | "ui_prompt_end",
-): ExtensionEventNamed<"ui_prompt_start" | "ui_prompt_end"> => ({
+const uiPrompt = (type: "ui_prompt_start" | "ui_prompt_end"): ExtensionEventNamed<"ui_prompt_start" | "ui_prompt_end"> => ({
   type,
   reason: "ui_prompt",
   kind: "custom",
@@ -208,9 +139,7 @@ const startWithPendingProbes = (h: ReturnType<typeof harness>) =>
         aborted++;
       });
     });
-    const startup = yield* emit(h, "session_start").pipe(
-      Effect.forkScoped({ startImmediately: true }),
-    );
+    const startup = yield* emit(h, "session_start").pipe(Effect.forkScoped({ startImmediately: true }));
     yield* waitUntil(() => started === 2);
     return { startup, aborted: () => aborted };
   });
@@ -221,11 +150,8 @@ describe("Cosmic UI extension", () => {
   it.effect("/activity answers help and warns for an unknown subcommand", () =>
     Effect.gen(function* () {
       const h = harness();
-      const command = Option.getOrThrow(
-        Arr.findFirst(h.registerCommand.mock.calls, ([name]) => name === "activity"),
-      )[1];
-      const run = (args: string) =>
-        Effect.promise(() => Promise.resolve(command.handler(args, h.ctx)));
+      const command = Option.getOrThrow(Arr.findFirst(h.registerCommand.mock.calls, ([name]) => name === "activity"))[1];
+      const run = (args: string) => Effect.promise(() => Promise.resolve(command.handler(args, h.ctx)));
       yield* emit(h, "session_start");
       // Bare `/activity` opens Activity rather than describing the command.
       yield* run("");
@@ -238,133 +164,99 @@ describe("Cosmic UI extension", () => {
     }),
   );
 
-  it.effect.each(["print", "json", "rpc"] as const)(
-    "publishes preference readiness without consuming history or taking producer UI in %s",
-    (mode) =>
-      Effect.gen(function* () {
-        const h = harness();
-        const entries = vi.fn(() => assistantEntries(100));
-        const setWidget = vi.fn();
-        const ctx = withSession(
-          h.ctx,
-          { getEntries: entries, getSessionId: () => "headless" },
-          {
-            mode,
-            hasUI: mode === "rpc",
-            ui: { ...h.ctx.ui, setWidget },
-          },
-        );
-        yield* emit(h, "session_start", ctx);
-        const respond = vi.fn();
-        h.pi.events.emit(COSMIC_UI_HOST_QUERY, {
-          version: COSMIC_UI_PROTOCOL_VERSION,
-          respond,
-        });
-        expect(respond).toHaveBeenLastCalledWith(
-          expect.objectContaining({ ready: true, active: false }),
-        );
-        const producer = registerActivityProvider(h.pi.events, {
-          sessionId: "headless",
-          providerId: "test",
-          snapshot: () => [],
-          invoke: () => Promise.resolve(),
-        });
-        expect(producer.isAvailable()).toBe(false);
-        yield* emit(h, "agent_start", ctx);
-        yield* emitEvent(h, { type: "message_end", message: assistantMessage() }, ctx);
-        yield* emit(h, "agent_settled", ctx);
-        expect(entries).not.toHaveBeenCalled();
-        expect(h.exec).not.toHaveBeenCalled();
-        expect(setWidget).not.toHaveBeenCalled();
-        expect(h.setWorkingMessage).not.toHaveBeenCalled();
-        producer.dispose();
-        yield* emit(h, "session_shutdown", ctx);
-      }),
+  it.effect.each(["print", "json", "rpc"] as const)("publishes preference readiness without consuming history or taking producer UI in %s", (mode) =>
+    Effect.gen(function* () {
+      const h = harness();
+      const entries = vi.fn(() => assistantEntries(100));
+      const setWidget = vi.fn();
+      const ctx = withSession(h.ctx, { getEntries: entries, getSessionId: () => "headless" }, { mode, hasUI: mode === "rpc", ui: { ...h.ctx.ui, setWidget } });
+      yield* emit(h, "session_start", ctx);
+      const respond = vi.fn();
+      h.pi.events.emit(COSMIC_UI_HOST_QUERY, { version: COSMIC_UI_PROTOCOL_VERSION, respond });
+      expect(respond).toHaveBeenLastCalledWith(expect.objectContaining({ ready: true, active: false }));
+      const producer = registerActivityProvider(h.pi.events, {
+        sessionId: "headless",
+        providerId: "test",
+        snapshot: () => [],
+        invoke: () => Promise.resolve(),
+      });
+      expect(producer.isAvailable()).toBe(false);
+      yield* emit(h, "agent_start", ctx);
+      yield* emitEvent(h, { type: "message_end", message: assistantMessage() }, ctx);
+      yield* emit(h, "agent_settled", ctx);
+      expect(entries).not.toHaveBeenCalled();
+      expect(h.exec).not.toHaveBeenCalled();
+      expect(setWidget).not.toHaveBeenCalled();
+      expect(h.setWorkingMessage).not.toHaveBeenCalled();
+      producer.dispose();
+      yield* emit(h, "session_shutdown", ctx);
+    }),
   );
 
-  it.effect(
-    "immediately disposes in-flight startup probes on overlapping session replacement",
-    () =>
-      Effect.gen(function* () {
-        const h = harness();
-        const { startup: first, aborted } = yield* startWithPendingProbes(h);
-        h.exec.mockImplementation((command) =>
-          execOk(
-            command === "gh"
-              ? '{"number":7,"url":"https://github.com/team/project/pull/7"}'
-              : "## current\n",
-          ),
-        );
-        const secondContext = withSession(h.ctx, {
-          getCwd: () => "/tmp/replacement",
-          getSessionName: () => "replacement",
-        });
-        const second = Promise.all(
-          Arr.map(h.handlers.get("session_start") ?? [], (handler) =>
-            Promise.resolve(handler({ type: "session_start", reason: "startup" }, secondContext)),
-          ),
-        );
-        yield* Fiber.join(first);
-        yield* Effect.promise(() => second);
-        expect(aborted()).toBe(2);
-        expect(h.setFooter).toHaveBeenNthCalledWith(2, undefined);
-        const footer = capturedFooter(h, -1);
-        expect(Arr.join(footer.render(100), "\n")).toContain("/tmp/replacement");
-      }),
+  it.effect("immediately disposes in-flight startup probes on overlapping session replacement", () =>
+    Effect.gen(function* () {
+      const h = harness();
+      const { startup: first, aborted } = yield* startWithPendingProbes(h);
+      h.exec.mockImplementation((command) => execOk(command === "gh" ? '{"number":7,"url":"https://github.com/team/project/pull/7"}' : "## current\n"));
+      const secondContext = withSession(h.ctx, { getCwd: () => "/tmp/replacement", getSessionName: () => "replacement" });
+      const second = Promise.all(
+        Arr.map(h.handlers.get("session_start") ?? [], (handler) => Promise.resolve(handler({ type: "session_start", reason: "startup" }, secondContext))),
+      );
+      yield* Fiber.join(first);
+      yield* Effect.promise(() => second);
+      expect(aborted()).toBe(2);
+      expect(h.setFooter).toHaveBeenNthCalledWith(2, undefined);
+      const footer = capturedFooter(h, -1);
+      expect(Arr.join(footer.render(100), "\n")).toContain("/tmp/replacement");
+    }),
   );
 
-  it.effect(
-    "shutdown during startup survives throwing render requests and releases every probe",
-    () =>
-      Effect.gen(function* () {
-        const h = harness();
-        h.pi.events.emit(COSMIC_UI_FOOTER_UPSERT, {
-          version: COSMIC_UI_PROTOCOL_VERSION,
-          owner: "pending",
-          contribution: { kind: "text", id: "pending", region: "details", text: "pending-text" },
-        });
-        const { startup, aborted } = yield* startWithPendingProbes(h);
-        const requestRender = vi.fn(() => {
-          throw new Error("render");
-        });
-        const footer = capturedFooter(h, 0, {}, requestRender);
-        expect(Arr.join(footer.render(100), "\n")).toContain("pending-text");
-        const shutdown = yield* emit(h, "session_shutdown").pipe(
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* Fiber.join(startup);
-        yield* Fiber.join(shutdown);
-        expect(aborted()).toBe(2);
-        expect(h.setFooter).toHaveBeenLastCalledWith(undefined);
-      }),
+  it.effect("shutdown during startup survives throwing render requests and releases every probe", () =>
+    Effect.gen(function* () {
+      const h = harness();
+      h.pi.events.emit(COSMIC_UI_FOOTER_UPSERT, {
+        version: COSMIC_UI_PROTOCOL_VERSION,
+        owner: "pending",
+        contribution: { kind: "text", id: "pending", region: "details", text: "pending-text" },
+      });
+      const { startup, aborted } = yield* startWithPendingProbes(h);
+      const requestRender = vi.fn(() => {
+        throw new Error("render");
+      });
+      const footer = capturedFooter(h, 0, {}, requestRender);
+      expect(Arr.join(footer.render(100), "\n")).toContain("pending-text");
+      const shutdown = yield* emit(h, "session_shutdown").pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Fiber.join(startup);
+      yield* Fiber.join(shutdown);
+      expect(aborted()).toBe(2);
+      expect(h.setFooter).toHaveBeenLastCalledWith(undefined);
+    }),
   );
 
-  it.effect(
-    "reports startup I/O failure and permits a clean subsequent session with prior contributions",
-    () =>
-      Effect.gen(function* () {
-        const h = harness();
-        h.pi.events.emit(COSMIC_UI_FOOTER_UPSERT, {
-          version: COSMIC_UI_PROTOCOL_VERSION,
-          owner: "early",
-          contribution: { kind: "text", id: "early", region: "details", text: "early-text" },
-        });
-        const { signal, addEventListener, removeEventListener } = capturedSignal();
-        h.ctx.signal = signal;
-        h.ctx.cwd = "\0invalid";
-        yield* emit(h, "session_start");
-        expect(h.notify).toHaveBeenCalledWith(expect.any(String), "warning");
-        expect(h.setFooter).not.toHaveBeenCalled();
-        expect(removeEventListener).toHaveBeenCalledOnce();
+  it.effect("reports startup I/O failure and permits a clean subsequent session with prior contributions", () =>
+    Effect.gen(function* () {
+      const h = harness();
+      h.pi.events.emit(COSMIC_UI_FOOTER_UPSERT, {
+        version: COSMIC_UI_PROTOCOL_VERSION,
+        owner: "early",
+        contribution: { kind: "text", id: "early", region: "details", text: "early-text" },
+      });
+      const { signal, addEventListener, removeEventListener } = capturedSignal();
+      h.ctx.signal = signal;
+      h.ctx.cwd = "\0invalid";
+      yield* emit(h, "session_start");
+      expect(h.notify).toHaveBeenCalledWith(expect.any(String), "warning");
+      expect(h.setFooter).not.toHaveBeenCalled();
+      expect(removeEventListener).toHaveBeenCalledOnce();
 
-        h.ctx.cwd = process.cwd();
-        yield* emit(h, "session_start");
-        expect(h.setFooter).toHaveBeenCalledOnce();
-        expectFooterShows(capturedFooter(h), "early-text");
-        expect(addEventListener).toHaveBeenCalledTimes(2);
-        yield* emit(h, "session_shutdown");
-        expect(removeEventListener).toHaveBeenCalledTimes(2);
-      }),
+      h.ctx.cwd = process.cwd();
+      yield* emit(h, "session_start");
+      expect(h.setFooter).toHaveBeenCalledOnce();
+      expectFooterShows(capturedFooter(h), "early-text");
+      expect(addEventListener).toHaveBeenCalledTimes(2);
+      yield* emit(h, "session_shutdown");
+      expect(removeEventListener).toHaveBeenCalledTimes(2);
+    }),
   );
 
   it.effect("reconciles persisted usage without reading or double charging event usage", () =>
@@ -374,27 +266,12 @@ describe("Cosmic UI extension", () => {
       const entries: SessionEntries = [
         ...assistantEntries(50),
         usageEntry(10, { kind: "future-operation" }),
-        {
-          ...entryBase,
-          type: "compaction",
-          summary: "summary",
-          firstKeptEntryId: "entry",
-          tokensBefore: 50,
-          usage,
-        },
+        { ...entryBase, type: "compaction", summary: "summary", firstKeptEntryId: "entry", tokensBefore: 50, usage },
         { ...entryBase, type: "branch_summary", fromId: "entry", summary: "summary", usage },
         {
           ...entryBase,
           type: "message",
-          message: {
-            role: "toolResult",
-            toolCallId: "call",
-            toolName: "nested",
-            content: [],
-            isError: false,
-            timestamp: 0,
-            usage,
-          },
+          message: { role: "toolResult", toolCallId: "call", toolName: "nested", content: [], isError: false, timestamp: 0, usage },
         },
       ];
       h.ctx.sessionManager.getEntries = vi.fn(() => entries);
@@ -424,18 +301,12 @@ describe("Cosmic UI extension", () => {
       retired.sessionManager.getEntries = vi.fn(() => [usageEntry(11)]);
       yield* emit(h, "session_start");
       expectFooterShows(capturedFooter(h), "↑11");
-      const replacement = withSession(retired, {
-        getEntries: vi.fn(() => [usageEntry(22)]),
-      });
+      const replacement = withSession(retired, { getEntries: vi.fn(() => [usageEntry(22)]) });
       yield* emit(h, "session_start", replacement);
       const footer = capturedFooter(h, -1);
       expectFooterShows(footer, "↑22");
 
-      yield* emitEvent(
-        h,
-        { type: "tool_execution_start", toolCallId: "late", toolName: "read", args: {} },
-        retired,
-      );
+      yield* emitEvent(h, { type: "tool_execution_start", toolCallId: "late", toolName: "read", args: {} }, retired);
       yield* emit(h, "agent_settled", retired);
       expectFooterShows(footer, "↑22");
       // The replacement's own reconciliation still reads its session.
@@ -540,10 +411,7 @@ describe("Cosmic UI extension", () => {
       yield* emitEvent(h, uiPrompt("ui_prompt_start"));
       yield* waitUntil(() => h.setWorkingMessage.mock.calls.at(-1)?.[0] === WAITING_MESSAGE);
 
-      const replacement = withSession(h.ctx, {
-        getCwd: () => "/tmp/replacement",
-        getSessionName: () => "replacement",
-      });
+      const replacement = withSession(h.ctx, { getCwd: () => "/tmp/replacement", getSessionName: () => "replacement" });
       yield* emit(h, "session_start", replacement);
       yield* emit(h, "agent_start", replacement);
       yield* waitUntil(() => h.setWorkingMessage.mock.calls.at(-1)?.[0] === "Working · 0s");
@@ -604,18 +472,9 @@ describe("Cosmic UI extension", () => {
       vi.useFakeTimers();
       try {
         const h = harness();
-        h.exec.mockImplementation((command) =>
-          command === "gh" ? Promise.resolve(execResult("", 1)) : execOk("## main\n"),
-        );
+        h.exec.mockImplementation((command) => (command === "gh" ? Promise.resolve(execResult("", 1)) : execOk("## main\n")));
         const lookups = () => Arr.filter(h.exec.mock.calls, ([command]) => command === "gh").length;
-        const toolEnd = (toolName: string) =>
-          emitEvent(h, {
-            type: "tool_execution_end",
-            toolCallId: toolName,
-            toolName,
-            result: undefined,
-            isError: false,
-          });
+        const toolEnd = (toolName: string) => emitEvent(h, { type: "tool_execution_end", toolCallId: toolName, toolName, result: undefined, isError: false });
         yield* emit(h, "session_start");
         expect(lookups()).toBe(1);
         // Polls that find none back off: lookups at 30 s and 90 s, then not until 210 s.
@@ -681,17 +540,7 @@ describe("Cosmic UI extension", () => {
         byName,
       );
       expect(released).toEqual(
-        Arr.sort(
-          [
-            COSMIC_UI_HOST_QUERY,
-            COSMIC_UI_FOOTER_UPSERT,
-            COSMIC_UI_FOOTER_REMOVE,
-            ACTIVITY_EVENT,
-            ACTIVITY_DISCOVER,
-            ACTIVITY_VIEW_DISCOVER,
-          ],
-          byName,
-        ),
+        Arr.sort([COSMIC_UI_HOST_QUERY, COSMIC_UI_FOOTER_UPSERT, COSMIC_UI_FOOTER_REMOVE, ACTIVITY_EVENT, ACTIVITY_DISCOVER, ACTIVITY_VIEW_DISCOVER], byName),
       );
       yield* emit(h, "session_shutdown");
       expect(h.unsubscribed).toHaveBeenCalledTimes(released.length);

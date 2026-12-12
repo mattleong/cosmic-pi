@@ -9,20 +9,14 @@ import { afterEach, vi } from "vitest";
 import { projectOpenAIResponseInput } from "../src/compaction/projection.ts";
 import { OpenAICompactionService } from "../src/compaction/service.ts";
 import { extensionHarness } from "./extension-harness.ts";
-import {
-  beforeCompactEvent,
-  ownedCheckpointDetails,
-  serializedSnapshot,
-  testModel,
-} from "./helpers.ts";
+import { beforeCompactEvent, ownedCheckpointDetails, serializedSnapshot, testModel } from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
-const appendCheckpoint = (manager: SessionManager, retained: string) =>
-  manager.appendCompaction("owned", retained, 100, ownedCheckpointDetails(), true);
+const appendCheckpoint = (manager: SessionManager, retained: string) => manager.appendCompaction("owned", retained, 100, ownedCheckpointDetails(), true);
 
 const checkpointedSession = (cwd: string) => {
   const manager = SessionManager.inMemory(cwd);
@@ -34,9 +28,7 @@ const checkpointedSession = (cwd: string) => {
 };
 
 type Compactions = OpenAICompactionService["Service"];
-const pauseService = (
-  wrap: (service: Compactions, gate: Effect.Effect<void>) => Partial<Compactions>,
-) => {
+const pauseService = (wrap: (service: Compactions, gate: Effect.Effect<void>) => Partial<Compactions>) => {
   const started = deferredPromise();
   const gate = deferredPromise();
   const pause = Effect.promise(() => {
@@ -51,15 +43,8 @@ const pauseService = (
 };
 
 // Invoke shutdown immediately, while the prior hook's promise is still pending.
-const retire = <A>(
-  h: Effect.Success<ReturnType<typeof extensionHarness>>,
-  ctx: ExtensionContext,
-  pending: A | Promise<A>,
-) => {
-  const shutdown = h.handlers.get("session_shutdown")[0]!(
-    { type: "session_shutdown", reason: "quit" },
-    ctx,
-  );
+const retire = <A>(h: Effect.Success<ReturnType<typeof extensionHarness>>, ctx: ExtensionContext, pending: A | Promise<A>) => {
+  const shutdown = h.handlers.get("session_shutdown")[0]!({ type: "session_shutdown", reason: "quit" }, ctx);
   return Effect.gen(function* () {
     const result = yield* Effect.promise(() => Promise.resolve(pending));
     yield* Effect.promise(() => Promise.resolve(shutdown));
@@ -76,20 +61,9 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
         const ctx = { ...h.ctx, model, sessionManager: manager };
         yield* h.emit("session_start", ctx);
         const result = yield* Effect.promise(() =>
-          Promise.resolve(
-            h.handlers.get("context_with_system")[0]!(
-              { type: "context_with_system", messages: manager.buildSessionContext().messages },
-              ctx,
-            ),
-          ),
+          Promise.resolve(h.handlers.get("context_with_system")[0]!({ type: "context_with_system", messages: manager.buildSessionContext().messages }, ctx)),
         );
-        expect(
-          result &&
-            Arr.some(
-              result.messages ?? [],
-              (message) => "content" in message && message.content === "covered history",
-            ),
-        ).toBe(true);
+        expect(result && Arr.some(result.messages ?? [], (message) => "content" in message && message.content === "covered history")).toBe(true);
         yield* h.emit("session_shutdown", ctx);
       }),
     );
@@ -97,10 +71,7 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
   it.effect("keeps requests with origin-marked messages and later system messages", () =>
     Effect.gen(function* () {
       const h = yield* extensionHarness();
-      registerMessageOrigins(h.pi, {
-        extension: "pi-subagents",
-        types: { "pi-subagents-completed": { author: "extension" } },
-      });
+      registerMessageOrigins(h.pi, { extension: "pi-subagents", types: { "pi-subagents-completed": { author: "extension" } } });
       const manager = SessionManager.inMemory(h.cwd);
       manager.appendMessage({ role: "system", content: "system", timestamp: 0 });
       manager.appendCustomMessageEntry("pi-subagents-completed", "Covered report.", true);
@@ -118,9 +89,7 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
       const ctx = { ...h.ctx, sessionManager: manager, abort };
       yield* h.emit("session_start", ctx);
 
-      const sent = yield* Effect.promise(() =>
-        h.modelContext(ctx, manager.buildSessionContext().messages),
-      );
+      const sent = yield* Effect.promise(() => h.modelContext(ctx, manager.buildSessionContext().messages));
 
       expect(abort).not.toHaveBeenCalled();
       expect(sent[0]?.role).toBe("system");
@@ -134,11 +103,7 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
     Effect.gen(function* () {
       const projected = vi.fn();
       const gate = pauseService((service, pause) => ({
-        compact: (event) =>
-          pause.pipe(
-            Effect.andThen(Effect.sync(projected)),
-            Effect.andThen(service.compact(event)),
-          ),
+        compact: (event) => pause.pipe(Effect.andThen(Effect.sync(projected)), Effect.andThen(service.compact(event))),
       }));
       const h = yield* extensionHarness({ config: { compaction: { enabled: true } } });
       yield* h.emit("session_start");
@@ -156,27 +121,17 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
 
   it.effect("concurrent checkpoint injection works even with a version mismatch", () =>
     Effect.gen(function* () {
-      const h = yield* extensionHarness({
-        config: { compaction: { enabled: true } },
-        dependencies: { piAiVersions: { host: "host", projection: "other" } },
-      });
+      const h = yield* extensionHarness({ config: { compaction: { enabled: true } }, dependencies: { piAiVersions: { host: "host", projection: "other" } } });
       const manager = checkpointedSession(h.cwd);
       manager.appendMessage({ role: "user", content: "uncovered question", timestamp: 3 });
       const model = testModel();
       const ctx = { ...h.ctx, model, sessionManager: manager };
       yield* h.emit("session_start", ctx);
       const inject = h.handlers.get("before_provider_request")[0]!;
-      const event = {
-        type: "before_provider_request" as const,
-        payload: { input: projectOpenAIResponseInput(model, manager.getBranch()) },
-      };
-      const results = yield* Effect.promise(() =>
-        Promise.all([inject(event, ctx), inject(event, ctx)]),
-      );
+      const event = { type: "before_provider_request" as const, payload: { input: projectOpenAIResponseInput(model, manager.getBranch()) } };
+      const results = yield* Effect.promise(() => Promise.all([inject(event, ctx), inject(event, ctx)]));
       expect(results[0]).toEqual(results[1]);
-      expect(results[0]).toMatchObject({
-        input: [{ type: "compaction", encrypted_content: "encrypted" }, expect.any(Object)],
-      });
+      expect(results[0]).toMatchObject({ input: [{ type: "compaction", encrypted_content: "encrypted" }, expect.any(Object)] });
       expect(serializedSnapshot(results[0])).not.toContain("covered history");
       expect(serializedSnapshot(results[0])).toContain("uncovered question");
       yield* h.emit("session_shutdown", ctx);
@@ -184,36 +139,29 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
   );
 
   for (const replacement of [undefined, new AbortController().signal])
-    it.effect(
-      `aborted checkpoint injection cannot regain authority from ${replacement ? "a new signal" : "a cleared signal"}`,
-      () =>
-        Effect.gen(function* () {
-          const gate = pauseService((service, pause) => ({
-            inject: (payload) => pause.pipe(Effect.andThen(service.inject(payload))),
-          }));
-          const controller = new AbortController();
-          let signal: AbortSignal | undefined = controller.signal;
-          const h = yield* extensionHarness({ config: { compaction: { enabled: true } } });
-          const manager = checkpointedSession(h.cwd);
-          const ctx = {
-            ...h.ctx,
-            sessionManager: manager,
-            get signal() {
-              return signal;
-            },
-          };
-          yield* h.emit("session_start");
-          const pending = h.handlers.get("before_provider_request")[0]!(
-            { type: "before_provider_request", payload: { input: [] } },
-            ctx,
-          );
-          yield* gate.started;
-          controller.abort();
-          signal = replacement;
-          gate.release();
-          expect(yield* Effect.promise(() => Promise.resolve(pending))).toBeUndefined();
-          yield* h.emit("session_shutdown");
-        }),
+    it.effect(`aborted checkpoint injection cannot regain authority from ${replacement ? "a new signal" : "a cleared signal"}`, () =>
+      Effect.gen(function* () {
+        const gate = pauseService((service, pause) => ({ inject: (payload) => pause.pipe(Effect.andThen(service.inject(payload))) }));
+        const controller = new AbortController();
+        let signal: AbortSignal | undefined = controller.signal;
+        const h = yield* extensionHarness({ config: { compaction: { enabled: true } } });
+        const manager = checkpointedSession(h.cwd);
+        const ctx = {
+          ...h.ctx,
+          sessionManager: manager,
+          get signal() {
+            return signal;
+          },
+        };
+        yield* h.emit("session_start");
+        const pending = h.handlers.get("before_provider_request")[0]!({ type: "before_provider_request", payload: { input: [] } }, ctx);
+        yield* gate.started;
+        controller.abort();
+        signal = replacement;
+        gate.release();
+        expect(yield* Effect.promise(() => Promise.resolve(pending))).toBeUndefined();
+        yield* h.emit("session_shutdown");
+      }),
     );
 
   it.effect("retirement discards pending provider payload changes", () =>
@@ -221,10 +169,7 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
       const h = yield* extensionHarness();
       h.getFlag.mockImplementation((name) => name === "fast");
       yield* h.emit("session_start");
-      const pending = h.handlers.get("before_provider_request")[0]!(
-        { type: "before_provider_request", payload: {} },
-        h.ctx,
-      );
+      const pending = h.handlers.get("before_provider_request")[0]!({ type: "before_provider_request", payload: {} }, h.ctx);
       const result = yield* retire(h, h.ctx, pending);
       expect(result).toBeUndefined();
     }),
@@ -237,10 +182,7 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
       const ctx = { ...h.ctx, sessionManager: manager, abort: vi.fn() };
       yield* h.emit("session_start", ctx);
       h.notify.mockClear();
-      const pending = h.handlers.get("context_with_system")[0]!(
-        { type: "context_with_system", messages: manager.buildSessionContext().messages },
-        ctx,
-      );
+      const pending = h.handlers.get("context_with_system")[0]!({ type: "context_with_system", messages: manager.buildSessionContext().messages }, ctx);
       const result = yield* retire(h, ctx, pending);
       expect(result).toBeUndefined();
       expect(ctx.abort).not.toHaveBeenCalled();
@@ -253,10 +195,7 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
       const h = yield* extensionHarness();
       yield* h.emit("session_start");
       h.notify.mockClear();
-      const pending = h.handlers.get("session_before_compact")[0]!(
-        beforeCompactEvent(yield* Effect.abortSignal),
-        h.ctx,
-      );
+      const pending = h.handlers.get("session_before_compact")[0]!(beforeCompactEvent(yield* Effect.abortSignal), h.ctx);
       const result = yield* retire(h, h.ctx, pending);
       expect(result).toEqual({ cancel: true });
       expect(h.notify).not.toHaveBeenCalled();
@@ -266,17 +205,10 @@ layer(nodeFilePlatformLayer)("compaction session authority", (it) => {
   for (const projection of ["1.4.0", "1.5.0"])
     it.effect(`warns about Pi compaction only for a mismatched pi-ai ${projection}`, () =>
       Effect.gen(function* () {
-        const h = yield* extensionHarness({
-          config: { compaction: { enabled: true } },
-          dependencies: { piAiVersions: { host: "1.4.0", projection } },
-        });
+        const h = yield* extensionHarness({ config: { compaction: { enabled: true } }, dependencies: { piAiVersions: { host: "1.4.0", projection } } });
         yield* h.emit("session_start");
         h.notify.mockClear();
-        const result = yield* Effect.promise(() =>
-          Promise.resolve(
-            h.handlers.get("session_before_compact")[0]!(beforeCompactEvent(), h.ctx),
-          ),
-        );
+        const result = yield* Effect.promise(() => Promise.resolve(h.handlers.get("session_before_compact")[0]!(beforeCompactEvent(), h.ctx)));
         expect(result).toBeUndefined();
         if (projection === "1.4.0") expect(h.notify).not.toHaveBeenCalled();
         else expect(h.notify).toHaveBeenCalledWith(expect.any(String), "warning");

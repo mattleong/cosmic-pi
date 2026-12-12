@@ -55,10 +55,7 @@ describe("local Pi startup transport closure", () => {
         yield* yieldUntil(() => state.readingExit || failure !== undefined);
         expect(failure).toBeUndefined();
         if (ending === "exit") {
-          yield* Deferred.succeed(receipt, {
-            exitCode: 1,
-            stderr: "Failed to load extension: missing entrypoint",
-          });
+          yield* Deferred.succeed(receipt, { exitCode: 1, stderr: "Failed to load extension: missing entrypoint" });
           const error = yield* Fiber.join(initializing);
           expect(error.message).toContain("missing entrypoint");
           expect(error.message).toContain("code 1");

@@ -2,18 +2,10 @@ import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type { SubagentError } from "./errors.ts";
-import { runLock, type RunRecord } from "./internal.ts";
+import type { RunRecord } from "./internal.ts";
 import { diffStatTotals, type WorkspaceDiffStatFile } from "../workspace/diffstat.ts";
 import { MAX_OUTCOME_DIFFSTAT_FILES, type SubagentWorkspaceDiffStat } from "./model.ts";
-import {
-  holdBindingLocked,
-  isTreeInUse,
-  mapWorkspaceError,
-  recordWorkspaceOutcomeLocked,
-  releaseBindingLocked,
-  type WorkspaceBinding,
-  type WorkspaceControlContext,
-} from "./workspace-binding.ts";
+import * as Binding from "./workspace-binding.ts";
 import type { workspaceReviewOperations } from "./workspace-review.ts";
 
 const outcomeFile = (file: WorkspaceDiffStatFile): SubagentWorkspaceDiffStat["files"][number] => ({
@@ -23,32 +15,24 @@ const outcomeFile = (file: WorkspaceDiffStatFile): SubagentWorkspaceDiffStat["fi
   ...(file.binary && { binary: true as const }),
 });
 
-const outcomeDiffStat = (
-  files: ReadonlyArray<WorkspaceDiffStatFile>,
-): SubagentWorkspaceDiffStat => ({
+const outcomeDiffStat = (files: ReadonlyArray<WorkspaceDiffStatFile>): SubagentWorkspaceDiffStat => ({
   ...diffStatTotals(files),
   files: Arr.map(files.slice(0, MAX_OUTCOME_DIFFSTAT_FILES), outcomeFile),
 });
 
 /**
- * Best-effort cleanup once a completed worktree writer's processes are confirmed stopped: a
- * workspace whose tree matches its baseline, with no uncaptured files, is discarded; any other
- * records its change counts and bounded diffstat. It never delays report delivery, and any doubt
- * keeps the workspace.
+ * Best-effort cleanup once a completed worktree writer's processes are confirmed stopped: a workspace whose tree matches its baseline, with no uncaptured
+ * files, is discarded; any other records its change counts and bounded diffstat. It never delays report delivery, and any doubt keeps the workspace.
  */
 export function workspaceSettleOperations(
-  context: WorkspaceControlContext,
+  context: Binding.WorkspaceControlContext,
   publish: Effect.Effect<void>,
   discardHeld: ReturnType<typeof workspaceReviewOperations>["held"]["discardHeld"],
 ) {
-  const { engine, records, state, withLock, operations } = context;
-  const locked = runLock(withLock);
+  const { engine, records, state, locked, phase } = context;
   // The parent may already be reviewing or applying it; only an untouched, settled
   // workspace that no run still uses is eligible. The engine refuses a quarantined one.
-  const eligibleLocked = (
-    record: RunRecord,
-    assignmentEpoch: number,
-  ): WorkspaceBinding | undefined => {
+  const eligibleLocked = (record: RunRecord, assignmentEpoch: number): Binding.WorkspaceBinding | undefined => {
     const workspaceId = record.view.workspaceId;
     const binding = workspaceId === undefined ? undefined : state.bindings.get(workspaceId);
     if (
@@ -62,25 +46,22 @@ export function workspaceSettleOperations(
       binding.state.knowledge.kind !== "unreviewed"
     )
       return undefined;
-    if (isTreeInUse(records, state.launchReservations, binding.handle.artifactRoot))
-      return undefined;
+    if (Binding.isTreeInUse(records, state.launchReservations, binding.handle.artifactRoot)) return undefined;
     return binding;
   };
   const settle = Effect.fn("WorkspaceSettle.settle")(
     function* (record: RunRecord, assignmentEpoch: number) {
       if (!engine) return;
-      const cleanup = yield* locked.sync(() =>
-        record.cleanupDisposition === "confirmed" ? undefined : record.cleanupSettlement,
-      );
+      const cleanup = yield* locked.sync(() => (record.cleanupDisposition === "confirmed" ? undefined : record.cleanupSettlement));
       if (cleanup && (yield* Deferred.await(cleanup)) !== "confirmed") return;
-      yield* operations.withPermits(1)(
+      yield* phase(
         Effect.gen(function* () {
           const binding = yield* locked.sync(() => eligibleLocked(record, assignmentEpoch));
           if (!binding) return;
           const { workspaceId, ownerId } = binding.handle;
           const changes = yield* engine
             .inspectWorkerChanges({ workspaceId, ownerId, processCleanupConfirmed: true })
-            .pipe(Effect.mapError(mapWorkspaceError));
+            .pipe(Effect.mapError(Binding.mapWorkspaceError));
           const changedFileCount = changes.changedPaths.length;
           const uncapturedFileCount = changes.uncapturedPaths.length;
           const unchanged = changedFileCount === 0 && uncapturedFileCount === 0;
@@ -88,20 +69,18 @@ export function workspaceSettleOperations(
           yield* Effect.acquireUseRelease(
             locked.gen(function* () {
               if (eligibleLocked(record, assignmentEpoch) !== binding) return undefined;
-              if (unchanged) return holdBindingLocked(state.bindings, binding);
-              recordWorkspaceOutcomeLocked(binding, {
+              if (unchanged) return Binding.holdBindingLocked(state.bindings, binding);
+              Binding.recordWorkspaceOutcomeLocked(binding, {
                 status: "proposal",
                 changedFileCount,
                 ...(uncapturedFileCount > 0 && { uncapturedFileCount }),
-                ...(changes.diffStat.length > 0 && {
-                  diffStat: outcomeDiffStat(changes.diffStat),
-                }),
+                ...(changes.diffStat.length > 0 && { diffStat: outcomeDiffStat(changes.diffStat) }),
               });
               yield* publish;
               return undefined;
             }),
             (held) => (held ? discardHeld(engine, held, "auto-discarded") : Effect.void),
-            (held) => (held ? locked.sync(() => releaseBindingLocked(held)) : Effect.void),
+            (held) => (held ? locked.sync(() => Binding.releaseBindingLocked(held)) : Effect.void),
           );
         }),
       );

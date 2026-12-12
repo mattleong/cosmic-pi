@@ -20,12 +20,7 @@ export const wordEmphasisGoldenCases: WordEmphasisGoldenCase[] = [
     diff: ["-1 const limit = readCollapsedLines;", "+1 const limit = editCollapsedLines;"],
     expectedSpans: [["read"], ["edit"]],
   },
-  {
-    name: "smart mode operator-only change",
-    mode: "smart",
-    diff: ["-1 if (count < limit)", "+1 if (count <= limit)"],
-    expectedSpans: [[], ["="]],
-  },
+  { name: "smart mode operator-only change", mode: "smart", diff: ["-1 if (count < limit)", "+1 if (count <= limit)"], expectedSpans: [[], ["="]] },
   {
     name: "smart mode async modifier addition",
     mode: "smart",
@@ -40,13 +35,7 @@ export const wordEmphasisGoldenCases: WordEmphasisGoldenCase[] = [
     expectedSpans: [["await"], []],
     expectedPairs: [[0, 1]],
   },
-  {
-    name: "smart mode return addition",
-    mode: "smart",
-    diff: ["-1   value;", "+1   return value;"],
-    expectedSpans: [[], ["return"]],
-    expectedPairs: [[0, 1]],
-  },
+  { name: "smart mode return addition", mode: "smart", diff: ["-1   value;", "+1   return value;"], expectedSpans: [[], ["return"]], expectedPairs: [[0, 1]] },
   {
     name: "syntax-colored multi-token insertion",
     lang: "typescript",
@@ -63,11 +52,7 @@ export const wordEmphasisGoldenCases: WordEmphasisGoldenCase[] = [
   },
   {
     name: "ambiguous changed line pair suppression",
-    diff: [
-      "-1 const result = formatValue(input);",
-      "+1 const result = formatLabel(input);",
-      "+2 const result = formatTitle(input);",
-    ],
+    diff: ["-1 const result = formatValue(input);", "+1 const result = formatLabel(input);", "+2 const result = formatTitle(input);"],
     expectedSpans: [[], [], []],
     expectedPairs: [],
   },
@@ -113,18 +98,8 @@ export const wordEmphasisGoldenCases: WordEmphasisGoldenCase[] = [
     expectedSpans: [["deletedValue", "old"], ["new"]],
     expectedPairs: [[0, 1]],
   },
-  {
-    name: "unicode refinement preserves emoji ZWJ graphemes",
-    diff: ["-1 👩‍💻Foo", "+1 👩‍🔬Foo"],
-    expectedSpans: [["👩‍💻"], ["👩‍🔬"]],
-    expectedPairs: [[0, 1]],
-  },
-  {
-    name: "unicode refinement preserves emoji modifier graphemes",
-    diff: ["-1 👍🏻Foo", "+1 👍🏽Foo"],
-    expectedSpans: [["👍🏻"], ["👍🏽"]],
-    expectedPairs: [[0, 1]],
-  },
+  { name: "unicode refinement preserves emoji ZWJ graphemes", diff: ["-1 👩‍💻Foo", "+1 👩‍🔬Foo"], expectedSpans: [["👩‍💻"], ["👩‍🔬"]], expectedPairs: [[0, 1]] },
+  { name: "unicode refinement preserves emoji modifier graphemes", diff: ["-1 👍🏻Foo", "+1 👍🏽Foo"], expectedSpans: [["👍🏻"], ["👍🏽"]], expectedPairs: [[0, 1]] },
   {
     name: "route version inside a quoted path",
     diff: ['-1 const route = "/api/v1/users/:id";', '+1 const route = "/api/v2/users/:id";'],
@@ -132,10 +107,7 @@ export const wordEmphasisGoldenCases: WordEmphasisGoldenCase[] = [
   },
   {
     name: "css utility class changes",
-    diff: [
-      '-1 <button className="btn btn-primary px-2">',
-      '+1 <button className="btn btn-secondary px-4">',
-    ],
+    diff: ['-1 <button className="btn btn-primary px-2">', '+1 <button className="btn btn-secondary px-4">'],
     expectedSpans: [
       ["prim", "2"],
       ["second", "4"],
@@ -143,10 +115,7 @@ export const wordEmphasisGoldenCases: WordEmphasisGoldenCase[] = [
   },
   {
     name: "url path and query changes",
-    diff: [
-      '-1 const url = "https://api.example.com/v1/users?id=123";',
-      '+1 const url = "https://api.example.com/v2/users?id=124";',
-    ],
+    diff: ['-1 const url = "https://api.example.com/v1/users?id=123";', '+1 const url = "https://api.example.com/v2/users?id=124";'],
     expectedSpans: [
       ["1", "3"],
       ["2", "4"],
@@ -154,31 +123,17 @@ export const wordEmphasisGoldenCases: WordEmphasisGoldenCase[] = [
   },
   {
     name: "file path basename changes",
-    diff: [
-      '-1 import Button from "src/components/Button.tsx";',
-      '+1 import Card from "src/components/Card.tsx";',
-    ],
+    diff: ['-1 import Button from "src/components/Button.tsx";', '+1 import Card from "src/components/Card.tsx";'],
     expectedSpans: [
       ["Button", "Button"],
       ["Card", "Card"],
     ],
   },
-  {
-    name: "markdown prose word change",
-    diff: ["-1 ## Install the local package", "+1 ## Install the global package"],
-    expectedSpans: [["loc"], ["glob"]],
-  },
-  {
-    name: "single character arithmetic operator change",
-    diff: ["-1 return left - right;", "+1 return left + right;"],
-    expectedSpans: [["-"], ["+"]],
-  },
+  { name: "markdown prose word change", diff: ["-1 ## Install the local package", "+1 ## Install the global package"], expectedSpans: [["loc"], ["glob"]] },
+  { name: "single character arithmetic operator change", diff: ["-1 return left - right;", "+1 return left + right;"], expectedSpans: [["-"], ["+"]] },
   {
     name: "snapshot text verb tense change",
-    diff: [
-      '-1 expect(screen).toMatchInlineSnapshot("Loading user profile")',
-      '+1 expect(screen).toMatchInlineSnapshot("Loaded user profile")',
-    ],
+    diff: ['-1 expect(screen).toMatchInlineSnapshot("Loading user profile")', '+1 expect(screen).toMatchInlineSnapshot("Loaded user profile")'],
     expectedSpans: [["ing"], ["ed"]],
   },
   {
@@ -201,10 +156,7 @@ export const wordEmphasisGoldenCases: WordEmphasisGoldenCase[] = [
   },
   {
     name: "jsx prop and child text changes",
-    diff: [
-      '-1 <Button variant="primary" onClick={saveUser}>Save</Button>',
-      '+1 <Button variant="secondary" onClick={submitUser}>Submit</Button>',
-    ],
+    diff: ['-1 <Button variant="primary" onClick={saveUser}>Save</Button>', '+1 <Button variant="secondary" onClick={submitUser}>Submit</Button>'],
     expectedSpans: [
       ["prim", "save", "Save"],
       ["second", "submit", "Submit"],
@@ -212,10 +164,7 @@ export const wordEmphasisGoldenCases: WordEmphasisGoldenCase[] = [
   },
   {
     name: "named import change",
-    diff: [
-      '-1 import { readFile } from "node:fs/promises";',
-      '+1 import { writeFile } from "node:fs/promises";',
-    ],
+    diff: ['-1 import { readFile } from "node:fs/promises";', '+1 import { writeFile } from "node:fs/promises";'],
     expectedSpans: [["read"], ["write"]],
   },
   {
@@ -234,10 +183,7 @@ export const wordEmphasisGoldenCases: WordEmphasisGoldenCase[] = [
       "-119 You can also put code-preview defaults in `.pi/settings.json` globally or per project:",
       "+123 You can also put code-preview defaults in `.pi/settings.json` globally or per project. Project settings override global settings, and the package settings file overrides both:",
     ],
-    expectedSpans: [
-      [],
-      [". Project settings override global settings, and the package settings file overrides both"],
-    ],
+    expectedSpans: [[], [". Project settings override global settings, and the package settings file overrides both"]],
   },
   {
     name: "identifier separator deletion highlights only the separator",

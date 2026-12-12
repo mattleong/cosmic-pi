@@ -5,42 +5,23 @@ import { afterEach, vi } from "vitest";
 import { childProcessEnvironment } from "../src/boundary/child-process.ts";
 import { registerSubagentChildBridge } from "../src/boundary/host-child.ts";
 import { backendLaunch } from "./fixtures/backend-launch.ts";
-import {
-  extensionContextFixture,
-  modelFixture,
-  recordingExtensionHost,
-} from "pi-cosmic-core/testing";
+import { extensionContextFixture, modelFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 
 afterEach(() => vi.unstubAllEnvs());
 
-const requestContext = (
-  id = "gpt-6.2-sol",
-  provider = "openai-codex",
-  baseUrl = "https://chatgpt.com/backend-api/codex",
-) =>
-  extensionContextFixture({
-    model: modelFixture({ provider, id, api: "openai-codex-responses", baseUrl }),
-  });
+const requestContext = (id = "gpt-6.2-sol", provider = "openai-codex", baseUrl = "https://chatgpt.com/backend-api/codex") =>
+  extensionContextFixture({ model: modelFixture({ provider, id, api: "openai-codex-responses", baseUrl }) });
 
-const requestHarness = (
-  openaiFastMode?: OpenAIFastMode,
-  legacyFlag: () => string | boolean | undefined = () => undefined,
-) => {
+const requestHarness = (openaiFastMode?: OpenAIFastMode, legacyFlag: () => string | boolean | undefined = () => undefined) => {
   const child =
     openaiFastMode === undefined
       ? { PI_SUBAGENT_CHILD: "1", PI_SUBAGENT_OPENAI_FAST_MODE: undefined }
-      : childProcessEnvironment(
-          { PI_SUBAGENT_OPENAI_FAST_MODE: "ultrafast" },
-          backendLaunch({ openaiFastMode }),
-        );
+      : childProcessEnvironment({ PI_SUBAGENT_OPENAI_FAST_MODE: "ultrafast" }, backendLaunch({ openaiFastMode }));
   vi.stubEnv("PI_SUBAGENT_CHILD", child.PI_SUBAGENT_CHILD);
   vi.stubEnv("PI_SUBAGENT_OPENAI_FAST_MODE", child.PI_SUBAGENT_OPENAI_FAST_MODE);
   vi.stubEnv("PI_SUBAGENT_RUNTIME_API_KEY", undefined);
   vi.stubEnv("PI_SUBAGENT_RUNTIME_API_PROVIDER", undefined);
-  const host = recordingExtensionHost(
-    {},
-    { getFlag: (name) => (name === "pi-subagents-fast-mode" ? legacyFlag() : undefined) },
-  );
+  const host = recordingExtensionHost({}, { getFlag: (name) => (name === "pi-subagents-fast-mode" ? legacyFlag() : undefined) });
   registerSubagentChildBridge(host.pi, {
     loadSettings: () => Promise.resolve(),
     openIpc: () => ({
@@ -52,15 +33,10 @@ const requestHarness = (
   });
   return {
     request: (payload: { readonly input: string }, ctx = requestContext()) =>
-      host.handlers.get("before_provider_request")[0]?.(
-        { type: "before_provider_request", payload },
-        ctx,
-      ),
+      host.handlers.get("before_provider_request")[0]?.({ type: "before_provider_request", payload }, ctx),
     headers: (ctx = requestContext()) => {
       const headers = {};
-      return Effect.promise(() =>
-        host.emit("before_provider_headers", ctx, { type: "before_provider_headers", headers }),
-      ).pipe(Effect.as(headers));
+      return Effect.promise(() => host.emit("before_provider_headers", ctx, { type: "before_provider_headers", headers })).pipe(Effect.as(headers));
     },
   };
 };
@@ -95,10 +71,7 @@ describe("child route's fast mode", () => {
       const payload = { input: "task" };
       expect(harness.request(payload)).toMatchObject({ service_tier: "ultrafast" });
       expect(yield* harness.headers()).not.toEqual({});
-      for (const ineligible of [
-        requestContext("gpt-other"),
-        requestContext("gpt-6.2-sol", "openai"),
-      ]) {
+      for (const ineligible of [requestContext("gpt-other"), requestContext("gpt-6.2-sol", "openai")]) {
         expect(harness.request(payload, ineligible)).toBeUndefined();
         expect(yield* harness.headers(ineligible)).toEqual({});
       }

@@ -32,12 +32,7 @@ describe("fleet hierarchy", () => {
   it("drops runs outside the scoped subtree instead of promoting them to roots", () => {
     const tree = projectFleetTree(runs, "root");
     expect(Arr.map(tree.runs, (run) => run.id)).not.toContain("stray");
-    expect(Arr.map(tree.rows, (row) => row.run.id)).toEqual([
-      "parent",
-      "child",
-      "grandchild",
-      "sibling",
-    ]);
+    expect(Arr.map(tree.rows, (row) => row.run.id)).toEqual(["parent", "child", "grandchild", "sibling"]);
   });
 
   it("does not re-enter the visibility root through a cycle", () => {

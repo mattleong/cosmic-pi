@@ -3,17 +3,14 @@ import { builtinProfileCandidate } from "../profiles/definitions.ts";
 import { sameProfileCandidate, MAX_PROFILE_CANDIDATES } from "../profiles/model.ts";
 import {
   CANDIDATE_LIMIT_REACHED,
+  CANDIDATE_LIMIT_ERROR,
   declaredRouteForDraft,
-  addRouteCandidate,
-  replaceRouteCandidate,
+  draftFromCandidates,
   type CandidateUpdate,
   type ProfileRouteDraft,
 } from "./profile-route-editor.ts";
 import type { ProfileEditRestore } from "./profile-edit-visit.ts";
-import {
-  applyProfileWorkspaceDraftAction,
-  type CandidateMenuAction,
-} from "./ui/profile-workspace-actions.ts";
+import { type CandidateMenuAction } from "./ui/profile-workspace-actions.ts";
 import { ProfileWorkspaceState } from "./profile-workspace-state.ts";
 import { qualifiedProfileSetLabel } from "./ui/profile-set-picker-model.ts";
 
@@ -21,18 +18,11 @@ export abstract class ProfileWorkspaceSave extends ProfileWorkspaceState {
   protected performDraftAction(action: CandidateMenuAction | "add" | "reset"): void {
     if (action === "add") {
       if (this.refreshBlocked || this.draft().candidates.length >= MAX_PROFILE_CANDIDATES) {
-        this.notice(
-          "warning",
-          this.refreshBlocked
-            ? "Close and reopen the editor before making changes."
-            : CANDIDATE_LIMIT_REACHED,
-        );
+        this.notice("warning", this.refreshBlocked ? "Close and reopen the editor before making changes." : CANDIDATE_LIMIT_REACHED);
         return;
       }
       this.addingCandidate = true;
-      this.openModelPicker(
-        this.draft().candidates[this.candidateIndex] ?? builtinProfileCandidate(this.profile()),
-      );
+      this.openModelPicker(this.draft().candidates[this.candidateIndex] ?? builtinProfileCandidate(this.profile()));
       return;
     }
     if (action === "reset") {
@@ -43,27 +33,28 @@ export abstract class ProfileWorkspaceSave extends ProfileWorkspaceState {
       } else this.persist(plan.draft, 0, undefined, plan.restore);
       return;
     }
-    const result = applyProfileWorkspaceDraftAction({
-      action,
-      draft: this.draft(),
-      candidateIndex: this.candidateIndex,
-    });
-    if ("error" in result) {
-      this.notice("warning", result.error);
-    } else if ("unchanged" in result) {
+    const { candidateIndex: index } = this;
+    const candidates = [...this.draft().candidates];
+    const current = candidates[index];
+    if (!current) {
       this.pendingAction = undefined;
-      this.notice("info", "Nothing to change");
-    } else {
-      this.persist(result.draft, result.candidateIndex);
+      return this.notice("info", "Nothing to change");
     }
+    const next = index + (action === "move-down" || action === "clone" ? 1 : -1);
+    if (action === "remove") candidates.splice(index, 1);
+    else if (action === "clone") {
+      if (candidates.length >= MAX_PROFILE_CANDIDATES) return this.notice("warning", CANDIDATE_LIMIT_ERROR);
+      candidates.splice(next, 0, current);
+    } else {
+      const other = candidates[next];
+      if (!other) return this.notice("info", "Nothing to change");
+      candidates[index] = other;
+      candidates[next] = current;
+    }
+    this.persist(draftFromCandidates(candidates), Math.max(0, next));
   }
 
-  protected persist(
-    next: ProfileRouteDraft,
-    preferredCandidateIndex = this.candidateIndex,
-    successNotice?: string,
-    restore?: ProfileEditRestore,
-  ): void {
+  protected persist(next: ProfileRouteDraft, preferredCandidateIndex = this.candidateIndex, successNotice?: string, restore?: ProfileEditRestore): void {
     if (this.busy) return;
     if (this.refreshBlocked) {
       this.notice("error", "Refresh failed. Close and reopen before editing.");
@@ -75,7 +66,8 @@ export abstract class ProfileWorkspaceSave extends ProfileWorkspaceState {
       return;
     }
     const profile = this.profile();
-    const beforeInspection = this.inspection;
+    const { target, inspection: before } = this;
+    const savedTo = target.kind === "profile-set" ? ` to ${qualifiedProfileSetLabel(target.set)}` : "";
     const field = this.rows()[this.fieldIndex]?.field ?? "model";
     this.remapSelection(this.draft(), next);
     this.optimisticDraft = next;
@@ -84,18 +76,9 @@ export abstract class ProfileWorkspaceSave extends ProfileWorkspaceState {
     this.selectField(field);
     this.busy = true;
     this.pendingAction = undefined;
-    this.notice(
-      "info",
-      this.options.target.kind === "session"
-        ? `Updating ${profile}…`
-        : `Saving ${profile} to ${qualifiedProfileSetLabel(this.options.target.set)}…`,
-    );
+    this.notice("info", `${savedTo ? "Saving" : "Updating"} ${profile}${savedTo}…`);
     void Promise.resolve()
-      .then(() =>
-        restore
-          ? this.options.saveDraft(this.options.target, profile, next, restore)
-          : this.options.saveDraft(this.options.target, profile, next),
-      )
+      .then(() => (restore ? this.options.saveDraft(target, profile, next, restore) : this.options.saveDraft(target, profile, next)))
       .then((result) => {
         if (this.disposed) return undefined;
         this.busy = false;
@@ -104,28 +87,18 @@ export abstract class ProfileWorkspaceSave extends ProfileWorkspaceState {
           this.refreshBlocked = true;
           this.setMessage("error", result.refreshError);
         } else {
-          if (result.conflictMessage) this.editVisit.reconcile(result.inspection);
-          else
-            this.editVisit.recordSave(
-              this.options.target,
-              profile,
-              beforeInspection,
-              result.inspection,
-              next,
-              result.receipt,
-            );
-          this.inspection = result.inspection;
-          this.options.onInspection?.(result.inspection);
+          const { inspection, conflictMessage, receipt } = result;
+          if (conflictMessage) this.editVisit.reconcile(inspection);
+          else this.editVisit.recordSave(target, profile, before, inspection, next, receipt);
+          this.inspection = inspection;
+          this.options.onInspection?.(inspection);
           this.optimisticDraft = undefined;
           this.optimisticProfile = undefined;
           // A session edit applies to later launches; only a saved set's edit is saved.
-          const done =
-            this.options.target.kind === "session"
-              ? `Updated ${profile}`
-              : `Saved ${profile} to ${qualifiedProfileSetLabel(this.options.target.set)}`;
+          const done = `${savedTo ? "Saved" : "Updated"} ${profile}${savedTo}`;
           this.setMessage(
-            result.conflictMessage ? "warning" : successNotice ? "info" : "success",
-            result.conflictMessage ?? (successNotice ? `${done} · ${successNotice}` : done),
+            conflictMessage ? "warning" : successNotice ? "info" : "success",
+            conflictMessage ?? (successNotice ? `${done} · ${successNotice}` : done),
           );
         }
         this.selectField(field);
@@ -150,23 +123,19 @@ export abstract class ProfileWorkspaceSave extends ProfileWorkspaceState {
       this.notice("warning", update.error ?? "That change could not be applied.");
       return;
     }
+    const candidates = [...this.draft().candidates];
+    let index = this.candidateIndex;
     if (this.addingCandidate) {
       this.addingCandidate = false;
-      const draft = this.draft();
-      const next = addRouteCandidate(draft, update.candidate);
-      if (next) {
-        this.focusPane("fields");
-        this.fieldIndex = 0;
-        this.persist(next, draft.candidates.length, Arr.join(update.notices, " "));
-      }
-      return;
+      if (candidates.length >= MAX_PROFILE_CANDIDATES) return;
+      index = candidates.length;
+      this.focusPane("fields");
+      this.fieldIndex = 0;
+    } else {
+      const current = candidates[index];
+      if (current && sameProfileCandidate(current, update.candidate)) return this.notice("info", "Nothing to change");
     }
-    const current = this.draft().candidates[this.candidateIndex];
-    if (current && sameProfileCandidate(current, update.candidate)) {
-      this.notice("info", "Nothing to change");
-      return;
-    }
-    const next = replaceRouteCandidate(this.draft(), this.candidateIndex, update.candidate);
-    this.persist(next, this.candidateIndex, Arr.join(update.notices, " "));
+    candidates[index] = update.candidate;
+    this.persist(draftFromCandidates(candidates), index, Arr.join(update.notices, " "));
   }
 }

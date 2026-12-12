@@ -5,6 +5,10 @@ import {
   type ExtensionContext,
   type InputEventResult,
   type MessageEndEvent,
+  type MessageStartEvent,
+  type ToolExecutionStartEvent,
+  type ToolExecutionEndEvent,
+  type ToolExecutionUpdateEvent,
 } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -13,68 +17,37 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import {
-  invokeBestEffort,
-  invokeHostCallback,
-  notifyAtHostBoundary,
-} from "pi-cosmic-core/host-session";
+import { invokeBestEffort, invokeHostCallback, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { NodeEventEmitter, nodeCreateConnection } from "pi-cosmic-core/platform/node-builtins";
 import { safeTextPrefix } from "pi-cosmic-core/text";
 import { MAX_PARENT_MESSAGE_CHARS } from "../run/limits.ts";
 import { ForeignCallable } from "pi-cosmic-core/schema/foreign-callable";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
-import {
-  REX_PROMPT_EVENT,
-  type RexPrompt,
-  type RexPromptQuery,
-  type RexPromptDisposition,
-} from "./rex-prompt.mjs";
-import { CorrelatedRpcCommand, type LocalPiContact } from "../backend/local-pi-protocol.ts";
+import { REX_PROMPT_EVENT, type RexPrompt, type RexPromptQuery, type RexPromptDisposition } from "./rex-prompt.mjs";
+import { CorrelatedRpcCommand, type LocalPiContact, type RpcStateData } from "../backend/local-pi-protocol.ts";
 import { localPiChildIpcChannel, type LocalPiChildIpcChannel } from "./local-pi-ipc.ts";
-import {
-  REX_FRAME,
-  REX_HANDOFF_TIMEOUT_MS,
-  REX_SOCKET_ENV,
-  REX_TOKEN_ENV,
-  rexFrame,
-  splitRexFrames,
-} from "./rex-session-frames.mjs";
+import { REX_FRAME, REX_HANDOFF_TIMEOUT_MS, REX_SOCKET_ENV, REX_TOKEN_ENV, rexFrame, listenRexFrames } from "./rex-session-frames.mjs";
 
 /**
- * A subagent whose Pi runs interactively in a Rex block has no RPC channel, so this half speaks
- * for it: over the socket its launcher named, it answers the commands the parent's backend sends
- * a headless child and reports the same events, built from Pi's extension API. The parent's
- * backend can't tell the two kinds of child apart, and everything above it is unchanged.
+ * A subagent whose Pi runs interactively in a Rex block has no RPC channel, so this half speaks for it: over the socket its launcher named, it answers the
+ * commands the parent's backend sends a headless child and reports the same events, built from Pi's extension API. The parent's backend can't tell the two
+ * kinds of child apart, and everything above it is unchanged.
  */
 
 const decodeJson = decodeUnknownOrUndefined(Schema.fromJsonString(Schema.Json));
 type Command = typeof CorrelatedRpcCommand.Type;
 type PromptCommand = Extract<Command, { readonly type: "prompt" }>;
 const decodeCommand = decodeUnknownOrUndefined(CorrelatedRpcCommand);
-const decodeCommandHead = decodeUnknownOrUndefined(
-  Schema.Struct({ type: Schema.String, id: Schema.optional(Schema.String) }),
-);
-const decodeLink = decodeUnknownOrUndefined(
-  Schema.Struct({ socket: Schema.String, token: Schema.String }),
-);
+const decodeCommandHead = decodeUnknownOrUndefined(Schema.Struct({ type: Schema.String, id: Schema.optional(Schema.String) }));
+const decodeLink = decodeUnknownOrUndefined(Schema.Struct({ socket: Schema.String, token: Schema.String }));
 
 const decodeAccepted = decodeUnknownOrUndefined(Schema.Struct({ ok: Schema.Literal(true) }));
 const decodeAsk = decodeUnknownOrUndefined(
-  Schema.Union([
-    Schema.Struct({ id: Schema.String, request: Schema.Json }),
-    Schema.Struct({ id: Schema.String, withdraw: Schema.Literal(true) }),
-  ]),
+  Schema.Union([Schema.Struct({ id: Schema.String, request: Schema.Json }), Schema.Struct({ id: Schema.String, withdraw: Schema.Literal(true) })]),
 );
 
-/**
- * Shows the user a questionnaire the root sent, in this session, and resolves with the outcome,
- * or `undefined` when this session can't show one.
- */
-export type RexPanePresenter = (
-  request: Schema.Json,
-  signal: AbortSignal,
-  shown: () => void,
-) => Promise<Schema.Json | undefined>;
+/** Shows the user a questionnaire the root sent, in this session, and resolves with the outcome, or `undefined` when this session can't show one. */
+export type RexPanePresenter = (request: Schema.Json, signal: AbortSignal, shown: () => void) => Promise<Schema.Json | undefined>;
 
 /** The questionnaires the root shows the user in this session's pane, while one is open. */
 export interface RexPaneAsks {
@@ -101,9 +74,7 @@ interface Activation {
 }
 
 const decodePrompt = decodeUnknownOrUndefined(ForeignCallable<Parameters<RexPrompt>>());
-const decodeDisposition = decodeUnknownOrUndefined(
-  Schema.Literals(["started", "queued", "handled"]),
-);
+const decodeDisposition = decodeUnknownOrUndefined(Schema.Literals(["started", "queued", "handled"]));
 
 const queryPrompt = (pi: ExtensionAPI, sessionId: string) =>
   invokeHostCallback(() => {
@@ -115,57 +86,33 @@ const queryPrompt = (pi: ExtensionAPI, sessionId: string) =>
 /** A tool's arguments or result, which Pi types `any`: carried as it is, if it is a container. */
 const OpaqueSchema = Schema.declare(Predicate.isObjectOrArray);
 const opaque = decodeUnknownOrUndefined(OpaqueSchema);
-type Opaque = typeof OpaqueSchema.Type;
-
-type SessionMessage = MessageEndEvent["message"];
 type SessionEntries = ReturnType<ExtensionContext["sessionManager"]["getEntries"]>;
 
 /** What a command's response carries, in the shapes Pi's RPC mode answers with. */
 type ResponseData =
-  | {
-      readonly thinkingLevel: string;
-      readonly model?: { readonly provider: string; readonly id: string };
-      readonly sessionId: string;
-      readonly sessionFile?: string;
-    }
-  | (ReturnType<typeof assistantUsageTotals> & {
-      readonly contextUsage: { readonly percent: number | null };
-    })
+  | RpcStateData
+  | (ReturnType<typeof assistantUsageTotals> & { readonly contextUsage: { readonly percent: number | null } })
   | { readonly disposition: RexPromptDisposition }
   | { readonly entries: SessionEntries; readonly leafId: string | null };
 
-type CommandOutcome =
-  | { readonly success: true; readonly data?: ResponseData }
-  | { readonly success: false; readonly error: string };
+type CommandOutcome = { readonly success: true; readonly data?: ResponseData } | { readonly success: false; readonly error: string };
 
 /** The run's events, as Pi's RPC mode would write them. */
 type SessionEvent =
-  | {
-      readonly type: "agent_start" | "agent_end" | "agent_settled" | "turn_end" | "compaction_end";
-    }
-  | { readonly type: "message_start" | "message_end"; readonly message: SessionMessage }
-  | {
-      readonly type: "message_update";
-      readonly message: SessionMessage;
-      readonly assistantMessageEvent: { readonly type: string };
-    }
-  | (ToolFrame & { readonly type: "tool_execution_start"; readonly args: Opaque | undefined })
-  | (ToolFrame & {
-      readonly type: "tool_execution_update";
-      readonly partialResult: Opaque | undefined;
-    })
-  | (ToolFrame & {
-      readonly type: "tool_execution_end";
-      readonly result: Opaque | undefined;
-      readonly isError: boolean;
-      readonly durationMs?: number;
-    });
+  | { readonly type: "agent_start" | "agent_end" | "agent_settled" | "turn_end" | "compaction_end" }
+  | MessageStartEvent
+  | MessageEndEvent
+  | { readonly type: "message_update"; readonly message: MessageEndEvent["message"]; readonly assistantMessageEvent: { readonly type: string } }
+  | ToolExecutionStartEvent
+  | Omit<ToolExecutionUpdateEvent, "args">
+  | Omit<ToolExecutionEndEvent, "parentToolCallId">;
 
-interface ToolFrame {
-  readonly toolCallId: string;
-  readonly toolName: string;
-  readonly parentToolCallId?: string;
-}
+// Updates also carry the original arguments; forward only each event's own payload.
+const toolFrame = ({ toolCallId, toolName, parentToolCallId }: ToolExecutionStartEvent | ToolExecutionUpdateEvent) => ({
+  toolCallId,
+  toolName,
+  ...(parentToolCallId !== undefined && { parentToolCallId }),
+});
 
 type OutgoingFrame =
   | SessionEvent
@@ -207,13 +154,10 @@ export interface RexChildSession {
 }
 
 /**
- * Connects to the launcher's socket when this Pi was started inside a Rex block, and speaks the
- * backend's protocol over it. Returns `undefined` for a headless child.
+ * Connects to the launcher's socket when this Pi was started inside a Rex block, and speaks the backend's protocol over it. Returns `undefined` for a headless
+ * child.
  */
-export function openRexChildSession(
-  pi: ExtensionAPI,
-  environment: NodeJS.ProcessEnv = process.env,
-): RexChildSession | undefined {
+export function openRexChildSession(pi: ExtensionAPI, environment: NodeJS.ProcessEnv = process.env): RexChildSession | undefined {
   const socketPath = environment[REX_SOCKET_ENV];
   const token = environment[REX_TOKEN_ENV];
   if (!socketPath || !token) return undefined;
@@ -232,8 +176,7 @@ export function openRexChildSession(
   const contactChannel = (owner?: Link) =>
     localPiChildIpcChannel({
       events: contactEvents,
-      connected: () =>
-        owner !== undefined && link === owner && !owner.parked && !owner.socket.destroyed,
+      connected: () => owner !== undefined && link === owner && !owner.parked && !owner.socket.destroyed,
       send: (message, callback) => {
         callback(send(owner, REX_FRAME.contact, message) ? null : new Error("Rex link is closed."));
       },
@@ -242,29 +185,14 @@ export function openRexChildSession(
   const event = (frame: SessionEvent): void => {
     if (link && !link.parked) send(link, REX_FRAME.rpc, frame);
   };
-  const respondOn = (
-    target: Link | undefined,
-    command: { readonly type: string; readonly id?: string | undefined },
-    outcome: CommandOutcome,
-  ) =>
-    send(target, REX_FRAME.rpc, {
-      type: "response",
-      ...(command.id !== undefined && { id: command.id }),
-      command: command.type,
-      ...outcome,
-    });
-  const respond = (
-    command: { readonly type: string; readonly id?: string | undefined },
-    outcome: CommandOutcome,
-  ) => respondOn(link, command, outcome);
-  const succeed = (command: Command, data?: ResponseData) =>
-    respond(command, { success: true, ...(data && { data }) });
+  const respond = (command: { readonly type: string; readonly id?: string | undefined }, outcome: CommandOutcome, target = link) =>
+    send(target, REX_FRAME.rpc, { type: "response", ...(command.id !== undefined && { id: command.id }), command: command.type, ...outcome });
+  const succeed = (command: Command, data?: ResponseData) => respond(command, { success: true, ...(data && { data }) });
 
   const admit = (active: Activation, from: Link, command: PromptCommand): void => {
-    const current = () =>
-      activation === active && link === from && !closing && !from.socket.destroyed;
+    const current = () => activation === active && link === from && !closing && !from.socket.destroyed;
     const reply = (outcome: CommandOutcome) => {
-      if (current()) respondOn(from, command, outcome);
+      if (current()) respond(command, outcome, from);
     };
 
     const submit = queryPrompt(pi, active.ctx.sessionManager.getSessionId());
@@ -313,22 +241,17 @@ export function openRexChildSession(
     switch (command.type) {
       case "get_state": {
         const { model } = ctx;
+        const sessionFile = ctx.sessionManager.getSessionFile();
         succeed(command, {
           thinkingLevel: pi.getThinkingLevel(),
           ...(model && { model: { provider: model.provider, id: model.id } }),
           sessionId: ctx.sessionManager.getSessionId(),
-          ...Option.match(Option.fromNullishOr(ctx.sessionManager.getSessionFile()), {
-            onNone: () => ({}),
-            onSome: (sessionFile) => ({ sessionFile }),
-          }),
+          ...(sessionFile !== undefined && sessionFile !== null && { sessionFile }),
         });
         return;
       }
       case "get_session_stats":
-        succeed(command, {
-          ...assistantUsageTotals(ctx),
-          contextUsage: { percent: ctx.getContextUsage()?.percent ?? null },
-        });
+        succeed(command, { ...assistantUsageTotals(ctx), contextUsage: { percent: ctx.getContextUsage()?.percent ?? null } });
         return;
       case "prompt":
         admit(active, from, command);
@@ -344,18 +267,12 @@ export function openRexChildSession(
         return;
       case "get_entries": {
         const entries = ctx.sessionManager.getEntries();
-        const cursor =
-          command.since === undefined
-            ? Option.some(-1)
-            : Arr.findFirstIndex(entries, (entry) => entry.id === command.since);
+        const cursor = command.since === undefined ? Option.some(-1) : Arr.findFirstIndex(entries, (entry) => entry.id === command.since);
         if (Option.isNone(cursor)) {
           respond(command, { success: false, error: "Unknown session entry." });
           return;
         }
-        succeed(command, {
-          entries: entries.slice(cursor.value + 1),
-          leafId: ctx.sessionManager.getLeafId(),
-        });
+        succeed(command, { entries: entries.slice(cursor.value + 1), leafId: ctx.sessionManager.getLeafId() });
       }
     }
   };
@@ -405,8 +322,7 @@ export function openRexChildSession(
     const done = Promise.resolve()
       .then(() =>
         present(ask.request, controller.signal, () => {
-          if (!controller.signal.aborted && paneAsks.get(id) === showing)
-            send(from, REX_FRAME.ask, { id, shown: true });
+          if (!controller.signal.aborted && paneAsks.get(id) === showing) send(from, REX_FRAME.ask, { id, shown: true });
         }),
       )
       .catch(() => undefined)
@@ -452,43 +368,32 @@ export function openRexChildSession(
     const next: Link = { socket, parked };
     candidate = next;
     socket.setTimeout(REX_HANDOFF_TIMEOUT_MS, () => socket.destroy());
-    let buffered = "";
-    socket.setEncoding("utf8");
     socket.on("connect", () => {
       send(next, REX_FRAME.hello, { token: linkToken, pid: process.pid, parked });
     });
-    socket.on("data", (chunk: string) => {
-      const { frames, rest } = splitRexFrames(buffered + chunk);
-      buffered = rest;
-      for (const frame of frames) {
-        if (next === candidate) {
-          if (
-            closing ||
-            previous !== link ||
-            frame.kind !== REX_FRAME.accept ||
-            !decodeAccepted(decodeJson(frame.body))
-          ) {
-            socket.destroy();
-            return;
-          }
-          socket.setTimeout(0);
-          candidate = undefined;
-          link = next;
-          contacts = contactChannel(next);
-          moving = false;
-          if (previous) {
-            if (parked) {
-              contactEvents.emit("disconnect");
-              const ctx = activation?.ctx;
-              if (ctx && !ctx.isIdle()) invokeBestEffort(() => ctx.abort());
-            }
-            send(previous, transfer, { ok: true });
-            previous.socket.end();
-          }
-        } else receiveFrame(next, frame.kind, frame.body);
+    listenRexFrames(socket, (kind, body) => {
+      if (next !== candidate) return receiveFrame(next, kind, body);
+      if (closing || previous !== link || kind !== REX_FRAME.accept || !decodeAccepted(decodeJson(body))) {
+        socket.destroy();
+        return false;
       }
+      socket.setTimeout(0);
+      candidate = undefined;
+      link = next;
+      contacts = contactChannel(next);
+      moving = false;
+      if (previous) {
+        if (parked) {
+          contactEvents.emit("disconnect");
+          const ctx = activation?.ctx;
+          if (ctx && !ctx.isIdle()) invokeBestEffort(() => ctx.abort());
+        }
+        send(previous, transfer, { ok: true });
+        previous.socket.end();
+      }
+
+      return undefined;
     });
-    socket.on("error", Fn.constVoid);
     socket.on("close", () => {
       if (candidate === next) {
         candidate = undefined;
@@ -514,8 +419,7 @@ export function openRexChildSession(
       moving = true;
       stopAsks()
         .then(() => {
-          if (link === from && !closing && !from.socket.destroyed)
-            connect(target.socket, target.token, parking, from);
+          if (link === from && !closing && !from.socket.destroyed) connect(target.socket, target.token, parking, from);
           return undefined;
         })
         .catch(() => from.socket.destroy());
@@ -588,42 +492,13 @@ export function openRexChildSession(
   });
   pi.on("message_start", ({ message }) => event({ type: "message_start", message }));
   pi.on("message_update", ({ message, assistantMessageEvent }) =>
-    event({
-      type: "message_update",
-      message,
-      assistantMessageEvent: { type: assistantMessageEvent.type },
-    }),
+    event({ type: "message_update", message, assistantMessageEvent: { type: assistantMessageEvent.type } }),
   );
-  pi.on("message_end", ({ message }) => {
-    event({ type: "message_end", message });
-  });
-  pi.on("tool_execution_start", ({ toolCallId, toolName, args, parentToolCallId }) =>
-    event({
-      type: "tool_execution_start",
-      toolCallId,
-      toolName,
-      args: opaque(args),
-      ...(parentToolCallId !== undefined && { parentToolCallId }),
-    }),
-  );
-  pi.on("tool_execution_update", ({ toolCallId, toolName, partialResult, parentToolCallId }) =>
-    event({
-      type: "tool_execution_update",
-      toolCallId,
-      toolName,
-      partialResult: opaque(partialResult),
-      ...(parentToolCallId !== undefined && { parentToolCallId }),
-    }),
-  );
+  pi.on("message_end", ({ message }) => event({ type: "message_end", message }));
+  pi.on("tool_execution_start", (start) => event({ type: "tool_execution_start", ...toolFrame(start), args: opaque(start.args) }));
+  pi.on("tool_execution_update", (update) => event({ type: "tool_execution_update", ...toolFrame(update), partialResult: opaque(update.partialResult) }));
   pi.on("tool_execution_end", ({ toolCallId, toolName, result, isError, durationMs }) =>
-    event({
-      type: "tool_execution_end",
-      toolCallId,
-      toolName,
-      result: opaque(result),
-      isError,
-      ...(durationMs !== undefined && { durationMs }),
-    }),
+    event({ type: "tool_execution_end", toolCallId, toolName, result: opaque(result), isError, ...(durationMs !== undefined && { durationMs }) }),
   );
   pi.on("turn_end", () => event({ type: "turn_end" }));
   pi.on("session_compact", () => event({ type: "compaction_end" }));
@@ -638,20 +513,14 @@ export function openRexChildSession(
     const contact: LocalPiContact = {
       channel: "pi-subagents",
       type: "user_input",
-      text:
-        input.text.length <= MAX_PARENT_MESSAGE_CHARS
-          ? input.text
-          : `${safeTextPrefix(input.text, MAX_PARENT_MESSAGE_CHARS - 1)}…`,
+      text: input.text.length <= MAX_PARENT_MESSAGE_CHARS ? input.text : `${safeTextPrefix(input.text, MAX_PARENT_MESSAGE_CHARS - 1)}…`,
     };
     send(link, REX_FRAME.contact, contact);
     return undefined;
   });
 
   return {
-    ipc: {
-      sendContact: (message) => contacts.sendContact(message),
-      listen: (handlers) => contacts.listen(handlers),
-    },
+    ipc: { sendContact: (message) => contacts.sendContact(message), listen: (handlers) => contacts.listen(handlers) },
     paneAsks: {
       listen: (present) => {
         presenter = present;

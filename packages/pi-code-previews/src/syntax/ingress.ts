@@ -1,39 +1,19 @@
 import * as Effect from "effect/Effect";
-import type * as Scope from "effect/Scope";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import {
-  makeSynchronousIngress,
-  type SynchronousIngressError,
-} from "pi-cosmic-core/coordination/synchronous-ingress";
+import { makeSynchronousIngress } from "pi-cosmic-core/coordination/synchronous-ingress";
 import type { ProjectionOwnership } from "../shared/projection-ownership";
 import { installSyntaxRequests } from "./projection";
 
 const INGRESS_CAPACITY = 32;
 const CALLBACK_CAPACITY = 128;
 
-type SyntaxRequest =
-  | { readonly tag: "Initialize"; readonly theme: string }
-  | { readonly tag: "Language"; readonly language: string };
+type Operation = "initialize" | "language";
+type SyntaxIngressHandlers = Record<Operation, (value: string) => Effect.Effect<void>>;
+type SyntaxRequest = { operation: Operation; value: string; key: string };
 
-interface SyntaxIngressHandlers {
-  readonly initialize: (theme: string) => Effect.Effect<void>;
-  readonly language: (language: string) => Effect.Effect<void>;
-}
+const invokeHostInvalidation = (callback: (() => void) | undefined): void => invokeHostCallback(() => callback?.(), undefined);
 
-interface SyntaxIngress {
-  readonly shutdown: Effect.Effect<void>;
-}
-
-const requestKey = (request: SyntaxRequest): string =>
-  request.tag === "Initialize" ? `initialize:${request.theme}` : `language:${request.language}`;
-
-const invokeHostInvalidation = (callback: (() => void) | undefined): void =>
-  invokeHostCallback(() => callback?.(), undefined);
-
-export const acquireSyntaxIngress = Effect.fn("CodePreviewSyntax.acquireIngress")(function* (
-  owner: ProjectionOwnership,
-  handlers: SyntaxIngressHandlers,
-): Effect.fn.Return<SyntaxIngress, SynchronousIngressError, Scope.Scope> {
+export const acquireSyntaxIngress = Effect.fn("CodePreviewSyntax.acquireIngress")(function* (owner: ProjectionOwnership, handlers: SyntaxIngressHandlers) {
   const pendingRequests = new Map<string, (() => void)[]>();
   let retainedCallbacks = 0;
   let acceptingRequests = true;
@@ -52,14 +32,7 @@ export const acquireSyntaxIngress = Effect.fn("CodePreviewSyntax.acquireIngress"
   const ingress = yield* makeSynchronousIngress<SyntaxRequest, never>({
     capacity: INGRESS_CAPACITY,
     overflow: "drop",
-    handle: (request) => {
-      const key = requestKey(request);
-      const operation =
-        request.tag === "Language"
-          ? handlers.language(request.language)
-          : handlers.initialize(request.theme);
-      return operation.pipe(Effect.ensuring(Effect.sync(() => invalidateRequest(key))));
-    },
+    handle: ({ operation, value, key }) => handlers[operation](value).pipe(Effect.ensuring(Effect.sync(() => invalidateRequest(key)))),
   });
 
   let overflowing = false;
@@ -70,38 +43,24 @@ export const acquireSyntaxIngress = Effect.fn("CodePreviewSyntax.acquireIngress"
     overflowing = false;
   };
 
-  const retainCallback = (callbacks: (() => void)[], invalidate?: () => void): void => {
-    if (!invalidate) return;
-    if (retainedCallbacks >= CALLBACK_CAPACITY) {
-      invalidateOverflow(invalidate);
-      return;
-    }
-    callbacks.push(invalidate);
-    retainedCallbacks++;
-  };
-
-  const offerRequest = (request: SyntaxRequest, invalidate?: () => void): void => {
+  const request = (operation: Operation) => (value: string, invalidate?: () => void) => {
     if (!acceptingRequests) return;
-    const key = requestKey(request);
+    const key = `${operation}:${value}`;
     const pending = pendingRequests.get(key);
-    if (pending) {
-      retainCallback(pending, invalidate);
-      return;
+    if (!pending && pendingRequests.size >= INGRESS_CAPACITY) return invalidateOverflow(invalidate);
+    const callbacks = pending ?? [];
+    if (!pending) pendingRequests.set(key, callbacks);
+    if (invalidate) {
+      if (retainedCallbacks >= CALLBACK_CAPACITY) invalidateOverflow(invalidate);
+      else {
+        callbacks.push(invalidate);
+        retainedCallbacks++;
+      }
     }
-    if (pendingRequests.size >= INGRESS_CAPACITY) {
-      invalidateOverflow(invalidate);
-      return;
-    }
-    const admitted: (() => void)[] = [];
-    pendingRequests.set(key, admitted);
-    retainCallback(admitted, invalidate);
-    if (ingress.offer(request) !== "accepted") invalidateRequest(key);
+    if (!pending && ingress.offer({ operation, value, key }) !== "accepted") invalidateRequest(key);
   };
 
-  installSyntaxRequests(owner, {
-    initialize: (theme, invalidate) => offerRequest({ tag: "Initialize", theme }, invalidate),
-    language: (language, invalidate) => offerRequest({ tag: "Language", language }, invalidate),
-  });
+  installSyntaxRequests(owner, { initialize: request("initialize"), language: request("language") });
 
   return {
     shutdown: Effect.sync(() => {

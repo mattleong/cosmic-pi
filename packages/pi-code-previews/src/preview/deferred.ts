@@ -1,9 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
-import {
-  captureCodePreviewSessionCapability,
-  type CodePreviewSessionCapability,
-} from "../application/capability";
+import { captureCodePreviewSessionCapability, type CodePreviewSessionCapability } from "../application/capability";
 import { codePreviewPerformanceConfig } from "../config/state";
 import { escapeControlChars } from "../shared/terminal-text";
 
@@ -18,27 +15,14 @@ export class DeferredPreview implements Component {
   private compute: ((active: boolean) => Component) | undefined;
   private readonly owner: CodePreviewSessionCapability;
 
-  constructor(
-    message: string,
-    theme: Theme,
-    compute: (active: boolean) => Component,
-    invalidate: () => void,
-    owner: CodePreviewSessionCapability,
-  ) {
+  constructor(message: string, theme: Theme, compute: (active: boolean) => Component, invalidate: () => void, owner: CodePreviewSessionCapability) {
     this.owner = owner;
     this.component = new Text(theme.fg("muted", message), 0, 0);
     this.compute = (active) => {
       try {
         return compute(active);
       } catch (error) {
-        return new Text(
-          theme.fg(
-            "error",
-            escapeControlChars(error instanceof Error ? error.message : String(error)),
-          ),
-          0,
-          0,
-        );
+        return new Text(theme.fg("error", escapeControlChars(error instanceof Error ? error.message : String(error))), 0, 0);
       }
     };
     this.cancellation = this.owner.defer(() => {

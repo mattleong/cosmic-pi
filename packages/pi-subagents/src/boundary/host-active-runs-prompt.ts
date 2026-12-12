@@ -24,24 +24,17 @@ const MID_CONVERSATION_SYSTEM_APIS: ReadonlySet<string> = new Set([
 ]);
 
 const decodeSystemMessageCompat = Schema.decodeUnknownOption(
-  Schema.Struct({
-    api: Schema.String,
-    compat: Schema.optional(
-      Schema.Struct({ supportsMidConvoSystemMessages: Schema.optional(Schema.Boolean) }),
-    ),
-  }),
+  Schema.Struct({ api: Schema.String, compat: Schema.optional(Schema.Struct({ supportsMidConvoSystemMessages: Schema.optional(Schema.Boolean) })) }),
 );
 
 /**
- * Whether the model receives a changed prompt section as a mid-conversation system message.
- * Otherwise pi-ai merges every system message back into the leading prompt, so each change
- * rewrites the prompt and invalidates the provider's cached prefix.
+ * Whether the model receives a changed prompt section as a mid-conversation system message. Otherwise pi-ai merges every system message back into the leading
+ * prompt, so each change rewrites the prompt and invalidates the provider's cached prefix.
  */
 const keepsMidConversationSystemMessages = (model: ExtensionContext["model"]): boolean =>
   Option.match(decodeSystemMessageCompat(model), {
     onNone: () => false,
-    onSome: ({ api, compat }) =>
-      compat?.supportsMidConvoSystemMessages === true && MID_CONVERSATION_SYSTEM_APIS.has(api),
+    onSome: ({ api, compat }) => compat?.supportsMidConvoSystemMessages === true && MID_CONVERSATION_SYSTEM_APIS.has(api),
   });
 
 const stateLabel = (run: SubagentRunView): string =>
@@ -51,33 +44,19 @@ const stateLabel = (run: SubagentRunView): string =>
     Match.orElse(() => "running"),
   );
 
-const runIdentity = (run: SubagentRunView): string =>
-  `- ${run.id} · ${run.profile ?? "subagent"} · ${displayName(run.name)}`;
+const runIdentity = (run: SubagentRunView): string => `- ${run.id} · ${run.profile ?? "subagent"} · ${displayName(run.name)}`;
 
-const runsSection = (
-  projection: SubagentProjection,
-  heading: string,
-  line: (run: SubagentRunView) => string,
-): string | undefined => {
-  const active = Arr.filter(
-    projection.runs,
-    (run) =>
-      (run.parentRunId ?? SUBAGENT_ROOT_RUN_ID) === SUBAGENT_ROOT_RUN_ID &&
-      isActiveRunState(run.state),
-  );
+const runsSection = (projection: SubagentProjection, heading: string, line: (run: SubagentRunView) => string): string | undefined => {
+  const active = Arr.filter(projection.runs, (run) => (run.parentRunId ?? SUBAGENT_ROOT_RUN_ID) === SUBAGENT_ROOT_RUN_ID && isActiveRunState(run.state));
   if (active.length === 0) return undefined;
   const listed = Arr.map(active.slice(0, MAX_LISTED_RUNS), line);
   const more = active.length - listed.length;
-  return Arr.join(
-    [heading, ...listed, ...(more > 0 ? [`- and ${more} more; agent_read lists them`] : [])],
-    "\n",
-  );
+  return Arr.join([heading, ...listed, ...(more > 0 ? [`- and ${more} more; agent_read lists them`] : [])], "\n");
 };
 
 /**
- * Lists the direct children still active, so the parent remembers them after compaction instead of
- * launching duplicates. Only identity and coarse state appear: the section must stay byte-identical
- * while nothing changes, or every turn would patch the system prompt.
+ * Lists the direct children still active, so the parent remembers them after compaction instead of launching duplicates. Only identity and coarse state appear:
+ * the section must stay byte-identical while nothing changes, or every turn would patch the system prompt.
  */
 const activeRunsSection = (projection: SubagentProjection): string | undefined =>
   runsSection(
@@ -87,8 +66,8 @@ const activeRunsSection = (projection: SubagentProjection): string | undefined =
   );
 
 /**
- * The same list for models whose prompt must stay byte-identical between compactions: identity
- * only, as captured after the latest compaction, with no state that would go stale.
+ * The same list for models whose prompt must stay byte-identical between compactions: identity only, as captured after the latest compaction, with no state
+ * that would go stale.
  */
 const compactionRunsSection = (projection: SubagentProjection): string | undefined =>
   runsSection(
@@ -102,22 +81,14 @@ interface CompactionSnapshot {
   readonly section: string | undefined;
 }
 
-export const registerActiveRunsPrompt = (
-  pi: ExtensionAPI,
-  projection: () => SubagentProjection | undefined,
-): void => {
+export const registerActiveRunsPrompt = (pi: ExtensionAPI, projection: () => SubagentProjection | undefined): void => {
   let snapshot: CompactionSnapshot | undefined;
   // Captured once per compaction on the current branch, so the leading prompt changes only when
   // compaction has already replaced the cached conversation. Before any compaction the launch
   // receipts in the conversation carry the same information.
-  const compactionSection = (
-    ctx: ExtensionContext,
-    current: SubagentProjection,
-  ): string | undefined => {
+  const compactionSection = (ctx: ExtensionContext, current: SubagentProjection): string | undefined => {
     const key = invokeHostCallback(() => {
-      const compaction = Option.getOrUndefined(
-        Arr.findLast(ctx.sessionManager.getBranch(), (entry) => entry.type === "compaction"),
-      );
+      const compaction = Option.getOrUndefined(Arr.findLast(ctx.sessionManager.getBranch(), (entry) => entry.type === "compaction"));
       return compaction && `${ctx.sessionManager.getSessionId()}:${compaction.id}`;
     }, undefined);
     if (key === undefined) return undefined;

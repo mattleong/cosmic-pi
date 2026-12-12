@@ -2,13 +2,7 @@ import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nodeLockFs, nodeSpawn, nodeSpawnSync } from "../src/platform/node-builtins.ts";
-import {
-  currentProcessIdentity,
-  probeProcessLiveness,
-  processLiveness,
-  processStartIdentity,
-  type ProcessIdentity,
-} from "../src/platform/process-start.ts";
+import { currentProcessIdentity, probeProcessLiveness, processLiveness, processStartIdentity, type ProcessIdentity } from "../src/platform/process-start.ts";
 import { reusedProcessIdentity } from "../testing.ts";
 
 afterEach(() => {
@@ -18,9 +12,7 @@ afterEach(() => {
 
 describe("process liveness", () => {
   it("reads the same start identity whatever the time zone and locale", () => {
-    const child = nodeSpawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], {
-      stdio: "ignore",
-    });
+    const child = nodeSpawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], { stdio: "ignore" });
     try {
       const pid = child.pid ?? 0;
       vi.stubEnv("TZ", "Pacific/Kiritimati");
@@ -40,9 +32,7 @@ describe("process liveness", () => {
 
 describe("non-blocking process liveness", () => {
   const waitingChild = Effect.acquireRelease(
-    Effect.sync(() =>
-      nodeSpawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], { stdio: "ignore" }),
-    ),
+    Effect.sync(() => nodeSpawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], { stdio: "ignore" })),
     (child) => Effect.sync(() => child.kill("SIGKILL")),
   );
 

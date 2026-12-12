@@ -25,9 +25,7 @@ describe("control character detection", () => {
 
 describe("security formatting", () => {
   it("redacts provider credentials and identifiers", () => {
-    const message = sanitizeDiagnosticError(
-      "Bearer secret-token sk-abcdefgh accountId=acct_123456789 teamId=team_123456789",
-    );
+    const message = sanitizeDiagnosticError("Bearer secret-token sk-abcdefgh accountId=acct_123456789 teamId=team_123456789");
     expect(message).not.toContain("secret-token");
     expect(message).not.toContain("abcdefgh");
     expect(message).not.toContain("123456789");
@@ -35,34 +33,24 @@ describe("security formatting", () => {
   });
 
   it("redacts common explicit secret assignments", () => {
-    const content = sanitizeDiagnosticContent(
-      'password=hunter2\nsecret: abc123\nprivate_key="key value"\ncredential=usable',
-    );
-    expect(content).toBe(
-      "password=[REDACTED]\nsecret: [REDACTED]\nprivate_key=[REDACTED]\ncredential=[REDACTED]",
-    );
+    const content = sanitizeDiagnosticContent('password=hunter2\nsecret: abc123\nprivate_key="key value"\ncredential=usable');
+    expect(content).toBe("password=[REDACTED]\nsecret: [REDACTED]\nprivate_key=[REDACTED]\ncredential=[REDACTED]");
   });
 
   it("removes complete terminal control strings while preserving Markdown", () => {
-    expect(stripTerminalControls("- item\n  code\u001b]52;c;Y2xpcA==\u0007\n\tmore")).toBe(
-      "- item\n  code\n\tmore",
-    );
+    expect(stripTerminalControls("- item\n  code\u001b]52;c;Y2xpcA==\u0007\n\tmore")).toBe("- item\n  code\n\tmore");
   });
 
   it("removes SGR, C1 control sequences, and terminal strings", () => {
-    const styled =
-      "\u001b[31;1mred\u001b[0m" +
-      "\u001b[2J" +
-      "visible" +
-      "\u001b]52;c;Y2xpcA==\u0007" +
-      "\u009b38;5;42mgreen\u009b0m";
+    const styled = "\u001b[31;1mred\u001b[0m\u001b[2Jvisible\u001b]52;c;Y2xpcA==\u0007\u009b38;5;42mgreen\u009b0m";
     expect(stripTerminalControls(styled)).toBe("redvisiblegreen");
   });
 
   it("redacts nested fields and masks display identifiers", () => {
-    expect(
-      redactDiagnosticValue({ auth: "secret", nested: { refresh_token: "token", ok: 1 } }),
-    ).toEqual({ auth: "[REDACTED]", nested: { refresh_token: "[REDACTED]", ok: 1 } });
+    expect(redactDiagnosticValue({ auth: "secret", nested: { refresh_token: "token", ok: 1 } })).toEqual({
+      auth: "[REDACTED]",
+      nested: { refresh_token: "[REDACTED]", ok: 1 },
+    });
     const sparse = [1];
     sparse[2] = 3;
     expect(redactDiagnosticValue({ sparse })).toEqual({ sparse: [1, null, 3] });

@@ -1,10 +1,6 @@
 import { nodeTemporaryRoot } from "pi-cosmic-core/platform/node-builtins";
 import * as Effect from "effect/Effect";
-import {
-  recordingExtensionHost,
-  type DefaultedEventName,
-  type ExtensionEventNamed,
-} from "pi-cosmic-core/testing";
+import { recordingExtensionHost, type DefaultedEventName, type ExtensionEventNamed } from "pi-cosmic-core/testing";
 import { describe, expect, vi } from "vitest";
 import { registerSubagentApplication } from "../src/application/register.ts";
 import { sessionContextFixture } from "./fixtures/pi-host.ts";
@@ -39,38 +35,28 @@ const restoringApplication = (pending: ReadonlyArray<string>) =>
     const loadout = piToolLoadout(pending);
     const host = recordingExtensionHost({}, loadout.overrides);
     registerSubagentApplication(host.pi, {
-      getAgentDirectory: () =>
-        nodePath.join(nodeTemporaryRoot(), "pi-subagents-tool-restore-tests"),
+      getAgentDirectory: () => nodePath.join(nodeTemporaryRoot(), "pi-subagents-tool-restore-tests"),
       loadSettings: () => Promise.resolve(),
     });
     const ctx = sessionContextFixture({ isProjectTrusted: () => false }, "tool-restore-session");
-    const emit = <Name extends DefaultedEventName>(name: Name, event?: ExtensionEventNamed<Name>) =>
-      settle(() => host.emit(name, ctx, event));
-    yield* Effect.addFinalizer(() =>
-      emit("session_shutdown", { type: "session_shutdown", reason: "quit" }),
-    );
+    const emit = <Name extends DefaultedEventName>(name: Name, event?: ExtensionEventNamed<Name>) => settle(() => host.emit(name, ctx, event));
+    yield* Effect.addFinalizer(() => emit("session_shutdown", { type: "session_shutdown", reason: "quit" }));
     return { loadout, emit };
   });
 
 describe("subagent tool activation", () => {
-  effectTest(
-    "keeps tools Pi is still restoring when subagent tools register after reload",
-    function* () {
-      const { loadout, emit } = yield* restoringApplication(["mcp__docs__search"]);
-      yield* emit("session_start", { type: "session_start", reason: "reload" });
-      expect(loadout.active()).toEqual(expect.arrayContaining(["read", "agent_start"]));
-      expect(loadout.restoring.has("mcp__docs__search")).toBe(true);
-    },
-  );
+  effectTest("keeps tools Pi is still restoring when subagent tools register after reload", function* () {
+    const { loadout, emit } = yield* restoringApplication(["mcp__docs__search"]);
+    yield* emit("session_start", { type: "session_start", reason: "reload" });
+    expect(loadout.active()).toEqual(expect.arrayContaining(["read", "agent_start"]));
+    expect(loadout.restoring.has("mcp__docs__search")).toBe(true);
+  });
 
-  effectTest(
-    "keeps tools Pi is still restoring when the old instance shuts down for reload",
-    function* () {
-      const { loadout, emit } = yield* restoringApplication([]);
-      yield* emit("session_start", { type: "session_start", reason: "startup" });
-      loadout.restoring.add("mcp__docs__search");
-      yield* emit("session_shutdown", { type: "session_shutdown", reason: "reload" });
-      expect(loadout.restoring.has("mcp__docs__search")).toBe(true);
-    },
-  );
+  effectTest("keeps tools Pi is still restoring when the old instance shuts down for reload", function* () {
+    const { loadout, emit } = yield* restoringApplication([]);
+    yield* emit("session_start", { type: "session_start", reason: "startup" });
+    loadout.restoring.add("mcp__docs__search");
+    yield* emit("session_shutdown", { type: "session_shutdown", reason: "reload" });
+    expect(loadout.restoring.has("mcp__docs__search")).toBe(true);
+  });
 });

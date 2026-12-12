@@ -1,18 +1,9 @@
 import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
 
-type RuntimeTypeName =
-  | "undefined"
-  | "object"
-  | "boolean"
-  | "number"
-  | "bigint"
-  | "string"
-  | "symbol"
-  | "function";
+type RuntimeTypeName = "undefined" | "object" | "boolean" | "number" | "bigint" | "string" | "symbol" | "function";
 
-export const hasObjectRuntimeType = <Value>(value: Value): value is Value & (object | null) =>
-  value === null || Predicate.isObjectOrArray(value);
+export const hasObjectRuntimeType = <Value>(value: Value): value is Value & (object | null) => value === null || Predicate.isObjectOrArray(value);
 
 export const runtimeTypeName = Match.type<unknown>().pipe(
   Match.when(Predicate.isUndefined, (): RuntimeTypeName => "undefined"),

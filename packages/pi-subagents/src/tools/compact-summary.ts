@@ -6,53 +6,25 @@ import * as Str from "effect/String";
 import { countLabel } from "pi-cosmic-core/display";
 import { runCleanupAttention } from "../run/attention.ts";
 import { runStateLabel } from "../ui/run-state.ts";
-import type {
-  CompactIssue,
-  CompactPhase,
-  CompactSummary,
-  CompactSummaryProvider,
-} from "pi-code-previews";
-import {
-  type AwaitAgentMessagesCard,
-  type SubagentProfileCandidateCard,
-  type SubagentRunCard,
-  type SubagentStartDetails,
-  type SubagentAwaitDetails,
-  type CompactSubagentToolDetails,
-} from "./details-schema.ts";
-import { SUBAGENT_TOOL_NAME, type SubagentToolName } from "../run/tool-policy.ts";
+import type { CompactIssue, CompactPhase, CompactSummary, CompactSummaryProvider } from "pi-code-previews";
+import type * as Details from "./details-schema.ts";
+import type { SubagentToolName } from "../run/tool-policy.ts";
+import { TOOL_ACTIONS } from "./schema.ts";
 import { decodeSubagentOutcomeDetails, hasSubagentToolFailure, ROUTE_RECOVERY } from "./outcome.ts";
 import { actionFailureIssues } from "./compact-action-failures.ts";
-import {
-  applyArgumentLanes,
-  argumentSummary,
-  projectedSubject,
-  rejectedCall,
-  requestedRunIds,
-  type SummaryArguments,
-} from "./compact-heading.ts";
-import {
-  asksPartOfQuestion,
-  compactAttentionIssues,
-  compactRunIssues,
-  hasChangesToReview,
-} from "./compact-run-issues.ts";
+import { argumentSummary, projectedSubject, rejectedCall, requestedRunIds, type SummaryArguments } from "./compact-heading.ts";
+import { asksPartOfQuestion, compactRunIssues, hasChangesToReview } from "./compact-run-issues.ts";
 import { compactWorkspaceSummary } from "./compact-workspace-summary.ts";
 import { summarizeStart } from "./compact-start-summary.ts";
 import { profileRow } from "./render-management.ts";
+import { awaitedStateCounts } from "./render-await.ts";
 import { cardShowsQuestion } from "./render-run-cards.ts";
 import { formatRunRoute } from "../ui/run-presentation.ts";
 
-function cardCounters(
-  cards: readonly SubagentRunCard[],
-  singleTarget = false,
-  action = "",
-): string[] {
+function cardCounters(cards: readonly Details.SubagentRunCard[], singleTarget = false, action = ""): string[] {
   // A stop found a finished run already ended; plain "finished" reads as the stop's result.
-  const label = (card: SubagentRunCard) =>
-    action === "stop" && (card.state === "completed" || card.state === "failed")
-      ? `already ${runStateLabel(card.state)}`
-      : runStateLabel(card.state);
+  const label = (card: Details.SubagentRunCard) =>
+    action === "stop" && (card.state === "completed" || card.state === "failed") ? `already ${runStateLabel(card.state)}` : runStateLabel(card.state);
   const [only] = cards;
   if (cards.length === 1 && singleTarget && only) return [label(only)];
   const counts = new Map<string, number>();
@@ -67,26 +39,15 @@ function cardCounters(
   return text ? [text] : [];
 }
 
-const TOOL_ACTIONS: Readonly<Record<SubagentToolName, string>> = {
-  [SUBAGENT_TOOL_NAME.models]: "models",
-  [SUBAGENT_TOOL_NAME.start]: "start",
-  [SUBAGENT_TOOL_NAME.await]: "await",
-  [SUBAGENT_TOOL_NAME.lifecycle]: "lifecycle",
-  [SUBAGENT_TOOL_NAME.workspace]: "workspace",
-};
-
 type CollapsedStyle = "compact" | "preview";
 
 const plural = (count: number, noun: string): string => (count === 1 ? noun : `${noun}s`);
 
 /**
- * What a collapsed compact row hides, which its tag names: a launch's tasks, a wait's reports, the
- * subagents a stop or interrupt reached, the profiles listed, or the worktrees inspected.
+ * What a collapsed compact row hides, which its tag names: a launch's tasks, a wait's reports, the subagents a stop or interrupt reached, the profiles listed,
+ * or the worktrees inspected.
  */
-const compactReceiptLabel = (
-  details: SubagentStartDetails | SubagentAwaitDetails | CompactSubagentToolDetails | undefined,
-  operation: string,
-): string | undefined => {
+const compactReceiptLabel = (details: Details.OutcomeDetails | undefined, operation: string): string | undefined => {
   if (operation === "review") return "diff";
   if (operation === "list") return "worktrees";
   if (details === undefined) return undefined;
@@ -99,10 +60,7 @@ const compactReceiptLabel = (
       const targets = new Set(details.awaitedRunIds);
       const reports = Arr.countBy(
         details.cards,
-        (card) =>
-          targets.has(card.id) &&
-          card.state === "completed" &&
-          (card.finalText !== undefined || card.finalTextTruncated === true),
+        (card) => targets.has(card.id) && card.state === "completed" && (card.finalText !== undefined || card.finalTextTruncated === true),
       );
       return reports > 0 ? plural(reports, "report") : undefined;
     }
@@ -114,109 +72,51 @@ const compactReceiptLabel = (
 };
 
 /**
- * What expanding a receipt reveals. In compact style the tag names what the row hides; in preview
- * style, whose body shows each run's words, a review's diff or otherwise their `Details`. A clipped
- * body already ends with its own affordance.
+ * What expanding a receipt reveals. In compact style the tag names what the row hides; in preview style, whose body shows each run's words, a review's diff or
+ * otherwise their `Details`. A clipped body already ends with its own affordance.
  */
-const receiptExpandLabel = (
-  summary: CompactSummary,
-  operation: string,
-  style: CollapsedStyle,
-  details?: SubagentStartDetails | SubagentAwaitDetails | CompactSubagentToolDetails,
-): CompactSummary => {
+const receiptExpandLabel = (summary: CompactSummary, operation: string, style: CollapsedStyle, details?: Details.OutcomeDetails): CompactSummary => {
   if (summary.expandLabel !== undefined) return summary;
-  const label =
-    (style === "compact" ? compactReceiptLabel(details, operation) : undefined) ??
-    (operation === "review" ? "diff" : "details");
+  const label = (style === "compact" ? compactReceiptLabel(details, operation) : undefined) ?? (operation === "review" ? "diff" : "details");
   return { ...summary, expandLabel: label };
 };
 
-/** A launch not yet answered: its row shows each task's first line, and expansion all of it. */
-const pendingExpandLabel = (lanes: CompactSummary, input: SummaryArguments, action: string) =>
-  action === "start" && Arr.isArray(input.agents)
-    ? { ...lanes, expandLabel: input.agents.length === 1 ? "task" : "tasks" }
-    : lanes;
-
-/**
- * Compact headings for the subagent tools. `style` is the collapsed style the row was wrapped with,
- * whose tag names what that style's collapsed row hides.
- */
-export function createSubagentCompactSummary(
-  toolName: SubagentToolName,
-  style: CollapsedStyle = "compact",
-): CompactSummaryProvider {
+/** Compact headings for the subagent tools. `style` is the collapsed style the row was wrapped with, whose tag names what that style's collapsed row hides. */
+export function createSubagentCompactSummary(toolName: SubagentToolName, style: CollapsedStyle = "compact"): CompactSummaryProvider {
   const action = TOOL_ACTIONS[toolName];
   return ({ phase, args, result, context }) => {
     if (!Predicate.isObject(args)) return undefined;
     const input: SummaryArguments = args;
     const operation = Predicate.isString(input.action) ? input.action : action;
     const lanes = argumentSummary(input, action, operation);
-    if (!result)
-      return context.isError || phase === "settled"
-        ? undefined
-        : pendingExpandLabel(lanes, input, action);
+    if (!result) {
+      if (context.isError || phase === "settled") return undefined;
+      if (action === "start" && Arr.isArray(input.agents)) lanes.expandLabel = plural(input.agents.length, "task");
+      return lanes;
+    }
     if (action === "workspace" && !context.isError) {
       const summary = compactWorkspaceSummary(result, operation);
       return summary && receiptExpandLabel(summary, operation, style);
     }
-    const details =
-      action === "workspace" ? undefined : decodeSubagentOutcomeDetails(operation, result);
-    if (!details)
-      return context.isError && phase === "settled"
-        ? rejectedCall(input, action, operation, lanes, result)
-        : undefined;
+    const details = action === "workspace" ? undefined : decodeSubagentOutcomeDetails(operation, result);
+    if (!details) return context.isError && phase === "settled" ? rejectedCall(input, action, operation, lanes, result) : undefined;
     if (context.isError && !hasSubagentToolFailure(details)) return undefined;
-    const summary = summarizeReceipt(details, input, phase, lanes);
-    return summary && receiptExpandLabel(summary, operation, style, details);
+    const requested = requestedRunIds(input);
+    const targets = details.action === "await" ? (requested ?? details.awaitedRunIds) : undefined;
+    if (targets && !targets.length) return undefined;
+    const subject = projectedSubject(details, input, lanes.subject, targets);
+    const summary = summarizeDetails(details, phase, subject, targets, requested);
+    if (lanes.action) summary.action = lanes.action;
+    if (phase !== "settled" && details.action !== "start" && details.action !== "await") summary.counters = lanes.counters ?? [];
+    return receiptExpandLabel(summary, operation, style, details);
   };
 }
 
-function summarizeReceipt(
-  details: SubagentStartDetails | SubagentAwaitDetails | CompactSubagentToolDetails,
-  input: SummaryArguments,
-  phase: CompactPhase,
-  lanes: CompactSummary,
-): CompactSummary | undefined {
-  const targets =
-    details.action === "await" ? (requestedRunIds(input) ?? details.awaitedRunIds) : undefined;
-  if (details.action === "await" && !targets?.length) return undefined;
-  const summary = summarizeDetails(
-    details,
-    phase,
-    projectedSubject(details, input, lanes.subject, targets),
-    targets,
-    requestedRunIds(input),
-  );
-  applyArgumentLanes(summary, details, phase, lanes);
-  return summary;
-}
-
-function awaitCounter(cards: readonly SubagentRunCard[], total: number, subject: string): string {
-  const [only] = cards;
-  if (cards.length === 1 && total === 1 && Str.trim(subject) && only)
-    return runStateLabel(only.state);
-  const count = (states: readonly SubagentRunCard["state"][]) =>
-    Arr.countBy(cards, (card) => states.includes(card.state));
-  const failed = count(["failed"]);
-  const stopped = count(["stopped"]);
-  return Arr.join(
-    [
-      `${count(["completed"])}/${total} finished`,
-      ...(failed ? [`${failed} failed`] : []),
-      ...(stopped ? [`${stopped} stopped`] : []),
-    ],
-    " · ",
-  );
-}
-
-const senderLabel = ({ id, name }: AwaitAgentMessagesCard["senders"][number]): string =>
+const senderLabel = ({ id, name }: Details.AwaitAgentMessagesCard["senders"][number]): string =>
   name !== id ? Fn.pipe(name, Str.slice(0, 48)) : id === "main" ? "the main agent" : "an agent";
 
 /** Agent messages that reached the caller during the wait, which may have returned for them. */
-function agentMessageIssue(
-  messages: AwaitAgentMessagesCard,
-  summary: CompactSummary,
-): CompactIssue {
+function agentMessageIssue(messages: Details.AwaitAgentMessagesCard, summary: CompactSummary): CompactIssue {
   // The recorded outcome: the cards can't show every question, or targets without a card.
   const waitEnded = messages.endedWait === true;
   const [only] = messages.senders;
@@ -225,9 +125,7 @@ function agentMessageIssue(
     Arr.map(messages.senders, ({ id, name }) => (name === id ? id : `${id} (${name})`)),
     ", ",
   );
-  const arrived = one
-    ? `an agent message from ${from}`
-    : `${countLabel(messages.count, "agent message")} from ${from}`;
+  const arrived = one ? `an agent message from ${from}` : `${countLabel(messages.count, "agent message")} from ${from}`;
   if (waitEnded && summary.outcome === "success") summary.outcome = "returned";
   return {
     severity: "info",
@@ -242,20 +140,17 @@ function agentMessageIssue(
 }
 
 function awaitIssues(
-  details: SubagentAwaitDetails,
+  details: Details.SubagentAwaitDetails,
   summary: CompactSummary,
   issues: CompactIssue[],
-  cards: readonly SubagentRunCard[],
+  cards: readonly Details.SubagentRunCard[],
   targets: readonly string[],
-  asking: readonly SubagentRunCard[],
+  asking: readonly Details.SubagentRunCard[],
 ): void {
-  summary.counters = [awaitCounter(cards, targets.length, summary.subject)];
+  const only = cards.length === 1 && targets.length === 1 && Str.trim(summary.subject) ? cards[0] : undefined;
+  summary.counters = only ? [runStateLabel(only.state)] : [awaitedStateCounts(cards, targets.length)];
   if (cards.length < targets.length) {
-    issues.push({
-      severity: "warning",
-      code: "targets-omitted",
-      message: "Some requested subagents have no available status",
-    });
+    issues.push({ severity: "warning", code: "targets-omitted", message: "Some requested subagents have no available status" });
     if (summary.outcome === "success") summary.outcome = "uncertain";
   }
   if (details.contextOmitted)
@@ -268,18 +163,10 @@ function awaitIssues(
   if (details.cancelled && details.endedByUserInput) {
     // The wait ended for the user, not because the targets succeeded.
     if (summary.outcome === "success") summary.outcome = "returned";
-    issues.push({
-      severity: "info",
-      code: "await-user-input",
-      message: "Stopped waiting to read your message; subagents keep running",
-    });
+    issues.push({ severity: "info", code: "await-user-input", message: "Stopped waiting to read your message; subagents keep running" });
   } else if (details.cancelled && details.timedOutSeconds !== undefined) {
     summary.outcome = "warning";
-    issues.push({
-      severity: "warning",
-      code: "await-timed-out",
-      message: `Stopped waiting after ${details.timedOutSeconds}s; subagents keep running`,
-    });
+    issues.push({ severity: "warning", code: "await-timed-out", message: `Stopped waiting after ${details.timedOutSeconds}s; subagents keep running` });
   } else if (details.agentMessages) {
     issues.push(agentMessageIssue(details.agentMessages, summary));
   } else if (details.cancelled) {
@@ -292,48 +179,23 @@ function awaitIssues(
         ? "Waiting was cancelled; subagents were not stopped and wait cleanup is unconfirmed"
         : "Waiting was cancelled; subagents were not stopped",
       ...(unconfirmed && {
-        detail:
-          "The wait's claims on completions may remain until their cleanup is confirmed, so a new wait may briefly conflict with them.",
+        detail: "The wait's claims on completions may remain until their cleanup is confirmed, so a new wait may briefly conflict with them.",
       }),
     });
   }
-  if (
-    details.attentionRequired &&
-    asking.length === 0 &&
-    !Arr.some(
-      cards,
-      (card) =>
-        isAsking(card) || runCleanupAttention(card) !== undefined || card.state === "paused",
-    )
-  )
-    issues.push({
-      severity: "warning",
-      code: "parent-action",
-      message: "A subagent needs attention before it can continue",
-    });
-  if (details.attentionRequired && !details.cancelled) {
-    // A problem outranks every outcome; a question or a held run outranks only routine ones.
-    const outcome = parentActionOutcome([...cards, ...asking]);
-    if (
-      outcome === "warning" ||
-      summary.outcome === "success" ||
-      summary.outcome === "returned" ||
-      summary.outcome === "paused"
-    )
-      summary.outcome = outcome;
-  }
+  if (!details.attentionRequired) return;
+  const attention = parentActionOutcome([...cards, ...asking]);
+  if (asking.length === 0 && attention === undefined)
+    issues.push({ severity: "warning", code: "parent-action", message: "A subagent needs attention before it can continue" });
+  if (details.cancelled) return;
+  // A problem outranks every outcome; a question or held run outranks only routine ones.
+  const outcome = attention ?? "warning";
+  if (outcome === "warning" || summary.outcome === "success" || summary.outcome === "returned" || summary.outcome === "paused") summary.outcome = outcome;
 }
 
-function runIssues(
-  details: Exclude<CompactSubagentToolDetails, { action: "models" }>,
-  summary: CompactSummary,
-  issues: CompactIssue[],
-  cards: readonly SubagentRunCard[],
-): void {
+function runIssues(details: Details.RunActionDetails, summary: CompactSummary, issues: CompactIssue[], cards: readonly Details.SubagentRunCard[]): void {
   if (details.runCount > details.cards.length) {
-    summary.counters = [
-      `${details.cards.length}/${details.runCount} shown · ${Arr.join(cardCounters(cards), " · ")}`,
-    ];
+    summary.counters = [`${details.cards.length}/${details.runCount} shown · ${Arr.join(cardCounters(cards), " · ")}`];
     if (summary.outcome === "success") summary.outcome = "uncertain";
     issues.push({
       severity: "warning",
@@ -345,11 +207,8 @@ function runIssues(
   actionFailureIssues(details.action, details.actionFailures ?? [], details.cards, summary, issues);
 }
 
-/**
- * An unavailable route's detail: each skipped candidate on its line with its reason, then the
- * commands that diagnose and change the route.
- */
-const unavailableRouteDetail = (candidates: ReadonlyArray<SubagentProfileCandidateCard>): string =>
+/** An unavailable route's detail: each skipped candidate on its line with its reason, then the commands that diagnose and change the route. */
+const unavailableRouteDetail = (candidates: ReadonlyArray<Details.SubagentProfileCandidateCard>): string =>
   Arr.join(
     [
       ...Arr.map(
@@ -365,22 +224,15 @@ const unavailableRouteDetail = (candidates: ReadonlyArray<SubagentProfileCandida
 const ROUTE_PROVIDER = /(^|\()[^\s/()]+\//u;
 
 /** A route without its provider, `gpt-5.6-sol:high`, for a row too narrow for the whole route. */
-const withoutProvider = (route: string): string =>
-  Fn.pipe(route, Str.replace(ROUTE_PROVIDER, "$1"));
+const withoutProvider = (route: string): string => Fn.pipe(route, Str.replace(ROUTE_PROVIDER, "$1"));
 
-function summarizeModels(
-  details: Extract<CompactSubagentToolDetails, { action: "models" }>,
-  summary: CompactSummary,
-  issues: CompactIssue[],
-): CompactSummary {
+function summarizeModels(details: Details.ModelsDetails, summary: CompactSummary, issues: CompactIssue[]): CompactSummary {
   let disabled = 0;
   let unavailable = 0;
 
   for (const profile of details.profiles) {
     const invalid = profile.source === "global-invalid" || profile.source === "project-invalid";
-    const options = invalid
-      ? 0
-      : Arr.countBy(profile.candidates, (candidate) => candidate.status === "eligible");
+    const options = invalid ? 0 : Arr.countBy(profile.candidates, (candidate) => candidate.status === "eligible");
 
     if (invalid || (profile.candidates.length > 0 && options === 0)) {
       unavailable++;
@@ -414,9 +266,7 @@ function summarizeModels(
   const [only] = details.profiles;
   const single = only !== undefined && details.profiles.length === 1;
   // One requested profile reads as the model its launch would take, or why none would run.
-  const lead = single
-    ? profileRow(only, details).route
-    : countLabel(details.profiles.length, "profile");
+  const lead = single ? profileRow(only, details).route : countLabel(details.profiles.length, "profile");
   const problems = unavailable && !single ? [`${unavailable} unavailable`] : [];
   const counters = [
     lead,
@@ -426,79 +276,43 @@ function summarizeModels(
   ];
   // Narrower, a row keeps its unavailable profiles beside the count, then the profile count or the
   // single route, and last that route's model without its provider.
-  summary.counters = [
-    ...new Set([
-      Arr.join(counters, " · "),
-      Arr.join([lead, ...problems], " · "),
-      lead,
-      withoutProvider(lead),
-    ]),
-  ];
+  summary.counters = [...new Set([Arr.join(counters, " · "), Arr.join([lead, ...problems], " · "), lead, withoutProvider(lead)])];
   // Listing routes only looks, so it is neutral unless a profile can't start.
-  if (summary.outcome === "success")
-    summary.outcome = compactIssueSeverity(issues) === "warning" ? "warning" : "returned";
+  if (summary.outcome === "success") summary.outcome = compactIssueSeverity(issues) === "warning" ? "warning" : "returned";
   return summary;
 }
 
-function isSingleRequestedRun(
-  details: SubagentAwaitDetails | Exclude<CompactSubagentToolDetails, { action: "models" }>,
-  cards: readonly SubagentRunCard[],
-  requested: readonly string[] | undefined,
-): boolean {
-  if (details.action === "await" || details.runCount !== 1) return false;
-  return requested?.length === 1 && cards.length === 1 && cards[0]?.id === requested[0];
-}
-
-function labelChangesToReview(summary: CompactSummary, cards: readonly SubagentRunCard[]): void {
+function labelChangesToReview(summary: CompactSummary, cards: readonly Details.SubagentRunCard[]): void {
   const reviewable = Arr.countBy(cards, hasChangesToReview);
   if (reviewable === 0) return;
-  const label =
-    reviewable === 1 && cards.length === 1 ? "ready to apply" : `${reviewable} ready to apply`;
+  const label = reviewable === 1 && cards.length === 1 ? "ready to apply" : `${reviewable} ready to apply`;
   const [counter, ...fallbacks] = summary.counters ?? [];
   if (counter === undefined) summary.metadata = [...(summary.metadata ?? []), label];
   else summary.counters = [`${counter} · ${label}`, counter, ...fallbacks];
 }
 
-const ROUTINE_OR_WAITING: ReadonlyArray<CompactSummary["outcome"]> = [
-  "success",
-  "returned",
-  "paused",
-  "attention",
-];
+const ROUTINE_OR_WAITING: ReadonlyArray<CompactSummary["outcome"]> = ["success", "returned", "paused", "attention"];
 
-const isAsking = (card: SubagentRunCard): boolean =>
-  card.question !== undefined || card.state === "waiting_for_parent";
+const isAsking = (card: Details.SubagentRunCard): boolean => card.question !== undefined || card.state === "waiting_for_parent";
 
-function cardOutcome(
-  action: string,
-  cards: readonly SubagentRunCard[],
-): NonNullable<CompactSummary["outcome"]> {
+function cardOutcome(action: string, cards: readonly Details.SubagentRunCard[]): NonNullable<CompactSummary["outcome"]> {
   if (Arr.some(cards, (card) => card.state === "stopping")) return "uncertain";
-  if (Arr.some(cards, (card) => runCleanupAttention(card) !== undefined)) return "warning";
-  if (Arr.some(cards, isAsking)) return "attention";
+  const attention = parentActionOutcome(cards);
+  if (attention === "warning" || attention === "attention") return attention;
   if (action !== "stop" && Arr.some(cards, (card) => card.state === "stopped")) return "cancelled";
-  // A pause the caller didn't request is a held state: the call returned, nothing went wrong.
-  return action !== "interrupt" && Arr.some(cards, (card) => card.state === "paused")
-    ? "paused"
-    : "success";
+  // An interrupt requested the pause itself.
+  return action !== "interrupt" && attention === "paused" ? "paused" : "success";
 }
 
 /** Why an await returned for its parent: a problem, a question, or only a held run. */
-function parentActionOutcome(
-  cards: readonly SubagentRunCard[],
-): NonNullable<CompactSummary["outcome"]> {
+function parentActionOutcome(cards: readonly Details.SubagentRunCard[]): CompactSummary["outcome"] {
   if (Arr.some(cards, (card) => runCleanupAttention(card) !== undefined)) return "warning";
   if (Arr.some(cards, isAsking)) return "attention";
-  return Arr.some(cards, (card) => card.state === "paused") ? "paused" : "warning";
+  return Arr.some(cards, (card) => card.state === "paused") ? "paused" : undefined;
 }
 
-function omissionIssue(
-  details: SubagentAwaitDetails | CompactSubagentToolDetails,
-  summary: CompactSummary,
-  issues: CompactIssue[],
-): void {
-  if (!details.contentOmitted || ("reportsOnlyOmitted" in details && details.reportsOnlyOmitted))
-    return;
+function omissionIssue(details: Details.SubagentAwaitDetails | Details.CompactSubagentToolDetails, summary: CompactSummary, issues: CompactIssue[]): void {
+  if (!details.contentOmitted || ("reportsOnlyOmitted" in details && details.reportsOnlyOmitted)) return;
   issues.push({
     severity: "warning",
     code: "evidence-omitted",
@@ -509,7 +323,7 @@ function omissionIssue(
 }
 
 function summarizeDetails(
-  details: SubagentStartDetails | SubagentAwaitDetails | CompactSubagentToolDetails,
+  details: Details.OutcomeDetails,
   phase: CompactPhase,
   subject: string,
   targets?: readonly string[],
@@ -521,28 +335,19 @@ function summarizeDetails(
   if (details.action === "start") return summarizeStart(details, phase, summary, issues);
   omissionIssue(details, summary, issues);
   if (details.action === "models") return summarizeModels(details, summary, issues);
-  const cards = targets
-    ? Arr.filter(details.cards, (card) => targets.includes(card.id))
-    : details.cards;
+  const cards = targets ? Arr.filter(details.cards, (card) => targets.includes(card.id)) : details.cards;
   // An await also returns for parent attention from a run it did not target.
   const asking =
     details.action === "await" && targets
-      ? Arr.filter(
-          details.cards,
-          (card) =>
-            !targets.includes(card.id) &&
-            (card.question !== undefined || runCleanupAttention(card) !== undefined),
-        )
+      ? Arr.filter(details.cards, (card) => !targets.includes(card.id) && (card.question !== undefined || runCleanupAttention(card) !== undefined))
       : [];
-  summary.counters = cardCounters(
-    cards,
-    isSingleRequestedRun(details, cards, requested),
-    details.action,
-  );
   if (summary.outcome === "success") summary.outcome = cardOutcome(details.action, cards);
-  if (details.action === "await")
-    awaitIssues(details, summary, issues, cards, targets ?? [], asking);
-  else runIssues(details, summary, issues, cards);
+  if (details.action === "await") awaitIssues(details, summary, issues, cards, targets ?? [], asking);
+  else {
+    const single = details.runCount === 1 && requested?.length === 1 && cards.length === 1 && cards[0]?.id === requested[0];
+    summary.counters = cardCounters(cards, single, details.action);
+    runIssues(details, summary, issues, cards);
+  }
   const quietHistory = phase === "settled" && summary.outcome === "success" && issues.length === 0;
   issues.push(
     ...compactRunIssues(cards, {
@@ -552,17 +357,15 @@ function summarizeDetails(
       ...(details.action === "await" && { showsQuestion: cardShowsQuestion }),
     }),
   );
-  issues.push(...compactAttentionIssues(asking));
+  issues.push(...compactRunIssues(asking, { attentionOnly: true }));
   // When every run shown asks a question its row only begins, expanding reveals the questions.
   const askers = [...cards, ...asking];
-  if (askers.length > 0 && Arr.every(askers, asksPartOfQuestion))
-    summary.expandLabel = askers.length === 1 ? "question" : "questions";
+  if (askers.length > 0 && Arr.every(askers, asksPartOfQuestion)) summary.expandLabel = askers.length === 1 ? "question" : "questions";
   labelChangesToReview(summary, cards);
   const severity = compactIssueSeverity(issues);
   if (severity === "error") summary.outcome = "error";
   // A problem outranks a question or a held run, which outrank only success.
-  else if (severity === "warning" && Arr.contains(ROUTINE_OR_WAITING, summary.outcome))
-    summary.outcome = "warning";
+  else if (severity === "warning" && Arr.contains(ROUTINE_OR_WAITING, summary.outcome)) summary.outcome = "warning";
   else if (severity === "attention" && summary.outcome === "success") summary.outcome = "attention";
   return summary;
 }

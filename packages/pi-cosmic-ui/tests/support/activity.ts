@@ -3,13 +3,7 @@ import type { Component } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import {
-  extensionApiFixture,
-  extensionContextFixture,
-  plainTheme,
-  tuiFixture,
-  yieldUntil,
-} from "pi-cosmic-core/testing";
+import { extensionApiFixture, extensionContextFixture, plainTheme, tuiFixture, yieldUntil } from "pi-cosmic-core/testing";
 import { ActivityComponent, type ActivityComponentOptions } from "../../src/activity/component.ts";
 import type { ActivityRow } from "../../src/activity/model.ts";
 import {
@@ -32,12 +26,7 @@ import { createActivityHost } from "../../src/boundary/host-activity.ts";
 import { fakeCustomSurfaceHost } from "../../src/testing/custom-surface.ts";
 import { eventBus } from "./host.ts";
 
-export const activityRow = (
-  id: string,
-  status: ActivityItem["status"] = "running",
-  parent?: string,
-  overrides: Partial<ActivityRow> = {},
-): ActivityRow => {
+export const activityRow = (id: string, status: ActivityItem["status"] = "running", parent?: string, overrides: Partial<ActivityRow> = {}): ActivityRow => {
   const value: ActivityRow = {
     key: activityKey("agents", id),
     id,
@@ -58,31 +47,18 @@ export const withStatus = (
   overrides: Partial<ActivityRow> = {},
 ): ActivityRow => Object.assign({ ...row }, { status }, overrides);
 
-export const memberRow = (
-  id: string,
-  parent: ActivityRow,
-  status: ActivityItem["status"] = "running",
-  overrides: Partial<ActivityRow> = {},
-): ActivityRow => activityRow(id, status, parent.id, overrides);
+export const memberRow = (id: string, parent: ActivityRow, status: ActivityItem["status"] = "running", overrides: Partial<ActivityRow> = {}): ActivityRow =>
+  activityRow(id, status, parent.id, overrides);
 
 export const mountActivity = (
   snapshot: () => readonly ActivityRow[],
   {
     height = 12,
     ...options
-  }: Pick<
-    ActivityComponentOptions,
-    "matchesKeybinding" | "presentation" | "invoke" | "initialSection"
-  > & {
-    readonly height?: number;
-  } = {},
+  }: Pick<ActivityComponentOptions, "matchesKeybinding" | "presentation" | "invoke" | "initialSection"> & { readonly height?: number } = {},
 ) => {
   const closed: Array<ActivityActionRequest | undefined> = [];
-  const loads: Array<{
-    readonly request: ActivityDetailRequest;
-    deliver(text: string): void;
-    deliverDetail(detail: ActivityDetail): void;
-  }> = [];
+  const loads: Array<{ readonly request: ActivityDetailRequest; deliver(text: string): void; deliverDetail(detail: ActivityDetail): void }> = [];
   let cancels = 0;
   const component = new ActivityComponent({
     ...options,
@@ -119,19 +95,13 @@ export const connectedActivityService = (
     },
   });
 
-export const activityItem = (id = "a"): ActivityItem => ({
-  id,
-  title: "Work",
-  kind: "agent",
-  status: "running",
-  revision: "1",
-});
+export const activityItem = (id = "a"): ActivityItem => ({ id, title: "Work", kind: "agent", status: "running", revision: "1" });
 
 type Widget = Parameters<ExtensionContext["ui"]["setWidget"]>[1];
 
 /**
- * An Activity host on a fake TUI for session `session`. Submitted work queues until `drain`; the
- * widget mounts as it is installed unless `widget` defers or fails the installation.
+ * An Activity host on a fake TUI for session `session`. Submitted work queues until `drain`; the widget mounts as it is installed unless `widget` defers or
+ * fails the installation.
  */
 export function activityHostHarness(
   options: {
@@ -172,8 +142,7 @@ export function activityHostHarness(
         }
         widget = value;
         if (options.widget !== "deferred") mountWidget();
-        if (options.widget === "throws-after-factory")
-          throw new Error("installation failed after factory");
+        if (options.widget === "throws-after-factory") throw new Error("installation failed after factory");
       },
       custom: surface.custom,
       notify(message) {
@@ -196,8 +165,7 @@ export function activityHostHarness(
       yield* yieldUntil(() => surface.pendingMounts > 0);
       surface.mount();
       const component = surface.overlays[0];
-      if (!(component instanceof ActivityComponent))
-        throw new Error("Activity manager not mounted");
+      if (!(component instanceof ActivityComponent)) throw new Error("Activity manager not mounted");
       return { open, component };
     });
   return {

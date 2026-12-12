@@ -32,9 +32,7 @@ describe("tool output previews", () => {
   });
 
   it("keeps the first line's indentation", () => {
-    expect(toolOutputPreview("\n    1  import thing;\n    2  export thing;  \n\n")).toBe(
-      "    1  import thing;\n    2  export thing;",
-    );
+    expect(toolOutputPreview("\n    1  import thing;\n    2  export thing;  \n\n")).toBe("    1  import thing;\n    2  export thing;");
   });
 
   it("has no preview for blank or unrecognized output", () => {

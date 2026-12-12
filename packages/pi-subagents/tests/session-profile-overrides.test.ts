@@ -7,18 +7,9 @@ import * as Option from "effect/Option";
 import { ProjectionError } from "pi-cosmic-core";
 import { PROFILE_IDS, type ProfileRoute } from "../src/profiles/model.ts";
 import { resolveProfilePlan } from "../src/profiles/resolve.ts";
-import {
-  SessionProfileConflictError,
-  SessionProfileInvalidError,
-  sessionProfileSnapshot,
-  sessionProfileSeed,
-} from "../src/profiles/session-overrides.ts";
+import { SessionProfileConflictError, SessionProfileInvalidError, sessionProfileSnapshot, sessionProfileSeed } from "../src/profiles/session-overrides.ts";
 import { resolveTestConfig } from "./fixtures/profile-settings-inspection.ts";
-import {
-  builtProfileService,
-  declaredCandidate,
-  profileCandidate as candidate,
-} from "./fixtures/profiles.ts";
+import { builtProfileService, declaredCandidate, profileCandidate as candidate } from "./fixtures/profiles.ts";
 import { stringContaining } from "./support/matchers.ts";
 import * as Rec from "effect/Record";
 import * as Arr from "effect/Array";
@@ -35,60 +26,40 @@ const document = (model: string, maxDirectChildren: number, maxDepth: number) =>
   nesting: { maxDirectChildren, maxDepth },
 });
 
-const baseConfig = (projectReviewerModel = "openai/project") =>
-  resolveTestConfig(document("openai/global", 20, 6), document(projectReviewerModel, 4, 2));
+const baseConfig = (projectReviewerModel = "openai/project") => resolveTestConfig(document("openai/global", 20, 6), document(projectReviewerModel, 4, 2));
 
 describe("session profile overrides", () => {
-  it.effect(
-    "overlays complete routes above project configuration and clears without persistence",
-    () =>
-      Effect.gen(function* () {
-        const published: Array<{ revision: number; baselineProfiles: number }> = [];
-        const service = yield* builtProfileService(baseConfig(), {
-          publishSession: (snapshot) =>
-            published.push({
-              revision: snapshot.revision,
-              baselineProfiles: Rec.size(snapshot.baseline.profiles),
-            }),
-        });
-        const initial = yield* service.capture;
-        expect(initial.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe(
-          "openai/project",
-        );
-        expect(initial.effectiveConfig.profileSources.reviewer).toBe("project");
+  it.effect("overlays complete routes above project configuration and clears without persistence", () =>
+    Effect.gen(function* () {
+      const published: Array<{ revision: number; baselineProfiles: number }> = [];
+      const service = yield* builtProfileService(baseConfig(), {
+        publishSession: (snapshot) => published.push({ revision: snapshot.revision, baselineProfiles: Rec.size(snapshot.baseline.profiles) }),
+      });
+      const initial = yield* service.capture;
+      expect(initial.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe("openai/project");
+      expect(initial.effectiveConfig.profileSources.reviewer).toBe("project");
 
-        const overridden = yield* service.patchSessionProfile(
-          reviewerEdit(initial.revision, route("openai/session")),
-        );
-        expect(overridden.revision).toBe(1);
-        expect(overridden.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe(
-          "openai/session",
-        );
-        expect(overridden.effectiveConfig.profileSources.reviewer).toBe("session");
+      const overridden = yield* service.patchSessionProfile(reviewerEdit(initial.revision, route("openai/session")));
+      expect(overridden.revision).toBe(1);
+      expect(overridden.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe("openai/session");
+      expect(overridden.effectiveConfig.profileSources.reviewer).toBe("session");
 
-        const cleared = yield* service.patchSessionProfile(reviewerEdit(overridden.revision));
-        expect(cleared.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe(
-          "openai/project",
-        );
-        expect(cleared.effectiveConfig.profileSources.reviewer).toBe("project");
-        expect(published).toEqual([
-          { revision: 0, baselineProfiles: PROFILE_IDS.length },
-          { revision: 1, baselineProfiles: PROFILE_IDS.length },
-          { revision: 2, baselineProfiles: PROFILE_IDS.length },
-        ]);
-      }),
+      const cleared = yield* service.patchSessionProfile(reviewerEdit(overridden.revision));
+      expect(cleared.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe("openai/project");
+      expect(cleared.effectiveConfig.profileSources.reviewer).toBe("project");
+      expect(published).toEqual([
+        { revision: 0, baselineProfiles: PROFILE_IDS.length },
+        { revision: 1, baselineProfiles: PROFILE_IDS.length },
+        { revision: 2, baselineProfiles: PROFILE_IDS.length },
+      ]);
+    }),
   );
 
   it("restores an unedited frozen baseline without adopting changed saved defaults", () => {
     const initial = sessionProfileSnapshot(baseConfig("openai/original"));
-    const restored = sessionProfileSnapshot(
-      baseConfig("openai/changed-on-disk"),
-      sessionProfileSeed(initial),
-    );
+    const restored = sessionProfileSnapshot(baseConfig("openai/changed-on-disk"), sessionProfileSeed(initial));
 
-    expect(restored.baseConfig.profiles.reviewer.candidates[0]?.model).toBe(
-      "openai/changed-on-disk",
-    );
+    expect(restored.baseConfig.profiles.reviewer.candidates[0]?.model).toBe("openai/changed-on-disk");
     expect(restored.baseline.profiles.reviewer.candidates[0]?.model).toBe("openai/original");
     expect(restored.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe("openai/original");
   });
@@ -105,16 +76,9 @@ describe("session profile overrides", () => {
           committing[0]?.interruptUnsafe();
         },
       });
-      const patch = (model: string, expectedRevision: number) =>
-        service.patchSessionProfile({
-          profile: "reviewer",
-          route: route(model),
-          expectedRevision,
-        });
+      const patch = (model: string, expectedRevision: number) => service.patchSessionProfile({ profile: "reviewer", route: route(model), expectedRevision });
       rejectPublication = true;
-      expect(yield* patch("openai/unpublished", 0).pipe(Effect.flip)).toBeInstanceOf(
-        ProjectionError,
-      );
+      expect(yield* patch("openai/unpublished", 0).pipe(Effect.flip)).toBeInstanceOf(ProjectionError);
       expect((yield* service.capture).revision).toBe(0);
       rejectPublication = false;
 
@@ -124,9 +88,7 @@ describe("session profile overrides", () => {
       expect(published).toEqual([0, 1]);
       const committed = yield* service.capture;
       expect(committed.revision).toBe(1);
-      expect(committed.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe(
-        "openai/interrupted",
-      );
+      expect(committed.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe("openai/interrupted");
     }),
   );
 
@@ -155,11 +117,7 @@ describe("session profile overrides", () => {
     Effect.gen(function* () {
       const published: Array<{ revision: number; mode: string }> = [];
       const service = yield* builtProfileService(baseConfig(), {
-        publishSession: (snapshot) =>
-          published.push({
-            revision: snapshot.revision,
-            mode: snapshot.baseConfig.writerWorkspaceMode,
-          }),
+        publishSession: (snapshot) => published.push({ revision: snapshot.revision, mode: snapshot.baseConfig.writerWorkspaceMode }),
       });
       const edited = yield* service.patchSessionProfile(reviewerEdit(0, route("openai/session")));
       yield* service.recordWriterWorkspaceMode("worktree");
@@ -172,139 +130,81 @@ describe("session profile overrides", () => {
     }),
   );
 
-  it.effect(
-    "supports temporary disable, baseline restoration, no-op revisions, and stale-write rejection",
-    () =>
-      Effect.gen(function* () {
-        const service = yield* builtProfileService(baseConfig());
-        const initial = yield* service.capture;
-        const disabled = yield* service.patchSessionProfile(
-          reviewerEdit(initial.revision, { candidates: [] }),
-        );
-        expect(disabled.effectiveConfig.profiles.reviewer.candidates).toEqual([]);
-        expect(disabled.effectiveConfig.profileSources.reviewer).toBe("session");
-        expect(
-          resolveProfilePlan("reviewer", disabled.effectiveConfig, {
-            availablePiModels: [],
-            forkAvailable: false,
-          }),
-        ).toMatchObject({
-          kind: "failed",
-          message: stringContaining("/subagents profiles"),
-        });
+  it.effect("supports temporary disable, baseline restoration, no-op revisions, and stale-write rejection", () =>
+    Effect.gen(function* () {
+      const service = yield* builtProfileService(baseConfig());
+      const initial = yield* service.capture;
+      const disabled = yield* service.patchSessionProfile(reviewerEdit(initial.revision, { candidates: [] }));
+      expect(disabled.effectiveConfig.profiles.reviewer.candidates).toEqual([]);
+      expect(disabled.effectiveConfig.profileSources.reviewer).toBe("session");
+      expect(resolveProfilePlan("reviewer", disabled.effectiveConfig, { availablePiModels: [], forkAvailable: false })).toMatchObject({
+        kind: "failed",
+        message: stringContaining("/subagents profiles"),
+      });
 
-        const conflict = yield* service
-          .patchSessionProfile({
-            profile: "explorer",
-            route: route("openai/stale"),
-            expectedRevision: initial.revision,
-          })
-          .pipe(Effect.flip);
-        expect(conflict).toBeInstanceOf(SessionProfileConflictError);
-        expect(conflict).toMatchObject({
-          expectedRevision: 0,
-          actualRevision: 1,
-        });
+      const conflict = yield* service
+        .patchSessionProfile({ profile: "explorer", route: route("openai/stale"), expectedRevision: initial.revision })
+        .pipe(Effect.flip);
+      expect(conflict).toBeInstanceOf(SessionProfileConflictError);
+      expect(conflict).toMatchObject({ expectedRevision: 0, actualRevision: 1 });
 
-        const unchanged = yield* service.patchSessionProfile(
-          reviewerEdit(disabled.revision, { candidates: [] }),
-        );
-        expect(unchanged.revision).toBe(disabled.revision);
+      const unchanged = yield* service.patchSessionProfile(reviewerEdit(disabled.revision, { candidates: [] }));
+      expect(unchanged.revision).toBe(disabled.revision);
 
-        const cleared = yield* service.patchSessionProfile(reviewerEdit(unchanged.revision));
-        expect(cleared.revision).toBe(2);
-        expect(cleared.overrides).toEqual({});
-        expect(cleared.effectiveConfig.profileSources.reviewer).toBe("project");
-      }),
+      const cleared = yield* service.patchSessionProfile(reviewerEdit(unchanged.revision));
+      expect(cleared.revision).toBe(2);
+      expect(cleared.overrides).toEqual({});
+      expect(cleared.effectiveConfig.profileSources.reviewer).toBe("project");
+    }),
   );
 
-  it.effect(
-    "atomically replaces the complete baseline, preserves nesting, and rejects stale replacement",
-    () =>
-      Effect.gen(function* () {
-        const service = yield* builtProfileService(baseConfig());
-        const initial = yield* service.capture;
-        const nested = yield* service.patchSessionNesting({
-          nesting: { maxDirectChildren: 9, maxDepth: 4 },
+  it.effect("atomically replaces the complete baseline, preserves nesting, and rejects stale replacement", () =>
+    Effect.gen(function* () {
+      const service = yield* builtProfileService(baseConfig());
+      const initial = yield* service.capture;
+      const nested = yield* service.patchSessionNesting({ nesting: { maxDirectChildren: 9, maxDepth: 4 }, expectedRevision: initial.revision });
+      const sparse = yield* service.patchSessionProfile(reviewerEdit(nested.revision, route("openai/sparse")));
+      const replacementProfiles = { ...sparse.baseline.profiles, reviewer: route("openai/replacement") };
+      const replacementSources = { ...sparse.baseline.profileSources, reviewer: "global" as const };
+      const replaced = yield* service.replaceSessionProfiles({
+        expectedRevision: sparse.revision,
+        origin: { scope: "global", name: "saved" },
+        profiles: replacementProfiles,
+        profileSources: replacementSources,
+      });
+
+      expect(replaced.revision).toBe(sparse.revision + 1);
+      expect(replaced.overrides).toEqual({});
+      expect(replaced.baseline.origin).toEqual({ scope: "global", name: "saved" });
+      expect(replaced.baseline.profiles.reviewer).not.toBe(replacementProfiles.reviewer);
+      expect(replaced.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe("openai/replacement");
+      expect(replaced.effectiveConfig.nesting).toEqual({ maxDirectChildren: 9, maxDepth: 4, maxActiveRuns: 16 });
+
+      const edited = yield* service.patchSessionProfile(reviewerEdit(replaced.revision, route("openai/after-replace")));
+      const cleared = yield* service.patchSessionProfile(reviewerEdit(edited.revision));
+      expect(cleared.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe("openai/replacement");
+
+      const stale = yield* service
+        .replaceSessionProfiles({
           expectedRevision: initial.revision,
-        });
-        const sparse = yield* service.patchSessionProfile(
-          reviewerEdit(nested.revision, route("openai/sparse")),
-        );
-        const replacementProfiles = {
-          ...sparse.baseline.profiles,
-          reviewer: route("openai/replacement"),
-        };
-        const replacementSources = {
-          ...sparse.baseline.profileSources,
-          reviewer: "global" as const,
-        };
-        const replaced = yield* service.replaceSessionProfiles({
-          expectedRevision: sparse.revision,
-          origin: { scope: "global", name: "saved" },
-          profiles: replacementProfiles,
-          profileSources: replacementSources,
-        });
-
-        expect(replaced.revision).toBe(sparse.revision + 1);
-        expect(replaced.overrides).toEqual({});
-        expect(replaced.baseline.origin).toEqual({ scope: "global", name: "saved" });
-        expect(replaced.baseline.profiles.reviewer).not.toBe(replacementProfiles.reviewer);
-        expect(replaced.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe(
-          "openai/replacement",
-        );
-        expect(replaced.effectiveConfig.nesting).toEqual({
-          maxDirectChildren: 9,
-          maxDepth: 4,
-          maxActiveRuns: 16,
-        });
-
-        const edited = yield* service.patchSessionProfile(
-          reviewerEdit(replaced.revision, route("openai/after-replace")),
-        );
-        const cleared = yield* service.patchSessionProfile(reviewerEdit(edited.revision));
-        expect(cleared.effectiveConfig.profiles.reviewer.candidates[0]?.model).toBe(
-          "openai/replacement",
-        );
-
-        const stale = yield* service
-          .replaceSessionProfiles({
-            expectedRevision: initial.revision,
-            origin: { scope: "project", name: "stale" },
-            profiles: initial.baseline.profiles,
-            profileSources: initial.baseline.profileSources,
-          })
-          .pipe(Effect.flip);
-        expect(stale).toBeInstanceOf(SessionProfileConflictError);
-        expect(stale).toMatchObject({
-          expectedRevision: 0,
-          actualRevision: cleared.revision,
-        });
-      }),
+          origin: { scope: "project", name: "stale" },
+          profiles: initial.baseline.profiles,
+          profileSources: initial.baseline.profileSources,
+        })
+        .pipe(Effect.flip);
+      expect(stale).toBeInstanceOf(SessionProfileConflictError);
+      expect(stale).toMatchObject({ expectedRevision: 0, actualRevision: cleared.revision });
+    }),
   );
 
   it.effect("merges a partial session nesting override over the activation-time policy", () =>
     Effect.gen(function* () {
       const service = yield* builtProfileService(baseConfig());
       const initial = yield* service.capture;
-      expect(initial.effectiveConfig.nesting).toEqual({
-        maxDirectChildren: 4,
-        maxDepth: 2,
-        maxActiveRuns: 16,
-      });
-      const nested = yield* service.patchSessionNesting({
-        nesting: { maxDepth: 6 },
-        expectedRevision: initial.revision,
-      });
-      expect(nested.effectiveConfig.nesting).toEqual({
-        maxDirectChildren: 4,
-        maxDepth: 6,
-        maxActiveRuns: 16,
-      });
-      const cleared = yield* service.patchSessionNesting({
-        nesting: {},
-        expectedRevision: nested.revision,
-      });
+      expect(initial.effectiveConfig.nesting).toEqual({ maxDirectChildren: 4, maxDepth: 2, maxActiveRuns: 16 });
+      const nested = yield* service.patchSessionNesting({ nesting: { maxDepth: 6 }, expectedRevision: initial.revision });
+      expect(nested.effectiveConfig.nesting).toEqual({ maxDirectChildren: 4, maxDepth: 6, maxActiveRuns: 16 });
+      const cleared = yield* service.patchSessionNesting({ nesting: {}, expectedRevision: nested.revision });
       expect(cleared.nesting).toBeUndefined();
       expect(cleared.effectiveConfig.nesting).toEqual(initial.effectiveConfig.nesting);
     }),
@@ -315,23 +215,14 @@ describe("session profile overrides", () => {
       const service = yield* builtProfileService(baseConfig());
       const initial = yield* service.capture;
       const invalid = yield* service
-        .patchSessionNesting({
-          nesting: { maxDirectChildren: -1, maxDepth: 0 },
-          expectedRevision: initial.revision,
-        })
+        .patchSessionNesting({ nesting: { maxDirectChildren: -1, maxDepth: 0 }, expectedRevision: initial.revision })
         .pipe(Effect.flip);
       expect(invalid).toBeInstanceOf(SessionProfileInvalidError);
       expect((yield* service.capture).revision).toBe(initial.revision);
 
-      const exhausted = yield* builtProfileService(baseConfig(), {
-        initialSessionOverrides: { revision: Number.MAX_SAFE_INTEGER, overrides: {} },
-      });
+      const exhausted = yield* builtProfileService(baseConfig(), { initialSessionOverrides: { revision: Number.MAX_SAFE_INTEGER, overrides: {} } });
       const limited = yield* exhausted
-        .patchSessionProfile({
-          profile: "explorer",
-          route: route("openai/limit"),
-          expectedRevision: Number.MAX_SAFE_INTEGER,
-        })
+        .patchSessionProfile({ profile: "explorer", route: route("openai/limit"), expectedRevision: Number.MAX_SAFE_INTEGER })
         .pipe(Effect.flip);
       expect(limited).toBeInstanceOf(SessionProfileInvalidError);
       expect((yield* exhausted.capture).overrides).toEqual({});
@@ -343,17 +234,8 @@ describe("session profile overrides", () => {
       const service = yield* builtProfileService(baseConfig());
       const initial = yield* service.capture;
       const race = (profile: "explorer" | "reviewer", model: string) =>
-        Effect.exit(
-          service.patchSessionProfile({
-            profile,
-            route: route(model),
-            expectedRevision: initial.revision,
-          }),
-        );
-      const outcomes = yield* Effect.all(
-        [race("explorer", "openai/one"), race("reviewer", "openai/two")],
-        { concurrency: "unbounded" },
-      );
+        Effect.exit(service.patchSessionProfile({ profile, route: route(model), expectedRevision: initial.revision }));
+      const outcomes = yield* Effect.all([race("explorer", "openai/one"), race("reviewer", "openai/two")], { concurrency: "unbounded" });
       expect(Arr.filter(outcomes, Exit.isSuccess)).toHaveLength(1);
       expect(Arr.filter(outcomes, Exit.isFailure)).toHaveLength(1);
       const snapshot = yield* service.capture;
@@ -375,8 +257,7 @@ describe("session profile overrides", () => {
         service
           .withSnapshotAtRevision(0, (snapshot) =>
             Effect.gen(function* () {
-              persistedReviewerCandidates =
-                snapshot.effectiveConfig.profiles.reviewer.candidates.length;
+              persistedReviewerCandidates = snapshot.effectiveConfig.profiles.reviewer.candidates.length;
               yield* Deferred.succeed(writeStarted, undefined);
               yield* Deferred.await(releaseWrite);
             }),

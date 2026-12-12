@@ -2,24 +2,12 @@ import { KeybindingsManager, TUI_KEYBINDINGS, visibleWidth } from "@earendil-wor
 import * as Arr from "effect/Array";
 import { describe, expect, it, vi } from "vitest";
 import { plainTheme } from "pi-cosmic-core/testing";
-import {
-  configuredKeyLabels,
-  fullScreenKeybindingOptions,
-  splitKeyLabel,
-} from "../src/manager/key-labels.ts";
-import {
-  SearchableSelectPage,
-  type SearchableSelectPageOptions,
-} from "../src/manager/searchable-select.ts";
+import { configuredKeyLabels, fullScreenKeybindingOptions, splitKeyLabel } from "../src/manager/key-labels.ts";
+import { SearchableSelectPage, type SearchableSelectPageOptions } from "../src/manager/searchable-select.ts";
 
 const choice = (name: string) => {
   const value = `openai/model-${name}`;
-  return {
-    value,
-    item: { value, label: value, description: `Model ${name}` },
-    searchText: `openai model ${name}`,
-    payload: value,
-  };
+  return { value, item: { value, label: value, description: `Model ${name}` }, searchText: `openai model ${name}`, payload: value };
 };
 
 const page = (overrides: Partial<SearchableSelectPageOptions<string>> = {}) => {
@@ -60,12 +48,7 @@ describe("searchable selector state", () => {
 
   it("keeps printable selection bindings as search text", () => {
     for (const input of ["x", "X", " "]) {
-      for (const binding of [
-        "tui.select.up",
-        "tui.select.down",
-        "tui.select.confirm",
-        "tui.select.cancel",
-      ]) {
+      for (const binding of ["tui.select.up", "tui.select.down", "tui.select.confirm", "tui.select.cancel"]) {
         const { component, select, cancel } = page({
           initialSearchMode: true,
           cancelBehavior: "close",
@@ -89,36 +72,20 @@ describe("configured key labels", () => {
   });
 
   it("splits Pi's configured cancel keys into a primary key and its aliases", () => {
-    const keys = new KeybindingsManager(TUI_KEYBINDINGS, {
-      "tui.select.cancel": ["escape", "ctrl+c"],
+    const keys = new KeybindingsManager(TUI_KEYBINDINGS, { "tui.select.cancel": ["escape", "ctrl+c"] });
+    expect(configuredKeyLabels(fullScreenKeybindingOptions(keys).keybindingLabel, new Set()).binding("tui.select.cancel", "Esc")).toEqual({
+      key: "Esc",
+      aliases: ["C-c"],
     });
-    expect(
-      configuredKeyLabels(fullScreenKeybindingOptions(keys).keybindingLabel, new Set()).binding(
-        "tui.select.cancel",
-        "Esc",
-      ),
-    ).toEqual({ key: "Esc", aliases: ["C-c"] });
   });
 });
 
-const grouped = (value: string, group?: string) => ({
-  value,
-  item: { value, label: value },
-  searchText: value,
-  payload: value,
-  group,
-});
+const grouped = (value: string, group?: string) => ({ value, item: { value, label: value }, searchText: value, payload: value, group });
 
 const groupedPage = (height = 20) => {
   const { component, select } = page({
     getHeight: () => height,
-    choices: [
-      grouped("beta/one", "beta"),
-      grouped("alpha/one", "alpha"),
-      grouped("beta/two", "beta"),
-      grouped("inherit"),
-      grouped("alpha/two", "alpha"),
-    ],
+    choices: [grouped("beta/one", "beta"), grouped("alpha/one", "alpha"), grouped("beta/two", "beta"), grouped("inherit"), grouped("alpha/two", "alpha")],
     current: undefined,
   });
   const screen = () => Arr.join(component.render(60), "\n");

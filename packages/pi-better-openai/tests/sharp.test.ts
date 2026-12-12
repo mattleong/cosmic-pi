@@ -4,18 +4,10 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import type { BoundedProcessResult } from "pi-cosmic-core";
-import {
-  createSharpAdmission,
-  makeSharpAdapter as makeOwnedSharpAdapter,
-  type SharpProcessRunner,
-} from "../src/boundary/sharp.ts";
+import { createSharpAdmission, makeSharpAdapter as makeOwnedSharpAdapter, type SharpProcessRunner } from "../src/boundary/sharp.ts";
 
 const makeSharpAdapter = (run: SharpProcessRunner, admission = createSharpAdmission()) =>
-  makeOwnedSharpAdapter(
-    (bytes, onCleanup) =>
-      run(bytes, onCleanup).pipe(Effect.ensuring(Effect.sync(() => onCleanup(true)))),
-    admission,
-  );
+  makeOwnedSharpAdapter((bytes, onCleanup) => run(bytes, onCleanup).pipe(Effect.ensuring(Effect.sync(() => onCleanup(true)))), admission);
 
 const bytes = new Uint8Array([1, 2, 3]);
 const success: BoundedProcessResult = {
@@ -38,10 +30,7 @@ it.effect("decodes only bounded format metadata from the owned runner", () =>
   }),
 );
 
-for (const patch of [
-  { stdout: '{"format":"png","pixels":"secret"}' },
-  { code: 1, stderr: "secret native diagnostic" },
-]) {
+for (const patch of [{ stdout: '{"format":"png","pixels":"secret"}' }, { code: 1, stderr: "secret native diagnostic" }]) {
   it.effect(`sanitizes invalid decoder result ${JSON.stringify(patch)}`, () =>
     Effect.gen(function* () {
       const failure = yield* makeSharpAdapter(() => Effect.succeed({ ...success, ...patch }))
@@ -115,10 +104,7 @@ it.effect("lets a waiting decode be interrupted without running", () =>
     const started = yield* Deferred.make<void>();
     const admission = createSharpAdmission();
     let spawned = false;
-    const holder = yield* makeSharpAdapter(
-      () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
-      admission,
-    )
+    const holder = yield* makeSharpAdapter(() => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)), admission)
       .decode(bytes)
       .pipe(Effect.forkScoped);
     yield* Deferred.await(started);
@@ -140,11 +126,7 @@ it.effect("disables all subsequent adapters after unconfirmed cleanup", () =>
     const started = yield* Deferred.make<void>();
     const admission = createSharpAdmission();
     const failed = makeOwnedSharpAdapter(
-      (_bytes, onCleanup) =>
-        Deferred.succeed(started, undefined).pipe(
-          Effect.andThen(Effect.never),
-          Effect.ensuring(Effect.sync(() => onCleanup(false))),
-        ),
+      (_bytes, onCleanup) => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never), Effect.ensuring(Effect.sync(() => onCleanup(false)))),
       admission,
     );
     const pending = yield* failed.decode(bytes).pipe(Effect.forkScoped);
@@ -155,9 +137,7 @@ it.effect("disables all subsequent adapters after unconfirmed cleanup", () =>
       spawned = true;
       return Effect.succeed(success);
     }, admission);
-    expect(yield* next.decode(bytes).pipe(Effect.flip)).toMatchObject({
-      operation: "unavailable",
-    });
+    expect(yield* next.decode(bytes).pipe(Effect.flip)).toMatchObject({ operation: "unavailable" });
     expect(spawned).toBe(false);
   }),
 );

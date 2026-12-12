@@ -2,22 +2,14 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { vi } from "vitest";
-import {
-  createPrivateDirectory,
-  ensurePrivateDirectory,
-  readPrivateFile,
-  removeOwnEntry,
-  removePrivateTree,
-  replacePrivateFile,
-} from "../index.ts";
+import { createPrivateDirectory, ensurePrivateDirectory, readPrivateFile, removeOwnEntry, removePrivateTree, replacePrivateFile } from "../index.ts";
 import { nodeFsPromises as fs, nodePath as path } from "../src/platform/node-builtins.ts";
 import { deferredPromise, temporaryDirectory } from "../testing.ts";
 import { scopedSpy } from "./support/spies.ts";
 
 const root = temporaryDirectory("cosmic-private-file-");
 const io = <A>(evaluate: () => Promise<A>) => Effect.promise(evaluate);
-const modeOf = (entry: string) =>
-  io(() => fs.lstat(entry)).pipe(Effect.map((info) => info.mode & 0o777));
+const modeOf = (entry: string) => io(() => fs.lstat(entry)).pipe(Effect.map((info) => info.mode & 0o777));
 const exists = (entry: string) =>
   io(() =>
     fs.lstat(entry).then(
@@ -25,10 +17,8 @@ const exists = (entry: string) =>
       () => false,
     ),
   );
-const reasonOf = <A>(effect: Effect.Effect<A, { readonly reason: string }>) =>
-  Effect.flip(effect).pipe(Effect.map((error) => error.reason));
-const writePrivate = (file: string, source: string) =>
-  replacePrivateFile(file, `${file}.tmp`, source);
+const reasonOf = <A>(effect: Effect.Effect<A, { readonly reason: string }>) => Effect.flip(effect).pipe(Effect.map((error) => error.reason));
+const writePrivate = (file: string, source: string) => replacePrivateFile(file, `${file}.tmp`, source);
 
 it.live("creates private directories and tightens an existing one of this user", () =>
   Effect.gen(function* () {

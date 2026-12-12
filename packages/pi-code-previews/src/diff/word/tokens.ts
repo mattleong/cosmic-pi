@@ -3,23 +3,17 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { requiredAt } from "./types";
 
-export type WordEmphasisToken = {
-  value: string;
-  start: number;
-  end: number;
-};
+export type WordEmphasisToken = { value: string; start: number; end: number };
 
 export function tokenAt(tokens: WordEmphasisToken[], index: number): WordEmphasisToken {
   return requiredAt(tokens, index, "word-emphasis token");
 }
 
-const WORD_TOKEN_PATTERN =
-  /[$_\p{L}][$_\p{L}\p{N}\p{Mark}]*|\p{N}+(?:\.\p{N}+)?|===|!==|=>|==|!=|<=|>=|&&|\|\||[^\s]/gu;
+const WORD_TOKEN_PATTERN = /[$_\p{L}][$_\p{L}\p{N}\p{Mark}]*|\p{N}+(?:\.\p{N}+)?|===|!==|=>|==|!=|<=|>=|&&|\|\||[^\s]/gu;
 const IDENTIFIER_TOKEN_PATTERN = /^[$_\p{L}][$_\p{L}\p{N}\p{Mark}]*$/u;
 const NUMBER_TOKEN_PATTERN = /^\p{N}+(?:\.\p{N}+)?$/u;
 const SYMBOL_TOKEN_PATTERN = /^\p{S}+$/u;
-const MEANINGFUL_OPERATOR_TOKEN_PATTERN =
-  /^(?:===|!==|=>|==|!=|<=|>=|&&|\|\||[+\-*/%<>=!?:~&|^]+)$/;
+const MEANINGFUL_OPERATOR_TOKEN_PATTERN = /^(?:===|!==|=>|==|!=|<=|>=|&&|\|\||[+\-*/%<>=!?:~&|^]+)$/;
 const DOMAIN_SEPARATOR_TOKEN_PATTERN = /^[-/:@#]$/;
 const STRUCTURAL_PUNCTUATION_TOKEN_PATTERN = /^[{}()[\].,;]$/;
 const IDENTIFIER_PART_PATTERN =
@@ -31,11 +25,7 @@ export function wordEmphasisTokens(text: string): WordEmphasisToken[] {
 
 function matchedTokens(text: string, pattern: RegExp, offset: number): WordEmphasisToken[] {
   // @effect-diagnostics-next-line preferEffectString:off -- Str.matchAll types matches as RegExpMatchArray, dropping the guaranteed index.
-  return Array.from(text.matchAll(pattern), ({ 0: value, index }) => ({
-    value,
-    start: offset + index,
-    end: offset + index + value.length,
-  }));
+  return Array.from(text.matchAll(pattern), ({ 0: value, index }) => ({ value, start: offset + index, end: offset + index + value.length }));
 }
 
 export function wordTokenValues(text: string): string[] {

@@ -35,9 +35,7 @@ export const terminalFixture = (overrides: Partial<HostTerminal> = {}): HostTerm
     overrides,
   );
 
-export const overlayHandleFixture = (
-  overrides: Partial<HostOverlayHandle> = {},
-): HostOverlayHandle => {
+export const overlayHandleFixture = (overrides: Partial<HostOverlayHandle> = {}): HostOverlayHandle => {
   let hidden = false;
   let focused = false;
   return overlay<HostOverlayHandle>(
@@ -126,11 +124,6 @@ export const keybindingsFixture = (overrides: Partial<HostKeybindings> = {}): Ho
 
 export const footerDataFixture = (overrides: Partial<HostFooterData> = {}): HostFooterData =>
   overlay<HostFooterData>(
-    {
-      getGitBranch: () => null,
-      getExtensionStatuses: () => new Map(),
-      getAvailableProviderCount: () => 0,
-      onBranchChange: () => ignore,
-    },
+    { getGitBranch: () => null, getExtensionStatuses: () => new Map(), getAvailableProviderCount: () => 0, onBranchChange: () => ignore },
     overrides,
   );

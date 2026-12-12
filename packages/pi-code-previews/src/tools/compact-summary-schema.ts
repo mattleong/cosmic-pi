@@ -2,17 +2,7 @@ import * as Schema from "effect/Schema";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { CompactIssueSchema } from "./compact-issues";
 
-export const CompactOutcomeSchema = Schema.Literals([
-  "success",
-  "returned",
-  "queued",
-  "paused",
-  "warning",
-  "attention",
-  "error",
-  "cancelled",
-  "uncertain",
-]);
+export const CompactOutcomeSchema = Schema.Literals(["success", "returned", "queued", "paused", "warning", "attention", "error", "cancelled", "uncertain"]);
 const Labels = Schema.Array(Schema.String);
 const Fields = {
   compactSubject: Schema.optionalKey(Schema.String),
@@ -47,13 +37,7 @@ const Summary = Schema.Struct({
           label: Schema.String,
           returnedCheckmark: Schema.optionalKey(Schema.Literal(true)),
           details: Schema.optionalKey(
-            Schema.Array(
-              Schema.Struct({
-                label: Schema.String,
-                text: Schema.String,
-                verbatim: Schema.optionalKey(Schema.Literal(true)),
-              }),
-            ),
+            Schema.Array(Schema.Struct({ label: Schema.String, text: Schema.String, verbatim: Schema.optionalKey(Schema.Literal(true)) })),
           ),
           subject: Schema.optionalKey(Schema.String),
           durationMs: Schema.optionalKey(Schema.Finite),

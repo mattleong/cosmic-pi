@@ -5,12 +5,7 @@ import * as Fn from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import { yieldUntil } from "pi-cosmic-core/testing";
-import {
-  WriterLeaseConflictError,
-  type WriterLeaseContract,
-  WriterLeaseReleaseError,
-  WriterLeaseService,
-} from "../../../src/boundary/writer-lease.ts";
+import { WriterLeaseConflictError, type WriterLeaseContract, WriterLeaseReleaseError, WriterLeaseService } from "../../../src/boundary/writer-lease.ts";
 import {
   WorkspaceError,
   type UnavailableWorkspaceArtifact,
@@ -24,25 +19,15 @@ import { WorkspaceService, type WorkspaceServiceContract } from "../../../src/wo
 import type { WorktreeCreateSetup } from "../../../src/config/schema.ts";
 import type { StartSubagentRequest } from "../../../src/run/model.ts";
 import type { SubagentServiceContract, SubagentServiceOptions } from "../../../src/run/service.ts";
-import {
-  fakeChildLayer,
-  fakeWriterLeaseLayer,
-  request,
-  serviceLayer,
-  completeLocalRun,
-  runViews,
-} from "./service-harness.ts";
+import { fakeChildLayer, fakeWriterLeaseLayer, request, serviceLayer, completeLocalRun, runViews } from "./service-harness.ts";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
-export const repoWriter = (overrides: Partial<StartSubagentRequest> = {}) =>
-  request({ cwd: "/repo", writeIntent: "writer", ...overrides });
+export const repoWriter = (overrides: Partial<StartSubagentRequest> = {}) => request({ cwd: "/repo", writeIntent: "writer", ...overrides });
 
-export const stoppedWriter = (
-  service: SubagentServiceContract,
-  overrides?: Partial<StartSubagentRequest>,
-) => service.start(repoWriter(overrides)).pipe(Effect.tap((run) => service.stop(run.id)));
+export const stoppedWriter = (service: SubagentServiceContract, overrides?: Partial<StartSubagentRequest>) =>
+  service.start(repoWriter(overrides)).pipe(Effect.tap((run) => service.stop(run.id)));
 
 export const reviewAndPrepare = (service: SubagentServiceContract, workspaceId: string) =>
   Effect.gen(function* () {
@@ -56,9 +41,7 @@ export type LeaseOverride = (base: WriterLeaseContract) => Partial<WriterLeaseCo
 export const leasesWith = (override: LeaseOverride) =>
   Layer.effect(
     WriterLeaseService,
-    WriterLeaseService.use((base) =>
-      Effect.succeed(WriterLeaseService.of({ ...base, ...override(base) })),
-    ),
+    WriterLeaseService.use((base) => Effect.succeed(WriterLeaseService.of({ ...base, ...override(base) }))),
   ).pipe(Layer.provide(fakeWriterLeaseLayer()));
 
 /** A directory reads as replaced by another while `when` holds for it. */
@@ -66,27 +49,16 @@ export const replacedIdentity =
   (when: (cwd: string) => boolean): LeaseOverride =>
   (base) => ({
     canonicalize: (cwd) =>
-      base.canonicalize(cwd).pipe(
-        Effect.map((identity) =>
-          when(cwd)
-            ? {
-                ...identity,
-                filesystemIdentity: "dev:2;ino:3",
-                digest: Fn.pipe("f", Str.repeat(64)),
-              }
-            : identity,
-        ),
-      ),
+      base
+        .canonicalize(cwd)
+        .pipe(Effect.map((identity) => (when(cwd) ? { ...identity, filesystemIdentity: "dev:2;ino:3", digest: Fn.pipe("f", Str.repeat(64)) } : identity))),
   });
 
 /** Releasing the lease on `cwd` fails, leaving that release unconfirmed. */
 export const failingRelease =
   (cwd: string): LeaseOverride =>
   (base) => ({
-    release: (lease) =>
-      lease.canonicalCwd === cwd
-        ? Effect.fail(WriterLeaseReleaseError.make({ message: "Release unconfirmed." }))
-        : base.release(lease),
+    release: (lease) => (lease.canonicalCwd === cwd ? Effect.fail(WriterLeaseReleaseError.make({ message: "Release unconfirmed." })) : base.release(lease)),
   });
 
 /** Another session's live writer holds the lease on each directory `isHeld` names. */
@@ -95,12 +67,7 @@ export const heldElsewhere =
   (base) => ({
     acquire: (input) =>
       isHeld(input.cwd.path)
-        ? Effect.fail(
-            WriterLeaseConflictError.make({
-              reason: "live",
-              message: "Another live writer already owns this filesystem directory identity.",
-            }),
-          )
+        ? Effect.fail(WriterLeaseConflictError.make({ reason: "live", message: "Another live writer already owns this filesystem directory identity." }))
         : base.acquire(input),
   });
 
@@ -113,20 +80,12 @@ interface CanonicalizeGate {
 export const canonicalizeGate = () => {
   const gate: CanonicalizeGate = { pause: Effect.void };
   const writerLeases = leasesWith((base) => ({
-    canonicalize: (cwd) =>
-      (cwd === gate.cwd ? gate.pause : Effect.void).pipe(Effect.andThen(base.canonicalize(cwd))),
+    canonicalize: (cwd) => (cwd === gate.cwd ? gate.pause : Effect.void).pipe(Effect.andThen(base.canonicalize(cwd))),
   }));
   return { gate, writerLeases };
 };
 
-type GatedOperation =
-  | "create"
-  | "freeze"
-  | "prepare"
-  | "integrate"
-  | "discard"
-  | "createHooks"
-  | "inspectWorkerChanges";
+type GatedOperation = "create" | "freeze" | "prepare" | "integrate" | "discard" | "createHooks" | "inspectWorkerChanges";
 
 interface EngineHooks {
   afterCreate: Effect.Effect<void>;
@@ -161,22 +120,14 @@ export const gateCreate = (f: ReturnType<typeof workspaceFixture>) =>
     ),
   );
 
-const finished = (entry: WorkspaceRecord) =>
-  entry.status === "integrated" || entry.status === "discarded";
+const finished = (entry: WorkspaceRecord) => entry.status === "integrated" || entry.status === "discarded";
 
 const ownerRunning = () =>
-  Effect.fail(
-    WorkspaceError.make({
-      operation: "authorization",
-      message: "The session that created this workspace is still running.",
-    }),
-  );
+  Effect.fail(WorkspaceError.make({ operation: "authorization", message: "The session that created this workspace is still running." }));
 
-const isOpen = (entry: WorkspaceRecord) =>
-  entry.status === "active" || entry.status === "frozen" || entry.status === "prepared";
+const isOpen = (entry: WorkspaceRecord) => entry.status === "active" || entry.status === "frozen" || entry.status === "prepared";
 
-const refuse = (operation: string, message: string) =>
-  Effect.fail(WorkspaceError.make({ operation, message }));
+const refuse = (operation: string, message: string) => Effect.fail(WorkspaceError.make({ operation, message }));
 
 export function workspaceFixture({
   sourceCwd = "/repo",
@@ -197,9 +148,7 @@ export function workspaceFixture({
     workerChanges: {
       changedPaths: ["file.ts"],
       uncapturedPaths: [],
-      diffStat: [
-        { path: "file.ts", change: "modified", binary: false, addedLines: 1, deletedLines: 1 },
-      ],
+      diffStat: [{ path: "file.ts", change: "modified", binary: false, addedLines: 1, deletedLines: 1 }],
     },
     before: {},
     failDiscard: false,
@@ -220,8 +169,7 @@ export function workspaceFixture({
   const requireEntry = (target: WorkspaceTarget) =>
     Effect.gen(function* () {
       const entry = entries.get(target.workspaceId);
-      if (!entry || entry.handle.ownerId !== target.ownerId)
-        return yield* WorkspaceError.make({ operation: "inspect", message: "Unknown owner" });
+      if (!entry || entry.handle.ownerId !== target.ownerId) return yield* WorkspaceError.make({ operation: "inspect", message: "Unknown owner" });
       return entry;
     });
   // Like the real engine, a source inside private workspace storage is refused.
@@ -231,9 +179,7 @@ export function workspaceFixture({
       : Effect.succeed({ sourceRoot: input.sourceCwd });
   // Like the real engine, a record another session created whose owner lease is free.
   const orphaned = (entry: WorkspaceRecord) =>
-    hooks.orphanOwnerEnded === true &&
-    !finished(entry) &&
-    !Fn.pipe(entry.handle.ownerId, Str.startsWith("session-1/"));
+    hooks.orphanOwnerEnded === true && !finished(entry) && !Fn.pipe(entry.handle.ownerId, Str.startsWith("session-1/"));
   const sweepable = (entry: WorkspaceRecord, minimumAgeMillis: number, now: number) =>
     orphaned(entry) && isOpen(entry) && now - entry.lastChangedAt >= minimumAgeMillis;
   let ordinal = 0;
@@ -254,11 +200,7 @@ export function workspaceFixture({
               cwd: `/private/${workspaceId}/worker`,
               writerCwd: yield* leases
                 .canonicalize(`/private/${workspaceId}/worker`)
-                .pipe(
-                  Effect.mapError((error) =>
-                    WorkspaceError.make({ operation: "create", message: error.message }),
-                  ),
-                ),
+                .pipe(Effect.mapError((error) => WorkspaceError.make({ operation: "create", message: error.message }))),
             };
             entries.set(workspaceId, {
               version: 2,
@@ -279,15 +221,11 @@ export function workspaceFixture({
     return {
       create,
       runCreateHooks: (input) =>
-        Effect.sync(() =>
-          hookRuns.push({ tree: input.preparationId ?? "worker", runId: input.runId }),
-        ).pipe(
+        Effect.sync(() => hookRuns.push({ tree: input.preparationId ?? "worker", runId: input.runId })).pipe(
           Effect.andThen(
             gated(
               "createHooks",
-              Effect.suspend(() =>
-                hooks.createHookFailure ? Effect.fail(hooks.createHookFailure) : Effect.void,
-              ),
+              Effect.suspend(() => (hooks.createHookFailure ? Effect.fail(hooks.createHookFailure) : Effect.void)),
             ),
           ),
         ),
@@ -296,9 +234,7 @@ export function workspaceFixture({
         gated("inspectWorkerChanges", requireEntry(target)).pipe(
           Effect.andThen(
             Effect.suspend(() =>
-              Predicate.isTagged(hooks.workerChanges, "WorkspaceError")
-                ? Effect.fail(hooks.workerChanges)
-                : Effect.succeed(hooks.workerChanges),
+              Predicate.isTagged(hooks.workerChanges, "WorkspaceError") ? Effect.fail(hooks.workerChanges) : Effect.succeed(hooks.workerChanges),
             ),
           ),
         ),
@@ -310,10 +246,7 @@ export function workspaceFixture({
             return revision && diff !== undefined ? { ...revision, diff } : undefined;
           }),
         ),
-      list: ({ ownerId }) =>
-        Effect.sync(() =>
-          Arr.filter([...entries.values()], (entry) => entry.handle.ownerId === ownerId),
-        ),
+      list: ({ ownerId }) => Effect.sync(() => Arr.filter([...entries.values()], (entry) => entry.handle.ownerId === ownerId)),
       listRecords: Effect.sync(() => ({ records: [...entries.values()], unavailable })),
       listAll: Effect.suspend(() =>
         hooks.ownerProbeFailure
@@ -321,9 +254,7 @@ export function workspaceFixture({
           : Effect.succeed({
               records: [...entries.values()],
               unavailable,
-              endedOwners: Arr.flatMap([...entries.values()], (entry) =>
-                orphaned(entry) ? [entry.handle.workspaceId] : [],
-              ),
+              endedOwners: Arr.flatMap([...entries.values()], (entry) => (orphaned(entry) ? [entry.handle.workspaceId] : [])),
             }),
       ),
       // Like the real engine, only an active workspace may be frozen.
@@ -331,16 +262,8 @@ export function workspaceFixture({
         gated("freeze", requireEntry(target)).pipe(
           Effect.flatMap((entry) => {
             if (entry.status !== "active")
-              return Effect.fail(
-                WorkspaceError.make({
-                  operation: "freeze",
-                  message: "Only active workspaces may be frozen; revise explicitly first.",
-                }),
-              );
-            const revision = {
-              revisionId: `revision-${++revisions}`,
-              changedPaths: ["file.ts"],
-            };
+              return Effect.fail(WorkspaceError.make({ operation: "freeze", message: "Only active workspaces may be frozen; revise explicitly first." }));
+            const revision = { revisionId: `revision-${++revisions}`, changedPaths: ["file.ts"] };
             const diff = hooks.revisionDiff ?? Fn.pipe("a", Str.repeat(20_000));
             diffs.set(revision.revisionId, diff);
             entries.set(target.workspaceId, { ...entry, status: "frozen", revision });
@@ -351,11 +274,7 @@ export function workspaceFixture({
         gated("prepare", requireEntry(target)).pipe(
           Effect.map((entry) => {
             const preparationId = `prepared-${++preparations}`;
-            const preparation = {
-              preparationId,
-              revisionId: target.revisionId,
-              cwd: `/private/${target.workspaceId}/prepare-${preparationId}`,
-            };
+            const preparation = { preparationId, revisionId: target.revisionId, cwd: `/private/${target.workspaceId}/prepare-${preparationId}` };
             entries.set(target.workspaceId, { ...entry, status: "prepared", preparation });
             return preparation;
           }),
@@ -364,21 +283,16 @@ export function workspaceFixture({
         gated("integrate", requireEntry(target)).pipe(
           Effect.tap((entry) =>
             hooks.integrateStops
-              ? Effect.sync(() =>
-                  entries.set(target.workspaceId, { ...entry, status: "integrating" }),
-                ).pipe(Effect.andThen(refuse("integrate", "Integration stopped partway.")))
+              ? Effect.sync(() => entries.set(target.workspaceId, { ...entry, status: "integrating" })).pipe(
+                  Effect.andThen(refuse("integrate", "Integration stopped partway.")),
+                )
               : Effect.void,
           ),
           Effect.map((entry) => {
             integrations.push(target);
             const integrated = { ...entry, status: "integrated" as const };
             entries.set(target.workspaceId, integrated);
-            return {
-              record: integrated,
-              workerRoot: entry.handle.cwd,
-              untouchedDriftPaths: [],
-              treeRemovalFailed: false,
-            };
+            return { record: integrated, workerRoot: entry.handle.cwd, untouchedDriftPaths: [], treeRemovalFailed: false };
           }),
         ),
       revise: (target) =>
@@ -392,8 +306,7 @@ export function workspaceFixture({
       rebase: (target) =>
         requireEntry(target).pipe(
           Effect.flatMap((entry) => {
-            if (Predicate.isTagged(hooks.rebase, "WorkspaceError"))
-              return Effect.fail(hooks.rebase);
+            if (Predicate.isTagged(hooks.rebase, "WorkspaceError")) return Effect.fail(hooks.rebase);
             rebases.push(target.workspaceId);
             const { revision: _revision, preparation: _preparation, ...rest } = entry;
             entries.set(target.workspaceId, { ...rest, status: "active" });
@@ -419,11 +332,7 @@ export function workspaceFixture({
           return Effect.succeed(handle);
         }),
       sweepCandidates: ({ minimumAgeMillis }) =>
-        Clock.currentTimeMillis.pipe(
-          Effect.map((now) =>
-            Arr.filter([...entries.values()], (entry) => sweepable(entry, minimumAgeMillis, now)),
-          ),
-        ),
+        Clock.currentTimeMillis.pipe(Effect.map((now) => Arr.filter([...entries.values()], (entry) => sweepable(entry, minimumAgeMillis, now)))),
       sweepOrphan: ({ workspaceId, minimumAgeMillis }) =>
         Clock.currentTimeMillis.pipe(
           Effect.map((now) => {
@@ -447,9 +356,7 @@ export function workspaceFixture({
         gated("discard", requireEntry(target)).pipe(
           Effect.flatMap((entry) =>
             hooks.failDiscard
-              ? Effect.fail(
-                  WorkspaceError.make({ operation: "discard", message: "Fixture failure" }),
-                )
+              ? Effect.fail(WorkspaceError.make({ operation: "discard", message: "Fixture failure" }))
               : Effect.sync(() => {
                   if (entry.status === "integrating") rollbacks.push(target.workspaceId);
                   entries.set(target.workspaceId, { ...entry, status: "discarded" });
@@ -475,36 +382,13 @@ export function workspaceFixture({
     workspaceSourceCwd: sourceCwd,
     ...(worktreeCreate && { worktreeCreate }),
   };
-  const engineLayer = Layer.effect(
-    WorkspaceService,
-    Effect.map(WriterLeaseService, engineFor),
-  ).pipe(Layer.provide(leaseLayer));
-  const layer = serviceLayer(options, undefined, leaseLayer).pipe(
-    Layer.provide(children.layer),
-    Layer.provide(engineLayer),
-  );
+  const engineLayer = Layer.effect(WorkspaceService, Effect.map(WriterLeaseService, engineFor)).pipe(Layer.provide(leaseLayer));
+  const layer = serviceLayer(options, undefined, leaseLayer).pipe(Layer.provide(children.layer), Layer.provide(engineLayer));
   const statuses = () => Arr.map([...entries.values()], (entry) => entry.status);
-  return {
-    entries,
-    unavailable,
-    children,
-    layer,
-    acquired,
-    released,
-    canonicalized,
-    hooks,
-    integrations,
-    rollbacks,
-    rebases,
-    hookRuns,
-    statuses,
-  };
+  return { entries, unavailable, children, layer, acquired, released, canonicalized, hooks, integrations, rollbacks, rebases, hookRuns, statuses };
 }
 
-export const completedWriter = (
-  service: SubagentServiceContract,
-  f: ReturnType<typeof workspaceFixture>,
-) =>
+export const completedWriter = (service: SubagentServiceContract, f: ReturnType<typeof workspaceFixture>) =>
   Effect.gen(function* () {
     const run = yield* service.start(repoWriter());
     yield* completeLocalRun(service, f.children.controls.at(-1)!, run.id, "Done.");
@@ -512,10 +396,7 @@ export const completedWriter = (
   });
 
 /** A writer whose process exited with an error, once its cleanup is confirmed. */
-export const failedWriter = (
-  service: SubagentServiceContract,
-  f: ReturnType<typeof workspaceFixture>,
-) =>
+export const failedWriter = (service: SubagentServiceContract, f: ReturnType<typeof workspaceFixture>) =>
   Effect.gen(function* () {
     const run = yield* service.start(repoWriter());
     const control = f.children.controls.at(-1)!;
@@ -525,9 +406,7 @@ export const failedWriter = (
   });
 
 export const outcomeOf = (service: SubagentServiceContract, id: string) =>
-  runViews(service).pipe(
-    Effect.map((runs) => findOrUndefined(runs, (run) => run.id === id)?.workspaceOutcome),
-  );
+  runViews(service).pipe(Effect.map((runs) => findOrUndefined(runs, (run) => run.id === id)?.workspaceOutcome));
 
 export const settledOutcome = (service: SubagentServiceContract, id: string) =>
   Effect.gen(function* () {

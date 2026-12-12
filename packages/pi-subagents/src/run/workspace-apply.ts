@@ -1,5 +1,4 @@
 import * as Effect from "effect/Effect";
-import { runLock } from "./internal.ts";
 import type { SubagentError } from "./errors.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";
 import {
@@ -9,25 +8,19 @@ import {
   type WorkspaceControlContext,
   workspaceFinishedError,
 } from "./workspace-binding.ts";
-import type {
-  WorkspaceIntegrationOutcome,
-  workspaceIntegrationOperations,
-} from "./workspace-integration.ts";
+import type { WorkspaceIntegrationOutcome, workspaceIntegrationOperations } from "./workspace-integration.ts";
 import type { workspaceReviewOperations } from "./workspace-review.ts";
 
 const MAX_APPLY_LISTED_PATHS = 20;
 
-/**
- * Apply integrates the parent's preparation of the current revision, or else freezes, prepares,
- * and integrates it; `revisionId` optionally pins that revision.
- */
+/** Apply integrates the parent's preparation of the current revision, or else freezes, prepares, and integrates it; `revisionId` optionally pins that revision. */
 export interface WorkspaceApplyOptions {
   readonly revisionId?: string | undefined;
 }
 
 /**
- * `parent-tested`: apply integrated the parent's own prepared pair, which the parent was to test.
- * `untested`: apply prepared and integrated in one call, testing nothing.
+ * `parent-tested`: apply integrated the parent's own prepared pair, which the parent was to test. `untested`: apply prepared and integrated in one call,
+ * testing nothing.
  */
 type WorkspaceApplyTesting = "parent-tested" | "untested";
 
@@ -49,15 +42,11 @@ export function workspaceApplyOperations(
   phases: ReturnType<typeof workspaceReviewOperations>["held"],
   integrateHeld: ReturnType<typeof workspaceIntegrationOperations>,
 ) {
-  const { withLock, operations, requireEngine, state } = context;
-  const phase = operations.withPermits(1);
-  const locked = runLock(withLock);
+  const { locked, phase, requireEngine, state } = context;
   /**
-   * Integrates the preparation the parent's `prepare` made of the current revision when it
-   * matches any pinned revision; otherwise freezes, prepares, and integrates in one call. That
-   * one-call preparation runs no WorktreeCreate hooks: nothing is tested in it. The binding stays
-   * busy throughout; the operations permit is held per phase. Only a committed integration
-   * publishes.
+   * Integrates the preparation the parent's `prepare` made of the current revision when it matches any pinned revision; otherwise freezes, prepares, and
+   * integrates in one call. That one-call preparation runs no WorktreeCreate hooks: nothing is tested in it. The binding stays busy throughout; the operations
+   * permit is held per phase. Only a committed integration publishes.
    */
   return Effect.fn("SubagentWorkspace.workspaceApply")(function* (
     workspaceId: string,
@@ -78,8 +67,7 @@ export function workspaceApplyOperations(
             ? knowledge
             : undefined;
         });
-        const { revisionId } =
-          prepared ?? (yield* phase(phases.settledRevision(service, held, pinnedRevisionId)));
+        const { revisionId } = prepared ?? (yield* phase(phases.settledRevision(service, held, pinnedRevisionId)));
         let preparationId: string;
         let beforeLocked: Effect.Effect<void, SubagentError> | undefined;
         if (prepared) preparationId = prepared.preparationId;
@@ -88,9 +76,7 @@ export function workspaceApplyOperations(
           preparationId = preparation.preparationId;
           beforeLocked = phases.markPrepared(held, preparation, "apply");
         }
-        const { changedPaths, ...integration } = yield* phase(
-          integrateHeld(held, caller, revisionId, preparationId, beforeLocked),
-        );
+        const { changedPaths, ...integration } = yield* phase(integrateHeld(held, caller, revisionId, preparationId, beforeLocked));
         return {
           ...integration,
           revisionId,

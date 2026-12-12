@@ -4,13 +4,7 @@ import * as Str from "effect/String";
 import { codeUnitAt, indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
 import { isHighSurrogate, isLowSurrogate, utf8ByteLength, utf8Suffix } from "pi-cosmic-core/text";
 import { BACKGROUND_LOG_BOUNDS as LOG_BOUNDS } from "./bounds.ts";
-import type {
-  BackgroundLogEvent,
-  BackgroundLogSlice,
-  BackgroundLogStream,
-  BackgroundOutputSkip,
-  BackgroundTaskState,
-} from "./model.ts";
+import type { BackgroundLogEvent, BackgroundLogSlice, BackgroundLogStream, BackgroundOutputSkip, BackgroundTaskState } from "./model.ts";
 
 const COMPACTION_MIN_DEAD_EVENTS = 32;
 // Evicted cursors whose discard totals are kept, so a read from one of them reports exactly how
@@ -31,15 +25,14 @@ const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
 
 /**
- * A copy of `text` decoded from its own bytes, sharing no storage with the string it was cut
- * from. A substring may keep its whole source alive, so a small retained event would otherwise
- * hold an entire large write in memory, outside the byte budget.
+ * A copy of `text` decoded from its own bytes, sharing no storage with the string it was cut from. A substring may keep its whole source alive, so a small
+ * retained event would otherwise hold an entire large write in memory, outside the byte budget.
  */
 export const ownedText = (text: string): string => utf8Decoder.decode(utf8Encoder.encode(text));
 
 /**
- * Where the stored event starting at `start` ends: within the byte and line bounds, at a line
- * break when one falls in the second half, and never inside a surrogate pair.
+ * Where the stored event starting at `start` ends: within the byte and line bounds, at a line break when one falls in the second half, and never inside a
+ * surrogate pair.
  */
 const eventEnd = (text: string, start: number): number => {
   let bytes = 0;
@@ -75,8 +68,8 @@ export const splitLogText = (text: string): string[] => {
 };
 
 /**
- * The discard total as each recent evicted cursor left. Cursors are evicted in order, one at a
- * time, so the ring holds the totals of the `count` newest evicted cursors, ending at `newest`.
+ * The discard total as each recent evicted cursor left. Cursors are evicted in order, one at a time, so the ring holds the totals of the `count` newest evicted
+ * cursors, ending at `newest`.
  */
 class DiscardLedger {
   private limit: number;
@@ -101,8 +94,7 @@ class DiscardLedger {
 
   /** Records the total after evicting `cursor`, the cursor after the newest one recorded. */
   record(cursor: number, total: number): void {
-    if (this.count === this.totals.length && this.count < this.limit)
-      this.resize(Math.min(this.limit, this.count * 2));
+    if (this.count === this.totals.length && this.count < this.limit) this.resize(Math.min(this.limit, this.count * 2));
     this.totals[cursor % this.totals.length] = total;
     this.newest = cursor;
     this.count = Math.min(this.count + 1, this.totals.length);
@@ -123,8 +115,7 @@ class DiscardLedger {
   private resize(capacity: number): void {
     const totals = new Float64Array(capacity);
     this.count = Math.min(this.count, capacity);
-    for (let cursor = this.oldest; cursor <= this.newest; cursor += 1)
-      totals[cursor % capacity] = this.totals[cursor % this.totals.length] ?? 0;
+    for (let cursor = this.oldest; cursor <= this.newest; cursor += 1) totals[cursor % capacity] = this.totals[cursor % this.totals.length] ?? 0;
     this.totals = totals;
   }
 }
@@ -149,10 +140,7 @@ export class LogBuffer {
   private ledger: DiscardLedger | undefined;
   private ledgerCursors = LEDGER_MAX_CURSORS;
   // A display slice may begin anywhere, including after eviction or a gap in either stream.
-  private readonly startsLine: Record<BackgroundLogStream, boolean> = {
-    stdout: true,
-    stderr: true,
-  };
+  private readonly startsLine: Record<BackgroundLogStream, boolean> = { stdout: true, stderr: true };
   bytes = 0;
   /** Output discarded over the task's life, including routine eviction of old output. */
   droppedBytes = 0;
@@ -185,12 +173,7 @@ export class LogBuffer {
   }
 
   /** Stores normalized text as bounded events, keeping the newest that fit `maxBytes`. */
-  append(
-    stream: BackgroundLogStream,
-    text: string,
-    timestamp: number,
-    maxBytes: number,
-  ): LogBuffer {
+  append(stream: BackgroundLogStream, text: string, timestamp: number, maxBytes: number): LogBuffer {
     if (!text) return this;
     const pieces = splitLogText(text);
     const sizes = Arr.map(pieces, utf8ByteLength);
@@ -236,9 +219,8 @@ export class LogBuffer {
   }
 
   /**
-   * Ends the task's output. Output lost after the newest event becomes a textless event with a
-   * cursor of its own, so the read that reaches it reports the loss and the next read starts past
-   * it. The ledger then keeps fewer cursors, which bounds what retained finished tasks hold.
+   * Ends the task's output. Output lost after the newest event becomes a textless event with a cursor of its own, so the read that reaches it reports the loss
+   * and the next read starts past it. The ledger then keeps fewer cursors, which bounds what retained finished tasks hold.
    */
   finish(timestamp: number, maxBytes: number): LogBuffer {
     this.ledgerCursors = LEDGER_FINISHED_CURSORS;
@@ -288,10 +270,7 @@ export class LogBuffer {
     this.bytes -= first.bytes;
     this.droppedBytes += first.bytes;
     this.discardedThroughEarliest += (first.droppedBefore ?? 0) + first.bytes;
-    (this.ledger ??= new DiscardLedger(this.ledgerCursors)).record(
-      first.cursor,
-      this.discardedThroughEarliest,
-    );
+    (this.ledger ??= new DiscardLedger(this.ledgerCursors)).record(first.cursor, this.discardedThroughEarliest);
     if (this.start > COMPACTION_MIN_DEAD_EVENTS && this.start * 2 > this.store.length) {
       this.store = this.store.slice(this.start);
       this.start = 0;
@@ -300,9 +279,8 @@ export class LogBuffer {
   }
 
   /**
-   * Output discarded after `cursor` and before the oldest retained event, which is none unless
-   * eviction has passed `cursor`. Every cursor up to the earliest was evicted, so the ledger
-   * holds the newest of them; an older cursor gets a lower bound.
+   * Output discarded after `cursor` and before the oldest retained event, which is none unless eviction has passed `cursor`. Every cursor up to the earliest
+   * was evicted, so the ledger holds the newest of them; an older cursor gets a lower bound.
    */
   discardedSince(cursor: number): BackgroundOutputSkip | undefined {
     if (cursor >= this.earliestCursor) return undefined;
@@ -319,8 +297,8 @@ export class LogBuffer {
   }
 
   /**
-   * Whether each stream's output up to `cursor` ends at a line break, so its next output starts a
-   * line. A stream whose earlier output is no longer retained counts as not ending one.
+   * Whether each stream's output up to `cursor` ends at a line break, so its next output starts a line. A stream whose earlier output is no longer retained
+   * counts as not ending one.
    */
   linesEndedAt(cursor: number): Record<BackgroundLogStream, boolean> {
     const ended: Partial<Record<BackgroundLogStream, boolean>> = {};
@@ -347,10 +325,9 @@ export class LogBuffer {
   }
 
   /**
-   * The events holding the last `lineLimit` logical lines, trimming the first at a line start.
-   * `fromOldest` means the lines reach back past the oldest retained event's start, so output
-   * discarded before it may have held some of them. A textless event that ends the output, for
-   * output lost at the end, is returned with the lines before it.
+   * The events holding the last `lineLimit` logical lines, trimming the first at a line start. `fromOldest` means the lines reach back past the oldest retained
+   * event's start, so output discarded before it may have held some of them. A textless event that ends the output, for output lost at the end, is returned
+   * with the lines before it.
    */
   tail(lineLimit: number): LogTail {
     if (lineLimit <= 0) return { events: [], fromOldest: false };
@@ -370,8 +347,7 @@ export class LogBuffer {
           continue;
         }
         linesLeft -= 1;
-        if (linesLeft === 0 && event)
-          return { events: this.trimmedFrom(index, event, newline + 1), fromOldest: false };
+        if (linesLeft === 0 && event) return { events: this.trimmedFrom(index, event, newline + 1), fromOldest: false };
       }
     }
     // The oldest retained line completes the request when nothing before it was cut off.
@@ -379,10 +355,7 @@ export class LogBuffer {
     return { events: this.range(this.start), fromOldest: !whole };
   }
 
-  /**
-   * Whether the oldest retained line holds all of its output: no gap precedes it, and each stream
-   * it holds had ended its evicted output with a line break.
-   */
+  /** Whether the oldest retained line holds all of its output: no gap precedes it, and each stream it holds had ended its evicted output with a line break. */
   private oldestLineWhole(): boolean {
     if (this.size === 0 || this.oldestEvent?.droppedBefore) return false;
     const seen: Record<BackgroundLogStream, boolean> = { stdout: false, stderr: false };
@@ -397,23 +370,16 @@ export class LogBuffer {
   }
 
   /**
-   * The events from `index`, the first cut to start at `offset`. A cut event starts after a line
-   * break inside it, so the gap before the whole event is not part of the lines read.
+   * The events from `index`, the first cut to start at `offset`. A cut event starts after a line break inside it, so the gap before the whole event is not part
+   * of the lines read.
    */
-  private trimmedFrom(
-    index: number,
-    event: BackgroundLogEvent,
-    offset: number,
-  ): BackgroundLogEvent[] {
+  private trimmedFrom(index: number, event: BackgroundLogEvent, offset: number): BackgroundLogEvent[] {
     const rest = this.range(index + 1);
     if (offset >= event.text.length) return rest;
     const text = Fn.pipe(event.text, Str.slice(offset));
     const { cursor, stream, timestamp } = event;
     const bytes = utf8ByteLength(text);
-    return [
-      Object.freeze({ cursor, stream, text, timestamp, bytes, startsLine: true as const }),
-      ...rest,
-    ];
+    return [Object.freeze({ cursor, stream, text, timestamp, bytes, startsLine: true as const }), ...rest];
   }
 
   private range(from: number): BackgroundLogEvent[] {
@@ -427,9 +393,8 @@ export class LogBuffer {
 }
 
 /**
- * Reads after `afterCursor`, or else the last `tailLines` lines. The slice records the discarded
- * output the read asked for: each event's gap and, in `discardedBefore`, the output discarded
- * after the cursor, or before lines that reach past the oldest retained event.
+ * Reads after `afterCursor`, or else the last `tailLines` lines. The slice records the discarded output the read asked for: each event's gap and, in
+ * `discardedBefore`, the output discarded after the cursor, or before lines that reach past the oldest retained event.
  */
 export function readLogBuffer(
   id: string,
@@ -439,9 +404,7 @@ export function readLogBuffer(
 ): BackgroundLogSlice {
   const { afterCursor } = options;
   const { events, fromOldest } =
-    afterCursor === undefined
-      ? buffer.tail(options.tailLines ?? 200)
-      : { events: buffer.eventsAfter(afterCursor), fromOldest: true };
+    afterCursor === undefined ? buffer.tail(options.tailLines ?? 200) : { events: buffer.eventsAfter(afterCursor), fromOldest: true };
   const discardedBefore = fromOldest ? buffer.discardedSince(afterCursor ?? 0) : undefined;
   return Object.freeze({
     id,
@@ -456,9 +419,8 @@ export function readLogBuffer(
 }
 
 /**
- * The discarded output that the events `from` up to `to` of a slice skip: each one's gap, and the
- * output discarded before the slice when they start with its first event. Output lost after the
- * newest event belongs to whatever follows it, so a chain of reads reports each gap once.
+ * The discarded output that the events `from` up to `to` of a slice skip: each one's gap, and the output discarded before the slice when they start with its
+ * first event. Output lost after the newest event belongs to whatever follows it, so a chain of reads reports each gap once.
  */
 export const skippedWithin = (
   slice: Pick<BackgroundLogSlice, "events" | "discardedBefore">,

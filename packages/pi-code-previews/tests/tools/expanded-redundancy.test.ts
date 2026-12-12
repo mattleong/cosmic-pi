@@ -4,19 +4,8 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { applyPresentationSettings, createToolPresentationHarness } from "../../testing";
-import {
-  codemodeRenderers,
-  nativeCall,
-  scriptResult,
-  settledSummary,
-} from "../support/native-codemode";
-import {
-  builtinRenderers,
-  occurrences,
-  previewBodiesDisabled,
-  stripAnsi,
-  textResult,
-} from "../support/render";
+import { codemodeRenderers, nativeCall, scriptResult, settledSummary } from "../support/native-codemode";
+import { builtinRenderers, occurrences, previewBodiesDisabled, stripAnsi, textResult } from "../support/render";
 import { issueMessageStyleProblems } from "../../src/testing/issue-messages";
 
 beforeEach(() =>
@@ -31,28 +20,20 @@ beforeEach(() =>
 
 type Harness = Pick<ReturnType<typeof createToolPresentationHarness>, "call" | "result" | "render">;
 
-const expandedText = (
-  harness: Harness,
-  args: Parameters<Harness["call"]>[0],
-  result: Parameters<Harness["result"]>[0],
-  isError = false,
-) => {
+const expandedText = (harness: Harness, args: Parameters<Harness["call"]>[0], result: Parameters<Harness["result"]>[0], isError = false) => {
   harness.call(args, { expanded: true });
   harness.result(result, { expanded: true, isError });
   return stripAnsi(Arr.join(harness.render(120), "\n"));
 };
 
 const codemode = () => createToolPresentationHarness(codemodeRenderers());
-const builtin = (name: "edit" | "write" | "bash") =>
-  createToolPresentationHarness(builtinRenderers(name, true)!);
+const builtin = (name: "edit" | "write" | "bash") => createToolPresentationHarness(builtinRenderers(name, true)!);
 
 describe("codemode expansion states each fact once", () => {
   test("a thrown script error appears once and partial output stays readable", () => {
     const value = scriptResult(
       "failed",
-      {
-        calls: [nativeCall({ name: "bash", args: '{"command":"echo partial"}' })],
-      },
+      { calls: [nativeCall({ name: "bash", args: '{"command":"echo partial"}' })] },
       {
         type: "text",
         text: '{"output":"partial\\nsecond line\\n","exit_code":0}\nScript error:\nError: demo failure\n    at <anonymous> (codemode.js:2:7)\n\nTool calls made before the failure (they are not undone): bash (ok)',
@@ -70,38 +51,18 @@ describe("codemode expansion states each fact once", () => {
     const value = scriptResult(
       "completed",
       { calls: [] },
-      {
-        type: "text",
-        text: '==> text 1/2 <==\n{"output":"alpha\\nbeta\\n","truncated":false,"nested":{"list":["x",""]}}\n==> text 2/2 <==\nplain text',
-      },
+      { type: "text", text: '==> text 1/2 <==\n{"output":"alpha\\nbeta\\n","truncated":false,"nested":{"list":["x",""]}}\n==> text 2/2 <==\nplain text' },
     );
     const text = expandedText(codemode(), { code: "return 1" }, value);
-    for (const marker of [
-      "alpha",
-      "beta",
-      "truncated",
-      "false",
-      "nested",
-      "list",
-      "x",
-      '""',
-      "plain text",
-    ])
-      expect({ marker, shown: Fn.pipe(text, Str.includes(marker)) }).toEqual({
-        marker,
-        shown: true,
-      });
+    for (const marker of ["alpha", "beta", "truncated", "false", "nested", "list", "x", '""', "plain text"])
+      expect({ marker, shown: Fn.pipe(text, Str.includes(marker)) }).toEqual({ marker, shown: true });
     expect(text).not.toContain("\\n");
   });
 
   test("an uncaught filesystem error reads as a human message and keeps the raw diagnostic", () => {
     const raw = "ENOENT: no such file or directory, open '/project/source.ts'";
     const summary = settledSummary(
-      scriptResult(
-        "failed",
-        { calls: [nativeCall({ status: "error", error: raw })] },
-        { type: "text", text: `Script error:\nError: ${raw}` },
-      ),
+      scriptResult("failed", { calls: [nativeCall({ status: "error", error: raw })] }, { type: "text", text: `Script error:\nError: ${raw}` }),
       { isError: true },
     );
     const issues = Arr.flatMap(summary?.children?.entries ?? [], (entry) => entry.issues ?? []);
@@ -117,11 +78,7 @@ describe("codemode expansion states each fact once", () => {
       {
         calls: [
           nativeCall({ name: "read", args: '{"path":"/project/a.ts"}' }),
-          nativeCall({
-            id: "private/2",
-            name: "write",
-            args: '{"path":"/project/b.ts","content":"x"}',
-          }),
+          nativeCall({ id: "private/2", name: "write", args: '{"path":"/project/b.ts","content":"x"}' }),
         ],
       },
       { type: "text", text: "" },
@@ -132,19 +89,14 @@ describe("codemode expansion states each fact once", () => {
   });
 });
 
-const editArgs = (oldText: string, newText: string) => ({
-  path: "/project/a.ts",
-  edits: [{ oldText, newText }],
-});
+const editArgs = (oldText: string, newText: string) => ({ path: "/project/a.ts", edits: [{ oldText, newText }] });
 
 describe("builtin expansion states each fact once", () => {
   test("an applied edit whose diff shows every requested line is not listed twice", () => {
     const text = expandedText(
       builtin("edit"),
       editArgs("const b = 2;", "const b = 20;"),
-      textResult("Successfully replaced 1 block(s) in /project/a.ts.", {
-        diff: " 1 const a = 1;\n-2 const b = 2;\n+2 const b = 20;\n 3 const c = 3;",
-      }),
+      textResult("Successfully replaced 1 block(s) in /project/a.ts.", { diff: " 1 const a = 1;\n-2 const b = 2;\n+2 const b = 20;\n 3 const c = 3;" }),
     );
     expect(occurrences(text, "const b = 20;")).toBe(1);
     expect(text).not.toContain("Successfully replaced");
@@ -154,9 +106,7 @@ describe("builtin expansion states each fact once", () => {
     const text = expandedText(
       builtin("edit"),
       editArgs("a = 1;\nkeep 1\nkeep 2\nb = 2;", "a = 10;\nkeep 1\nkeep 2\nb = 20;"),
-      textResult("Successfully replaced 1 block(s) in /project/a.ts.", {
-        diff: "-1 a = 1;\n+1 a = 10;\n 2 keep 1\n   ...\n-4 b = 2;\n+4 b = 20;",
-      }),
+      textResult("Successfully replaced 1 block(s) in /project/a.ts.", { diff: "-1 a = 1;\n+1 a = 10;\n 2 keep 1\n   ...\n-4 b = 2;\n+4 b = 20;" }),
     );
     expect(text).toContain("keep 2");
   });
@@ -165,17 +115,11 @@ describe("builtin expansion states each fact once", () => {
     const failed = expandedText(
       builtin("edit"),
       editArgs("const b = 2;", "const b = 20;"),
-      textResult("Could not find the exact text in /project/a.ts.", {
-        diff: "-2 const b = 2;\n+2 const b = 20;",
-      }),
+      textResult("Could not find the exact text in /project/a.ts.", { diff: "-2 const b = 2;\n+2 const b = 20;" }),
       true,
     );
     expect(failed).toContain("const b = 20;");
-    const noted = expandedText(
-      builtin("write"),
-      { path: "/project/a.ts", content: "x" },
-      textResult("Wrote with a warning: line endings changed"),
-    );
+    const noted = expandedText(builtin("write"), { path: "/project/a.ts", content: "x" }, textResult("Wrote with a warning: line endings changed"));
     expect(noted).toContain("line endings changed");
   });
 
@@ -190,12 +134,7 @@ describe("builtin expansion states each fact once", () => {
     }
     // Too narrow for the heading: the body keeps the whole command.
     const narrow = stripAnsi(Arr.join(harness.render(30), "\n"));
-    expect(
-      occurrences(
-        Fn.pipe(narrow, Str.replace(/\s+/gu, "")),
-        Fn.pipe(command, Str.replace(/\s+/gu, "")),
-      ),
-    ).toBe(1);
+    expect(occurrences(Fn.pipe(narrow, Str.replace(/\s+/gu, "")), Fn.pipe(command, Str.replace(/\s+/gu, "")))).toBe(1);
   });
 
   for (const style of ["preview", "compact"] as const)
@@ -231,15 +170,12 @@ describe("builtin expansion states each fact once", () => {
       // A label is a row of its own, above the row it names, that shows none of the command.
       const labeled = (text: string) => {
         const above = findOrUndefined(rows, (_row, index) => rows[index + 1] === text) ?? "";
-        return (
-          Str.isNonEmpty(above) && !Arr.some(lines, (line) => Fn.pipe(above, Str.includes(line)))
-        );
+        return Str.isNonEmpty(above) && !Arr.some(lines, (line) => Fn.pipe(above, Str.includes(line)));
       };
       // The preview heading draws the exact command; a compact heading flattens it onto one
       // line, so the body shows it as written, labeled apart from its output.
       for (const line of lines)
-        if (style === "preview")
-          expect(Arr.filter(rows, (row) => Fn.pipe(row, Str.includes(line))).length).toBe(1);
+        if (style === "preview") expect(Arr.filter(rows, (row) => Fn.pipe(row, Str.includes(line))).length).toBe(1);
         else expect(Arr.contains(rows, line)).toBe(true);
       expect(labeled(lines[0] ?? "")).toBe(style === "compact");
       // The output is labeled apart from the command's rows above it in either style.

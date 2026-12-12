@@ -12,51 +12,29 @@ const PREVIEW_SETTINGS = [
   { setting: "findResultPreview", tool: "find", commands: ["find"] },
   { setting: "lsResultPreview", tool: "ls", commands: ["ls"] },
 ] as const;
-type PreviewSettings = Pick<
-  CodePreviewSettings,
-  (typeof PREVIEW_SETTINGS)[number]["setting"] | "bashResultPreview"
->;
+type PreviewSettings = Pick<CodePreviewSettings, (typeof PREVIEW_SETTINGS)[number]["setting"] | "bashResultPreview">;
 
 export type ToolPreviewSetting = keyof PreviewSettings;
 
-/**
- * The tools whose renderer must stay installed because a preview setting that hides their output
- * is off, each with the first such setting.
- */
-export function requiredCodePreviewTools(
-  settings: PreviewSettings,
-): Map<CodePreviewToolName, ToolPreviewSetting> {
+/** The tools whose renderer must stay installed because a preview setting that hides their output is off, each with the first such setting. */
+export function requiredCodePreviewTools(settings: PreviewSettings): Map<CodePreviewToolName, ToolPreviewSetting> {
   const required = new Map<CodePreviewToolName, ToolPreviewSetting>();
-  for (const { setting, tool } of PREVIEW_SETTINGS)
-    if (!settings[setting]) required.set(tool, setting);
-  const shellHidden = Arr.findFirst(
-    PREVIEW_SETTINGS,
-    (entry) => "commands" in entry && !settings[entry.setting],
-  );
+  for (const { setting, tool } of PREVIEW_SETTINGS) if (!settings[setting]) required.set(tool, setting);
+  const shellHidden = Arr.findFirst(PREVIEW_SETTINGS, (entry) => "commands" in entry && !settings[entry.setting]);
   if (!settings.bashResultPreview) required.set("bash", "bashResultPreview");
   else if (Option.isSome(shellHidden)) required.set("bash", shellHidden.value.setting);
   return required;
 }
 
-export function getEffectiveCodePreviewToolSet(
-  configuredTools: Iterable<CodePreviewToolName>,
-  settings: PreviewSettings,
-): Set<CodePreviewToolName> {
+export function getEffectiveCodePreviewToolSet(configuredTools: Iterable<CodePreviewToolName>, settings: PreviewSettings): Set<CodePreviewToolName> {
   const enabled = new Set(configuredTools);
   for (const tool of requiredCodePreviewTools(settings).keys()) enabled.add(tool);
   return enabled;
 }
 
-export function shouldHideShellResultByCommand(
-  shellCommand: string | undefined,
-  settings: PreviewSettings,
-): boolean {
+export function shouldHideShellResultByCommand(shellCommand: string | undefined, settings: PreviewSettings): boolean {
   if (!settings.bashResultPreview) return true;
   if (!shellCommand) return false;
-  const policy = findOrUndefined(
-    PREVIEW_SETTINGS,
-    (entry) =>
-      "commands" in entry && Arr.some(entry.commands, (command) => command === shellCommand),
-  );
+  const policy = findOrUndefined(PREVIEW_SETTINGS, (entry) => "commands" in entry && Arr.some(entry.commands, (command) => command === shellCommand));
   return policy ? !settings[policy.setting] : false;
 }

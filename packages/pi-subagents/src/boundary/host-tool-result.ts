@@ -1,9 +1,4 @@
-import type {
-  AgentToolResult,
-  ExtensionAPI,
-  ToolResultEvent,
-  ToolResultEventResult,
-} from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionAPI, ToolResultEvent, ToolResultEventResult } from "@earendil-works/pi-coding-agent";
 import { MAX_TOOL_OUTPUT_CHARS } from "../run/limits.ts";
 import { ROOT_TOOL_NAMES, type AgentToolName, type SubagentToolName } from "../run/tool-policy.ts";
 import type { ToolFailureDetails } from "../tools/details-schema.ts";
@@ -24,15 +19,9 @@ const setBounded = <V>(map: Map<string, V>, key: string, value: V): void => {
 
 export const registerSubagentErrorReceipts = (pi: ExtensionAPI) => {
   let activation: symbol | undefined;
-  const receipts = new Map<
-    string,
-    { readonly tool: SubagentToolName; readonly details: unknown }
-  >();
+  const receipts = new Map<string, { readonly tool: SubagentToolName; readonly details: unknown }>();
   // Pi keeps only a thrown error's text; its user copy reaches the result as details.
-  const failures = new Map<
-    string,
-    { readonly tool: SubagentToolName | AgentToolName; readonly details: ToolFailureDetails }
-  >();
+  const failures = new Map<string, { readonly tool: SubagentToolName | AgentToolName; readonly details: ToolFailureDetails }>();
   const calls = new Map<string, "pending" | "model" | "script">();
   const ownedNames = new Set<string>(ROOT_TOOL_NAMES);
   const clear = (): void => {
@@ -50,23 +39,17 @@ export const registerSubagentErrorReceipts = (pi: ExtensionAPI) => {
   pi.on("tool_call", (event) => {
     if (!activation || !ownedNames.has(event.toolName)) return undefined;
     const known = calls.get(event.toolCallId);
-    if (event.toolCallId.length > 1_024 || (known === undefined && calls.size >= 256))
-      return { block: true, reason: "Too many active subagent calls" };
-    calls.set(
-      event.toolCallId,
-      event.parentToolCallId === undefined && known === "pending" ? "model" : "script",
-    );
+    if (event.toolCallId.length > 1_024 || (known === undefined && calls.size >= 256)) return { block: true, reason: "Too many active subagent calls" };
+    calls.set(event.toolCallId, event.parentToolCallId === undefined && known === "pending" ? "model" : "script");
     return undefined;
   });
   const apply = (event: ToolResultEvent): ToolResultEventResult | undefined => {
     calls.delete(event.toolCallId);
     const failure = failures.get(event.toolCallId);
     failures.delete(event.toolCallId);
-    if (failure && event.isError && event.toolName === failure.tool)
-      return { details: failure.details };
+    if (failure && event.isError && event.toolName === failure.tool) return { details: failure.details };
     const receipt = receipts.get(event.toolCallId);
-    if (!receipt || event.toolName !== receipt.tool || event.details !== receipt.details)
-      return undefined;
+    if (!receipt || event.toolName !== receipt.tool || event.details !== receipt.details) return undefined;
     receipts.delete(event.toolCallId);
     return { isError: true };
   };
@@ -85,15 +68,8 @@ export const registerSubagentErrorReceipts = (pi: ExtensionAPI) => {
       activation = undefined;
       clear();
     },
-    isNested: (owner: symbol, callId: string): boolean =>
-      owner !== activation || calls.get(callId) !== "model",
-    retain: (
-      owner: symbol,
-      tool: SubagentToolName,
-      callId: string,
-      action: string,
-      result: AgentToolResult<unknown>,
-    ): void => {
+    isNested: (owner: symbol, callId: string): boolean => owner !== activation || calls.get(callId) !== "model",
+    retain: (owner: symbol, tool: SubagentToolName, callId: string, action: string, result: AgentToolResult<unknown>): void => {
       if (owner !== activation || callId.length > 1_024) return;
       const decoded = decodeSubagentOutcomeDetails(action, result);
       if (!decoded || !hasSubagentToolFailure(decoded)) return;
@@ -106,12 +82,7 @@ export const registerSubagentErrorReceipts = (pi: ExtensionAPI) => {
       setBounded(receipts, callId, { tool, details });
     },
     /** Records a rejected call's failure, which its error result then carries as details. */
-    retainFailure: (
-      owner: symbol,
-      tool: SubagentToolName | AgentToolName,
-      callId: string,
-      cause: unknown,
-    ): void => {
+    retainFailure: (owner: symbol, tool: SubagentToolName | AgentToolName, callId: string, cause: unknown): void => {
       if (owner !== activation || callId.length > 1_024) return;
       const details = toolFailureDetails(cause);
       if (details) setBounded(failures, callId, { tool, details });

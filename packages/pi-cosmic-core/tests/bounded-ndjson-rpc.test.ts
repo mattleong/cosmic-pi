@@ -27,11 +27,7 @@ describe("bounded NDJSON RPC framing", () => {
   });
 
   it("rejects oversized frames, both completed and incomplete", () => {
-    for (const frame of [
-      Fn.pipe("x", Str.repeat(9)),
-      `"${Fn.pipe("x", Str.repeat(9))}"\n`,
-      "🌌🌌🌌",
-    ]) {
+    for (const frame of [Fn.pipe("x", Str.repeat(9)), `"${Fn.pipe("x", Str.repeat(9))}"\n`, "🌌🌌🌌"]) {
       const parser = boundedNdjsonRpcSerialization(8).makeUnsafe();
       expect(() => parser.decode(frame)).toThrow(RpcSerialization.MaxBufferSizeExceeded);
     }

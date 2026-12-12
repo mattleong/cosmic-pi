@@ -6,18 +6,8 @@ import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
 import type { createHighlighter } from "shiki/bundle/full";
 
-import {
-  capturedTelemetrySnapshot,
-  deferredPromise,
-  makeCapturedLogger,
-  provideBuiltLayer,
-} from "pi-cosmic-core/testing";
-import {
-  createShikiHighlighter,
-  disposeShikiHighlighter,
-  ShikiAdapter,
-  type ShikiHighlighter,
-} from "../../src/boundary/shiki";
+import { capturedTelemetrySnapshot, deferredPromise, makeCapturedLogger, provideBuiltLayer } from "pi-cosmic-core/testing";
+import { createShikiHighlighter, disposeShikiHighlighter, ShikiAdapter, type ShikiHighlighter } from "../../src/boundary/shiki";
 import { shikiHighlighterFixture } from "../support/shiki";
 
 describe("Shiki adapter lifecycle", () => {
@@ -71,17 +61,13 @@ describe("Shiki adapter lifecycle", () => {
 
   it.effect("translates a failed implementation load and allows later acquisition", () =>
     Effect.gen(function* () {
-      const failed = yield* createShikiHighlighter("dark-plus", [], () =>
-        Promise.reject(new Error("secret module path")),
-      ).pipe(Effect.result);
+      const failed = yield* createShikiHighlighter("dark-plus", [], () => Promise.reject(new Error("secret module path"))).pipe(Effect.result);
       assert.ok(Result.isFailure(failed));
       assert.equal(failed.failure.operation, "initialize");
       assert.doesNotMatch(failed.failure.message, /secret module path/);
       let disposed = false;
       const expected = shikiHighlighterFixture({ dispose: () => (disposed = true) });
-      const acquired = yield* createShikiHighlighter("dark-plus", [], () =>
-        Promise.resolve(() => Promise.resolve(expected)),
-      );
+      const acquired = yield* createShikiHighlighter("dark-plus", [], () => Promise.resolve(() => Promise.resolve(expected)));
       assert.equal(acquired, expected);
       yield* disposeShikiHighlighter(acquired);
       assert.equal(disposed, true);
@@ -104,9 +90,7 @@ describe("Shiki adapter lifecycle", () => {
       },
     });
     return Effect.gen(function* () {
-      const load = yield* ShikiAdapter.live
-        .loadLanguage(highlighter, "rust")
-        .pipe(Effect.forkScoped);
+      const load = yield* ShikiAdapter.live.loadLanguage(highlighter, "rust").pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       assert.equal(loadStarted, true);
       yield* Fiber.interrupt(load);

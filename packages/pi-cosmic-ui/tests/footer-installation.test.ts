@@ -8,10 +8,7 @@ import { makeFooter, type FooterFactory } from "./support/host.ts";
 
 function installation() {
   const projection = createProjection();
-  MutableRef.update(projection, (current) => ({
-    ...current,
-    config: defaultResolvedCosmicUiConfig(),
-  }));
+  MutableRef.update(projection, (current) => ({ ...current, config: defaultResolvedCosmicUiConfig() }));
   const factories: FooterFactory[] = [];
   const context = () =>
     extensionContextFixture({
@@ -31,8 +28,7 @@ function installation() {
     refreshAfterBranchChange: () => undefined,
     onActiveChange: () => undefined,
   });
-  const instance = (requestRender: () => void, factory?: FooterFactory) =>
-    makeFooter(factory ?? factories.at(-1), {}, requestRender);
+  const instance = (requestRender: () => void, factory?: FooterFactory) => makeFooter(factory ?? factories.at(-1), {}, requestRender);
   return { footer, context, instance, factories };
 }
 

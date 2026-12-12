@@ -15,28 +15,17 @@ describe("wrapFacts", () => {
   it("hangs an over-wide fact's continuation past its lead, so only a new fact leads with ·", () => {
     const lines = wrapFacts("cosmic-pi #3038 · the-checkout-redesign-review-session · scout", 24);
 
-    expect(lines).toEqual([
-      "cosmic-pi #3038",
-      "  · the-checkout-",
-      "    redesign-review-",
-      "    session · scout",
-    ]);
+    expect(lines).toEqual(["cosmic-pi #3038", "  · the-checkout-", "    redesign-review-", "    session · scout"]);
   });
 
   it("keeps packing facts onto the last row of a fact broken across lines", () => {
     const lines = wrapFacts("node scripts/seed.js --fixtures=large:task-0000000012 · /project", 48);
 
-    expect(lines).toEqual([
-      "node scripts/seed.js",
-      "  --fixtures=large:task-0000000012 · /project",
-    ]);
+    expect(lines).toEqual(["node scripts/seed.js", "  --fixtures=large:task-0000000012 · /project"]);
   });
 
   it("breaks an over-wide fact before its arrow and never ends a line with a separator", () => {
-    const lines = wrapFacts(
-      "done · reviewer-with-a-long-name → openai-codex/gpt-6.1-sol-high · 2m",
-      36,
-    );
+    const lines = wrapFacts("done · reviewer-with-a-long-name → openai-codex/gpt-6.1-sol-high · 2m", 36);
 
     for (const line of lines) {
       expect(line).not.toMatch(/ [·→]$/u);

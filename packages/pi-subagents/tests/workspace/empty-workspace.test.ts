@@ -1,15 +1,7 @@
 import { assert, expect } from "vitest";
 import { nodeFsPromises as fs, nodePath as path } from "../support/node-builtins.ts";
 import { git } from "../../src/boundary/git-worktree-process.ts";
-import {
-  exists,
-  io,
-  prepareIntegration,
-  readText,
-  workspaceTarget,
-  workspaceTests,
-  writeFile,
-} from "./fixtures/repository.ts";
+import { exists, io, prepareIntegration, readText, workspaceTarget, workspaceTests, writeFile } from "./fixtures/repository.ts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
@@ -23,15 +15,8 @@ test("reports no changes for an untouched worker, ignoring gitignored files", fu
   yield* writeFile(path.join(handle.cwd, "ignored.log"), "noise\n");
   // Such as dependencies a writer installed.
   yield* io(() => fs.mkdir(path.join(handle.cwd, "node_modules/left-pad"), { recursive: true }));
-  yield* writeFile(
-    path.join(handle.cwd, "node_modules/left-pad/index.js"),
-    "module.exports = 1;\n",
-  );
-  expect(yield* service.inspectWorkerChanges(workspaceTarget(handle))).toEqual({
-    changedPaths: [],
-    uncapturedPaths: [],
-    diffStat: [],
-  });
+  yield* writeFile(path.join(handle.cwd, "node_modules/left-pad/index.js"), "module.exports = 1;\n");
+  expect(yield* service.inspectWorkerChanges(workspaceTarget(handle))).toEqual({ changedPaths: [], uncapturedPaths: [], diffStat: [] });
 });
 
 test("reports edited and new source files without freezing a revision", function* (service, root) {
@@ -50,19 +35,10 @@ test("reports edited and new source files without freezing a revision", function
   expect(record.revision).toBeUndefined();
   // Inspection leaves the workspace free to freeze the same changes.
   const revision = yield* service.freeze(workspaceTarget(handle));
-  expect(Arr.sort(revision.changedPaths, Order.String)).toEqual(
-    Arr.sort(changes.changedPaths, Order.String),
-  );
+  expect(Arr.sort(revision.changedPaths, Order.String)).toEqual(Arr.sort(changes.changedPaths, Order.String));
 });
 
-const CREDENTIAL_FILES = [
-  ".env",
-  ".npmrc",
-  "certs/server.pem",
-  "config/credentials.json",
-  "deploy/id_rsa",
-  "secrets.txt",
-];
+const CREDENTIAL_FILES = [".env", ".npmrc", "certs/server.pem", "config/credentials.json", "deploy/id_rsa", "secrets.txt"];
 const CREDENTIAL_NAMED_SOURCES = ["src/auth/credentials.ts", "src/secrets.ts"];
 
 test("leaves writer-created credential files out, keeping credential-named source", function* (service, root) {
@@ -73,19 +49,14 @@ test("leaves writer-created credential files out, keeping credential-named sourc
   }
   const changes = yield* service.inspectWorkerChanges(workspaceTarget(handle));
   expect(Arr.sort(changes.changedPaths, Order.String)).toEqual(CREDENTIAL_NAMED_SOURCES);
-  expect(Arr.sort(changes.uncapturedPaths, Order.String)).toEqual(
-    Arr.sort(CREDENTIAL_FILES, Order.String),
-  );
+  expect(Arr.sort(changes.uncapturedPaths, Order.String)).toEqual(Arr.sort(CREDENTIAL_FILES, Order.String));
   // They never block: the revision prepares and integrates without them.
   const { revision, integration } = yield* prepareIntegration(service, handle);
   expect(Arr.sort(revision.changedPaths, Order.String)).toEqual(CREDENTIAL_NAMED_SOURCES);
   assert(revision.uncapturedPaths !== undefined);
-  expect(Arr.sort(revision.uncapturedPaths, Order.String)).toEqual(
-    Arr.sort(CREDENTIAL_FILES, Order.String),
-  );
+  expect(Arr.sort(revision.uncapturedPaths, Order.String)).toEqual(Arr.sort(CREDENTIAL_FILES, Order.String));
   yield* service.integrate(integration);
-  for (const name of CREDENTIAL_NAMED_SOURCES)
-    expect(yield* readText(root, name)).toBe(`${name}\n`);
+  for (const name of CREDENTIAL_NAMED_SOURCES) expect(yield* readText(root, name)).toBe(`${name}\n`);
   for (const name of CREDENTIAL_FILES) expect(yield* exists(path.join(root, name))).toBe(false);
 });
 
@@ -94,10 +65,7 @@ test("keeps capturing a credential-named file the baseline tracks", function* (s
   yield* git(root, ["add", "--", ".npmrc"]);
   const handle = yield* service.create({ sourceCwd: root, ownerId: "parent" });
   yield* writeFile(path.join(handle.cwd, ".npmrc"), "registry=https://changed.invalid\n");
-  expect(yield* service.inspectWorkerChanges(workspaceTarget(handle))).toMatchObject({
-    changedPaths: [".npmrc"],
-    uncapturedPaths: [],
-  });
+  expect(yield* service.inspectWorkerChanges(workspaceTarget(handle))).toMatchObject({ changedPaths: [".npmrc"], uncapturedPaths: [] });
 });
 
 test("counts binary, deleted, and mode-only changes", function* (service, root) {
@@ -109,13 +77,6 @@ test("counts binary, deleted, and mode-only changes", function* (service, root) 
   expect(changes.diffStat).toEqual([
     { path: ".gitignore", change: "deleted", binary: false, addedLines: 0, deletedLines: 2 },
     { path: "image.bin", change: "added", binary: true, addedLines: 0, deletedLines: 0 },
-    {
-      path: "src/main.ts",
-      change: "modified",
-      binary: false,
-      addedLines: 0,
-      deletedLines: 0,
-      modeChange: { from: "100644", to: "100755" },
-    },
+    { path: "src/main.ts", change: "modified", binary: false, addedLines: 0, deletedLines: 0, modeChange: { from: "100644", to: "100755" } },
   ]);
 });

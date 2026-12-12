@@ -1,8 +1,4 @@
-import {
-  ModelRegistry,
-  ModelRuntime,
-  type CreateModelRuntimeOptions,
-} from "@earendil-works/pi-coding-agent";
+import { ModelRegistry, ModelRuntime, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
 import { overlay, unavailable } from "./overlay.ts";
 
 export type HostModel = ReturnType<ModelRegistry["getAll"]>[number];
@@ -20,11 +16,7 @@ const emptyCredentials: ModelCredentials = {
   delete: () => Promise.resolve(),
 };
 
-const emptyCatalog: ModelCatalogStore = {
-  read: () => Promise.resolve(undefined),
-  write: () => Promise.resolve(),
-  delete: () => Promise.resolve(),
-};
+const emptyCatalog: ModelCatalogStore = { read: () => Promise.resolve(undefined), write: () => Promise.resolve(), delete: () => Promise.resolve() };
 
 const offlineModelRuntime = await ModelRuntime.create({
   credentials: emptyCredentials,

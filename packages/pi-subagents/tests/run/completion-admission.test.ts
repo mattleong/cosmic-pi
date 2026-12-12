@@ -19,37 +19,22 @@ describe("completion admission", () => {
       const record = yield* runRecordFixture({
         view: view({ state: "completed", reportGeneration: 1, finalText: "Report" }),
         completionGeneration: 1,
-        completionGenerations: new Map([
-          [1, { generation: 1, outcome: "completed" as const, finalText: "Report" }],
-        ]),
+        completionGenerations: new Map([[1, { generation: 1, outcome: "completed" as const, finalText: "Report" }]]),
         completionClaims: new Map<number, string>(),
       });
       let token = 0;
       const observations = completionObservationOperations({
-        ...(yield* makeRunContext({
-          records: new Map([[record.view.id, record]]),
-          withLock: runLock.withPermits(1),
-        })),
-        withCompletionGate: (effect) =>
-          completionGate.withPermits(1)(
-            Deferred.succeed(enteredGate, undefined).pipe(Effect.andThen(effect)),
-          ),
+        ...(yield* makeRunContext({ records: new Map([[record.view.id, record]]), withLock: runLock.withPermits(1) })),
+        withCompletionGate: (effect) => completionGate.withPermits(1)(Deferred.succeed(enteredGate, undefined).pipe(Effect.andThen(effect))),
         currentProjection: () => ({ revision: 1, runs: [snapshotRun(record)] }),
         waitForRevision: () => Effect.never,
         allocateClaimToken: () => `claim-${++token}`,
-        delivery: {
-          wakeCompletionLocked: () => undefined,
-          signalOutboxChangedLocked: () => undefined,
-          forgetTakenReportLocked: () => undefined,
-        },
+        delivery: { wakeCompletionLocked: () => undefined, signalOutboxChangedLocked: () => undefined, forgetTakenReportLocked: () => undefined },
         messageWatches: agentMessageWatches(),
       });
       const probe = { entered: false };
-      const observe = observations.withAwaitTerminalObservations(
-        [record.view.id],
-        "all_finished",
-        undefined,
-        () => Effect.sync(() => void (probe.entered = true)),
+      const observe = observations.withAwaitTerminalObservations([record.view.id], "all_finished", undefined, () =>
+        Effect.sync(() => void (probe.entered = true)),
       );
       yield* runLock.take(1);
       yield* Effect.gen(function* () {
@@ -84,17 +69,13 @@ describe("completion admission", () => {
         yield* Fiber.join(gateProbe);
         yield* Fiber.join(cancellation);
       }).pipe(Effect.ensuring(runLock.release(1)));
-      yield* observations.withAwaitTerminalObservations(
-        [record.view.id],
-        "all_finished",
-        undefined,
-        (items) =>
-          Effect.gen(function* () {
-            expect(items[0]?.run.finalText).toBe("Report");
-            const receipt = items[0]?.completionReceipt;
-            expect(receipt).toBeDefined();
-            yield* observations.consumeCompletions(receipt ? [receipt] : []);
-          }),
+      yield* observations.withAwaitTerminalObservations([record.view.id], "all_finished", undefined, (items) =>
+        Effect.gen(function* () {
+          expect(items[0]?.run.finalText).toBe("Report");
+          const receipt = items[0]?.completionReceipt;
+          expect(receipt).toBeDefined();
+          yield* observations.consumeCompletions(receipt ? [receipt] : []);
+        }),
       );
       expect(record.completionClaims.size).toBe(0);
       expect(record.completionGenerations.size).toBe(0);

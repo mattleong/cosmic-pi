@@ -2,7 +2,8 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Container, type Component } from "@earendil-works/pi-tui";
+import { stack } from "./components";
+import type { Component } from "@earendil-works/pi-tui";
 import { outputLimitProjection } from "../../builtin-issues";
 import { hiddenPreviewExpandHintForShell } from "../../../preview/bordered-tool-call";
 import { expandedText } from "../../../preview/expanded-body";
@@ -16,40 +17,29 @@ const SHELL_NOTICE = /^\[Showing .+\. (?:Full output|Could not save the full out
 
 function splitTrailingNotice(lines: string[], notice: RegExp): SplitOutput {
   const last = lines.at(-1);
-  if (last === undefined || lines.at(-2) !== "" || !notice.test(last))
-    return { lines, notice: undefined };
+  if (last === undefined || lines.at(-2) !== "" || !notice.test(last)) return { lines, notice: undefined };
   let end = lines.length - 1;
   while (end > 0 && lines[end - 1] === "") end -= 1;
   return { lines: lines.slice(0, end), notice: Fn.pipe(last, Str.slice(1, -1)) };
 }
 
-export const splitListingNotice = (lines: string[]): SplitOutput =>
-  splitTrailingNotice(lines, LISTING_NOTICE);
+export const splitListingNotice = (lines: string[]): SplitOutput => splitTrailingNotice(lines, LISTING_NOTICE);
 
-export const splitShellNotice = (lines: string[]): SplitOutput =>
-  splitTrailingNotice(lines, SHELL_NOTICE);
+export const splitShellNotice = (lines: string[]): SplitOutput => splitTrailingNotice(lines, SHELL_NOTICE);
 
 export function agentNotesSection(theme: Theme, notes: string): Component {
   return expandedText(theme, "Agent notes", Str.split(notes, "\n"), "dim");
 }
 
 export function withAgentNotes(body: Component, theme: Theme, notes: string | undefined) {
-  if (!notes) return body;
-  const container = new Container();
-  container.addChild(body);
-  container.addChild(agentNotesSection(theme, notes));
-  return container;
+  return notes ? stack(body, agentNotesSection(theme, notes)) : body;
 }
 
 /**
- * A listing's `Limit reached` line when its limit was reached. A preview heading that states the
- * limit (`· limit 2`) gives the number, so the line adds it only for a limit the call didn't set.
+ * A listing's `Limit reached` line when its limit was reached. A preview heading that states the limit (`· limit 2`) gives the number, so the line adds it only
+ * for a limit the call didn't set.
  */
-export function limitReachedLine(
-  tool: "grep" | "find" | "ls",
-  details: HostObject | undefined,
-  args: HostObject | undefined,
-): string | undefined {
+export function limitReachedLine(tool: "grep" | "find" | "ls", details: HostObject | undefined, args: HostObject | undefined): string | undefined {
   const [counter] = outputLimitProjection(tool, details).counters;
   if (counter === undefined) return undefined;
   const requested = numericArg(args, "limit");
@@ -59,27 +49,18 @@ export function limitReachedLine(
 }
 
 /**
- * Appends a collapsed listing's `Limit reached` line when its limit was reached. Agent notes kept
- * for expansion become the row's `agent notes` tag, unless the rows already offer expansion with
- * their own stand-in; outside a shell the `▸ agent notes` line follows instead. Build it while the
- * shell builds the result body, because that is when the tag is recorded.
+ * Appends a collapsed listing's `Limit reached` line when its limit was reached. Agent notes kept for expansion become the row's `agent notes` tag, unless the
+ * rows already offer expansion with their own stand-in; outside a shell the `▸ agent notes` line follows instead. Build it while the shell builds the result
+ * body, because that is when the tag is recorded.
  */
 export function collapsedLimit(
   row: { readonly state: unknown },
   theme: Theme,
   tool: "grep" | "find" | "ls",
-  input: {
-    readonly details: HostObject | undefined;
-    readonly args: HostObject | undefined;
-    readonly notice: string | undefined;
-    readonly offered: boolean;
-  },
+  input: { readonly details: HostObject | undefined; readonly args: HostObject | undefined; readonly notice: string | undefined; readonly offered: boolean },
 ): (text: string) => string {
   const stated = limitReachedLine(tool, input.details, input.args);
   if (stated === undefined) return Fn.identity;
-  const hint =
-    input.notice && !input.offered
-      ? hiddenPreviewExpandHintForShell(row, theme, "agent notes")
-      : "";
+  const hint = input.notice && !input.offered ? hiddenPreviewExpandHintForShell(row, theme, "agent notes") : "";
   return (text) => Arr.join([text, theme.fg("muted", stated), ...(hint ? [hint] : [])], "\n");
 }

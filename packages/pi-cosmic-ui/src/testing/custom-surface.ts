@@ -1,20 +1,8 @@
-import type {
-  ExtensionUIContext,
-  KeybindingsManager,
-  Theme,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionUIContext, KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import type { Component, OverlayHandle } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";
-import {
-  deferredPromise,
-  extensionContextFixture,
-  piKeybindingsFixture,
-  plainTheme,
-  terminalFixture,
-  tuiFixture,
-  type HostTui,
-} from "pi-cosmic-core/testing";
+import { deferredPromise, extensionContextFixture, piKeybindingsFixture, plainTheme, terminalFixture, tuiFixture, type HostTui } from "pi-cosmic-core/testing";
 
 type CustomSurfaceFault = "ownedHide" | "done";
 
@@ -24,12 +12,7 @@ type CustomOptions = Parameters<ExtensionUIContext["custom"]>[1];
 const empty = (): Component => ({ render: () => [], invalidate() {} });
 
 export function fakeCustomSurfaceHost(
-  options: {
-    readonly columns?: number;
-    readonly rows?: number;
-    readonly keybindings?: KeybindingsManager;
-    readonly theme?: Theme;
-  } = {},
+  options: { readonly columns?: number; readonly rows?: number; readonly keybindings?: KeybindingsManager; readonly theme?: Theme } = {},
 ) {
   const stack: Array<{ readonly component: Component; hidden: boolean }> = [];
   // Inline openings share Pi's extension-dialog stack; the last entry is visible.
@@ -74,12 +57,7 @@ export function fakeCustomSurfaceHost(
   });
 
   const custom = <T>(
-    factory: (
-      tui: HostTui,
-      theme: Theme,
-      keybindings: KeybindingsManager,
-      done: (result: T) => void,
-    ) => Disposable | Promise<Disposable>,
+    factory: (tui: HostTui, theme: Theme, keybindings: KeybindingsManager, done: (result: T) => void) => Disposable | Promise<Disposable>,
     customOptions?: CustomOptions,
   ): Promise<T> => {
     const completion = deferredPromise<T>();
@@ -87,8 +65,7 @@ export function fakeCustomSurfaceHost(
     let closed = false;
     let mounted: Disposable | undefined;
     let handle: OverlayHandle | undefined;
-    const reject = (cause: unknown) =>
-      completion.reject(Predicate.isError(cause) ? cause : new Error(String(cause)));
+    const reject = (cause: unknown) => completion.reject(Predicate.isError(cause) ? cause : new Error(String(cause)));
     const removeDialog = () => {
       const index = mounted ? dialogs.indexOf(mounted) : -1;
       if (index >= 0) dialogs.splice(index, 1);
@@ -108,8 +85,7 @@ export function fakeCustomSurfaceHost(
     };
     try {
       const created = factory(tui, theme, keybindings, done);
-      if (Predicate.isPromiseLike(created))
-        throw new Error("The fake host models synchronous factories only.");
+      if (Predicate.isPromiseLike(created)) throw new Error("The fake host models synchronous factories only.");
       mounts.push(() => {
         if (closed) return;
         mounted = created;
@@ -134,10 +110,7 @@ export function fakeCustomSurfaceHost(
 
   const ui = {
     custom,
-    setWidget: (
-      key: string,
-      content: ((tui: HostTui, theme: Theme) => Disposable) | readonly string[] | undefined,
-    ) => {
+    setWidget: (key: string, content: ((tui: HostTui, theme: Theme) => Disposable) | readonly string[] | undefined) => {
       if (content === undefined) widgets.delete(key);
       else if (Predicate.isFunction(content)) widgets.set(key, content(tui, theme));
       else widgets.set(key, { render: () => [...content], invalidate() {} });

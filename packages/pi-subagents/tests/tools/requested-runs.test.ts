@@ -9,11 +9,7 @@ import { SubagentService } from "../../src/run/service.ts";
 import { decodeOutcomeDetails } from "../../src/tools/details-decode.ts";
 import { awaitDetails, compactToolDetails } from "../../src/tools/details.ts";
 import { executeWorkspaceAction } from "../../src/tools/execute-workspace.ts";
-import {
-  rememberRunNames,
-  renderRequestedRuns,
-  type RequestedRowState,
-} from "../../src/tools/render.ts";
+import { rememberRunNames, renderRequestedRuns, type RequestedRowState } from "../../src/tools/render.ts";
 import { subagentServiceDouble } from "./fixtures/subagent-service-double.ts";
 import { effectTest } from "../support/effect-test.ts";
 import { renderOnlyTool, view } from "./fixtures/tool-harness.ts";
@@ -25,10 +21,7 @@ const requested = (
   tool = "agent_lifecycle",
 ) => stripAnsi(Arr.join(renderRequestedRuns(ids, wait, tool, plainTheme, row).render(100), "\n"));
 
-const stopped = compactToolDetails({
-  action: "stop",
-  runs: [view({ id: "agent-1", name: "auth-review", state: "stopped" })],
-});
+const stopped = compactToolDetails({ action: "stop", runs: [view({ id: "agent-1", name: "auth-review", state: "stopped" })] });
 
 describe("requested runs beside their result", () => {
   it("names the runs the result resolved and keeps unknown ids as typed", () => {
@@ -50,12 +43,7 @@ describe("requested runs beside their result", () => {
     const unknown = requested(["agent-1", "agent-12"], row);
     expect(unknown).toContain("agent-12");
     expect(unknown).not.toContain("auth-review");
-    const terms = requested(
-      ["agent-1"],
-      row,
-      { until: "any_finished", timeoutSeconds: 30 },
-      "agent_await",
-    );
+    const terms = requested(["agent-1"], row, { until: "any_finished", timeoutSeconds: 30 }, "agent_await");
     expect(terms).not.toContain("auth-review");
     expect(terms).toContain("30s");
   });
@@ -84,16 +72,12 @@ describe("requested runs beside their result", () => {
   });
 });
 
-const occurrences = (text: string, part: string | RegExp): number =>
-  Str.split(text, part).length - 1;
+const occurrences = (text: string, part: string | RegExp): number => Str.split(text, part).length - 1;
 
-const expandedText = (harness: { render(width?: number): string[] }) =>
-  stripAnsi(Arr.join(harness.render(100), "\n"));
+const expandedText = (harness: { render(width?: number): string[] }) => stripAnsi(Arr.join(harness.render(100), "\n"));
 
 describe.each(["compact", "preview"] as const)("requested line in %s rows", (style) => {
-  beforeEach(() =>
-    applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallTiming: false }),
-  );
+  beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: style, toolCallTiming: false }));
 
   it("leaves out agents a read's result names and the ones its not-found issue names", () => {
     const harness = createToolPresentationHarness(renderOnlyTool("agent_read"));
@@ -140,15 +124,7 @@ describe.each(["compact", "preview"] as const)("requested line in %s rows", (sty
           version: 1,
           action: "agent_read",
           view: "read",
-          agents: [
-            {
-              id: "agent-only-id",
-              name: "schema-check",
-              state: "running",
-              textStatus: "none",
-              truncated: false,
-            },
-          ],
+          agents: [{ id: "agent-only-id", name: "schema-check", state: "running", textStatus: "none", truncated: false }],
           missingIds: [],
         },
       },
@@ -181,52 +157,40 @@ describe.each(["compact", "preview"] as const)("requested line in %s rows", (sty
     expect(running).toContain("30s");
   });
 
-  effectTest(
-    "keeps a failed worktree call's IDs after an earlier result on the row named them",
-    function* () {
-      const args = { action: "apply", workspaceId: "ws-1" } as const;
-      const applied = yield* executeWorkspaceAction(args, "parent").pipe(
-        Effect.provideService(
-          SubagentService,
-          subagentServiceDouble({
-            workspaceApply: () =>
-              Effect.succeed({
-                revisionId: "rev-1",
-                preparationId: "prep-1",
-                preparedCwd: "/agent/ws-1/prepared",
-                changedPaths: ["src/a.ts"],
-                changedPathCount: 1,
-                leftOutPaths: [],
-                workerRoot: "/agent/ws-1/worker",
-                untouchedDriftPaths: [],
-                treeRemovalFailed: false,
-                leaseReleaseUnconfirmed: false,
-                testing: "untested",
-              }),
-          }),
-        ),
-        Effect.orDie,
-      );
-      const harness = createToolPresentationHarness(renderOnlyTool("agent_worktree"));
-      harness.call(args, { expanded: true });
-      harness.result(applied, { expanded: true });
-      expect(expandedText(harness)).not.toContain("Requested worktree ws-1");
-      harness.result(
-        {
-          content: [{ type: "text", text: "Worktree ws-1 has unresolved children." }],
-          details: undefined,
-        },
-        { expanded: true, isError: true },
-      );
-      expect(expandedText(harness)).toContain("Requested worktree ws-1");
-      // A row of its own never borrows another's result.
-      const fresh = createToolPresentationHarness(renderOnlyTool("agent_worktree"));
-      fresh.call(args, { expanded: true, isError: true });
-      fresh.result(
-        { content: [{ type: "text", text: "Refused." }], details: undefined },
-        { expanded: true, isError: true },
-      );
-      expect(expandedText(fresh)).toContain("Requested worktree ws-1");
-    },
-  );
+  effectTest("keeps a failed worktree call's IDs after an earlier result on the row named them", function* () {
+    const args = { action: "apply", workspaceId: "ws-1" } as const;
+    const applied = yield* executeWorkspaceAction(args, "parent").pipe(
+      Effect.provideService(
+        SubagentService,
+        subagentServiceDouble({
+          workspaceApply: () =>
+            Effect.succeed({
+              revisionId: "rev-1",
+              preparationId: "prep-1",
+              preparedCwd: "/agent/ws-1/prepared",
+              changedPaths: ["src/a.ts"],
+              changedPathCount: 1,
+              leftOutPaths: [],
+              workerRoot: "/agent/ws-1/worker",
+              untouchedDriftPaths: [],
+              treeRemovalFailed: false,
+              leaseReleaseUnconfirmed: false,
+              testing: "untested",
+            }),
+        }),
+      ),
+      Effect.orDie,
+    );
+    const harness = createToolPresentationHarness(renderOnlyTool("agent_worktree"));
+    harness.call(args, { expanded: true });
+    harness.result(applied, { expanded: true });
+    expect(expandedText(harness)).not.toContain("Requested worktree ws-1");
+    harness.result({ content: [{ type: "text", text: "Worktree ws-1 has unresolved children." }], details: undefined }, { expanded: true, isError: true });
+    expect(expandedText(harness)).toContain("Requested worktree ws-1");
+    // A row of its own never borrows another's result.
+    const fresh = createToolPresentationHarness(renderOnlyTool("agent_worktree"));
+    fresh.call(args, { expanded: true, isError: true });
+    fresh.result({ content: [{ type: "text", text: "Refused." }], details: undefined }, { expanded: true, isError: true });
+    expect(expandedText(fresh)).toContain("Requested worktree ws-1");
+  });
 });

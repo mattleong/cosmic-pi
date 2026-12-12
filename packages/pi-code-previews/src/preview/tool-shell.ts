@@ -2,27 +2,13 @@ import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
 import type { ToolRenderContext } from "../tools/renderers/shared/types";
 import { createCompactToolShell, type CompactShellOptions } from "./compact-shell";
 import { withSelfBackground } from "./self-background";
-import {
-  PreviewFrames,
-  previewIssues,
-  renderWithPreviewIssues,
-  type PreviewClosing,
-} from "./preview-issues";
+import { PreviewFrames, previewIssues, renderWithPreviewIssues, type PreviewClosing } from "./preview-issues";
 import { drawsRows, previewExpandLabel, showsAffordance } from "./expand-affordance";
 import { BARE_TAG_RESERVE, tagFirstRow } from "./heading-tag";
 import { headingShowedSubject } from "./heading-coverage";
 import type { CompactSummaryProvider } from "../tools/compact-summary";
-import {
-  previewExpandedCall,
-  previewExpandedResult,
-  unwrapPreviewExpanded,
-} from "./preview-expanded";
-import {
-  Container,
-  type Component,
-  type TuiMouseEvent,
-  type TuiMouseEventResult,
-} from "@earendil-works/pi-tui";
+import { previewExpandedSlot, unwrapPreviewExpanded } from "./preview-expanded";
+import { Container, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import {
   borderState,
   type BorderedToolCall,
@@ -31,19 +17,11 @@ import {
   renderWithBorderSlot,
   shouldRenderBorderResultSeparately,
 } from "./bordered-tool-call";
-import {
-  renderTimedResultFooter,
-  updateToolCallTiming,
-  withLastComponent,
-  type ToolTimingCadence,
-  type ToolTimingDecoration,
-} from "./tool-timing";
+import { renderTimedResultFooter, updateToolCallTiming, withLastComponent, type ToolTimingCadence, type ToolTimingDecoration } from "./tool-timing";
 import type { ToolCallBackgroundMode, ToolCallCollapsedStyle } from "../config/schema";
 import { codePreviewSettings } from "../config/state";
 
-export type ShellRenderBody<TArgs, TState> = (
-  context: ToolRenderContext<TState, TArgs>,
-) => Component;
+export type ShellRenderBody<TArgs, TState> = (context: ToolRenderContext<TState, TArgs>) => Component;
 
 export interface CodePreviewToolShell<TArgs, TDetails, TState extends object> {
   renderShell: "default" | "self";
@@ -90,22 +68,17 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
         const current = withLastComponent(latest, unwrapPreviewExpanded(latest.lastComponent));
         const original = renderWithPreviewIssues(frames, body, summary, current, theme, closing);
         if (!current.expanded || !content) return original;
-        const input = { frames, provider: summary, context: current, theme, original, content };
         const title = compact.previewTitle ?? compact.name;
-        return previewExpandedCall({ ...input, title, heading: body });
+        return previewExpandedSlot(frames, summary, current, theme, original, content, body, { name: "call", title });
       };
       if (mode !== "border") {
         // A collapsed body's hidden-content hint names the heading's tag rather than drawing a row.
-        const component = context.expanded
-          ? render(context)
-          : renderWithBorderSlot(borderState(context), "call", () => render(context));
+        const component = context.expanded ? render(context) : renderWithBorderSlot(borderState(context), "call", () => render(context));
         updateToolCallTiming(context, { ...timing, animate: animateProgress, formatLabel: false });
         return component;
       }
       const state = borderState(context);
-      const callComponent = renderWithBorderSlot(state, "call", () =>
-        render(withLastComponent(context, state.codePreviewBorderCallComponent)),
-      );
+      const callComponent = renderWithBorderSlot(state, "call", () => render(withLastComponent(context, state.codePreviewBorderCallComponent)));
       const label = updateToolCallTiming(context, timing)?.label;
       state.codePreviewBorderCallComponent = callComponent;
       state.codePreviewBorderLastCallExecutionStarted = context.executionStarted;
@@ -121,30 +94,19 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
         const current = withLastComponent(latest, prior);
         const original = body(current);
         if (!current.expanded || !content) return original;
-        const input = { frames, provider: summary, context: current, theme, original, content };
-        return previewExpandedResult({ ...input, timing: expandedTiming, collapsed: body });
+        return previewExpandedSlot(frames, summary, current, theme, original, content, body, { name: "result", timing: expandedTiming });
       };
       // Expanded composition draws its own timing line at the body column.
       const footer = context.expanded && content ? undefined : label;
       if (mode !== "border")
         return renderWithBorderSlot(borderState(context), "result", () =>
-          renderTimedResultFooter(
-            context,
-            theme,
-            (latest) => tag.recordResult(latest, render(latest)),
-            footer,
-            tag.result(context, theme),
-          ),
+          renderTimedResultFooter(context, theme, (latest) => tag.recordResult(latest, render(latest)), footer, tag.result(context, theme)),
         );
       const state = borderState(context);
-      const resultComponent = renderWithBorderSlot(state, "result", () =>
-        render(withLastComponent(context, state.codePreviewBorderResultComponent)),
-      );
+      const resultComponent = renderWithBorderSlot(state, "result", () => render(withLastComponent(context, state.codePreviewBorderResultComponent)));
       state.codePreviewBorderResultComponent = resultComponent;
       tag.border(frameBorderShell(context, theme, label), context);
-      return shouldRenderBorderResultSeparately(state, context.isPartial)
-        ? resultComponent
-        : new Container();
+      return shouldRenderBorderResultSeparately(state, context.isPartial) ? resultComponent : new Container();
     },
   };
   return selfShell && shell.renderShell === "default" ? withSelfBackground(shell) : shell;
@@ -154,9 +116,8 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
 const collapsedCallRows = new WeakMap<WeakKey, readonly string[]>();
 
 /**
- * A collapsed result body, which the call slot draws first to decide the row's tag. The result
- * slot, drawn next in the same frame, takes those rows rather than drawing the body again; any
- * later draw draws afresh.
+ * A collapsed result body, which the call slot draws first to decide the row's tag. The result slot, drawn next in the same frame, takes those rows rather than
+ * drawing the body again; any later draw draws afresh.
  */
 class CollapsedResultBody implements Component {
   readonly body: Component;
@@ -201,22 +162,16 @@ const unwrapCollapsedResult = (component: Component | undefined): Component | un
 const collapsedResultBodies = new WeakMap<WeakKey, CollapsedResultBody>();
 
 /**
- * The shell's expansion tag for a collapsed preview row, `▸ label` or a bare `▸` on the heading's
- * first row: the label a body's hidden-content hint recorded, else the summary's `expandLabel` or
- * what expansion would reveal, unless a row already drew an affordance. The call slot decides it
- * from the rows both slots draw, so a row with a result still shows it on its heading; only a call
- * that draws nothing leaves the tag to its result's first row. Bordered rows label their bottom
- * corner instead.
+ * The shell's expansion tag for a collapsed preview row, `▸ label` or a bare `▸` on the heading's first row: the label a body's hidden-content hint recorded,
+ * else the summary's `expandLabel` or what expansion would reveal, unless a row already drew an affordance. The call slot decides it from the rows both slots
+ * draw, so a row with a result still shows it on its heading; only a call that draws nothing leaves the tag to its result's first row. Bordered rows label
+ * their bottom corner instead.
  */
 function previewHeadingTag<TArgs, TDetails, TState extends object>(
   frames: PreviewFrames<TArgs, TDetails, TState>,
   provider: CompactSummaryProvider<TArgs, TDetails, TState>,
 ) {
-  const label = (
-    context: ToolRenderContext<TState, TArgs>,
-    above: readonly string[],
-    result: readonly string[] | undefined,
-  ): string | undefined => {
+  const label = (context: ToolRenderContext<TState, TArgs>, above: readonly string[], result: readonly string[] | undefined): string | undefined => {
     if (context.expanded) return undefined;
     const hinted = recordedExpandLabel(borderState(context));
     if (hinted !== undefined) return hinted;
@@ -233,10 +188,7 @@ function previewHeadingTag<TArgs, TDetails, TState extends object>(
       const { state } = context;
       return (width) => {
         const current = frames.latestFor(state);
-        const peekResult = () =>
-          current && frames.currentResult(current)
-            ? (collapsedResultBodies.get(state)?.peek(width) ?? [])
-            : undefined;
+        const peekResult = () => (current && frames.currentResult(current) ? (collapsedResultBodies.get(state)?.peek(width) ?? []) : undefined);
         const coverage = headingShowedSubject(state);
         const peeked = peekResult();
         // The heading first keeps room for the tag the result alone calls for; rows that then
@@ -252,18 +204,12 @@ function previewHeadingTag<TArgs, TDetails, TState extends object>(
             const result = headingShowedSubject(state) === coverage ? peeked : peekResult();
             if (!current || !drawsRows(rows)) return { rows, reserve };
             const tag = label(current, [...rows, ...(result ?? [])], result);
-            return {
-              rows: tagFirstRow(rows, tag, theme, width),
-              reserve: tag === undefined ? 0 : BARE_TAG_RESERVE,
-            };
+            return { rows: tagFirstRow(rows, tag, theme, width), reserve: tag === undefined ? 0 : BARE_TAG_RESERVE };
           },
         };
       };
     },
-    result: (
-      context: ToolRenderContext<TState, TArgs>,
-      theme: Theme,
-    ): ToolTimingDecoration | undefined => {
+    result: (context: ToolRenderContext<TState, TArgs>, theme: Theme): ToolTimingDecoration | undefined => {
       if (context.expanded) return undefined;
       const { state } = context;
       return (rows, body, width) => {

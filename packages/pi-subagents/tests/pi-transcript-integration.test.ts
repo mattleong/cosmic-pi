@@ -1,20 +1,10 @@
-import {
-  fauxAssistantMessage,
-  fauxToolCall,
-  getCurrentSystemPrompt,
-  getCurrentTools,
-} from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import * as Effect from "effect/Effect";
 import { Type } from "typebox";
 import { describe, expect, it } from "@effect/vitest";
 import { temporaryDirectory } from "pi-cosmic-core/testing";
-import {
-  fauxModels,
-  quietLoader,
-  quietSettings,
-  scopedPrintSession,
-} from "pi-cosmic-core/testing/sdk";
+import { fauxModels, quietLoader, quietSettings, scopedPrintSession } from "pi-cosmic-core/testing/sdk";
 import { childToolPolicy, createForkedSession } from "../src/boundary/child-process.ts";
 import { backendLaunch } from "./fixtures/backend-launch.ts";
 import * as Str from "effect/String";
@@ -64,18 +54,13 @@ describe("installed Pi transcript reconstruction", () => {
                   parameters: Type.Object({}),
                   execute() {
                     executed.push(name);
-                    return Promise.resolve({
-                      content: [{ type: "text" as const, text: name }],
-                      details: {},
-                    });
+                    return Promise.resolve({ content: [{ type: "text" as const, text: name }], details: {} });
                   },
                 });
               pi.on("before_agent_start", (event) => {
                 if (event.messageType !== "user") return;
-                if (event.prompt === "use alpha")
-                  event.systemPromptOptions.selectedTools = ["child_alpha"];
-                if (event.prompt === "switch to beta")
-                  event.systemPromptOptions.selectedTools = ["child_beta"];
+                if (event.prompt === "use alpha") event.systemPromptOptions.selectedTools = ["child_alpha"];
+                if (event.prompt === "switch to beta") event.systemPromptOptions.selectedTools = ["child_beta"];
               });
             },
           ],
@@ -95,30 +80,21 @@ describe("installed Pi transcript reconstruction", () => {
           (context) => {
             expect(getCurrentSystemPrompt(context.messages)).toContain("child-only instruction");
             expect(getCurrentSystemPrompt(context.messages)).not.toContain("parent-only");
-            expect(Arr.map(getCurrentTools(context.messages), (tool) => tool.name)).toEqual([
-              "child_alpha",
-              "child_beta",
-            ]);
+            expect(Arr.map(getCurrentTools(context.messages), (tool) => tool.name)).toEqual(["child_alpha", "child_beta"]);
             return fauxAssistantMessage("both ready");
           },
           (context) => {
-            expect(Arr.map(getCurrentTools(context.messages), (tool) => tool.name)).toEqual([
-              "child_alpha",
-            ]);
+            expect(Arr.map(getCurrentTools(context.messages), (tool) => tool.name)).toEqual(["child_alpha"]);
             return fauxAssistantMessage(fauxToolCall("child_alpha", {}), { stopReason: "toolUse" });
           },
           fauxAssistantMessage("alpha done"),
           (context) => {
-            expect(Arr.map(getCurrentTools(context.messages), (tool) => tool.name)).toEqual([
-              "child_beta",
-            ]);
+            expect(Arr.map(getCurrentTools(context.messages), (tool) => tool.name)).toEqual(["child_beta"]);
             return fauxAssistantMessage(fauxToolCall("child_beta", {}), { stopReason: "toolUse" });
           },
           fauxAssistantMessage("beta done"),
           (context) => {
-            expect(Arr.map(getCurrentTools(context.messages), (tool) => tool.name)).toEqual([
-              "child_alpha",
-            ]);
+            expect(Arr.map(getCurrentTools(context.messages), (tool) => tool.name)).toEqual(["child_alpha"]);
             return fauxAssistantMessage(fauxToolCall("child_alpha", {}), { stopReason: "toolUse" });
           },
           fauxAssistantMessage("alpha restored"),
@@ -128,11 +104,7 @@ describe("installed Pi transcript reconstruction", () => {
         const alphaLeaf = session.sessionManager.getLeafId()!;
         yield* Effect.promise(() => session.prompt("switch to beta"));
         expect(Arr.map(session.agent.state.tools, (tool) => tool.name)).toEqual(["child_beta"]);
-        expect(
-          yield* Effect.promise(() => session.navigateTree(alphaLeaf, { summarize: false })),
-        ).toMatchObject({
-          cancelled: false,
-        });
+        expect(yield* Effect.promise(() => session.navigateTree(alphaLeaf, { summarize: false }))).toMatchObject({ cancelled: false });
         expect(Arr.map(session.agent.state.tools, (tool) => tool.name)).toEqual(["child_alpha"]);
         yield* Effect.promise(() => session.prompt("use restored alpha"));
         expect(executed).toEqual(["child_alpha", "child_beta", "child_alpha"]);

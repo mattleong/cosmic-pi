@@ -12,21 +12,13 @@ const ImageToolResultSchema = Schema.Struct({
   version: Schema.Literal(1),
   tool: Schema.Literal("openai_image"),
   ...detailFields,
-  image: Schema.Struct({
-    type: Schema.Literal("image"),
-    data: Schema.String,
-    mimeType: Schema.String,
-  }),
+  image: Schema.Struct({ type: Schema.Literal("image"), data: Schema.String, mimeType: Schema.String }),
 });
 
 export const IMAGE_OUTPUT_SCHEMA = toPiToolOutputSchema(ImageToolResultSchema);
-const encode = Schema.encodeExit(Schema.toCodecJson(ImageToolResultSchema), {
-  errors: "first",
-  onExcessProperty: "error",
-});
+const encode = Schema.encodeExit(Schema.toCodecJson(ImageToolResultSchema), { errors: "first", onExcessProperty: "error" });
 
-export const imageDetails = ({ data: _data, ...details }: CodexImageResult): CodexImageDetails =>
-  details;
+export const imageDetails = ({ data: _data, ...details }: CodexImageResult): CodexImageDetails => details;
 
 const structuredImageResult = (result: CodexImageResult): Schema.Json | undefined => {
   const encoded = encode({
@@ -53,13 +45,7 @@ export const imageToolResult = (result: CodexImageResult): AgentToolResult<Codex
   const text = imageResultText(result);
   return {
     content: [
-      {
-        type: "text",
-        text:
-          structuredContent === undefined
-            ? `Image result is unavailable; generation or saving may have completed\n${text}`
-            : text,
-      },
+      { type: "text", text: structuredContent === undefined ? `Image result is unavailable; generation or saving may have completed\n${text}` : text },
       { type: "image", data: result.data, mimeType: result.mimeType },
     ],
     details: imageDetails(result),

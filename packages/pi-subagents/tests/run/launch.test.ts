@@ -17,32 +17,17 @@ import {
   runViews,
   withService,
 } from "./fixtures/service-harness.ts";
-import {
-  SubagentNotFoundError,
-  SubagentCapacityError,
-  SubagentProcessError,
-} from "../../src/run/errors.ts";
+import { SubagentNotFoundError, SubagentCapacityError, SubagentProcessError } from "../../src/run/errors.ts";
 import * as Arr from "effect/Array";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
-const completeHistory = (
-  service: SubagentServiceContract,
-  fake: ReturnType<typeof fakeChildLayer>,
-  count: number,
-  prefix: string,
-  offset = 0,
-) =>
+const completeHistory = (service: SubagentServiceContract, fake: ReturnType<typeof fakeChildLayer>, count: number, prefix: string, offset = 0) =>
   Effect.gen(function* () {
     const ids: string[] = [];
     for (let index = 0; index < count; index += 1) {
       const run = yield* service.start(request({ name: `${prefix}-${index + 1}` }));
       ids.push(run.id);
-      yield* completeLocalRun(
-        service,
-        fake.controls[index + offset]!,
-        run.id,
-        `Report ${index + 1}`,
-      );
+      yield* completeLocalRun(service, fake.controls[index + offset]!, run.id, `Report ${index + 1}`);
     }
     return ids;
   });
@@ -88,53 +73,39 @@ describe("SubagentService", () => {
         { concurrency: "unbounded" },
       );
       expect(new Set(Arr.map(runs, (run) => run.id)).size).toBe(12);
-      expect(new Set(Arr.map(runs, (run) => run.name))).toEqual(
-        new Set(Arr.makeBy(12, (index) => `subagent-${index + 1}`)),
-      );
+      expect(new Set(Arr.map(runs, (run) => run.name))).toEqual(new Set(Arr.makeBy(12, (index) => `subagent-${index + 1}`)));
     });
   });
 
-  it.effect(
-    "keeps direct-child capacity reserved until terminal process cleanup is confirmed",
-    () => {
-      const { fake, projections, layer } = localServiceFixture();
-      return withService(layer, function* (service) {
-        const runs: SubagentRunView[] = [];
-        for (let index = 0; index < 12; index += 1)
-          runs.push(yield* service.start(request({ name: `active-${index + 1}` })));
-        expect(fake.controls).toHaveLength(12);
+  it.effect("keeps direct-child capacity reserved until terminal process cleanup is confirmed", () => {
+    const { fake, projections, layer } = localServiceFixture();
+    return withService(layer, function* (service) {
+      const runs: SubagentRunView[] = [];
+      for (let index = 0; index < 12; index += 1) runs.push(yield* service.start(request({ name: `active-${index + 1}` })));
+      expect(fake.controls).toHaveLength(12);
 
-        const activeSaturation = yield* service
-          .start(request({ name: "thirteenth-active" }))
-          .pipe(Effect.flip);
-        expect(activeSaturation).toBeInstanceOf(SubagentCapacityError);
-        expect(activeSaturation).toMatchObject({ limit: 12 });
-        expect(activeSaturation.message).toContain("Stop an active run");
-        expect(fake.controls).toHaveLength(12);
+      const activeSaturation = yield* service.start(request({ name: "thirteenth-active" })).pipe(Effect.flip);
+      expect(activeSaturation).toBeInstanceOf(SubagentCapacityError);
+      expect(activeSaturation).toMatchObject({ limit: 12 });
+      expect(activeSaturation.message).toContain("Stop an active run");
+      expect(fake.controls).toHaveLength(12);
 
-        const cleanupGate = yield* Deferred.make<void>();
-        fake.controls[0]?.gateRelease(cleanupGate);
-        fake.controls[0]?.settle();
-        yield* yieldUntil(
-          () => latestProjectedRun(projections, runs[0]!.id)?.state === "completed",
-        );
-        const blockedDuringCleanup = yield* service
-          .start(request({ name: "blocked-during-cleanup" }))
-          .pipe(Effect.flip);
-        expect(blockedDuringCleanup).toBeInstanceOf(SubagentCapacityError);
-        expect(blockedDuringCleanup).toMatchObject({ limit: 12 });
-        expect(fake.controls).toHaveLength(12);
+      const cleanupGate = yield* Deferred.make<void>();
+      fake.controls[0]?.gateRelease(cleanupGate);
+      fake.controls[0]?.settle();
+      yield* yieldUntil(() => latestProjectedRun(projections, runs[0]!.id)?.state === "completed");
+      const blockedDuringCleanup = yield* service.start(request({ name: "blocked-during-cleanup" })).pipe(Effect.flip);
+      expect(blockedDuringCleanup).toBeInstanceOf(SubagentCapacityError);
+      expect(blockedDuringCleanup).toMatchObject({ limit: 12 });
+      expect(fake.controls).toHaveLength(12);
 
-        yield* Deferred.succeed(cleanupGate, undefined);
-        yield* yieldUntil(() => fake.controls[0]?.released() === 1);
-        const admittedAfterCleanup = yield* service.start(
-          request({ name: "admitted-after-cleanup" }),
-        );
-        expect(admittedAfterCleanup.state).toBe("running");
-        expect(fake.controls).toHaveLength(13);
-      });
-    },
-  );
+      yield* Deferred.succeed(cleanupGate, undefined);
+      yield* yieldUntil(() => fake.controls[0]?.released() === 1);
+      const admittedAfterCleanup = yield* service.start(request({ name: "admitted-after-cleanup" }));
+      expect(admittedAfterCleanup.state).toBe("running");
+      expect(fake.controls).toHaveLength(13);
+    });
+  });
 
   it.effect("keeps the evicted record registered and admits nothing when reclaim fails", () => {
     let reclaimFails = true;
@@ -184,8 +155,7 @@ describe("SubagentService", () => {
     });
     const { layer } = localServiceFixture({}, fake);
     return withService(layer, function* (service) {
-      for (let index = 0; index < 10; index += 1)
-        yield* service.start(request({ name: `active-before-eviction-${index + 1}` }));
+      for (let index = 0; index < 10; index += 1) yield* service.start(request({ name: `active-before-eviction-${index + 1}` }));
       yield* completeHistory(service, fake, 50, "candidate", 10);
       yield* TestClock.adjust("100 millis");
       gate = yield* Deferred.make<void>();
@@ -209,21 +179,15 @@ describe("Pi model confirmation", () => {
   it.effect("fails a start when Pi selects a different model than the route requires", () => {
     const { layer } = localServiceFixture();
     return withService(layer, function* (service) {
-      expect(
-        yield* service.start(request({ model: "openai-codex/gpt-6-luna" })).pipe(Effect.flip),
-      ).toMatchObject({ code: "pi_model_mismatch" });
-      expect((yield* service.start(request({ model: "openai-codex/gpt-5.6-sol@1m" }))).state).toBe(
-        "running",
-      );
+      expect(yield* service.start(request({ model: "openai-codex/gpt-6-luna" })).pipe(Effect.flip)).toMatchObject({ code: "pi_model_mismatch" });
+      expect((yield* service.start(request({ model: "openai-codex/gpt-5.6-sol@1m" }))).state).toBe("running");
     });
   });
 
   it.effect("keeps the failure's own message, without stack frames, as the run's error", () => {
     const { layer } = localServiceFixture();
     return withService(layer, function* (service) {
-      const failure = yield* service
-        .start(request({ model: "openai-codex/gpt-6-luna" }))
-        .pipe(Effect.flip);
+      const failure = yield* service.start(request({ model: "openai-codex/gpt-6-luna" })).pipe(Effect.flip);
       const [run] = yield* runViews(service);
       expect(run).toMatchObject({ state: "failed", error: failure.message });
       expect(run?.error).not.toMatch(/\n\s*at\s|node_modules|file:\/\//u);

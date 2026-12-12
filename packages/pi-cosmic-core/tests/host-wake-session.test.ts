@@ -1,8 +1,4 @@
-import {
-  fauxAssistantMessage,
-  type FauxResponseFactory,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, type FauxResponseFactory, type TranscriptContext } from "@earendil-works/pi-ai";
 import {
   type AgentSession,
   createAgentSessionFromServices,
@@ -17,12 +13,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import { registerSessionWake, type SessionWakeDelivery } from "../src/host-wake.ts";
 import { temporaryDirectory } from "../src/testing/ipc-child.ts";
-import {
-  fauxModels,
-  fauxPrintSession,
-  QUIET_RESOURCES,
-  quietSettings,
-} from "../src/testing/sdk-session.ts";
+import { fauxModels, fauxPrintSession, QUIET_RESOURCES, quietSettings } from "../src/testing/sdk-session.ts";
 import { eventLoopTurn, macrotask, step } from "../src/testing/steps.ts";
 
 type Sender = "first" | "second";
@@ -48,10 +39,7 @@ const wakeOwner =
     });
     senders.set(sender, () =>
       wake.deliver((startTurn) => {
-        pi.sendMessage(
-          { customType, content: noticeText(sender), display: true },
-          { triggerTurn: startTurn },
-        );
+        pi.sendMessage({ customType, content: noticeText(sender), display: true }, { triggerTurn: startTurn });
         return true;
       }),
     );
@@ -71,9 +59,7 @@ interface WakeSessionExtensions {
 }
 
 /** Two extensions in one print-mode session, each owning its own wake and notice type. */
-const twoWakeSession = Effect.fn("twoWakeSession")(function* (
-  extensions: WakeSessionExtensions = {},
-) {
+const twoWakeSession = Effect.fn("twoWakeSession")(function* (extensions: WakeSessionExtensions = {}) {
   const bound: SessionSlot = {};
   const senders: Senders = new Map();
   const send = (sender: Sender) => deliverFrom(senders, sender);
@@ -229,12 +215,7 @@ describe("session wake with two extensions in a real Pi session", () => {
       expect(dispositions).toHaveLength(1);
       expect(dispositions[0]).not.toBe("woken");
       expect(test.fake.getPendingResponseCount()).toBe(1);
-      expect(
-        Arr.some(
-          test.session.messages,
-          (message) => message.role === "custom" && message.content === noticeText("first"),
-        ),
-      ).toBe(true);
+      expect(Arr.some(test.session.messages, (message) => message.role === "custom" && message.content === noticeText("first"))).toBe(true);
     }),
   );
 });
@@ -268,11 +249,7 @@ describe("session wake while Pi replaces the session", () => {
           agentDir: options.agentDir,
           modelRuntime: models,
           settingsManager: settings,
-          resourceLoaderOptions: {
-            ...QUIET_RESOURCES,
-            noExtensions: true,
-            extensionFactories: [slowShutdown, wakeOwner("first", bound, senders)],
-          },
+          resourceLoaderOptions: { ...QUIET_RESOURCES, noExtensions: true, extensionFactories: [slowShutdown, wakeOwner("first", bound, senders)] },
         }).then((services) =>
           createAgentSessionFromServices({
             services,
@@ -282,21 +259,12 @@ describe("session wake while Pi replaces the session", () => {
           }).then((created) => ({ ...created, services, diagnostics: services.diagnostics })),
         );
       const runtime = yield* Effect.acquireRelease(
-        step(() =>
-          createAgentSessionRuntime(createRuntime, {
-            cwd: directory,
-            agentDir: directory,
-            sessionManager: SessionManager.inMemory(directory),
-          }),
-        ),
+        step(() => createAgentSessionRuntime(createRuntime, { cwd: directory, agentDir: directory, sessionManager: SessionManager.inMemory(directory) })),
         (created) => step(() => created.dispose()),
       );
       yield* step(() => runtime.session.bindExtensions({ mode: "print" }));
       bound.session = runtime.session;
-      fake.setResponses([
-        fauxAssistantMessage("Done."),
-        fauxAssistantMessage("The closing session must not start this turn."),
-      ]);
+      fake.setResponses([fauxAssistantMessage("Done."), fauxAssistantMessage("The closing session must not start this turn.")]);
       yield* step(() => runtime.session.prompt("Start the task."));
 
       yield* step(() => runtime.newSession());

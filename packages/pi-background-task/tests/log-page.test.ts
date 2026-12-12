@@ -14,19 +14,14 @@ const LINES = BACKGROUND_LOG_BOUNDS.recentOutputLines;
 
 const lineCount = (text: string) => Str.split(Fn.pipe(text, Str.replace(/\n$/u, "")), "\n").length;
 
-const recentOf = (buffer: LogBuffer) =>
-  recentOutput(
-    readLogBuffer(ID, buffer, "running", { tailLines: BACKGROUND_LOG_BOUNDS.recentOutputLines }),
-  );
+const recentOf = (buffer: LogBuffer) => recentOutput(readLogBuffer(ID, buffer, "running", { tailLines: BACKGROUND_LOG_BOUNDS.recentOutputLines }));
 
 describe("recent output", () => {
   it("keeps as many whole newest lines as fit, however output was split into events", () => {
     const buffer = new LogBuffer();
     // Long lines with blank ones between them, written in one large chunk and then a small one;
     // twenty of them are more than the byte budget.
-    const lines = Arr.makeBy(60, (index) =>
-      index % 3 === 2 ? "\n" : `L${index} ${Fn.pipe("x", Str.repeat(316))}\n`,
-    );
+    const lines = Arr.makeBy(60, (index) => (index % 3 === 2 ? "\n" : `L${index} ${Fn.pipe("x", Str.repeat(316))}\n`));
     buffer.append("stdout", Arr.join(lines.slice(0, -1), ""), 1, 1024 * 1024);
     buffer.append("stdout", lines.at(-1) ?? "", 2, 1024 * 1024);
     const recent = recentOf(buffer);
@@ -34,8 +29,7 @@ describe("recent output", () => {
     expect(utf8ByteLength(recent)).toBeGreaterThan(BUDGET - 330);
     expect(recent).toContain(`L58 ${Fn.pipe("x", Str.repeat(316))}\n\n`);
     // Every kept line is whole.
-    for (const line of Str.split(Fn.pipe(recent, Str.replace(/\n$/u, "")), "\n"))
-      expect(line === "" || /^L\d+ x{316}$/u.test(line)).toBe(true);
+    for (const line of Str.split(Fn.pipe(recent, Str.replace(/\n$/u, "")), "\n")) expect(line === "" || /^L\d+ x{316}$/u.test(line)).toBe(true);
   });
 
   it("keeps at most its line count and labels stderr lines", () => {
@@ -72,10 +66,7 @@ describe("recent output", () => {
 describe("log pages", () => {
   it("shortens a single oversized event that starts with a line break", () => {
     const text = `\n${Fn.pipe("y", Str.repeat(200))}\nlast\n`;
-    const page = pageLogSlice(taskLogSlice(ID, "running", [{ stream: "stdout", text }]), "tail", {
-      maxBytes: 100,
-      maxLines: Number.POSITIVE_INFINITY,
-    });
+    const page = pageLogSlice(taskLogSlice(ID, "running", [{ stream: "stdout", text }]), "tail", { maxBytes: 100, maxLines: Number.POSITIVE_INFINITY });
     expect(utf8ByteLength(page.output)).toBeLessThanOrEqual(100);
     expect(page.output).toMatch(/last\n$/u);
     expect(page.cut).toBeDefined();

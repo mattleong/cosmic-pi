@@ -35,10 +35,7 @@ const ToolCallId = Schema.String.check(Schema.isMinLength(1));
 
 /** The child events the transcript draws, as Pi's interactive mode reads them from its own run. */
 const TranscriptEventSchema = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literals(["message_start", "message_update", "message_end"]),
-    message: Schema.Json,
-  }),
+  Schema.Struct({ type: Schema.Literals(["message_start", "message_update", "message_end"]), message: Schema.Json }),
   Schema.Struct({
     type: Schema.Literal("tool_execution_start"),
     toolCallId: ToolCallId,
@@ -47,11 +44,7 @@ const TranscriptEventSchema = Schema.Union([
     /** Set on a call a codemode script made, which its parent's row shows. */
     parentToolCallId: Schema.optional(Schema.String),
   }),
-  Schema.Struct({
-    type: Schema.Literal("tool_execution_update"),
-    toolCallId: ToolCallId,
-    partialResult: ToolResultSchema,
-  }),
+  Schema.Struct({ type: Schema.Literal("tool_execution_update"), toolCallId: ToolCallId, partialResult: ToolResultSchema }),
   Schema.Struct({
     type: Schema.Literal("tool_execution_end"),
     toolCallId: ToolCallId,
@@ -85,9 +78,8 @@ interface Expandable {
 }
 
 /**
- * A run's conversation as rows, built from Pi's own message and tool components the way its
- * interactive mode builds its transcript, so a subagent's session reads like a session opened
- * natively. It holds presentation state only: the snapshot and events come from the run's owner.
+ * A run's conversation as rows, built from Pi's own message and tool components the way its interactive mode builds its transcript, so a subagent's session
+ * reads like a session opened natively. It holds presentation state only: the snapshot and events come from the run's owner.
  */
 export class SessionTranscript {
   private readonly rows = new Container();
@@ -151,8 +143,8 @@ export class SessionTranscript {
   }
 
   /**
-   * Replaces every row with the conversation so far. In a `live` conversation, a call without a
-   * result is running: its start came before the snapshot, so no event will say so.
+   * Replaces every row with the conversation so far. In a `live` conversation, a call without a result is running: its start came before the snapshot, so no
+   * event will say so.
    */
   reset(messages: ReadonlyArray<TranscriptMessage>, live: boolean): void {
     this.rows.clear();
@@ -174,8 +166,8 @@ export class SessionTranscript {
   }
 
   /**
-   * Applies one child event. Returns `stale` when the conversation changed in a way the events
-   * don't carry, such as a compaction, so the owner should take a new snapshot.
+   * Applies one child event. Returns `stale` when the conversation changed in a way the events don't carry, such as a compaction, so the owner should take a
+   * new snapshot.
    */
   apply(value: Schema.Json): "applied" | "stale" {
     const event = decodeTranscriptEvent(value);
@@ -203,21 +195,15 @@ export class SessionTranscript {
         }
         case "tool_execution_start": {
           if (event.parentToolCallId !== undefined) break;
-          const row =
-            this.pendingTools.get(event.toolCallId) ??
-            this.addTool(event.toolCallId, event.toolName, event.args);
+          const row = this.pendingTools.get(event.toolCallId) ?? this.addTool(event.toolCallId, event.toolName, event.args);
           row.markExecutionStarted();
           break;
         }
         case "tool_execution_update":
-          this.pendingTools
-            .get(event.toolCallId)
-            ?.updateResult(rowResult(event.partialResult, false), true);
+          this.pendingTools.get(event.toolCallId)?.updateResult(rowResult(event.partialResult, false), true);
           break;
         case "tool_execution_end":
-          this.pendingTools
-            .get(event.toolCallId)
-            ?.updateResult(rowResult(event.result, event.isError, event.durationMs));
+          this.pendingTools.get(event.toolCallId)?.updateResult(rowResult(event.result, event.isError, event.durationMs));
           this.pendingTools.delete(event.toolCallId);
       }
     });
@@ -230,10 +216,7 @@ export class SessionTranscript {
     invokeHostCallback(draw, undefined);
   }
 
-  private applyMessage(
-    phase: "message_start" | "message_update" | "message_end",
-    message: TranscriptMessage,
-  ): void {
+  private applyMessage(phase: "message_start" | "message_update" | "message_end", message: TranscriptMessage): void {
     if (message.role !== "assistant") {
       // A tool result arrives with its tool's end, and a saved message was drawn when it started.
       if (phase === "message_start" && message.role !== "toolResult") this.addSaved(message);
@@ -257,8 +240,7 @@ export class SessionTranscript {
       for (const tool of this.pendingTools.values()) tool.setArgsComplete();
       return;
     }
-    for (const tool of this.pendingTools.values())
-      tool.updateResult({ content: [{ type: "text", text: failure }], isError: true });
+    for (const tool of this.pendingTools.values()) tool.updateResult({ content: [{ type: "text", text: failure }], isError: true });
     this.pendingTools.clear();
   }
 
@@ -309,11 +291,7 @@ export class SessionTranscript {
         break;
       case "custom": {
         if (!message.display) break;
-        const row = new CustomMessageComponent(
-          message,
-          this.options.messageRenderer(message.customType),
-          getMarkdownTheme(),
-        );
+        const row = new CustomMessageComponent(message, this.options.messageRenderer(message.customType), getMarkdownTheme());
         this.track(row);
         this.rows.addChild(row);
         break;
@@ -367,7 +345,6 @@ export class SessionTranscript {
 /** What an assistant message that didn't finish says on its pending tool rows, as Pi words it. */
 const assistantFailure = (message: AssistantMessage): string | undefined => {
   if (message.stopReason === "aborted") return "Operation aborted";
-  if (message.stopReason === "error")
-    return Str.isNonEmpty(message.errorMessage ?? "") ? message.errorMessage : "Error";
+  if (message.stopReason === "error") return Str.isNonEmpty(message.errorMessage ?? "") ? message.errorMessage : "Error";
   return undefined;
 };

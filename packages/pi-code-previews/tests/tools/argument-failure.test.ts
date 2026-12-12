@@ -3,16 +3,8 @@ import { Text } from "@earendil-works/pi-tui";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { piArgumentRejection } from "pi-cosmic-core/testing/sdk";
 import { beforeEach, describe, expect, test } from "vitest";
-import {
-  applyPresentationSettings,
-  createToolPresentationHarness,
-  issueMessageStyleProblems,
-  renderContextFixture,
-} from "../../testing";
-import {
-  projectBuiltinCompactSummary,
-  type BuiltinCompactProjectionInput,
-} from "../../src/tools/builtin-projection";
+import { applyPresentationSettings, createToolPresentationHarness, issueMessageStyleProblems, renderContextFixture } from "../../testing";
+import { projectBuiltinCompactSummary, type BuiltinCompactProjectionInput } from "../../src/tools/builtin-projection";
 import { CORE_CODE_PREVIEW_TOOLS as builtins } from "../../src/tools/names";
 import type { BuiltinCompactTool } from "../../src/tools/builtin-subject";
 import type { CompactIssue } from "../../src/tools/compact-issues";
@@ -20,12 +12,7 @@ import { resolveCompactSummary } from "../../src/tools/compact-summary";
 import { withCodePreviewShell } from "../../src/tools/cooperative-tools";
 import { nativeToolSearchSummary } from "../../src/tools/native-tool-search-summary";
 import { nativeCall, scriptResult, settledSummary } from "../support/native-codemode";
-import {
-  builtinProjectionPolicy,
-  builtinRenderers,
-  stripAnsi,
-  textResult,
-} from "../support/render";
+import { builtinProjectionPolicy, builtinRenderers, stripAnsi, textResult } from "../support/render";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
@@ -35,44 +22,23 @@ import * as Str from "effect/String";
 const MALFORMED_JSON = '{"pattern":"TODO" "limit":5}';
 const piRejection = (argumentsText: string) => (name: string) =>
   piArgumentRejection(
-    {
-      name,
-      parameters: {
-        type: "object",
-        properties: { pattern: { type: "string" }, limit: { type: "number" } },
-        required: ["pattern"],
-      },
-    },
+    { name, parameters: { type: "object", properties: { pattern: { type: "string" }, limit: { type: "number" } }, required: ["pattern"] } },
     argumentsText,
   );
 const malformed = piRejection(MALFORMED_JSON);
 const notAnObject = piRejection('["TODO"]');
 const mismatched = piRejection('{"pattern":"TODO","limit":"many"}');
 const rejections = [malformed, notAnObject, mismatched];
-const projection: BuiltinCompactProjectionInput = {
-  ...builtinProjectionPolicy,
-  args: {},
-  result: undefined,
-  cwd: "/project",
-  isError: true,
-};
+const projection: BuiltinCompactProjectionInput = { ...builtinProjectionPolicy, args: {}, result: undefined, cwd: "/project", isError: true };
 const rejected = (tool: BuiltinCompactTool, value: string, args: Record<string, string> = {}) =>
   projectBuiltinCompactSummary(tool, { ...projection, args, result: textResult(value, {}) });
 
-const renderedLs = (
-  args: Record<string, string>,
-  result: AgentToolResult<unknown>,
-  durationMs: number | undefined,
-) =>
+const renderedLs = (args: Record<string, string>, result: AgentToolResult<unknown>, durationMs: number | undefined) =>
   Arr.map(
-    createToolPresentationHarness(builtinRenderers("ls", true)!, { width: 200 }).cycle(
-      args,
-      result,
-      {
-        states: [false, true],
-        overrides: () => ({ isError: true, isPartial: false, durationMs }),
-      },
-    ),
+    createToolPresentationHarness(builtinRenderers("ls", true)!, { width: 200 }).cycle(args, result, {
+      states: [false, true],
+      overrides: () => ({ isError: true, isPartial: false, durationMs }),
+    }),
     (frame) => stripAnsi(frame.text),
   );
 
@@ -97,22 +63,12 @@ describe("Pi argument rejections", () => {
         expectArgumentIssue(summary?.issues?.[0], value);
       }
     const args = { pattern: "TODO", limit: "many" };
-    const settled = projectBuiltinCompactSummary("grep", {
-      ...projection,
-      args,
-      isError: false,
-      result: textResult("No matches found", {}),
-    });
+    const settled = projectBuiltinCompactSummary("grep", { ...projection, args, isError: false, result: textResult("No matches found", {}) });
     expect(rejected("grep", mismatched("grep"), args)?.subject).toBe(settled?.subject);
   });
 
   test("the shared fallback and native producers classify rejections the same way", () => {
-    const fallback = resolveCompactSummary(
-      { subject: "work", outcome: "success" },
-      "settled",
-      true,
-      mismatched("work"),
-    );
+    const fallback = resolveCompactSummary({ subject: "work", outcome: "success" }, "settled", true, mismatched("work"));
     expect(fallback?.outcome).toBe("error");
     expectArgumentIssue(fallback?.issues?.[0], mismatched("work"));
     const search = nativeToolSearchSummary({
@@ -124,16 +80,9 @@ describe("Pi argument rejections", () => {
     expect(search?.outcome).toBe("error");
     expectArgumentIssue(search?.issues?.[0], malformed("tool_search"));
     const nested = settledSummary(
-      scriptResult(
-        "completed",
-        { calls: [nativeCall({ status: "error", error: mismatched("read") })] },
-        { type: "text", text: "done" },
-      ),
+      scriptResult("completed", { calls: [nativeCall({ status: "error", error: mismatched("read") })] }, { type: "text", text: "done" }),
     );
-    const child = findOrUndefined(
-      nested?.children?.entries[0]?.issues ?? [],
-      ({ severity }) => severity === "error",
-    );
+    const child = findOrUndefined(nested?.children?.entries[0]?.issues ?? [], ({ severity }) => severity === "error");
     expect(child?.message).toBe(rejected("read", mismatched("read"))?.issues?.[0]?.message);
   });
 
@@ -144,9 +93,7 @@ describe("Pi argument rejections", () => {
       applyPresentationSettings({ toolCallCollapsedStyle: style });
       // Pi records a duration only for a call that ran.
       expect(renderedLs({}, notFound, 12)).toEqual(renderedLs({ path: "." }, notFound, 12));
-      expect(renderedLs({}, rejection, undefined)).not.toEqual(
-        renderedLs({ path: "." }, rejection, undefined),
-      );
+      expect(renderedLs({}, rejection, undefined)).not.toEqual(renderedLs({ path: "." }, rejection, undefined));
     }
   });
 
@@ -159,43 +106,25 @@ describe("Pi argument rejections", () => {
         parameters: { type: "object", properties: {} },
         execute: () => Promise.resolve(textResult("unused", {})),
         renderCall: () => new Text("owned call", 0, 0),
-        renderResult: (result, { expanded }) =>
-          new Text(
-            expanded
-              ? (findOrUndefined(result.content, (part) => part.type === "text")?.text ?? "")
-              : "",
-            0,
-            0,
-          ),
+        renderResult: (result, { expanded }) => new Text(expanded ? (findOrUndefined(result.content, (part) => part.type === "text")?.text ?? "") : "", 0, 0),
       },
       { compactSummary: () => ({ subject: "owned", outcome: "success" }) },
     );
     for (const style of ["compact", "preview"] as const) {
       applyPresentationSettings({ toolCallCollapsedStyle: style });
-      const subjects = [
-        ...Arr.map(builtins, (tool) => [tool, builtinRenderers(tool, true)!] as const),
-        ["owned", fallback] as const,
-      ];
+      const subjects = [...Arr.map(builtins, (tool) => [tool, builtinRenderers(tool, true)!] as const), ["owned", fallback] as const];
       for (const [name, renderers] of subjects) {
         const value = malformed(name);
         const tool = createToolPresentationHarness(renderers, { width: 200 });
-        const [collapsed, expanded] = Arr.map(
-          tool.cycle({}, textResult(value, {}), {
-            states: [false, true],
-            overrides: () => ({ isError: true }),
-          }),
-          (frame) => stripAnsi(frame.text),
+        const [collapsed, expanded] = Arr.map(tool.cycle({}, textResult(value, {}), { states: [false, true], overrides: () => ({ isError: true }) }), (frame) =>
+          stripAnsi(frame.text),
         );
         expect(collapsed).not.toContain(`Invalid arguments for tool "${name}"`);
         expect(collapsed).not.toContain(MALFORMED_JSON);
         // The issue restates the rejection in words; Pi's diagnostic and the echoed arguments stay.
         const [rejection, echoed = ""] = Str.split(value, "\n\nReceived arguments:\n");
-        const diagnostic = Fn.pipe(
-          rejection,
-          Str.replace(/^Invalid arguments for tool "[^"]*": /u, ""),
-        );
-        for (const line of Arr.filter(Str.split(`${diagnostic}\n${echoed}`, "\n"), Str.isNonEmpty))
-          expect(expanded).toContain(Str.trim(line));
+        const diagnostic = Fn.pipe(rejection, Str.replace(/^Invalid arguments for tool "[^"]*": /u, ""));
+        for (const line of Arr.filter(Str.split(`${diagnostic}\n${echoed}`, "\n"), Str.isNonEmpty)) expect(expanded).toContain(Str.trim(line));
       }
     }
   });

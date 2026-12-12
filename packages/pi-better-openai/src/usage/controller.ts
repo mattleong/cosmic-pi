@@ -13,10 +13,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import { AgentDirectory } from "pi-cosmic-core/platform/agent-directory";
-import {
-  createSubscriptionRefresh,
-  recoverRefreshFailure,
-} from "pi-cosmic-core/coordination/subscription-refresh";
+import { createSubscriptionRefresh, recoverRefreshFailure } from "pi-cosmic-core/coordination/subscription-refresh";
 import { failureMessage } from "pi-cosmic-core/message-text";
 import { frozenProjection } from "pi-cosmic-core/projection";
 import { invokeHostCallback, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
@@ -27,12 +24,7 @@ import { type RefreshRequest } from "pi-cosmic-core/coordination/refresh-coordin
 import { getCodexCredentials } from "../auth/codex-auth.ts";
 import type { ResolvedConfig } from "../config/schema.ts";
 import { OpenAIConfigService } from "../config/store.ts";
-import {
-  formatUsageDetails,
-  formatUsageSnapshot,
-  requestCodexUsageWithCredentials,
-  type UsageSnapshot,
-} from "./format.ts";
+import { formatUsageDetails, formatUsageSnapshot, requestCodexUsageWithCredentials, type UsageSnapshot } from "./format.ts";
 import {
   HIDDEN_USAGE_STATUS_TEXT,
   hostModelKey,
@@ -59,28 +51,12 @@ interface UsageFailure {
 export type UsageFetchOutcome = Data.TaggedEnum<{
   Missing: Record<never, never>;
   Failure: UsageFailure;
-  Success: {
-    readonly snapshot: UsageSnapshot;
-    readonly accountId: string;
-    readonly tokenDigest: string;
-  };
+  Success: { readonly snapshot: UsageSnapshot; readonly accountId: string; readonly tokenDigest: string };
 }>;
 
 export const UsageFetchOutcome = Data.taggedEnum<UsageFetchOutcome>();
 
 const hostHasUi = (ctx: ExtensionContext): boolean => invokeHostCallback(() => ctx.hasUI, true);
-
-type RefreshValue = Data.TaggedEnum<{
-  Skipped: Record<never, never>;
-  Hidden: { readonly notify: boolean; readonly statusText: string };
-  Fetched: {
-    readonly outcome: UsageFetchOutcome;
-    readonly notify: boolean;
-    readonly fetchedAt: number;
-  };
-}>;
-
-const RefreshValue = Data.taggedEnum<RefreshValue>();
 
 export interface UsageRefreshControllerOptions {
   readonly context: MutableRef.MutableRef<ExtensionContext>;
@@ -89,81 +65,53 @@ export interface UsageRefreshControllerOptions {
   readonly canPublish?: (() => boolean) | undefined;
   readonly backgroundEnabled?: (() => boolean) | undefined;
   readonly initialConfig: ResolvedConfig;
-  readonly fetchOutcome: (
-    ctx: ExtensionContext,
-  ) => Effect.Effect<UsageFetchOutcome, never, JsonHttpClient>;
+  readonly fetchOutcome: (ctx: ExtensionContext) => Effect.Effect<UsageFetchOutcome, never, JsonHttpClient>;
 }
 
-export const makeUsageRefreshController = Effect.fn("UsageRefreshController.make")(function* (
-  options: UsageRefreshControllerOptions,
-) {
+export const makeUsageRefreshController = Effect.fn("UsageRefreshController.make")(function* (options: UsageRefreshControllerOptions) {
   const { context, projection, onChange } = options;
   // Refreshes run from polling and host callbacks, so capture HTTP and tracing at construction.
-  const dependencies = (yield* Effect.context<JsonHttpClient>()).pipe(
-    Context.pick(JsonHttpClient, Tracer.Tracer),
-  );
+  const dependencies = (yield* Effect.context<JsonHttpClient>()).pipe(Context.pick(JsonHttpClient, Tracer.Tracer));
   const path = yield* Path.Path;
-  const provideDependencies = <A, E2>(
-    effect: Effect.Effect<A, E2, JsonHttpClient>,
-  ): Effect.Effect<A, E2> => Effect.provideContext(effect, dependencies);
+  const provideDependencies = Effect.provideContext(dependencies);
   const agentDir = yield* AgentDirectory;
-  const authPath = path.join(agentDir, "auth.json");
   const state = yield* frozenProjection<UsageState, OpenAIProjection>(
-    { ...initialProjection(), config: options.initialConfig, authPath },
+    { ...initialProjection(), config: options.initialConfig, authPath: path.join(agentDir, "auth.json") },
     ({ tokenDigest: _, ...view }) => view,
     (published) => {
       if (options.canPublish?.() !== false) MutableRef.set(projection, published);
     },
   );
   const updateState = (f: (current: UsageState) => UsageState) =>
-    state
-      .transition((current) =>
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
+    Effect.orDie(
+      state.transition((current) =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
           const next = f(current);
-          const statusLine =
-            next.snapshot && next.config
-              ? formatUsageSnapshot(next.snapshot, next.config.usage, now)
-              : undefined;
+          const statusLine = next.snapshot && next.config ? formatUsageSnapshot(next.snapshot, next.config.usage, now) : undefined;
           const updated = { ...next, statusLine };
           return [updated, updated] as const;
         }),
-      )
-      .pipe(Effect.orDie);
+      ),
+    );
   const notifyHost = (operation: string, action: () => void) =>
     Effect.try(() => {
       if (options.canPublish?.() !== false) action();
-    }).pipe(
-      Effect.catch(() => Effect.logWarning(`${LOG_LABEL} UI recovery: ${operation}_failed.`)),
-    );
+    }).pipe(Effect.catch(() => Effect.logWarning(`${LOG_LABEL} UI recovery: ${operation}_failed.`)));
   const notifyChanged = notifyHost("render", onChange);
-  const notifyUser = (message: string, level: "info" | "warning") =>
-    notifyHost("notify", () => notifyAtHostBoundary(MutableRef.get(context), message, level));
+  const notifyUser = (message: string, level: "info" | "warning") => notifyHost("notify", () => notifyAtHostBoundary(MutableRef.get(context), message, level));
   const synchronize = (clearUsage: boolean, config?: ResolvedConfig) =>
-    updateState((current) =>
-      synchronizedProjection(
-        config === undefined ? current : { ...current, config },
-        MutableRef.get(context),
-        clearUsage,
-      ),
-    ).pipe(Effect.asVoid);
+    updateState((current) => synchronizedProjection(config === undefined ? current : { ...current, config }, MutableRef.get(context), clearUsage)).pipe(
+      Effect.asVoid,
+    );
   yield* synchronize(true);
 
   // A failed manual read always warns, even when the footer can keep a stale reading.
-  const installState = Effect.fnUntraced(function* (
-    next: (current: UsageState) => UsageState,
-    notify: boolean,
-  ) {
+  const installState = Effect.fnUntraced(function* (next: (current: UsageState) => UsageState, notify: boolean) {
     const latest = yield* updateState(next);
     yield* notifyChanged;
-    if (notify)
-      yield* notifyUser(latest.statusText, latest.error === undefined ? "info" : "warning");
+    if (notify) yield* notifyUser(latest.statusText, latest.error === undefined ? "info" : "warning");
   });
-  const fetchedState = (
-    current: UsageState,
-    outcome: UsageFetchOutcome,
-    fetchedAt: number,
-  ): UsageState => {
+  const fetchedState = (current: UsageState, outcome: UsageFetchOutcome, fetchedAt: number): UsageState => {
     const modelKey = hostModelKey(MutableRef.get(context));
     const reading = { ...current, eligible: true, modelKey, lastFetchAt: fetchedAt };
     if (UsageFetchOutcome.$is("Success")(outcome)) {
@@ -179,9 +127,7 @@ export const makeUsageRefreshController = Effect.fn("UsageRefreshController.make
         authFound: true,
       };
     }
-    const { message, accountId, transientTokenDigest }: UsageFailure = UsageFetchOutcome.$is(
-      "Missing",
-    )(outcome)
+    const { message, accountId, transientTokenDigest }: UsageFailure = UsageFetchOutcome.$is("Missing")(outcome)
       ? { message: "Sign in with /login openai-codex" }
       : outcome;
     const retain =
@@ -203,82 +149,45 @@ export const makeUsageRefreshController = Effect.fn("UsageRefreshController.make
     };
   };
 
-  const key = Effect.gen(function* () {
+  // Fetch prepares a transition, but the engine only runs it after rechecking the key
+  // and revision under its commit permit. Skips prepare no transition.
+  const fetch = Effect.fnUntraced(function* ({ notify = false, force }: RefreshRequest) {
     const ctx = MutableRef.get(context);
     const current = yield* state.getState;
-    const segments = [
-      hostModelKey(ctx),
-      String(options.backgroundEnabled?.() ?? true),
-      String(isOpenAISubscriptionModel(ctx, current.config)),
-    ];
-    return Arr.join(segments, ":");
+    const cfg = current.config;
+    if (options.canPublish?.() === false || !cfg || !hostHasUi(ctx)) return undefined;
+    const now = yield* Clock.currentTimeMillis;
+    const hidden =
+      !notify && options.backgroundEnabled?.() === false
+        ? "Usage is hidden in Cosmic UI"
+        : !isOpenAISubscriptionModel(ctx, cfg)
+          ? HIDDEN_USAGE_STATUS_TEXT
+          : undefined;
+    if (hidden) return () => installState(({ config, authPath }) => ({ ...initialProjection(), config, authPath, statusText: hidden }), notify);
+    if (!force && !notify && current.lastFetchAt !== undefined && now - current.lastFetchAt < cfg.usage.refreshIntervalMs) return undefined;
+    const outcome = yield* options.fetchOutcome(ctx);
+    return () => {
+      const install = installState((latest) => fetchedState(latest, outcome, now), notify);
+      if (UsageFetchOutcome.$is("Success")(outcome)) return install;
+      const reason = UsageFetchOutcome.$is("Missing")(outcome) ? "credentials_missing" : "refresh_failed";
+      return Effect.andThen(Effect.logWarning(`${LOG_LABEL} usage recovery: ${reason}.`), install);
+    };
   });
-  const refreshEngine = yield* createSubscriptionRefresh<
-    string,
-    RefreshValue,
-    never,
-    JsonHttpClient
-  >({
-    currentKey: key,
-    interval: state.getState.pipe(
-      Effect.map((current) => current.config?.usage.refreshIntervalMs ?? 60_000),
-    ),
-    fetch: Effect.fnUntraced(function* (request) {
-      const notify = request.notify === true;
+  const refreshEngine = yield* createSubscriptionRefresh({
+    currentKey: Effect.gen(function* () {
       const ctx = MutableRef.get(context);
       const current = yield* state.getState;
-      const cfg = current.config;
-      if (options.canPublish?.() === false || !cfg || !hostHasUi(ctx))
-        return RefreshValue.Skipped();
-      const now = yield* Clock.currentTimeMillis;
-      if (!notify && options.backgroundEnabled?.() === false)
-        return RefreshValue.Hidden({ notify, statusText: "Usage is hidden in Cosmic UI" });
-      if (!isOpenAISubscriptionModel(ctx, cfg))
-        return RefreshValue.Hidden({ notify, statusText: HIDDEN_USAGE_STATUS_TEXT });
-      if (
-        !request.force &&
-        !request.notify &&
-        current.lastFetchAt !== undefined &&
-        now - current.lastFetchAt < cfg.usage.refreshIntervalMs
-      )
-        return RefreshValue.Skipped();
-      const outcome = yield* options.fetchOutcome(ctx);
-      return RefreshValue.Fetched({ outcome, notify, fetchedAt: now });
+      return Arr.join([hostModelKey(ctx), String(options.backgroundEnabled?.() ?? true), String(isOpenAISubscriptionModel(ctx, current.config))], ":");
     }),
-    commit: Effect.fnUntraced(function* (value) {
-      if (RefreshValue.$is("Skipped")(value)) return;
-      if (RefreshValue.$is("Hidden")(value)) {
-        yield* installState(
-          (current) => ({
-            ...initialProjection(),
-            config: current.config,
-            authPath: current.authPath,
-            statusText: value.statusText,
-          }),
-          value.notify,
-        );
-        return;
-      }
-      const { outcome, notify, fetchedAt } = value;
-      if (!UsageFetchOutcome.$is("Success")(outcome)) {
-        const reason = UsageFetchOutcome.$is("Missing")(outcome)
-          ? "credentials_missing"
-          : "refresh_failed";
-        yield* Effect.logWarning(`${LOG_LABEL} usage recovery: ${reason}.`);
-      }
-      yield* installState((current) => fetchedState(current, outcome, fetchedAt), notify);
-    }),
+    interval: Effect.map(state.getState, ({ config }) => config?.usage.refreshIntervalMs ?? 60_000),
+    fetch,
+    commit: (transition) => transition?.() ?? Effect.void,
     spanName: `${SPAN_PREFIX}.refresh`,
   });
-  const refresh = (request: RefreshRequest = {}) =>
-    provideDependencies(refreshEngine.request(request));
+  const refresh = (request: RefreshRequest = {}) => provideDependencies(refreshEngine.request(request));
   // The controller is the projection's only writer, so hosts render after this transition.
-  const contextChanged = (clearUsage = true) =>
-    refreshEngine.invalidateWith(synchronize(clearUsage)).pipe(Effect.andThen(notifyChanged));
-  const configure = (
-    config: ResolvedConfig,
-    configureOptions?: { readonly invalidate?: boolean },
-  ) => {
+  const contextChanged = (clearUsage = true) => refreshEngine.invalidateWith(synchronize(clearUsage)).pipe(Effect.andThen(notifyChanged));
+  const configure = (config: ResolvedConfig, configureOptions?: { readonly invalidate?: boolean }) => {
     const invalidate = configureOptions?.invalidate !== false;
     const install = synchronize(invalidate, config);
     return invalidate ? refreshEngine.invalidateWith(install) : install;
@@ -290,37 +199,21 @@ export const makeUsageRefreshController = Effect.fn("UsageRefreshController.make
       Effect.forkScoped,
       Effect.asVoid,
     );
-  return {
-    refresh,
-    startPolling,
-    contextChanged,
-    getState: Effect.sync(state.getSnapshot),
-    configure,
-  };
+  return { refresh, startPolling, contextChanged, getState: Effect.sync(state.getSnapshot), configure };
 });
 
-export class OpenAIBoundaryError extends Schema.TaggedError<
-  OpenAIBoundaryError,
-  { readonly brand: unique symbol }
->()("OpenAIBoundaryError", {
+export class OpenAIBoundaryError extends Schema.TaggedError<OpenAIBoundaryError, { readonly brand: unique symbol }>()("OpenAIBoundaryError", {
   operation: Schema.Literals(["runtime", "config"]),
   message: Schema.String,
 }) {}
 export const sessionNotStarted = (operation: OpenAIBoundaryError["operation"] = "runtime") =>
   OpenAIBoundaryError.make({ operation, message: "Better OpenAI session has not started." });
-const timedDiagnosticResult = <
-  A,
-  E extends { readonly message: string; readonly operation: string },
-  R,
->(
+const timedDiagnosticResult = <A, E extends { readonly message: string; readonly operation: string }, R>(
   effect: Effect.Effect<A, E, R>,
   timeoutMessage: string,
 ) =>
   effect.pipe(
-    Effect.timeoutOrElse({
-      duration: "10 seconds",
-      orElse: () => Effect.fail({ message: timeoutMessage, operation: "timeout" }),
-    }),
+    Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail({ message: timeoutMessage, operation: "timeout" }) }),
     Effect.mapError(({ message, operation }) => ({
       message: sanitizeDiagnosticError(message),
       transient: operation === "request" || operation === "decode" || operation === "timeout",
@@ -329,82 +222,52 @@ const timedDiagnosticResult = <
   );
 
 const codexUsageOutcome = Effect.fnUntraced(function* (ctx: ExtensionContext) {
-  const authAttempt = yield* timedDiagnosticResult(
-    getCodexCredentials(ctx),
-    "Codex credential lookup timed out.",
-  );
-  if (Result.isFailure(authAttempt))
-    return UsageFetchOutcome.Failure({ message: authAttempt.failure.message });
+  const authAttempt = yield* timedDiagnosticResult(getCodexCredentials(ctx), "Codex credential lookup timed out.");
+  if (Result.isFailure(authAttempt)) return UsageFetchOutcome.Failure({ message: authAttempt.failure.message });
   const credentials = authAttempt.success;
   if (credentials === undefined) return UsageFetchOutcome.Missing();
   const { accountId } = credentials;
   const tokenDigest = sha256Text(Redacted.value(credentials.accessToken));
-  const usage = yield* timedDiagnosticResult(
-    requestCodexUsageWithCredentials(credentials),
-    "Codex usage request timed out.",
-  );
+  const usage = yield* timedDiagnosticResult(requestCodexUsageWithCredentials(credentials), "Codex usage request timed out.");
   if (Result.isFailure(usage))
-    return UsageFetchOutcome.Failure({
-      message: usage.failure.message,
-      accountId,
-      ...(usage.failure.transient && { transientTokenDigest: tokenDigest }),
-    });
+    return UsageFetchOutcome.Failure({ message: usage.failure.message, accountId, ...(usage.failure.transient && { transientTokenDigest: tokenDigest }) });
   return UsageFetchOutcome.Success({ snapshot: usage.success, accountId, tokenDigest });
 });
 
-interface OpenAIUsageServiceOptions {
-  readonly context: MutableRef.MutableRef<ExtensionContext>;
-  readonly projection: MutableRef.MutableRef<OpenAIProjection>;
-  readonly onChange: () => void;
-  readonly canPublish?: () => boolean;
+interface OpenAIUsageServiceOptions extends Pick<UsageRefreshControllerOptions, "context" | "projection" | "onChange" | "canPublish"> {
   readonly startPolling?: boolean;
   readonly isUsageVisible?: () => boolean;
 }
 
-export class OpenAIUsageService extends Context.Service<OpenAIUsageService>()(
-  "pi-better-openai/usage/controller/OpenAIUsageService",
-  {
-    make: Effect.fnUntraced(function* (options: OpenAIUsageServiceOptions) {
-      const config = yield* OpenAIConfigService;
-      const controller = yield* makeUsageRefreshController({
-        context: options.context,
-        initialConfig: yield* config.get,
-        projection: options.projection,
-        onChange: options.onChange,
-        canPublish: options.canPublish,
-        backgroundEnabled: options.isUsageVisible,
-        fetchOutcome: codexUsageOutcome,
-      });
-      yield* config.observe({
-        commit: ({ previous, config: next, reason }) =>
-          controller.configure(next, {
-            invalidate: reason === "load" || usageRefreshChanged(previous, next),
-          }),
-        settled: ({ previous, config: next, reason }) =>
-          reason === "setting" && usageRefreshChanged(previous, next)
-            ? controller.refresh({ force: true })
-            : Effect.void,
-      });
-      if (options.startPolling !== false) yield* controller.startPolling();
-      const lastVisible = yield* Ref.make(true);
-      /**
-       * Usage that just became visible or hidden refetches or clears at once, instead of waiting
-       * for the next poll. Hosts call this after they observe Cosmic UI state; rendering doesn't.
-       */
-      const visibilityChanged = Effect.fn("OpenAIUsageService.visibilityChanged")(function* () {
-        const visible = options.isUsageVisible?.() ?? true;
-        if ((yield* Ref.getAndSet(lastVisible, visible)) === visible) return;
-        yield* controller.contextChanged(true);
-        yield* controller.refresh({ force: true });
-      });
-      return {
-        refresh: controller.refresh,
-        contextChanged: controller.contextChanged,
-        visibilityChanged,
-      };
-    }, Effect.withSpan("pi-better-openai.usage.initialize")),
-  },
-) {
+export class OpenAIUsageService extends Context.Service<OpenAIUsageService>()("pi-better-openai/usage/controller/OpenAIUsageService", {
+  make: Effect.fnUntraced(function* (options: OpenAIUsageServiceOptions) {
+    const config = yield* OpenAIConfigService;
+    const controller = yield* makeUsageRefreshController({
+      ...options,
+      initialConfig: yield* config.get,
+      backgroundEnabled: options.isUsageVisible,
+      fetchOutcome: codexUsageOutcome,
+    });
+    yield* config.observe({
+      commit: ({ previous, config: next, reason }) => controller.configure(next, { invalidate: reason === "load" || usageRefreshChanged(previous, next) }),
+      settled: ({ previous, config: next, reason }) =>
+        reason === "setting" && usageRefreshChanged(previous, next) ? controller.refresh({ force: true }) : Effect.void,
+    });
+    if (options.startPolling !== false) yield* controller.startPolling();
+    const lastVisible = yield* Ref.make(true);
+    /**
+     * Usage that just became visible or hidden refetches or clears at once, instead of waiting for the next poll. Hosts call this after they observe Cosmic UI
+     * state; rendering doesn't.
+     */
+    const visibilityChanged = Effect.fn("OpenAIUsageService.visibilityChanged")(function* () {
+      const visible = options.isUsageVisible?.() ?? true;
+      if ((yield* Ref.getAndSet(lastVisible, visible)) === visible) return;
+      yield* controller.contextChanged(true);
+      yield* controller.refresh({ force: true });
+    });
+    return { refresh: controller.refresh, contextChanged: controller.contextChanged, visibilityChanged };
+  }, Effect.withSpan("pi-better-openai.usage.initialize")),
+}) {
   static layer(options: OpenAIUsageServiceOptions) {
     return Layer.effect(this, this.make(options));
   }

@@ -1,18 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  confirmProcessGroupExit,
-  signalProcess,
-  signalProcessGroup,
-  type BoundedProcessResult,
-} from "pi-cosmic-core";
+import { confirmProcessGroupExit, signalProcess, signalProcessGroup, type BoundedProcessResult } from "pi-cosmic-core";
 import { pollUntil } from "pi-cosmic-core/testing";
 import { once } from "node:events";
 import * as Effect from "effect/Effect";
-import {
-  descendantGroupsFromTable,
-  detachedDescendantGroups,
-  terminateProcessTree,
-} from "../src/boundary/process-tree.ts";
+import { descendantGroupsFromTable, detachedDescendantGroups, terminateProcessTree } from "../src/boundary/process-tree.ts";
 import { nodeSpawn as spawn } from "./support/node-builtins.ts";
 import { processAlive, waitForDead } from "./support/process-liveness.ts";
 import * as Fn from "effect/Function";
@@ -67,13 +58,7 @@ process.stdout.write(String(child.pid) + "\\n");`,
     expect(new Set(descendantGroupsFromTable(table, 100))).toEqual(new Set([200, 300]));
   });
 
-  for (const fault of [
-    "failed",
-    "overflowed",
-    "timedOut",
-    "cleanupUnconfirmed",
-    "malformed",
-  ] as const)
+  for (const fault of ["failed", "overflowed", "timedOut", "cleanupUnconfirmed", "malformed"] as const)
     it.effect(`fails closed on ${fault} detached descendant discovery`, () =>
       Effect.gen(function* () {
         const result: BoundedProcessResult = {
@@ -85,9 +70,7 @@ process.stdout.write(String(child.pid) + "\\n");`,
           timedOut: fault === "timedOut",
           cleanupUnconfirmed: fault === "cleanupUnconfirmed",
         };
-        const error = yield* detachedDescendantGroups(100, () => Effect.succeed(result)).pipe(
-          Effect.flip,
-        );
+        const error = yield* detachedDescendantGroups(100, () => Effect.succeed(result)).pipe(Effect.flip);
         expect(error.code).toMatch(/^descendant_snapshot_/);
       }),
     );

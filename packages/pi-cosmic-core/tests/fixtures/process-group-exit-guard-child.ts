@@ -4,10 +4,7 @@ import { nodeSpawn } from "../../src/platform/node-builtins.ts";
 
 // Hosts a detached group, then exits abruptly the way Pi's crash paths do.
 const [mode = "guarded"] = process.argv.slice(2);
-const group = nodeSpawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-  detached: true,
-  stdio: "ignore",
-});
+const group = nodeSpawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
 group.unref();
 const exitRequested = Effect.callback<void>((resume) => {
   const receive = (message: string) => {

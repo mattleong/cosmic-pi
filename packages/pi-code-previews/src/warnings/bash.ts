@@ -13,13 +13,10 @@ const BASH_WARNINGS = {
   "Removes untracked files":
     /\bgit\s+clean(?=\s)(?![^;&|]*\s(?:-[a-zA-Z]*n[a-zA-Z]*|--dry-run)(?=$|[\s;&|]))(?=[^;&|]*\s(?:-[a-zA-Z]*[fd][a-zA-Z]*|--force)(?=$|[\s;&|]))/,
   "Removes Docker data": /\bdocker\s+system\s+prune\b/,
-  "Writes to a system path":
-    />{1,2}\s*["']?\/(?:etc|bin|sbin|usr|var|System|Library)(?=$|[/\s"';&|)])/,
+  "Writes to a system path": />{1,2}\s*["']?\/(?:etc|bin|sbin|usr|var|System|Library)(?=$|[/\s"';&|)])/,
 };
 
 export function getBashWarnings(command: string): string[] {
-  const compact = normalizeShellCommandWhitespace(
-    Fn.pipe(command, Str.replace(/\\\n/g, " "), Str.replace(/\n/g, ";")),
-  );
+  const compact = normalizeShellCommandWhitespace(Fn.pipe(command, Str.replace(/\\\n/g, " "), Str.replace(/\n/g, ";")));
   return Rec.keys(Rec.filter(BASH_WARNINGS, (pattern) => pattern.test(compact)));
 }

@@ -6,11 +6,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import {
-  type ChildProcessHandle,
-  type ChildProcessContract,
-  type ChildWireEvent,
-} from "../boundary/child-process.ts";
+import { type ChildProcessHandle, type ChildProcessContract, type ChildWireEvent } from "../boundary/child-process.ts";
 import {
   invalidRequest,
   isOutcomeUncertain,
@@ -24,20 +20,8 @@ import {
 import { localPiUsage } from "./local-pi-usage.ts";
 import { requireNodeExecutable } from "../boundary/node-executable.ts";
 import { isSafeNativeModelSelector } from "../profiles/model.ts";
-import {
-  decodeRpcEnvelope,
-  decodeRpcPromptData,
-  decodeRpcStateData,
-  oversizedEntriesResponse,
-  oversizedRpcEnvelope,
-  rpcStateModelId,
-  type RpcChildEnvelope,
-} from "./local-pi-protocol.ts";
-import {
-  normalizeParentContact,
-  normalizeRpcEvent,
-  parentContactAckOutcome,
-} from "./local-pi-events.ts";
+import * as Protocol from "./local-pi-protocol.ts";
+import { normalizeParentContact, normalizeRpcEvent, parentContactAckOutcome } from "./local-pi-events.ts";
 import { localPiRpc } from "./local-pi-rpc.ts";
 import { MAX_ERROR_CHARS, sanitizeStreamDiagnostic } from "../run/state.ts";
 import { oversizedLineError, protocolError } from "./driver-shared.ts";
@@ -47,7 +31,6 @@ import {
   type BackendDriver,
   type BackendEvent,
   type BackendLaunchRequest,
-  type BackendResumeToken,
   type BackendTranscript,
   type BackendTranscriptEvent,
   type BackendTranscriptListener,
@@ -74,34 +57,13 @@ const MODEL_NOT_FOUND = /\bModel "[^"\n]{1,512}" not found\b/u;
 const CHILD_EXTENSIONS_REMEDY =
   "Subagents load extensions from Pi settings and installed packages, not from -e. If an extension provides this model, install it with `pi install`.";
 
-const LocalPiResumeToken = Schema.Struct({
-  type: Schema.Literal("local-pi-session-file"),
-  sessionFile: Schema.String.check(Schema.isMinLength(1)),
-});
+const LocalPiResumeToken = Schema.Struct({ type: Schema.Literal("local-pi-session-file"), sessionFile: Schema.String.check(Schema.isMinLength(1)) });
 
-const localPiResumeToken = (sessionFile: string): typeof LocalPiResumeToken.Type => ({
-  type: "local-pi-session-file",
-  sessionFile,
-});
+const decodeLocalPiResumeToken = Schema.decodeUnknownEffect(LocalPiResumeToken);
 
-const decodeLocalPiResumeToken = (token: BackendResumeToken) =>
-  Schema.decodeUnknownEffect(LocalPiResumeToken)(token).pipe(
-    Effect.mapError(() => protocolError("Local Pi received an invalid backend resume token.")),
-  );
-
-const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
-  child: ChildProcessHandle,
-) {
-  const turnControl = yield* Semaphore.make(1);
-  const withTurnControl = turnControl.withPermits(1);
-  const {
-    rpc,
-    ipcAck,
-    resolveIpcAck,
-    resolveResponse,
-    rejectResponse,
-    cancel: cancelPending,
-  } = localPiRpc(child);
+const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (child: ChildProcessHandle) {
+  const withTurnControl = (yield* Semaphore.make(1)).withPermits(1);
+  const { rpc, ipcAck, resolveIpcAck, resolveResponse, rejectResponse, cancel: cancelPending } = localPiRpc(child);
   let assignmentEpoch = 0;
   let latestTerminal: BackendAssistantTerminal | undefined;
   let transportFailure: SubagentError | undefined;
@@ -114,20 +76,11 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
       const exited = `Subagent process exited${exit.exitCode === null ? "" : ` with code ${exit.exitCode}`}${exit.signal ? ` (${exit.signal})` : ""}.`;
       const missingModel = MODEL_NOT_FOUND.exec(stderr)?.[0];
       if (!missingModel)
-        return {
-          ...toBackendExit(exit),
-          diagnostic: stderr
-            ? `${exited} ${sanitizeStreamDiagnostic(stderr, MAX_ERROR_CHARS - exited.length - 1)}`
-            : exited,
-        };
+        return { ...toBackendExit(exit), diagnostic: stderr ? `${exited} ${sanitizeStreamDiagnostic(stderr, MAX_ERROR_CHARS - exited.length - 1)}` : exited };
       // The remedy follows the first line, which alone becomes the short failure summary.
       const summary = `${exited} ${sanitizeStreamDiagnostic(missingModel, 512)}.\n${CHILD_EXTENSIONS_REMEDY}`;
       const diagnostic = `${summary}\n${sanitizeStreamDiagnostic(stderr, MAX_ERROR_CHARS - summary.length - 1)}`;
-      return {
-        ...toBackendExit(exit),
-        diagnostic,
-        failure: processError("run", "pi_model_not_found", diagnostic),
-      };
+      return { ...toBackendExit(exit), diagnostic, failure: processError("run", "pi_model_not_found", diagnostic) };
     }),
     Effect.tapError((error) =>
       Effect.sync(() => {
@@ -139,8 +92,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
 
   const usageRequests = yield* Queue.dropping<void>(1);
   const accountUsage = localPiUsage();
-  const usageControl = yield* Semaphore.make(1);
-  const withUsageControl = usageControl.withPermits(1);
+  const withUsageControl = (yield* Semaphore.make(1)).withPermits(1);
   let usageDirty = false;
   let usageReady = false;
   let pendingSettlement: Extract<BackendEvent, { type: "run_settled" }> | undefined;
@@ -160,11 +112,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
     return undefined;
   });
   const requireUsageBaseline = Effect.suspend(() =>
-    accountUsage.hasBaseline()
-      ? Effect.void
-      : Effect.fail(
-          protocolError("Subagent did not provide valid startup usage totals; no prompt was sent."),
-        ),
+    accountUsage.hasBaseline() ? Effect.void : Effect.fail(protocolError("Subagent did not provide valid startup usage totals; no prompt was sent.")),
   );
   const drainUsage = Effect.gen(function* () {
     if (!usageReady) return;
@@ -193,127 +141,74 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
   );
 
   const mismatchedResponse = (event: ChildWireEvent) =>
-    offer(
-      { type: "protocol_error", message: "Subagent returned a mismatched RPC response command." },
-      event,
-    );
+    offer({ type: "protocol_error", message: "Subagent returned a mismatched RPC response command." }, event);
 
-  const consumeEnvelope = (
-    envelope: RpcChildEnvelope,
-    event: ChildWireEvent,
-  ): Effect.Effect<void, Schema.SchemaError> => {
+  const consumeEnvelope = Effect.fnUntraced(function* (envelope: Protocol.RpcChildEnvelope, event: ChildWireEvent) {
     if (envelope.type === "response") {
-      return resolveResponse(envelope) === "mismatched"
-        ? mismatchedResponse(event)
-        : release(event);
+      return yield* resolveResponse(envelope) === "mismatched" ? mismatchedResponse(event) : release(event);
     }
     if (envelope.type === "extension_ui_request")
-      return child
-        .send({
-          type: "extension_ui_response",
-          id: envelope.id,
-          cancelled: true,
-        })
-        .pipe(Effect.ignore, Effect.ensuring(release(event)));
-    if (
-      envelope.type === "ignored" &&
-      ["turn_end", "compaction_end", "entry_appended"].includes(envelope.eventType)
-    )
-      requestUsage();
-    if (
-      envelope.type === "agent_start" ||
-      (envelope.type === "message_start" && envelope.message.role === "assistant")
-    )
-      restartTurn();
-    const eventAssignmentEpoch = assignmentEpoch;
-    return normalizeRpcEvent(envelope, eventAssignmentEpoch).pipe(
-      Effect.flatMap((normalized) => {
-        if (normalized?.type === "assistant_message") latestTerminal = normalized.terminal;
-        if (normalized?.type === "run_settled") {
-          pendingSettlement = { ...normalized, terminal: latestTerminal };
-          requestUsage();
-          return release(event);
-        }
-        return normalized ? offer(normalized, event) : release(event);
-      }),
-    );
-  };
+      return yield* child.send({ type: "extension_ui_response", id: envelope.id, cancelled: true }).pipe(Effect.ignore, Effect.ensuring(release(event)));
+    if (envelope.type === "ignored" && ["turn_end", "compaction_end", "entry_appended"].includes(envelope.eventType)) requestUsage();
+    if (envelope.type === "agent_start" || (envelope.type === "message_start" && envelope.message.role === "assistant")) restartTurn();
+    const normalized = yield* normalizeRpcEvent(envelope, assignmentEpoch);
+    if (!normalized) return yield* release(event);
+    if (normalized.type === "assistant_message") latestTerminal = normalized.terminal;
+    if (normalized.type !== "run_settled") return yield* offer(normalized, event);
+    pendingSettlement = { ...normalized, terminal: latestTerminal };
+    requestUsage();
+    return yield* release(event);
+  });
 
   const transcriptListeners = new Set<BackendTranscriptListener>();
   const publishTranscript = (event: BackendTranscriptEvent): void => {
-    for (const listener of transcriptListeners)
-      invokeHostCallback(() => listener(event), undefined);
-  };
-  const forwardTranscript = (envelope: RpcChildEnvelope, value: Schema.Json): void => {
-    if (transcriptListeners.size === 0) return;
-    const type = envelope.type === "ignored" ? envelope.eventType : envelope.type;
-    if (TRANSCRIPT_EVENT_TYPES.has(type)) publishTranscript({ type: "event", value });
+    for (const listener of transcriptListeners) invokeHostCallback(() => listener(event), undefined);
   };
   const transcript: BackendTranscript = {
     watch: Effect.fnUntraced(function* (since, listener) {
       yield* Effect.addFinalizer(() => Effect.sync(() => transcriptListeners.delete(listener)));
-      yield* rpc(
-        { type: "get_entries", ...(since !== undefined && { since }) },
-        RPC_TIMEOUT,
-        (response) => {
-          if (!response.success) return;
-          transcriptListeners.add(listener);
-          invokeHostCallback(() => listener({ type: "entries", data: response.data }), undefined);
-        },
-      );
+      yield* rpc({ type: "get_entries", ...(since !== undefined && { since }) }, RPC_TIMEOUT, (response) => {
+        if (!response.success) return;
+        transcriptListeners.add(listener);
+        invokeHostCallback(() => listener({ type: "entries", data: response.data }), undefined);
+      });
     }),
   };
 
   const consumeChildEvent = (event: ChildWireEvent): Effect.Effect<void> => {
-    if (event.type === "protocol_error")
-      return offer({ type: "protocol_error", message: event.message }, event);
+    if (event.type === "protocol_error") return offer({ type: "protocol_error", message: event.message }, event);
     if (event.type === "oversized_line") {
       // A snapshot too large to carry fails only the watch waiting for it; one that arrives after
       // its watch ended answers nothing. Neither concerns the run.
-      const entriesResponse = oversizedEntriesResponse(event);
+      const entriesResponse = Protocol.oversizedEntriesResponse(event);
       if (entriesResponse)
         return rejectResponse(
           entriesResponse,
-          processError(
-            "read the conversation of",
-            TRANSCRIPT_REPLY_OVERSIZED,
-            `Subagent's conversation reply (${event.bytes} bytes) was too large to carry.`,
-          ),
+          processError("read the conversation of", TRANSCRIPT_REPLY_OVERSIZED, `Subagent's conversation reply (${event.bytes} bytes) was too large to carry.`),
         ) === "mismatched"
           ? mismatchedResponse(event)
           : release(event);
       publishTranscript({ type: "gap" });
-      const envelope = oversizedRpcEnvelope(event);
+      const envelope = Protocol.oversizedRpcEnvelope(event);
       return envelope
-        ? consumeEnvelope(envelope, event).pipe(
-            Effect.catch(() => offer(oversizedLineError(event), event)),
-          )
+        ? consumeEnvelope(envelope, event).pipe(Effect.catch(() => offer(oversizedLineError(event), event)))
         : offer(oversizedLineError(event), event);
     }
     if (event.type === "parent_contact") {
       const contact = event.value;
-      if (
-        contact.type === "parent_reply_ack" ||
-        contact.type === "proxy_notification_ack" ||
-        contact.type === "turn_input_barrier_ack"
-      ) {
+      if (contact.type === "parent_reply_ack" || contact.type === "proxy_notification_ack" || contact.type === "turn_input_barrier_ack") {
         resolveIpcAck(contact.requestId, parentContactAckOutcome(contact));
         return release(event);
       }
       return offer(normalizeParentContact(contact, assignmentEpoch, child), event);
     }
-    return decodeRpcEnvelope(event.value).pipe(
-      Effect.tap((envelope) => Effect.sync(() => forwardTranscript(envelope, event.value))),
-      Effect.flatMap((envelope) => consumeEnvelope(envelope, event)),
-      Effect.catch(() =>
-        offer(
-          {
-            type: "protocol_error",
-            message: "Subagent emitted an invalid protocol event.",
-          },
-          event,
-        ),
-      ),
+    return Protocol.decodeRpcEnvelope(event.value).pipe(
+      Effect.flatMap((envelope) => {
+        const type = envelope.type === "ignored" ? envelope.eventType : envelope.type;
+        if (transcriptListeners.size && TRANSCRIPT_EVENT_TYPES.has(type)) publishTranscript({ type: "event", value: event.value });
+        return consumeEnvelope(envelope, event);
+      }),
+      Effect.catch(() => offer({ type: "protocol_error", message: "Subagent emitted an invalid protocol event." }, event)),
     );
   };
 
@@ -322,23 +217,16 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
     Effect.andThen(awaitExit),
     Effect.tap((exit) =>
       Effect.sync(() => {
-        transportFailure =
-          exit.failure ?? SubagentProcessError.make({ operation: "run", message: exit.diagnostic });
+        transportFailure = exit.failure ?? SubagentProcessError.make({ operation: "run", message: exit.diagnostic });
         cancelPending(transportFailure);
       }),
     ),
     Effect.ignoreCause,
     Effect.ensuring(
       Effect.gen(function* () {
-        transportFailure ??= SubagentProcessError.make({
-          operation: "run",
-          message: "Subagent backend transport closed.",
-        });
+        transportFailure ??= SubagentProcessError.make({ operation: "run", message: "Subagent backend transport closed." });
         cancelPending(transportFailure);
-        yield* withUsageControl(drainUsage).pipe(
-          Effect.interruptible,
-          Effect.ensuring(Effect.sync(() => Queue.endUnsafe(events))),
-        );
+        yield* withUsageControl(drainUsage).pipe(Effect.interruptible, Effect.ensuring(Effect.sync(() => Queue.endUnsafe(events))));
       }),
     ),
     Effect.forkScoped,
@@ -346,12 +234,8 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
 
   const prompt = Effect.fnUntraced(function* (message: string, kind: "start" | "steer") {
     const steer = kind === "steer";
-    const { data } = yield* rpc({
-      type: "prompt",
-      message,
-      ...(steer && { streamingBehavior: "steer" }),
-    });
-    const { disposition } = yield* decodeRpcPromptData(data).pipe(
+    const { data } = yield* rpc({ type: "prompt", message, ...(steer && { streamingBehavior: "steer" }) });
+    const { disposition } = yield* Protocol.decodeRpcPromptData(data).pipe(
       Effect.mapError(() =>
         steer
           ? processError(
@@ -389,12 +273,13 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
     return undefined;
   });
 
+  const acknowledgeInput = (prefix: string, label: string, code: string, consequence: string, control: (id: string) => Protocol.LocalPiParentControl) =>
+    ipcAck(prefix, control, () => processError(`await ${label} acknowledgment from`, code, `Subagent did not acknowledge the ${label}; ${consequence}.`));
+
   const controls = {
     initialize: Effect.gen(function* () {
       const { data } = yield* rpc({ type: "get_state" }, STARTUP_RPC_TIMEOUT);
-      const state = yield* decodeRpcStateData(data).pipe(
-        Effect.mapError(() => protocolError("Subagent returned invalid startup state.")),
-      );
+      const state = yield* Protocol.decodeRpcStateData(data).pipe(Effect.mapError(() => protocolError("Subagent returned invalid startup state.")));
       yield* withUsageControl(
         Effect.gen(function* () {
           yield* reconcileUsage;
@@ -402,14 +287,14 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
           usageReady = true;
         }),
       );
-      const model = rpcStateModelId(state.model);
+      const model = Protocol.rpcStateModelId(state.model);
       return {
         ...(model && { model }),
         effort: state.thinkingLevel,
         sessionId: state.sessionId,
         ...(state.sessionFile && {
           sessionFile: state.sessionFile,
-          resumeToken: localPiResumeToken(state.sessionFile),
+          resumeToken: { type: "local-pi-session-file", sessionFile: state.sessionFile } satisfies typeof LocalPiResumeToken.Type,
         }),
       };
     }),
@@ -422,8 +307,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
       yield* prompt(message, "start").pipe(
         Effect.tapError((error) =>
           Effect.sync(() => {
-            const uncertain =
-              Predicate.isTagged(error, "SubagentProcessError") && isOutcomeUncertain(error);
+            const uncertain = Predicate.isTagged(error, "SubagentProcessError") && isOutcomeUncertain(error);
             if (!uncertain && assignmentEpoch === nextAssignmentEpoch) {
               assignmentEpoch = previousAssignmentEpoch;
               latestTerminal = previousTerminal;
@@ -435,19 +319,12 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
     steer: (message: string) => withTurnControl(prompt(message, "steer")),
     interrupt: withTurnControl(
       Effect.gen(function* () {
-        yield* ipcAck(
+        yield* acknowledgeInput(
           "turn-input-barrier",
-          (requestId) => ({
-            channel: "pi-subagents",
-            type: "turn_input_barrier",
-            requestId,
-          }),
-          () =>
-            processError(
-              "await turn-input barrier acknowledgment from",
-              "turn_input_barrier_unconfirmed",
-              "Subagent did not acknowledge the turn-input barrier; queue clearing and abort were not sent.",
-            ),
+          "turn-input barrier",
+          "turn_input_barrier_unconfirmed",
+          "queue clearing and abort were not sent",
+          (requestId) => ({ channel: "pi-subagents", type: "turn_input_barrier", requestId }),
         );
         // The queue can be confirmed empty even when abort later fails or times out.
         yield* rpc({ type: "clear_queue" }, RPC_TIMEOUT, (reply) => {
@@ -458,50 +335,27 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
     ),
     reply: (requestId: string, message: string) =>
       withTurnControl(
-        ipcAck(
-          "parent-reply",
-          (ackId) => ({
-            channel: "pi-subagents",
-            type: "parent_reply",
-            requestId,
-            ackId,
-            message,
-          }),
-          () =>
-            processError(
-              "await parent reply acknowledgment from",
-              "reply_outcome_uncertain",
-              "Subagent did not acknowledge the parent reply; it may already have applied.",
-            ),
-        ),
+        acknowledgeInput("parent-reply", "parent reply", "reply_outcome_uncertain", "it may already have applied", (ackId) => ({
+          channel: "pi-subagents",
+          type: "parent_reply",
+          requestId,
+          ackId,
+          message,
+        })),
       ),
     notifyPeers: (message: string, details?: Schema.Json) =>
-      child.sendContactControl({
-        channel: "pi-subagents",
-        type: "peer_notice",
-        message,
-        ...(details !== undefined && { details }),
-      }),
+      child.sendContactControl({ channel: "pi-subagents", type: "peer_notice", message, ...(details !== undefined && { details }) }),
     isSettlementCurrent: (event: BackendEvent) => event === offeredSettlement?.deref(),
     deliverNotification: (message: string, key: string, details?: Schema.Json) =>
       withTurnControl(
-        ipcAck(
-          "notification",
-          (requestId) => ({
-            channel: "pi-subagents",
-            type: "proxy_notification",
-            requestId,
-            key,
-            message,
-            ...(details !== undefined && { details }),
-          }),
-          () =>
-            processError(
-              "await descendant notification acknowledgment from",
-              "transport_outcome_uncertain",
-              "Subagent did not acknowledge the descendant notification; it may already be queued.",
-            ),
-        ),
+        acknowledgeInput("notification", "descendant notification", "transport_outcome_uncertain", "it may already be queued", (requestId) => ({
+          channel: "pi-subagents",
+          type: "proxy_notification",
+          requestId,
+          key,
+          message,
+          ...(details !== undefined && { details }),
+        })),
       ),
   };
 
@@ -526,21 +380,14 @@ export const localPiBackendDriver = (
   preflight: (model) =>
     isSafeNativeModelSelector(model)
       ? nodeExecutableCheck
-      : Effect.fail(
-          invalidRequest(
-            "pi_model_unsupported",
-            "Pi model selector is empty, excessive, or unsafe.",
-          ),
-        ),
+      : Effect.fail(invalidRequest("pi_model_unsupported", "Pi model selector is empty, excessive, or unsafe.")),
   spawn: Effect.fn("LocalPiBackend.spawn")(function* (request: BackendLaunchRequest) {
     const { resumeToken, ...launch } = request;
     const resumeSessionFile = resumeToken
-      ? (yield* decodeLocalPiResumeToken(resumeToken)).sessionFile
+      ? (yield* decodeLocalPiResumeToken(resumeToken).pipe(Effect.mapError(() => protocolError("Local Pi received an invalid backend resume token."))))
+          .sessionFile
       : undefined;
-    const child = yield* childProcesses.spawn({
-      ...launch,
-      ...(resumeSessionFile && { resumeSessionFile }),
-    });
+    const child = yield* childProcesses.spawn({ ...launch, ...(resumeSessionFile && { resumeSessionFile }) });
     return yield* makeLocalPiHandle(child);
   }),
   reclaimRunState: (request) => childProcesses.reclaimRunState(request),

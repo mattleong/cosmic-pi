@@ -14,13 +14,9 @@ import { ignore, overlay } from "./overlay.ts";
 import { FIXTURE_CWD, sessionManagerFixture, type HostSessionManager } from "./session.ts";
 import { extensionUiFixture } from "./ui.ts";
 
-export type ExtensionHostContext = ExtensionContext &
-  ExtensionCommandContext &
-  ExtensionToolContext;
+export type ExtensionHostContext = ExtensionContext & ExtensionCommandContext & ExtensionToolContext;
 
-export type ExtensionContextOverrides = Partial<
-  Omit<ExtensionHostContext, "ui" | "sessionManager" | "modelRegistry">
-> & {
+export type ExtensionContextOverrides = Partial<Omit<ExtensionHostContext, "ui" | "sessionManager" | "modelRegistry">> & {
   readonly ui?: Partial<ExtensionUIContext>;
   readonly sessionManager?: Partial<HostSessionManager>;
   readonly modelRegistry?: Partial<HostModelRegistry>;
@@ -41,11 +37,7 @@ const nestedContextKeys = new Set(["ui", "sessionManager", "modelRegistry"]);
 
 const unavailableToolOutcome = (name: string): ToolCallOutcome => ({
   toolCall: { type: "toolCall", id: "fixture-tool-call", name, arguments: {} },
-  result: {
-    content: [{ type: "text", text: `Tool ${name} is unavailable in this fixture.` }],
-    details: undefined,
-    isError: true,
-  },
+  result: { content: [{ type: "text", text: `Tool ${name} is unavailable in this fixture.` }], details: undefined, isError: true },
   isError: true,
 });
 
@@ -75,9 +67,7 @@ const contextDefaults = (defaults: ContextDefaults): ExtensionHostContext => ({
   reload: () => Promise.resolve(),
 });
 
-export const extensionContextFixture = (
-  overrides: ExtensionContextOverrides = {},
-): ExtensionHostContext => {
+export const extensionContextFixture = (overrides: ExtensionContextOverrides = {}): ExtensionHostContext => {
   const descriptors = Object.getOwnPropertyDescriptors(overrides);
   const declaredCwd = descriptors.cwd?.value;
   const declaredMode = descriptors.mode?.value;
@@ -91,12 +81,7 @@ export const extensionContextFixture = (
     sessionManager: sessionManagerFixture(sessionManager, cwd),
     modelRegistry: modelRegistryFixture(modelRegistry),
   });
-  const flatOverrides = Rec.fromEntries(
-    Arr.filter(
-      Rec.toEntries<string, PropertyDescriptor>(descriptors),
-      ([key]) => !nestedContextKeys.has(key),
-    ),
-  );
+  const flatOverrides = Rec.fromEntries(Arr.filter(Rec.toEntries<string, PropertyDescriptor>(descriptors), ([key]) => !nestedContextKeys.has(key)));
   return Object.defineProperties(context, flatOverrides);
 };
 
@@ -159,14 +144,7 @@ export const extensionApiFixture = (overrides: Partial<ExtensionAPI> = {}): Exte
       setSessionName: ignore,
       getSessionName: () => undefined,
       setLabel: ignore,
-      exec: () =>
-        Promise.resolve({
-          stdout: "",
-          stderr: "Commands are unavailable in this fixture.",
-          code: 127,
-          killed: false,
-          truncated: false,
-        }),
+      exec: () => Promise.resolve({ stdout: "", stderr: "Commands are unavailable in this fixture.", code: 127, killed: false, truncated: false }),
       getActiveTools: () => [],
       getAllTools: () => [],
       registerPendingNamespace: ignore,

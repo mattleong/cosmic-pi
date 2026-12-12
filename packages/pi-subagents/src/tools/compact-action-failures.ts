@@ -1,6 +1,5 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 import { argumentFailureIssue, type CompactIssue, type CompactSummary } from "pi-code-previews";
@@ -21,10 +20,7 @@ const FAILURE_PHRASES: ReadonlyArray<readonly [ReadonlyArray<string>, Phrase]> =
   [["question_transport_closed"], (subject) => `${subject}'s question was cancelled`],
   [["reply_send_failed"], (subject) => `${subject} didn't receive the reply`],
   [["completion_claim_conflict"], (subject) => `${subject}'s outcome is claimed by another wait`],
-  [
-    ["report_delivery_backlog"],
-    (subject) => `${subject}'s earlier outcome is still being delivered`,
-  ],
+  [["report_delivery_backlog"], (subject) => `${subject}'s earlier outcome is still being delivered`],
   [["not_running"], (subject) => `${subject} isn't running`],
   [["run_starting"], (subject) => `${subject} is still starting`],
   [["reply_in_flight"], (subject) => `${subject} is still receiving an earlier reply`],
@@ -37,17 +33,9 @@ const FAILURE_PHRASES: ReadonlyArray<readonly [ReadonlyArray<string>, Phrase]> =
 
 const VERBS = new Map([
   ["send", "send a message to"],
-  ["read", "read"],
-  ["interrupt", "interrupt"],
-  ["stop", "stop"],
-  ["list", "list"],
   ["await", "wait for"],
-  ["start", "start"],
   ["models", "inspect"],
-  ["review", "review"],
-  ["prepare", "prepare"],
   ["revise", "request a revision of"],
-  ["discard", "discard"],
   ["progress", "send progress to"],
   ["warning", "send the warning to"],
   ["question", "ask"],
@@ -57,11 +45,7 @@ const AGENT_TEXT = /\bagent_[a-z_]+\b|\b\w+\(\s*\{|\b\w+=["\w]|\bagent-[\w-]+/u;
 
 const readableFailure = (text: string, forbidden: readonly string[]): string | undefined => {
   const line = failureMessage(text, "");
-  return line &&
-    !AGENT_TEXT.test(line) &&
-    !Arr.some(forbidden, (id) => id !== "" && Fn.pipe(line, Str.includes(id)))
-    ? line
-    : undefined;
+  return line && !AGENT_TEXT.test(line) && !Arr.some(forbidden, (id) => id !== "" && Fn.pipe(line, Str.includes(id))) ? line : undefined;
 };
 
 const NOUNS = new Map([
@@ -75,8 +59,7 @@ const unconfirmedMessage = (action: string, name: string | undefined): string =>
   return name ? `${name}: the ${noun} couldn't be confirmed` : `The ${noun} couldn't be confirmed`;
 };
 
-const couldNot = (action: string, target: string): string =>
-  `Couldn't ${VERBS.get(action) ?? action} ${target}`;
+const couldNot = (action: string, target: string): string => `Couldn't ${VERBS.get(action) ?? action} ${target}`;
 
 function failedActionMessage(
   action: string,
@@ -85,9 +68,7 @@ function failedActionMessage(
   oneOfMany = false,
 ): string {
   const code = failure.code === undefined ? "" : Str.toLowerCase(failure.code);
-  const phrase = findOrUndefined(FAILURE_PHRASES, ([codes]) =>
-    Arr.some(codes, (needle) => Fn.pipe(code, Str.includes(needle))),
-  );
+  const phrase = findOrUndefined(FAILURE_PHRASES, ([codes]) => Arr.some(codes, (needle) => Fn.pipe(code, Str.includes(needle))));
   if (phrase) return phrase[1](name ?? (oneOfMany ? "A subagent" : "The subagent"));
   const readable = readableFailure(failure.message, [failure.id]);
   if (readable) return name ? `${name}: ${readable}` : readable;
@@ -102,21 +83,15 @@ export function actionFailureIssues(
   issues: CompactIssue[],
 ): void {
   for (const failure of failures) {
-    const name = Fn.pipe(
-      Arr.findFirst(cards, (card) => card.id === failure.id),
-      Option.map((card) => Fn.pipe(card.name, Str.slice(0, 60))),
-      Option.getOrUndefined,
-    );
+    const card = findOrUndefined(cards, (entry) => entry.id === failure.id);
+    const name = card && Fn.pipe(card.name, Str.slice(0, 60));
     const disposition = actionFailureDisposition(failure);
     if (disposition !== "failed") summary.outcome = "uncertain";
     const oneOfMany = failures.length + cards.length > 1;
     issues.push({
       severity: disposition === "failed" ? "error" : "warning",
       code: `run:${failure.id}:action-failed`,
-      message:
-        disposition === "failed"
-          ? failedActionMessage(action, failure, name, oneOfMany)
-          : unconfirmedMessage(action, name),
+      message: disposition === "failed" ? failedActionMessage(action, failure, name, oneOfMany) : unconfirmedMessage(action, name),
       // The target's ID and the failure's code are among the result's details.
       detail: failure.message,
     });
@@ -124,13 +99,12 @@ export function actionFailureIssues(
 }
 
 /**
- * A failure's text after its first line when that line is the issue's own message, as a failure
- * written for people leads with its summary; otherwise its whole text.
+ * A failure's text after its first line when that line is the issue's own message, as a failure written for people leads with its summary; otherwise its whole
+ * text.
  */
 const detailBeyond = (text: string, message: string): string | undefined => {
   const [lead, ...rest] = Str.split(Str.trim(text), "\n");
-  if (Str.trim(lead) !== message && Str.trim(lead) !== `${message}.`)
-    return quoteText(text, { failure: true }).detail;
+  if (Str.trim(lead) !== message && Str.trim(lead) !== `${message}.`) return quoteText(text, { failure: true }).detail;
   const remaining = Str.trim(Arr.join(rest, "\n"));
   return remaining === "" ? undefined : remaining;
 };
@@ -141,12 +115,7 @@ export function rejectedCallIssue(action: string, text: string, target: string):
   if (invalid) return invalid;
   const readable = readableFailure(text, []);
   const detail = readable ? detailBeyond(text, readable) : Str.trim(text) && text;
-  return {
-    severity: "error",
-    code: "call-rejected",
-    message: readable ?? couldNot(action, target),
-    ...(detail && { detail }),
-  };
+  return { severity: "error", code: "call-rejected", message: readable ?? couldNot(action, target), ...(detail && { detail }) };
 }
 
 /** Failures of `agent_*` calls: the service's refusals plus request validation. */
@@ -173,10 +142,7 @@ const AGENT_FAILURES: Record<AgentFailureCode, Phrase> = {
 
 const AGENT_FAILURE_CODES: ReadonlyMap<string, Phrase> = new Map(Rec.toEntries(AGENT_FAILURES));
 
-/**
- * The issue for a rejected run action with a code, phrased from the code so the IDs its failure
- * names stay in the detail. `subject` names the addressed run.
- */
+/** The issue for a rejected run action with a code, phrased from the code so the IDs its failure names stay in the detail. `subject` names the addressed run. */
 export function codedActionFailureIssue(
   failure: RejectedFailure,
   action: string,
@@ -189,33 +155,16 @@ export function codedActionFailureIssue(
   return {
     severity: uncertain ? "warning" : "error",
     code: `agent:${code}`,
-    message: uncertain
-      ? unconfirmedMessage(action, undefined)
-      : failedActionMessage(action, { id: "", code, message }, subject.name, subject.oneOfMany),
+    message: uncertain ? unconfirmedMessage(action, undefined) : failedActionMessage(action, { id: "", code, message }, subject.name, subject.oneOfMany),
     detail: failure.message,
   };
 }
 
 /** Issues for a rejected `agent_*` call; `subject` names the agent the call addressed. */
-export function agentFailureIssues(
-  failure: RejectedFailure,
-  action: string,
-  subject: string,
-): CompactIssue[] {
+export function agentFailureIssues(failure: RejectedFailure, action: string, subject: string): CompactIssue[] {
   const code = failure.code;
   const known = code === undefined ? undefined : AGENT_FAILURE_CODES.get(code);
-  if (code !== undefined && known !== undefined)
-    return [
-      {
-        severity: "error",
-        code: `agent:${code}`,
-        message: known(subject),
-        detail: failure.message,
-      },
-    ];
+  if (code !== undefined && known !== undefined) return [{ severity: "error", code: `agent:${code}`, message: known(subject), detail: failure.message }];
   // A message to a run can also fail delivery, with the same codes and recovery as other actions.
-  return [
-    codedActionFailureIssue(failure, action, { name: subject }) ??
-      rejectedCallIssue(action, failure.message, Str.toLowerCase(subject)),
-  ];
+  return [codedActionFailureIssue(failure, action, { name: subject }) ?? rejectedCallIssue(action, failure.message, Str.toLowerCase(subject))];
 }

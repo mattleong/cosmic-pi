@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import {
-  prefixAlignedPairs,
-  suffixAlignedPairs,
-  suffixAlignmentScore,
-} from "../../../src/diff/word/alignment";
+import { prefixAlignedPairs, suffixAlignedPairs, suffixAlignmentScore } from "../../../src/diff/word/alignment";
 
 test("alignment chooses total weight over pair count", () => {
   const scores = [

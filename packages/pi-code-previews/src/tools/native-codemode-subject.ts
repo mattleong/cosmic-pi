@@ -4,20 +4,14 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
 import type { CompactChild } from "./compact-summary";
-import {
-  builtinSubjectIsPath,
-  describeBuiltinCompactSubject,
-  type BuiltinCompactTool,
-} from "./builtin-subject";
+import { builtinSubjectIsPath, describeBuiltinCompactSubject, type BuiltinCompactTool } from "./builtin-subject";
 import { getReadLineRange, numericArg } from "./data/args";
 import type { NativeArgumentPreview } from "./native-codemode-args";
 import { nativeMcpResourceAction, nativeMcpResourceSubject } from "./native-mcp-identity";
 import { isCorePreviewName } from "./preview-admission";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 
-type CallSubject = Pick<CompactChild, "subject" | "action" | "pathSubject"> & {
-  readonly label?: string;
-};
+type CallSubject = Pick<CompactChild, "subject" | "action" | "pathSubject"> & { readonly label?: string };
 type FieldText = (key: string) => string;
 
 const mcpToolName = /^mcp__([A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*)__([A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*)$/;
@@ -28,17 +22,13 @@ export function nativeMcpCall(name: string): CallSubject | undefined {
   const match = mcpToolName.exec(name);
   const server = match?.[1];
   const tool = match?.[2];
-  return server !== undefined && tool !== undefined
-    ? { label: "mcp", action: "call", subject: `${server} / ${tool}` }
-    : undefined;
+  return server !== undefined && tool !== undefined ? { label: "mcp", action: "call", subject: `${server} / ${tool}` } : undefined;
 }
 
 function fieldText(preview: NativeArgumentPreview): FieldText {
   return (key) => {
     const value = preview.values[key];
-    return Predicate.isString(value) && value
-      ? `${value}${preview.partialFields.has(key) ? "…" : ""}`
-      : "";
+    return Predicate.isString(value) && value ? `${value}${preview.partialFields.has(key) ? "…" : ""}` : "";
   };
 }
 
@@ -47,21 +37,14 @@ function searchSubject(text: FieldText, path: string): string {
   return pattern && path ? `${pattern} in ${path}` : pattern || path;
 }
 
-function coreSubject(
-  name: BuiltinCompactTool,
-  preview: NativeArgumentPreview,
-  text: FieldText,
-  cwd: string,
-): string {
+function coreSubject(name: BuiltinCompactTool, preview: NativeArgumentPreview, text: FieldText, cwd: string): string {
   if (preview.complete) return describeBuiltinCompactSubject(name, preview.values, cwd);
   if (name === "bash") return text("command");
   const rawPath = text("path") || text("file_path");
   const path = rawPath ? formatDisplayPath(rawPath, cwd) : "";
   if (name === "find" || name === "grep") return searchSubject(text, path);
   if (name !== "read" || !path) return path;
-  const settled = Rec.fromEntries(
-    Arr.filter(Rec.toEntries(preview.values), ([key]) => !preview.partialFields.has(key)),
-  );
+  const settled = Rec.fromEntries(Arr.filter(Rec.toEntries(preview.values), ([key]) => !preview.partialFields.has(key)));
   const offset = numericArg(settled, "offset");
   const ranged = offset !== undefined && Number.isSafeInteger(offset) && offset > 0;
   return ranged ? path + getReadLineRange(settled) : path;
@@ -85,16 +68,11 @@ function backgroundTaskCall(preview: NativeArgumentPreview, text: FieldText): Ca
   return action ? { subject, action: Fn.pipe(action, Str.replaceAll("_", " ")) } : { subject };
 }
 
-export function nativeCodemodeCallSubject(
-  name: string,
-  preview: NativeArgumentPreview | undefined,
-  cwd: string,
-): CallSubject {
+export function nativeCodemodeCallSubject(name: string, preview: NativeArgumentPreview | undefined, cwd: string): CallSubject {
   const mcpCall = nativeMcpCall(name);
   if (mcpCall) return mcpCall;
   const resourceAction = nativeMcpResourceAction(name);
-  if (!preview)
-    return resourceAction ? { label: "mcp", action: resourceAction, subject: "" } : { subject: "" };
+  if (!preview) return resourceAction ? { label: "mcp", action: resourceAction, subject: "" } : { subject: "" };
   const text = fieldText(preview);
   if (resourceAction)
     return {
@@ -103,11 +81,7 @@ export function nativeCodemodeCallSubject(
       subject: nativeMcpResourceSubject(name, text("server"), text("uri")),
       ...(name === "read_mcp_resource" && text("uri") !== "" && { pathSubject: true }),
     };
-  if (isCorePreviewName(name))
-    return {
-      subject: coreSubject(name, preview, text, cwd),
-      ...(builtinSubjectIsPath(name) && { pathSubject: true }),
-    };
+  if (isCorePreviewName(name)) return { subject: coreSubject(name, preview, text, cwd), ...(builtinSubjectIsPath(name) && { pathSubject: true }) };
   if (name === "background_task") return backgroundTaskCall(preview, text);
   return { subject: "" };
 }

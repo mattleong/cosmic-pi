@@ -17,12 +17,7 @@ import type { ProcessTransportRuntime } from "../src/boundary/process-transport.
 import { detachedDescendantGroups, terminateProcessTree } from "../src/boundary/process-tree.ts";
 import { rexSessionHost } from "../src/boundary/rex-session-host.ts";
 import { backendLaunch } from "./fixtures/backend-launch.ts";
-import {
-  SCRIPT,
-  SCRIPTED_MODEL,
-  SCRIPTED_OBSERVATIONS_FILE,
-  ScriptedObservation,
-} from "./fixtures/scripted-pi-provider.ts";
+import { SCRIPT, SCRIPTED_MODEL, SCRIPTED_OBSERVATIONS_FILE, ScriptedObservation } from "./fixtures/scripted-pi-provider.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const decodeObservation = Schema.decodeUnknownEffect(Schema.fromJsonString(ScriptedObservation));
@@ -59,17 +54,8 @@ const nextEnvelope = Effect.fnUntraced(function* (child: ChildProcessHandle) {
   }
 });
 
-const disposition = Effect.fnUntraced(function* (
-  child: ChildProcessHandle,
-  id: string,
-  message: string,
-  steer: boolean = false,
-) {
-  yield* child.send(
-    steer
-      ? { type: "prompt", id, message, streamingBehavior: "steer" }
-      : { type: "prompt", id, message },
-  );
+const disposition = Effect.fnUntraced(function* (child: ChildProcessHandle, id: string, message: string, steer: boolean = false) {
+  yield* child.send(steer ? { type: "prompt", id, message, streamingBehavior: "steer" } : { type: "prompt", id, message });
   while (true) {
     const response = yield* nextEnvelope(child);
     if (response.type !== "response" || response.id !== id) continue;
@@ -94,50 +80,26 @@ describe("SDK prompt admission in a Rex block", () => {
         const skill = nodePath.join(agentDirectory, "skills", "fixture-skill");
         yield* fs.makeDirectory(prompts);
         yield* fs.makeDirectory(skill, { recursive: true });
-        yield* fs.writeFileString(
-          nodePath.join(prompts, "fixture-template.md"),
-          "Template body: $@",
-        );
-        yield* fs.writeFileString(
-          nodePath.join(skill, "SKILL.md"),
-          "---\nname: fixture-skill\ndescription: A test skill\n---\nSkill body",
-        );
+        yield* fs.writeFileString(nodePath.join(prompts, "fixture-template.md"), "Template body: $@");
+        yield* fs.writeFileString(nodePath.join(skill, "SKILL.md"), "---\nname: fixture-skill\ndescription: A test skill\n---\nSkill body");
         for (const name of ["scripted-pi-provider.ts", "rex-input-extension.ts"]) {
-          yield* fs.writeFileString(
-            nodePath.join(extensions, name),
-            `export { default } from ${quotePath(fixture(name))};\n`,
-          );
+          yield* fs.writeFileString(nodePath.join(extensions, name), `export { default } from ${quotePath(fixture(name))};\n`);
         }
         const rex = nodePath.join(home, "rex");
-        yield* fs.writeFileString(
-          rex,
-          `#!/bin/sh\nexec '${process.execPath}' '${fixture("fake-rex.ts")}' "$@"\n`,
-        );
+        yield* fs.writeFileString(rex, `#!/bin/sh\nexec '${process.execPath}' '${fixture("fake-rex.ts")}' "$@"\n`);
         yield* fs.chmod(rex, 0o755);
         const host = rexSessionHost({
-          environment: {
-            REX_SESSION: `admission-${String(process.pid)}`,
-            REX_BLOCK: "root",
-            REX_BIN_DIR: home,
-          },
+          environment: { REX_SESSION: `admission-${String(process.pid)}`, REX_BLOCK: "root", REX_BIN_DIR: home },
           onResume: Fn.constVoid,
         });
         host.setEnabled(true);
         yield* Effect.addFinalizer(() => Effect.sync(host.close));
         const children = yield* Effect.service(ChildProcess).pipe(
-          Effect.provide(
-            ChildProcess.layer({
-              agentDirectory,
-              rexHost: host,
-              transportRuntime: isolatedTransport(home, agentDirectory),
-            }),
-          ),
+          Effect.provide(ChildProcess.layer({ agentDirectory, rexHost: host, transportRuntime: isolatedTransport(home, agentDirectory) })),
         );
         const request = backendLaunch({ cwd, model: SCRIPTED_MODEL, writeIntent: "read-only" });
         const child = yield* children.spawn(request);
-        expect(yield* disposition(child, "swallowed-start", "handle extension idle")).toBe(
-          "handled",
-        );
+        expect(yield* disposition(child, "swallowed-start", "handle extension idle")).toBe("handled");
         expect(host.pane(request.runId)).toBe("hidden");
         const literals = ["/fixture-template verbatim", "/skill:fixture-skill verbatim"];
         for (const [index, message] of literals.entries()) {
@@ -150,19 +112,13 @@ describe("SDK prompt admission in a Rex block", () => {
         // If interpreted as a command, this would be handled without ever reaching the model.
         const held = `/fixture-command ${SCRIPT.holdTask}`;
         expect(yield* disposition(child, "work", held)).toBe("started");
-        const modelHasTask = () =>
-          nodeFs.existsSync(observations) &&
-          Fn.pipe(nodeFs.readFileSync(observations, "utf8"), Str.includes(held));
+        const modelHasTask = () => nodeFs.existsSync(observations) && Fn.pipe(nodeFs.readFileSync(observations, "utf8"), Str.includes(held));
         expect(yield* pollUntil(modelHasTask, 250, "20 millis")).toBe(true);
         const lines = Fn.pipe(yield* fs.readFileString(observations), Str.trim, Str.split("\n"));
         const seen = yield* Effect.forEach(lines, (line) => decodeObservation(line));
         expect(Arr.map(seen, (observation) => observation.prompt)).toEqual([...literals, held]);
-        expect(yield* disposition(child, "guidance", "/fixture-command steer", true)).toBe(
-          "queued",
-        );
-        expect(yield* disposition(child, "swallowed-steer", "handle extension steer", true)).toBe(
-          "handled",
-        );
+        expect(yield* disposition(child, "guidance", "/fixture-command steer", true)).toBe("queued");
+        expect(yield* disposition(child, "swallowed-steer", "handle extension steer", true)).toBe("handled");
       }).pipe(Effect.timeout("35 seconds"), Effect.scoped, Effect.provide(NodeFileSystem.layer)),
     45_000,
   );

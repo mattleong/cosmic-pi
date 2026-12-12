@@ -1,14 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import * as Predicate from "effect/Predicate";
 import { hasControlCharacter } from "pi-cosmic-core/security";
 import { runBoundedProcessNode } from "pi-cosmic-core/platform/process";
-import {
-  nodeFsConstants,
-  nodeFsPromises as fs,
-  nodePath as path,
-} from "pi-cosmic-core/platform/node-builtins";
+import { nodeFsConstants, nodeFsPromises as fs, nodePath as path } from "pi-cosmic-core/platform/node-builtins";
 import { WorkspaceError } from "../workspace/model.ts";
 import { withoutGitLocalEnvironment } from "./git-local-environment.ts";
 import { homeDisplayPath } from "../ui/display-path.ts";
@@ -29,11 +24,9 @@ export type GitInstallationProbe =
 
 const PREFERRED_GIT = "/usr/bin/git";
 
-const unavailable = (message: string, detail?: string) =>
-  WorkspaceError.make({ operation: "git", message, ...(detail !== undefined && { detail }) });
+const unavailable = (message: string, detail: string) => WorkspaceError.make({ operation: "git", message, detail });
 
-const usablePath = (value: string): boolean =>
-  path.isAbsolute(value) && value.length <= 4096 && !hasControlCharacter(value);
+const usablePath = (value: string): boolean => path.isAbsolute(value) && value.length <= 4096 && !hasControlCharacter(value);
 
 const executableFile = (candidate: string) =>
   Effect.promise(() =>
@@ -45,36 +38,20 @@ const executableFile = (candidate: string) =>
         () => false,
       ),
   );
-
 // Prefer the system Git, then the first absolute `git` on the user's PATH (NixOS has no /usr/bin/git).
-const locateGit = Effect.fn("GitInstallation.locateGit")(function* (
-  environment: NodeJS.ProcessEnv,
-): Effect.fn.Return<string | undefined> {
-  const searched = [
-    PREFERRED_GIT,
-    ...Arr.map(
-      Arr.filter(Str.split(environment.PATH ?? "", path.delimiter), usablePath),
-      (directory) => path.join(directory, "git"),
-    ),
-  ];
-  for (const candidate of new Set(searched)) if (yield* executableFile(candidate)) return candidate;
+const locateGit = Effect.fn("GitInstallation.locateGit")(function* (environment: NodeJS.ProcessEnv) {
+  const directories = Arr.filter(Str.split(environment.PATH ?? "", path.delimiter), usablePath);
+  const candidates = [PREFERRED_GIT, ...Arr.map(directories, (directory) => path.join(directory, "git"))];
+  for (const candidate of new Set(candidates)) if (yield* executableFile(candidate)) return candidate;
   return undefined;
 });
 
-const runGit = (executable: string, args: ReadonlyArray<string>, environment: NodeJS.ProcessEnv) =>
-  runBoundedProcessNode({
-    executable,
-    args,
-    environment: withoutGitLocalEnvironment(environment),
-    stdoutLimitBytes: 8192,
-    stderrLimitBytes: 8192,
-    timeoutMillis: 10_000,
-    cleanupTimeoutMillis: 2000,
-    detached: true,
-    sweepProcessTreeOnExit: true,
-  });
+// The version probe and repository commands use identical group supervision.
+export const gitProcess = (
+  options: Omit<Parameters<typeof runBoundedProcessNode>[0], "cleanupTimeoutMillis" | "detached" | "sweepProcessTreeOnExit" | "stderrLimitBytes">,
+) => runBoundedProcessNode({ ...options, stderrLimitBytes: 8192, cleanupTimeoutMillis: 2000, detached: true, sweepProcessTreeOnExit: true });
 
-const VERSION = /^git version (\d+)\.(\d+)(?:\.(\d+))?/u;
+const VERSION = /^git version (\d+\.\d+(?:\.\d+)?)/u;
 
 export const gitVersionSupported = (version: string): boolean => {
   const [major, minor = 0] = Arr.map(Str.split(version, "."), Number);
@@ -82,41 +59,29 @@ export const gitVersionSupported = (version: string): boolean => {
   return major > requiredMajor || (major === requiredMajor && minor >= requiredMinor);
 };
 
-const probeGitInstallation = Effect.fn("GitInstallation.probeGitInstallation")(function* (
-  environment: NodeJS.ProcessEnv,
-): Effect.fn.Return<GitInstallationProbe> {
-  const executable = yield* locateGit(environment);
-  if (executable === undefined) return { kind: "missing" };
-  const output = yield* runGit(executable, ["--version"], environment).pipe(
-    Effect.map((result) => (result.code === 0 ? result.stdout : "")),
-    Effect.orElseSucceed(() => ""),
-  );
-  const match = VERSION.exec(output);
-  if (!match) return { kind: "unversioned", executable };
-  return {
-    kind: "found",
-    // The patch group is absent from a two-part version.
-    installation: {
-      executable,
-      version: Arr.join(Arr.filter(match.slice(1), Predicate.isString), "."),
-    },
-  };
-});
-
 let resolved: GitInstallation | undefined;
 
 /** Found once per process; a probe that found no usable Git is retried on the next use. */
-export const gitInstallationProbe: Effect.Effect<GitInstallationProbe> = Effect.suspend(() =>
-  resolved
-    ? Effect.succeed({ kind: "found", installation: resolved } as const)
-    : probeGitInstallation(process.env).pipe(
-        Effect.tap((probe) =>
-          Effect.sync(() => {
-            if (probe.kind === "found") resolved = probe.installation;
-          }),
-        ),
-      ),
-);
+export const gitInstallationProbe: Effect.Effect<GitInstallationProbe> = Effect.gen(function* () {
+  if (resolved) return { kind: "found", installation: resolved } as const;
+  const environment = process.env;
+  const executable = yield* locateGit(environment);
+  if (!executable) return { kind: "missing" } as const;
+  const output = yield* gitProcess({
+    executable,
+    args: ["--version"],
+    environment: withoutGitLocalEnvironment(environment),
+    stdoutLimitBytes: 8192,
+    timeoutMillis: 10_000,
+  }).pipe(
+    Effect.map((result) => (result.code === 0 ? result.stdout : "")),
+    Effect.orElseSucceed(() => ""),
+  );
+  const version = VERSION.exec(output)?.[1];
+  if (!version) return { kind: "unversioned", executable } as const;
+  resolved = { executable, version };
+  return { kind: "found", installation: resolved } as const;
+});
 
 export const gitInstallation = Effect.gen(function* () {
   const probe = yield* gitInstallationProbe;

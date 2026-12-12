@@ -2,10 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { LocalPiContact, LocalPiParentControl } from "../backend/local-pi-protocol.ts";
-import {
-  decodeLocalPiContactOption,
-  decodeLocalPiParentControlOption,
-} from "../backend/local-pi-protocol.ts";
+import { decodeLocalPiContactOption, decodeLocalPiParentControlOption } from "../backend/local-pi-protocol.ts";
 import { processCauseError, type SubagentProcessError } from "../run/errors.ts";
 import type { NodeChildProcess } from "pi-cosmic-core";
 
@@ -20,10 +17,10 @@ export interface LocalPiIpcPort<Outbound> {
   readonly events: Pick<NodeJS.EventEmitter, "on" | "off">;
 }
 
-export class ParentContactError extends Schema.TaggedError<
-  ParentContactError,
-  { readonly brand: unique symbol }
->()("ParentContactError", { message: Schema.String, code: Schema.optional(Schema.String) }) {}
+export class ParentContactError extends Schema.TaggedError<ParentContactError, { readonly brand: unique symbol }>()("ParentContactError", {
+  message: Schema.String,
+  code: Schema.optional(Schema.String),
+}) {}
 
 const boundedSend = <Message, Failure>(
   port: LocalPiIpcPort<Message>,
@@ -41,9 +38,7 @@ const boundedSend = <Message, Failure>(
     } catch {
       resume(Effect.fail(notSent()));
     }
-  }).pipe(
-    Effect.timeoutOrElse({ duration: IPC_WRITE_TIMEOUT, orElse: () => Effect.fail(uncertain()) }),
-  );
+  }).pipe(Effect.timeoutOrElse({ duration: IPC_WRITE_TIMEOUT, orElse: () => Effect.fail(uncertain()) }));
 
 const attachListeners = <Outbound, Inbound>(
   port: LocalPiIpcPort<Outbound>,
@@ -75,46 +70,25 @@ interface LocalPiParentIpcHandlers {
 }
 
 interface LocalPiParentIpcChannel {
-  readonly sendControl: (
-    control: LocalPiParentControl,
-  ) => Effect.Effect<void, SubagentProcessError>;
+  readonly sendControl: (control: LocalPiParentControl) => Effect.Effect<void, SubagentProcessError>;
   readonly detach: () => void;
 }
 
-export const localPiParentIpcChannel = (
-  port: LocalPiIpcPort<LocalPiParentControl>,
-  handlers: LocalPiParentIpcHandlers,
-): LocalPiParentIpcChannel => ({
+export const localPiParentIpcChannel = (port: LocalPiIpcPort<LocalPiParentControl>, handlers: LocalPiParentIpcHandlers): LocalPiParentIpcChannel => ({
   sendControl: (control) =>
     boundedSend(
       port,
       control,
-      () =>
-        processCauseError("send IPC message to", "Subagent IPC is closed.", "transport_not_sent"),
-      () =>
-        processCauseError(
-          "send IPC message to",
-          "Subagent IPC delivery did not settle within its bound.",
-          "transport_outcome_uncertain",
-        ),
+      () => processCauseError("send IPC message to", "Subagent IPC is closed.", "transport_not_sent"),
+      () => processCauseError("send IPC message to", "Subagent IPC delivery did not settle within its bound.", "transport_outcome_uncertain"),
     ),
   detach: attachListeners(port, decodeLocalPiContactOption, handlers.onContact, () =>
     handlers.onProtocolError("Subagent emitted an invalid parent-contact event."),
   ),
 });
 
-export const attachLocalPiParentIpc = (
-  child: NodeChildProcess,
-  handlers: LocalPiParentIpcHandlers,
-): LocalPiParentIpcChannel =>
-  localPiParentIpcChannel(
-    {
-      events: child,
-      connected: () => child.connected,
-      send: (message, callback) => void child.send(message, callback),
-    },
-    handlers,
-  );
+export const attachLocalPiParentIpc = (child: NodeChildProcess, handlers: LocalPiParentIpcHandlers): LocalPiParentIpcChannel =>
+  localPiParentIpcChannel({ events: child, connected: () => child.connected, send: (message, callback) => void child.send(message, callback) }, handlers);
 
 export interface LocalPiChildIpcHandlers {
   readonly onControl: (control: LocalPiParentControl) => void;
@@ -126,32 +100,15 @@ export interface LocalPiChildIpcChannel {
   readonly listen: (handlers: LocalPiChildIpcHandlers) => () => void;
 }
 
-export const localPiChildIpcChannel = (
-  port: LocalPiIpcPort<LocalPiContact>,
-): LocalPiChildIpcChannel => ({
+export const localPiChildIpcChannel = (port: LocalPiIpcPort<LocalPiContact>): LocalPiChildIpcChannel => ({
   sendContact: (contact) =>
     boundedSend(
       port,
       contact,
-      () =>
-        ParentContactError.make({
-          code: "transport_not_sent",
-          message: "The parent subagent supervisor is unavailable.",
-        }),
-      () =>
-        ParentContactError.make({
-          code: "transport_outcome_uncertain",
-          message: "Unable to confirm delivery to the parent subagent supervisor.",
-        }),
+      () => ParentContactError.make({ code: "transport_not_sent", message: "The parent subagent supervisor is unavailable." }),
+      () => ParentContactError.make({ code: "transport_outcome_uncertain", message: "Unable to confirm delivery to the parent subagent supervisor." }),
     ),
-  listen: (handlers) =>
-    attachListeners(
-      port,
-      decodeLocalPiParentControlOption,
-      handlers.onControl,
-      () => {},
-      handlers.onDisconnect,
-    ),
+  listen: (handlers) => attachListeners(port, decodeLocalPiParentControlOption, handlers.onControl, () => {}, handlers.onDisconnect),
 });
 
 const processSend = () => process.send?.bind(process);

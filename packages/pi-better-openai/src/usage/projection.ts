@@ -42,39 +42,27 @@ export const hostModelKey = (ctx: ExtensionContext): string =>
     return `${model?.provider ?? "none"}/${model?.id ?? "none"}`;
   }, "unavailable");
 
-export const usageProjectionRef = (): MutableRef.MutableRef<OpenAIProjection> =>
-  MutableRef.make(freezeSnapshot(initialProjection()));
+export const usageProjectionRef = (): MutableRef.MutableRef<OpenAIProjection> => MutableRef.make(freezeSnapshot(initialProjection()));
 
 export const resetProjection = (projection: MutableRef.MutableRef<OpenAIProjection>): void => {
   MutableRef.set(projection, freezeSnapshot(initialProjection()));
 };
 
 export function usageRefreshChanged(left: ResolvedConfig, right: ResolvedConfig): boolean {
-  return (
-    left.usage.refreshIntervalMs !== right.usage.refreshIntervalMs ||
-    left.usage.showOnlyOnSubscriptionModels !== right.usage.showOnlyOnSubscriptionModels
-  );
+  return left.usage.refreshIntervalMs !== right.usage.refreshIntervalMs || left.usage.showOnlyOnSubscriptionModels !== right.usage.showOnlyOnSubscriptionModels;
 }
 
-export function isOpenAISubscriptionModel(
-  ctx: ExtensionContext,
-  cfg: ResolvedConfig | undefined,
-): boolean {
+export function isOpenAISubscriptionModel(ctx: ExtensionContext, cfg: ResolvedConfig | undefined): boolean {
   return invokeHostCallback(() => {
     const model: Model<Api> | undefined = ctx.model;
-    if (!cfg || !model || (model.provider !== "openai" && model.provider !== "openai-codex"))
-      return false;
+    if (!cfg || !model || (model.provider !== "openai" && model.provider !== "openai-codex")) return false;
     return !cfg.usage.showOnlyOnSubscriptionModels || ctx.modelRegistry.isUsingOAuth(model);
   }, false);
 }
 
 export const HIDDEN_USAGE_STATUS_TEXT = "Switch to an OpenAI subscription model to see usage";
 
-export function synchronizedProjection(
-  state: OpenAIProjection,
-  ctx: ExtensionContext,
-  clearUsage: boolean,
-): OpenAIProjection {
+export function synchronizedProjection(state: OpenAIProjection, ctx: ExtensionContext, clearUsage: boolean): OpenAIProjection {
   const eligible = isOpenAISubscriptionModel(ctx, state.config);
   const modelKey = hostModelKey(ctx);
   if (!clearUsage && eligible && state.modelKey === modelKey) return state;
@@ -88,13 +76,7 @@ export function synchronizedProjection(
   };
 }
 
-export function visibleStatusLine(
-  ctx: ExtensionContext,
-  cfg: ResolvedConfig,
-  projection: MutableRef.MutableRef<OpenAIProjection>,
-): string | undefined {
+export function visibleStatusLine(ctx: ExtensionContext, cfg: ResolvedConfig, projection: MutableRef.MutableRef<OpenAIProjection>): string | undefined {
   const state = MutableRef.get(projection);
-  return state.modelKey === hostModelKey(ctx) && isOpenAISubscriptionModel(ctx, cfg)
-    ? state.statusLine
-    : undefined;
+  return state.modelKey === hostModelKey(ctx) && isOpenAISubscriptionModel(ctx, cfg) ? state.statusLine : undefined;
 }

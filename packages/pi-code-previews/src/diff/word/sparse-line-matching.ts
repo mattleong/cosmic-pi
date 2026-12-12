@@ -1,246 +1,90 @@
 import * as Arr from "effect/Array";
 import * as Num from "effect/Number";
-import type * as Ordering from "effect/Ordering";
-import {
-  bagLineSimilarity,
-  hasUniqueSharedSimilarityFeature,
-  type ChangedLineSimilarity,
-} from "./line-similarity";
-import {
-  competingCandidateValues,
-  competingChangedLineScores,
-  isAmbiguousChangedLinePairScore,
-  isReciprocalBestChangedLinePair,
-  linePairConfidence,
-  MIN_CHANGED_LINE_PAIR_SCORE,
-  MIN_POSITIONAL_FALLBACK_PAIR_SCORE,
-  type ChangedLineScoreAt,
-  type ChangedLinePositionMatch,
-} from "./line-pair-scoring";
+import type { ChangedLineSimilarity } from "./line-similarity";
+import { competingValues } from "./line-pair-scoring";
 
-type SparseChangedLinePairCandidate = {
-  removedPosition: number;
-  addedPosition: number;
-  evidence: number;
-  sharedFeatureCount: number;
-  hasUniqueFeature: boolean;
-  competingEvidence: number;
-};
+type Candidate = { i: number; j: number; evidence: number; shared: number; unique: boolean };
 
-type ScoredSparseCandidate = SparseChangedLinePairCandidate & { score: number };
+const MAX_FEATURE_LINES_PER_SIDE = 3;
+const MAX_CANDIDATES_PER_LINE = 8;
 
-const MAX_POSITIONAL_FALLBACK_AMBIGUITY_CELLS = 10_000;
-const MAX_SPARSE_FEATURE_DOCUMENTS = 6;
-const MAX_SPARSE_FEATURE_DOCUMENTS_PER_SIDE = 3;
-const MAX_SPARSE_CANDIDATES_PER_LINE = 8;
-const MIN_SPARSE_RARE_FEATURE_COUNT = 2;
-const MIN_SPARSE_EVIDENCE_MARGIN = 1;
-const MIN_SPARSE_EVIDENCE_RATIO = 0.9;
-
-export function matchChangedLinesSparse(
-  similarity: ChangedLineSimilarity,
-): ChangedLinePositionMatch[] {
-  const removedLength = similarity.removed.length;
-  const addedLength = similarity.added.length;
-  const canCheckAmbiguity = removedLength * addedLength <= MAX_POSITIONAL_FALLBACK_AMBIGUITY_CELLS;
-  const scoreCache = canCheckAmbiguity ? new Map<number, number>() : undefined;
-  const scoreAt: ChangedLineScoreAt = (removedPosition, addedPosition) => {
-    const key = removedPosition * addedLength + addedPosition;
-    const cached = scoreCache?.get(key);
-    if (cached !== undefined) return cached;
-    const score = bagLineSimilarity(similarity, removedPosition, addedPosition);
-    scoreCache?.set(key, score);
-    return score;
-  };
-  const competingScoreAt = competingChangedLineScores(removedLength, addedLength, scoreAt);
-
-  const pairs = sparseChangedLineAnchors(similarity, scoreAt);
-  const usedRemoved = new Set(Arr.map(pairs, (pair) => pair.removedPosition));
-  const usedAdded = new Set(Arr.map(pairs, (pair) => pair.addedPosition));
-
-  for (let index = 0; index < Math.min(removedLength, addedLength); index++) {
-    if (usedRemoved.has(index) || usedAdded.has(index)) continue;
-    const score = scoreAt(index, index);
-    if (score < MIN_POSITIONAL_FALLBACK_PAIR_SCORE) continue;
-    let competingScore = 0;
-    if (!hasUniqueSharedSimilarityFeature(similarity, index, index)) {
-      if (!canCheckAmbiguity) continue;
-      competingScore = competingScoreAt(index, index);
-      if (isAmbiguousChangedLinePairScore(score, competingScore)) continue;
-    }
-    pairs.push({
-      removedPosition: index,
-      addedPosition: index,
-      confidence: linePairConfidence(score, competingScore),
-    });
-  }
-  return pairs;
-}
-
-function sparseChangedLineAnchors(
-  similarity: ChangedLineSimilarity,
-  scoreAt: ChangedLineScoreAt,
-): ChangedLinePositionMatch[] {
-  const scoredCandidates = Arr.sort(
-    Arr.map(sparseChangedLinePairCandidates(similarity), (candidate) =>
-      Object.assign(candidate, {
-        score: scoreAt(candidate.removedPosition, candidate.addedPosition),
-      }),
-    ),
-    (a: ScoredSparseCandidate, b: ScoredSparseCandidate) =>
-      Num.sign(b.score - a.score) || compareSparseCandidates(a, b),
-  );
-  const candidateCompetingScore = competingCandidateValues(
-    scoredCandidates,
-    (candidate) => candidate.score,
-  );
-  const usedRemoved = new Set<number>();
-  const usedAdded = new Set<number>();
-  const pairs: ChangedLinePositionMatch[] = [];
-
-  for (const candidate of scoredCandidates) {
-    if (candidate.score < MIN_CHANGED_LINE_PAIR_SCORE) continue;
-    if (usedRemoved.has(candidate.removedPosition) || usedAdded.has(candidate.addedPosition))
-      continue;
-    if (!hasStrongSparseEvidence(candidate)) continue;
-    const competingScore = Math.max(
-      candidateCompetingScore(candidate),
-      sparsePositionalCompetingScore(candidate, similarity, scoreAt),
-    );
-    if (!isReciprocalBestChangedLinePair(candidate.score, competingScore)) continue;
-    usedRemoved.add(candidate.removedPosition);
-    usedAdded.add(candidate.addedPosition);
-    pairs.push({
-      removedPosition: candidate.removedPosition,
-      addedPosition: candidate.addedPosition,
-      confidence: linePairConfidence(candidate.score, competingScore),
-    });
-  }
-  return pairs;
-}
-
-function sparsePositionalCompetingScore(
-  { removedPosition, addedPosition }: SparseChangedLinePairCandidate,
-  similarity: ChangedLineSimilarity,
-  scoreAt: ChangedLineScoreAt,
-): number {
-  if (removedPosition === addedPosition) return 0;
-  return Math.max(
-    removedPosition < similarity.added.length ? scoreAt(removedPosition, removedPosition) : 0,
-    addedPosition < similarity.removed.length ? scoreAt(addedPosition, addedPosition) : 0,
-  );
-}
-
-function sparseChangedLinePairCandidates(
-  similarity: ChangedLineSimilarity,
-): SparseChangedLinePairCandidate[] {
-  const removedPositions = similarityFeaturePositions(similarity.removed);
-  const addedPositions = similarityFeaturePositions(similarity.added);
-  const candidates = new Map<number, SparseChangedLinePairCandidate>();
-  const addedLength = similarity.added.length;
-
-  for (const [feature, featureRemovedPositions] of removedPositions) {
-    const featureAddedPositions = addedPositions.get(feature);
-    if (!featureAddedPositions) continue;
-    const documentCount = similarity.documentCounts.get(feature) ?? Number.POSITIVE_INFINITY;
-    if (
-      documentCount > MAX_SPARSE_FEATURE_DOCUMENTS ||
-      featureRemovedPositions.length > MAX_SPARSE_FEATURE_DOCUMENTS_PER_SIDE ||
-      featureAddedPositions.length > MAX_SPARSE_FEATURE_DOCUMENTS_PER_SIDE
-    )
-      continue;
-    const weight = similarity.tokenWeight(feature);
-    if (weight < 1) continue;
-    const uniqueFeature =
-      documentCount === 2 &&
-      featureRemovedPositions.length === 1 &&
-      featureAddedPositions.length === 1;
-
-    for (const removedPosition of featureRemovedPositions) {
-      for (const addedPosition of featureAddedPositions) {
-        const key = removedPosition * addedLength + addedPosition;
-        const candidate = candidates.get(key);
-        if (candidate) {
-          candidate.evidence += weight;
-          candidate.sharedFeatureCount++;
-          candidate.hasUniqueFeature ||= uniqueFeature;
-        } else {
-          candidates.set(key, {
-            removedPosition,
-            addedPosition,
-            evidence: weight,
-            sharedFeatureCount: 1,
-            hasUniqueFeature: uniqueFeature,
-            competingEvidence: 0,
-          });
-        }
-      }
-    }
-  }
-
-  const candidateList = [...candidates.values()];
-  const competingEvidence = competingCandidateValues(
-    candidateList,
-    (candidate) => candidate.evidence,
-  );
-  for (const candidate of candidateList) candidate.competingEvidence = competingEvidence(candidate);
-  const selectedByRemoved = topSparseCandidates(candidateList, (c) => c.removedPosition);
-  const selectedByAdded = topSparseCandidates(candidateList, (c) => c.addedPosition);
-  return Arr.filter(
-    candidateList,
-    (candidate) => selectedByRemoved.has(candidate) && selectedByAdded.has(candidate),
-  );
-}
-
-function similarityFeaturePositions(
-  lines: ChangedLineSimilarity["removed"],
-): Map<string, number[]> {
+function featurePositions(lines: ChangedLineSimilarity["removed"]) {
   const positions = new Map<string, number[]>();
   Arr.forEach(lines, ({ features }, position) => {
-    for (const feature of new Set(features)) appendAt(positions, feature, position);
+    for (const feature of new Set(features)) {
+      const group = positions.get(feature);
+      if (group) group.push(position);
+      else positions.set(feature, [position]);
+    }
   });
   return positions;
 }
 
-function topSparseCandidates(
-  candidates: SparseChangedLinePairCandidate[],
-  position: (candidate: SparseChangedLinePairCandidate) => number,
-): Set<SparseChangedLinePairCandidate> {
-  const byPosition = new Map<number, SparseChangedLinePairCandidate[]>();
-  for (const candidate of candidates) appendAt(byPosition, position(candidate), candidate);
-  return new Set(
-    Arr.flatMap([...byPosition.values()], (atPosition) =>
-      Arr.sort(atPosition, compareSparseCandidates).slice(0, MAX_SPARSE_CANDIDATES_PER_LINE),
-    ),
-  );
-}
-
-function appendAt<K, V>(groups: Map<K, V[]>, key: K, value: V): void {
-  const group = groups.get(key);
-  if (group) group.push(value);
-  else groups.set(key, [value]);
-}
-
-function compareSparseCandidates(
-  a: SparseChangedLinePairCandidate,
-  b: SparseChangedLinePairCandidate,
-): Ordering.Ordering {
+function byEvidence(a: Candidate, b: Candidate) {
   return Num.sign(
-    Number(b.hasUniqueFeature) - Number(a.hasUniqueFeature) ||
+    Number(b.unique) - Number(a.unique) ||
       b.evidence - a.evidence ||
-      b.sharedFeatureCount - a.sharedFeatureCount ||
-      Math.abs(a.removedPosition - a.addedPosition) -
-        Math.abs(b.removedPosition - b.addedPosition) ||
-      a.removedPosition - b.removedPosition ||
-      a.addedPosition - b.addedPosition,
+      b.shared - a.shared ||
+      Math.abs(a.i - a.j) - Math.abs(b.i - b.j) ||
+      a.i - b.i ||
+      a.j - b.j,
   );
 }
 
-function hasStrongSparseEvidence(candidate: SparseChangedLinePairCandidate): boolean {
-  if (!candidate.hasUniqueFeature && candidate.sharedFeatureCount < MIN_SPARSE_RARE_FEATURE_COUNT)
-    return false;
-  return (
-    candidate.evidence - candidate.competingEvidence > MIN_SPARSE_EVIDENCE_MARGIN &&
-    candidate.competingEvidence < candidate.evidence * MIN_SPARSE_EVIDENCE_RATIO
+function top(candidates: Candidate[], axis: "i" | "j") {
+  const groups = new Map<number, Candidate[]>();
+  for (const candidate of candidates) {
+    const index = candidate[axis];
+    const group = groups.get(index);
+    if (group) group.push(candidate);
+    else groups.set(index, [candidate]);
+  }
+  return new Set(Arr.flatMap([...groups.values()], (group) => Arr.sort(group, byEvidence).slice(0, MAX_CANDIDATES_PER_LINE)));
+}
+
+export function sparseAnchors({ removed, added, tokenWeight }: ChangedLineSimilarity, scoreAt: (i: number, j: number) => number) {
+  const right = featurePositions(added);
+  const candidates = new Map<number, Candidate>();
+  for (const [feature, rows] of featurePositions(removed)) {
+    const columns = right.get(feature);
+    if (!columns || rows.length > MAX_FEATURE_LINES_PER_SIDE || columns.length > MAX_FEATURE_LINES_PER_SIDE) continue;
+    const weight = tokenWeight(feature);
+    if (weight < 1) continue;
+    for (const i of rows) {
+      for (const j of columns) {
+        const key = i * added.length + j;
+        const candidate = candidates.get(key) ?? { i, j, evidence: 0, shared: 0, unique: false };
+        candidate.shared++;
+        candidate.evidence += weight;
+        candidate.unique ||= rows.length === 1 && columns.length === 1;
+        candidates.set(key, candidate);
+      }
+    }
+  }
+
+  // Evidence competes across every candidate. Similarity competes only
+  // within the short list, including entries too weak to become anchors.
+  const all = [...candidates.values()];
+  const rival = competingValues(all, (c) => c.evidence);
+  const rows = top(all, "i");
+  const columns = top(all, "j");
+  const scored = Arr.map(
+    Arr.filter(all, (c) => rows.has(c) && columns.has(c)),
+    (c) => {
+      const competing = rival(c);
+      const strong = (c.unique || c.shared >= 2) && c.evidence - competing > 1 && competing < c.evidence * 0.9;
+      return { ...c, strong, score: scoreAt(c.i, c.j) };
+    },
   );
+  const best = competingValues(scored, (c) => c.score);
+  const diagonal = (k: number) => (k < Math.min(removed.length, added.length) ? scoreAt(k, k) : 0);
+  type Scored = (typeof scored)[number];
+  const ordered = Arr.sort(scored, (a: Scored, b: Scored) => Num.sign(b.score - a.score) || byEvidence(a, b));
+  return {
+    ordered,
+    rival: (candidate: Scored) => {
+      const { i, j } = candidate;
+      return Math.max(best(candidate), i === j ? 0 : Math.max(diagonal(i), diagonal(j)));
+    },
+  };
 }

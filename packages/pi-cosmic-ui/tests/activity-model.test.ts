@@ -7,8 +7,7 @@ import { needsYou } from "../src/activity/attention.ts";
 import { summarizeGroup } from "../src/activity/group-summary.ts";
 import { activityRow as row } from "./support/activity.ts";
 
-const members = (tree: readonly GroupedActivityRow[]) =>
-  Arr.filter(tree, (entry) => entry.type === "member");
+const members = (tree: readonly GroupedActivityRow[]) => Arr.filter(tree, (entry) => entry.type === "member");
 
 describe("activity ownership", () => {
   it("does not archive an owner with a child needing input, including collapsed branches", () => {
@@ -29,9 +28,7 @@ describe("activity ownership", () => {
   });
   it("bounds completed descendants without dropping live rows or their ancestors", () => {
     const root = row("root");
-    const finished = Array.from({ length: 300 }, (_, index) =>
-      row(`done-${index}`, "done", "root"),
-    );
+    const finished = Array.from({ length: 300 }, (_, index) => row(`done-${index}`, "done", "root"));
     const live = Array.from({ length: 200 }, (_, index) => row(`live-${index}`, "running", "root"));
     const retained = retainActivity([root, ...finished], [root, ...live]);
     expect(Arr.filter(retained, (value) => value.status === "done")).toHaveLength(128);
@@ -41,12 +38,7 @@ describe("activity ownership", () => {
     expect(findOrUndefined(repeated, (value) => value.id === "root")?.omittedChildren).toBe(172);
     const owner = row("finished-owner", "done", "root");
     const running = row("running-child", "running", owner.id);
-    expect(
-      Arr.some(
-        retainActivity([...retained, owner], [root, running]),
-        (value) => value.id === owner.id,
-      ),
-    ).toBe(true);
+    expect(Arr.some(retainActivity([...retained, owner], [root, running]), (value) => value.id === owner.id)).toBe(true);
   });
   it("retains live descendants entering a cycle as independent roots", () => {
     const cycle = [row("a", "done", "b"), row("b", "done", "a")];
@@ -55,9 +47,7 @@ describe("activity ownership", () => {
     const history = Array.from({ length: 100 }, (_, index) => row(`history-${index}`, "done"));
     const retained = retainActivity([...history, ...cycle], [live, descendant]);
     expect(Arr.some(retained, (entry) => entry.id === "a" || entry.id === "b")).toBe(false);
-    expect(activityPath(retained, live.key)).toEqual([
-      findOrUndefined(retained, (entry) => entry.key === live.key),
-    ]);
+    expect(activityPath(retained, live.key)).toEqual([findOrUndefined(retained, (entry) => entry.key === live.key)]);
     expect(activityPath([...cycle, live, descendant], descendant.key)).toEqual([descendant]);
     expect(
       Arr.map(
@@ -68,17 +58,10 @@ describe("activity ownership", () => {
   });
   it("keeps the most recently finished root branches past the history bound", () => {
     let rows: readonly ActivityRow[] = [];
-    for (let index = 0; index < 105; index++)
-      rows = retainActivity(retainActivity(rows, [row(`dropped-${index}`, "done")]), []);
-    expect(new Set(Arr.map(rows, (entry) => entry.id))).toEqual(
-      new Set(Array.from({ length: 100 }, (_, index) => `dropped-${index + 5}`)),
-    );
-    const published = Array.from({ length: 120 }, (_, index) =>
-      row(`published-${index}`, "done", undefined, { endedAt: index }),
-    );
+    for (let index = 0; index < 105; index++) rows = retainActivity(retainActivity(rows, [row(`dropped-${index}`, "done")]), []);
+    expect(new Set(Arr.map(rows, (entry) => entry.id))).toEqual(new Set(Array.from({ length: 100 }, (_, index) => `dropped-${index + 5}`)));
+    const published = Array.from({ length: 120 }, (_, index) => row(`published-${index}`, "done", undefined, { endedAt: index }));
     for (const order of [published, Arr.reverse(published)])
-      expect(new Set(Arr.map(retainActivity([], order), (entry) => entry.endedAt))).toEqual(
-        new Set(Array.from({ length: 100 }, (_, index) => index + 20)),
-      );
+      expect(new Set(Arr.map(retainActivity([], order), (entry) => entry.endedAt))).toEqual(new Set(Array.from({ length: 100 }, (_, index) => index + 20)));
   });
 });

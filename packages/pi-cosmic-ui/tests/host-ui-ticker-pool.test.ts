@@ -4,11 +4,7 @@ import * as Effect from "effect/Effect";
 import { deferredPromise } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
 import { makeHostUiTickerOwner } from "../src/boundary/host-status.ts";
-import {
-  createHostUiTickerPool,
-  type HostUiTickerPool,
-  type HostUiTickerScheduler,
-} from "../src/boundary/host-ui-ticker-pool.ts";
+import { createHostUiTickerPool, type HostUiTickerPool, type HostUiTickerScheduler } from "../src/boundary/host-ui-ticker-pool.ts";
 
 interface ScheduledTicker {
   readonly intervalMs: number;
@@ -81,8 +77,7 @@ describe("host UI ticker pool", () => {
 
   it.effect("waits for every tracked ticker closure before disposal settles", () => {
     const stopped = Deferred.makeUnsafe<void>();
-    const schedule: HostUiTickerScheduler = () =>
-      Effect.runFork(Effect.never.pipe(Effect.ensuring(Deferred.await(stopped))));
+    const schedule: HostUiTickerScheduler = () => Effect.runFork(Effect.never.pipe(Effect.ensuring(Deferred.await(stopped))));
     const pool = createHostUiTickerPool(schedule);
     return Effect.gen(function* () {
       const stopSubscription = pool.start(160, vi.fn());

@@ -5,13 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { nodeCreateConnection } from "pi-cosmic-core/platform/node-builtins";
 import { deferredPromise, pollUntil } from "pi-cosmic-core/testing";
-import {
-  REX_ANSWER_NOTE,
-  REX_ASK_MESSAGE,
-  REX_FRAME,
-  rexFrame,
-  splitRexFrames,
-} from "../src/boundary/rex-session-frames.mjs";
+import { REX_ANSWER_NOTE, REX_ASK_MESSAGE, REX_FRAME, rexFrame, splitRexFrames } from "../src/boundary/rex-session-frames.mjs";
 import { rexSessionHost, type RexLauncherMessage } from "../src/boundary/rex-session-host.ts";
 
 const REX = { REX_SESSION: "session:1", REX_BLOCK: "block:root", REX_BIN_DIR: "/opt/rex" };
@@ -29,11 +23,7 @@ const decodeConfig = Schema.decodeUnknownSync(
 );
 
 const encodeBlocks = Schema.encodeSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      blocks: Schema.Array(Schema.Struct({ block_id: Schema.String, placement: Schema.String })),
-    }),
-  ),
+  Schema.fromJsonString(Schema.Struct({ blocks: Schema.Array(Schema.Struct({ block_id: Schema.String, placement: Schema.String })) })),
 );
 
 const fixture = (environment: NodeJS.ProcessEnv = REX) => {
@@ -47,10 +37,7 @@ const fixture = (environment: NodeJS.ProcessEnv = REX) => {
     environment,
     onResume: (runId, text) => resumed.push([runId, text]),
     rex: (_executable, args) => {
-      if (args[2] === "session.list_blocks")
-        return encodeBlocks({
-          blocks: [{ block_id: "block:child", placement: shown ? "placed" : "detached" }],
-        });
+      if (args[2] === "session.list_blocks") return encodeBlocks({ blocks: [{ block_id: "block:child", placement: shown ? "placed" : "detached" }] });
       calls.push(args);
       if (!rexWorks) return undefined;
       if (args[0] === "split") {
@@ -142,12 +129,7 @@ describe("Rex session host", () => {
     const inside = fixture();
     expect(inside.host.launch(run, ["node", "pi"])).toBeUndefined();
     inside.host.setEnabled(true);
-    expect(inside.launchConfig()).toMatchObject({
-      rex: "/opt/rex/rex",
-      session: "session:1",
-      label: "subagent: auth-review",
-      command: ["node", "pi"],
-    });
+    expect(inside.launchConfig()).toMatchObject({ rex: "/opt/rex/rex", session: "session:1", label: "subagent: auth-review", command: ["node", "pi"] });
 
     const outside = fixture({});
     outside.host.setEnabled(true);
@@ -223,55 +205,46 @@ describe("Rex session host", () => {
     h.host.close();
   });
 
-  it.live(
-    "resumes a parked session from what the user typed, then hands it to a new launcher",
-    () =>
-      Effect.gen(function* () {
-        const h = fixture();
-        h.hosted();
-        h.host.togglePane(run.runId);
-        const target = h.host.parkTarget(run.runId)!;
+  it.live("resumes a parked session from what the user typed, then hands it to a new launcher", () =>
+    Effect.gen(function* () {
+      const h = fixture();
+      h.hosted();
+      h.host.togglePane(run.runId);
+      const target = h.host.parkTarget(run.runId)!;
 
-        const received: Array<{ readonly kind: string; readonly body: string }> = [];
-        const parked = nodeCreateConnection(target.socket);
-        parked.setEncoding("utf8");
-        parked.on("data", (chunk: string) => received.push(...splitRexFrames(chunk).frames));
-        parked.on("error", () => undefined);
-        parked.write(rexFrame(REX_FRAME.hello, { token: target.token, pid: 1, parked: true }));
-        expect(yield* pollUntil(() => received[0]?.kind === REX_FRAME.accept)).toBe(true);
-        h.host.released(run.runId);
-        parked.write(rexFrame(REX_FRAME.resume, { text: "also check the tests" }));
-        expect(yield* pollUntil(() => h.resumed.length === 1)).toBe(true);
-        expect(h.resumed).toEqual([[run.runId, "also check the tests"]]);
+      const received: Array<{ readonly kind: string; readonly body: string }> = [];
+      const parked = nodeCreateConnection(target.socket);
+      parked.setEncoding("utf8");
+      parked.on("data", (chunk: string) => received.push(...splitRexFrames(chunk).frames));
+      parked.on("error", () => undefined);
+      parked.write(rexFrame(REX_FRAME.hello, { token: target.token, pid: 1, parked: true }));
+      expect(yield* pollUntil(() => received[0]?.kind === REX_FRAME.accept)).toBe(true);
+      h.host.released(run.runId);
+      parked.write(rexFrame(REX_FRAME.resume, { text: "also check the tests" }));
+      expect(yield* pollUntil(() => h.resumed.length === 1)).toBe(true);
+      expect(h.resumed).toEqual([[run.runId, "also check the tests"]]);
 
-        // The resumed run's launcher serves the same block instead of starting one.
-        expect(h.launchConfig().adoptBlock).toBe("block:child");
-        h.host.observe(run.runId, {
-          type: "pi_subagents_rex_listening",
-          socket: "/tmp/relay",
-          token: "relay-token",
-        });
-        expect(yield* pollUntil(() => received.length === 2)).toBe(true);
-        expect(received[1]).toEqual(
-          splitRexFrames(rexFrame(REX_FRAME.adopt, { socket: "/tmp/relay", token: "relay-token" }))
-            .frames[0],
-        );
-        // The adopted session leaves the root's socket, and its pane stays open.
-        parked.end(rexFrame(REX_FRAME.adopt, { ok: true }));
-        yield* Effect.sleep("50 millis");
-        expect(h.host.pane(run.runId)).toBe("open");
+      // The resumed run's launcher serves the same block instead of starting one.
+      expect(h.launchConfig().adoptBlock).toBe("block:child");
+      h.host.observe(run.runId, { type: "pi_subagents_rex_listening", socket: "/tmp/relay", token: "relay-token" });
+      expect(yield* pollUntil(() => received.length === 2)).toBe(true);
+      expect(received[1]).toEqual(splitRexFrames(rexFrame(REX_FRAME.adopt, { socket: "/tmp/relay", token: "relay-token" })).frames[0]);
+      // The adopted session leaves the root's socket, and its pane stays open.
+      parked.end(rexFrame(REX_FRAME.adopt, { ok: true }));
+      yield* Effect.sleep("50 millis");
+      expect(h.host.pane(run.runId)).toBe("open");
 
-        // A stranger's token is turned away.
-        const stranger = nodeCreateConnection(target.socket);
-        stranger.on("error", () => undefined);
-        let closed = false;
-        stranger.on("close", () => {
-          closed = true;
-        });
-        stranger.write(rexFrame(REX_FRAME.hello, { token: "guess", pid: 2, parked: true }));
-        expect(yield* pollUntil(() => closed)).toBe(true);
-        h.host.close();
-      }).pipe(Effect.provide(NodeFileSystem.layer)),
+      // A stranger's token is turned away.
+      const stranger = nodeCreateConnection(target.socket);
+      stranger.on("error", () => undefined);
+      let closed = false;
+      stranger.on("close", () => {
+        closed = true;
+      });
+      stranger.write(rexFrame(REX_FRAME.hello, { token: "guess", pid: 2, parked: true }));
+      expect(yield* pollUntil(() => closed)).toBe(true);
+      h.host.close();
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
   );
 
   it.live("ends a parked session when its pane is hidden or the root closes", () =>
@@ -317,15 +290,8 @@ describe("a questionnaire for the user in a hosted run's pane", () => {
         },
         settled: (outcome) => settled.push(outcome),
       });
-    const answer = (word: {
-      readonly shown?: boolean;
-      readonly declined?: boolean;
-      readonly outcome?: Schema.Json;
-    }) =>
-      h.host.observe(run.runId, {
-        type: REX_ANSWER_NOTE,
-        answer: { id: sent.at(-1)?.ask.id ?? "", ...word },
-      });
+    const answer = (word: { readonly shown?: boolean; readonly declined?: boolean; readonly outcome?: Schema.Json }) =>
+      h.host.observe(run.runId, { type: REX_ANSWER_NOTE, answer: { id: sent.at(-1)?.ask.id ?? "", ...word } });
     return { ...h, sent, settled, shownCount: () => shown, ask, answer };
   };
 
@@ -387,9 +353,7 @@ describe("a questionnaire for the user in a hosted run's pane", () => {
       }
       expect(h.settled).toEqual([undefined]);
       // The pane is told to stop showing what the root took back itself.
-      expect(
-        Arr.some(h.sent, (message) => "withdraw" in message.ask && message.ask.id === id),
-      ).toBe(leave === "hidden" || leave === "withdrawn");
+      expect(Arr.some(h.sent, (message) => "withdraw" in message.ask && message.ask.id === id)).toBe(leave === "hidden" || leave === "withdrawn");
     }
   });
 });

@@ -8,29 +8,15 @@ export {
   type PiManagedRuntime,
 } from "./src/runtime/runtime.ts";
 export { bestEffortHostBootstrap } from "./src/runtime/host-bootstrap.ts";
-export {
-  makePiSessionRuntimeSlot,
-  PiSessionRuntimeError,
-  type PiSessionRuntimeSlot,
-} from "./src/runtime/session-runtime.ts";
+export { makePiSessionRuntimeSlot, PiSessionRuntimeError, type PiSessionRuntimeSlot } from "./src/runtime/session-runtime.ts";
 export { notifyListeners } from "./src/coordination/listeners.ts";
-export {
-  createSubscriptionRefresh,
-  recoverRefreshFailure,
-} from "./src/coordination/subscription-refresh.ts";
+export { createSubscriptionRefresh, recoverRefreshFailure } from "./src/coordination/subscription-refresh.ts";
 export type { RefreshRequest } from "./src/coordination/refresh-coordinator.ts";
 export { mergeHeaders } from "./src/http/headers.ts";
 export { JsonDocumentError, nodeErrorCode, StreamingHttpError } from "./src/platform/errors.ts";
 export { AgentDirectory } from "./src/platform/agent-directory.ts";
 export { SafeFile, type SafeFileContract } from "./src/platform/safe-file.ts";
-export {
-  nodeFs,
-  nodeFsConstants,
-  nodeFsPromises,
-  nodePath,
-  nodeSpawn,
-  type NodeChildProcess,
-} from "./src/platform/node-builtins.ts";
+export { nodeFs, nodeFsConstants, nodeFsPromises, nodePath, nodeSpawn, type NodeChildProcess } from "./src/platform/node-builtins.ts";
 export {
   createPrivateDirectory,
   currentUserId,
@@ -54,11 +40,7 @@ export {
   type JsonObject,
   type JsonValue,
 } from "./src/platform/json-document.ts";
-export {
-  abbreviateHomePath,
-  formatDisplayPath,
-  isStrictlyInsidePathWith,
-} from "./src/platform/paths.ts";
+export { abbreviateHomePath, formatDisplayPath, isStrictlyInsidePathWith } from "./src/platform/paths.ts";
 export { JsonHttpClient, JsonHttpResponse } from "./src/platform/json-http.ts";
 export {
   CrossProcessLock,
@@ -68,16 +50,9 @@ export {
   type CrossProcessLockContract,
   type CrossProcessLockHolder,
 } from "./src/platform/cross-process-lock.ts";
-export {
-  decodeTolerantFields,
-  type TolerantFieldDiagnostic,
-} from "./src/config/tolerant-fields.ts";
+export { decodeTolerantFields, type TolerantFieldDiagnostic } from "./src/config/tolerant-fields.ts";
 export { configDocumentErrorFactory } from "./src/config/document-ops.ts";
-export {
-  commitPreferredScope,
-  makeScopedConfigStore,
-  type ScopedConfigMetadata,
-} from "./src/config/scoped-config-store.ts";
+export { commitPreferredScope, makeScopedConfigStore, type ScopedConfigMetadata } from "./src/config/scoped-config-store.ts";
 export {
   capturedHostSignal,
   captureHostSignal,
@@ -131,13 +106,7 @@ export {
   withOriginMarkerOf,
 } from "./src/host-message-origin.ts";
 export { isSubagentChildProcess } from "./src/host-environment.ts";
-export {
-  safeTextPrefix,
-  safeTextSuffix,
-  utf8ByteLength,
-  utf8Prefix,
-  utf8Suffix,
-} from "./src/text.ts";
+export { safeTextPrefix, safeTextSuffix, utf8ByteLength, utf8Prefix, utf8Suffix } from "./src/text.ts";
 export { codeUnitAt, indexOfFrom, lastIndexOfFrom } from "./src/text-scan.ts";
 export { findOrUndefined } from "./src/array.ts";
 export {
@@ -154,21 +123,10 @@ export {
   formatRelativeAge,
   formatTokens,
 } from "./src/display.ts";
-export {
-  contentText,
-  failureMessage,
-  firstLineMessage,
-  isAgentGuidance,
-  MESSAGE_TEXT_LIMIT,
-  quoteText,
-  restatesText,
-} from "./src/message-text.ts";
+export { contentText, failureMessage, firstLineMessage, isAgentGuidance, MESSAGE_TEXT_LIMIT, quoteText, restatesText } from "./src/message-text.ts";
 export { freezeSnapshot, frozenProjection, ProjectionError } from "./src/projection.ts";
 export { hasObjectRuntimeType, runtimeTypeName } from "./src/runtime-values.ts";
-export {
-  makeSynchronousIngress,
-  SynchronousIngressError,
-} from "./src/coordination/synchronous-ingress.ts";
+export { makeSynchronousIngress, SynchronousIngressError } from "./src/coordination/synchronous-ingress.ts";
 export { StreamingHttpClient } from "./src/platform/streaming-http.ts";
 export { nodeFilePlatformLayer } from "./src/platform/node-file.ts";
 export { nodePlatformLayer } from "./src/platform/node.ts";
@@ -182,30 +140,11 @@ export {
   type BoundedProcessResult,
   type BoundedProcessRunner,
 } from "./src/platform/process.ts";
-export {
-  awaitProcessGroupExit,
-  confirmProcessGroupExit,
-  processGroupSignalError,
-  signalProcess,
-  signalProcessGroup,
-} from "./src/platform/process-tree.ts";
-export {
-  guardProcessGroupAtHostExit,
-  type ProcessGroupExitGuard,
-} from "./src/platform/process-group-exit-guard.ts";
-export {
-  currentProcessIdentity,
-  probeProcessLiveness,
-  processLiveness,
-  type ProcessIdentity,
-  type ProcessLiveness,
-} from "./src/platform/process-start.ts";
+export { awaitProcessGroupExit, confirmProcessGroupExit, processGroupSignalError, signalProcess, signalProcessGroup } from "./src/platform/process-tree.ts";
+export { guardProcessGroupAtHostExit, type ProcessGroupExitGuard } from "./src/platform/process-group-exit-guard.ts";
+export { currentProcessIdentity, probeProcessLiveness, processLiveness, type ProcessIdentity, type ProcessLiveness } from "./src/platform/process-start.ts";
 export { synchronousMonotonicNow, synchronousNow } from "./src/platform/native-clock.ts";
-export {
-  synchronousRandomHex,
-  synchronousRandomToken,
-  synchronousRandomUuid,
-} from "./src/platform/native-crypto.ts";
+export { synchronousRandomHex, synchronousRandomToken, synchronousRandomUuid } from "./src/platform/native-crypto.ts";
 export { sha256Text } from "./src/security/sha256.ts";
 export { boundedNdjsonRpcSerialization } from "./src/platform/bounded-ndjson-rpc.ts";
 export {

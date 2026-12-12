@@ -2,10 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { reusedProcessIdentity } from "pi-cosmic-core/testing";
-import {
-  recordPrivateStateOwner,
-  sweepAbandonedPrivateState,
-} from "../src/boundary/private-state.ts";
+import { recordPrivateStateOwner, sweepAbandonedPrivateState } from "../src/boundary/private-state.ts";
 import { nodeFsPromises as fs, nodePath as path, nodeSpawn } from "./support/node-builtins.ts";
 import { exists, temporaryDirectory } from "./workspace/fixtures/repository.ts";
 import * as Arr from "effect/Array";
@@ -20,39 +17,25 @@ const DAY_MILLIS = 24 * 60 * 60 * 1000;
 const io = <A>(evaluate: () => Promise<A>) => Effect.promise(evaluate);
 
 /** Creates a directory with files; an owner of `undefined` writes no owner record. */
-const entry = (
-  directory: string,
-  files: Readonly<Record<string, string>>,
-  owner?: { readonly pid: number; readonly started?: string },
-) =>
+const entry = (directory: string, files: Readonly<Record<string, string>>, owner?: { readonly pid: number; readonly started?: string }) =>
   io(() =>
     fs
       .mkdir(directory, { recursive: true, mode: 0o700 })
       .then(() =>
         Promise.all(
           Arr.map(Rec.toEntries(files), ([name, text]) =>
-            fs
-              .mkdir(path.dirname(path.join(directory, name)), { recursive: true })
-              .then(() => fs.writeFile(path.join(directory, name), text)),
+            fs.mkdir(path.dirname(path.join(directory, name)), { recursive: true }).then(() => fs.writeFile(path.join(directory, name), text)),
           ),
         ),
       )
-      .then(() =>
-        owner
-          ? fs.writeFile(
-              path.join(directory, "owner.json"),
-              JSON.stringify({ version: 1, ...owner }),
-            )
-          : undefined,
-      ),
+      .then(() => (owner ? fs.writeFile(path.join(directory, "owner.json"), JSON.stringify({ version: 1, ...owner })) : undefined)),
   );
 
 const age = (directory: string, days: number) =>
   Effect.gen(function* () {
     const seconds = ((yield* Clock.currentTimeMillis) - days * DAY_MILLIS) / 1000;
     const names = yield* io(() => fs.readdir(directory));
-    for (const name of names)
-      yield* io(() => fs.utimes(path.join(directory, name), seconds, seconds));
+    for (const name of names) yield* io(() => fs.utimes(path.join(directory, name), seconds, seconds));
     yield* io(() => fs.utimes(directory, seconds, seconds));
   });
 
@@ -142,11 +125,7 @@ describe("private state sweep", () => {
       const oldFormat = path.join(session, "agent-0000000001");
       const withoutStart = path.join(session, "agent-0000000002");
       const reused = path.join(session, "agent-0000000003");
-      yield* entry(
-        oldFormat,
-        { "system-prompt.md": "prompt" },
-        { pid: process.pid, started: "Sun Oct 18 20:54:19 2026" },
-      );
+      yield* entry(oldFormat, { "system-prompt.md": "prompt" }, { pid: process.pid, started: "Sun Oct 18 20:54:19 2026" });
       yield* entry(withoutStart, { "system-prompt.md": "prompt" }, { pid: process.pid });
       yield* entry(reused, { "system-prompt.md": "prompt" }, reusedPid);
       for (const directory of [oldFormat, withoutStart, reused]) yield* age(directory, 30);

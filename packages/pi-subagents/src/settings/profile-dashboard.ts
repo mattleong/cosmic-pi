@@ -8,16 +8,8 @@ import { hasCustomSurface, openOwnedSurfacePromise } from "pi-cosmic-ui/boundary
 import { fullScreenKeybindingOptions } from "pi-cosmic-ui/manager/key-labels";
 import { modelSelector } from "pi-cosmic-ui/manager/model-picker";
 import { normalizeDeclaredProfileRoute, type ProfileId } from "../profiles/model.ts";
-import {
-  declaredRouteForDraft,
-  type ProfileRouteDraft,
-  type ProfileWorkspaceTarget,
-} from "./profile-route-editor.ts";
-import {
-  availableCandidateModel,
-  loadCandidateModelPicker,
-  ProfileModelCatalog,
-} from "./profile-model-catalog.ts";
+import { declaredRouteForDraft, type ProfileRouteDraft, type ProfileWorkspaceTarget } from "./profile-route-editor.ts";
+import { availableCandidateModel, loadCandidateModelPicker, ProfileModelCatalog } from "./profile-model-catalog.ts";
 import type { ProfileWorkspaceOptions, ProfileWorkspaceSaveResult } from "./profile-workspace.ts";
 import { profileSetPatchBase } from "./profile-write-context.ts";
 import { ProfileDashboardComponent } from "./profile-dashboard-component.ts";
@@ -26,18 +18,9 @@ import type { SubagentCommandActions } from "./controller.ts";
 
 type ProfileEditorPosition = Pick<ProfileWorkspaceOptions, "initialProfile" | "initialFocus">;
 
-export function openProfileDashboard(
-  ctx: ExtensionCommandContext,
-  actions: SubagentCommandActions,
-  position: ProfileEditorPosition,
-): Promise<void> {
+export function openProfileDashboard(ctx: ExtensionCommandContext, actions: SubagentCommandActions, position: ProfileEditorPosition): Promise<void> {
   if (!ctx.hasUI || !hasCustomSurface(ctx)) {
-    if (ctx.hasUI)
-      notifyAtHostBoundary(
-        ctx,
-        "Open Pi in an interactive terminal to change agent profiles with /subagents profiles.",
-        "warning",
-      );
+    if (ctx.hasUI) notifyAtHostBoundary(ctx, "Open Pi in an interactive terminal to change agent profiles with /subagents profiles.", "warning");
     return Promise.resolve();
   }
   const projectTrusted = isProjectTrusted(ctx);
@@ -58,38 +41,20 @@ export function openProfileDashboard(
         (result) => {
           if (!refreshOwner.isCurrent() || modelRefreshController.signal.aborted) return undefined;
           if (result === "updated") requestWorkspaceRender?.();
-          if (result === "failed")
-            notifyAtHostBoundary(
-              ctx,
-              "Could not refresh Pi models. Showing the last available list.",
-              "warning",
-            );
+          if (result === "failed") notifyAtHostBoundary(ctx, "Could not refresh Pi models. Showing the last available list.", "warning");
           return undefined;
         },
         () => undefined,
       );
       const parentModel = ctx.model ? modelSelector(ctx.model) : undefined;
-      const refreshInspection = (
-        conflictMessage?: string,
-        receipt?: ProfileEditCommitReceipt,
-      ): Promise<ProfileWorkspaceSaveResult> =>
-        (isCurrent()
-          ? actions.inspectProfiles(isProjectTrusted(ctx))
-          : Promise.reject(new Error("Profile dashboard closed."))
-        ).then(
+      const refreshInspection = (conflictMessage?: string, receipt?: ProfileEditCommitReceipt): Promise<ProfileWorkspaceSaveResult> =>
+        (isCurrent() ? actions.inspectProfiles(isProjectTrusted(ctx)) : Promise.reject(new Error("Profile dashboard closed."))).then(
           (next): ProfileWorkspaceSaveResult => {
             if (!isCurrent()) return { refreshError: "Profile dashboard closed." };
             inspection = next;
-            return {
-              inspection,
-              ...(conflictMessage && { conflictMessage }),
-              ...(receipt && { receipt }),
-            };
+            return { inspection, ...(conflictMessage && { conflictMessage }), ...(receipt && { receipt }) };
           },
-          (): ProfileWorkspaceSaveResult => ({
-            refreshError:
-              "The edit may have been saved, but the editor could not refresh. Close and reopen it.",
-          }),
+          (): ProfileWorkspaceSaveResult => ({ refreshError: "The edit may have been saved, but the editor could not refresh. Close and reopen it." }),
         );
       const saveDraft = (
         editorTarget: ProfileWorkspaceTarget,
@@ -104,50 +69,33 @@ export function openProfileDashboard(
           return actions
             .patchSessionProfile({
               profile,
-              ...(declaration.route !== undefined && {
-                route: normalizeDeclaredProfileRoute(declaration.route),
-              }),
+              ...(declaration.route !== undefined && { route: normalizeDeclaredProfileRoute(declaration.route) }),
               expectedRevision: inspection.session.revision,
             })
             .then(
               (snapshot) => refreshInspection(undefined, { kind: "session", snapshot }),
               (cause: unknown) => {
                 if (Predicate.isTagged(cause, "SessionProfileConflictError"))
-                  return refreshInspection(
-                    "Current session changed while you were editing. The editor now shows the latest profiles. Try again.",
-                  );
+                  return refreshInspection("Current session changed while you were editing. The editor now shows the latest profiles. Try again.");
                 throw cause;
               },
             );
         const scope = editorTarget.set.scope;
         const trustedNow = isProjectTrusted(ctx);
         if (scope === "project" && !trustedNow) {
-          notifyAtHostBoundary(
-            ctx,
-            "This project is no longer trusted. Nothing was saved.",
-            "warning",
-          );
+          notifyAtHostBoundary(ctx, "This project is no longer trusted. Nothing was saved.", "warning");
           return refreshInspection();
         }
-        const base = {
-          ...profileSetPatchBase(inspection, scope, trustedNow),
-          profileSet: editorTarget.set.name,
-          profile,
-        };
+        const base = { ...profileSetPatchBase(inspection, scope, trustedNow), profileSet: editorTarget.set.name, profile };
         return (
           restore
             ? actions.restoreProfileDeclaration({ ...base, ...restore })
-            : actions.patchProfile({
-                ...base,
-                ...(declaration.route !== undefined && { route: declaration.route }),
-              })
+            : actions.patchProfile({ ...base, ...(declaration.route !== undefined && { route: declaration.route }) })
         ).then(
           (document) => refreshInspection(undefined, { kind: "saved", document }),
           (cause: unknown) => {
             if (Predicate.isTagged(cause, "SubagentConfigConflictError"))
-              return refreshInspection(
-                "Saved settings changed on disk. Your change was not applied. The editor now shows the latest profiles. Try again.",
-              );
+              return refreshInspection("Saved settings changed on disk. Your change was not applied. The editor now shows the latest profiles. Try again.");
             throw cause;
           },
         );
@@ -178,14 +126,8 @@ export function openProfileDashboard(
             ...fullScreenKeybindingOptions(keybindings),
             close: () => finish(undefined),
             saveDraft,
-            loadModelPicker: (candidate) =>
-              loadCandidateModelPicker({
-                candidate,
-                piCatalog: modelCatalog.capture(),
-                parentSelector: parentModel,
-              }),
-            availableModel: (selector) =>
-              availableCandidateModel(selector, modelCatalog.capture(), parentModel),
+            loadModelPicker: (candidate) => loadCandidateModelPicker({ candidate, piCatalog: modelCatalog.capture(), parentSelector: parentModel }),
+            availableModel: (selector) => availableCandidateModel(selector, modelCatalog.capture(), parentModel),
             parentModel,
           };
           dashboard = new ProfileDashboardComponent({
@@ -216,23 +158,14 @@ export function openProfileDashboard(
         },
       })
         .then((outcome) => {
-          if (Predicate.isTagged(outcome, "Failed"))
-            notifyAtHostBoundary(
-              ctx,
-              "Could not open Subagents profile settings. Close and try again.",
-              "error",
-            );
+          if (Predicate.isTagged(outcome, "Failed")) notifyAtHostBoundary(ctx, "Could not open Subagents profile settings. Close and try again.", "error");
           return undefined;
         })
         .finally(release);
     },
     (cause: unknown) => {
       if (!refreshOwner.isCurrent()) return;
-      notifyAtHostBoundary(
-        ctx,
-        cause instanceof Error ? cause.message : "Could not inspect profile settings.",
-        "error",
-      );
+      notifyAtHostBoundary(ctx, cause instanceof Error ? cause.message : "Could not inspect profile settings.", "error");
     },
   );
 }

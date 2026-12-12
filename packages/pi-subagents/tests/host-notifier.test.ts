@@ -2,11 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import { describe, expect, it, vi } from "vitest";
-import {
-  completionNoticeDetails,
-  hostNotifier,
-  type SubagentCompletionNotification,
-} from "../src/boundary/host-notifier.ts";
+import { completionNoticeDetails, hostNotifier, type SubagentCompletionNotification } from "../src/boundary/host-notifier.ts";
 import { extensionApiFixture } from "pi-cosmic-core/testing";
 import { MAX_COMPLETION_DELIVERY_BATCH, MAX_NOTIFICATION_CHARS } from "../src/run/limits.ts";
 import * as Str from "effect/String";
@@ -23,16 +19,17 @@ const notifier = (sendMessage = vi.fn<SendMessage>()) => ({
   content: (call = 0) => messageContent(sendMessage.mock.calls[call]?.[0].content),
 });
 
-const completion = (
-  id: string,
-  name: string,
-  extra: Partial<SubagentCompletionNotification> = {},
-): SubagentCompletionNotification => ({ id, name, generation: 1, outcome: "completed", ...extra });
+const completion = (id: string, name: string, extra: Partial<SubagentCompletionNotification> = {}): SubagentCompletionNotification => ({
+  id,
+  name,
+  generation: 1,
+  outcome: "completed",
+  ...extra,
+});
 
 const steer = { deliverAs: "steer", triggerTurn: true };
 
-const noticeWarnings = (details: ReturnType<typeof completionNoticeDetails>) =>
-  details.kind === "completed" ? details.warnings : undefined;
+const noticeWarnings = (details: ReturnType<typeof completionNoticeDetails>) => (details.kind === "completed" ? details.warnings : undefined);
 
 describe("subagent host notifier", () => {
   it("steers a completed report into the active orchestration run", () => {
@@ -54,36 +51,23 @@ describe("subagent host notifier", () => {
   it("points a question only the user can decide at the questionnaire, when the session has one", () => {
     for (const tools of [["read", "ask_user"], ["read"]]) {
       const sendMessage = vi.fn<SendMessage>();
-      const notify = hostNotifier(
-        extensionApiFixture({ sendMessage, getActiveTools: () => tools }),
-      );
+      const notify = hostNotifier(extensionApiFixture({ sendMessage, getActiveTools: () => tools }));
 
-      notify({
-        type: "question",
-        id: "agent-1",
-        name: "Pane tour",
-        requestId: "question-1",
-        message: "Red or blue?",
-        generation: 1,
-      });
+      notify({ type: "question", id: "agent-1", name: "Pane tour", requestId: "question-1", message: "Red or blue?", generation: 1 });
 
       const content = messageContent(sendMessage.mock.calls[0]?.[0].content);
       expect(content).toContain("Red or blue?");
       expect(content).toContain("agent_send");
       // Naming the asker lets the questionnaire show whose question it is, in that run's pane.
       expect(Fn.pipe(content, Str.includes("ask_user"))).toBe(tools.includes("ask_user"));
-      expect(Fn.pipe(content, Str.includes('askedBy to "agent-1"'))).toBe(
-        tools.includes("ask_user"),
-      );
+      expect(Fn.pipe(content, Str.includes('askedBy to "agent-1"'))).toBe(tools.includes("ask_user"));
     }
   });
 
   it("sends a full batch as one bounded notice that names every run", () => {
     const { sendMessage, notify, content } = notifier();
     const finalText = Fn.pipe("x", Str.repeat(32 * 1024));
-    const runs = Array.from({ length: MAX_COMPLETION_DELIVERY_BATCH }, (_, index) =>
-      completion(`agent-${index}`, `reader-${index}`, { finalText }),
-    );
+    const runs = Array.from({ length: MAX_COMPLETION_DELIVERY_BATCH }, (_, index) => completion(`agent-${index}`, `reader-${index}`, { finalText }));
 
     const delivery = notify({ type: "completed", runs });
 
@@ -104,10 +88,7 @@ describe("subagent host notifier", () => {
     const runs = [completion("agent-1", "reader"), completion("agent-2", "tester")];
 
     expect(notify({ type: "completed", runs })?.deliveredCompletionKeys).toEqual([]);
-    expect(notify({ type: "completed", runs })?.deliveredCompletionKeys).toEqual([
-      "agent-1:1",
-      "agent-2:1",
-    ]);
+    expect(notify({ type: "completed", runs })?.deliveredCompletionKeys).toEqual(["agent-1:1", "agent-2:1"]);
     expect(sendMessage).toHaveBeenCalledTimes(2);
   });
 
@@ -146,29 +127,16 @@ describe("subagent host notifier", () => {
       type: "completed",
       runs: [
         completion("agent-1", "writer", { workspaceId: "ws-1", workspaceOutcome: proposal }),
-        completion("agent-2", "idle-writer", {
-          workspaceId: "ws-2",
-          workspaceOutcome: { status: "auto-discarded" },
-        }),
+        completion("agent-2", "idle-writer", { workspaceId: "ws-2", workspaceOutcome: { status: "auto-discarded" } }),
         completion("agent-3", "reader"),
         completion("agent-4", "settling-writer", { workspaceId: "ws-4" }),
       ],
     });
     const sections = Str.split(content(), "\n\n").slice(1);
-    expect(
-      Arr.map(sections, (section) => Fn.pipe(section, Str.includes("agent_worktree"))),
-    ).toEqual([true, false, false, true]);
+    expect(Arr.map(sections, (section) => Fn.pipe(section, Str.includes("agent_worktree")))).toEqual([true, false, false, true]);
     expect(sections[3]).toContain("ws-4");
     const quiet = notifier();
-    quiet.notify({
-      type: "completed",
-      runs: [
-        completion("agent-2", "idle-writer", {
-          workspaceId: "ws-2",
-          workspaceOutcome: { status: "auto-discarded" },
-        }),
-      ],
-    });
+    quiet.notify({ type: "completed", runs: [completion("agent-2", "idle-writer", { workspaceId: "ws-2", workspaceOutcome: { status: "auto-discarded" } })] });
     const plain = notifier();
     plain.notify({ type: "completed", runs: [completion("agent-2", "idle-writer")] });
     expect(quiet.content()).not.toBe(plain.content());
@@ -176,13 +144,7 @@ describe("subagent host notifier", () => {
     const clipped = notifier();
     clipped.notify({
       type: "completed",
-      runs: [
-        completion("agent-1", "writer", {
-          finalText: Fn.pipe("x", Str.repeat(40 * 1024)),
-          workspaceId: "ws-1",
-          workspaceOutcome: proposal,
-        }),
-      ],
+      runs: [completion("agent-1", "writer", { finalText: Fn.pipe("x", Str.repeat(40 * 1024)), workspaceId: "ws-1", workspaceOutcome: proposal })],
     });
     expect(clipped.content().length).toBeLessThanOrEqual(MAX_NOTIFICATION_CHARS);
     expect(clipped.content()).toContain("agent_worktree");
@@ -208,11 +170,7 @@ describe("subagent host notifier", () => {
       type: "completed",
       runs: [
         completion("agent-1", "reader", { finalText: "password=hunter2" }),
-        completion("agent-2", "tester", {
-          outcome: "failed",
-          error: "token=terminal-secret",
-          warning: "api_key=warning-secret",
-        }),
+        completion("agent-2", "tester", { outcome: "failed", error: "token=terminal-secret", warning: "api_key=warning-secret" }),
       ],
     });
 

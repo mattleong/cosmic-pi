@@ -16,12 +16,7 @@ const snapshot = (theme: string): CodePreviewSyntaxSnapshot => ({
   loadedLanguages: [],
   failedThemes: [],
   failedLanguages: [],
-  status: {
-    initialized: false,
-    loadedLanguages: 0,
-    pendingLanguages: 0,
-    statusVersion: 0,
-  },
+  status: { initialized: false, loadedLanguages: 0, pendingLanguages: 0, statusVersion: 0 },
 });
 
 describe("syntax projection ownership", () => {
@@ -30,10 +25,7 @@ describe("syntax projection ownership", () => {
     const current = acquireProjectionOwnership("syntax-current");
     const calls: string[] = [];
     const install = (owner: typeof stale, label: string) =>
-      installSyntaxRequests(owner, {
-        initialize: () => calls.push(`${label}-initialize`),
-        language: () => calls.push(`${label}-language`),
-      });
+      installSyntaxRequests(owner, { initialize: () => calls.push(`${label}-initialize`), language: () => calls.push(`${label}-language`) });
     publishSyntaxProjection(stale, snapshot("stale"));
     install(stale, "stale");
 

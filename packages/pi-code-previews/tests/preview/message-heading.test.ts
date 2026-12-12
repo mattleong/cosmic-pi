@@ -10,9 +10,7 @@ import { applyPresentationSettings, createToolPresentationHarness } from "../../
 import { withCodePreviewShell } from "../../src/tools/cooperative-tools";
 import { plainTheme, stripAnsi, textResult } from "../support/render";
 
-beforeEach(() =>
-  applyPresentationSettings({ toolCallCollapsedStyle: "preview", toolCallTiming: false }),
-);
+beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: "preview", toolCallTiming: false }));
 
 const name = "checkout redesign review for the acme platform team and billing";
 const message = "Can you rerun the web tests after my API change?";
@@ -64,9 +62,6 @@ test("an expanded message heading wraps with the name whole", () => {
 });
 
 test("a collapsed message heading without a name shows the title alone", () => {
-  const heading = previewMessageHeading(() => ({ title: "Message" }), plainTheme, {
-    expanded: false,
-    state: {},
-  });
+  const heading = previewMessageHeading(() => ({ title: "Message" }), plainTheme, { expanded: false, state: {} });
   expect(Arr.map(heading.render(57), stripAnsi)).toEqual(["Message"]);
 });

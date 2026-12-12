@@ -17,13 +17,7 @@ import * as Arr from "effect/Array";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
 const piModel = (provider: string, id: string, name = id) =>
-  modelFixture({
-    provider,
-    id,
-    name,
-    reasoning: true,
-    thinkingLevelMap: { low: "low", high: "high" },
-  });
+  modelFixture({ provider, id, name, reasoning: true, thinkingLevelMap: { low: "low", high: "high" } });
 
 const hasTerminalControls = (value: string): boolean => {
   for (let index = 0; index < value.length; index += 1) {
@@ -35,34 +29,32 @@ const hasTerminalControls = (value: string): boolean => {
 
 describe("profile model catalog", () => {
   for (const lateFailure of [false, true]) {
-    it.effect(
-      `releases noncooperative refresh on interruption and ignores late ${lateFailure ? "rejection" : "publication"}`,
-      () =>
-        Effect.gen(function* () {
-          const pending = deferredPromise<ProfileModelRegistryRefreshResult>();
-          let registrySignal: AbortSignal | undefined;
-          let models = [piModel("openai", "old")];
-          const entered = yield* Deferred.make<void>();
-          const catalog = new ProfileModelCatalog({
-            getAvailable: () => models,
-            getError: () => undefined,
-            refresh: (options) => {
-              registrySignal = options?.signal;
-              Deferred.doneUnsafe(entered, Effect.void);
-              return pending.promise;
-            },
-          });
-          const initial = catalog.capture();
-          const refreshing = yield* catalog.refresh().pipe(Effect.forkScoped);
-          yield* Deferred.await(entered);
-          yield* Fiber.interrupt(refreshing);
-          expect(registrySignal?.aborted).toBe(true);
-          models = [piModel("openai", "late")];
-          if (lateFailure) pending.reject(new Error("late failure"));
-          else pending.resolve({ aborted: false });
-          yield* Effect.promise(() => Promise.resolve());
-          expect(catalog.capture()).toBe(initial);
-        }),
+    it.effect(`releases noncooperative refresh on interruption and ignores late ${lateFailure ? "rejection" : "publication"}`, () =>
+      Effect.gen(function* () {
+        const pending = deferredPromise<ProfileModelRegistryRefreshResult>();
+        let registrySignal: AbortSignal | undefined;
+        let models = [piModel("openai", "old")];
+        const entered = yield* Deferred.make<void>();
+        const catalog = new ProfileModelCatalog({
+          getAvailable: () => models,
+          getError: () => undefined,
+          refresh: (options) => {
+            registrySignal = options?.signal;
+            Deferred.doneUnsafe(entered, Effect.void);
+            return pending.promise;
+          },
+        });
+        const initial = catalog.capture();
+        const refreshing = yield* catalog.refresh().pipe(Effect.forkScoped);
+        yield* Deferred.await(entered);
+        yield* Fiber.interrupt(refreshing);
+        expect(registrySignal?.aborted).toBe(true);
+        models = [piModel("openai", "late")];
+        if (lateFailure) pending.reject(new Error("late failure"));
+        else pending.resolve({ aborted: false });
+        yield* Effect.promise(() => Promise.resolve());
+        expect(catalog.capture()).toBe(initial);
+      }),
     );
   }
   it.effect("atomically replaces one immutable snapshot and retains it on failure or abort", () =>
@@ -70,16 +62,10 @@ describe("profile model catalog", () => {
       let models = [piModel("openai", "gpt-old")];
       let registryError: string | undefined;
       let refresh = deferredPromise<ProfileModelRegistryRefreshResult>();
-      const registry: ProfileModelRegistry = {
-        getAvailable: () => models,
-        getError: () => registryError,
-        refresh: () => refresh.promise,
-      };
+      const registry: ProfileModelRegistry = { getAvailable: () => models, getError: () => registryError, refresh: () => refresh.promise };
       const catalog = new ProfileModelCatalog(registry);
       const initial = catalog.capture();
-      expect(initial).toMatchObject({
-        piModels: [{ provider: "openai", id: "gpt-old" }],
-      });
+      expect(initial).toMatchObject({ piModels: [{ provider: "openai", id: "gpt-old" }] });
       expect(Object.isFrozen(initial)).toBe(true);
       expect(Object.isFrozen(initial.piModels)).toBe(true);
 
@@ -89,9 +75,7 @@ describe("profile model catalog", () => {
       refresh.resolve({ aborted: false });
       expect(yield* Fiber.join(updating)).toBe("updated");
       const updated = catalog.capture();
-      expect(updated).toMatchObject({
-        piModels: [{ provider: "openai", id: "gpt-new" }],
-      });
+      expect(updated).toMatchObject({ piModels: [{ provider: "openai", id: "gpt-new" }] });
       expect(Arr.some(updated.piModels, (model) => model.id === "gpt-old")).toBe(false);
 
       registryError = "registry refresh failed";
@@ -113,15 +97,8 @@ describe("profile model catalog", () => {
   );
 
   it("sanitizes Pi display text without changing selector identity", () => {
-    const models = [
-      piModel("openai", "gpt-old", "Parent\u001b[2J\nrenamed"),
-      piModel("openai", "gpt-next", "Next\u0007\tmodel"),
-    ];
-    const catalog = new ProfileModelCatalog({
-      getAvailable: () => models,
-      getError: () => undefined,
-      refresh: () => Promise.resolve({ aborted: false }),
-    });
+    const models = [piModel("openai", "gpt-old", "Parent\u001b[2J\nrenamed"), piModel("openai", "gpt-next", "Next\u0007\tmodel")];
+    const catalog = new ProfileModelCatalog({ getAvailable: () => models, getError: () => undefined, refresh: () => Promise.resolve({ aborted: false }) });
     const displayed = (picker: CandidateModelPickerData) => {
       const choices = createModelPickerChoices(picker.choices);
       for (const choice of choices) {
@@ -132,11 +109,7 @@ describe("profile model catalog", () => {
       return choices;
     };
     const pi = displayed(
-      loadCandidateModelPicker({
-        candidate: profileCandidate("openai/gpt-old"),
-        piCatalog: catalog.capture(),
-        parentSelector: "openai/gpt-old",
-      }),
+      loadCandidateModelPicker({ candidate: profileCandidate("openai/gpt-old"), piCatalog: catalog.capture(), parentSelector: "openai/gpt-old" }),
     );
     const renamed = findOrUndefined(pi, (choice) => choice.value === "openai/gpt-old");
     expect(renamed?.payload.selector).toBe("openai/gpt-old");

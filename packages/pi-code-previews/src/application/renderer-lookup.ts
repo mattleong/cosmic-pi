@@ -6,10 +6,9 @@ import { ForeignCallable } from "pi-cosmic-core/schema/foreign-callable";
 import { rendererFields } from "./renderer-row";
 
 /**
- * Pi resolves a tool's renderers only for rows it draws itself. A surface that draws another
- * conversation's tool calls, such as a subagent's transcript, asks the live presentation owners
- * of this Pi process instead: Code Previews for the tools it previews, and each cooperating
- * extension's replay bridge for the tools it registered.
+ * Pi resolves a tool's renderers only for rows it draws itself. A surface that draws another conversation's tool calls, such as a subagent's transcript, asks
+ * the live presentation owners of this Pi process instead: Code Previews for the tools it previews, and each cooperating extension's replay bridge for the
+ * tools it registered.
  */
 const TOOL_RENDERER_LOOKUP = "code-previews:tool-renderers:lookup:v1";
 const MAX_TOOL_NAME_CHARS = 256;
@@ -21,14 +20,10 @@ const LookupSchema = Schema.Struct({
 const decodeLookup = decodeUnknownOrUndefined(LookupSchema);
 
 /**
- * Answers lookups with the renderers this owner draws `name` with, or stays silent. The answer
- * never executes a tool or changes activation, and a retired owner must return `undefined`.
- * Returns the unsubscribe.
+ * Answers lookups with the renderers this owner draws `name` with, or stays silent. The answer never executes a tool or changes activation, and a retired owner
+ * must return `undefined`. Returns the unsubscribe.
  */
-export function answerToolRendererLookups(
-  events: Pick<EventBus, "on">,
-  renderers: (name: string) => ToolRenderers | undefined,
-): () => void {
+export function answerToolRendererLookups(events: Pick<EventBus, "on">, renderers: (name: string) => ToolRenderers | undefined): () => void {
   return events.on(TOOL_RENDERER_LOOKUP, (data) => {
     const lookup = decodeLookup(data);
     if (!lookup) return;
@@ -38,14 +33,10 @@ export function answerToolRendererLookups(
 }
 
 /**
- * The renderers a live owner in this Pi process draws `name` with, or `undefined` when none
- * answers, such as for another extension's tool that doesn't use the shell. The first answer
- * wins; owners answer for disjoint tools.
+ * The renderers a live owner in this Pi process draws `name` with, or `undefined` when none answers, such as for another extension's tool that doesn't use the
+ * shell. The first answer wins; owners answer for disjoint tools.
  */
-export function lookupToolRenderers(
-  events: Pick<EventBus, "emit">,
-  name: string,
-): ToolRenderers | undefined {
+export function lookupToolRenderers(events: Pick<EventBus, "emit">, name: string): ToolRenderers | undefined {
   let found: ToolRenderers | undefined;
   invokeHostCallback(
     () =>

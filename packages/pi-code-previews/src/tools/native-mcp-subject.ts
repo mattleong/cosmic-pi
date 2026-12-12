@@ -9,18 +9,12 @@ export function nativeMcpArgumentText(args: HostContainer | undefined, key: stri
   return text === undefined ? "" : Str.trim(text);
 }
 
-export function nativeMcpHeading(
-  identity: NativeMcpIdentity,
-  args: HostContainer | undefined,
-  receipt?: { readonly server: string; readonly tool: string },
-) {
+export function nativeMcpHeading(identity: NativeMcpIdentity, args: HostContainer | undefined, receipt?: { readonly server: string; readonly tool: string }) {
   if (identity.kind === "tool")
     return {
       action: "call",
       // Before a receipt confirms the remote identity, an unambiguous alias reads the same way.
-      subject: receipt
-        ? `${receipt.server} / ${receipt.tool}`
-        : (nativeMcpCall(identity.name)?.subject ?? identity.name),
+      subject: receipt ? `${receipt.server} / ${receipt.tool}` : (nativeMcpCall(identity.name)?.subject ?? identity.name),
     };
   const uri = identity.name === "read_mcp_resource" ? nativeMcpArgumentText(args, "uri") : "";
   return {

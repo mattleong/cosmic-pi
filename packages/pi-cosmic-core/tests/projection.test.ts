@@ -18,9 +18,7 @@ it.effect("commits authoritative state when interrupted at publication", () =>
         published = n;
       },
     );
-    const commitScheduler = interruptingScheduler(
-      () => published === 1 && !interrupted && (interrupted = true),
-    );
+    const commitScheduler = interruptingScheduler(() => published === 1 && !interrupted && (interrupted = true));
     const fiber = yield* projection
       .transition(() => Effect.succeed([undefined, 1] as const))
       .pipe(Effect.provideService(Scheduler.Scheduler, commitScheduler), Effect.forkScoped);
@@ -40,9 +38,7 @@ it.effect("interrupts lock wait and update work without blocking later transitio
       () => undefined,
     );
     const started = yield* Deferred.make<void>();
-    const owner = yield* projection
-      .transition(() => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)))
-      .pipe(Effect.forkScoped);
+    const owner = yield* projection.transition(() => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))).pipe(Effect.forkScoped);
     yield* Deferred.await(started);
     let waitingUpdateRan = false;
     const waiter = yield* projection
@@ -59,9 +55,7 @@ it.effect("interrupts lock wait and update work without blocking later transitio
     yield* Fiber.interrupt(owner);
     expect(yield* projection.getState).toBe(0);
     yield* Effect.all(
-      Array.from({ length: 20 }, () =>
-        projection.transition((n) => Effect.yieldNow.pipe(Effect.as([undefined, n + 1] as const))),
-      ),
+      Array.from({ length: 20 }, () => projection.transition((n) => Effect.yieldNow.pipe(Effect.as([undefined, n + 1] as const)))),
       { concurrency: "unbounded" },
     );
     expect(yield* projection.getState).toBe(20);
@@ -91,10 +85,7 @@ it.effect("publishes cloned deeply frozen plain snapshots", () =>
 );
 
 it("preserves an own __proto__ property without changing the clone prototype", () => {
-  const source = Object.defineProperty({ ok: true }, "__proto__", {
-    value: { polluted: true },
-    enumerable: true,
-  });
+  const source = Object.defineProperty({ ok: true }, "__proto__", { value: { polluted: true }, enumerable: true });
   const snapshot = freezeSnapshot(source);
 
   expect(Rec.has<string, unknown>(snapshot, "__proto__")).toBe(true);
@@ -112,9 +103,7 @@ it("reuses already frozen subtrees by identity and still rejects invalid data", 
   expect(freezeSnapshot(first)).toBe(first);
   expect(Object.isFrozen(next)).toBe(true);
   expect(Object.isFrozen(next.added.tags)).toBe(true);
-  expect(() => freezeSnapshot({ rows: first.rows, extra: [1, Number.NaN] })).toThrow(
-    expect.objectContaining({ path: "$.extra[1]" }),
-  );
+  expect(() => freezeSnapshot({ rows: first.rows, extra: [1, Number.NaN] })).toThrow(expect.objectContaining({ path: "$.extra[1]" }));
   expect(() => freezeSnapshot({ rows: first.rows, run: () => undefined })).toThrow(ProjectionError);
 });
 
@@ -129,9 +118,7 @@ it.effect("does not commit or publish when external publication fails", () =>
         published = snapshot.count;
       },
     );
-    yield* Effect.flip(
-      projection.transition(() => Effect.succeed([undefined, { count: 2 }] as const)),
-    );
+    yield* Effect.flip(projection.transition(() => Effect.succeed([undefined, { count: 2 }] as const)));
 
     expect(published).toBe(1);
     expect(projection.getSnapshot().count).toBe(1);

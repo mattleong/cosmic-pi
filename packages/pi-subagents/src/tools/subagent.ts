@@ -1,56 +1,29 @@
 import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import {
-  defineTool,
-  type ExtensionAPI,
-  type Theme,
-  type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
-import {
-  captureCodePreviewPresentationPolicy,
-  headingCounter,
-  previewIssuesSlot,
-  withCodePreviewShell,
-  type CompactPhase,
-  type CompactSummary,
-} from "pi-code-previews";
+import { defineTool, type ExtensionAPI, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { captureCodePreviewPresentationPolicy, previewIssuesSlot, withCodePreviewShell } from "pi-code-previews";
 import { Container, type Component } from "@earendil-works/pi-tui";
 import { createSubagentCompactSummary } from "./compact-summary.ts";
 import { requestedRunIds, type SummaryArguments } from "./compact-heading.ts";
-import { decodeWorkspaceToolDetails } from "./compact-workspace-summary.ts";
 import { startHostUiTicker } from "pi-cosmic-ui/boundary/host-status";
 import type { SubagentToolPresentation } from "../boundary/host-activity-widget.ts";
 import type { SubagentErrorReceiptOwner } from "../boundary/host-tool-result.ts";
-import {
-  NESTED_SUBAGENT_TOOL_NAMES,
-  SHARED_CHECKOUT_SCOPES,
-  SUBAGENT_TOOL_NAME,
-  SUBAGENT_TOOL_NAMES,
-  type SubagentToolName,
-} from "../run/tool-policy.ts";
+import { NESTED_SUBAGENT_TOOL_NAMES, SHARED_CHECKOUT_SCOPES, SUBAGENT_TOOL_NAME, SUBAGENT_TOOL_NAMES, type SubagentToolName } from "../run/tool-policy.ts";
 import { decodeOutcomeDetails, decodeStartAwaitCardDetails } from "./details-decode.ts";
 import { executeSubagentAction, type SubagentToolRuntime } from "./execute.ts";
-import {
-  awaitLiveChildren,
-  syncAwaitProgressTicker,
-  type SubagentToolRenderContext,
-} from "./render-await.ts";
+import { awaitLiveChildren, syncAwaitProgressTicker, type SubagentToolRenderContext } from "./render-await.ts";
 import { indentedBody } from "../ui/agent-text.ts";
 import { type RowResultRenderer, rejectionAwareCall } from "./render-preview.ts";
 import { hasRecordedFailure } from "./failure-details.ts";
 import {
   renderSubagentCall,
   renderSubagentResult,
-  renderSubagentExpandedContent,
   decodeCallArguments,
   renderSubagentInputContent,
-  rememberWorkspaceIds,
   renderWorkspaceCallArguments,
-  rememberRunNames,
   renderRequestedRuns,
   type RequestedRowState,
-  rawResultSection,
 } from "./render.ts";
 import { renderSubagentStartCall } from "./render-start.ts";
 import { registerAgentTools, ROOT_SCRIPT_NAMESPACE } from "./agent.ts";
@@ -69,11 +42,7 @@ import { countLabel } from "pi-cosmic-core/display";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { toPiToolOutputSchema } from "pi-cosmic-core/schema/tool-output";
 import { CONTRACT_SCHEMAS, isSubagentContractTool } from "./contract-schema.ts";
-import {
-  CUSTOM_AGENT_START_GUIDELINE,
-  NESTED_START_GUIDELINE,
-  NORMAL_START_GUIDELINE,
-} from "../delegation/prompt.ts";
+import { CUSTOM_AGENT_START_GUIDELINE, NESTED_START_GUIDELINE, NORMAL_START_GUIDELINE } from "../delegation/prompt.ts";
 
 /** The raw call arguments an expanded call reads beyond its heading's. */
 interface ExpandedCallArguments extends SummaryArguments {
@@ -84,16 +53,7 @@ interface ExpandedCallArguments extends SummaryArguments {
 /** A tool row's shared renderer state: the await ticker's and what its result names. */
 type SubagentRowState = SubagentToolRenderContext["state"] & RequestedRowState;
 
-/**
- * Whether a result's drawn body names each run it carries: a settled body its rows and Details,
- * unless its issue carries the whole failure, and a running wait its progress tree, unless the
- * panel draws that hierarchy instead.
- */
-const bodyNamesRuns = (isPartial: boolean, carried: boolean, panelOwnsLiveHierarchy: boolean) =>
-  isPartial ? !panelOwnsLiveHierarchy : !carried;
-
-const targetsLabel = (args: SummaryArguments) =>
-  countLabel(requestedRunIds(args)?.length ?? 0, "subagent");
+const targetsLabel = (args: SummaryArguments) => countLabel(requestedRunIds(args)?.length ?? 0, "subagent");
 
 type SubagentToolSpec<N extends SubagentToolName> = Pick<
   ToolDefinition<SubagentToolParameters<N>>,
@@ -101,10 +61,7 @@ type SubagentToolSpec<N extends SubagentToolName> = Pick<
 > &
   Required<Pick<ToolDefinition<SubagentToolParameters<N>>, "renderCall">> & {
     readonly inputFor: (args: SubagentToolArgs<N>) => SubagentToolInput;
-    readonly lease?: (
-      presentation: SubagentToolPresentation,
-      args: SubagentToolArgs<N>,
-    ) => () => void;
+    readonly lease?: (presentation: SubagentToolPresentation, args: SubagentToolArgs<N>) => () => void;
   };
 
 type SubagentToolSpecs = { readonly [N in SubagentToolName]: SubagentToolSpec<N> };
@@ -125,9 +82,7 @@ const TOOL_SPECS: SubagentToolSpecs = {
       "Show each profile's configured route: its model candidates in fallback order, with effort, context, write intent, and fast mode, plus the user's custom agents and the candidates their overrides leave eligible. Launches use these routes by default; a start item's model overrides one launch, only when the user asks for a specific model or a failed run names its next candidate. Authentication is checked only at launch.",
     promptSnippet: "Show subagent profile routes and custom agents",
     renderCall: (args, theme) =>
-      args.profile
-        ? renderSubagentCall("Inspect profile", args.profile, theme)
-        : renderSubagentCall("Inspect profile routes", "", theme),
+      args.profile ? renderSubagentCall("Inspect profile", args.profile, theme) : renderSubagentCall("Inspect profile routes", "", theme),
   },
   [SUBAGENT_TOOL_NAME.start]: {
     inputFor: (args) => ({ tool: SUBAGENT_TOOL_NAME.start, args }),
@@ -135,8 +90,7 @@ const TOOL_SPECS: SubagentToolSpecs = {
     description:
       "Start background subagents, up to your direct-child limit. Returns run IDs immediately; each report is delivered to you as a saved file when its run finishes, and runs end after reporting. Run IDs are opaque and come only from this result, so a call that names a new run must wait for it. Each launch requires a profile or a named custom agent, never both. The profile sets the role, model route, and write intent. Each launch may choose a fresh start or a fork of your conversation, and the result marks forked runs. Only the main session can start worktree writers. Subagents started from a codemode script, and their descendants, stay read-only.",
     promptSnippet: "Run bounded, independent tasks in background subagents",
-    renderCall: (args, theme, context) =>
-      renderSubagentStartCall(args.agents, theme, context.expanded, false, context),
+    renderCall: (args, theme, context) => renderSubagentStartCall(args.agents, theme, context.expanded, false, context),
     lease: (presentation, args) => presentation.beginStart(args.agents.length),
   },
   [SUBAGENT_TOOL_NAME.await]: {
@@ -150,19 +104,13 @@ const TOOL_SPECS: SubagentToolSpecs = {
       "When a subagent tool result lists next steps, follow them in order before continuing.",
     ],
     renderCall: (args, theme, context) =>
-      renderSubagentCall(
-        `${context.isPartial ? "Waiting" : "Waited"} for ${awaitUntil(args) === "all_finished" ? "subagents" : "first subagent"}`,
-        "",
-        theme,
-      ),
-    lease: (presentation, args) =>
-      presentation.beginAwait(requestedRunIds(args) ?? [], awaitUntil(args)),
+      renderSubagentCall(`${context.isPartial ? "Waiting" : "Waited"} for ${awaitUntil(args) === "all_finished" ? "subagents" : "first subagent"}`, "", theme),
+    lease: (presentation, args) => presentation.beginAwait(requestedRunIds(args) ?? [], awaitUntil(args)),
   },
   [SUBAGENT_TOOL_NAME.lifecycle]: {
     inputFor: (args) => ({ tool: SUBAGENT_TOOL_NAME.lifecycle, args }),
     label: "Manage Subagents",
-    description:
-      "Interrupt or stop subagents you started, or their descendants. Each target's result is reported separately.",
+    description: "Interrupt or stop subagents you started, or their descendants. Each target's result is reported separately.",
     promptSnippet: "Interrupt or stop subagents",
     renderCall: (args, theme) => {
       const action = Str.capitalize(args.action ?? "manage");
@@ -202,48 +150,15 @@ export function registerSubagentTools(
   shell: typeof withCodePreviewShell = withCodePreviewShell,
 ): void {
   const startUiTicker = runtime.startUiTicker ?? startHostUiTicker;
-  const panelOwnsHierarchy = (
-    result: Parameters<typeof renderSubagentResult>[0],
-    isPartial: boolean,
-    context: SubagentToolRenderContext | undefined,
-  ): boolean => {
-    const details = decodeStartAwaitCardDetails(result.details);
-    const owned =
-      isPartial &&
-      details !== undefined &&
-      runtime.toolPresentation?.isLiveHierarchyAvailable() === true;
-    syncAwaitProgressTicker(details, isPartial && !owned, context, startUiTicker);
-    return owned;
-  };
 
-  /**
-   * A running wait's run tree beneath its collapsed compact row, unless the Activity panel draws
-   * that tree; the shell drops it once the wait settles.
-   */
-  const withLiveRunTree = (
-    summary: CompactSummary | undefined,
-    input: {
-      readonly phase: CompactPhase;
-      readonly result: { readonly details?: unknown } | undefined;
-    },
-  ): CompactSummary | undefined => {
-    if (summary === undefined || input.phase === "settled") return summary;
-    const details = decodeStartAwaitCardDetails(input.result?.details);
-    if (details?.action !== "await" || details.cancelled === true) return summary;
-    if (runtime.toolPresentation?.isLiveHierarchyAvailable() === true) return summary;
-    const awaited = new Set(details.awaitedRunIds);
-    return { ...summary, children: awaitLiveChildren(details.cards, awaited) };
-  };
+  const isScripted = (id: string) => receiptOwner?.receipts.isNested(receiptOwner.owner, id) ?? false;
 
   const nested = runtime.proxyCall !== undefined;
   const agents = nested ? undefined : (runtime.agents ?? []);
-  const parameters = {
-    ...SUBAGENT_TOOL_SCHEMAS,
-    [SUBAGENT_TOOL_NAME.start]: { parameters: startToolParameters(agents) },
-  };
+  const parameters = { ...SUBAGENT_TOOL_SCHEMAS, [SUBAGENT_TOOL_NAME.start]: { parameters: startToolParameters(agents) } };
   const buildTool = <N extends SubagentToolName>(name: N) => {
-    const params: SubagentToolParameters<N> = parameters[name].parameters;
-    const { lease, renderCall, inputFor, ...spec }: SubagentToolSpec<N> = TOOL_SPECS[name];
+    const schema: SubagentToolParameters<N> = parameters[name].parameters;
+    const { inputFor, lease, renderCall, ...spec }: SubagentToolSpec<N> = TOOL_SPECS[name];
     // Root contract tools are the script-callable ones.
     const scriptable = !nested && isSubagentContractTool(name);
     // Read when the shell is: a compact heading's glyph states a single awaited run's state, and its
@@ -253,82 +168,35 @@ export function registerSubagentTools(
     const project = createSubagentCompactSummary(name, collapsedStyle);
     const renderResult =
       (compactBody: boolean): RowResultRenderer<SubagentRowState> =>
-      (result, options, theme, context) => {
-        const { isPartial, expanded } = options;
-        const { args, state, isError } = context;
-        const panelOwnsLiveHierarchy = panelOwnsHierarchy(result, isPartial, context);
-        // A recorded failure's issue carries all of it, so its result repeats nothing.
+      (...params) => {
+        const [result, { isPartial }, , context] = params;
+        const { args, isError } = context;
+        const details = decodeOutcomeDetails(result.details);
+        const live = details?.action === "start" || details?.action === "await" ? details : undefined;
+        const panelOwnsLiveHierarchy = isPartial && live !== undefined && runtime.toolPresentation?.isLiveHierarchyAvailable() === true;
+        syncAwaitProgressTicker(live, isPartial && !panelOwnsLiveHierarchy, context, startUiTicker);
         const failed = isError && !isPartial && hasRecordedFailure(result);
-        const summary =
-          compactBody || failed
-            ? project({ phase: isPartial ? "running" : "settled", args, result, context })
-            : undefined;
-        const carried = failed && (summary?.issues?.length ?? 0) > 0;
-        const shown = !compactBody || summary !== undefined;
-        // The requested line beside this result draws later and names its runs from here.
-        rememberRunNames(
-          state,
-          decodeOutcomeDetails(result.details),
-          shown && bodyNamesRuns(isPartial, carried, panelOwnsLiveHierarchy),
-        );
-        rememberWorkspaceIds(state, result, shown && !isError);
-        if (!shown)
-          return renderSubagentResult({ content: result.content }, isPartial, true, theme);
-        if (carried) return new Container();
-        const display = { panelOwnsLiveHierarchy, isError, args };
-        if (!compactBody)
-          return renderSubagentResult(result, isPartial, expanded, theme, {
-            ...display,
-            row: context,
-          });
-        const content = renderSubagentExpandedContent(result, isPartial, theme, {
-          ...display,
-          // A compact heading draws its counter only where its width fits one.
-          awaitHeading: () => ({
-            compact: compactHeadings,
-            counted: headingCounter(state) !== undefined,
-          }),
+        const summary = compactBody || failed ? project({ phase: isPartial ? "running" : "settled", args, result, context }) : undefined;
+        return renderSubagentResult(params, details, {
+          panelOwnsLiveHierarchy,
+          compactHeadings,
+          compactBody,
+          carried: failed && (summary?.issues?.length ?? 0) > 0,
+          shown: !compactBody || summary !== undefined,
         });
-        // Only a failed worktree receipt keeps the agent's own copy as output.
-        if (!isError || decodeWorkspaceToolDetails(result.details) === undefined) return content;
-        const container = new Container();
-        container.addChild(content);
-        const output = rawResultSection(result.content, theme, "Output");
-        if (output) container.addChild(output);
-        return container;
       };
-    /**
-     * What an expanded call shows beneath its heading, at the heading's column, beyond the heading's
-     * own facts: the runs an
-     * await or lifecycle call requested, named once its result resolved them (run IDs are opaque,
-     * so the result lists each among its details), or a worktree call's message and arguments.
-     */
-    const expandedCallContent = (
-      args: ExpandedCallArguments,
-      theme: Theme,
-      row: RequestedRowState,
-    ): Component | undefined => {
+    // The result resolves requested runs by name; IDs stay among its technical details.
+    const expandedCallContent = (args: ExpandedCallArguments, theme: Theme, row: RequestedRowState): Component | undefined => {
       const ids = requestedRunIds(args);
-      if (ids && (name === SUBAGENT_TOOL_NAME.await || name === SUBAGENT_TOOL_NAME.lifecycle))
-        return indentedBody(
-          theme,
-          renderRequestedRuns(
-            ids,
-            {
-              until: awaitUntil({
-                ...(args.until === "any_finished" && { until: "any_finished" }),
-              }),
-              ...(Predicate.isNumber(args.timeoutSeconds) && {
-                timeoutSeconds: args.timeoutSeconds,
-              }),
-            },
-            name,
-            theme,
-            row,
-          ),
-        );
-      if (name === SUBAGENT_TOOL_NAME.workspace)
-        return renderWorkspaceCallArguments(decodeCallArguments(args), theme, row);
+      if (ids && (name === SUBAGENT_TOOL_NAME.await || name === SUBAGENT_TOOL_NAME.lifecycle)) {
+        const { timeoutSeconds } = args;
+        const wait = {
+          until: awaitUntil(args.until === "any_finished" ? { until: args.until } : {}),
+          ...(Predicate.isNumber(timeoutSeconds) && { timeoutSeconds }),
+        };
+        return indentedBody(theme, renderRequestedRuns(ids, wait, name, theme, row));
+      }
+      if (name === SUBAGENT_TOOL_NAME.workspace) return renderWorkspaceCallArguments(decodeCallArguments(args), theme, row);
       return undefined;
     };
     const tool = defineTool<SubagentToolParameters<N>, unknown, SubagentRowState>({
@@ -344,15 +212,11 @@ export function registerSubagentTools(
       // Every session declares agent_profiles only once tool search loads it, and the root declares
       // agent_worktree once a worktree exists or Pi restores a loadout that recorded it
       // (application/register.ts); scripts still reach agent_profiles.
-      exposure:
-        name === SUBAGENT_TOOL_NAME.models ? "deferred" : scriptable ? "direct" : "model-only",
+      exposure: name === SUBAGENT_TOOL_NAME.models ? "deferred" : scriptable ? "direct" : "model-only",
       ...(!nested && name === SUBAGENT_TOOL_NAME.workspace && { defaultActive: false }),
-      ...(scriptable && {
-        outputSchema: toPiToolOutputSchema(CONTRACT_SCHEMAS[name]),
-        namespace: ROOT_SCRIPT_NAMESPACE,
-      }),
-      parameters: params,
-      prepareArguments: subagentArgumentPreparer(name, params),
+      ...(scriptable && { outputSchema: toPiToolOutputSchema(CONTRACT_SCHEMAS[name]), namespace: ROOT_SCRIPT_NAMESPACE }),
+      parameters: schema,
+      prepareArguments: subagentArgumentPreparer(name, schema),
       renderCall: rejectionAwareCall(spec.label, (args, theme, context) => {
         const heading = renderCall(args, theme, context);
         const body = context.expanded ? expandedCallContent(args, theme, context.state) : undefined;
@@ -366,26 +230,10 @@ export function registerSubagentTools(
       }),
       execute: (id, args, ...rest) => {
         const input = inputFor(args);
-        return settlePresentation(
-          (runtime.toolPresentation && lease?.(runtime.toolPresentation, args)) ??
-            (() => undefined),
-          () =>
-            executeSubagentAction(
-              pi,
-              runtime,
-              input,
-              ...rest,
-              receiptOwner?.receipts.isNested(receiptOwner.owner, id) ?? false,
-            ),
-        ).then(
+        const release = runtime.toolPresentation && lease?.(runtime.toolPresentation, args);
+        return settlePresentation(release ?? (() => undefined), () => executeSubagentAction(pi, runtime, input, ...rest, isScripted(id))).then(
           (result) => {
-            receiptOwner?.receipts.retain(
-              receiptOwner.owner,
-              name,
-              id,
-              subagentToolAction(input),
-              result,
-            );
+            receiptOwner?.receipts.retain(receiptOwner.owner, name, id, subagentToolAction(input), result);
             return result;
           },
           (cause: unknown) => {
@@ -413,26 +261,23 @@ export function registerSubagentTools(
       },
       compactSummary: (input) => {
         const summary = project(input);
-        if (!input.context.isPartial || !input.context.expanded)
-          syncAwaitProgressTicker(undefined, false, input.context, startUiTicker);
-        return withLiveRunTree(summary, input);
+        if (!input.context.isPartial || !input.context.expanded) syncAwaitProgressTicker(undefined, false, input.context, startUiTicker);
+        // A running wait's live tree belongs to the Activity panel when available.
+        if (!summary || input.phase === "settled") return summary;
+        const details = decodeStartAwaitCardDetails(input.result?.details);
+        if (details?.action !== "await" || details.cancelled || runtime.toolPresentation?.isLiveHierarchyAvailable() === true) return summary;
+        return { ...summary, children: awaitLiveChildren(details.cards, new Set(details.awaitedRunIds)) };
       },
     });
   };
-  for (const name of nested ? NESTED_SUBAGENT_TOOL_NAMES : SUBAGENT_TOOL_NAMES)
-    pi.registerTool(buildTool(name));
+  for (const name of nested ? NESTED_SUBAGENT_TOOL_NAMES : SUBAGENT_TOOL_NAMES) pi.registerTool(buildTool(name));
   if (!nested)
     registerAgentTools(
       pi,
       {
-        execute: (input, scripted, signal) =>
-          runtime.run(
-            executeAgentActionEffect(input, { kind: "main" }, scripted, runtime.environment.cwd),
-            signal,
-          ),
-        isScripted: (id) => receiptOwner?.receipts.isNested(receiptOwner.owner, id) ?? false,
-        retainFailure: (tool, id, cause) =>
-          receiptOwner?.receipts.retainFailure(receiptOwner.owner, tool, id, cause),
+        execute: (input, scripted, signal) => runtime.run(executeAgentActionEffect(input, { kind: "main" }, scripted, runtime.environment.cwd), signal),
+        isScripted,
+        retainFailure: (tool, id, cause) => receiptOwner?.receipts.retainFailure(receiptOwner.owner, tool, id, cause),
         ...(runtime.scheduleAnimation && { scheduleAnimation: runtime.scheduleAnimation }),
       },
       shell,

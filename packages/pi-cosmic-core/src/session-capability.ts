@@ -19,45 +19,25 @@ interface SessionCapabilityQuery<Version extends number> {
   readonly respond: CapabilityResponder;
 }
 
-export const makeSessionCapabilityProtocol = <const Version extends number>(
-  options: SessionCapabilityProtocolOptions<Version>,
-) => {
+export const makeSessionCapabilityProtocol = <const Version extends number>(options: SessionCapabilityProtocolOptions<Version>) => {
   const Query = Schema.Struct({
     version: Schema.Literal(options.version),
-    sessionId: Schema.String.check(
-      Schema.isMinLength(1),
-      Schema.isMaxLength(options.maxSessionIdChars ?? Number.MAX_SAFE_INTEGER),
-    ),
+    sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(options.maxSessionIdChars ?? Number.MAX_SAFE_INTEGER)),
     respond: ForeignCallable<[candidate: CapabilityCandidate]>(),
   });
 
-  const normalizeQuery = Fn.flow(
-    decodeUnknownOrUndefined(Query),
-    (decoded): SessionCapabilityQuery<Version> | undefined => {
-      if (decoded === undefined) return undefined;
-      const respond = decoded.respond;
-      const contained: CapabilityResponder = (candidate) =>
-        invokeBestEffort(() => respond(candidate));
-      return Object.freeze({
-        version: decoded.version,
-        sessionId: decoded.sessionId,
-        respond: contained,
-      });
-    },
-  );
+  const normalizeQuery = Fn.flow(decodeUnknownOrUndefined(Query), (decoded): SessionCapabilityQuery<Version> | undefined => {
+    if (decoded === undefined) return undefined;
+    const respond = decoded.respond;
+    const contained: CapabilityResponder = (candidate) => invokeBestEffort(() => respond(candidate));
+    return Object.freeze({ version: decoded.version, sessionId: decoded.sessionId, respond: contained });
+  });
 
   return { normalizeQuery };
 };
 
 interface SessionCapabilityEvents<Candidate> {
-  emit(
-    channel: string,
-    query: {
-      readonly version: number;
-      readonly sessionId: string;
-      readonly respond: (candidate: Candidate) => void;
-    },
-  ): void;
+  emit(channel: string, query: { readonly version: number; readonly sessionId: string; readonly respond: (candidate: Candidate) => void }): void;
 }
 
 export const querySessionCapability = <Candidate, Capability>(

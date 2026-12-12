@@ -5,18 +5,10 @@ import type { SessionProfileOverrideSeed } from "../src/profiles/session-overrid
 import { profileSetPickerEntries } from "../src/settings/ui/profile-set-picker-model.ts";
 import { sessionFooterContribution } from "../src/ui/session-footer.ts";
 import { profileWorkspaceRows } from "../src/settings/ui/profile-workspace-model.ts";
-import {
-  profileSettingsInspection,
-  subagentCommandActionsFixture,
-} from "./fixtures/profile-settings-inspection.ts";
+import { profileSettingsInspection, subagentCommandActionsFixture } from "./fixtures/profile-settings-inspection.ts";
 import { declaredCandidate, profileCandidate } from "./fixtures/profiles.ts";
 import { effectTest, step } from "./support/effect-test.ts";
-import {
-  dashboardHarness,
-  settleTurn,
-  workspaceHarness,
-  workspaceInspection,
-} from "./fixtures/profile-workspace.ts";
+import { dashboardHarness, settleTurn, workspaceHarness, workspaceInspection } from "./fixtures/profile-workspace.ts";
 
 const savedInspection = (seed?: SessionProfileOverrideSeed) =>
   profileSettingsInspection(
@@ -25,14 +17,7 @@ const savedInspection = (seed?: SessionProfileOverrideSeed) =>
         version: 6,
         defaultProfileSet: "base",
         profileSets: {
-          base: {
-            profiles: {
-              explorer: [
-                declaredCandidate("test/explorer"),
-                declaredCandidate("test/explorer-backup"),
-              ],
-            },
-          },
+          base: { profiles: { explorer: [declaredCandidate("test/explorer"), declaredCandidate("test/explorer-backup")] } },
           other: { profiles: {} },
         },
       },
@@ -47,17 +32,8 @@ const dashboard = (options: { readonly seed?: SessionProfileOverrideSeed } = {})
     inspectProfiles: vi.fn(() => Promise.resolve(inspection)),
     createProfileSetFromSnapshot: vi.fn(() => Promise.resolve()),
   });
-  const harness = dashboardHarness({
-    inspection,
-    actions,
-    workspace: { initialProfile: "explorer" },
-  });
-  return {
-    ...harness,
-    actions,
-    screen: () => Arr.join(harness.component.render(180), "\n"),
-    lines: () => harness.component.render(180),
-  };
+  const harness = dashboardHarness({ inspection, actions, workspace: { initialProfile: "explorer" } });
+  return { ...harness, actions, screen: () => Arr.join(harness.component.render(180), "\n"), lines: () => harness.component.render(180) };
 };
 
 const markers = (screen: string) => Arr.filter(Array.from(screen), (char) => char === "●").length;
@@ -68,9 +44,7 @@ describe("session changes against the set the session is based on", () => {
   it("marks only profiles that differ from the base set and counts them in the status row", () => {
     const unchanged = dashboard();
     expect(markers(unchanged.screen())).toBe(0);
-    const changed = dashboard({
-      seed: { revision: 1, overrides: { explorer: changedExplorer, worker: changedExplorer } },
-    });
+    const changed = dashboard({ seed: { revision: 1, overrides: { explorer: changedExplorer, worker: changedExplorer } } });
     expect(markers(changed.screen())).toBe(2);
     const status = changed.lines()[1] ?? "";
     expect(status).toContain("Global/base");
@@ -79,19 +53,14 @@ describe("session changes against the set the session is based on", () => {
   });
 
   it("treats an override equal to the base set as unchanged", () => {
-    const same = {
-      candidates: [profileCandidate("test/explorer"), profileCandidate("test/explorer-backup")],
-    };
+    const same = { candidates: [profileCandidate("test/explorer"), profileCandidate("test/explorer-backup")] };
     const d = dashboard({ seed: { revision: 1, overrides: { explorer: same } } });
     expect(markers(d.screen())).toBe(0);
   });
 
   it("marks the footer as edited exactly when the dashboard counts a change", () => {
-    const footer = (seed?: SessionProfileOverrideSeed) =>
-      sessionFooterContribution(savedInspection(seed).session).text;
-    const same = {
-      candidates: [profileCandidate("test/explorer"), profileCandidate("test/explorer-backup")],
-    };
+    const footer = (seed?: SessionProfileOverrideSeed) => sessionFooterContribution(savedInspection(seed).session).text;
+    const same = { candidates: [profileCandidate("test/explorer"), profileCandidate("test/explorer-backup")] };
     expect(footer({ revision: 1, overrides: { explorer: same } })).toBe(footer());
     expect(footer({ revision: 1, overrides: { explorer: changedExplorer } })).not.toBe(footer());
   });
@@ -126,12 +95,7 @@ describe("fields pane", () => {
       new Set(),
     );
     expect(Arr.every(rows, (row) => row.scope === "candidate")).toBe(true);
-    const empty = profileWorkspaceRows(
-      { kind: "disabled", candidates: [] },
-      "explorer",
-      models,
-      new Set(),
-    );
+    const empty = profileWorkspaceRows({ kind: "disabled", candidates: [] }, "explorer", models, new Set());
     expect(empty).toHaveLength(1);
     expect(empty[0]?.fixed).toBe(false);
   });
@@ -144,15 +108,11 @@ describe("fields pane", () => {
 
   effectTest("offers Undo only once there is a change from this visit to undo", function* () {
     let candidates = [profileCandidate("test/first"), profileCandidate("test/second")];
-    const inspection = () =>
-      workspaceInspection({ revision: 1, overrides: { reviewer: { candidates } } });
+    const inspection = () => workspaceInspection({ revision: 1, overrides: { reviewer: { candidates } } });
     const saveDraft = vi.fn<ProfileWorkspaceOptions["saveDraft"]>((_target, _profile, draft) => {
       candidates = [...draft.candidates];
       const next = inspection();
-      return Promise.resolve({
-        inspection: next,
-        receipt: { kind: "session", snapshot: next.session },
-      });
+      return Promise.resolve({ inspection: next, receipt: { kind: "session", snapshot: next.session } });
     });
     const h = workspaceHarness({ initialFocus: "fields", inspection: inspection(), saveDraft });
     // With nothing to undo, `u` asks nothing.

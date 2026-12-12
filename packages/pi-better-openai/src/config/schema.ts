@@ -23,20 +23,10 @@ export interface ResolvedConfig extends ScopedConfigMetadata {
   desiredActive: OpenAIFastMode;
   usage: UsageConfig;
   compaction: { enabled: boolean };
-  image: {
-    enabled: boolean;
-    defaultModel: string;
-    defaultSave: ImageSaveMode;
-    outputFormat: ImageOutputFormat;
-    timeoutMs: number;
-  };
+  image: { enabled: boolean; defaultModel: string; defaultSave: ImageSaveMode; outputFormat: ImageOutputFormat; timeoutMs: number };
 }
 
-export const DEFAULT_USAGE_CONFIG = {
-  refreshIntervalMs: 60_000,
-  showOnlyOnSubscriptionModels: true,
-  showResetTimes: true,
-} satisfies ResolvedConfig["usage"];
+export const DEFAULT_USAGE_CONFIG = { refreshIntervalMs: 60_000, showOnlyOnSubscriptionModels: true, showResetTimes: true } satisfies ResolvedConfig["usage"];
 export const DEFAULT_COMPACTION_CONFIG = { enabled: false } satisfies ResolvedConfig["compaction"];
 export const DEFAULT_IMAGE_CONFIG = {
   enabled: true,

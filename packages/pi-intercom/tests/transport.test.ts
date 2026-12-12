@@ -15,21 +15,10 @@ import * as Str from "effect/String";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
-import {
-  boundedNdjsonRpcSerialization,
-  nodeFilePlatformLayer,
-  runBoundedProcessNode,
-} from "pi-cosmic-core";
+import { boundedNdjsonRpcSerialization, nodeFilePlatformLayer, runBoundedProcessNode } from "pi-cosmic-core";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
-import {
-  IntercomClientError,
-  deliverMessage,
-  describeSession,
-  describeSessions,
-  readLastMessage,
-  type IntercomTarget,
-} from "../src/transport/client.ts";
+import { IntercomClientError, deliverMessage, describeSession, describeSessions, readLastMessage, type IntercomTarget } from "../src/transport/client.ts";
 import {
   IntercomRefused,
   MAX_CWD_CHARS,
@@ -39,26 +28,10 @@ import {
   MAX_READ_BYTES,
   type InboundMessage,
 } from "../src/transport/protocol.ts";
-import {
-  guardedRpcProtocol,
-  type ConnectionLimits,
-  type GuardedProtocol,
-  type IntercomConnection,
-} from "../src/transport/connections.ts";
+import { guardedRpcProtocol, type ConnectionLimits, type GuardedProtocol, type IntercomConnection } from "../src/transport/connections.ts";
 import { handshakeKey } from "../src/transport/handshake.ts";
-import {
-  IntercomInbound,
-  serveIntercom,
-  type IntercomInboundContract,
-} from "../src/transport/server.ts";
-import {
-  answerSucceeded,
-  decodeHelloAnswer,
-  rawPeer,
-  relay,
-  rogueListener,
-  type RawPeer,
-} from "./support/raw-peer.ts";
+import { IntercomInbound, serveIntercom, type IntercomInboundContract } from "../src/transport/server.ts";
+import { answerSucceeded, decodeHelloAnswer, rawPeer, relay, rogueListener, type RawPeer } from "./support/raw-peer.ts";
 import { failureOf, hangingListener } from "./support/session-harness.ts";
 
 const TOKEN = Fn.pipe("a", Str.repeat(64));
@@ -98,26 +71,15 @@ const socketPath = Effect.gen(function* () {
 });
 
 /** Serves on `socket` until the returned scope or the test's scope closes. */
-const startServer = (
-  socket: string,
-  inbound: IntercomInboundContract,
-  token = TOKEN,
-  limits?: ConnectionLimits,
-) =>
+const startServer = (socket: string, inbound: IntercomInboundContract, token = TOKEN, limits?: ConnectionLimits) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
-    yield* serveIntercom({ socket, token, limits }).pipe(
-      Effect.provideService(IntercomInbound, inbound),
-      Scope.provide(scope),
-    );
+    yield* serveIntercom({ socket, token, limits }).pipe(Effect.provideService(IntercomInbound, inbound), Scope.provide(scope));
     return scope;
   });
 
-const runningServer = Effect.fnUntraced(function* (
-  overrides: Partial<IntercomInboundContract> = {},
-  token: string = TOKEN,
-) {
+const runningServer = Effect.fnUntraced(function* (overrides: Partial<IntercomInboundContract> = {}, token: string = TOKEN) {
   const socket = yield* socketPath;
   const inbound = fakeInbound(overrides);
   const scope = yield* startServer(socket, inbound, token);
@@ -136,10 +98,7 @@ const expectUnauthorized = Effect.fnUntraced(function* (target: IntercomTarget) 
 const abandonSocket = (socket: string) =>
   runBoundedProcessNode({
     executable: process.execPath,
-    args: [
-      "-e",
-      `require("node:net").createServer().listen(${JSON.stringify(socket)}, () => process.kill(process.pid, "SIGKILL"))`,
-    ],
+    args: ["-e", `require("node:net").createServer().listen(${JSON.stringify(socket)}, () => process.kill(process.pid, "SIGKILL"))`],
     stdoutLimitBytes: 64,
     stderrLimitBytes: 4096,
     timeoutMillis: 10_000,
@@ -160,22 +119,14 @@ const handshake = (peer: RawPeer, token = TOKEN) =>
     peer.request(0, "Hello", { nonce: clientNonce });
     const hello = decodeHelloAnswer(yield* peer.answer(0));
     const serverNonce = Option.isSome(hello) ? hello.value.exit.value.nonce : "";
-    peer.request(1, "Authenticate", {
-      proof: yield* key.prove("client", clientNonce, serverNonce),
-    });
+    peer.request(1, "Authenticate", { proof: yield* key.prove("client", clientNonce, serverNonce) });
     return yield* peer.answer(1);
   });
 
 const closesWithin = (peer: RawPeer, duration: Duration.Input) =>
-  peer.closed.pipe(
-    Effect.as(true),
-    Effect.timeoutOrElse({ duration, orElse: () => Effect.succeed(false) }),
-  );
+  peer.closed.pipe(Effect.as(true), Effect.timeoutOrElse({ duration, orElse: () => Effect.succeed(false) }));
 
-/**
- * A clock that holds every reader of the current time until `arrivals` readers wait, then frees
- * them together; everything else passes through to `base`.
- */
+/** A clock that holds every reader of the current time until `arrivals` readers wait, then frees them together; everything else passes through to `base`. */
 const gatheringClock = (base: Clock.Clock, arrivals: number): Clock.Clock => {
   const gathered = Deferred.makeUnsafe<void>();
   let waiting = 0;
@@ -198,8 +149,7 @@ const gatheringClock = (base: Clock.Clock, arrivals: number): Clock.Clock => {
 const escaped = (length: number) => Fn.pipe("\u0001", Str.repeat(length));
 
 /** Whether the server answers request `id` rather than closing the connection. */
-const answers = (peer: RawPeer, id: number) =>
-  Effect.raceFirst(peer.answer(id).pipe(Effect.as(true)), peer.closed.pipe(Effect.as(false)));
+const answers = (peer: RawPeer, id: number) => Effect.raceFirst(peer.answer(id).pipe(Effect.as(true)), peer.closed.pipe(Effect.as(false)));
 
 // Client call deadlines run on the real clock.
 layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport", (it) => {
@@ -207,27 +157,16 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
     Effect.gen(function* () {
       const { inbound, target } = yield* runningServer();
 
-      expect(yield* describeSession(target)).toEqual({
-        sessionId: "receiver",
-        name: "receiver",
-        cwd: "/r",
-        state: "idle",
-      });
+      expect(yield* describeSession(target)).toEqual({ sessionId: "receiver", name: "receiver", cwd: "/r", state: "idle" });
       expect(yield* deliverMessage(target, message)).toBe("woken");
       expect(inbound.delivered).toEqual([message]);
-      expect(yield* readLastMessage(target)).toEqual({
-        text: "latest reply",
-        truncated: false,
-        state: "busy",
-      });
+      expect(yield* readLastMessage(target)).toEqual({ text: "latest reply", truncated: false, state: "busy" });
     }),
   );
 
   it.effect("passes a recipient's refusal through to the caller", () =>
     Effect.gen(function* () {
-      const { target } = yield* runningServer({
-        deliver: () => Effect.fail(IntercomRefused.make({ code: "session_unavailable" })),
-      });
+      const { target } = yield* runningServer({ deliver: () => Effect.fail(IntercomRefused.make({ code: "session_unavailable" })) });
       const failure = yield* failureOf(deliverMessage(target, message));
       expect(failure).toBeInstanceOf(IntercomRefused);
       expect(failure).toMatchObject({ code: "session_unavailable" });
@@ -251,8 +190,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
       yield* expectUnauthorized({ socket, token: TOKEN });
       const received = rogue.received();
       expect(received.length).toBeGreaterThan(0);
-      for (const secret of [TOKEN, message.text, message.from.cwd, "Authenticate", "Deliver"])
-        expect(received).not.toContain(secret);
+      for (const secret of [TOKEN, message.text, message.from.cwd, "Authenticate", "Deliver"]) expect(received).not.toContain(secret);
     }),
   );
 
@@ -312,8 +250,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
       const peer = yield* rawPeer(socket);
       yield* handshake(peer);
 
-      for (let id = 2; id < 12; id += 1)
-        peer.request(id, "Deliver", { ...message, messageId: `message-${id}` });
+      for (let id = 2; id < 12; id += 1) peer.request(id, "Deliver", { ...message, messageId: `message-${id}` });
 
       expect(yield* closesWithin(peer, "5 seconds")).toBe(true);
     }),
@@ -335,9 +272,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
       expect(yield* closesWithin(extra, "5 seconds")).toBe(true);
 
       yield* Scope.close(held, Exit.void);
-      const description = yield* describeSession({ socket, token: TOKEN }).pipe(
-        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 40 }),
-      );
+      const description = yield* describeSession({ socket, token: TOKEN }).pipe(Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 40 }));
       expect(description.sessionId).toBe("receiver");
     }),
   );
@@ -352,9 +287,7 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
       yield* startServer(socket, fakeInbound(), TOKEN, limits({ maxConnections: 2 })).pipe(
         Effect.provideService(Clock.Clock, gatheringClock(yield* Clock.Clock, arrivals)),
       );
-      const peers = yield* Effect.forEach(Array.from({ length: arrivals }), () => rawPeer(socket), {
-        concurrency: "unbounded",
-      });
+      const peers = yield* Effect.forEach(Array.from({ length: arrivals }), () => rawPeer(socket), { concurrency: "unbounded" });
 
       const served = yield* Effect.forEach(
         peers,
@@ -372,16 +305,12 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
   it.effect("reports a missing socket or one nobody listens on as unreachable", () =>
     Effect.gen(function* () {
       const socket = yield* socketPath;
-      expect(yield* failureOf(describeSession({ socket, token: TOKEN }))).toMatchObject({
-        reason: "unreachable",
-      });
+      expect(yield* failureOf(describeSession({ socket, token: TOKEN }))).toMatchObject({ reason: "unreachable" });
 
       yield* abandonSocket(socket);
       const fs = yield* FileSystem.FileSystem;
       expect(yield* fs.exists(socket)).toBe(true);
-      expect(yield* failureOf(deliverMessage({ socket, token: TOKEN }, message))).toMatchObject({
-        reason: "unreachable",
-      });
+      expect(yield* failureOf(deliverMessage({ socket, token: TOKEN }, message))).toMatchObject({ reason: "unreachable" });
     }),
   );
 
@@ -411,22 +340,16 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const started = yield* Deferred.make<void>();
-      const { socket, scope, target } = yield* runningServer({
-        readLast: Effect.andThen(Deferred.succeed(started, undefined), Effect.never),
-      });
+      const { socket, scope, target } = yield* runningServer({ readLast: Effect.andThen(Deferred.succeed(started, undefined), Effect.never) });
       expect(yield* fs.exists(socket)).toBe(true);
       // A request still in flight doesn't hold the listener open.
       const pending = yield* Effect.forkChild(readLastMessage(target, "10 seconds"));
       yield* Deferred.await(started);
 
-      yield* Scope.close(scope, Exit.void).pipe(
-        Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.die("close hung") }),
-      );
+      yield* Scope.close(scope, Exit.void).pipe(Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.die("close hung") }));
 
       expect(yield* fs.exists(socket)).toBe(false);
-      expect(yield* failureOf(describeSession({ socket, token: TOKEN }))).toMatchObject({
-        reason: "unreachable",
-      });
+      expect(yield* failureOf(describeSession({ socket, token: TOKEN }))).toMatchObject({ reason: "unreachable" });
       expect(yield* failureOf(Fiber.join(pending))).toMatchObject({ reason: "disconnected" });
     }),
   );
@@ -449,26 +372,20 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
       yield* Effect.sleep("50 millis");
       // A connection arriving meanwhile is turned away before it can send anything.
-      expect(yield* failureOf(describeSession({ socket, token: TOKEN }))).toMatchObject({
-        reason: "unreachable",
-      });
+      expect(yield* failureOf(describeSession({ socket, token: TOKEN }))).toMatchObject({ reason: "unreachable" });
       yield* Deferred.succeed(release, undefined);
 
       const refusal = yield* failureOf(Fiber.join(pending));
       expect(refusal).toBeInstanceOf(IntercomRefused);
       expect(refusal).toMatchObject({ code: "session_unavailable" });
-      yield* Fiber.join(closing).pipe(
-        Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.die("close hung") }),
-      );
+      yield* Fiber.join(closing).pipe(Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.die("close hung") }));
     }),
   );
 
   it.effect("bounds each call by its deadline", () =>
     Effect.gen(function* () {
       const { target } = yield* runningServer({ describe: Effect.never });
-      expect(yield* failureOf(describeSession(target, "100 millis"))).toMatchObject({
-        reason: "timeout",
-      });
+      expect(yield* failureOf(describeSession(target, "100 millis"))).toMatchObject({ reason: "timeout" });
     }),
   );
 
@@ -478,30 +395,20 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
       yield* hangingListener(socket);
 
       // The handshake never finished, so nothing was sent and a `Deliver` is certainly undone.
-      expect(
-        yield* failureOf(deliverMessage({ socket, token: TOKEN }, message, "100 millis")),
-      ).toMatchObject({ reason: "unresponsive" });
-      expect(
-        yield* failureOf(describeSession({ socket: `${socket}.missing`, token: TOKEN })),
-      ).toMatchObject({ reason: "unreachable" });
+      expect(yield* failureOf(deliverMessage({ socket, token: TOKEN }, message, "100 millis"))).toMatchObject({ reason: "unresponsive" });
+      expect(yield* failureOf(describeSession({ socket: `${socket}.missing`, token: TOKEN }))).toMatchObject({ reason: "unreachable" });
     }),
   );
 
   it.effect("carries the largest message and read text even when every character is escaped", () =>
     Effect.gen(function* () {
       const largest: InboundMessage = {
-        from: {
-          sessionId: escaped(MAX_IDENTITY_CHARS),
-          name: escaped(MAX_IDENTITY_CHARS),
-          cwd: escaped(MAX_CWD_CHARS),
-        },
+        from: { sessionId: escaped(MAX_IDENTITY_CHARS), name: escaped(MAX_IDENTITY_CHARS), cwd: escaped(MAX_CWD_CHARS) },
         messageId: escaped(128),
         text: escaped(MAX_MESSAGE_CHARS),
       };
       const longest = escaped(MAX_READ_BYTES);
-      const { inbound, target } = yield* runningServer({
-        readLast: Effect.succeed({ text: longest, truncated: false, state: "idle" }),
-      });
+      const { inbound, target } = yield* runningServer({ readLast: Effect.succeed({ text: longest, truncated: false, state: "idle" }) });
       expect(yield* deliverMessage(target, largest)).toBe("woken");
       expect(inbound.delivered).toEqual([largest]);
       expect((yield* readLastMessage(target)).text).toBe(longest);
@@ -528,14 +435,8 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom transport"
         // answer within it even on a loaded machine.
         const results = yield* describeSessions(targets, "2 seconds");
 
-        expect(Arr.map(results, ({ target }) => target.label)).toEqual(
-          Arr.map(targets, ({ label }) => label),
-        );
-        expect(
-          Arr.map(results, ({ result }) =>
-            Result.isSuccess(result) ? result.success.state : result.failure,
-          ),
-        ).toMatchObject([
+        expect(Arr.map(results, ({ target }) => target.label)).toEqual(Arr.map(targets, ({ label }) => label));
+        expect(Arr.map(results, ({ result }) => (Result.isSuccess(result) ? result.success.state : result.failure))).toMatchObject([
           "idle",
           { reason: "timeout" },
           { reason: "unreachable" },
@@ -551,10 +452,7 @@ const guardedServer = (socket: string, connectionLimits: ConnectionLimits) =>
   Effect.gen(function* () {
     const server = yield* NodeSocketServer.make({ path: socket });
     return yield* guardedRpcProtocol(server, connectionLimits).pipe(
-      Effect.provideService(
-        RpcSerialization.RpcSerialization,
-        boundedNdjsonRpcSerialization(MAX_FRAME_BYTES),
-      ),
+      Effect.provideService(RpcSerialization.RpcSerialization, boundedNdjsonRpcSerialization(MAX_FRAME_BYTES)),
     );
   });
 
@@ -568,9 +466,7 @@ const nextTurn = Effect.callback<void>((resume) => {
 const accepted = (guarded: GuardedProtocol, clientId: number): Effect.Effect<IntercomConnection> =>
   Effect.suspend(() => {
     const connection = guarded.connection(clientId);
-    return connection === undefined
-      ? nextTurn.pipe(Effect.andThen(accepted(guarded, clientId)))
-      : Effect.succeed(connection);
+    return connection === undefined ? nextTurn.pipe(Effect.andThen(accepted(guarded, clientId))) : Effect.succeed(connection);
   });
 
 // Connection deadlines run on the test clock.
@@ -578,12 +474,7 @@ layer(nodeFilePlatformLayer)("intercom connection deadlines and handshake state"
   it.effect("closes a connection that doesn't authenticate in time but keeps one that did", () =>
     Effect.gen(function* () {
       const socket = yield* socketPath;
-      yield* startServer(
-        socket,
-        fakeInbound(),
-        TOKEN,
-        limits({ authenticationDeadline: "2 seconds", idleDeadline: "1 hour" }),
-      );
+      yield* startServer(socket, fakeInbound(), TOKEN, limits({ authenticationDeadline: "2 seconds", idleDeadline: "1 hour" }));
       const slow = yield* rawPeer(socket);
       const prompt = yield* rawPeer(socket);
       // Each answer shows its connection is served, so its deadline is running.
@@ -622,10 +513,7 @@ layer(nodeFilePlatformLayer)("intercom connection deadlines and handshake state"
   it.effect("never advances a handshake the authentication deadline closed", () =>
     Effect.gen(function* () {
       const socket = yield* socketPath;
-      const guarded = yield* guardedServer(
-        socket,
-        limits({ authenticationDeadline: "2 seconds", idleDeadline: "1 hour" }),
-      );
+      const guarded = yield* guardedServer(socket, limits({ authenticationDeadline: "2 seconds", idleDeadline: "1 hour" }));
       const slow = yield* rawPeer(socket);
       const pending = yield* accepted(guarded, 0);
       yield* rawPeer(socket);

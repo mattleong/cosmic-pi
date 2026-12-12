@@ -2,41 +2,19 @@ import type { ExtensionCommandContext as ExtensionContext } from "@earendil-work
 import type { Component, SettingsList } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
-import {
-  capturedHostSignal,
-  captureHostSignal,
-  invokeHostCallback,
-  notifyAtHostBoundary,
-} from "pi-cosmic-core/host-session";
-import {
-  settingsCommandMetadata,
-  oneOfRule,
-  type SettingsOptionDescriptor,
-} from "pi-cosmic-core/settings-completion";
-import { dispatchSettingsCommand } from "pi-cosmic-core/settings-dispatch";
+import { capturedHostSignal, captureHostSignal, invokeHostCallback, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
+import { settingsCommandMetadata, oneOfRule, type SettingsOptionDescriptor } from "pi-cosmic-core/settings-completion";
+import { dispatchSettingsCommand, SettingsCommandDispatch } from "pi-cosmic-core/settings-dispatch";
 import { clipText } from "pi-cosmic-core/display";
 import { extensionCommandOverview, type ExtensionSubcommand } from "pi-cosmic-core/host-command";
 import { joinInline, wrapFacts } from "../manager/chrome.ts";
 import type { HostKeybindingSource } from "../manager/key-labels.ts";
 import type { FullScreenKeymapOptions } from "../manager/keymap.ts";
-import {
-  createSettingsListSurface,
-  managerSettingsTheme,
-  settingsSurfaceHeader,
-  type SettingsSurfaceItem,
-  settingsSaveEvents,
-  withSettingsGroupChildren,
-} from "../manager/settings-surface.ts";
-import {
-  hasCustomSurface,
-  openOwnedSurfacePromise,
-  type OwnedSurfaceHost,
-  OwnedSurfaceOutcome,
-} from "./host-surface.ts";
+import * as Surface from "../manager/settings-surface.ts";
+import { hasCustomSurface, openOwnedSurfacePromise, type OwnedSurfaceHost, type OwnedSurfaceOutcome } from "./host-surface.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
 interface SettingsCommandScope {
@@ -55,18 +33,9 @@ const settingsCommandOwner = (): SettingsCommandOwner => {
     run: (isCurrent, operation) => {
       if (!invokeHostCallback(isCurrent, false)) return Promise.resolve();
       // A replacement activation must not wait for a retired, noncooperative host Promise.
-      const previous =
-        pending && invokeHostCallback(pending.isCurrent, false) ? pending.settled : undefined;
-      const work = Promise.resolve(previous).then(() =>
-        invokeHostCallback(isCurrent, false) ? operation() : undefined,
-      );
-      const entry = {
-        isCurrent,
-        settled: work.then(
-          () => undefined,
-          () => undefined,
-        ),
-      };
+      const previous = pending && invokeHostCallback(pending.isCurrent, false) ? pending.settled : undefined;
+      const work = Promise.resolve(previous).then(() => (invokeHostCallback(isCurrent, false) ? operation() : undefined));
+      const entry = { isCurrent, settled: work.catch(() => undefined) };
       pending = entry;
       const release = () => {
         if (pending === entry) pending = undefined;
@@ -85,10 +54,7 @@ export interface SettingsCommandOptions<Config> {
   readonly title: string;
   readonly isCurrent: () => boolean;
   readonly descriptors: ReadonlyArray<
-    Pick<
-      SettingsOptionDescriptor<Config>,
-      "id" | "label" | "description" | "values" | "currentValue"
-    > & {
+    Omit<SettingsOptionDescriptor<Config>, "decoder" | "rule"> & {
       readonly openValues?: boolean | undefined;
       /** The missing-value hint's placeholder when the values aren't a short list, such as `<path>`. */
       readonly valuePlaceholder?: string | undefined;
@@ -99,22 +65,15 @@ export interface SettingsCommandOptions<Config> {
   /** A fact appended to a command-line change's confirmation, such as `applies after /reload`. */
   readonly confirmationNote?: string | undefined;
   readonly scopes?: ReadonlyArray<SettingsCommandScope> | undefined;
-  readonly scopeBlocked?:
-    | ((ctx: ExtensionContext, scope: string) => string | undefined)
-    | undefined;
+  readonly scopeBlocked?: ((ctx: ExtensionContext, scope: string) => string | undefined) | undefined;
   readonly config: (ctx: ExtensionContext) => Config | undefined;
-  /**
-   * The `status` text; build it with `settingsStatusText`. Defaults to one `Label (id): value`
-   * row per descriptor.
-   */
+  /** The `status` text; build it with `settingsStatusText`. Defaults to one `Label (id): value` row per descriptor. */
   readonly status?: ((ctx: ExtensionContext) => string | Promise<string>) | undefined;
   readonly onInvoke?: (ctx: ExtensionContext) => void;
   readonly signal?: "required" | "optional";
   /**
-   * Saves one setting. A rejected value fails with an `InvalidSettingError` or a message that
-   * leads with the id and states the rule, such as `maxRunning must be a whole number`; the shell
-   * warns `Label (id) <rule>`. Any other failure, such as a save that couldn't be written, is an
-   * error shown as written.
+   * Saves one setting. A rejected value fails with an `InvalidSettingError` or a message that leads with the id and states the rule, such as `maxRunning must
+   * be a whole number`; the shell warns `Label (id) <rule>`. Any other failure, such as a save that couldn't be written, is an error shown as written.
    */
   readonly apply: (
     ctx: ExtensionContext,
@@ -122,42 +81,26 @@ export interface SettingsCommandOptions<Config> {
     value: string,
     signal: AbortSignal | undefined,
     scope?: string,
-  ) => Promise<
-    Result.Result<unknown, { readonly message: string; readonly stale?: boolean | undefined }>
-  >;
-  readonly displayValue?:
-    | ((ctx: ExtensionContext, id: string, scope: string | undefined) => string | undefined)
-    | undefined;
+  ) => Promise<Result.Result<unknown, { readonly message: string; readonly stale?: boolean | undefined }>>;
+  readonly displayValue?: ((ctx: ExtensionContext, id: string, scope: string | undefined) => string | undefined) | undefined;
   readonly afterApply?: (ctx: ExtensionContext, id: string, scope: string | undefined) => void;
-  readonly open: (
-    ctx: ExtensionContext,
-    session: SettingsSession<Config>,
-  ) => Promise<OwnedSurfaceOutcome<unknown>>;
+  readonly open: (ctx: ExtensionContext, session: SettingsSession<Config>) => Promise<OwnedSurfaceOutcome<unknown>>;
 }
 
 export interface SettingsSession<Config> {
   readonly config: () => Config | undefined;
   /**
-   * Saves one setting. A successful change posts no notice; `show` receives the value that
-   * persisted, also after the picker closed, and returns `false` for a change a newer one
-   * superseded so its failure isn't reported twice. It must not publish to a closed surface.
-   * Without `show`, the change confirms with a `Label: value` notice like a command-line change.
+   * Saves one setting. A successful change posts no notice; `show` receives the value that persisted, also after the picker closed, and returns `false` for a
+   * change a newer one superseded so its failure isn't reported twice. It must not publish to a closed surface. Without `show`, the change confirms with a
+   * `Label: value` notice like a command-line change.
    */
-  readonly apply: (
-    id: string,
-    value: string,
-    show?: (value: string) => boolean | void,
-    scope?: string,
-  ) => Promise<void>;
-  readonly picker: (
-    items: SettingsSurfaceItem[],
-    maxHeight?: number,
-  ) => Promise<OwnedSurfaceOutcome<undefined>>;
+  readonly apply: (id: string, value: string, show?: (value: string) => boolean | void, scope?: string) => Promise<void>;
+  readonly picker: (items: Surface.SettingsSurfaceItem[], maxHeight?: number) => Promise<OwnedSurfaceOutcome<undefined>>;
 }
 
 interface SettingsListContent {
   readonly header: string | Component;
-  readonly items: SettingsSurfaceItem[];
+  readonly items: Surface.SettingsSurfaceItem[];
   readonly height: number;
   readonly onChange: (id: string, value: string, list: SettingsList) => void;
   readonly onCancel?: (() => void) | undefined;
@@ -176,8 +119,8 @@ type NoticeLevel = "info" | "warning" | "error";
 const NOTICE_PREFIX_COLUMNS = { info: 0, warning: "Warning: ".length, error: "Error: ".length };
 
 /**
- * Wraps each line of notice text within 55 columns, less the `Warning: ` or `Error: ` Pi puts
- * before the first row, hanging continuations under the line's indent.
+ * Wraps each line of notice text within 55 columns, less the `Warning: ` or `Error: ` Pi puts before the first row, hanging continuations under the line's
+ * indent.
  */
 export const wrapNoticeText = (text: string, level: NoticeLevel = "info"): string =>
   Arr.join(
@@ -187,15 +130,8 @@ export const wrapNoticeText = (text: string, level: NoticeLevel = "info"): strin
       const indent = /^ */u.exec(line)?.[0] ?? "";
       // A stand-in for Pi's level prefix holds its columns on the first row only, so continuation
       // rows keep the full width.
-      const rows = wrapFacts(
-        `${Fn.pipe("x", Str.repeat(prefix))}${Str.trim(line)}`,
-        NOTICE_COLUMNS - indent.length,
-        NOTICE_HANGING,
-      );
-      return Arr.map(
-        rows,
-        (row, rowIndex) => `${indent}${rowIndex === 0 ? Fn.pipe(row, Str.slice(prefix)) : row}`,
-      );
+      const rows = wrapFacts(`${Fn.pipe("x", Str.repeat(prefix))}${Str.trim(line)}`, NOTICE_COLUMNS - indent.length, NOTICE_HANGING);
+      return Arr.map(rows, (row, rowIndex) => `${indent}${rowIndex === 0 ? Fn.pipe(row, Str.slice(prefix)) : row}`);
     }),
     "\n",
   );
@@ -213,8 +149,8 @@ export interface SettingsStatusSection {
 }
 
 /**
- * One setting as help and status name it: `Label (id): value`, the pair order rejections use, so a
- * value's own parentheses (`inherit (normal)`) never sit beside the id's.
+ * One setting as help and status name it: `Label (id): value`, the pair order rejections use, so a value's own parentheses (`inherit (normal)`) never sit
+ * beside the id's.
  */
 export const settingsStatusLine = (row: SettingsStatusRow): string => {
   const named = row.label === undefined ? row.id : `${row.label} (${row.id})`;
@@ -222,8 +158,8 @@ export const settingsStatusLine = (row: SettingsStatusRow): string => {
 };
 
 /**
- * The `/<ext> settings status` text: a title, then `Label (id): value` rows grouped under
- * optional section titles, then notes, all wrapped for a 57-column phone.
+ * The `/<ext> settings status` text: a title, then `Label (id): value` rows grouped under optional section titles, then notes, all wrapped for a 57-column
+ * phone.
  */
 export const settingsStatusText = (options: {
   readonly title: string;
@@ -244,11 +180,8 @@ export const settingsStatusText = (options: {
     ),
   );
 
-const guardedKeybindingMatcher = (
-  keybindings: HostKeybindingSource | undefined,
-): FullScreenKeymapOptions["matchesKeybinding"] => {
-  if (!keybindings || !invokeHostCallback(() => Predicate.isFunction(keybindings.matches), false))
-    return undefined;
+const guardedKeybindingMatcher = (keybindings: HostKeybindingSource | undefined): FullScreenKeymapOptions["matchesKeybinding"] => {
+  if (!keybindings || !invokeHostCallback(() => Predicate.isFunction(keybindings.matches), false)) return undefined;
   return (data, id) => invokeHostCallback(() => keybindings.matches(data, id), false);
 };
 
@@ -264,10 +197,10 @@ export const openSettingsList = (
     create: (host) => {
       const { tui, theme, keybindings, finish } = host;
       const { header, onCancel, afterInput, onList, ...list } = content(host);
-      const created = createSettingsListSurface({
+      const created = Surface.createSettingsListSurface({
         ...list,
-        header: Predicate.isString(header) ? settingsSurfaceHeader(theme, header) : header,
-        listTheme: managerSettingsTheme(theme),
+        header: Predicate.isString(header) ? Surface.settingsSurfaceHeader(theme, header) : header,
+        listTheme: Surface.managerSettingsTheme(theme),
         onCancel: onCancel ?? (() => finish(undefined)),
         matchesKeybinding: guardedKeybindingMatcher(keybindings),
         requestRender: () => invokeHostCallback(() => tui.requestRender(), undefined),
@@ -292,54 +225,39 @@ export const withInvocationAuthority = (
   create: (isCurrent: () => boolean, owner: SettingsCommandOwner) => ExtensionSubcommand,
 ): ExtensionSubcommand => {
   const owner = settingsCommandOwner();
-  return {
-    ...create(() => false, owner),
-    handler: (args, ctx) => create(capture(), owner).handler(args, ctx),
-  };
+  return { ...create(() => false, owner), handler: (args, ctx) => create(capture(), owner).handler(args, ctx) };
 };
 
 // Leaves room for `Warning: Unknown setting: ` on a 55-column notice line.
 const UNKNOWN_SETTING_COLUMNS = 28;
 
-export function settingsSubcommand<Config>(
-  options: SettingsCommandOptions<Config>,
-): ExtensionSubcommand {
-  const { title, descriptors } = options;
+export function settingsSubcommand<Config>(options: SettingsCommandOptions<Config>): ExtensionSubcommand {
+  const { title, descriptors, isCurrent, scopes = [] } = options;
   const owner = options.owner ?? settingsCommandOwner();
   const command = `${options.root} settings`;
-  const scopes = options.scopes ?? [];
   const scopeNames = Arr.map(scopes, (scope) => scope.name);
   const unavailable = `${title} settings aren't available right now`;
-  const { isCurrent } = options;
   const descriptorFor = (id: string) => findOrUndefined(descriptors, (entry) => entry.id === id);
   // `Label (id) <rule>`: how an invalid value reads, whether the shell or the owner rejected it.
-  const invalidValue = (id: string, rule: string) => {
-    const named = descriptorFor(id)?.label;
-    return named === undefined ? `${id} ${rule}` : `${named} (${id}) ${rule}`;
-  };
+  const invalidValue = (id: string, rule: string) => `${settingsStatusLine({ id, label: descriptorFor(id)?.label })} ${rule}`;
   // The warning for an owner's rejected value, or undefined for a failure to save.
   const rejectedValue = (id: string, failure: { readonly message: string }) => {
     const lead = `${id} `;
-    if (Fn.pipe(failure.message, Str.startsWith(lead)))
-      return invalidValue(id, Str.trimStart(Fn.pipe(failure.message, Str.slice(lead.length))));
+    if (Fn.pipe(failure.message, Str.startsWith(lead))) return invalidValue(id, Str.trimStart(Fn.pipe(failure.message, Str.slice(lead.length))));
     return Predicate.isTagged(failure, "InvalidSettingError") ? failure.message : undefined;
   };
   // Every notice, including a consumer's status or failure text, fits a 57-column phone.
   const notify = (ctx: ExtensionContext, message: string, level: NoticeLevel) => {
     if (isCurrent()) notifyAtHostBoundary(ctx, wrapNoticeText(message, level), level);
   };
-  const readConfig = (ctx: ExtensionContext) =>
-    invokeHostCallback(() => options.config(ctx), undefined);
-  const invoked = (ctx: ExtensionContext) =>
-    invokeHostCallback(() => options.onInvoke?.(ctx), undefined);
+  const readConfig = (ctx: ExtensionContext) => invokeHostCallback(() => options.config(ctx), undefined);
+  const invoked = (ctx: ExtensionContext) => invokeHostCallback(() => options.onInvoke?.(ctx), undefined);
   const optionalSignal = options.signal === "optional";
   // Undefined means the host context was retired before its signal could be read.
-  const captureSignal = (
-    ctx: ExtensionContext,
-  ): { readonly signal: AbortSignal | undefined } | undefined => {
+  const captureSignal = (ctx: ExtensionContext) => {
     if (optionalSignal) return { signal: capturedHostSignal(ctx) };
     const captured = captureHostSignal(ctx);
-    return Predicate.isTagged(captured, "Captured") ? { signal: captured.signal } : undefined;
+    return Predicate.isTagged(captured, "Captured") ? captured : undefined;
   };
 
   const applySetting = (
@@ -354,98 +272,55 @@ export function settingsSubcommand<Config>(
       invoked(ctx);
       const descriptor = descriptorFor(id);
       const persisted = (): string | undefined => {
-        if (options.displayValue)
-          return invokeHostCallback(() => options.displayValue?.(ctx, id, scope), undefined);
+        if (options.displayValue) return invokeHostCallback(() => options.displayValue?.(ctx, id, scope), undefined);
         const cfg = readConfig(ctx);
-        return descriptor && cfg
-          ? invokeHostCallback(() => descriptor.currentValue(cfg), undefined)
-          : undefined;
+        return descriptor && cfg ? invokeHostCallback(() => descriptor.currentValue(cfg), undefined) : undefined;
       };
       const before = show ? persisted() : undefined;
       const display = (current: string | undefined): boolean =>
-        isCurrent() &&
-        (!show ||
-          current === undefined ||
-          invokeHostCallback(() => show(current), undefined) !== false);
-      const blocked =
-        scope === undefined
-          ? undefined
-          : invokeHostCallback(() => options.scopeBlocked?.(ctx, scope), undefined);
+        isCurrent() && (!show || current === undefined || invokeHostCallback(() => show(current), undefined) !== false);
+      const blocked = scope === undefined ? undefined : invokeHostCallback(() => options.scopeBlocked?.(ctx, scope), undefined);
       if (blocked) {
         if (display(before)) notify(ctx, blocked, "warning");
         return Promise.resolve();
       }
+      const save = () => (isCurrent() ? options.apply(ctx, id, value, signal, scope) : Result.fail({ message: "", stale: true }));
+      const failed = () => {
+        if (display(persisted() ?? before) && (!optionalSignal || !signal?.aborted)) notify(ctx, unavailable, "warning");
+      };
       return Promise.resolve()
-        .then(() =>
-          isCurrent()
-            ? options.apply(ctx, id, value, signal, scope)
-            : Result.fail({ message: "", stale: true }),
-        )
-        .then(
-          (settlement) => {
-            if (Result.isFailure(settlement)) {
-              if (display(persisted() ?? before) && settlement.failure.stale !== true) {
-                const rejected = rejectedValue(id, settlement.failure);
-                notify(
-                  ctx,
-                  rejected ?? settlement.failure.message,
-                  rejected === undefined ? "error" : "warning",
-                );
-              }
-              return undefined;
-            }
-            const current = persisted() ?? value;
-            if (show) display(current);
-            else
-              notify(
-                ctx,
-                Arr.join(
-                  wrapFacts(
-                    joinInline([
-                      scopes.length > 0 && scope ? Str.capitalize(scope) : undefined,
-                      `${descriptor?.label ?? id}: ${current}`,
-                      options.confirmationNote,
-                    ]),
-                    NOTICE_COLUMNS,
-                  ),
-                  "\n",
-                ),
-                "info",
-              );
-            if (isCurrent())
-              invokeHostCallback(() => options.afterApply?.(ctx, id, scope), undefined);
-            return undefined;
-          },
-          () => {
-            const current = display(persisted() ?? before);
-            if (current && (!optionalSignal || !signal?.aborted))
-              notify(ctx, unavailable, "warning");
-          },
-        );
+        .then(save)
+        .then((settlement) => {
+          if (Result.isFailure(settlement)) {
+            const { failure } = settlement;
+            if (!display(persisted() ?? before) || failure.stale === true) return undefined;
+            const rejection = rejectedValue(id, failure);
+            return notify(ctx, rejection ?? failure.message, rejection === undefined ? "error" : "warning");
+          }
+          const current = persisted() ?? value;
+          if (show) display(current);
+          else {
+            const facts = joinInline([
+              scopes.length && scope ? Str.capitalize(scope) : undefined,
+              `${descriptor?.label ?? id}: ${current}`,
+              options.confirmationNote,
+            ]);
+            notify(ctx, Arr.join(wrapFacts(facts, NOTICE_COLUMNS), "\n"), "info");
+          }
+          if (isCurrent()) invokeHostCallback(() => options.afterApply?.(ctx, id, scope), undefined);
+          return undefined;
+        }, failed);
     });
-
-  const rowSetting = (row: string): readonly [scope: string | undefined, id: string] => {
-    const scope = findOrUndefined(scopeNames, (name) => Fn.pipe(row, Str.startsWith(`${name}:`)));
-    return scope === undefined
-      ? [undefined, row]
-      : [scope, Fn.pipe(row, Str.slice(scope.length + 1))];
-  };
 
   const openInteractive = (ctx: ExtensionContext) => {
     const captured = captureSignal(ctx);
     if (!captured) return notify(ctx, unavailable, "warning");
     let active = true;
-    const apply: SettingsSession<Config>["apply"] = (id, value, show, scope) =>
-      active
-        ? applySetting(
-            ctx,
-            id,
-            value,
-            optionalSignal ? capturedHostSignal(ctx) : captured.signal,
-            show,
-            scope,
-          )
-        : Promise.resolve();
+    const apply: SettingsSession<Config>["apply"] = (id, value, show, scope) => {
+      if (!active) return Promise.resolve();
+      const signal = optionalSignal ? capturedHostSignal(ctx) : captured.signal;
+      return applySetting(ctx, id, value, signal, show, scope);
+    };
     const picker: SettingsSession<Config>["picker"] = (items, maxHeight = 20) => {
       const latest = new Map<string, object>();
       return openSettingsList(
@@ -453,35 +328,27 @@ export function settingsSubcommand<Config>(
         ({ tui, theme, finish }) => {
           // Saves a row and shows the value that persisted, ignoring superseded changes.
           const change = (row: string, value: string, show: (shown: string) => void) => {
-            const [scope, id] = rowSetting(row);
+            const scope = findOrUndefined(scopeNames, (name) => Fn.pipe(row, Str.startsWith(`${name}:`)));
+            const id = scope === undefined ? row : Fn.pipe(row, Str.slice(scope.length + 1));
             const token = {};
             latest.set(row, token);
-            return apply(
-              id,
-              value,
-              (shown) => {
-                if (latest.get(row) !== token) return false;
-                // A closed picker publishes nothing, but its failures still warn.
-                if (active)
-                  invokeHostCallback(() => {
-                    show(shown);
-                    tui.requestRender();
-                  }, undefined);
-                return true;
-              },
-              scope,
-            ).catch(() => {
+            const update = (shown: string) => {
+              if (latest.get(row) !== token) return false;
+              // A closed picker publishes nothing, but its failures still warn.
+              if (active)
+                invokeHostCallback(() => {
+                  show(shown);
+                  tui.requestRender();
+                }, undefined);
+              return true;
+            };
+            return apply(id, value, update, scope).catch(() => {
               if (latest.get(row) === token) notify(ctx, unavailable, "warning");
             });
           };
           // Open groups derive their rows again whenever any save, top-level or nested, settles.
-          const saves = settingsSaveEvents();
-          const withGroups = withSettingsGroupChildren(
-            items,
-            managerSettingsTheme(theme),
-            change,
-            saves,
-          );
+          const saves = Surface.settingsSaveEvents();
+          const withGroups = Surface.withSettingsGroupChildren(items, Surface.managerSettingsTheme(theme), change, saves);
           return {
             header: `${title} settings`,
             items: withGroups,
@@ -502,21 +369,13 @@ export function settingsSubcommand<Config>(
     };
     // Settle already admitted saves before the new invocation captures its rows. Never
     // hold ordering across options.open: that Promise owns the entire picker lifetime.
+    const onClose = (outcome: OwnedSurfaceOutcome<unknown>) => {
+      if (Predicate.isTagged(outcome, "Blocked")) notify(ctx, unavailable, "warning");
+      else if (Predicate.isTagged(outcome, "Failed")) notify(ctx, `Couldn't open ${title} settings`, "warning");
+    };
     return owner
       .run(isCurrent, () => Promise.resolve())
-      .then(() => {
-        if (!isCurrent()) return undefined;
-        return options
-          .open(ctx, { config: () => readConfig(ctx), apply, picker })
-          .then((outcome) => {
-            OwnedSurfaceOutcome.$match(outcome, {
-              Settled: () => undefined,
-              Blocked: () => notify(ctx, unavailable, "warning"),
-              Failed: () => notify(ctx, `Couldn't open ${title} settings`, "warning"),
-            });
-            return undefined;
-          });
-      })
+      .then(() => (isCurrent() ? options.open(ctx, { config: () => readConfig(ctx), apply, picker }).then(onClose) : undefined))
       .finally(() => {
         active = false;
       });
@@ -540,20 +399,15 @@ export function settingsSubcommand<Config>(
       { name: "status", description: "Show current values" },
       { name: "help", description: "Show this help" },
     ]);
+    const indented = (text: string, indent: string, hang = "") => Arr.map(wrapFacts(text, NOTICE_COLUMNS - indent.length, hang), (line) => indent + line);
     const lines = [
       overview,
       "",
       "Settings:",
       ...Arr.flatMap(currentValues(ctx), (row) => [
-        // A wrapped row hangs past the description's column, so its value never reads as description.
-        ...Arr.map(
-          wrapFacts(settingsStatusLine(row), NOTICE_COLUMNS - HELP_ROW_INDENT.length, "    "),
-          (line) => `${HELP_ROW_INDENT}${line}`,
-        ),
-        ...Arr.map(
-          wrapFacts(row.description, NOTICE_COLUMNS - DESCRIPTION_INDENT.length, ""),
-          (line) => `${DESCRIPTION_INDENT}${line}`,
-        ),
+        // A wrapped row hangs past the description's column.
+        ...indented(settingsStatusLine(row), HELP_ROW_INDENT, DESCRIPTION_INDENT),
+        ...indented(row.description, DESCRIPTION_INDENT),
       ]),
       "",
       "Examples:",
@@ -562,11 +416,7 @@ export function settingsSubcommand<Config>(
     ];
     notify(ctx, Arr.join(lines, "\n"), "info");
   };
-  const defaultStatus = (ctx: ExtensionContext) =>
-    settingsStatusText({
-      title: `${title} settings`,
-      sections: [{ rows: currentValues(ctx) }],
-    });
+  const defaultStatus = (ctx: ExtensionContext) => settingsStatusText({ title: `${title} settings`, sections: [{ rows: currentValues(ctx) }] });
   // A value's allowed forms, when they're a short list worth naming.
   const valueForm = (id: string) => {
     const descriptor = descriptorFor(id);
@@ -575,67 +425,41 @@ export function settingsSubcommand<Config>(
   };
   // `Add a value: <command>`, with the command on its own line when both don't fit.
   const correctForm = (lead: string, form: string) =>
-    `${lead} ${form}`.length <= NOTICE_COLUMNS - NOTICE_PREFIX_COLUMNS.warning
-      ? `${lead} ${form}`
-      : `${lead}\n  ${form}`;
-  const scopeArgument = (args: string) =>
-    findOrUndefined(scopeNames, (name) => Str.split(Str.trim(args), /\s+/u)[0] === name);
-
+    `${lead} ${form}`.length <= NOTICE_COLUMNS - NOTICE_PREFIX_COLUMNS.warning ? `${lead} ${form}` : `${lead}\n  ${form}`;
   const handle = (args: string, ctx: ExtensionContext) => {
     if (!isCurrent()) return;
     invoked(ctx);
+    const warn = (message: string) => notify(ctx, message, "warning");
     const dispatch = dispatchSettingsCommand(args, descriptors, scopeNames);
-    return Match.value(dispatch).pipe(
-      Match.tagsExhaustive({
-        OpenInteractive: () => (hasCustomSurface(ctx) ? openInteractive(ctx) : showHelp(ctx)),
-        Help: () => showHelp(ctx),
-        Status: () =>
-          Promise.resolve()
-            .then(() =>
-              isCurrent() ? (options.status ? options.status(ctx) : defaultStatus(ctx)) : undefined,
-            )
-            .then(
-              (text) => {
-                if (text !== undefined) notify(ctx, text, "info");
-                return undefined;
-              },
-              () => notify(ctx, unavailable, "warning"),
-            ),
-        Invalid: (invalid) => {
-          const unknown = (id: string) =>
-            `Unknown setting: ${clipText(id, UNKNOWN_SETTING_COLUMNS)}\nSee the setting ids: /${command} help`;
-          const scope = scopeArgument(args);
-          const scoped = scope === undefined ? "" : `${scope} `;
-          return notify(
-            ctx,
-            Match.value(invalid).pipe(
-              Match.discriminatorsExhaustive("reason")({
-                "invalid-value": ({ id, allowedValues }) =>
-                  invalidValue(id, oneOfRule(allowedValues)),
-                "missing-value": ({ id }) => {
-                  if (id && !descriptorFor(id)) return unknown(id);
-                  return correctForm(
-                    id ? "Add a value:" : "Add a setting and value:",
-                    `/${command} ${scoped}${id || "<id>"} ${id ? valueForm(id) : "<value>"}`,
-                  );
-                },
-                "unknown-setting": ({ id }) => unknown(id),
-              }),
-            ),
-            "warning",
+    return SettingsCommandDispatch.$match(dispatch, {
+      OpenInteractive: () => (hasCustomSurface(ctx) ? openInteractive(ctx) : showHelp(ctx)),
+      Help: () => showHelp(ctx),
+      Status: () => {
+        const status = () => (isCurrent() ? (options.status ? options.status(ctx) : defaultStatus(ctx)) : undefined);
+        return Promise.resolve()
+          .then(status)
+          .then(
+            (text) => (text === undefined ? undefined : notify(ctx, text, "info")),
+            () => warn(unavailable),
           );
-        },
-        Apply: ({ id, value, scope }) => {
-          const captured = captureSignal(ctx);
-          if (!captured) return notify(ctx, unavailable, "warning");
-          return applySetting(ctx, id, value, captured.signal, undefined, scope);
-        },
-      }),
-    );
+      },
+      Invalid: (invalid) => {
+        const { id, reason } = invalid;
+        if (reason === "invalid-value") return warn(invalidValue(id, oneOfRule(invalid.allowedValues)));
+        if (reason === "unknown-setting" || (id && !descriptorFor(id)))
+          return warn(`Unknown setting: ${clipText(id, UNKNOWN_SETTING_COLUMNS)}\nSee the setting ids: /${command} help`);
+        const [head] = Str.split(Str.trim(args), /\s+/u);
+        const scoped = scopeNames.includes(head) ? head + " " : "";
+        const lead = id ? "Add a value:" : "Add a setting and value:";
+        const form = `/${command} ${scoped}${id || "<id>"} ${id ? valueForm(id) : "<value>"}`;
+        return warn(correctForm(lead, form));
+      },
+      Apply: ({ id, value, scope }) => {
+        const captured = captureSignal(ctx);
+        return captured ? applySetting(ctx, id, value, captured.signal, undefined, scope) : warn(unavailable);
+      },
+    });
   };
 
-  return {
-    ...settingsCommandMetadata(options.description, descriptors, scopes),
-    handler: (args, ctx) => Promise.resolve(handle(args, ctx)),
-  };
+  return { ...settingsCommandMetadata(options.description, descriptors, scopes), handler: (args, ctx) => Promise.resolve(handle(args, ctx)) };
 }

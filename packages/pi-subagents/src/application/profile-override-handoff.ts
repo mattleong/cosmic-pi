@@ -1,8 +1,4 @@
-import {
-  emptySessionProfileOverrideSeed,
-  sessionProfileSeed,
-  type SessionProfileSnapshot,
-} from "../profiles/session-overrides.ts";
+import { emptySessionProfileOverrideSeed, sessionProfileSeed, type SessionProfileSnapshot } from "../profiles/session-overrides.ts";
 
 export const createProfileOverrideHandoff = () => {
   let snapshot: SessionProfileSnapshot | undefined;

@@ -1,19 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import * as Arr from "effect/Array";
 import type { CosmicFooterTextContribution } from "../src/protocol/protocol.ts";
-import {
-  FOOTER_PRE_SESSION_KEY_LIMIT,
-  FOOTER_REENTRANT_OPERATION_LIMIT,
-  createFooterRegistry,
-  type FooterRegistry,
-} from "../src/footer/registry.ts";
+import { FOOTER_PRE_SESSION_KEY_LIMIT, FOOTER_REENTRANT_OPERATION_LIMIT, createFooterRegistry, type FooterRegistry } from "../src/footer/registry.ts";
 
-const text = (id: string, value = id): CosmicFooterTextContribution => ({
-  kind: "text",
-  id,
-  region: "details",
-  text: value,
-});
+const text = (id: string, value = id): CosmicFooterTextContribution => ({ kind: "text", id, region: "details", text: value });
 
 function registry(onRender: (registry: FooterRegistry) => void = () => undefined) {
   const renders = vi.fn(() => onRender(store));
@@ -59,9 +49,7 @@ describe("footer registry", () => {
 
   it("bounds a self-perpetuating render loop and recovers for the next operation", () => {
     let revision = 0;
-    const { store, renders } = registry((current) =>
-      current.upsert("owner", text("loop", `${++revision}`)),
-    );
+    const { store, renders } = registry((current) => current.upsert("owner", text("loop", `${++revision}`)));
     store.upsert("owner", text("loop"));
     expect(renders).toHaveBeenCalledTimes(1 + FOOTER_REENTRANT_OPERATION_LIMIT);
 
@@ -82,9 +70,7 @@ describe("footer registry", () => {
     expect(renders).not.toHaveBeenCalled();
 
     store.upsert("owner", text("status", "busy"));
-    expect(store.snapshot().contributions).toEqual([
-      expect.objectContaining({ id: "status", text: "busy" }),
-    ]);
+    expect(store.snapshot().contributions).toEqual([expect.objectContaining({ id: "status", text: "busy" })]);
     expect(renders).toHaveBeenCalledTimes(1);
   });
 
@@ -99,10 +85,7 @@ describe("footer registry", () => {
 
   it("caps distinct keys only while no session is active", () => {
     let active = false;
-    const store = createFooterRegistry({
-      requestRender: () => undefined,
-      sessionActive: () => active,
-    });
+    const store = createFooterRegistry({ requestRender: () => undefined, sessionActive: () => active });
     const upsertMany = (prefix: string, count: number) => {
       for (let index = 0; index < count; index++) store.upsert("owner", text(`${prefix}${index}`));
     };

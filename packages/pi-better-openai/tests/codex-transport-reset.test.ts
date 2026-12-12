@@ -27,15 +27,9 @@ const transportHarness = Effect.gen(function* () {
     setIdle: (value: boolean) => {
       idle = value;
     },
-    toggleFast: Effect.promise(() =>
-      Promise.resolve(h.commands.get("openai")?.handler("fast", ctx)),
-    ),
+    toggleFast: Effect.promise(() => Promise.resolve(h.commands.get("openai")?.handler("fast", ctx))),
     selectModel: h.deliver("model_select", modelSelectEvent(), ctx),
-    providerRequest: h.deliver(
-      "before_provider_headers",
-      { type: "before_provider_headers", headers: {} },
-      ctx,
-    ),
+    providerRequest: h.deliver("before_provider_headers", { type: "before_provider_headers", headers: {} }, ctx),
   };
 });
 
@@ -94,10 +88,7 @@ layer(nodeFilePlatformLayer)("Codex transport reset", (it) => {
       }),
       ({ cleaned }) =>
         Effect.sync(() => {
-          for (const sessionId of ["", "session-a"])
-            resetOpenAICodexTransport(
-              extensionContextFixture({ sessionManager: { getSessionId: () => sessionId } }),
-            );
+          for (const sessionId of ["", "session-a"]) resetOpenAICodexTransport(extensionContextFixture({ sessionManager: { getSessionId: () => sessionId } }));
           expect(cleaned).toEqual(["session-a"]);
         }),
       ({ unregister }) => Effect.sync(unregister),

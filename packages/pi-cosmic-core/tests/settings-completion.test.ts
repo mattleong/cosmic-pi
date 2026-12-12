@@ -12,11 +12,7 @@ const FiniteNumberFromJsonSchema = Schema.fromJsonString(Schema.Finite);
 describe("decodeSettingUpdate", () => {
   const decodeSetting = decodeSettingUpdate<{ compact: boolean }>([
     { id: "usage.enabled", decoder: BooleanFromJsonSchema },
-    {
-      id: "usage.refreshIntervalMs",
-      decoder: FiniteNumberFromJsonSchema,
-      rule: "must be a duration such as 30s or 2m",
-    },
+    { id: "usage.refreshIntervalMs", decoder: FiniteNumberFromJsonSchema, rule: "must be a duration such as 30s or 2m" },
     { id: "compact", decoder: BooleanFromJsonSchema },
   ]);
 
@@ -24,10 +20,7 @@ describe("decodeSettingUpdate", () => {
     Effect.gen(function* () {
       const patch = yield* decodeSetting("usage.enabled", "true");
       const current: JsonObject = { other: "kept", usage: { enabled: false, stale: 1 } };
-      expect(patch(current)).toEqual({
-        other: "kept",
-        usage: { enabled: true, stale: 1 },
-      });
+      expect(patch(current)).toEqual({ other: "kept", usage: { enabled: true, stale: 1 } });
     }),
   );
 
@@ -53,31 +46,13 @@ describe("decodeSettingUpdate", () => {
 
 describe("completeSettingsArguments", () => {
   const descriptors = [
-    {
-      id: "maxRunning",
-      label: "Running at once",
-      description: "How many tasks may run at the same time; later ones wait their turn.",
-      values: ["8", "16"],
-    },
+    { id: "maxRunning", label: "Running at once", description: "How many tasks may run at the same time; later ones wait their turn.", values: ["8", "16"] },
   ];
 
   it("describes ids and values with the setting's label, not its description", () => {
-    expect(completeSettingsArguments("max", descriptors)).toEqual([
-      { value: "maxRunning", label: "maxRunning", description: "Running at once" },
-    ]);
-    expect(
-      completeSettingsArguments(
-        "project maxRunning 1",
-        descriptors,
-        [],
-        [{ value: "project", label: "project", description: "This project" }],
-      ),
-    ).toEqual([
-      {
-        value: "project maxRunning 16",
-        label: "project maxRunning 16",
-        description: "Running at once",
-      },
+    expect(completeSettingsArguments("max", descriptors)).toEqual([{ value: "maxRunning", label: "maxRunning", description: "Running at once" }]);
+    expect(completeSettingsArguments("project maxRunning 1", descriptors, [], [{ value: "project", label: "project", description: "This project" }])).toEqual([
+      { value: "project maxRunning 16", label: "project maxRunning 16", description: "Running at once" },
     ]);
   });
 });

@@ -10,22 +10,11 @@ import { synchronousNow as previewNow } from "pi-cosmic-core/platform/native-clo
 import { createSimpleDiff } from "../src/diff/structured";
 import { DeferredPreview } from "../src/preview/deferred";
 import { hostObject, ownField } from "../src/shared/untrusted-value";
-import {
-  clearCodePreviewSessionCapability,
-  installCodePreviewSessionCapability,
-  type CodePreviewSessionCapability,
-} from "../src/application/capability";
+import { clearCodePreviewSessionCapability, installCodePreviewSessionCapability, type CodePreviewSessionCapability } from "../src/application/capability";
 import { previewScheduleEffect } from "../src/application/scheduler";
 import { codePreviewApplicationLayer } from "../src/layer";
 import { resolvePreviewLanguage } from "../src/syntax/language";
-import {
-  benchLog,
-  benchTheme,
-  printBenchHeader,
-  printLayerSummary,
-  runBench,
-  timeOnce,
-} from "./helpers";
+import { benchLog, benchTheme, printBenchHeader, printLayerSummary, runBench, timeOnce } from "./helpers";
 
 printBenchHeader("render boundaries");
 const inheritedValue = (value: number) => {
@@ -64,10 +53,8 @@ printLayerSummary(cases);
 
 const clock = cases[0];
 const json = cases[1];
-if (!clock || clock.p95Ms > 0.002)
-  throw new Error(`Synchronous clock p95 exceeded 0.002ms: ${clock?.p95Ms ?? "missing"}`);
-if (!json || json.p95Ms > 0.01)
-  throw new Error(`JSON language probe p95 exceeded 0.01ms: ${json?.p95Ms ?? "missing"}`);
+if (!clock || clock.p95Ms > 0.002) throw new Error(`Synchronous clock p95 exceeded 0.002ms: ${clock?.p95Ms ?? "missing"}`);
+if (!json || json.p95Ms > 0.01) throw new Error(`JSON language probe p95 exceeded 0.01ms: ${json?.p95Ms ?? "missing"}`);
 
 const before = Arr.join(
   Array.from({ length: 250 }, (_, index) => `before ${index}`),
@@ -88,11 +75,8 @@ const cpuBlockMs = sampleMedian(cpuSamplesMs);
 const committedBaselineMedianMs = 6.329;
 const regressionLimitMs = committedBaselineMedianMs * 1.1;
 if (cpuBlockMs > regressionLimitMs)
-  throw new Error(
-    `Representative deferred diff median regressed beyond 10%: ${cpuBlockMs.toFixed(3)}ms > ${regressionLimitMs.toFixed(3)}ms`,
-  );
-if (cpuBlockMs > 50)
-  throw new Error(`Representative deferred diff blocked for ${cpuBlockMs.toFixed(3)}ms`);
+  throw new Error(`Representative deferred diff median regressed beyond 10%: ${cpuBlockMs.toFixed(3)}ms > ${regressionLimitMs.toFixed(3)}ms`);
+if (cpuBlockMs > 50) throw new Error(`Representative deferred diff blocked for ${cpuBlockMs.toFixed(3)}ms`);
 
 const runtime = ManagedRuntime.make(codePreviewApplicationLayer);
 const capability: CodePreviewSessionCapability = {
@@ -125,15 +109,12 @@ const sampleCancellation = Effect.gen(function* () {
   yield* Effect.yieldNow;
   cancellationSamplesMs.push(performance.now() - cancellationStart);
 });
-await Effect.runPromise(
-  Effect.forEach(Array.from({ length: 9 }), () => sampleCancellation, { discard: true }),
-);
+await Effect.runPromise(Effect.forEach(Array.from({ length: 9 }), () => sampleCancellation, { discard: true }));
 const cancellationLatencyMs = sampleMedian(cancellationSamplesMs);
 clearCodePreviewSessionCapability();
 await runtime.dispose();
 if (computed) throw new Error("Cancelled deferred preview still computed.");
-if (cancellationLatencyMs > 100)
-  throw new Error(`Deferred cancellation latency exceeded 100ms: ${cancellationLatencyMs}`);
+if (cancellationLatencyMs > 100) throw new Error(`Deferred cancellation latency exceeded 100ms: ${cancellationLatencyMs}`);
 benchLog(
   `deferred method=3-warmup+9-sample-median baselineMs=${committedBaselineMedianMs.toFixed(3)} regressionLimitMs=${regressionLimitMs.toFixed(3)} cpuSamplesMs=${Arr.join(
     Arr.map(cpuSamplesMs, (sample) => sample.toFixed(3)),

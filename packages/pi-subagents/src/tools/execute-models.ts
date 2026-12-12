@@ -1,8 +1,4 @@
-import type {
-  AgentToolResult,
-  ExtensionAPI,
-  ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
@@ -10,72 +6,43 @@ import { hostProfileEnvironment } from "../boundary/host-profile-resolution.ts";
 import type { InvalidSubagentRequestError } from "../run/errors.ts";
 import type { SubagentParentContext } from "../run/model.ts";
 import { customAgentCandidate, type CustomAgent } from "../profiles/agents.ts";
-import {
-  profileCandidateLabel,
-  PROFILE_IDS,
-  type ProfileCandidate,
-  type ProfileDefinition,
-  type ProfileId,
-} from "../profiles/model.ts";
+import { profileCandidateLabel, PROFILE_IDS, type ProfileCandidate, type ProfileDefinition, type ProfileId } from "../profiles/model.ts";
 import { PROFILE_DEFINITIONS } from "../profiles/definitions.ts";
 import { resolveProfilePlan, type ProfileResolution } from "../profiles/resolve.ts";
 import { SubagentProfileService } from "../profiles/service.ts";
 import { toolResult } from "./execute-result.ts";
 import { modelsContract } from "./discovery-contract.ts";
 import { modelDetails } from "./details.ts";
-import type {
-  ProfileCandidateDiscovery,
-  SubagentAgentView,
-  SubagentInvalidAgentView,
-  SubagentProfileView,
-} from "./model.ts";
+import type { ProfileCandidateDiscovery, SubagentAgentView, SubagentInvalidAgentView, SubagentProfileView } from "./model.ts";
 import type { SubagentModelsInput } from "./schema.ts";
+import { joinFacts } from "./text-fragments.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
 const candidateLines = (candidates: ReadonlyArray<ProfileCandidateDiscovery>) =>
   candidates.length > 0
-    ? Arr.map(
-        candidates,
-        (candidate, index) =>
-          `  ${index + 1}. ${profileCandidateLabel(candidate)} · ${candidate.status}\n     ${candidate.reason}`,
-      )
+    ? Arr.map(candidates, (candidate, index) => `  ${index + 1}. ${profileCandidateLabel(candidate)} · ${candidate.status}\n     ${candidate.reason}`)
     : ["  disabled · no candidates"];
 
-const agentOverrides = (agent: SubagentAgentView): string =>
-  Arr.join(
-    [
-      `profile=${agent.profile}`,
-      `source=${agent.source}`,
-      ...(agent.effort ? [`effort=${agent.effort}`] : []),
-      ...(agent.context ? [`context=${agent.context}`] : []),
-      ...(agent.writeIntent ? [`intent=${agent.writeIntent}`] : []),
-      ...(agent.isolation ? [`isolation=${agent.isolation}`] : []),
-      ...(agent.tools?.allow ? [`tools allow=${Arr.join(agent.tools.allow, ",") || "none"}`] : []),
-      ...(agent.tools?.deny ? [`tools deny=${Arr.join(agent.tools.deny, ",") || "none"}`] : []),
-    ],
-    " · ",
+const agentOverrides = (agent: SubagentAgentView) =>
+  joinFacts(
+    `profile=${agent.profile}`,
+    `source=${agent.source}`,
+    agent.effort && `effort=${agent.effort}`,
+    agent.context && `context=${agent.context}`,
+    agent.writeIntent && `intent=${agent.writeIntent}`,
+    agent.isolation && `isolation=${agent.isolation}`,
+    agent.tools?.allow && `tools allow=${Arr.join(agent.tools.allow, ",") || "none"}`,
+    agent.tools?.deny && `tools deny=${Arr.join(agent.tools.deny, ",") || "none"}`,
   );
 
-const formatAgentDiscovery = (
-  agents: ReadonlyArray<SubagentAgentView>,
-  invalidAgents: ReadonlyArray<SubagentInvalidAgentView>,
-): ReadonlyArray<string> =>
+const formatAgentDiscovery = (agents: ReadonlyArray<SubagentAgentView>, invalidAgents: ReadonlyArray<SubagentInvalidAgentView>): ReadonlyArray<string> =>
   agents.length === 0 && invalidAgents.length === 0
     ? []
     : [
         "Custom agents · set agent instead of profile; each agent's overrides apply to its profile's candidates",
         "",
-        ...Arr.flatMap(agents, (agent) => [
-          `${agent.name} — ${agent.description}`,
-          `  ${agentOverrides(agent)}`,
-          ...candidateLines(agent.candidates),
-          "",
-        ]),
-        ...Arr.map(
-          invalidAgents,
-          (entry) =>
-            `${entry.name ?? "all agents"} · invalid ${entry.scope} configuration · can't start until repaired`,
-        ),
+        ...Arr.flatMap(agents, (agent) => [`${agent.name} — ${agent.description}`, `  ${agentOverrides(agent)}`, ...candidateLines(agent.candidates), ""]),
+        ...Arr.map(invalidAgents, (entry) => `${entry.name ?? "all agents"} · invalid ${entry.scope} configuration · can't start until repaired`),
       ];
 
 const formatProfileDiscovery = (
@@ -102,17 +69,11 @@ const formatProfileDiscovery = (
   );
 
 /** Projects each declared candidate with its static planning outcome. */
-const candidateDiscovery = (
-  candidates: ReadonlyArray<ProfileCandidate>,
-  resolution: ProfileResolution,
-): ReadonlyArray<ProfileCandidateDiscovery> => {
+const candidateDiscovery = (candidates: ReadonlyArray<ProfileCandidate>, resolution: ProfileResolution): ReadonlyArray<ProfileCandidateDiscovery> => {
   const attempts = resolution.kind === "resolved" ? resolution.attempts : [];
   return Arr.map(candidates, (candidate, index) => {
     const attempt = findOrUndefined(attempts, (value) => value.candidateIndex === index);
-    const omitted = findOrUndefined(
-      resolution.skippedCandidates,
-      (value) => value.candidateIndex === index,
-    );
+    const omitted = findOrUndefined(resolution.skippedCandidates, (value) => value.candidateIndex === index);
     return Object.assign({}, candidate, {
       status: attempt ? ("eligible" as const) : ("skipped" as const),
       reason: attempt
@@ -123,10 +84,10 @@ const candidateDiscovery = (
 };
 
 // The agent's private instructions stay out of discovery.
-const agentView = (
-  { instructions: _instructions, ...agent }: CustomAgent,
-  candidates: ReadonlyArray<ProfileCandidateDiscovery>,
-): SubagentAgentView => ({ ...agent, candidates });
+const agentView = ({ instructions: _instructions, ...agent }: CustomAgent, candidates: ReadonlyArray<ProfileCandidateDiscovery>): SubagentAgentView => ({
+  ...agent,
+  candidates,
+});
 
 export const executeModelsAction = Effect.fn("SubagentTools.models")(function* (
   input: SubagentModelsInput,
@@ -134,17 +95,17 @@ export const executeModelsAction = Effect.fn("SubagentTools.models")(function* (
   ctx: ExtensionContext,
   parentContext?: SubagentParentContext,
 ): Effect.fn.Return<AgentToolResult<unknown>, InvalidSubagentRequestError, SubagentProfileService> {
-  const snapshot = yield* (yield* SubagentProfileService).capture;
+  const { effectiveConfig: config } = yield* (yield* SubagentProfileService).capture;
   const ids: ReadonlyArray<ProfileId> = input.profile ? [input.profile] : PROFILE_IDS;
   const environment = yield* hostProfileEnvironment(pi, ctx, parentContext);
   const profiles = Arr.map(ids, (id): SubagentProfileView => {
     const definition: ProfileDefinition = PROFILE_DEFINITIONS[id];
-    const route = snapshot.effectiveConfig.profiles[id];
-    const resolution = resolveProfilePlan(id, snapshot.effectiveConfig, environment);
+    const route = config.profiles[id];
+    const resolution = resolveProfilePlan(id, config, environment);
     return {
       id,
       description: definition.description,
-      source: snapshot.effectiveConfig.profileSources[id],
+      source: config.profileSources[id],
       defaultContext: definition.defaultContext,
       defaultWriteIntent: definition.defaultWriteIntent,
       defaultEffort: definition.defaultEffort,
@@ -152,22 +113,20 @@ export const executeModelsAction = Effect.fn("SubagentTools.models")(function* (
     };
   });
   const agents: ReadonlyArray<SubagentAgentView> = Fn.pipe(
-    snapshot.effectiveConfig.agents,
+    config.agents,
     Arr.filter((agent) => ids.includes(agent.profile)),
     Arr.map((agent) =>
       agentView(
         agent,
         candidateDiscovery(
           // An agent's candidates show its overrides.
-          Arr.map(snapshot.effectiveConfig.profiles[agent.profile].candidates, (candidate) =>
-            customAgentCandidate(candidate, agent),
-          ),
-          resolveProfilePlan(agent.profile, snapshot.effectiveConfig, environment, agent),
+          Arr.map(config.profiles[agent.profile].candidates, (candidate) => customAgentCandidate(candidate, agent)),
+          resolveProfilePlan(agent.profile, config, environment, agent),
         ),
       ),
     ),
   );
-  const { invalidAgents } = snapshot.effectiveConfig;
+  const { invalidAgents } = config;
   return toolResult(
     formatProfileDiscovery(profiles, agents, invalidAgents),
     modelDetails({ profiles, agents, invalidAgents, parentModel: environment.parentModel }),

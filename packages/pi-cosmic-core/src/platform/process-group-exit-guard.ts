@@ -26,14 +26,11 @@ const guardGroup = (pid: number) => {
 };
 
 /**
- * Kills a detached process group with `SIGKILL` if the host process exits while the guard is
- * held, including `process.exit()` paths that skip scope cleanup. Release it once the group is
- * confirmed settled; closing the scope releases it as well. Host `SIGKILL` cannot be covered,
- * and processes that leave the group are not reached.
+ * Kills a detached process group with `SIGKILL` if the host process exits while the guard is held, including `process.exit()` paths that skip scope cleanup.
+ * Release it once the group is confirmed settled; closing the scope releases it as well. Host `SIGKILL` cannot be covered, and processes that leave the group
+ * are not reached.
  */
-export const guardProcessGroupAtHostExit = (
-  pid: number,
-): Effect.Effect<ProcessGroupExitGuard, never, Scope.Scope> =>
+export const guardProcessGroupAtHostExit = (pid: number): Effect.Effect<ProcessGroupExitGuard, never, Scope.Scope> =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const release = guardGroup(pid);

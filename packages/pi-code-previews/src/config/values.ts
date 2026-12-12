@@ -2,23 +2,10 @@ import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
-import {
-  decodeTolerantFields,
-  type TolerantFieldDiagnostic,
-} from "pi-cosmic-core/config/tolerant-fields";
+import { decodeTolerantFields, type TolerantFieldDiagnostic } from "pi-cosmic-core/config/tolerant-fields";
 import { type JsonObject } from "pi-cosmic-core/platform/json-document";
-import {
-  ALL_CODE_PREVIEW_TOOLS,
-  isCodePreviewToolName,
-  parseCodePreviewTools,
-  type CodePreviewToolName,
-} from "../tools/names";
-import {
-  CodePreviewSettingsSchema,
-  isCodePreviewSettingKey,
-  type CodePreviewEditableSettingId,
-  type CodePreviewSettings,
-} from "./schema";
+import { ALL_CODE_PREVIEW_TOOLS, isCodePreviewToolName, parseCodePreviewTools, type CodePreviewToolName } from "../tools/names";
+import { CodePreviewSettingsSchema, isCodePreviewSettingKey, type CodePreviewEditableSettingId, type CodePreviewSettings } from "./schema";
 import { cloneCodePreviewSettings } from "./state";
 
 export const ON_OFF_VALUES = ["on", "off"] as const;
@@ -34,10 +21,7 @@ export function formatOnOff(value: boolean): (typeof ON_OFF_VALUES)[number] {
   return value ? "on" : "off";
 }
 
-export function formatSettingValue(
-  settings: CodePreviewSettings,
-  id: CodePreviewEditableSettingId,
-): string {
+export function formatSettingValue(settings: CodePreviewSettings, id: CodePreviewEditableSettingId): string {
   if (id === "resetToDefaults") return "keep current";
   const value = settings[id];
   if (Predicate.isBoolean(value)) return formatOnOff(value);
@@ -61,10 +45,7 @@ function decodeToolEntries(entries: readonly unknown[]) {
   return { tools: entries.length > 0 && tools.size === 0 ? undefined : tools, diagnostics };
 }
 
-export function normalizeSettingsWithDiagnostics(
-  data: JsonObject,
-  fallback: CodePreviewSettings,
-): NormalizedCodePreviewSettings {
+export function normalizeSettingsWithDiagnostics(data: JsonObject, fallback: CodePreviewSettings): NormalizedCodePreviewSettings {
   const decoded = decodeSettingsFields(data);
   const next = cloneCodePreviewSettings(fallback);
   Object.assign(next, decoded.value);
@@ -78,31 +59,19 @@ export function normalizeSettingsWithDiagnostics(
 type SettingKey = keyof CodePreviewSettings;
 type SettingCandidate = string | number | boolean | CodePreviewSettings["tools"] | undefined;
 
-function uiSettingCandidate(
-  key: SettingKey,
-  currentValue: CodePreviewSettings[SettingKey],
-  value: string,
-): SettingCandidate {
+function uiSettingCandidate(key: SettingKey, currentValue: CodePreviewSettings[SettingKey], value: string): SettingCandidate {
   if (key === "tools") {
     const tools = parseCodePreviewTools(value);
     return tools ? [...tools] : undefined;
   }
   if (key === "editCollapsedLines") return value === "all" ? value : Number(value);
-  if (Predicate.isBoolean(currentValue))
-    return value === "on" || value === "off" ? value === "on" : undefined;
+  if (Predicate.isBoolean(currentValue)) return value === "on" || value === "off" ? value === "on" : undefined;
   if (Predicate.isNumber(currentValue)) return Number(value);
   return value;
 }
 
-export function updateSetting(
-  current: CodePreviewSettings,
-  id: string,
-  value: string,
-): CodePreviewSettings {
+export function updateSetting(current: CodePreviewSettings, id: string, value: string): CodePreviewSettings {
   if (!isCodePreviewSettingKey(id)) return cloneCodePreviewSettings(current);
-  const decoded = Schema.decodeOption(CodePreviewSettingsSchema)({
-    ...current,
-    [id]: uiSettingCandidate(id, current[id], value),
-  });
+  const decoded = Schema.decodeOption(CodePreviewSettingsSchema)({ ...current, [id]: uiSettingCandidate(id, current[id], value) });
   return cloneCodePreviewSettings(Option.getOrElse(decoded, () => current));
 }

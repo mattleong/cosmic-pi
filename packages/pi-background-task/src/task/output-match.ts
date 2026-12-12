@@ -30,15 +30,13 @@ const earliest = (text: string, alternatives: ReadonlyArray<string>): Found | un
   Arr.reduce(alternatives, undefined, (best: Found | undefined, alternative) =>
     Option.match(Fn.pipe(text, Str.indexOf(alternative)), {
       onNone: () => best,
-      onSome: (index) =>
-        best === undefined || index < best.index ? { index, text: alternative } : best,
+      onSome: (index) => (best === undefined || index < best.index ? { index, text: alternative } : best),
     }),
   );
 
 /**
- * The line of `text` holding `found` as one display line, at most `maxMatchedLineChars`, keeping
- * the match in view when the line is longer. `clipped` means `text` does not start at a line
- * start, so a line that starts with `text` is shown as cut.
+ * The line of `text` holding `found` as one display line, at most `maxMatchedLineChars`, keeping the match in view when the line is longer. `clipped` means
+ * `text` does not start at a line start, so a line that starts with `text` is shown as cut.
  */
 const matchedLine = (text: string, found: Found, clipped: boolean): string => {
   const end = found.index + found.text.length;
@@ -71,10 +69,7 @@ export interface OutputScanStart {
 
 /** Matches literal text in the plain output readers see, per stream and never across a gap. */
 export class OutputMatcher {
-  private readonly recent = { stdout: "", stderr: "" } satisfies Record<
-    BackgroundLogStream,
-    string
-  >;
+  private readonly recent = { stdout: "", stderr: "" } satisfies Record<BackgroundLogStream, string>;
   // The kept text of a stream does not start at a line start.
   private readonly clipped: Record<BackgroundLogStream, boolean>;
   private readonly alternatives: ReadonlyArray<string>;
@@ -102,8 +97,8 @@ export class OutputMatcher {
   }
 
   /**
-   * Output after the starting cursor and through the newest slice scanned that was discarded
-   * before the scan reached it, including output after a match, which the result moves past.
+   * Output after the starting cursor and through the newest slice scanned that was discarded before the scan reached it, including output after a match, which
+   * the result moves past.
    */
   get skipped(): BackgroundOutputSkip | undefined {
     const bytes = this.skippedBytes;

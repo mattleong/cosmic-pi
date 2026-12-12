@@ -41,19 +41,13 @@ export const CodePreviewSettingsSchema = Schema.Struct({
 
 type SchemaSettings = typeof CodePreviewSettingsSchema.Type;
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-export type CodePreviewSettings = Omit<Mutable<SchemaSettings>, "tools"> & {
-  tools: CodePreviewToolName[];
-};
+export type CodePreviewSettings = Omit<Mutable<SchemaSettings>, "tools"> & { tools: CodePreviewToolName[] };
 export type DiffWordEmphasis = SchemaSettings["wordEmphasis"];
 export type ToolCallBackgroundMode = SchemaSettings["toolCallBackground"];
 export type ToolCallCollapsedStyle = SchemaSettings["toolCallCollapsedStyle"];
 export type PathIconMode = SchemaSettings["pathIcons"];
-export type CodePreviewEditableSettingId =
-  | Exclude<keyof CodePreviewSettings, "tools">
-  | "resetToDefaults";
+export type CodePreviewEditableSettingId = Exclude<keyof CodePreviewSettings, "tools"> | "resetToDefaults";
 
-export const CODE_PREVIEW_SETTING_KEYS = Object.freeze(
-  Struct.keys(CodePreviewSettingsSchema.fields),
-);
+export const CODE_PREVIEW_SETTING_KEYS = Object.freeze(Struct.keys(CodePreviewSettingsSchema.fields));
 
 export const isCodePreviewSettingKey = Schema.is(Schema.Literals(CODE_PREVIEW_SETTING_KEYS));

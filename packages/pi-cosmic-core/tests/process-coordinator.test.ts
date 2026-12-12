@@ -13,12 +13,9 @@ for (const ending of ["release", "interrupt"] as const) {
       const secondEntered = yield* Deferred.make<void>();
       const releaseFirst = yield* Deferred.make<void>();
 
-      const first = yield* withProcessLock(
-        key,
-        Deferred.succeed(firstEntered, undefined).pipe(
-          Effect.andThen(Deferred.await(releaseFirst)),
-        ),
-      ).pipe(Effect.forkScoped);
+      const first = yield* withProcessLock(key, Deferred.succeed(firstEntered, undefined).pipe(Effect.andThen(Deferred.await(releaseFirst)))).pipe(
+        Effect.forkScoped,
+      );
       yield* Deferred.await(firstEntered);
 
       const second = yield* Deferred.succeed(secondAttempted, undefined).pipe(
@@ -28,9 +25,7 @@ for (const ending of ["release", "interrupt"] as const) {
       yield* Deferred.await(secondAttempted);
       expect(yield* Deferred.isDone(secondEntered)).toBe(false);
 
-      yield* ending === "release"
-        ? Deferred.succeed(releaseFirst, undefined)
-        : Fiber.interrupt(first);
+      yield* ending === "release" ? Deferred.succeed(releaseFirst, undefined) : Fiber.interrupt(first);
       yield* Deferred.await(secondEntered);
       yield* Fiber.await(first);
       yield* Fiber.join(second);

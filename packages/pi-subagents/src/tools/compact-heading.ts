@@ -1,17 +1,12 @@
-import type { CompactPhase, CompactSummary, getTextContent } from "pi-code-previews";
+import type { CompactSummary, getTextContent } from "pi-code-previews";
 import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";
-import * as Fn from "effect/Function";
+import { nonBlankIds } from "./text-fragments.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { countLabel } from "pi-cosmic-core/display";
-import {
-  type CompactSubagentToolDetails,
-  type SubagentAwaitDetails,
-  type SubagentRunCard,
-  type SubagentStartDetails,
-} from "./details-schema.ts";
+import type { OutcomeDetails, SubagentRunCard } from "./details-schema.ts";
 import { decodeOutcomeDetails } from "./details-decode.ts";
 import { decodeWorkspaceToolDetails } from "./compact-workspace-summary.ts";
 import { codedActionFailureIssue, rejectedCallIssue } from "./compact-action-failures.ts";
@@ -27,76 +22,37 @@ export interface SummaryArguments {
 
 const decodeTargetIds = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
-const targetIds = Fn.flow(
-  decodeTargetIds,
-  Option.map((decoded) => [
-    ...new Set(
-      Fn.pipe(
-        decoded,
-        Arr.map((id) => Str.trim(id)),
-        Arr.filter(Str.isNonEmpty),
-      ),
-    ),
-  ]),
-  Option.getOrUndefined,
-);
-
-export const requestedRunIds = (input: SummaryArguments): string[] | undefined =>
-  targetIds(input.runIds);
+export const requestedRunIds = (input: SummaryArguments): string[] | undefined => {
+  const decoded = decodeTargetIds(input.runIds);
+  return Option.isSome(decoded) ? [...new Set(nonBlankIds(decoded.value))] : undefined;
+};
 
 // Raw arguments: a launch names itself, its custom agent, or its profile.
-const LaunchNaming = Schema.Struct({
-  name: Schema.optional(Schema.String),
-  agent: Schema.optional(Schema.String),
-  profile: Schema.optional(Schema.String),
-});
+const LaunchNaming = Schema.Struct({ name: Schema.optional(Schema.String), agent: Schema.optional(Schema.String), profile: Schema.optional(Schema.String) });
 const decodeLaunchNaming = Schema.decodeUnknownOption(LaunchNaming);
 
-const launchLabel = (launch: typeof LaunchNaming.Type): string =>
-  Str.trim(launch.name ?? launch.agent ?? launch.profile ?? "");
+const launchLabel = (launch: typeof LaunchNaming.Type): string => Str.trim(launch.name ?? launch.agent ?? launch.profile ?? "");
 
 const MAX_LISTED_NAMES = 3;
 const MAX_LISTED_NAME_CHARS = 48;
 
-/**
- * A few short names read as a list in the heading. Undefined for more of them, a longer list, or
- * a blank name, which leave the subject to the counters.
- */
+/** A few short names read as a list in the heading. Undefined for more of them, a longer list, or a blank name, which leave the subject to the counters. */
 export const shortNameList = (names: ReadonlyArray<string>): string | undefined => {
   const joined = Arr.join(names, ", ");
-  return names.length <= MAX_LISTED_NAMES &&
-    Arr.every(names, Str.isNonEmpty) &&
-    joined.length <= MAX_LISTED_NAME_CHARS
-    ? joined
-    : undefined;
+  return names.length <= MAX_LISTED_NAMES && Arr.every(names, Str.isNonEmpty) && joined.length <= MAX_LISTED_NAME_CHARS ? joined : undefined;
 };
 
 /** The launch's name, or a short batch's names when every launch has one. */
 function startSubject(input: SummaryArguments): string {
   if (!Arr.isArray(input.agents) || input.agents.length > MAX_LISTED_NAMES) return "";
-  const labels = Arr.map(input.agents, (agent) =>
-    Option.match(decodeLaunchNaming(agent), { onNone: () => "", onSome: launchLabel }),
-  );
+  const labels = Arr.map(input.agents, (agent) => Option.match(decodeLaunchNaming(agent), { onNone: () => "", onSome: launchLabel }));
   return labels.length === 1 ? (labels[0] ?? "") : (shortNameList(labels) ?? "");
 }
 
-export function argumentSummary(
-  input: SummaryArguments,
-  action: string,
-  operation: string,
-): CompactSummary {
+export function argumentSummary(input: SummaryArguments, action: string, operation: string): CompactSummary {
   const ids = requestedRunIds(input);
-  const subject =
-    action === "start"
-      ? startSubject(input)
-      : action === "models" && Predicate.isString(input.profile)
-        ? input.profile
-        : "";
-  const counters = Arr.isArray(input.agents)
-    ? [`${input.agents.length} requested`]
-    : ids && ids.length > 1
-      ? [countLabel(ids.length, "subagent")]
-      : [];
+  const subject = action === "start" ? startSubject(input) : action === "models" && Predicate.isString(input.profile) ? input.profile : "";
+  const counters = Arr.isArray(input.agents) ? [`${input.agents.length} requested`] : ids && ids.length > 1 ? [countLabel(ids.length, "subagent")] : [];
   const summary: CompactSummary = { subject, counters, metadata: [] };
   if (operation !== action) summary.action = operation;
   return summary;
@@ -105,12 +61,7 @@ export function argumentSummary(
 const displayName = (card: SubagentRunCard | undefined, ids: readonly string[]): string =>
   card && card.name !== card.id && !ids.includes(card.name) ? card.name : "";
 
-export function projectedSubject(
-  details: SubagentStartDetails | SubagentAwaitDetails | CompactSubagentToolDetails,
-  input: SummaryArguments,
-  subject: string,
-  targets?: readonly string[],
-): string {
+export function projectedSubject(details: OutcomeDetails, input: SummaryArguments, subject: string, targets?: readonly string[]): string {
   if (details.action === "models" && Predicate.isString(input.profile)) return input.profile;
   const requested = targets ?? requestedRunIds(input);
   if (!requested || !("cards" in details)) return subject;
@@ -125,20 +76,8 @@ export function projectedSubject(
   return details.action === "await" ? (shortNameList(names) ?? subject) : subject;
 }
 
-export function applyArgumentLanes(
-  summary: CompactSummary,
-  details: SubagentStartDetails | SubagentAwaitDetails | CompactSubagentToolDetails,
-  phase: CompactPhase,
-  lanes: CompactSummary,
-): void {
-  if (lanes.action) summary.action = lanes.action;
-  if (phase !== "settled" && details.action !== "start" && details.action !== "await")
-    summary.counters = lanes.counters ?? [];
-}
-
 const isTypedReceipt = (result: { readonly details?: unknown }): boolean =>
-  decodeOutcomeDetails(result.details) !== undefined ||
-  decodeWorkspaceToolDetails(result.details) !== undefined;
+  decodeOutcomeDetails(result.details) !== undefined || decodeWorkspaceToolDetails(result.details) !== undefined;
 
 function rejectedTarget(input: SummaryArguments, action: string): string {
   if (action === "workspace") return "the proposed changes";
@@ -159,9 +98,7 @@ export function rejectedCall(
   const target = rejectedTarget(input, action);
   const runAction = action === "await" || action === "lifecycle";
   // Await and lifecycle failures are phrased from their code; other actions' text is classified.
-  const coded = runAction
-    ? codedActionFailureIssue(failure, operation, { oneOfMany: target === "the subagents" })
-    : undefined;
+  const coded = runAction ? codedActionFailureIssue(failure, operation, { oneOfMany: target === "the subagents" }) : undefined;
   const ids = requestedRunIds(input) ?? [];
   // A run the call couldn't resolve has no name, and its ID shows only expanded, so the heading
   // keeps how many runs the call asked for.
