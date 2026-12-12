@@ -28,7 +28,11 @@ import { subagentServiceDouble } from "./tools/fixtures/subagent-service-double.
 beforeAll(() => initTheme("dark", false));
 
 const ESC = "\u001b";
-const KEYS = new Map([["app.interrupt", ESC]]);
+const RECOVER = "\u001b[1;3A";
+const KEYS = new Map([
+  ["app.interrupt", ESC],
+  ["app.message.dequeue", RECOVER],
+]);
 const userMessage = (text: string) => ({ role: "user" as const, content: text, timestamp: 0 });
 
 const fixture = (initial: Partial<SubagentRunView>, controls?: SubagentServiceContract) =>
@@ -310,6 +314,49 @@ describe("a subagent's session view", () => {
       yield* yieldUntil(() => Fn.pipe(h.text(), Str.includes("Agent run is stopping.")));
       expect(h.text()).toContain("too late");
       expect(h.text()).not.toContain("Steering:");
+    }),
+  );
+
+  it.effect("retires pending steering on confirmed interruption even through a watch gap", () =>
+    Effect.gen(function* () {
+      const h = yield* fixture({ state: "running", pid: 7 });
+      h.type("please review\r");
+      yield* h.drain();
+      h.watches.at(-1)!.listener({ type: "snapshot", messages: [], live: true });
+      expect(h.text()).toContain("please review");
+      h.type(ESC);
+      yield* h.drain();
+      h.publish({ state: "paused", pid: 7 });
+      expect(h.text()).not.toContain("please review");
+      expect(h.calls).toEqual(["send:please review", "interrupt"]);
+      h.key(RECOVER);
+      yield* h.drain();
+      expect(h.calls).toEqual(["send:please review", "interrupt"]);
+      h.type(" again\r");
+      yield* h.drain();
+      expect(h.calls.at(-1)).toBe("resume:please review again");
+    }),
+  );
+
+  it.effect("recovers a queue clear only in the owning view, even across a watch restart", () =>
+    Effect.gen(function* () {
+      const h = yield* fixture({ id: "first", state: "running", pid: 7 });
+      const other = yield* fixture({ id: "other", state: "running", pid: 8 });
+      h.type("original\r");
+      other.type("unrelated\r");
+      yield* h.drain();
+      h.watches.at(-1)!.listener({ type: "queue_cleared" });
+      yield* h.drain();
+      h.watches.at(-1)!.listener({ type: "queue_cleared" });
+      h.key(RECOVER);
+      h.type(" edited\r");
+      other.key(RECOVER);
+      other.type("draft\r");
+      yield* h.drain();
+      yield* other.drain();
+      expect(h.calls).toEqual(["send:original", "send:original edited"]);
+      expect(other.calls).toEqual(["send:unrelated", "send:draft"]);
+      expect(other.text()).toContain("unrelated");
     }),
   );
 

@@ -54,6 +54,19 @@ describe("session identity", () => {
     }
   });
 
+  it("keeps duplicate ids short without lengthening other same-name labels", () => {
+    const duplicate = cosmic("01a19957-15d8-7047-8e3f-7bccf1359038");
+    const other = cosmic("01a1a535-9b8a-73fd-aa1f-8ea278e59038");
+    const pair = distinctSessionLabels([duplicate, other]);
+    const mixed = distinctSessionLabels([duplicate, other, duplicate]);
+    expect(mixed).toEqual([...pair, pair[0]]);
+
+    const [first, second] = distinctSessionLabels([duplicate, duplicate]);
+    expect(first).toBe(second);
+    expect(first?.length).toBeGreaterThan(sessionSubject(duplicate).length);
+    expect(first?.length).toBeLessThan(pair[0]?.length ?? 0);
+  });
+
   it("shortens a full session id an agent addressed, but keeps other addressees", () => {
     expect(addresseeSubject("01a19957-15d8-7047-8e3f-7bccf1353038")).not.toContain("01a19957");
     expect(addresseeSubject("web work")).toBe("web work");

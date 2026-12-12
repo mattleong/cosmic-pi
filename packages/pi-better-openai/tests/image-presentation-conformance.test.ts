@@ -39,6 +39,30 @@ function register(style: (typeof styles)[number], scheduleAnimation?: CompactAni
 afterEach(applyPresentationSettings({}));
 
 describe("registered image presentation", () => {
+  it.each(styles)("keeps the current stage visible only while running in %s mode", (style) => {
+    const { tool } = register(style);
+    const harness = createToolPresentationHarness(tool, { theme, width: 57 });
+    const args = { prompt: details.prompt, action: details.action };
+    const stages = ["generating", "validating", "saving"];
+    for (const stage of stages) {
+      for (const frame of harness.cycle(
+        args,
+        { details: stage, content: [text("progress")] },
+        {
+          states: [false, true],
+          overrides: () => ({ isPartial: true, executionStarted: true }),
+        },
+      )) {
+        expect(
+          Arr.filter(stages, (word) => Fn.pipe(frame.text, Str.toLowerCase, Str.includes(word))),
+        ).toEqual([stage]);
+      }
+    }
+    for (const frame of harness.cycle(args, { details, content: [image] })) {
+      expect(Str.toLowerCase(frame.text)).not.toContain("saving");
+    }
+  });
+
   it.each(styles)("leaves image-only and text/image attachments with Pi in %s mode", (style) => {
     const { tool } = register(style);
     for (const content of [[image], [text("Original output"), image]]) {

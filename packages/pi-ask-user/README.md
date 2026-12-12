@@ -54,6 +54,7 @@ The agent calls the tools and you answer in the overlay. A typical call:
 | `Enter`, `1`–`6`      | Choose; with a single question, choose and submit                       |
 | `Space`               | Toggle a multi-select item                                              |
 | `←`/`→`, `Tab`/`⇧Tab` | Move between questions and Review (several questions only)              |
+| `PgUp`/`PgDn`         | Scroll a long question, even while editing an answer                    |
 | `n`                   | Add or edit a note                                                      |
 | `b`                   | Hide the questionnaire; `/ask-user` or Activity → Resume brings it back |
 | `?`                   | Show more keys                                                          |

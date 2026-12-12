@@ -26,7 +26,7 @@ describe("parent conversation row", () => {
   });
 
   it("names each failed read in the suite's issue style", () => {
-    for (const failure of ["missing", "unreadable"] as const) {
+    for (const failure of ["missing", "unreadable", "windowLimit"] as const) {
       const issue = failureIssue({ failure, requested: 15 });
       expect(issueMessageStyleProblems(issue.message, { severity: issue.severity })).toEqual([]);
     }

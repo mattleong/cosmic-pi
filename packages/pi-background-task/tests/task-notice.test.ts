@@ -10,7 +10,9 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { it as effectIt } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
+import * as Str from "effect/String";
 import { applyPresentationSettings } from "pi-code-previews/testing";
 import {
   agentBeforeSettleEventFixture,
@@ -25,7 +27,9 @@ import {
   taskNoticeContent,
   taskNoticeMessage,
 } from "../src/boundary/host-notice.ts";
+import { LogBuffer, readLogBuffer } from "../src/task/log-buffer.ts";
 import type { BackgroundTaskNotice, BackgroundTaskStatus } from "../src/task/model.ts";
+import { combinedLogOutput, recentOutput } from "../src/tools/log-page.ts";
 import {
   TASK_NOTICE_MESSAGE_TYPE,
   taskNoticeDetails,
@@ -65,6 +69,37 @@ describe("background task exit notices", () => {
     for (const fact of [failed.id, "tests", "exit code 1", "2m 3s", "[stderr]  FAIL", "logs"])
       expect(content).toContain(fact);
     expect(content).not.toContain("FAKE_SECRET");
+  });
+
+  it("redacts before clipping a long output line and before storing notice metadata", () => {
+    const logs = new LogBuffer()
+      .append("stderr", "password=", 1, 16_000)
+      .append("stderr", Fn.pipe("x", Str.repeat(5_000)), 2, 16_000)
+      .append("stderr", "FAKE_SECRET_789\n", 3, 16_000);
+    const recent = readLogBuffer(failed.id, logs, "failed", { tailLines: 20 });
+    const message = taskNoticeMessage({
+      ...failedNotice,
+      task: { ...failed, name: "token=FAKE_SECRET_NAME", cwd: "/tmp/password=FAKE_SECRET_DIR" },
+      recent,
+    });
+    expect(message.details.tail).toContain("password=");
+    expect(message.details.task.command).toContain("pnpm test");
+    expect(JSON.stringify(message)).not.toContain("FAKE_SECRET");
+    // Explicit reads and waits still return the actual output.
+    expect(combinedLogOutput(recent.events)).toContain("FAKE_SECRET_789");
+    expect(recentOutput(recent)).toContain("FAKE_SECRET_789");
+  });
+
+  it("withholds an evicted line's suffix but keeps the following output", () => {
+    const logs = new LogBuffer()
+      .append("stdout", "password=", 1, 4_096)
+      .append("stdout", "FAKE_SECRET_PARTIAL\nready\n", 2, 4_096)
+      .dropOldest();
+    const recent = readLogBuffer(failed.id, logs, "failed", { tailLines: 20 });
+    const message = taskNoticeMessage({ ...failedNotice, recent });
+    expect(message.content).toContain("ready");
+    expect(message.details.tail).toContain("ready");
+    expect(JSON.stringify(message)).not.toContain("FAKE_SECRET");
   });
 
   it("points to logs only while the task's record is still listed", () => {

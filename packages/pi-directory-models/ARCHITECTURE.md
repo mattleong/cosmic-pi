@@ -6,7 +6,7 @@ interactive changes.
 
 ## Ownership and boundaries
 
-- [Application](src/application.ts) registers Pi events and owns the managed session-runtime
+- [Application](src/application.ts) registers Pi events and the [command](src/command.ts) and owns the managed session-runtime
   slot. [Layer composition](src/layer.ts) supplies the preference service and filesystem store.
 - [Preference service](src/preference/service.ts) owns restore/remember policy, serialized
   updates, warning deduplication, and a session-local cache of successful directory lookups.
@@ -27,11 +27,23 @@ session choices. A failed startup-context read leaves this extension unavailable
 
 Restoration finishes before activation. Pi's model change cannot be cancelled, so replacement
 waits for its settlement before another runtime can restore a model. Events raised by restoration
-cannot overwrite the saved preference. Admitted changes capture the live selection under the
-service semaphore, preventing delayed events from writing stale event payloads. Before writing,
-the service reads the stored document without the lock and skips the write only when it decodes to
-the captured preference, so a restore that reproduces the saved document and repeated events for
-one final selection cost no write, while a preference another Pi process saved is still replaced.
+cannot overwrite the saved preference. Restoring a complete preference requires no further
+disk access. To seed a missing file or repair an unusable thinking level, the store checks
+under the document lock that the file is still absent or its JSON still matches the original
+read. A selection saved by another session during startup therefore wins.
+
+Interactive changes capture the live selection under the service semaphore, preventing delayed
+events from writing stale event payloads. The service reads the stored document without the
+lock and skips the write only when it decodes to the captured preference. Repeated events for
+one final selection cost no write, while a different preference another Pi process saved is
+still replaced.
+
+Status reads the saved and live selections without restoring, seeding or repairing. Forget
+takes its snapshot under the same semaphore and releases it for Pi's confirmation dialog.
+A retired session cannot use a late answer. After approval the service re-enters the semaphore;
+core checks the entire reviewed JSON under the writer lock and removes only an owned, unlinked
+file. As with a clamped restore, late events for the unchanged live selection cannot undo a
+successful forget.
 
 Only successful directory identity lookups are cached; failures remain retryable. Directory
 identity uses the native realpath so symlink and letter-case aliases resolve to one canonical cwd.

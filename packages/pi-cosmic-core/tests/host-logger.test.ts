@@ -1,12 +1,17 @@
 import { expect, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
+import { vi } from "vitest";
 import { nodeFsPromises, nodePath } from "../src/platform/node-builtins.ts";
-import { piHostFileLoggerLayer } from "../src/runtime/runtime.ts";
-import { silencedConsole } from "./support/spies.ts";
-import { temporaryDirectory } from "../testing.ts";
+import { makePiManagedRuntime, piHostFileLoggerLayer } from "../src/runtime/runtime.ts";
+import { scopedSpy, silencedConsole } from "./support/spies.ts";
+import { extensionApiFixture, temporaryDirectory } from "../testing.ts";
 
 const fs = nodeFsPromises;
 const logDirectory = temporaryDirectory("cosmic-host-log-");
@@ -29,14 +34,72 @@ const existingLog = (contents: string) =>
     return { directory, logPath };
   });
 
-it.live("writes host logs to the package JSONL file and stays off the TTY", () =>
+it.effect("leaves idle logging off the filesystem and clock through disposal", () =>
+  Effect.gen(function* () {
+    const directory = yield* logDirectory;
+    const clock = yield* Clock.Clock;
+    const sleep = yield* scopedSpy(() => vi.spyOn(clock, "sleep"));
+    let resolved = false;
+    const layer = piHostFileLoggerLayer({
+      agentDirectory: () => {
+        resolved = true;
+        return directory;
+      },
+      packageName: "pi-test",
+    });
+    yield* Effect.yieldNow.pipe(Effect.provide(layer));
+    expect(resolved).toBe(false);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(yield* Effect.promise(() => fs.readdir(directory))).toEqual([]);
+  }),
+);
+
+it.live("drains the first burst in order when a managed runtime closes immediately", () =>
+  Effect.gen(function* () {
+    const directory = yield* logDirectory;
+    const messages = ["first\nline", "second", "last"];
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() =>
+        makePiManagedRuntime(extensionApiFixture({}), Layer.empty, {
+          agentDirectory: () => directory,
+          packageName: "pi-test",
+        }),
+      ),
+      (runtime) =>
+        Effect.promise(() =>
+          runtime.run(Effect.forEach(messages, (message) => Effect.logWarning(message))),
+        ),
+      (runtime) => Effect.promise(() => runtime.dispose()),
+    );
+    const contents = yield* Effect.promise(() =>
+      fs.readFile(nodePath.join(directory, "logs", "pi-test.jsonl"), "utf8"),
+    );
+    const decode = Schema.decodeUnknownEffect(
+      Schema.fromJsonString(Schema.Struct({ message: Schema.String })),
+    );
+    const records = yield* Effect.forEach(Str.split(Str.trim(contents), "\n"), (line) =>
+      decode(line),
+    );
+    expect(Arr.map(records, (record) => record.message)).toEqual(messages);
+  }),
+);
+
+it.live("writes to the package JSONL file before shutdown and stays off the TTY", () =>
   Effect.gen(function* () {
     const directory = yield* logDirectory;
     const consoleCalls = yield* silencedConsole;
-    yield* logThrough(() => directory, "usage refresh failed");
+    const layer = piHostFileLoggerLayer({
+      agentDirectory: () => directory,
+      packageName: "pi-test",
+    });
+    const context = yield* Layer.build(layer);
+    yield* Effect.logWarning("usage refresh failed").pipe(Effect.provide(context));
 
-    const contents = yield* Effect.promise(() =>
+    const contents = yield* Effect.tryPromise(() =>
       fs.readFile(nodePath.join(directory, "logs", "pi-test.jsonl"), "utf8"),
+    ).pipe(
+      Effect.orElseSucceed(() => ""),
+      Effect.repeat({ while: Str.isEmpty, schedule: Schedule.spaced("10 millis"), times: 200 }),
     );
     expect(contents).toContain("usage refresh failed");
     expect(consoleCalls()).toBe(0);
@@ -59,11 +122,13 @@ it.live("rotates one generation once the host log passes its size bound", () =>
 it.live("absorbs an uncreatable log directory and writes nothing", () =>
   Effect.gen(function* () {
     const directory = yield* logDirectory;
+    const consoleCalls = yield* silencedConsole;
     const blocked = nodePath.join(directory, "logs");
     yield* Effect.promise(() => fs.writeFile(blocked, ""));
 
     yield* logThrough(() => directory, "must not escape as a failure");
 
     expect(yield* Effect.promise(() => fs.readFile(blocked, "utf8"))).toBe("");
+    expect(consoleCalls()).toBe(0);
   }),
 );

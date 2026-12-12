@@ -82,7 +82,8 @@ const fetching = (fetch: Effect.Effect<UsageSnapshot>) => ({
       Effect.map((snapshot) =>
         UsageFetchOutcome.Success({
           snapshot,
-          patch: { authFound: true, accountId: "account" },
+          accountId: "account",
+          tokenDigest: "digest",
         }),
       ),
     ),

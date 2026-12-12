@@ -73,7 +73,7 @@ Settings live in `~/.pi/agent/extensions/pi-cosmic-ui.json`, and a project's `.p
 }
 ```
 
-Hidden usage items stop automatic usage requests. Disabling the footer restores Pi's default footer; visibility choices still apply to the status-line fallback.
+Hiding Git changes (`git`) stops Cosmic UI's Git status and diff checks. Hiding Pull request (`pullRequest`) stops its `gh` lookups. Hidden usage items stop automatic usage requests. Disabling the custom footer stops both repository checks and restores Pi's default footer; visibility choices still apply to the status-line fallback.
 
 ## How it works
 

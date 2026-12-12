@@ -66,6 +66,8 @@ export interface CompactSummary {
    * cut at the end on a word boundary.
    */
   pathSubject?: true;
+  /** Shell command: preserve spaces in quoted arguments, even when the heading wraps. */
+  commandSubject?: true;
   action?: string;
   counters?: readonly string[];
   metadata?: readonly string[];

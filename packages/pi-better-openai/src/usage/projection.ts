@@ -9,6 +9,7 @@ import type { UsageSnapshot } from "./format.ts";
 export interface OpenAIProjection {
   readonly config: ResolvedConfig | undefined;
   readonly eligible: boolean;
+  readonly modelKey: string | undefined;
   readonly snapshot: UsageSnapshot | undefined;
   readonly statusLine: string | undefined;
   readonly statusText: string;
@@ -23,6 +24,7 @@ export interface OpenAIProjection {
 export const initialProjection = (): OpenAIProjection => ({
   config: undefined,
   eligible: false,
+  modelKey: undefined,
   snapshot: undefined,
   statusLine: undefined,
   statusText: "Usage unavailable",
@@ -34,29 +36,11 @@ export const initialProjection = (): OpenAIProjection => ({
   accountId: undefined,
 });
 
-function withUsageEligibility(
-  current: OpenAIProjection,
-  eligible: boolean,
-  clearUsage: boolean,
-  hiddenStatusText: string,
-): OpenAIProjection {
-  const statusText = eligible ? "Usage unavailable" : hiddenStatusText;
-  return {
-    ...current,
-    eligible,
-    ...(clearUsage
-      ? {
-          snapshot: undefined,
-          statusLine: undefined,
-          error: undefined,
-          updatedAt: undefined,
-          statusText,
-        }
-      : eligible
-        ? {}
-        : { statusLine: undefined, error: undefined, statusText }),
-  };
-}
+export const hostModelKey = (ctx: ExtensionContext): string =>
+  invokeHostCallback(() => {
+    const model = ctx.model;
+    return `${model?.provider ?? "none"}/${model?.id ?? "none"}`;
+  }, "unavailable");
 
 export const usageProjectionRef = (): MutableRef.MutableRef<OpenAIProjection> =>
   MutableRef.make(freezeSnapshot(initialProjection()));
@@ -65,21 +49,23 @@ export const resetProjection = (projection: MutableRef.MutableRef<OpenAIProjecti
   MutableRef.set(projection, freezeSnapshot(initialProjection()));
 };
 
-export function usageConfigChanged(left: ResolvedConfig, right: ResolvedConfig): boolean {
+export function usageRefreshChanged(left: ResolvedConfig, right: ResolvedConfig): boolean {
   return (
     left.usage.refreshIntervalMs !== right.usage.refreshIntervalMs ||
-    left.usage.showOnlyOnSubscriptionModels !== right.usage.showOnlyOnSubscriptionModels ||
-    left.usage.showResetTimes !== right.usage.showResetTimes
+    left.usage.showOnlyOnSubscriptionModels !== right.usage.showOnlyOnSubscriptionModels
   );
 }
 
-export function isOpenAISubscriptionModel(ctx: ExtensionContext, cfg: ResolvedConfig): boolean {
-  const model: Model<Api> | undefined = ctx.model;
-  if (!model || (model.provider !== "openai" && model.provider !== "openai-codex")) return false;
-  return (
-    !cfg.usage.showOnlyOnSubscriptionModels ||
-    invokeHostCallback(() => ctx.modelRegistry.isUsingOAuth(model), false)
-  );
+export function isOpenAISubscriptionModel(
+  ctx: ExtensionContext,
+  cfg: ResolvedConfig | undefined,
+): boolean {
+  return invokeHostCallback(() => {
+    const model: Model<Api> | undefined = ctx.model;
+    if (!cfg || !model || (model.provider !== "openai" && model.provider !== "openai-codex"))
+      return false;
+    return !cfg.usage.showOnlyOnSubscriptionModels || ctx.modelRegistry.isUsingOAuth(model);
+  }, false);
 }
 
 export const HIDDEN_USAGE_STATUS_TEXT = "Switch to an OpenAI subscription model to see usage";
@@ -89,12 +75,17 @@ export function synchronizedProjection(
   ctx: ExtensionContext,
   clearUsage: boolean,
 ): OpenAIProjection {
-  try {
-    const eligible = state.config ? isOpenAISubscriptionModel(ctx, state.config) : false;
-    return withUsageEligibility(state, eligible, clearUsage, HIDDEN_USAGE_STATUS_TEXT);
-  } catch {
-    return withUsageEligibility(state, false, true, "Usage unavailable");
-  }
+  const eligible = isOpenAISubscriptionModel(ctx, state.config);
+  const modelKey = hostModelKey(ctx);
+  if (!clearUsage && eligible && state.modelKey === modelKey) return state;
+  return {
+    ...initialProjection(),
+    config: state.config,
+    authPath: state.authPath,
+    modelKey,
+    eligible,
+    statusText: eligible ? "Usage unavailable" : HIDDEN_USAGE_STATUS_TEXT,
+  };
 }
 
 export function visibleStatusLine(
@@ -102,5 +93,8 @@ export function visibleStatusLine(
   cfg: ResolvedConfig,
   projection: MutableRef.MutableRef<OpenAIProjection>,
 ): string | undefined {
-  return isOpenAISubscriptionModel(ctx, cfg) ? MutableRef.get(projection).statusLine : undefined;
+  const state = MutableRef.get(projection);
+  return state.modelKey === hostModelKey(ctx) && isOpenAISubscriptionModel(ctx, cfg)
+    ? state.statusLine
+    : undefined;
 }

@@ -7,7 +7,13 @@ import {
 
 type CompactHeading = Pick<
   CompactSummary,
-  "subject" | "compactSubject" | "pathSubject" | "action" | "showTiming" | "showShortTiming"
+  | "subject"
+  | "compactSubject"
+  | "pathSubject"
+  | "commandSubject"
+  | "action"
+  | "showTiming"
+  | "showShortTiming"
 >;
 
 export function planCompactPresentation(input: {
@@ -38,6 +44,7 @@ function fallbackHeading(heading: CompactHeading | undefined): CompactSummary {
     subject: heading?.subject ?? "",
     ...(heading?.compactSubject !== undefined && { compactSubject: heading.compactSubject }),
     ...(heading?.pathSubject && { pathSubject: true }),
+    ...(heading?.commandSubject && { commandSubject: true }),
     ...(heading?.action !== undefined && { action: heading.action }),
     ...(heading?.showTiming && { showTiming: true }),
     ...(heading?.showShortTiming && { showShortTiming: true }),

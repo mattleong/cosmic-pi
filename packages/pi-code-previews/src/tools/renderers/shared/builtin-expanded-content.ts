@@ -7,7 +7,7 @@ import { receivedArguments } from "../../argument-failure";
 import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import { cachedComponent } from "pi-cosmic-ui/tool";
-import type { BuiltinCompactTool } from "../../builtin-subject";
+import { shellCommandSubject, type BuiltinCompactTool } from "../../builtin-subject";
 import { hostObject, ownField, type HostObject } from "../../../shared/untrusted-value";
 import { escapeControlChars } from "../../../shared/terminal-text";
 import {
@@ -20,7 +20,7 @@ import {
 } from "../../data/args";
 import { getEditDiff, getTextContent, oversizedReadNotice } from "../../data/results";
 import { codePreviewSettings } from "../../../config/state";
-import { renderHighlightedText } from "../../../syntax/render";
+import { renderHighlightedText, shouldSkipHighlight } from "../../../syntax/render";
 import {
   limitReachedLine,
   splitListingNotice,
@@ -41,12 +41,15 @@ import {
   headingShowedSubject,
   headingWrapped,
 } from "../../../preview/heading-coverage";
-import { normalizeShellCommandWhitespace } from "../../shell-command";
-import { wrapPreviewHeading } from "../../../preview/heading-wrap";
+import { wrapCommandLine } from "../../../preview/heading-wrap";
+import { resultDiffPreview } from "./result-diff";
 import { argumentsStreaming, pathPreviewLanguage, renderContentPreview } from "./preview-text";
 import { readResultBody } from "./read-result";
 import { cachedDeferredPreview } from "./cache";
-import { captureCodePreviewSessionCapability } from "../../../application/capability";
+import {
+  captureCodePreviewSessionCapability,
+  type CodePreviewSessionCapability,
+} from "../../../application/capability";
 import type { PreviewRenderers, RendererState, ToolRenderContext } from "./types";
 import { writeBeforeSnapshot, writeDiffPlan } from "./write-result";
 import { editDiffShowsOperations, writeDiffShowsContent } from "./edit-diff-coverage";
@@ -54,6 +57,8 @@ import { withoutReportedShellStatus } from "../../builtin-failure-shell";
 import { PATH_LIST_EMPTY_OUTPUT } from "../../builtin-result-detail";
 
 export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string): PreviewRenderers {
+  // A retained row can first expand after its session was replaced.
+  const grepOwner = tool === "grep" ? captureCodePreviewSessionCapability() : undefined;
   return {
     renderCall(args, theme, context) {
       const input = hostObject(args);
@@ -128,7 +133,7 @@ export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string): P
           : new Container();
       }
       const { output, notice } = splitAgentNotice(tool, result);
-      const body = builtinResultBody(tool, cwd, result, output, theme, context);
+      const body = builtinResultBody(tool, cwd, result, output, theme, context, grepOwner);
       const raw = unconfirmedResultText(tool, output);
       // Once the body has a second kind of content, each kind is labeled.
       const label =
@@ -205,6 +210,7 @@ function builtinResultBody(
     ToolRenderContext<RendererState, unknown>,
     "args" | "state" | "toolCallId" | "invalidate"
   >,
+  grepOwner: CodePreviewSessionCapability | undefined,
 ): Component {
   const input = hostObject(context.args);
   const path = getPathArg(input);
@@ -216,6 +222,7 @@ function builtinResultBody(
     // A full file can be large, so it draws after deferred work, as the preview style's does.
     return deferredBody(
       context,
+      captureCodePreviewSessionCapability(),
       "readExpandedContent",
       [content, path, firstLine],
       theme,
@@ -225,24 +232,24 @@ function builtinResultBody(
   }
   if (tool === "edit") {
     const diff = getEditDiff(hostObject(result.details));
-    const content = new Container();
-    if (diff) content.addChild(renderDiff(diff, path, theme, context.invalidate));
-    return content;
+    return diff ? expandedDiff(context, diff, path, theme) : new Container();
   }
   if (tool === "write") return writeResultBody(result, theme, context, input, path);
-  if (tool === "grep")
+  if (tool === "grep") {
+    const { invalidate } = context;
+    const highlight = !shouldSkipHighlight(output);
     return deferredBody(
       context,
+      grepOwner,
       "grepExpandedContent",
       [output, input],
       theme,
-      () =>
-        new Text(
-          Arr.join(renderGrepOutputLines(output, theme, input, context.invalidate), "\n"),
-          0,
-          0,
-        ),
+      (active) => {
+        const lines = renderGrepOutputLines(output, theme, input, invalidate, active && highlight);
+        return new Text(Arr.join(lines, "\n"), 0, 0);
+      },
     );
+  }
   if (tool === "find" || tool === "ls") {
     // An empty listing's note is not a path, so it gets no path marker.
     if (Str.trim(output) === PATH_LIST_EMPTY_OUTPUT[tool])
@@ -261,6 +268,7 @@ function builtinResultBody(
 
 function deferredBody(
   context: Pick<ToolRenderContext<RendererState, unknown>, "state" | "invalidate">,
+  owner: CodePreviewSessionCapability | undefined,
   slot: string,
   dependencies: readonly unknown[],
   theme: Theme,
@@ -278,7 +286,7 @@ function deferredBody(
     theme,
     render,
     context.invalidate,
-    captureCodePreviewSessionCapability(),
+    owner,
   );
 }
 
@@ -299,9 +307,7 @@ function writeResultBody(
     body.addChild(new Text(theme.fg("muted", escapeControlChars(plan.reason)), 0, 0));
   if (plan.kind === "diff") {
     context.state[CALL_SHOWN_BY_RESULT] = writeDiffShowsContent(plan.previous, plan.content);
-    body.addChild(
-      renderDiff(createSimpleDiff(plan.previous, plan.content), path, theme, context.invalidate),
-    );
+    body.addChild(expandedDiff(context, plan, path, theme));
   }
   return body;
 }
@@ -475,13 +481,11 @@ function commandBody(
   invalidate?: () => void,
 ): Component {
   // The heading's subject is this command exactly unless display normalization changed it.
-  const headingSubject =
-    command.length <= 4096 &&
-    escapeControlChars(normalizeShellCommandWhitespace(command)) === command;
+  const headingSubject = shellCommandSubject(command) === command;
   let section: Component | undefined;
   return {
     render(width) {
-      const shown = !headingIsOwnCall(state) && !(headingSubject && headingShowedSubject(state));
+      const shown = !headingShowedSubject(state) || !(headingIsOwnCall(state) || headingSubject);
       state[COMMAND_SHOWN] = shown;
       if (!shown) return [];
       section ??= expandedSection(
@@ -502,7 +506,7 @@ function commandBody(
  * hangs two columns and reads apart from the command's next line.
  */
 function commandLines(lines: readonly string[]): Component {
-  return cachedComponent((width) => Arr.flatMap(lines, (line) => wrapPreviewHeading(line, width)));
+  return cachedComponent((width) => Arr.flatMap(lines, (line) => wrapCommandLine(line, width)));
 }
 
 // Set by a shell call's body when it draws the command, so the result beneath is labeled `Output`.
@@ -554,20 +558,35 @@ function source(
   });
 }
 
-function renderDiff(
-  diff: string,
+function expandedDiff(
+  context: Pick<ToolRenderContext<RendererState, unknown>, "state" | "invalidate">,
+  change: string | { readonly previous: string; readonly content: string },
   path: string,
   theme: Theme,
-  invalidate?: () => void,
-): FullWidthDiffText {
-  const { totalLines } = summarizeDiff(diff);
-  return new FullWidthDiffText(
-    formatDiffPreview(diff, pathPreviewLanguage(path), theme, totalLines, {
-      totalLines,
-      invalidate,
-    }),
+): Component {
+  const { invalidate } = context;
+  const { diffIntensity } = codePreviewSettings;
+  const edit = Predicate.isString(change);
+  return resultDiffPreview(
+    context,
+    edit ? "edit" : "write",
+    "content",
+    edit ? [change] : [change.previous, change.content],
+    path,
     theme,
-    { expanded: true },
+    (active) => {
+      const diff = edit ? change : createSimpleDiff(change.previous, change.content);
+      const { totalLines } = summarizeDiff(diff);
+      return new FullWidthDiffText(
+        formatDiffPreview(diff, pathPreviewLanguage(path), theme, totalLines, {
+          totalLines,
+          invalidate,
+          highlight: active,
+        }),
+        theme,
+        { expanded: true, intensity: diffIntensity },
+      );
+    },
   );
 }
 

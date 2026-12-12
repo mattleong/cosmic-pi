@@ -30,7 +30,7 @@ import {
   promotedFact,
   SUBJECT_MINIMUM,
 } from "./compact-header";
-import { wrapPreviewHeading } from "./heading-wrap";
+import { wrapCommandLine, wrapPreviewHeading } from "./heading-wrap";
 import { layoutTaggedHeading, type TaggableHeading } from "./heading-tag";
 import { TIMING_VISIBLE_MS } from "./tool-timing";
 
@@ -165,10 +165,11 @@ function compactRowPrefix(input: CompactRowInput, theme: Theme): string {
   return `${icon} ${theme.fg("accent", compactSingleLine(input.name))}${action ? ` ${action}` : ""}`;
 }
 
-function compactRowSubject({ expanded, summary }: CompactRowInput): string {
-  return compactSingleLine(
-    !expanded ? (summary.compactSubject ?? summary.subject) : summary.subject,
-  );
+export function compactRowSubject(summary: CompactSummary, expanded = false): string {
+  const subject = expanded ? summary.subject : (summary.compactSubject ?? summary.subject);
+  return summary.commandSubject
+    ? Fn.pipe(subject, escapeControlChars, Str.replace(/[\r\n\t]+/gu, " "), Str.trim)
+    : compactSingleLine(subject);
 }
 
 /** A laid-out compact row and the counter alternative it shows, if any. */
@@ -255,7 +256,7 @@ export function layoutCompactRow(
   const { counters, optional, timing } = compactRowParts(input, theme);
   const { row, counter, fact, subjectComplete, identityComplete } = layoutCompactHeader(
     compactRowPrefix(input, theme),
-    compactRowSubject(input),
+    compactRowSubject(input.summary, input.expanded),
     counters,
     optional,
     width,
@@ -329,14 +330,15 @@ export function layoutExpandedCompactHeading(
           input.collapsedExpandLabel,
         ).counter;
   const extra = promotedFact(counters, optional);
-  const subject = compactSingleLine(input.summary.subject);
+  const subject = compactRowSubject(input.summary, true);
   const prefix = compactRowPrefix(input, theme);
   const parts = Arr.filter(
     [counter, extra, !counters.length || counter !== undefined ? timing : undefined],
     (part): part is string => Predicate.isString(part) && Str.isNonEmpty(part),
   );
+  const wrapLine = input.summary.commandSubject ? wrapCommandLine : wrapPreviewHeading;
   const wrap = (shown: string) =>
-    wrapPreviewHeading(
+    wrapLine(
       Arr.join([`${prefix}${shown ? ` ${shown}` : ""}`, ...parts], COMPACT_SEPARATOR(theme)),
       width,
     );

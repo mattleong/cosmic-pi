@@ -19,6 +19,7 @@ import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import {
   CodexImageDetailsSchema,
   IMAGE_ACTIONS,
+  isImageStage,
   GENERATION_FAILED,
   type CodexImageDetails,
   type ToolParams,
@@ -183,7 +184,7 @@ const textOnlyFailure = (result: AgentToolResult<unknown> | undefined): string |
 
 /**
  * Expanded, a row always shows the complete prompt and its options; once settled, also the
- * image's facts or the failure's recovery step. The streamed progress text never shows.
+ * image's facts or the failure's recovery step. Stages belong only to live requests.
  */
 const PROMPT_LABEL = "prompt";
 const DETAILS_LABEL = "details";
@@ -223,7 +224,12 @@ export const imageCompactSummaryFor =
     if (!ACTIONS.has(action) || !Predicate.isString(args.prompt)) return undefined;
     const subject = imagePromptSubject(args.prompt);
     if (phase !== "settled")
-      return { action, subject, ...requestExpansion(args, args.prompt, style) };
+      return {
+        action,
+        subject,
+        ...(phase === "running" && isImageStage(result?.details) && { counters: [result.details] }),
+        ...requestExpansion(args, args.prompt, style),
+      };
     const record = imageRecord(result?.details);
     // A heading that can't name the prompt exactly leaves it for expansion to reveal.
     const settledLabel = imageHeadingsShowPrompt(args.prompt) ? DETAILS_LABEL : PROMPT_LABEL;

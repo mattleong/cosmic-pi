@@ -16,9 +16,14 @@ import {
   subjectForms,
 } from "./compact-header";
 import type { TaggableHeading } from "./heading-tag";
-import { previewHeadingText, takeHeadingRoom, wrapPreviewHeading } from "./heading-wrap";
+import {
+  previewHeadingText,
+  takeHeadingRoom,
+  wrapCommandLine,
+  wrapPreviewHeading,
+} from "./heading-wrap";
 import { drawsExpandedHeading } from "./preview-issues";
-import { compactSingleLine, showsWholeSubject } from "./compact-row";
+import { compactRowSubject, compactSingleLine, showsWholeSubject } from "./compact-row";
 
 const factTail = (facts: readonly string[], count: number): string =>
   count === 0 ? "" : ` · ${Arr.join(Arr.take(facts, count), " · ")}`;
@@ -51,11 +56,12 @@ export function wrappedPreviewHeading(
   ]);
   const subtitle = headingSubtitle(
     compactSingleLine(summary.action ?? ""),
-    compactSingleLine(summary.subject),
+    compactRowSubject(summary, true),
     facts,
     facts.length,
   );
-  return wrapPreviewHeading(renderToolHeader({ title, subtitle }, theme), width);
+  const wrapLine = summary.commandSubject ? wrapCommandLine : wrapPreviewHeading;
+  return wrapLine(renderToolHeader({ title, subtitle }, theme), width);
 }
 
 /** A one-row preview heading, and whether it shows its whole subject. */
@@ -83,9 +89,7 @@ export function layoutPreviewHeadingRow(
   subjectMinimum = SUBJECT_MINIMUM,
 ): PreviewHeadingRowLayout {
   const action = compactSingleLine(summary.action ?? "");
-  const subject = compactSingleLine(
-    expanded ? summary.subject : (summary.compactSubject ?? summary.subject),
-  );
+  const subject = compactRowSubject(summary, expanded);
   const subjectWidth = visibleWidth(subject);
   const counters = singleLineFacts(summary.counters);
   const metadata = singleLineFacts(summary.metadata);

@@ -33,6 +33,7 @@ Things to know:
 
 - Side sessions aren't saved. Closing a pane discards its conversation.
 - A side session needs to see the parent, so `/btw` opens nothing until the parent has saved its session, which Pi does once you send its first message. A session started without saving can't use `/btw`.
+- The tool scans at most the last 16 MiB of the parent session file. If one large entry fills that window, the read reports the limit rather than saying the conversation is empty. The side session can still search the file with read-only tools.
 - Both sessions share the working directory, so either can edit project files.
 - The first message is passed as a command-line argument, so other local processes can read it with `ps` while that Pi runs.
 - Panes are never closed for you. If Rex can't confirm whether a pane opened, the command reports it instead of trying again.

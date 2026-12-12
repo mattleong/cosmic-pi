@@ -22,6 +22,7 @@ const UNAVAILABLE = "Intercom isn't running in this session";
 export interface IntercomCommandHost {
   /** Whether this session is registered and reachable. */
   readonly isActive: () => boolean;
+  readonly captureAuthority: () => () => boolean;
   readonly list: (signal?: AbortSignal) => Promise<SessionListContract>;
   readonly receiving: () => boolean;
   readonly setReceiving: (receiving: boolean) => void;
@@ -116,11 +117,16 @@ export function registerIntercomCommand(pi: ExtensionAPI, host: IntercomCommandH
         name: "list",
         description: "List live sessions",
         handler: (_args, ctx) => {
+          const signal = ctx.signal;
+          if (signal?.aborted) return;
           if (!host.isActive()) return notify(ctx, UNAVAILABLE, "warning");
-          return host.list(ctx.signal).then(
-            (result) => notify(ctx, listReport(result), "info"),
-            () => notify(ctx, "Couldn't list your other sessions", "warning"),
-          );
+          const isCurrent = host.captureAuthority();
+          const report = (result?: SessionListContract) => {
+            if (signal?.aborted || !isCurrent()) return;
+            if (result) notify(ctx, listReport(result), "info");
+            else notify(ctx, "Couldn't list your other sessions", "warning");
+          };
+          return host.list(signal).then(report, () => report());
         },
       },
       {

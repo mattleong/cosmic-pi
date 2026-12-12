@@ -64,7 +64,7 @@ export function createBuiltinCompactSummary<TArgs, TDetails, TState>(
     return projected;
   return {
     subject: describeBuiltinCompactSubject(tool, input, context.cwd),
-    ...(builtinSubjectIsPath(tool) && { pathSubject: true }),
+    ...(builtinSubjectIsPath(tool) ? { pathSubject: true } : { commandSubject: true }),
     outcome: "success",
     issues: [{ ...OUTPUT_TRUNCATED }],
   };

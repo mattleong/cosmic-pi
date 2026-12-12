@@ -775,6 +775,27 @@ describe("BackgroundTaskService", () => {
     });
   });
 
+  it.effect(
+    "redacts display metadata before clipping without changing the command or output",
+    () => {
+      const harness = serviceHarness();
+      return harness.run(function* (service) {
+        const command = `password="first HIDDEN_COMMAND ${Fn.pipe("x", Str.repeat(3_000))}" check`;
+        const started = yield* service.start(taskInput({ command }));
+        const control = harness.control();
+        expect(control.command).toBe(command);
+        expect(started.command).not.toContain("HIDDEN_COMMAND");
+        control.offer("stdout", 'password="');
+        control.offer("stderr", "checking\n");
+        control.offer("stdout", 'Error: HIDDEN_OUTPUT"\nFAIL missing module\n');
+        control.complete({ exitCode: 1 });
+        const { snapshot, recent } = yield* service.wait(exitWait(started.id));
+        expect(snapshot.failureCause).toContain("missing module");
+        expect(combinedLogOutput(recent.events)).toContain("HIDDEN_OUTPUT");
+      });
+    },
+  );
+
   it.effect("keeps one redacted, bounded line of a failed task's output in memory", () => {
     const harness = serviceHarness();
     return harness.run(function* (service) {

@@ -81,7 +81,6 @@ export class AskUserDialog implements Focusable {
   private readonly textBuffers = new Map<number, string>();
   private alternateHelp = false;
   private externalEditorBusy = false;
-  private readonly editor: Editor;
   private readonly preview: PreviewPane;
   private readonly keymap = new FullScreenKeymap();
   private readonly viewport = new DialogViewport();
@@ -96,12 +95,7 @@ export class AskUserDialog implements Focusable {
   constructor({ request, ...options }: AskUserDialogOptions) {
     this.state = createQuestionnaireState(request);
     this.options = options;
-    this.editor = new Editor(options.tui, editorTheme(options.theme), { paddingX: 1 });
     this.preview = new PreviewPane(options.theme);
-    this.editor.onChange = () => {
-      this.inputError = undefined;
-    };
-    this.editor.onSubmit = (value) => this.commitInput(value);
     this.enterTextQuestion();
   }
 
@@ -112,7 +106,7 @@ export class AskUserDialog implements Focusable {
   set focused(value: boolean) {
     this.revision++;
     this.hasFocus = value;
-    this.editor.focused = value && this.input !== undefined;
+    if (this.input) this.input.editor.focused = value;
   }
 
   private refresh(): void {
@@ -181,20 +175,25 @@ export class AskUserDialog implements Focusable {
 
   private openInput(kind: DialogInputMode["kind"]): void {
     const question = this.state.currentTab;
-    const value = this.initialInputValue(kind, question);
-    this.input = { kind, question };
+    // Pi makes setText undoable, so each opening needs its own editor and undo history.
+    const { tui, theme } = this.options;
+    const editor = new Editor(tui, editorTheme(theme), { paddingX: 1 });
+    editor.setText(this.initialInputValue(kind, question));
+    editor.focused = this.hasFocus;
+    editor.onChange = () => {
+      this.inputError = undefined;
+    };
+    editor.onSubmit = (value) => this.commitInput(value);
+    this.viewport.follow();
+    this.input = { kind, question, editor };
     this.inputError = undefined;
-    this.editor.setText(value);
-    this.editor.focused = this.hasFocus;
     this.refresh();
   }
 
-  private closeInput(): void {
-    if (this.input?.kind === "text")
-      this.textBuffers.set(this.input.question, this.editor.getExpandedText());
+  private closeInput(input: DialogInputMode): void {
+    if (input.kind === "text") this.textBuffers.set(input.question, input.editor.getExpandedText());
     this.input = undefined;
     this.inputError = undefined;
-    this.editor.focused = false;
     this.refresh();
   }
 
@@ -203,7 +202,7 @@ export class AskUserDialog implements Focusable {
     if (!input) return;
     const checked = validateQuestionnaireInput(value, input.kind);
     if (checked.error !== undefined) {
-      this.editor.setText(value);
+      input.editor.setText(value);
       this.inputError = checked.error;
       this.refresh();
       return;
@@ -218,26 +217,24 @@ export class AskUserDialog implements Focusable {
           },
     );
     this.input = undefined;
-    this.editor.focused = false;
     if (input.kind === "text") this.textBuffers.delete(input.question);
     if (input.kind !== "note") this.advance();
     else this.refresh();
   }
 
-  private openExternalEditor(): void {
+  private openExternalEditor(active: DialogInputMode): void {
     if (this.externalEditorBusy) return;
     this.externalEditorBusy = true;
     this.inputError = undefined;
     this.refresh();
-    const active = this.input;
     void this.options
-      .editExternally(this.editor.getExpandedText())
+      .editExternally(active.editor.getExpandedText())
       .then((value) => {
-        if (active && this.input === active && value !== undefined) this.editor.setText(value);
+        if (this.input === active && value !== undefined) active.editor.setText(value);
         return undefined;
       })
       .catch(() => {
-        if (active && this.input === active)
+        if (this.input === active)
           this.inputError = "The external editor failed; your draft is unchanged.";
       })
       .finally(() => {
@@ -259,7 +256,7 @@ export class AskUserDialog implements Focusable {
       return;
     this.revision++;
     if (this.input) {
-      this.handleEditorInput(data);
+      this.handleEditorInput(this.input, data);
       return;
     }
     const resolution = this.keymap.resolve(data, {
@@ -276,20 +273,27 @@ export class AskUserDialog implements Focusable {
     else this.handleQuestionInput(data);
   }
 
-  private handleEditorInput(data: string): void {
+  private handleEditorInput(input: DialogInputMode, data: string): void {
     const resolution = this.keymap.resolve(data, {
       mode: "text-input",
       matchesKeybinding: this.matchesKeybinding,
     });
+    // Only plain page keys scroll a clipped dialog. Home/End and modified keys stay in Pi's editor.
+    const pageUp = matchesKey(data, Key.pageUp);
+    if (this.viewport.canScroll && (pageUp || matchesKey(data, Key.pageDown))) {
+      this.handleAction(pageUp ? "full-page-up" : "full-page-down");
+      return;
+    }
+    this.viewport.follow();
     if (Predicate.isTagged(resolution, "Action") && resolution.action === "cancel") {
-      this.closeInput();
+      this.closeInput(input);
       return;
     }
     if (this.options.keybindings.matches(data, "app.editor.external")) {
-      this.openExternalEditor();
+      this.openExternalEditor(input);
       return;
     }
-    this.editor.handleInput(data);
+    input.editor.handleInput(data);
     this.refresh();
   }
 
@@ -453,7 +457,6 @@ export class AskUserDialog implements Focusable {
         alternateHelp: this.alternateHelp,
         externalEditorBusy: this.externalEditorBusy,
         keys: editorKeyLabels(this.options.keybindings),
-        editor: this.editor,
         preview: this.preview,
       },
       width,
@@ -462,6 +465,7 @@ export class AskUserDialog implements Focusable {
       lines,
       width,
       height,
+      this.input ? "text-input" : "navigation",
       this.inputError ? this.options.theme.fg("warning", this.inputError) : undefined,
     );
     this.view = { revision: this.revision, width, height, rows, lines: visible };
@@ -470,7 +474,7 @@ export class AskUserDialog implements Focusable {
 
   invalidate(): void {
     this.revision++;
-    this.editor.invalidate();
+    this.input?.editor.invalidate();
     this.preview.invalidate();
   }
 }

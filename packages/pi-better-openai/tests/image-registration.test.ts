@@ -7,8 +7,10 @@ import * as Str from "effect/String";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ExtensionCommand, ExtensionSubcommand } from "pi-cosmic-core";
 import {
+  deferredPromise,
   extensionContextFixture,
   recordingExtensionHost,
+  settle,
   toolSchemaPortabilityProblems,
 } from "pi-cosmic-core/testing";
 import { OPENAI_IMAGE_TOOL, registerOpenAIImage } from "../src/image/register.ts";
@@ -29,11 +31,14 @@ const image: CodexImageResult = {
 
 const ignoreSubcommand: ExtensionSubcommand["handler"] = () => undefined;
 
-function fixture() {
+function fixture(
+  generate: OpenAIImageService["Service"]["generate"] = () => Effect.succeed(image),
+) {
   let handler = ignoreSubcommand;
   let current = true;
   const sendMessage = vi.fn<ExtensionAPI["sendMessage"]>();
   const notify = vi.fn();
+  const setWidget = vi.fn<(lines: string[] | undefined) => void>();
   const updateContext = vi.fn();
   const noteCwd = vi.fn();
   const command: ExtensionCommand = {
@@ -45,19 +50,20 @@ function fixture() {
   const runFixture = vi.fn();
   const run: Parameters<typeof registerOpenAIImage>[2] = (effect, signal) => {
     runFixture();
-    return Effect.runPromise(
-      effect.pipe(
-        Effect.provideService(OpenAIImageService, { generate: () => Effect.succeed(image) }),
-      ),
-      { signal },
-    );
+    return Effect.runPromise(effect.pipe(Effect.provideService(OpenAIImageService, { generate })), {
+      signal,
+    });
   };
-  registerOpenAIImage(pi, command, run, updateContext, { noteCwd, isCurrent: () => current });
+  const clear = registerOpenAIImage(pi, command, run, updateContext, {
+    noteCwd,
+    isCurrent: () => current,
+  });
   const controller = new AbortController();
   const ctx = extensionContextFixture({
     cwd: "/project",
     signal: controller.signal,
-    ui: { notify },
+    mode: "tui",
+    ui: { notify, setWidget: (_key, lines) => setWidget(Arr.isArray(lines) ? lines : undefined) },
   });
   return {
     tool: () => tools.get(OPENAI_IMAGE_TOOL)!,
@@ -68,7 +74,9 @@ function fixture() {
         .execute("call", { prompt: "draw a comet" }, undefined, onUpdate, ctx),
     replace: () => {
       current = false;
+      clear(ctx);
     },
+    setWidget,
     abort: () => controller.abort(),
     sendMessage,
     notify,
@@ -104,6 +112,89 @@ describe("image tool parameters", () => {
       /outputFormat/u,
     );
   });
+});
+
+describe("live image progress", () => {
+  it.effect("keeps concurrent command rows separate and clears the last row on cancellation", () =>
+    Effect.gen(function* () {
+      const release = deferredPromise();
+      let first = true;
+      const h = fixture((_params, progress) =>
+        Effect.gen(function* () {
+          progress?.("generating");
+          if (first) {
+            first = false;
+            yield* Effect.promise(() => release.promise);
+          } else {
+            progress?.("validating");
+            return yield* Effect.never;
+          }
+          return image;
+        }),
+      );
+      const one = h.invoke();
+      const two = h.invoke();
+      const lines = () => h.setWidget.mock.lastCall?.[0];
+      expect(lines()).toHaveLength(2);
+      const secondRow = lines()?.[1];
+      expect(secondRow).not.toBe(lines()?.[0]);
+      release.resolve();
+      yield* settle(() => one);
+      expect(lines()).toEqual([secondRow]);
+      h.abort();
+      yield* settle(() => two);
+      expect(lines()).toBeUndefined();
+      expect(h.notify).not.toHaveBeenCalled();
+      expect(h.sendMessage).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect("removes retired command progress and ignores late updates and delivery", () =>
+    Effect.gen(function* () {
+      const release = deferredPromise();
+      const h = fixture((_params, progress) =>
+        Effect.gen(function* () {
+          progress?.("generating");
+          yield* Effect.promise(() => release.promise);
+          progress?.("validating");
+          return image;
+        }),
+      );
+      const pending = h.invoke();
+      expect(h.setWidget.mock.lastCall?.[0]).toBeDefined();
+      h.replace();
+      expect(h.setWidget.mock.lastCall?.[0]).toBeUndefined();
+      h.setWidget.mockClear();
+      release.resolve();
+      yield* settle(() => pending);
+      expect(h.setWidget).not.toHaveBeenCalled();
+      expect(h.sendMessage).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("forwards tool stages only to the live invocation and tolerates a failed update", () =>
+    Effect.gen(function* () {
+      const h = fixture((_params, progress) =>
+        Effect.sync(() => {
+          progress?.("generating");
+          progress?.("validating");
+          progress?.("saving");
+          return image;
+        }),
+      );
+      const updates: unknown[] = [];
+      const result = yield* Effect.promise(() =>
+        h.execute(({ details }) => {
+          updates.push(details);
+          if (details === "generating") throw new Error("UI unavailable");
+          if (details === "validating") h.replace();
+        }),
+      );
+      expect(updates).toEqual(["generating", "validating"]);
+      expect(result.details).toMatchObject({ id: image.id });
+      expect(h.setWidget).not.toHaveBeenCalled();
+    }),
+  );
 });
 
 describe("image command delivery authority", () => {

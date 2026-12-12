@@ -1,6 +1,7 @@
 import { fastModeMark } from "pi-better-openai/fast-models";
 import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import {
+  CURSOR_MARKER,
   Editor,
   visibleWidth,
   type Component,
@@ -12,6 +13,7 @@ import {
 } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
+import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { formatElapsed } from "pi-cosmic-core/display";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
@@ -116,7 +118,7 @@ export interface SessionViewOptions {
   readonly transcript: SessionTranscript;
   /** The run as the projection shows it now; `undefined` once it is gone. */
   readonly getRun: () => SubagentRunView | undefined;
-  readonly onSubmit: (text: string, run: SubagentRunView) => void;
+  readonly onSubmit: (text: string, run: SubagentRunView, restoreDraft: () => void) => void;
   readonly onInterrupt: (run: SubagentRunView) => void;
   readonly onLeave: () => void;
 }
@@ -136,9 +138,7 @@ export class SubagentSessionView implements Component, Focusable {
   private lineCount = 0;
   private notice: string | undefined;
   private loaded = false;
-  /** Messages sent into a running turn that the conversation hasn't shown yet. */
-  private queued: string[] = [];
-  private queuedSince = 0;
+  private clearedSteering: string[] = [];
 
   constructor(options: SessionViewOptions) {
     this.options = options;
@@ -152,8 +152,17 @@ export class SubagentSessionView implements Component, Focusable {
       if (!run) return this.editor.setText(text);
       // Only a message steering a working turn waits in the run's queue: a reply answers its
       // question at once, and a resume starts the next turn with it.
-      if (sessionSubmitKind(run) === "send") this.queued.push(text);
-      options.onSubmit(text, run);
+      // Before the first snapshot there's no history to compare against. Don't count a matching
+      // prompt already in the child's file when the screen opened.
+      const withdraw =
+        sessionSubmitKind(run) === "send"
+          ? options.transcript.queueSteering(text, this.loaded ? 0 : options.getNow())
+          : undefined;
+      options.onSubmit(text, run, () => {
+        // A late failure must not put a cleared message in the editor a second time.
+        if (withdraw && !withdraw()) return;
+        if (!this.editor.getText()) this.editor.setText(text);
+      });
     };
   }
 
@@ -166,32 +175,23 @@ export class SubagentSessionView implements Component, Focusable {
     this.editor.focused = value;
   }
 
-  /** A new snapshot arrived: the view stops loading, and what it holds needs no queue beside it. */
   markLoaded(): void {
     this.loaded = true;
-    this.queued = [];
-    this.queuedSince = this.options.transcript.userMessageCount;
+  }
+
+  /** Clearing the backend queue doesn't prove which prompts reached the conversation. */
+  clearSteering(): void {
+    const pending = this.options.transcript.pendingSteering;
+    if (!pending.length) return;
+    this.options.transcript.clearSteering();
+    this.clearedSteering = [...this.clearedSteering, ...pending];
+    this.options.tui.requestRender();
   }
 
   /** A short problem to show above the editor until the next message is sent. */
   setNotice(notice: string | undefined): void {
     this.notice = notice;
     this.options.tui.requestRender();
-  }
-
-  /** Puts text back in the editor, as when a message couldn't be delivered. */
-  restoreDraft(text: string): void {
-    const index = this.queued.lastIndexOf(text);
-    if (index >= 0) this.queued.splice(index, 1);
-    if (!this.editor.getText()) this.editor.setText(text);
-  }
-
-  /** The queued messages the conversation still hasn't shown, oldest first. */
-  private queuedMessages(): ReadonlyArray<string> {
-    const shown = this.options.transcript.userMessageCount;
-    if (shown > this.queuedSince) this.queued.splice(0, shown - this.queuedSince);
-    this.queuedSince = shown;
-    return this.queued;
   }
 
   invalidate(): void {
@@ -210,6 +210,14 @@ export class SubagentSessionView implements Component, Focusable {
       return;
     }
     if (matches("app.exit") && !this.editor.getText()) return this.options.onLeave();
+    if (this.clearedSteering.length && matches("app.message.dequeue")) {
+      // Like Pi, put the older prompts before the draft. setText discards paste markers.
+      const draft = this.editor.getExpandedText();
+      const recovered = Arr.join(this.clearedSteering, "\n\n");
+      this.editor.setText(draft ? `${recovered}\n\n${draft}` : recovered);
+      this.clearedSteering = [];
+      return this.setNotice(this.notice ?? "Check the conversation before resending.");
+    }
     if (matches("app.tools.expand")) {
       transcript.setExpanded(!transcript.toolsExpanded);
       return this.options.tui.requestRender();
@@ -261,22 +269,38 @@ export class SubagentSessionView implements Component, Focusable {
     const run = this.options.getRun();
     const now = this.options.getNow();
     const pad = (line: string) => padListDetailRow(line, width);
-    const header = Arr.map(this.headerRows(run, width, now), pad);
     const working = run && this.loaded ? sessionWorkingStatus(run, now) : undefined;
     this.editor.workingStatus =
       working &&
       `${theme.fg(run ? runStateColor(run.state) : "accent", working.glyph)} ${theme.fg("muted", working.text)}`;
     const editor = this.editor.render(width);
-    const footer = Arr.map(run ? this.footerRows(run, width) : [], pad);
-    const queued = Arr.map(this.queuedRows(width), pad);
-    const notices = Arr.map(this.noticeRows(run, width), pad);
-    const chrome = header.length + queued.length + notices.length + editor.length + footer.length;
+    // Pi's editor has its own minimum viewport. Even in a smaller pane, never hide the cursor
+    // behind chrome or a transcript row: Enter submits the entire draft.
+    if (editor.length > height) {
+      const cursor = Option.getOrElse(
+        Arr.findFirstIndex(editor, Str.includes(CURSOR_MARKER)),
+        () => editor.length - 2,
+      );
+      const start = Math.max(0, cursor - height + 1);
+      return editor.slice(start, start + height);
+    }
+    let room = height - editor.length;
+    const notices = Arr.map(this.noticeRows(run, width).slice(0, room), pad);
+    room -= notices.length;
+    const header = Arr.map(this.headerRows(run, width, now).slice(0, room), pad);
+    room -= header.length;
+    if (!room) return [...header, ...notices, ...editor];
+    const queued = Arr.map(Arr.takeRight(this.queuedRows(width), room - 1), pad);
+    room -= queued.length;
+    const footerRows = run ? this.footerRows(run, width) : [];
+    const footer = footerRows.length < room ? Arr.map(footerRows, pad) : [];
+    room -= footer.length;
     const lines = transcript.render(width);
     this.lineCount = lines.length;
-    const room = Math.max(1, height - chrome);
     // A view scrolled back gives one row to the marker that says how much lies below.
     const scrolledBack = this.top !== undefined && this.top < Math.max(0, lines.length - room);
-    this.bodyHeight = scrolledBack ? Math.max(1, room - 1) : room;
+    const showMarker = scrolledBack && room > 1;
+    this.bodyHeight = showMarker ? room - 1 : room;
     const bottom = Math.max(0, lines.length - this.bodyHeight);
     // Scrolling back to the newest line resumes following it.
     if (this.top !== undefined && this.top >= bottom) this.top = undefined;
@@ -284,20 +308,13 @@ export class SubagentSessionView implements Component, Focusable {
     const body = Arr.map(lines.slice(top, top + this.bodyHeight), pad);
     const below = lines.length - top - body.length;
     const marker =
-      below > 0 ? [pad(clipToWidth(` ${theme.fg("muted", `↓ ${below} more below`)}`, width))] : [];
+      showMarker && below > 0
+        ? [pad(clipToWidth(` ${theme.fg("muted", `↓ ${below} more below`)}`, width))]
+        : [];
     // `Arr.makeBy` never returns an empty array, so a full body asks for no fill at all.
-    const missing = height - chrome - marker.length - body.length;
+    const missing = room - marker.length - body.length;
     const fill = missing > 0 ? Arr.makeBy(missing, () => pad("")) : [];
-    return [
-      ...header,
-      ...body,
-      ...fill,
-      ...marker,
-      ...queued,
-      ...notices,
-      ...editor,
-      ...footer,
-    ].slice(0, height);
+    return [...header, ...body, ...fill, ...marker, ...queued, ...notices, ...editor, ...footer];
   }
 
   /** The run's glyph, name, and route, with the keys that differ from Pi's own beside or below. */
@@ -324,7 +341,7 @@ export class SubagentSessionView implements Component, Focusable {
   /** Messages still in the run's queue, as Pi lists its own above the editor. */
   private queuedRows(width: number): string[] {
     const { theme } = this.options;
-    const queued = this.queuedMessages().slice(-MAX_QUEUED_ROWS);
+    const queued = this.options.transcript.pendingSteering.slice(-MAX_QUEUED_ROWS);
     if (queued.length === 0) return [];
     return [
       "",
@@ -342,8 +359,24 @@ export class SubagentSessionView implements Component, Focusable {
     const { theme } = this.options;
     const row = (tone: "warning" | "muted", text: string) =>
       clipToWidth(` ${theme.fg(tone, text)}`, width);
+    const restore = this.clearedSteering.length
+      ? invokeHostCallback(
+          () => formatKeyIds(this.options.keybindings.getKeys("app.message.dequeue").slice(0, 1)),
+          "",
+        )
+      : "";
     return [
       ...(this.notice ? [row("warning", this.notice)] : []),
+      ...(this.clearedSteering.length
+        ? keyHintRows(
+            joinKeyHints([
+              restore && keyHint(restore, "Restore to draft"),
+              "Queue cleared, delivery unknown",
+            ]),
+            width,
+            (line) => theme.fg("warning", line),
+          )
+        : []),
       ...(!run
         ? [row("muted", "This subagent is gone")]
         : !this.loaded

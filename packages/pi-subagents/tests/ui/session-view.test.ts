@@ -3,8 +3,9 @@ import {
   type KeybindingsManager,
   type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { CURSOR_MARKER, Text } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
+import * as Str from "effect/String";
 import type * as Schema from "effect/Schema";
 import { stripAnsi } from "pi-cosmic-core";
 import { piKeybindingsFixture, plainTheme, tuiFixture } from "pi-cosmic-core/testing";
@@ -20,6 +21,7 @@ import { view as runView } from "../fixtures/run-view.ts";
 
 beforeAll(() => initTheme("dark", false));
 
+const user = (content: string, timestamp: number) => ({ role: "user", content, timestamp });
 const assistant = (content: ReadonlyArray<Schema.Json>, stopReason = "toolUse"): Schema.Json => ({
   role: "assistant",
   content,
@@ -120,7 +122,6 @@ describe("a subagent's transcript", () => {
     expect(shown).toContain("RESULT a.ts");
     expect(shown).toContain("also b");
     expect(transcript.working).toBe(false);
-    expect(transcript.userMessageCount).toBe(2);
     expect(transcript.apply({ type: "compaction_end" })).toBe("stale");
   });
 
@@ -150,14 +151,17 @@ describe("a subagent's transcript", () => {
 
 const ESC = "\u001b";
 const CTRL_D = "\u0004";
+const RECOVER = "\u001br";
 const KEYS = new Map([
+  ["app.message.dequeue", RECOVER],
   ["app.interrupt", ESC],
   ["app.exit", CTRL_D],
 ]);
 
-const viewFixture = (initial: Partial<SubagentRunView> = {}) => {
+const viewFixture = (initial: Partial<SubagentRunView> = {}, height = 20) => {
   let run: SubagentRunView | undefined = runView(initial);
   const calls: string[] = [];
+  const restore: Array<() => void> = [];
   const tui = tuiFixture();
   const { transcript } = transcriptFixture();
   const keybindings: KeybindingsManager = piKeybindingsFixture({
@@ -167,11 +171,14 @@ const viewFixture = (initial: Partial<SubagentRunView> = {}) => {
     tui,
     theme: plainTheme,
     keybindings,
-    getHeight: () => 20,
+    getHeight: () => height,
     getNow: () => 10_000,
     transcript,
     getRun: () => run,
-    onSubmit: (text) => calls.push(`submit:${text}`),
+    onSubmit: (text, _run, restoreDraft) => {
+      calls.push(`submit:${text}`);
+      restore.push(restoreDraft);
+    },
     onInterrupt: () => calls.push("interrupt"),
     onLeave: () => calls.push("leave"),
   });
@@ -183,6 +190,7 @@ const viewFixture = (initial: Partial<SubagentRunView> = {}) => {
     screen,
     transcript,
     calls,
+    restore,
     type,
     setRun: (next: Partial<SubagentRunView> | undefined) => {
       run = next && runView(next);
@@ -224,9 +232,100 @@ describe("a subagent's session screen", () => {
     });
     expect(h.text()).not.toContain("Steering: first");
     expect(h.text()).toContain("Steering: second");
-    h.screen.restoreDraft("second");
+    h.restore[1]!();
     expect(h.text()).not.toContain("Steering:");
     expect(h.text()).toContain("second");
+  });
+
+  it("doesn't retire a duplicate on old history or an earlier lost acknowledgement", () => {
+    const h = viewFixture({ state: "running" });
+    h.type("review\rreview\r");
+    h.transcript.reset(saved(user("review", 500)), true);
+    h.screen.markLoaded();
+    expect(h.transcript.pendingSteering).toEqual(["review", "review"]);
+    h.transcript.apply({ type: "message_start", message: user("review", 10_001) });
+    h.restore[0]!();
+    expect(h.transcript.pendingSteering).toEqual(["review"]);
+  });
+
+  it("matches each steering submission once across peer prompts, snapshots and compaction", () => {
+    const h = viewFixture({ state: "running" });
+    const old = user("same", 1);
+    const peer = user("Message from another agent: same", 2);
+    const snapshot = (...messages: ReadonlyArray<Schema.Json>) => {
+      h.transcript.reset(saved(...messages), true);
+      h.screen.markLoaded();
+    };
+    snapshot(old);
+    h.type("same\rsame\r other \r");
+    h.transcript.apply({ type: "message_start", message: peer });
+    expect(h.transcript.pendingSteering).toEqual(["same", "same", "other"]);
+    snapshot(old, peer);
+    expect(h.transcript.pendingSteering).toEqual(["same", "same", "other"]);
+    const other = user("other", 3);
+    h.transcript.apply({ type: "message_start", message: other });
+    expect(h.transcript.pendingSteering).toEqual(["same", "same"]);
+    const first = user("same", 4);
+    snapshot(peer, other, first);
+    snapshot(peer, other, first);
+    expect(h.transcript.pendingSteering).toEqual(["same"]);
+    snapshot(peer, other, first, user("same", 4));
+    expect(h.transcript.pendingSteering).toEqual([]);
+  });
+
+  it("recovers only cleared steering once, in order, before the entire current draft", () => {
+    const h = viewFixture({ state: "running" }, 5);
+    h.screen.markLoaded();
+    h.type("seen\rfirst\rsame\rsame\r");
+    h.transcript.apply({ type: "message_start", message: user("seen", 1) });
+    h.screen.clearSteering();
+    h.screen.clearSteering();
+    h.restore[1]!(); // A late failure must not also restore "first".
+    h.type("next\r");
+    expect(h.transcript.pendingSteering).toEqual(["next"]);
+    h.screen.clearSteering();
+    h.type("still pending\r");
+    const paste = Arr.join(
+      Arr.makeBy(15, (i) => `line ${i}`),
+      "\n",
+    );
+    h.screen.handleInput(`\u001b[200~${paste}\u001b[201~`);
+    h.screen.handleInput(RECOVER);
+    h.screen.handleInput(RECOVER);
+    expect(h.transcript.pendingSteering).toEqual(["still pending"]);
+    expect(h.calls).toEqual([
+      "submit:seen",
+      "submit:first",
+      "submit:same",
+      "submit:same",
+      "submit:next",
+      "submit:still pending",
+    ]);
+    const rows = h.screen.render(57);
+    expect(rows).toHaveLength(5);
+    expect(Arr.join(Arr.filter(rows, Str.includes(CURSOR_MARKER)), "")).toContain("line 14");
+    h.type("!\r");
+    expect(h.calls.at(-1)).toBe(`submit:first\n\nsame\n\nsame\n\nnext\n\n${paste}!`);
+  });
+
+  it("keeps the active draft line visible in a short pane even with a full queue and a notice", () => {
+    for (const height of [10, 7, 6, 5, 3, 1]) {
+      const h = viewFixture({ state: "running" }, height);
+      h.screen.markLoaded();
+      h.type("first\rsecond\rthird\r");
+      h.screen.setNotice("Check before retrying.");
+      h.screen.handleInput("\u001b[200~begin\nmiddle\nend\u001b[201~");
+      const visible = () => {
+        const rows = h.screen.render(57);
+        expect(rows).toHaveLength(height);
+        return Arr.filter(rows, Str.includes(CURSOR_MARKER));
+      };
+      expect(Arr.join(visible(), "")).toContain("end");
+      h.screen.handleInput("\u001b[A");
+      expect(Arr.join(visible(), "")).toContain("mid");
+      h.type("\r");
+      expect(h.calls.at(-1)).toBe("submit:begin\nmiddle\nend");
+    }
   });
 
   it("shows its working status and footer like Pi's own, and neither once the run is idle", () => {

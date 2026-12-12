@@ -198,6 +198,27 @@ describe("builtin expansion states each fact once", () => {
     ).toBe(1);
   });
 
+  for (const style of ["preview", "compact"] as const)
+    test(`wrapped ${style} bash commands preserve quoted spaces`, () => {
+      applyPresentationSettings({ toolCallCollapsedStyle: style });
+      for (const command of [
+        "printf '%s' 'a    b' && echo output followed by another thing",
+        "cd project\nprintf '%s' 'a    b' && echo output followed by another thing",
+      ]) {
+        const harness = builtin("bash");
+        harness.call({ command });
+        harness.result(textResult("done"));
+        const collapsed = stripAnsi(Arr.join(harness.render(style === "preview" ? 40 : 57), "\n"));
+        expect(collapsed).toContain("'a    b'");
+        harness.result(textResult("done"), { expanded: true });
+        for (const width of [40, 120]) {
+          const text = stripAnsi(Arr.join(harness.render(width), "\n"));
+          expect(text).toContain("'a    b'");
+          expect(text).not.toContain("'a b'");
+        }
+      }
+    });
+
   test("a multi-line bash command shows once, labeled apart from its output", () => {
     const command = "cd packages/pi-code-previews\npnpm typecheck && pnpm test";
     const lines = Str.split(command, "\n");

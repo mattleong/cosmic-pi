@@ -1,6 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -10,6 +11,8 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { JsonDocumentError } from "./errors.ts";
 import { JsonDocumentLock, type JsonDocumentLockError } from "./json-document-lock.ts";
+import { nodeFs } from "./node-builtins.ts";
+import { currentUserId } from "./private-file.ts";
 import { withProcessLock } from "./process-coordinator.ts";
 
 export type JsonValue = Schema.MutableJson;
@@ -58,6 +61,11 @@ export interface JsonDocumentStoreContract {
     path: string,
     document: JsonObject,
   ) => Effect.Effect<void, JsonDocumentError>;
+  /** Under the writer lock, remove only an owned, unlinked regular file matching this JSON. */
+  readonly removeObjectIfUnchanged: (
+    path: string,
+    expected: JsonObject,
+  ) => Effect.Effect<boolean, JsonDocumentError>;
   readonly modifyObject: <A, E, R, AfterCommitR = never>(
     path: string,
     modify: (
@@ -142,7 +150,13 @@ const makeJsonDocumentStore = Effect.gen(function* () {
     }
   });
 
-  /** Serializes one real document within this process, then across processes. */
+  /** Both replacement and removal take this cross-process lock inside the process lock. */
+  const withTargetLock = <A, E, R>(path: string, target: string, effect: Effect.Effect<A, E, R>) =>
+    lock.withLock(target, Effect.exit(effect)).pipe(
+      Effect.mapError((error) => documentError("lock", path, lockMessage(error))),
+      Effect.flatMap((exit) => exit),
+    );
+
   const withDocumentLock = <A, E, R>(
     path: string,
     effect: (target: string) => Effect.Effect<A, E, R>,
@@ -151,18 +165,73 @@ const makeJsonDocumentStore = Effect.gen(function* () {
       Effect.flatMap((target) =>
         withProcessLock(
           target,
-          fs.makeDirectory(pathService.dirname(target), { recursive: true, mode: 0o700 }).pipe(
-            failAs("mkdir", path, "Unable to create JSON document directory."),
-            Effect.andThen(
-              lock
-                .withLock(target, Effect.exit(effect(target)))
-                .pipe(Effect.mapError((error) => documentError("lock", path, lockMessage(error)))),
+          fs
+            .makeDirectory(pathService.dirname(target), { recursive: true, mode: 0o700 })
+            .pipe(
+              failAs("mkdir", path, "Unable to create JSON document directory."),
+              Effect.andThen(withTargetLock(path, target, effect(target))),
             ),
-            Effect.flatMap((exit) => exit),
-          ),
         ),
       ),
     );
+
+  const removeObjectIfUnchanged = Effect.fn("JsonDocumentStore.removeObjectIfUnchanged")(function* (
+    path: string,
+    expected: JsonObject,
+  ) {
+    // Unlike replacement, removal never follows a document or containing-directory link.
+    const parent = pathService.dirname(path);
+    const failed = () => documentError("remove", path, "Unable to safely remove JSON document.");
+    const inspect = () => {
+      const info = nodeFs.lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (!info) return undefined;
+      const uid = currentUserId();
+      if (
+        !info.isFile() ||
+        info.nlink !== 1n ||
+        uid === undefined ||
+        info.uid !== BigInt(uid) ||
+        !nodeFs.lstatSync(parent).isDirectory()
+      )
+        throw failed();
+      return info;
+    };
+    const initial = yield* Effect.try({ try: inspect, catch: failed });
+    if (!initial) return false;
+    const directory = yield* canonicalDirectory(parent, path);
+    const target = pathService.join(directory, pathService.basename(path));
+    const unchanged = () => {
+      const latest = inspect();
+      return (
+        latest !== undefined &&
+        latest.dev === initial.dev &&
+        latest.ino === initial.ino &&
+        latest.ctimeNs === initial.ctimeNs
+      );
+    };
+    return yield* withProcessLock(
+      target,
+      withTargetLock(
+        path,
+        target,
+        Effect.gen(function* () {
+          if (!(yield* Effect.try({ try: unchanged, catch: failed }))) return false;
+          const current = yield* readDocument(target, path);
+          if (!current || !Equal.equals(current, expected)) return false;
+          // Keep the final identity check and unlink synchronous. The lock excludes
+          // cooperating writers; this also detects replacement during our read.
+          return yield* Effect.try({
+            try: () => {
+              if (!unchanged()) return false;
+              nodeFs.unlinkSync(path);
+              return true;
+            },
+            catch: failed,
+          });
+        }),
+      ),
+    );
+  });
 
   const writeObjectUnlocked = Effect.fn("JsonDocumentStore.writeObjectUnlocked")(function* <
     AfterCommitR,
@@ -230,7 +299,13 @@ const makeJsonDocumentStore = Effect.gen(function* () {
     );
   });
 
-  return { exists, readObject, writeObject, modifyObject } satisfies JsonDocumentStoreContract;
+  return {
+    exists,
+    readObject,
+    writeObject,
+    modifyObject,
+    removeObjectIfUnchanged,
+  } satisfies JsonDocumentStoreContract;
 });
 
 export class JsonDocumentStore extends Context.Service<

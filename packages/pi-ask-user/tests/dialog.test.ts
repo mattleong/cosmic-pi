@@ -52,6 +52,12 @@ const makeDialog = (
 const rendered = (dialog: AskUserDialog, width: number): string =>
   Arr.join(dialog.render(width), "\n");
 
+const PAGE_UP = "\x1b[5~";
+const PAGE_DOWN = "\x1b[6~";
+const HOME = "\x1b[H";
+const END = "\x1b[F";
+const UNDO = "\x1f"; // Ctrl+-
+
 const openCustomInput = (dialog: AskUserDialog): void => {
   dialog.handleInput(DOWN);
   dialog.handleInput(DOWN);
@@ -112,6 +118,55 @@ describe("AskUserDialog", () => {
         text: "bq1234\nnext line revised",
         note: "context",
       }),
+    );
+  });
+
+  it("keeps a buffered answer on its own question and out of the next question's undo", () => {
+    const { dialog, done } = makeDialog({
+      questions: [
+        ...textRequest.questions,
+        { key: "reason", title: "Reason", prompt: "Why?", mode: "text" },
+      ],
+    });
+    typeText(dialog, "first");
+    dialog.handleInput(ESCAPE);
+    dialog.handleInput(RIGHT);
+    dialog.handleInput(UNDO);
+    typeText(dialog, "second");
+    dialog.handleInput(ENTER);
+
+    dialog.handleInput(ENTER); // Review returns to the unanswered question.
+    dialog.handleInput(ENTER);
+    dialog.handleInput(ENTER);
+    dialog.handleInput(RIGHT);
+    dialog.handleInput(ENTER);
+    expect(done).toHaveBeenCalledWith(
+      submitted(
+        { key: "details", kind: "text", text: "first" },
+        { key: "reason", kind: "text", text: "second" },
+      ),
+    );
+  });
+
+  it("keeps discarded custom answers and notes out of each other's undo", () => {
+    const { dialog, done } = makeDialog();
+    openCustomInput(dialog);
+    typeText(dialog, "discarded answer");
+    dialog.handleInput(ESCAPE);
+    dialog.handleInput("n");
+    dialog.handleInput(UNDO);
+    typeText(dialog, "context");
+    dialog.handleInput(ENTER);
+
+    dialog.handleInput("n");
+    typeText(dialog, " discarded edit");
+    dialog.handleInput(ESCAPE);
+    dialog.handleInput(ENTER);
+    dialog.handleInput(UNDO);
+    typeText(dialog, "answer");
+    dialog.handleInput(ENTER);
+    expect(done).toHaveBeenCalledWith(
+      submitted({ key: "approach", kind: "custom", text: "answer", note: "context" }),
     );
   });
 
@@ -234,11 +289,12 @@ describe("AskUserDialog", () => {
       }),
   );
 
-  effectIt.effect("shows the external editor's state and result without further input", () =>
+  effectIt.effect("shows external edits immediately and lets undo restore the current draft", () =>
     Effect.gen(function* () {
       const external = deferredPromise<string | undefined>();
-      const { dialog } = makeDialog(request(), () => external.promise);
+      const { dialog, done } = makeDialog(request(), () => external.promise);
       openCustomInput(dialog);
+      typeText(dialog, "original");
       const idle = dialog.render(100);
 
       dialog.handleInput(EXTERNAL_EDITOR);
@@ -247,6 +303,11 @@ describe("AskUserDialog", () => {
       external.resolve("written in the editor");
       yield* Effect.promise(() =>
         vi.waitFor(() => expect(rendered(dialog, 100)).toContain("written in the editor")),
+      );
+      dialog.handleInput(UNDO);
+      dialog.handleInput(ENTER);
+      expect(done).toHaveBeenCalledWith(
+        submitted({ key: "approach", kind: "custom", text: "original" }),
       );
     }),
   );
@@ -272,6 +333,63 @@ describe("AskUserDialog", () => {
       expect(rendered(dialog, width)).toContain("List preview body");
       expect(rendered(dialog, width)).not.toContain("Grid preview body");
     }
+  });
+
+  it("pages through a long prompt without leaving the draft and follows the next edit", () => {
+    const prompt = [
+      "Compatibility: support both API versions.",
+      "The existing client cannot be upgraded yet.",
+      "The new client needs optional pagination.",
+      "How should we roll out the change?",
+    ];
+    const { dialog, done } = makeSupportDialog(
+      { questions: [{ ...textRequest.questions[0]!, prompt: Arr.join(prompt, "\n") }] },
+      undefined,
+      5,
+    );
+    dialog.focused = true;
+    dialog.handleInput("\x1b[200~Plan\nKeep\x1b[201~");
+    const view = () => rendered(dialog, 57);
+    expect(view()).toContain(CURSOR_MARKER);
+    expect(view()).not.toContain("Compatibility");
+    dialog.handleInput(PAGE_UP);
+    expect(view()).toContain("Compatibility");
+    dialog.invalidate();
+    expect(view()).not.toContain(CURSOR_MARKER);
+    expect(dialog.focused).toBe(true);
+    dialog.handleInput(PAGE_DOWN);
+    expect(view()).toContain(CURSOR_MARKER);
+
+    dialog.handleInput(PAGE_UP);
+    expect(view()).toContain("Compatibility");
+    typeText(dialog, " both");
+    expect(view()).toContain(CURSOR_MARKER);
+    dialog.handleInput(ENTER);
+    expect(done).toHaveBeenCalledWith(
+      submitted({ key: "details", kind: "text", text: "Plan\nKeep both" }),
+    );
+  });
+
+  it("keeps Home and End in the editor and reveals its cursor even with one body row", () => {
+    const { dialog, done } = makeSupportDialog(textRequest, undefined, 2);
+    dialog.focused = true;
+    typeText(dialog, "middle");
+    const view = () => rendered(dialog, 57);
+    expect(view()).toContain(CURSOR_MARKER);
+    dialog.handleInput(PAGE_UP);
+    expect(view()).not.toContain(CURSOR_MARKER);
+    dialog.handleInput(HOME);
+    expect(view()).toContain(CURSOR_MARKER);
+    typeText(dialog, "start ");
+    dialog.handleInput(PAGE_DOWN);
+    expect(view()).not.toContain(CURSOR_MARKER);
+    dialog.handleInput(END);
+    expect(view()).toContain(CURSOR_MARKER);
+    typeText(dialog, " end");
+    dialog.handleInput(ENTER);
+    expect(done).toHaveBeenCalledWith(
+      submitted({ key: "details", kind: "text", text: "start middle end" }),
+    );
   });
 
   it("places the input cursor only while the dialog has focus", () => {

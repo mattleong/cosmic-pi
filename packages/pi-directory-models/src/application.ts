@@ -10,6 +10,7 @@ import { nodePath } from "pi-cosmic-core/platform/node-builtins";
 import { captureExplicitPreferenceArgument } from "./boundary/host-cli.ts";
 import { captureSelectedModel, directoryModelHost } from "./boundary/host-model.ts";
 import { captureDirectorySession } from "./boundary/host-session.ts";
+import { registerDirectoryModelsCommand } from "./command.ts";
 import { decodeThinkingLevel } from "./config/schema.ts";
 import { STORE_DIRECTORY } from "./config/store.ts";
 import { directoryModelsLayer } from "./layer.ts";
@@ -53,6 +54,8 @@ export function registerDirectoryModelsApplication(
       );
     },
   });
+
+  registerDirectoryModelsCommand(pi, slot);
 
   pi.on("session_start", (event, ctx) => {
     const captured = captureDirectorySession(event, ctx);

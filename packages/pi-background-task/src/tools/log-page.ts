@@ -6,6 +6,7 @@ import { utf8ByteLength, utf8Prefix, utf8Suffix } from "pi-cosmic-core/text";
 import { BACKGROUND_LOG_BOUNDS as LOG_BOUNDS } from "../task/bounds.ts";
 import { skippedWithin } from "../task/log-buffer.ts";
 import { lastLines, logOutput } from "../task/log-text.ts";
+import { redactedLogOutput } from "../task/redaction.ts";
 import type {
   BackgroundLogEvent,
   BackgroundLogSlice,
@@ -166,8 +167,12 @@ export function pageLogSlice(
  * an exit notice repeats. Unlike a page, it keeps whole lines rather than whole events, so one large
  * event never crowds out the lines around it.
  */
+const boundedRecentOutput = (text: string): string =>
+  lineAlignedSuffix(lastLines(text, LOG_BOUNDS.recentOutputLines), LOG_BOUNDS.recentOutputBytes);
+
 export const recentOutput = (slice: BackgroundLogSlice): string =>
-  lineAlignedSuffix(
-    lastLines(combinedLogOutput(slice.events), LOG_BOUNDS.recentOutputLines),
-    LOG_BOUNDS.recentOutputBytes,
-  );
+  boundedRecentOutput(combinedLogOutput(slice.events));
+
+/** Notices, unlike explicit waits and log reads, must redact before taking the byte suffix. */
+export const recentNoticeOutput = (slice: BackgroundLogSlice): string =>
+  boundedRecentOutput(redactedLogOutput(slice.events, STDERR_LABEL));

@@ -29,6 +29,7 @@ import { renderHiddenPreviewExpandHint } from "../../preview/bordered-tool-call"
 import { hostObject } from "../../shared/untrusted-value";
 
 export function grepPreviewRenderers(cwd: string): PreviewRenderers {
+  const owner = captureCodePreviewSessionCapability();
   return {
     renderCall(args, theme) {
       const input = hostObject(args);
@@ -105,7 +106,7 @@ export function grepPreviewRenderers(cwd: string): PreviewRenderers {
         theme,
         render,
         invalidate,
-        captureCodePreviewSessionCapability(),
+        owner,
       );
       return withAgentNotes(preview, theme, expanded ? notice : undefined);
     },

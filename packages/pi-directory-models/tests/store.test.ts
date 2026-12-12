@@ -57,6 +57,23 @@ layer(nodeFilePlatformLayer)("directory model store", (it) => {
     }),
   );
 
+  it.effect("seeds only if the preference file is still missing", () =>
+    Effect.gen(function* () {
+      const { fs, store, identity } = yield* storeFixture;
+      const initial = directoryModelPreference(identity.canonicalCwd, "openai", "gpt", "high");
+      const seed = store.write(identity, initial, { ifUnchanged: undefined });
+
+      yield* fs.writeFileString(identity.preferencePath, "{}");
+      yield* seed;
+      expect(yield* fs.readFileString(identity.preferencePath)).toBe("{}");
+
+      const newer = directoryModelPreference(identity.canonicalCwd, "openai", "gpt", "medium");
+      yield* store.write(identity, newer);
+      yield* seed;
+      expect(yield* store.read(identity)).toMatchObject(newer);
+    }),
+  );
+
   it.effect("decodes the thinking level apart from the fields a preference requires", () =>
     Effect.gen(function* () {
       const { fs, store, identity } = yield* storeFixture;

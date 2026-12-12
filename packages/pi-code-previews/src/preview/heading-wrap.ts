@@ -66,7 +66,7 @@ const ARROWS: ReadonlySet<string> = new Set(["→", "←"]);
  * Each fact after a ` · ` separator is one atom led by the separator, and a lone `→` or `←` leads
  * the word after it, so no row ends with either.
  */
-function atoms(text: string): Atom[] {
+function atoms(text: string, command: boolean): Atom[] {
   const result: Atom[] = [];
   let current: Atom = { items: [], spaced: false };
   const finish = (next: boolean) => {
@@ -77,15 +77,20 @@ function atoms(text: string): Atom[] {
   };
   const all = items(text);
   for (const [index, item] of all.entries()) {
+    const next = all[index + 1];
     if (item.text === " ") {
-      finish(true);
+      if (command) {
+        // Spaces are input. Break after a single separator, keeping runs like 'a    b' together.
+        current.items.push(item);
+        if (all[index - 1]?.text !== " " && next?.text !== " ") finish(false);
+      } else finish(true);
       continue;
     }
     current.items.push(item);
-    const next = all[index + 1];
     if (item.text === "/" && next !== undefined && next.text !== " ") finish(false);
   }
   finish(false);
+  if (command) return result;
   const joined: Atom[] = [];
   // Facts after the first ` · ` stay whole, each led by its separator.
   let facts = false;
@@ -156,13 +161,23 @@ const factWidth = (all: readonly Atom[], start: number): number => {
  * the tag never cuts the heading.
  */
 export function wrapPreviewHeading(text: string, width: number, firstRowReserve = 0): string[] {
+  return wrapRows(text, width, firstRowReserve, false);
+}
+
+/** Wrap a styled shell command with the heading's hanging indent, without normalizing spaces. */
+export function wrapCommandLine(text: string, width: number, firstRowReserve = 0): string[] {
+  return wrapRows(text, width, firstRowReserve, true);
+}
+
+function wrapRows(
+  text: string,
+  width: number,
+  firstRowReserve: number,
+  command: boolean,
+): string[] {
   if (width <= 0) return [];
   const reserve = Math.max(0, Math.min(firstRowReserve, width - HANG.length * 4));
   if (visibleWidth(text) <= width - reserve) return [text];
-  return wrapRows(text, width, reserve);
-}
-
-function wrapRows(text: string, width: number, reserve: number): string[] {
   const hang = width > HANG.length * 4 ? HANG : "";
   const rows: Item[][] = [[]];
   let used = 0;
@@ -181,7 +196,7 @@ function wrapRows(text: string, width: number, reserve: number): string[] {
     row.push(item);
     used += item.width;
   };
-  const all = Arr.flatMap(atoms(text), (atom) => nameParts(atom, width - hang.length));
+  const all = Arr.flatMap(atoms(text, command), (atom) => nameParts(atom, width - hang.length));
   for (const [index, atom] of all.entries()) {
     const gap = atom.spaced && used > 0 ? 1 : 0;
     const size = atomWidth(atom);

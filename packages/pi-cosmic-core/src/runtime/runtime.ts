@@ -1,21 +1,22 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import * as Arr from "effect/Array";
 import * as ByteSize from "effect/ByteSize";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import type * as Fiber from "effect/Fiber";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import type * as Types from "effect/Types";
 import { invokeHostCallback } from "../host-session.ts";
 import { PiApi } from "./pi-api.ts";
 
 export const piHostLoggerLayer = Logger.layer([Logger.tracerLogger]);
-
-const discardLogger = Logger.make<unknown, void>(() => {});
 
 interface PiHostLogTarget {
   readonly agentDirectory: () => string;
@@ -36,8 +37,9 @@ const rotateHostLog = Effect.fn("PiHostLogger.rotate")(
   (effect) => Effect.ignoreCause(effect),
 );
 
-const makePiHostFileLogger = Effect.fn("PiHostLogger.make")(
-  function* (target: PiHostLogTarget) {
+const writeHostLogs = Effect.fn("PiHostLogger.write")(
+  function* (target: PiHostLogTarget, lines: Queue.Dequeue<string, Cause.Done>) {
+    yield* Queue.peek(lines);
     const path = yield* Path.Path;
     const fs = yield* FileSystem.FileSystem;
     const agentDirectory = yield* Effect.try(target.agentDirectory);
@@ -45,10 +47,28 @@ const makePiHostFileLogger = Effect.fn("PiHostLogger.make")(
     yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
     const logPath = path.join(directory, `${target.packageName}.jsonl`);
     yield* rotateHostLog(fs, logPath);
-    return yield* Logger.formatJson.pipe(Logger.toFile(logPath, { mode: 0o600 }));
+    const file = yield* fs.open(logPath, { flag: "a+", mode: 0o600 });
+    const encoder = new TextEncoder();
+    while (true) {
+      const batch = yield* Queue.takeAll(lines);
+      yield* file.writeAll(encoder.encode(`${Arr.join(batch, "\n")}\n`)).pipe(Effect.ignore);
+    }
   },
-  Effect.catchCause(() => Effect.succeed(discardLogger)),
+  (effect) => effect.pipe(Effect.scoped, Effect.ignoreCause),
 );
+
+const makePiHostFileLogger = Effect.fn("PiHostLogger.make")(function* (target: PiHostLogTarget) {
+  const lines = yield* Queue.unbounded<string, Cause.Done>();
+  const writer = yield* writeHostLogs(target, lines).pipe(
+    Effect.ensuring(Queue.shutdown(lines)),
+    Effect.forkScoped,
+  );
+  // End admission and drain before the scope can interrupt the writer, even during first open.
+  yield* Effect.addFinalizer(() => Queue.end(lines).pipe(Effect.andThen(Fiber.await(writer))));
+  return Logger.map(Logger.formatJson, (line) => {
+    Queue.offerUnsafe(lines, line);
+  });
+});
 
 export const piHostFileLoggerLayer = (target: PiHostLogTarget): Layer.Layer<never> =>
   Logger.layer([Logger.tracerLogger, makePiHostFileLogger(target)]).pipe(

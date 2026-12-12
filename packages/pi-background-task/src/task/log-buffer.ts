@@ -148,8 +148,8 @@ export class LogBuffer {
   // `discardedThroughEarliest` as it was when each recent evicted cursor left.
   private ledger: DiscardLedger | undefined;
   private ledgerCursors = LEDGER_MAX_CURSORS;
-  // Each stream's newest evicted output ended a line, so its oldest retained output starts one.
-  private readonly evictedEndsLine: Record<BackgroundLogStream, boolean> = {
+  // A display slice may begin anywhere, including after eviction or a gap in either stream.
+  private readonly startsLine: Record<BackgroundLogStream, boolean> = {
     stdout: true,
     stderr: true,
   };
@@ -222,9 +222,11 @@ export class LogBuffer {
           text: ownedText(piece),
           timestamp,
           bytes,
+          ...(this.startsLine[stream] && this.nextCursor > 1 && { startsLine: true as const }),
           ...(this.pendingDroppedBytes > 0 && { droppedBefore: this.pendingDroppedBytes }),
         }),
       );
+      this.startsLine[stream] = Fn.pipe(piece, Str.endsWith("\n"));
       this.pendingDroppedBytes = 0;
       this.bytes += bytes;
       this.nextCursor += 1;
@@ -271,6 +273,8 @@ export class LogBuffer {
     if (droppedBytes > 0) {
       this.droppedBytes += droppedBytes;
       this.pendingDroppedBytes += droppedBytes;
+      // Lost output may have held either stream's text.
+      this.startsLine.stdout = this.startsLine.stderr = false;
     }
     return this;
   }
@@ -288,9 +292,6 @@ export class LogBuffer {
       first.cursor,
       this.discardedThroughEarliest,
     );
-    // Lost output may have held either stream's text, so neither is known to end a line.
-    if (first.droppedBefore) this.evictedEndsLine.stdout = this.evictedEndsLine.stderr = false;
-    this.evictedEndsLine[first.stream] = Fn.pipe(first.text, Str.endsWith("\n"));
     if (this.start > COMPACTION_MIN_DEAD_EVENTS && this.start * 2 > this.store.length) {
       this.store = this.store.slice(this.start);
       this.start = 0;
@@ -388,7 +389,7 @@ export class LogBuffer {
     for (let index = this.start; index < this.store.length; index += 1) {
       const event = this.store[index];
       if (!event) continue;
-      if (!seen[event.stream] && !this.evictedEndsLine[event.stream]) return false;
+      if (!seen[event.stream] && event.cursor > 1 && !event.startsLine) return false;
       seen[event.stream] = true;
       if (indexOfFrom(event.text, "\n", 0) >= 0) return true;
     }
@@ -409,7 +410,10 @@ export class LogBuffer {
     const text = Fn.pipe(event.text, Str.slice(offset));
     const { cursor, stream, timestamp } = event;
     const bytes = utf8ByteLength(text);
-    return [Object.freeze({ cursor, stream, text, timestamp, bytes }), ...rest];
+    return [
+      Object.freeze({ cursor, stream, text, timestamp, bytes, startsLine: true as const }),
+      ...rest,
+    ];
   }
 
   private range(from: number): BackgroundLogEvent[] {

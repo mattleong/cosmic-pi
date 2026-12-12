@@ -9,13 +9,14 @@ import {
   spinnerFrameAt,
   type ManagerStatusColor,
 } from "../manager/chrome.ts";
+import { paintFacts } from "../tool/presentation.ts";
 import { activityAttentionLabels, needsYou } from "./attention.ts";
 import { activityPath, isFinished, type ActivityRow } from "./model.ts";
 import {
   activeWorkLabels,
   addGroupSummaries,
-  emptyGroupSummary,
   endedWorkLabels,
+  summarizeGroup,
   type GroupSummary,
 } from "./group-summary.ts";
 import {
@@ -84,22 +85,23 @@ const widgetGroupLine = (summary: GroupSummary, width: number, hidden: number): 
   );
 };
 
-const overflowLine = (
+const overflowSummary = (
   sections: readonly ActivityWidgetSection[],
-  width: number,
-  style: (text: string) => string,
-): string => {
-  const total = Arr.reduce(
-    Arr.map(sections, ({ heading }) => heading.summary),
-    emptyGroupSummary,
-    addGroupSummaries,
+  foldedFailures: readonly ActivityRow[],
+  shownInput: readonly ActivityRow[],
+): GroupSummary => {
+  const total = Arr.reduce(sections, summarizeGroup(foldedFailures), (summary, section) =>
+    addGroupSummaries(summary, section.heading.summary),
   );
-  const hidden = Arr.reduce(
-    sections,
-    0,
-    (subtotal, section) => subtotal + section.entries.length + section.omittedRows,
-  );
-  return style(widgetGroupLine(total, width, hidden));
+  // In overflow no members fit, so the input heading accounts for every user wait.
+  return shownInput.length
+    ? {
+        ...total,
+        items: total.items - total.attention.user,
+        awaited: total.awaited - Arr.countBy(shownInput, (row) => row.awaited === true),
+        attention: { ...total.attention, user: 0 },
+      }
+    : total;
 };
 
 const sectionLines = (
@@ -164,12 +166,8 @@ export function renderActivityWidget(
   if (width <= 0 || maxRows <= 0) return [];
   const rows = widgetRows(published, options.inputDockVisible);
   const urgent = needsYou(rows);
-  const failures = failureLine(
-    hiddenWidgetFailures(rows, options.now, options.inspected),
-    width,
-    options,
-  );
-  const reserved = Number(failures !== undefined);
+  const failures = hiddenWidgetFailures(rows, options.now, options.inspected);
+  const reserved = Number(failures.length > 0);
   let sections = activityWidgetSections(rows, maxRows, { ...options, reserved });
   // Waiting rows the checklist already shows need no heading; only the unseen ones do.
   const unseen = () => {
@@ -181,16 +179,28 @@ export function renderActivityWidget(
     sections = activityWidgetSections(rows, maxRows, { ...options, reserved: reserved + 1 });
     waiting = unseen();
   }
-  const style = (text: string) => paint(options, "muted", text);
+  const style = (text: string) => (options.theme ? paintFacts(options.theme, text, "muted") : text);
   const lines: string[] = [];
   const heading = needsYouLine(rows, waiting, width, options);
-  if (heading) lines.push(heading);
-  if (sections.length > maxRows - lines.length - reserved)
-    return [overflowLine(sections, width, style)];
-  for (const section of sections) lines.push(...sectionLines(section, width, options, style));
+  const overflow = sections.length + Number(heading !== undefined) + reserved > maxRows;
+  // One row must stand in for all sections. If necessary fold input, then failures, into it.
+  const showHeading = heading !== undefined && maxRows > reserved + 1;
+  if (showHeading) lines.push(heading);
+  const foldFailures = overflow && maxRows === 1;
+  if (overflow) {
+    const summary = overflowSummary(
+      sections,
+      foldFailures ? failures : [],
+      showHeading ? waiting : [],
+    );
+    if (summary.items) lines.push(style(widgetGroupLine(summary, width, summary.items)));
+  } else {
+    for (const section of sections) lines.push(...sectionLines(section, width, options, style));
+  }
   const starting = options.starting ?? 0;
-  if (!lines.length && starting > 0)
+  if (!lines.length && starting > 0 && maxRows > reserved)
     lines.push(style(`Subagents ${activityStartupGlyph(rows, starting, options.now)}`));
-  if (failures) lines.push(failures);
+  const failure = foldFailures ? undefined : failureLine(failures, width, options);
+  if (failure) lines.push(failure);
   return Arr.map(lines.slice(0, maxRows), (line) => clipToWidth(line, width, ""));
 }

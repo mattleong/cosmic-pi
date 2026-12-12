@@ -9,6 +9,7 @@ import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 import { exitStatusMeaning } from "pi-code-previews";
 import { findOrUndefined } from "pi-cosmic-core/array";
+import { formatBytes } from "pi-cosmic-core/display";
 import {
   ACTIVITY_HOST,
   ACTIVITY_LIMITS,
@@ -24,6 +25,12 @@ import {
 import { taskProjectionBridge } from "../src/boundary/host-ui.ts";
 import { LogBuffer } from "../src/task/log-buffer.ts";
 import type { BackgroundTaskView } from "../src/task/model.ts";
+import {
+  enforceRetainedLogBudget,
+  logFields,
+  registryProjection,
+  taskRecord,
+} from "../src/task/registry.ts";
 import { TerminalTextNormalizer } from "../src/task/terminal-text.ts";
 import { taskStatus } from "./support/task-service-double.ts";
 
@@ -96,6 +103,33 @@ describe("background task activity provider", () => {
     expect(JSON.stringify(finished)).not.toContain("tick 18");
   });
 
+  it("refreshes followed output as another task evicts it without advancing its cursor", () => {
+    const quiet = taskRecord(taskStatus({ id: "quiet", state: "running" }));
+    const writer = taskRecord(taskStatus({ id: "writer", state: "running" }));
+    const tasks = new Map([
+      [quiet.snapshot.id, quiet],
+      [writer.snapshot.id, writer],
+    ]);
+    quiet.logs.append("stdout", "one\n", 1, 16_000).append("stdout", "two\n", 2, 16_000);
+    quiet.snapshot = { ...quiet.snapshot, ...logFields(quiet.logs) };
+    const budget = quiet.logs.chargedBytes;
+    const revision = () =>
+      findOrUndefined(
+        backgroundTaskActivityItems(registryProjection(tasks)),
+        (item) => item.id === quiet.snapshot.id,
+      )!.revision;
+    for (const time of [3, 4]) {
+      const before = revision();
+      writer.logs.append("stdout", "log\n", time, budget);
+      writer.snapshot = { ...writer.snapshot, ...logFields(writer.logs) };
+      enforceRetainedLogBudget(tasks, budget);
+      expect(quiet.snapshot.logCursor).toBe(2);
+      expect(revision()).not.toBe(before);
+    }
+    const detail = backgroundTaskActivityDetail(registryProjection(tasks), quiet.snapshot.id);
+    expect(detail?.sections[0]?.body).toContain(formatBytes(8));
+  });
+
   it("separates streams mid-line but joins fragments within each stream", () => {
     const logs = new LogBuffer()
       .append("stdout", "building", 1, 16_000)
@@ -145,6 +179,35 @@ describe("background task activity provider", () => {
     const detail = detailText(backgroundTaskActivityDetail(projection, "task"));
     expect(detail).not.toContain(secret);
     expect(detail).toContain("server ready\nusing Bearer");
+  });
+
+  it("never publishes a credential suffix when the key falls outside a display window", () => {
+    const logs = new LogBuffer().append("stdout", "password=", 1, 64_000);
+    const chunk = Fn.pipe("HIDDEN_SUFFIX", Str.repeat(80));
+    for (let time = 2; time < 30; time++) {
+      logs.append("stdout", chunk, time, 64_000);
+      const projection = { tasks: [{ ...task, logs: logs.events }] };
+      expect(backgroundTaskActivityItems(projection)[0]?.summary).not.toContain("HIDDEN_SUFFIX");
+      expect(detailText(backgroundTaskActivityDetail(projection, task.id))).not.toContain(
+        "HIDDEN_SUFFIX",
+      );
+    }
+  });
+
+  it("redacts interleaved stream fragments, recovering after lost output at a newline", () => {
+    const logs = new LogBuffer()
+      .append("stdout", "pass", 1, 16_000)
+      .append("stderr", "checking\n", 2, 16_000)
+      .append("stdout", "word=HIDDEN_SPLIT\n", 3, 16_000)
+      .addDropped(150)
+      .append("stderr", "HIDDEN_PARTIAL\nready\n", 4, 16_000)
+      .append("stdout", "HIDDEN_OTHER_STREAM\n", 5, 16_000);
+    const projection = { tasks: [{ ...task, logs: logs.events }] };
+    const detail = detailText(backgroundTaskActivityDetail(projection, task.id));
+    expect(detail).toContain("ready");
+    expect(detail).toContain("checking");
+    expect(detail).not.toContain("HIDDEN");
+    expect(backgroundTaskActivityItems(projection)[0]?.summary).not.toContain("HIDDEN");
   });
 
   it("explains how a finished task ended, with its redacted failure cause", () => {

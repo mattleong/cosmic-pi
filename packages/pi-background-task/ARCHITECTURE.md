@@ -84,7 +84,7 @@ life of the retained registry.
 
 - Metadata is normalized and bounded before IDs, monitors, or processes are allocated, including
   calls that bypass the tool schema. Only the monitor receives the full command; task snapshots,
-  results, and UI hold a clipped display copy.
+  results, and UI hold a credential-redacted, clipped display copy.
 - Stop requests retain active capacity until exit is confirmed. A termination failure leaves a
   task `stopping`; `stopAll` stops every captured task concurrently before reporting aggregate
   failures. A stop or timeout that follows leader exit does not replace the command's outcome.
@@ -97,6 +97,9 @@ life of the retained registry.
   so reads, waits, and Activity share each event's text as stored and retained budgets
   count only that text. Events are split to a bounded size, and reads select whole events, so
   cursors page without skipping output.
+- Activity, persisted notices, and failure causes redact recognized credentials before display cuts.
+  Each stream tracks line starts so that a partial line after eviction, loss or a display cut cannot
+  expose a credential suffix. Explicit log reads and waits still return the normalized output.
 - Retained budgets charge a per-event overhead, and evicted events are released at once. Each
   event owns a copy of its text, so keeping part of a large write never keeps the whole write
   alive outside the budget. Ingress has its own per-task bound outside those budgets, as does the

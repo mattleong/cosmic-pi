@@ -35,6 +35,8 @@ export interface BackgroundLogEvent {
   readonly text: string;
   readonly timestamp: number;
   readonly bytes: number;
+  /** Its stream was at a line boundary, even if the preceding event is no longer available. */
+  readonly startsLine?: true;
   /** Bytes of output lost just before this event, which never reached the buffer. */
   readonly droppedBefore?: number;
 }

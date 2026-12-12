@@ -17,7 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import { logOutput } from "../task/log-text.ts";
+import { redactedLogOutput } from "../task/redaction.ts";
 import {
   isActiveTaskState,
   sortTasksByActivity,
@@ -60,7 +60,7 @@ const LATEST_LINE_EVENTS = 8;
 /** The last line a live task printed, so its widget row shows progress rather than a timer. */
 const latestOutputLine = (task: BackgroundTaskView): string | undefined => {
   if (!isActiveTaskState(task.state)) return undefined;
-  const text = logOutput(task.logs.slice(-LATEST_LINE_EVENTS));
+  const text = redactedLogOutput(task.logs.slice(-LATEST_LINE_EVENTS));
   const line = Arr.findLast(Str.split(text, "\n"), (part) => Str.isNonEmpty(Str.trim(part)));
   return Option.isSome(line) ? bounded(sanitizeTerminalLine(line.value), 200) : undefined;
 };
@@ -77,7 +77,8 @@ export function backgroundTaskActivityItems(
         kind: "command",
         title,
         status: ACTIVITY_STATUS[task.state],
-        revision: `${task.startedAt}:${task.state}:${task.logCursor}`,
+        // The shared budget can evict output without advancing this task's cursor.
+        revision: `${task.startedAt}:${task.state}:${task.logCursor}:${task.droppedLogBytes}`,
         // A failure leads with its cause and live work with its latest output, so the widget
         // can say why or how far without opening it.
         summary: firstFailure(task) ?? latestOutputLine(task) ?? taskStateLabel(task.state),
@@ -139,14 +140,14 @@ const clockTime = (epochMilliseconds: number, now: number): string =>
 const OUTPUT_CHARS = 12_000;
 
 const logTail = (task: BackgroundTaskView): string => {
-  // Select only the events the tail can need, then count inserted stream breaks in the cut.
+  // Include context for the oldest line in the tail. Longer partial lines are withheld.
   let start = task.logs.length;
-  let remaining = OUTPUT_CHARS;
+  let remaining = 2 * OUTPUT_CHARS;
   while (start > 0 && remaining > 0) {
     start -= 1;
     remaining -= task.logs[start]?.text.length ?? 0;
   }
-  return safeTextSuffix(logOutput(task.logs.slice(start)), OUTPUT_CHARS);
+  return safeTextSuffix(redactedLogOutput(task.logs.slice(start)), OUTPUT_CHARS);
 };
 
 /** What went wrong, in the same words the task's transcript row uses. */
@@ -165,14 +166,14 @@ export function backgroundTaskActivityDetail(
   if (!task) return undefined;
   const failure = failureSummary(task);
   const output = logTail(task);
-  const dropped = task.droppedLogBytes > 0 ? `${formatBytes(task.droppedLogBytes)} not kept` : "";
+  const dropped = task.droppedLogBytes > 0 ? formatBytes(task.droppedLogBytes) : "";
   const exit = exitField(task);
   return {
     sections: [
       ...(failure ? [{ body: failure }] : []),
       {
-        title: dropped ? `Output · earlier ${dropped}` : "Output",
-        body: output ? bounded(output, OUTPUT_CHARS) : "No output yet",
+        title: output && dropped ? `Output · earlier ${dropped} not kept` : "Output",
+        body: output || (dropped ? `All output discarded (${dropped})` : "No output yet"),
       },
       { title: "Command", body: bounded(task.command, 2_000) },
     ],
@@ -187,9 +188,7 @@ export function backgroundTaskActivityDetail(
       // A working directory reads home-relative, never absolute under home.
       { label: "Directory", value: bounded(formatDisplayPath(task.cwd, ""), 1_000) },
       { label: "Log cursor", value: String(task.logCursor) },
-      ...(task.droppedLogBytes > 0
-        ? [{ label: "Dropped", value: formatBytes(task.droppedLogBytes) }]
-        : []),
+      ...(dropped ? [{ label: "Dropped", value: dropped }] : []),
       ...(task.error ? [{ label: "Error", value: bounded(task.error, 1_000) }] : []),
     ],
   };

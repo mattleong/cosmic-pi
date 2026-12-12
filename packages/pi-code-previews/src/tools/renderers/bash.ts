@@ -23,7 +23,7 @@ import { renderResultPrelude } from "./shared/result-prelude";
 import type { PreviewRenderers } from "./shared/types";
 import { renderHiddenPreviewExpandHint } from "../../preview/bordered-tool-call";
 import { previewIssuesSlot } from "../../preview/preview-issues";
-import { takeHeadingRoom, wrapPreviewHeading } from "../../preview/heading-wrap";
+import { takeHeadingRoom, wrapCommandLine } from "../../preview/heading-wrap";
 
 function shouldHideBashResult(args: HostObject | undefined): boolean {
   return shouldHideShellResultByCommand(
@@ -69,8 +69,8 @@ function commandHeading(lines: readonly string[]): Component {
       const hang = width > COMMAND_HANG.length * 4 ? COMMAND_HANG : "";
       const rows = Arr.flatMap(lines, (line, index) =>
         index === 0
-          ? wrapPreviewHeading(line, width, reserve)
-          : Arr.map(wrapPreviewHeading(line, width - hang.length), (row) => `${hang}${row}`),
+          ? wrapCommandLine(line, width, reserve)
+          : Arr.map(wrapCommandLine(line, width - hang.length), (row) => `${hang}${row}`),
       );
       cached = { width, reserve, rows };
       return rows;

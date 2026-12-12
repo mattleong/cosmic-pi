@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
+import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 import { endElide } from "pi-code-previews";
 import { clipText } from "pi-cosmic-core/display";
@@ -79,11 +80,12 @@ export const shortDisplayDirectory = (cwd: string): string => {
 const idCharacters = (sessionId: string): string =>
   Fn.pipe(sanitizeTerminalLine(sessionId), Str.replaceAll(/[^0-9A-Za-z]/gu, ""));
 
+const idSuffix = (characters: string, length: number): string =>
+  `#${Fn.pipe(characters, Str.slice(Math.max(0, characters.length - length)))}`;
+
 /** The end of a session id, where UUIDv7's random bits make ids differ: `#9038`. */
-export const shortSessionId = (sessionId: string, length = SHORT_ID_CHARS): string => {
-  const characters = idCharacters(sessionId);
-  return `#${Fn.pipe(characters, Str.slice(Math.max(0, characters.length - length)))}`;
-};
+export const shortSessionId = (sessionId: string, length = SHORT_ID_CHARS): string =>
+  idSuffix(idCharacters(sessionId), length);
 
 /** How a heading names a session: its name, else its directory, else a short id. */
 export const sessionSubject = (session: SessionIdentity): string => {
@@ -152,11 +154,12 @@ export const knownAddresseeSubject = (
   return known === undefined ? addresseeSubject(to) : sessionSubject(known);
 };
 
-const uniqueSuffixLength = (ids: ReadonlyArray<string>): number => {
-  const longest = Math.max(SHORT_ID_CHARS, ...Arr.map(ids, (id) => idCharacters(id).length));
+// Duplicate ids share a suffix: no extra characters can distinguish them.
+const uniqueSuffixLength = (groupIds: ReadonlyArray<string>): number => {
+  const ids = [...new Set(groupIds)];
+  const longest = Math.max(SHORT_ID_CHARS, ...Arr.map(ids, (id) => id.length));
   for (let length = SHORT_ID_CHARS; length < longest; length++)
-    if (new Set(Arr.map(ids, (id) => shortSessionId(id, length))).size === ids.length)
-      return length;
+    if (new Set(Arr.map(ids, Str.slice(-length))).size === ids.length) return length;
   return longest;
 };
 
@@ -170,15 +173,18 @@ export const distinctSessionLabels = (
   subjectWidth?: number,
 ): ReadonlyArray<string> => {
   const entries = Arr.map(sessions, (session) => ({
-    id: session.sessionId,
+    id: idCharacters(session.sessionId),
     subject:
       subjectWidth === undefined
         ? sessionSubject(session)
         : endElide(sessionSubject(session), subjectWidth),
   }));
   const groups = Arr.groupBy(entries, (entry) => Str.toLowerCase(entry.subject));
+  const lengths = Rec.map(groups, (group) =>
+    group.length < 2 ? undefined : uniqueSuffixLength(Arr.map(group, (entry) => entry.id)),
+  );
   return Arr.map(entries, ({ id, subject }) => {
-    const ids = Arr.map(groups[Str.toLowerCase(subject)] ?? [], (entry) => entry.id);
-    return ids.length < 2 ? subject : `${subject} ${shortSessionId(id, uniqueSuffixLength(ids))}`;
+    const length = lengths[Str.toLowerCase(subject)];
+    return length === undefined ? subject : `${subject} ${idSuffix(id, length)}`;
   });
 };

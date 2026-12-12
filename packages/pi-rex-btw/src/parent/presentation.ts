@@ -15,6 +15,7 @@ import {
   type CompactIssue,
   type CompactSummaryProvider,
 } from "pi-code-previews";
+import { formatBytes } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { SUITE_STATUS_GLYPHS } from "pi-cosmic-ui/manager";
 import {
@@ -34,6 +35,7 @@ import {
 } from "./contract.ts";
 import {
   parentMessageCount,
+  READ_WINDOW_BYTES,
   type ConversationItem,
   type ParentConversation,
   type ToolUse,
@@ -44,6 +46,13 @@ export interface ParentToolArgs {
 }
 
 const ISSUES: Record<ParentReadFailure["failure"], CompactIssue> = {
+  windowLimit: {
+    severity: "error",
+    code: "parent_conversation:window_limit",
+    message: `No complete parent messages in the last ${formatBytes(READ_WINDOW_BYTES)}`,
+    detail:
+      "A single large entry can fill the read window. Asking for more messages won't extend it.",
+  },
   missing: {
     severity: "error",
     code: "parent_conversation:missing",

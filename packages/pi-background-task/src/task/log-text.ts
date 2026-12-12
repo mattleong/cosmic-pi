@@ -9,7 +9,10 @@ const indexAt = indexOfFrom;
 const lastIndexAt = lastIndexOfFrom;
 
 /** Join fragments in arrival order. Only the tool's combined output labels stderr. */
-export function logOutput(events: readonly BackgroundLogEvent[], stderrLabel = ""): string {
+export function logOutput(
+  events: ReadonlyArray<Pick<BackgroundLogEvent, "text" | "stream">>,
+  stderrLabel = "",
+): string {
   const chunks: string[] = [];
   let unfinished: BackgroundLogStream | undefined;
   for (const { stream, text } of events) {

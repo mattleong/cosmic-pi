@@ -1,9 +1,10 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { AgentDirectory } from "pi-cosmic-core/platform/agent-directory";
-import { JsonDocumentStore } from "pi-cosmic-core/platform/json-document";
+import { JsonDocumentStore, type JsonObject } from "pi-cosmic-core/platform/json-document";
 import { nodeFsPromises } from "pi-cosmic-core/platform/node-builtins";
 import { preferenceFilename } from "./path-key.ts";
 import {
@@ -67,18 +68,40 @@ export class DirectoryModelStore extends Context.Service<DirectoryModelStore>()(
           Effect.mapError(storeError("invalid")),
         );
         if (preference.cwd !== identity.canonicalCwd) return yield* storeError("foreign")();
-        return preference;
+        return { ...preference, document: raw };
       });
 
       const write = Effect.fn("DirectoryModelStore.write")(
-        function* (identity: DirectoryIdentity, preference: DirectoryModelPreference) {
+        function* (
+          identity: DirectoryIdentity,
+          preference: DirectoryModelPreference,
+          condition?: { readonly ifUnchanged: JsonObject | undefined },
+        ) {
           const document = yield* Schema.encodeEffect(DirectoryModelPreferenceSchema)(preference);
-          yield* documents.writeObject(identity.preferencePath, document);
+          const path = identity.preferencePath;
+          if (!condition) return yield* documents.writeObject(path, document);
+          return yield* documents.modifyObject(path, (current) =>
+            Effect.gen(function* () {
+              // modifyObject supplies {} for a missing file, so check existence under its lock.
+              const unchanged =
+                condition.ifUnchanged === undefined
+                  ? !(yield* documents.exists(path))
+                  : Equal.equals(current, condition.ifUnchanged);
+              return { document, write: unchanged, value: undefined };
+            }),
+          );
         },
         Effect.mapError(storeError("unwritable")),
       );
 
-      return { identify, read, write };
+      const forget = (identity: DirectoryIdentity, document: JsonObject) =>
+        document["cwd"] !== identity.canonicalCwd
+          ? Effect.fail(storeError("foreign")())
+          : documents
+              .removeObjectIfUnchanged(identity.preferencePath, document)
+              .pipe(Effect.mapError(storeError("unwritable")));
+
+      return { identify, read, write, forget };
     }),
   },
 ) {}

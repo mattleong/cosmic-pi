@@ -25,6 +25,7 @@ import {
   isProjectTrusted,
   notifyAtHostBoundary,
 } from "pi-cosmic-core/host-session";
+import { synchronousNow } from "pi-cosmic-core/platform/native-clock";
 import { makePiManagedRuntime } from "pi-cosmic-core/runtime";
 import { makePiSessionRuntimeSlot } from "pi-cosmic-core/runtime/session-runtime";
 import { failureMessage } from "pi-cosmic-core/message-text";
@@ -136,6 +137,7 @@ export function betterOpenAIWithDependencies(
     : `Better OpenAI's pi-ai ${versions.projection} doesn't match Pi's ${versions.host}`;
   let recordFastInjection = ignoreFastInjection;
   let currentContext: MutableRef.MutableRef<ExtensionContext> | undefined;
+  let clearImageProgress: ((ctx: ExtensionContext) => void) | undefined;
   const updateContext = (ctx: ExtensionContext) => {
     if (currentContext) MutableRef.set(currentContext, ctx);
   };
@@ -167,7 +169,10 @@ export function betterOpenAIWithDependencies(
     const fast = cosmicUi.isVisible("openai.fast")
       ? fastModeFooterPrimitive(ctx, MutableRef.get(fastProjection))
       : undefined;
-    const usage = isUsageVisible() ? openAIUsageFooterPrimitive(ctx, cfg, projection) : undefined;
+    const now = synchronousNow();
+    const usage = isUsageVisible()
+      ? openAIUsageFooterPrimitive(ctx, cfg, projection, now)
+      : undefined;
     if (hasTerminalUI(ctx) && cosmicUi.installed) {
       if (fast) cosmicUi.upsert(fast);
       else cosmicUi.remove("openai.fast");
@@ -180,7 +185,7 @@ export function betterOpenAIWithDependencies(
         ? undefined
         : joinInline([
             fast ? statusSegment(ctx, MutableRef.get(fastProjection)) : undefined,
-            usage ? openAIUsageStatusText(ctx, cfg, projection) : undefined,
+            usage ? openAIUsageStatusText(ctx, cfg, projection, now) : undefined,
           ]) || undefined,
     );
   };
@@ -248,7 +253,7 @@ export function betterOpenAIWithDependencies(
       recordFastInjection = injectionIngress;
       noteImageCwd({ cwd });
       const isCurrent = () => MutableRef.get(publicationOwner) && slot.isCurrent(token);
-      registerOpenAIImage(pi, command, runWhen(isCurrent), updateContext, {
+      clearImageProgress = registerOpenAIImage(pi, command, runWhen(isCurrent), updateContext, {
         noteCwd: noteImageCwd,
         scheduleAnimation: (intervalMs, tick) =>
           isCurrent() ? scheduler.schedule(intervalMs, tick) : undefined,
@@ -264,6 +269,8 @@ export function betterOpenAIWithDependencies(
     onDeactivated: ({ context, publicationOwner }) => {
       MutableRef.set(publicationOwner, false);
       if (currentContext === context) {
+        clearImageProgress?.(MutableRef.get(context));
+        clearImageProgress = undefined;
         setStatus(MutableRef.get(context), undefined);
         currentContext = undefined;
       }

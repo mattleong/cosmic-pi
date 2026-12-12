@@ -3,7 +3,7 @@ import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import { TRANSCRIPT_REPLY_OVERSIZED, type BackendTranscriptEvent } from "../backend/model.ts";
+import { TRANSCRIPT_REPLY_OVERSIZED } from "../backend/model.ts";
 import {
   readSessionEntries,
   sessionEntriesReply,
@@ -25,6 +25,7 @@ export type SubagentTranscriptEvent =
       readonly live: boolean;
     }
   | { readonly type: "event"; readonly value: Schema.Json }
+  | { readonly type: "queue_cleared" }
   | { readonly type: "gap" };
 
 export type SubagentTranscriptListener = (event: SubagentTranscriptEvent) => void;
@@ -61,23 +62,34 @@ export function transcriptOperations(dependencies: Pick<RunContext, "requireReco
       tell({ type: "snapshot", messages: transcriptMessages(saved, undefined), live: false });
       return;
     }
-    const forward =
-      (history: typeof saved) =>
-      (event: BackendTranscriptEvent): void => {
-        if (event.type !== "entries") return tell(event);
-        const reply = sessionEntriesReply(event.data);
-        tell({
-          type: "snapshot",
-          messages: transcriptMessages([...history, ...reply.entries], reply.leafId),
-          live: true,
-        });
-      };
+    const watch = (cursor: string | undefined, entries: typeof saved) => {
+      let history = entries;
+      return transcript
+        .watch(cursor, (event) => {
+          if (event.type !== "entries") return tell(event);
+          const reply = sessionEntriesReply(event.data);
+          tell({
+            type: "snapshot",
+            messages: transcriptMessages([...history, ...reply.entries], reply.leafId),
+            live: true,
+          });
+        })
+        .pipe(
+          // The backend retains the listener (even on failure, in its scope finalizer). Only
+          // the initial RPC needs the file's entries, never the live events or a cursor retry.
+          Effect.ensuring(
+            Effect.sync(() => {
+              history = [];
+            }),
+          ),
+        );
+    };
     const watchAfter = (
       history: typeof saved,
       resnapshots: number,
     ): Effect.Effect<void, SubagentError, Scope.Scope> => {
       const cursor = history.at(-1)?.id;
-      return transcript.watch(cursor, forward(history)).pipe(
+      return watch(cursor, history).pipe(
         Effect.catch((error) => {
           // Entries too large for one reply are what the file holds by now, and everything would
           // be larger still, so the watch rereads the file and asks only past its new end.
@@ -96,7 +108,7 @@ export function transcriptOperations(dependencies: Pick<RunContext, "requireReco
           // request; the child then sends everything, unless a reply has already been too large.
           return cursor === undefined || resnapshots > 0
             ? Effect.fail(error)
-            : transcript.watch(undefined, forward([]));
+            : watch(undefined, []);
         }),
       );
     };

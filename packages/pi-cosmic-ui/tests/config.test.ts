@@ -189,6 +189,7 @@ describe("Cosmic UI config", () => {
       readObject: () => Effect.fail(failure),
       writeObject: () => Effect.fail(failure),
       modifyObject: () => Effect.fail(failure),
+      removeObjectIfUnchanged: () => Effect.fail(failure),
     };
     return Effect.gen(function* () {
       const config = yield* resolveConfig("/project", "/agent");

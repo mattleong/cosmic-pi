@@ -3,18 +3,20 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { nodeFsConstants, nodeFsPromises } from "pi-cosmic-core/platform/node-builtins";
-import { scanParentConversation, type ParentConversation } from "./transcript.ts";
+import {
+  ParentReadFailureReason,
+  READ_WINDOW_BYTES,
+  scanParentConversation,
+  type ParentConversation,
+} from "./transcript.ts";
 import type { ParentReference } from "../launch.ts";
 
-/** The end of the parent's session file one read examines; older entries need another tool. */
-const READ_WINDOW_BYTES = 16 * 1024 * 1024;
 const BLOCK_BYTES = 64 * 1024;
 
-/** Why the parent conversation couldn't be read: its file is gone, or it can't be read safely. */
 export class ParentTranscriptError extends Schema.TaggedError<
   ParentTranscriptError,
   { readonly brand: unique symbol }
->()("ParentTranscriptError", { reason: Schema.Literals(["missing", "unreadable"]) }) {}
+>()("ParentTranscriptError", { reason: ParentReadFailureReason }) {}
 
 const isMissing = Schema.is(Schema.Struct({ code: Schema.Literal("ENOENT") }));
 
@@ -54,10 +56,14 @@ const readWindow = Effect.fnUntraced(function* (
       if (bytesRead === 0) return scan.finish();
       offset += bytesRead;
     }
-    if (scan.readBlock(bytes, position === 0)) break;
+    if (scan.readBlock(bytes, position === 0)) return scan.finish();
     end = position;
   }
-  return scan.finish();
+  const conversation = scan.finish();
+  // Without reaching the branch root, a window full of one record or metadata can't prove emptiness.
+  if (start > 0 && conversation.items.length === 0)
+    return yield* ParentTranscriptError.make({ reason: "windowLimit" });
+  return conversation;
 });
 
 export interface ParentTranscriptContract {

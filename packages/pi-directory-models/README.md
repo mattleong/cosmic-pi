@@ -19,7 +19,13 @@ pi install "$PWD/packages/pi-directory-models"
 
 ## Usage
 
-There are no commands. Pick a model in a directory once and later fresh sessions there start with it, with a short notice such as `Using openai-codex/gpt-5.6-sol · thinking high, saved for this directory` when the restore changed anything. Resumed, forked, and reloaded sessions keep their own model. A directory without a preference records Pi's current model on its first fresh session.
+Pick a model in a directory once and later fresh sessions there start with it, with a short notice such as `Using openai-codex/gpt-5.6-sol · thinking high, saved for this directory` when the restore changed anything. Resumed, forked, and reloaded sessions keep their own model. A directory without a preference records Pi's current model on its first fresh session.
+
+- `/directory-models status` shows the canonical directory and compares its saved model and thinking level with the current session. It doesn't save or apply anything.
+- `/directory-models forget` asks before deleting just that directory's saved preference. It doesn't change the running session. The next model or thinking-level change, or a fresh session without an override, saves a preference again.
+- `/directory-models help` lists the commands.
+
+`forget` won't delete an invalid or linked file, a file for another directory, or a preference that changed while you were confirming. If it changed, check `/directory-models status` before trying again.
 
 ## Configuration
 

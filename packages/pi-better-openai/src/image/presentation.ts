@@ -15,6 +15,7 @@ import {
   expandedBody,
   expandedDetails,
   expandedFields,
+  expandedSection,
   expandedText,
   getTextContent,
   headingShowedSubject,
@@ -22,6 +23,7 @@ import {
   previewHeadingText,
   previewIssuesSlot,
   type ExpandedField,
+  type ToolCallCollapsedStyle,
 } from "pi-code-previews";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { formatBytes } from "pi-cosmic-core/display";
@@ -41,7 +43,7 @@ import {
   restatesImageFailure,
 } from "./compact-summary.ts";
 import { imageResultText } from "./result-text.ts";
-import type { CodexImageDetails, ToolParams } from "./types.ts";
+import { imageStageText, isImageStage, type CodexImageDetails, type ToolParams } from "./types.ts";
 
 const IMAGE_TITLE = "OpenAI image";
 
@@ -309,14 +311,23 @@ export function renderImageBody(
 }
 
 const imageResultRenderer =
-  (nested: boolean) =>
+  (expandedStyle?: ToolCallCollapsedStyle) =>
   <Details>(
     result: AgentToolResult<Details>,
     options: ToolRenderResultOptions,
     theme: Theme,
     context: ImageResultContext,
   ): Component => {
-    if (options.isPartial) return nested ? new Container() : new Text(toolRunningLine(theme), 0, 0);
+    const nested = expandedStyle !== undefined;
+    if (options.isPartial) {
+      // The compact heading already shows the stage alongside the prompt.
+      if (expandedStyle === "compact") return new Container();
+      const line = isImageStage(result.details)
+        ? toolStatusLine(theme, "running", imageStageText(result.details))
+        : toolRunningLine(theme);
+      const status = new Text(line, 0, 0);
+      return nested ? expandedSection(theme, undefined, status) : status;
+    }
     return renderImageBody(
       imageViewOf(result, context.cwd),
       { expanded: nested || options.expanded, isError: context.isError, nested },
@@ -324,6 +335,6 @@ const imageResultRenderer =
     );
   };
 
-export const renderImageResult = imageResultRenderer(false);
+export const renderImageResult = imageResultRenderer();
 
-export const renderImageContent = imageResultRenderer(true);
+export const renderImageContent = imageResultRenderer;

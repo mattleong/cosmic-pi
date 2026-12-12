@@ -30,6 +30,7 @@ import {
   generationFailure,
   prepareImageArguments,
   type CodexImageResult,
+  type ImageStage,
   type ToolParams,
 } from "./types.ts";
 
@@ -113,6 +114,8 @@ const customDirectory = (params: ToolParams, configured: Option.Option<string>) 
     : Option.getOrUndefined(Option.map(configured, Str.trim));
 };
 
+type ImageProgress = (stage: ImageStage) => void;
+
 interface OpenAIImageServiceOptions {
   readonly context: MutableRef.MutableRef<ExtensionContext>;
   readonly config: () => ResolvedConfig | undefined;
@@ -137,6 +140,7 @@ export class OpenAIImageService extends Context.Service<OpenAIImageService>()(
         rawParams: ToolParams,
         ctx: ExtensionContext,
         cfg: ResolvedConfig | undefined,
+        progress: ImageProgress | undefined,
       ) {
         const params = yield* prepareToolParams(rawParams);
         if (!cfg) return yield* fail("config", "Better OpenAI session has not started.");
@@ -170,6 +174,7 @@ export class OpenAIImageService extends Context.Service<OpenAIImageService>()(
             "Missing openai-codex OAuth credentials. Run /login openai-codex.",
           );
         const inputs = yield* readInputs(params.images, cwd);
+        progress?.("generating");
         const response = yield* http
           .requestJsonRawBytes(
             {
@@ -203,18 +208,21 @@ export class OpenAIImageService extends Context.Service<OpenAIImageService>()(
         const parsed = yield* parseImageSse(response.rawBody).pipe(
           Effect.withSpan("pi-better-openai.image.stream"),
         );
+        progress?.("validating");
         const validated = yield* validatedGeneratedImage(parsed, outputFormat).pipe(
           Effect.withSpan("pi-better-openai.image.convert"),
         );
-        const savedPath = saveTarget
-          ? yield* persistImage(
-              saveTarget.directory,
-              saveTarget.root,
-              validated.bytes,
-              validated.outputFormat,
-              validated.id,
-            ).pipe(Effect.withSpan("pi-better-openai.image.write"))
-          : undefined;
+        let savedPath: string | undefined;
+        if (saveTarget) {
+          progress?.("saving");
+          savedPath = yield* persistImage(
+            saveTarget.directory,
+            saveTarget.root,
+            validated.bytes,
+            validated.outputFormat,
+            validated.id,
+          ).pipe(Effect.withSpan("pi-better-openai.image.write"));
+        }
         const { bytes: _bytes, ...image } = validated;
         const result: CodexImageResult = {
           ...image,
@@ -226,12 +234,12 @@ export class OpenAIImageService extends Context.Service<OpenAIImageService>()(
         };
         return result;
       });
-      const safeGenerate = (params: ToolParams) =>
+      const safeGenerate = (params: ToolParams, progress?: ImageProgress) =>
         Effect.suspend(() => {
           const ctx = MutableRef.get(options.context);
           const cfg = options.config();
           const timeoutMs = cfg?.image.timeoutMs ?? DEFAULT_IMAGE_CONFIG.timeoutMs;
-          return generate(params, ctx, cfg).pipe(
+          return generate(params, ctx, cfg, progress).pipe(
             Effect.timeoutOrElse({
               duration: timeoutMs,
               orElse: () =>

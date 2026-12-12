@@ -20,6 +20,12 @@ export const ImageModelSchema = Schema.Literals(IMAGE_MODELS);
 export type ImageModel = typeof ImageModelSchema.Type;
 export const DEFAULT_IMAGE_MODEL: ImageModel = "gpt-image-2.5-sunburst";
 
+/** Live updates only; the settled receipt never carries a stage. */
+const ImageStageSchema = Schema.Literals(["generating", "validating", "saving"]);
+export type ImageStage = typeof ImageStageSchema.Type;
+export const isImageStage = Schema.is(ImageStageSchema);
+export const imageStageText = (stage: ImageStage) => `${Str.capitalize(stage)} image…`;
+
 export const MAX_IMAGE_INPUTS = 5;
 export const IMAGE_ACTIONS = ["auto", "generate", "edit"] as const;
 export type ImageAction = (typeof IMAGE_ACTIONS)[number];

@@ -22,7 +22,7 @@ import { getPathArg, stringArg } from "../data/args";
 import { getTextContent } from "../data/results";
 import { renderCodePreviewToolTitle } from "../presentation";
 import { executeWriteWithPreview } from "../../write/preview-execution";
-import { cachedDeferredPreview, cachedPreview } from "./shared/cache";
+import { cachedPreview } from "./shared/cache";
 import { previewCacheKey } from "./shared/preview-cache-key";
 import {
   argumentsStreaming,
@@ -36,7 +36,7 @@ import {
   diffSkippedNote,
   formatDiffPreview,
 } from "./shared/diff-preview";
-import { setResultDiffShown, unlessResultDiffShown } from "./shared/result-diff";
+import { resultDiffPreview, setResultDiffShown, unlessResultDiffShown } from "./shared/result-diff";
 import { writeDiffShowsContent } from "./shared/edit-diff-coverage";
 import { renderPreviewError } from "./shared/result-prelude";
 import { previewHeadingText } from "../../preview/heading-wrap";
@@ -152,23 +152,14 @@ export function writePreviewRenderers(cwd: string): PreviewRenderers {
           active,
           invalidate,
         );
-      const previewKey = previewCacheKey(
+      return resultDiffPreview(
+        renderContext,
+        "write",
+        expanded ? "expanded" : "collapsed",
         [previous, content],
         path,
-        expanded,
-        theme,
-        codePreviewSettings.writeCollapsedLines,
-      );
-      return cachedDeferredPreview(
-        state,
-        "writeResultPreview",
-        previewKey,
-        previous.length + content.length,
-        "Rendering write diff…",
         theme,
         render,
-        invalidate,
-        captureCodePreviewSessionCapability(),
       );
     },
   };

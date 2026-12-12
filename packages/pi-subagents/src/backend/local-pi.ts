@@ -474,7 +474,10 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (
               "Subagent did not acknowledge the turn-input barrier; queue clearing and abort were not sent.",
             ),
         );
-        yield* rpc({ type: "clear_queue" });
+        // The queue can be confirmed empty even when abort later fails or times out.
+        yield* rpc({ type: "clear_queue" }, RPC_TIMEOUT, (reply) => {
+          if (reply.success) publishTranscript({ type: "queue_cleared" });
+        });
         yield* rpc({ type: "abort" });
       }),
     ),

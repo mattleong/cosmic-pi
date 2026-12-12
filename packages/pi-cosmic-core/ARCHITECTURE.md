@@ -177,6 +177,8 @@ document's directory. Reads take no lock and rely on the atomic replacement. Fea
 their schemas and combine durable writes with private state/projection installation where those must
 agree. Default seeding rechecks existence inside the modification, and trust gates exclude untrusted
 project paths before any read. Atomic file replacement prepares and validates before its rename commit.
+Conditional removal uses the same writer lock, checks the complete expected JSON and file identity,
+and refuses links at the file or its containing directory, multiple hard links, and other users' files.
 
 Process and safe-file capabilities are explicit dependencies; file or network Layers do not silently
 supply process execution. Platform support is limited to macOS and Linux. Scoped process cleanup
@@ -227,11 +229,13 @@ Deleting coordination files cannot replace a caller's credential quarantine or r
 
 ## Host integration and verification
 
-Pi owns the terminal. Host logging must never write to stdout/stderr. A managed runtime may install a
-file sink, flushed on scope closure; callers redact diagnostics before logging, and a broken sink
-cannot fail startup. Standalone runners
-use the quiet host logger. Session-start rotation does not bound high-volume feature logs during a
-session, so those need their own retention policy.
+Pi owns the terminal. Host logging must never write to stdout/stderr. A managed runtime's optional
+[file sink](tests/host-logger.test.ts) waits for the first record before resolving the directory,
+rotating or opening the log. One scoped writer drains queued JSON lines without a periodic timer.
+Shutdown stops admission and waits for pending writes before closing the file. Callers redact
+diagnostics before logging; a broken sink cannot fail the runtime. Standalone runners use the quiet
+host logger. First-write rotation does not bound high-volume feature logs within a session, so those
+need their own retention policy.
 
 The [workspace Effect guide](../../docs/architecture/effect-v4.md) and
 [Pi boundary guide](../../docs/architecture/pi-boundaries.md) define shared contracts. Behavioral

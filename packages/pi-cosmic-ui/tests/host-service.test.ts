@@ -140,6 +140,84 @@ describe("Cosmic UI host service", () => {
     },
   );
 
+  it.effect(
+    "only probes visible footer segments and refreshes newly visible ones immediately",
+    () => {
+      const commands: string[] = [];
+      const { layer, projection } = serviceLayer({
+        startPolling: true,
+        documents: {
+          "/project/.pi/extensions/pi-cosmic-ui.json": { footer: { enabled: false } },
+        },
+        exec: (command) => {
+          commands.push(command);
+          return command === "gh"
+            ? execOk('{"number":7,"url":"https://git.example.test/team/project/pull/7"}')
+            : execOk("## main\n?? new.ts\n");
+        },
+      });
+      return Effect.gen(function* () {
+        const service = yield* CosmicUiService;
+        yield* service.refreshAll(true);
+        yield* TestClock.adjust("30 seconds");
+        expect(commands).toEqual([]);
+
+        yield* service.setFooterVisibility("pullRequest", false);
+        yield* service.updateFooterConfig({ enabled: true });
+        yield* yieldUntil(() => MutableRef.get(projection).gitStatus?.untracked === 1);
+        yield* service.refreshAll(true);
+        expect(commands).not.toContain("gh");
+
+        yield* service.setFooterVisibility("git", false);
+        expect(MutableRef.get(projection).gitStatus).toBeUndefined();
+        commands.length = 0;
+        yield* service.invalidateProbes();
+        yield* service.refreshAll(true);
+        yield* TestClock.adjust("30 seconds");
+        expect(commands).toEqual([]);
+
+        yield* service.setFooterVisibility("pullRequest", true);
+        yield* yieldUntil(() => MutableRef.get(projection).pullRequestNumber === 7);
+        yield* service.refreshGit(true);
+        expect(commands).not.toContain("git");
+        yield* service.updateFooterConfig({ enabled: false });
+        expect(MutableRef.get(projection).pullRequestNumber).toBeUndefined();
+        expect(MutableRef.get(projection).pullRequestUrl).toBeUndefined();
+        yield* service.updateFooterConfig({ enabled: true });
+        yield* yieldUntil(() => MutableRef.get(projection).pullRequestNumber === 7);
+      }).pipe(provideBuiltLayer(layer));
+    },
+  );
+
+  it.effect.each(["footer", "git", "pullRequest"] as const)(
+    "hiding %s revokes only its pending probes, including any dirty diff",
+    (hidden) => {
+      const status = deferredPromise<ExecResult>();
+      const pr = deferredPromise<ExecResult>();
+      const commands: string[] = [];
+      const { layer, projection } = serviceLayer({
+        exec: (command) => {
+          commands.push(command);
+          return command === "gh" ? pr.promise : status.promise;
+        },
+      });
+      return Effect.gen(function* () {
+        const service = yield* CosmicUiService;
+        const pending = yield* service.refreshAll(true).pipe(Effect.forkScoped);
+        yield* yieldUntil(() => commands.length === 2);
+        if (hidden === "footer") yield* service.updateFooterConfig({ enabled: false });
+        else yield* service.setFooterVisibility(hidden, false);
+        status.resolve(execResult("## main\n M old.ts\n"));
+        pr.resolve(execResult('{"number":7,"url":"https://git.example.test/team/project/pull/7"}'));
+        yield* Fiber.join(pending);
+        if (hidden !== "pullRequest") expect(commands).toHaveLength(2);
+        const result = MutableRef.get(projection);
+        expect(result.gitStatus?.modified).toBe(hidden === "pullRequest" ? 1 : undefined);
+        expect(result.pullRequestNumber).toBe(hidden === "git" ? 7 : undefined);
+      }).pipe(Effect.scoped, provideBuiltLayer(layer));
+    },
+  );
+
   it.effect("coalesces concurrent Git refresh bursts", () => {
     let calls = 0;
     const { layer } = serviceLayer({

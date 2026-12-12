@@ -10,9 +10,9 @@ import {
 } from "../../../../src/application/capability";
 import { CodePreviewSchedulerService } from "../../../../src/application/scheduler";
 import { cachedDeferredPreview } from "../../../../src/tools/renderers/shared/cache";
-import { plainTheme } from "../../../support/render";
+import { builtinRenderers, plainTheme, textResult } from "../../../support/render";
 import { inertCapability } from "../../../support/renderer-host";
-import { renderContextFixture } from "../../../../testing";
+import { createToolPresentationHarness, renderContextFixture } from "../../../../testing";
 import { defaultCodePreviewSettings } from "../../../../src/config/defaults";
 import { setCodePreviewSettings } from "../../../../src/config/state";
 import { createSimpleDiff } from "../../../../src/diff/structured";
@@ -57,6 +57,52 @@ for (const transition of ["shutdown", "replacement"] as const)
         assert.match(Arr.join(preview.render(80), "\n"), /retained source/u);
       }).pipe(Effect.ensuring(Effect.sync(() => clearCodePreviewSessionCapability()))),
   );
+
+for (const scenario of ["active", "oversized", "shutdown", "replacement"] as const)
+  it(`expanded grep preserves matches and requests syntax only for active, bounded output (${scenario})`, () => {
+    const syntaxOwner = acquireProjectionOwnership(scenario);
+    const pending: Array<() => void> = [];
+    let requested = false;
+    const request = () => {
+      requested = true;
+    };
+    try {
+      installCodePreviewSessionCapability(
+        inertCapability({
+          defer: (task) => {
+            pending.push(task);
+            return () => undefined;
+          },
+        }),
+      );
+      const renderers = builtinRenderers("grep");
+      assert.ok(renderers);
+      const harness = createToolPresentationHarness(renderers);
+      const matches = Fn.pipe(
+        "source.ts:1: const match = 1;\n",
+        Str.repeat(scenario === "oversized" ? 3_000 : 400),
+      );
+      harness.call({ pattern: "match" }, { expanded: true });
+      harness.result(textResult(`${matches}source.ts:2: const matchEnd = 2;`));
+      const draw = () => Arr.join(harness.render(), "\n");
+      assert.doesNotMatch(draw(), /matchEnd/u);
+
+      if (scenario === "shutdown") clearCodePreviewSessionCapability();
+      if (scenario === "replacement") installCodePreviewSessionCapability(inertCapability());
+      installSyntaxRequests(syntaxOwner, { initialize: request, language: request });
+      for (const task of pending.splice(0)) task();
+      assert.match(draw(), /matchEnd/u);
+      if (scenario === "replacement") {
+        // Rebuilding the row with fresh argument objects must not adopt the new session, either.
+        harness.call({ pattern: "match" }, { expanded: true });
+        assert.match(draw(), /matchEnd/u);
+      }
+      assert.equal(requested, scenario === "active");
+    } finally {
+      clearSyntaxProjection(syntaxOwner);
+      clearCodePreviewSessionCapability();
+    }
+  });
 
 for (const { kind, draw, owned } of [
   { kind: "write-result", draw: true, owned: true },

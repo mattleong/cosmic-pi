@@ -1,5 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as MutableRef from "effect/MutableRef";
+import { formatRelativeAge } from "pi-cosmic-core/display";
+import { joinInline } from "pi-cosmic-ui/manager";
 import type { CosmicFooterTextContribution as FooterTextPrimitive } from "pi-cosmic-ui/protocol";
 import type { ResolvedConfig } from "../config/schema.ts";
 import { fastModeMark } from "../fast/models.ts";
@@ -27,10 +29,17 @@ export function fastModeFooterPrimitive(
   };
 }
 
+const usageLabel = ({ error, updatedAt }: OpenAIProjection, now: number) => {
+  if (error === undefined) return "OpenAI";
+  const age = updatedAt === undefined ? undefined : formatRelativeAge(now - updatedAt);
+  return `OpenAI (${joinInline(["stale", age])})`;
+};
+
 export function openAIUsageFooterPrimitive(
   ctx: ExtensionContext,
   cfg: ResolvedConfig,
   projection: MutableRef.MutableRef<OpenAIProjection>,
+  now: number,
 ): FooterTextPrimitive | undefined {
   const text = visibleStatusLine(ctx, cfg, projection);
   if (!text) return undefined;
@@ -40,7 +49,7 @@ export function openAIUsageFooterPrimitive(
     region: "details",
     text,
     compactText: text,
-    label: "OpenAI",
+    label: usageLabel(MutableRef.get(projection), now),
     tone: "dim",
     priority: 60,
     order: 100,
@@ -52,8 +61,11 @@ export function openAIUsageStatusText(
   ctx: ExtensionContext,
   cfg: ResolvedConfig,
   projection: MutableRef.MutableRef<OpenAIProjection>,
+  now: number,
 ): string | undefined {
   if (!visibleStatusLine(ctx, cfg, projection)) return undefined;
-  const { snapshot } = MutableRef.get(projection);
-  return snapshot ? formatUsageStatus(snapshot, cfg.usage, snapshot.capturedAt) : undefined;
+  const state = MutableRef.get(projection);
+  return state.snapshot
+    ? formatUsageStatus(state.snapshot, cfg.usage, now, usageLabel(state, now))
+    : undefined;
 }

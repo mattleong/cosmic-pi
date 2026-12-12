@@ -67,6 +67,20 @@ describe("grouped activity widget", () => {
     expect(stale).not.toContain("flaky build");
   });
 
+  it("keeps unseen input and recent failures visible when the dock crowds out every section", () => {
+    const waiting = activityRow("approve-deploy", "needs-input");
+    const failed = activityRow("flaky build", "failed", undefined, { kind: "command" });
+    const rows = [...standalone, waiting, failed];
+    for (const budget of [3, 2, 1]) {
+      const lines = renderActivityWidget(rows, 57, budget, { inputDockVisible: true });
+      expect(lines.length).toBeLessThanOrEqual(budget);
+      const rendered = Arr.join(lines, "\n");
+      expect(rendered).toContain(budget === 3 ? waiting.title : "input");
+      expect(rendered).toContain(budget > 1 ? failed.title : "1 failed");
+      expect(rendered).toContain("2 running");
+    }
+  });
+
   it("retires an uninspected questionnaire failure ten minutes after settlement", () => {
     const rows = [activityRow("deploy", "failed", undefined, { kind: "question", endedAt: 5_000 })];
     expect(hiddenWidgetFailures(rows, 604_999)).toEqual(rows);

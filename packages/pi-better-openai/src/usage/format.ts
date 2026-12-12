@@ -43,7 +43,7 @@ export class CodexUsageError extends Schema.TaggedError<
   CodexUsageError,
   { readonly brand: unique symbol }
 >()("CodexUsageError", {
-  operation: Schema.Literals(["decode", "request"]),
+  operation: Schema.Literals(["decode", "request", "rejected"]),
   message: Schema.String,
 }) {}
 
@@ -202,6 +202,7 @@ export function formatUsageStatus(
   snapshot: UsageSnapshot,
   options: { readonly showResetTimes: boolean },
   now: number,
+  providerLabel: string,
 ): string | undefined {
   const visible = Arr.filter(reportedWindows(snapshot), (window) => window.leftPercent !== null);
   if (visible.length === 0) return undefined;
@@ -218,7 +219,7 @@ export function formatUsageStatus(
         return moment === undefined ? null : `${window.label} resets ${moment.at}`;
       })
     : [];
-  return `OpenAI ${Arr.join([...windows, ...resets], " · ")}`;
+  return `${providerLabel} ${Arr.join([...windows, ...resets], " · ")}`;
 }
 
 function windowDetail(window: UsageWindowView, capturedAt: number, now: number): string {
@@ -274,7 +275,10 @@ export const requestCodexUsageWithCredentials = Effect.fn("CodexUsage.requestWit
       );
     if (Predicate.isTagged(response, "Rejected"))
       return yield* CodexUsageError.make({
-        operation: "request",
+        operation:
+          response.status === 408 || response.status === 429 || response.status >= 500
+            ? "request"
+            : "rejected",
         message: `Usage request failed with status ${response.status}`,
       });
     const now = yield* Clock.currentTimeMillis;

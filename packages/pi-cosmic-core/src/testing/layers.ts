@@ -1,6 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Rec from "effect/Record";
@@ -137,6 +138,14 @@ export function makeInMemoryDocuments(
             cloneDocument("write", path, document).pipe(
               Effect.map((stored) => void storedDocuments.set(path, stored)),
             ),
+          ),
+        ),
+      ),
+    removeObjectIfUnchanged: (path, expected) =>
+      semaphoreFor(path).withPermit(
+        record("remove", path).pipe(
+          Effect.map(
+            () => Equal.equals(storedDocuments.get(path), expected) && storedDocuments.delete(path),
           ),
         ),
       ),

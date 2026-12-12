@@ -16,6 +16,7 @@ import {
 import { failureMessage } from "pi-cosmic-core/message-text";
 import {
   capturedHostSignal,
+  invokeBestEffort,
   invokeHostCallback,
   notifyAtHostBoundary,
 } from "pi-cosmic-core/host-session";
@@ -38,7 +39,14 @@ import { imageResultText } from "./result-text.ts";
 import { OpenAIImageService } from "./service.ts";
 import { sessionNotStarted } from "../usage/controller.ts";
 import { IMAGE_OUTPUT_SCHEMA, imageDetails, imageToolResult } from "./tool-result.ts";
-import { prepareImageArguments, TOOL_PARAMS, type ToolParams } from "./types.ts";
+import {
+  imageStageText,
+  prepareImageArguments,
+  TOOL_PARAMS,
+  type CodexImageDetails,
+  type ImageStage,
+  type ToolParams,
+} from "./types.ts";
 
 export const OPENAI_IMAGE_TOOL = "openai_image";
 const OPENAI_IMAGE_MESSAGE = "openai-image";
@@ -92,8 +100,10 @@ export interface OpenAIImageRegistrationOptions {
   readonly shell?: typeof withCodePreviewShell;
 }
 
-const generateEffect = (params: ToolParams) =>
-  OpenAIImageService.use((service) => service.generate(params));
+const generateEffect = (params: ToolParams, progress: (stage: ImageStage) => void) =>
+  OpenAIImageService.use((service) =>
+    service.generate(params, (stage) => invokeBestEffort(() => progress(stage))),
+  );
 const retired = () => Promise.reject(sessionNotStarted());
 
 export function registerOpenAIImage(
@@ -108,6 +118,16 @@ export function registerOpenAIImage(
     shell = withCodePreviewShell,
   }: OpenAIImageRegistrationOptions,
 ) {
+  // One transient widget per session. Concurrent commands remove only their own row.
+  const active = new Map<symbol, string>();
+  const renderProgress = (ctx: ExtensionContext) =>
+    invokeBestEffort(() => {
+      if (ctx.hasUI)
+        return ctx.ui.setWidget(
+          "better-openai.image",
+          active.size ? [...active.values()] : undefined,
+        );
+    });
   command.add({
     name: "image",
     arguments: "<prompt>",
@@ -119,13 +139,18 @@ export function registerOpenAIImage(
         notifyAtHostBoundary(ctx, "Add a prompt: /openai image <prompt>", "warning");
         return Promise.resolve();
       }
-      notifyAtHostBoundary(ctx, "Requesting an image from OpenAI…", "info");
-      updateContext(ctx);
-      noteCwd(ctx);
       const signal = capturedHostSignal(ctx);
       const canDeliver = () => isCurrent() && !signal?.aborted;
+      if (!canDeliver()) return Promise.resolve();
+      updateContext(ctx);
+      noteCwd(ctx);
+      const id = Symbol();
       const request = containCommandFailure(
-        generateEffect({ prompt }),
+        generateEffect({ prompt }, (stage) => {
+          if (!canDeliver()) return;
+          active.set(id, imageStageText(stage));
+          renderProgress(ctx);
+        }),
         ctx,
         {
           failed: (message) =>
@@ -136,6 +161,9 @@ export function registerOpenAIImage(
         canDeliver,
       );
       return run(request, signal)
+        .finally(() => {
+          if (isCurrent() && active.delete(id)) renderProgress(ctx);
+        })
         .then((result) => {
           if (Option.isNone(result)) return undefined;
           const image = result.value;
@@ -163,7 +191,7 @@ export function registerOpenAIImage(
         });
     },
   });
-  const tool = defineTool({
+  const tool = defineTool<typeof TOOL_PARAMS, CodexImageDetails | ImageStage>({
     name: OPENAI_IMAGE_TOOL,
     label: "OpenAI image",
     description:
@@ -181,19 +209,22 @@ export function registerOpenAIImage(
     execute(_id, params, signal, onUpdate, ctx) {
       if (!isCurrent()) return retired();
       noteCwd(ctx);
-      const projectionText = `Requesting OpenAI image_generation via ${ctx.model?.id ?? "configured model"}…`;
-      onUpdate?.({ content: [{ type: "text", text: projectionText }], details: undefined });
       if (!isCurrent()) return retired();
       updateContext(ctx);
-      return run(generateEffect(params), signal).then(imageToolResult);
+      const request = generateEffect(params, (stage) => {
+        if (isCurrent() && !signal?.aborted)
+          return onUpdate?.({
+            content: [{ type: "text", text: imageStageText(stage) }],
+            details: stage,
+          });
+      });
+      return run(request, signal).then(imageToolResult);
     },
   });
+  const style = captureCodePreviewPresentationPolicy().toolCallCollapsedStyle;
   pi.registerTool(
     shell(tool, {
-      // Read when the shell is, so the summary names what that style's collapsed row hides.
-      compactSummary: imageCompactSummaryFor(
-        captureCodePreviewPresentationPolicy().toolCallCollapsedStyle,
-      ),
+      compactSummary: imageCompactSummaryFor(style),
       expandedContent: {
         renderCall: (args, theme, context) =>
           renderImageRequest(args, theme, {
@@ -202,9 +233,14 @@ export function registerOpenAIImage(
             cwd: context.cwd,
             headingState: context.state,
           }),
-        renderResult: renderImageContent,
+        renderResult: renderImageContent(style),
       },
       scheduleAnimation,
     }),
   );
+  return (ctx: ExtensionContext) => {
+    if (!active.size) return;
+    active.clear();
+    renderProgress(ctx);
+  };
 }

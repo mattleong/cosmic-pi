@@ -86,7 +86,7 @@ export function projectBuiltinCompactSummary(
       : builtinExpandLabel(tool, summary);
   return {
     ...summary,
-    ...(builtinSubjectIsPath(tool) && { pathSubject: true }),
+    ...(builtinSubjectIsPath(tool) ? { pathSubject: true } : { commandSubject: true }),
     ...(expandLabel !== undefined && { expandLabel }),
   };
 }

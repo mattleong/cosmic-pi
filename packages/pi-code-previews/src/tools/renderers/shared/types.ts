@@ -23,6 +23,7 @@ export interface RendererState {
   editArgsPath?: string;
   editArgsExactSource?: string;
   editSummaryText?: string | undefined;
+  editSummaryLimit?: string | undefined;
   editProposedDiffs?: {
     readonly source: string;
     readonly diffs: Array<EditProposedDiff | undefined>;

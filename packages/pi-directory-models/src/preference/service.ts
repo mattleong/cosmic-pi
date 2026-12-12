@@ -3,12 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
+import type { JsonObject } from "pi-cosmic-core/platform/json-document";
 import { PiApi } from "pi-cosmic-core/runtime/pi-api";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import {
   applyHostPreference,
   captureContextModel,
   preferenceFromSelectedModel,
+  readThinkingLevel,
   savedModelLabel,
   type DirectoryModelHost,
 } from "../boundary/host-model.ts";
@@ -83,7 +85,7 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
       const store = yield* DirectoryModelStore;
       const gate = yield* Semaphore.make(1);
       let cachedIdentity: DirectoryIdentity | undefined;
-      let clampedRestore: DirectoryModelPreference | undefined;
+      let ignoredSelection: DirectoryModelPreference | undefined;
       const warned = new Set<string>();
 
       // Each warning is shown once per session, however many restores and saves raise it.
@@ -136,10 +138,10 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
           if (!identified) return;
           const preference = yield* currentPreference(identified.canonicalCwd);
           if (!preference) return;
-          // Pi can deliver a restore's thinking event after activation. Only a new live
-          // selection may replace the saved level, including switching back to this one later.
-          if (clampedRestore && equivalentPreference(clampedRestore, preference)) return;
-          clampedRestore = undefined;
+          // Pi can deliver events late. Only a new live selection may undo a forget
+          // or replace a level that Pi clamped during restore.
+          if (ignoredSelection && equivalentPreference(ignoredSelection, preference)) return;
+          ignoredSelection = undefined;
           yield* write(identified, preference);
         }),
       );
@@ -155,9 +157,14 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
           );
           if (Option.isNone(loaded)) return;
           const loadedPreference = loaded.value;
+          const seedOrRepair = (preference: DirectoryModelPreference) =>
+            recovered(
+              store.write(identified, preference, { ifUnchanged: loadedPreference?.document }),
+              () => writeWarning(identified),
+            );
           if (!loadedPreference) {
             const current = yield* currentPreference(identified.canonicalCwd);
-            if (current) yield* write(identified, current);
+            if (current) yield* seedOrRepair(current);
             return;
           }
           if (loadedPreference.invalidThinkingLevel) yield* warnOnce(THINKING_LEVEL_WARNING);
@@ -168,19 +175,45 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
           if (!restored) return;
           const requested = loadedPreference.thinkingLevel;
           if (requested !== undefined && requested !== restored.preference.thinkingLevel) {
-            clampedRestore = restored.preference;
+            ignoredSelection = restored.preference;
             yield* warnOnce(
-              `Using ${savedModelLabel(clampedRestore)} · thinking ${clampedRestore.thinkingLevel}\nCouldn't restore ${requested}. It's still saved here\nUse /thinking to save a different level`,
+              `Using ${savedModelLabel(ignoredSelection)} · thinking ${ignoredSelection.thinkingLevel}\nCouldn't restore ${requested}. It's still saved here\nUse /thinking to save a different level`,
             );
             return;
           }
           if (restored.changed)
             yield* Effect.sync(() => notify(restoredNotice(restored.preference), "info"));
-          yield* write(identified, restored.preference);
+          if (requested === undefined) yield* seedOrRepair(restored.preference);
         }),
       );
 
-      return { initialize, remember };
+      const inspect = gate.withPermit(
+        Effect.gen(function* () {
+          const identified = yield* identity;
+          const saved = yield* Effect.result(store.read(identified));
+          const model = captureContextModel(input.models);
+          const thinking = yield* readThinkingLevel(pi).pipe(Effect.orElseSucceed(() => undefined));
+          return { identified, saved, model, thinking };
+        }),
+      );
+
+      // Never hold the semaphore during confirmation: a newer save must win, not wait.
+      const forget = (identified: DirectoryIdentity, document: JsonObject) =>
+        gate.withPermit(
+          Effect.gen(function* () {
+            const model = captureContextModel(input.models);
+            const live = model
+              ? yield* preferenceFromSelectedModel(pi, identified.canonicalCwd, model).pipe(
+                  Effect.orElseSucceed(() => undefined),
+                )
+              : undefined;
+            const removed = yield* store.forget(identified, document);
+            if (removed) ignoredSelection = live;
+            return removed;
+          }),
+        );
+
+      return { initialize, remember, inspect, forget };
     }),
   },
 ) {}

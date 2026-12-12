@@ -23,6 +23,13 @@ import type { FooterRepositoryProjection } from "../footer/builtin-contributions
 import type { FooterGitStatus } from "../footer/git.ts";
 import { RepositoryProbe } from "../probe/repository-probe.ts";
 
+const probeVisible = (config: ResolvedCosmicUiConfig, id: "git" | "pullRequest") =>
+  config.footer.enabled && !config.footer.hidden.includes(id);
+const noPullRequest = {
+  pullRequestNumber: undefined,
+  pullRequestUrl: undefined,
+  pullRequestCheckedAt: 0,
+};
 const PULL_REQUEST_REFRESH_INTERVAL_MS = 30_000;
 /** Polling backs off to this after repeated empty or failed pull request lookups. */
 const PULL_REQUEST_MAX_REFRESH_INTERVAL_MS = 120_000;
@@ -48,7 +55,7 @@ const sameGitStatus = (left: FooterGitStatus | undefined, right: FooterGitStatus
 export interface CosmicUiProjection extends FooterRepositoryProjection {
   readonly config: ResolvedCosmicUiConfig | undefined;
   readonly pullRequestCheckedAt: number;
-  readonly probeRevision: number;
+  readonly gitRevision: number;
 }
 interface CosmicUiLiveState extends CosmicUiProjection {
   readonly config: ResolvedCosmicUiConfig;
@@ -57,10 +64,8 @@ const initialProjection = (totals = emptyTotals()): CosmicUiProjection => ({
   config: undefined,
   totals,
   gitStatus: undefined,
-  pullRequestNumber: undefined,
-  pullRequestUrl: undefined,
-  pullRequestCheckedAt: 0,
-  probeRevision: 0,
+  ...noPullRequest,
+  gitRevision: 0,
   homeDirectory: undefined,
 });
 export const createProjection = () =>
@@ -91,6 +96,7 @@ export class CosmicUiService extends Context.Service<CosmicUiService>()(
     make: Effect.fn("CosmicUiService.make")(function* (options: CosmicUiServiceOptions) {
       const configStore = yield* CosmicUiConfigStore;
       const probes = yield* RepositoryProbe;
+      const scope = yield* Effect.scope;
       const settingsLock = yield* Semaphore.make(1);
       const usageLock = yield* Semaphore.make(1);
       const home = yield* Config.option(Config.String("HOME"));
@@ -129,15 +135,16 @@ export class CosmicUiService extends Context.Service<CosmicUiService>()(
           () => MutableRef.get(options.context).mode,
           "rpc",
         ) === "tui";
-      const currentKey = state.getState.pipe(
-        Effect.map((current) => `${currentCwd()}\u0000${current.probeRevision}`),
-      );
+      const currentKey = Effect.sync(currentCwd);
       const fetchGit = Effect.fnUntraced(function* () {
-        const revision = (yield* state.getState).probeRevision;
-        if (!isTui()) return undefined;
+        const current = yield* state.getState;
+        if (!isTui() || !probeVisible(current.config, "git")) return undefined;
         const cwd = currentCwd();
         return yield* probes
-          .git(cwd, () => state.getSnapshot().probeRevision === revision && currentCwd() === cwd)
+          .git(
+            cwd,
+            () => state.getSnapshot().gitRevision === current.gitRevision && currentCwd() === cwd,
+          )
           .pipe(Effect.orElseSucceed(() => undefined));
       });
       /**
@@ -147,19 +154,15 @@ export class CosmicUiService extends Context.Service<CosmicUiService>()(
        */
       let pullRequestPollDelay = PULL_REQUEST_REFRESH_INTERVAL_MS;
       const fetchPullRequest = Effect.fnUntraced(function* (request: RefreshRequest) {
-        if (!isTui()) return undefined;
         const current = yield* state.getState;
+        if (!isTui() || !probeVisible(current.config, "pullRequest")) return undefined;
         const now = yield* Clock.currentTimeMillis;
         if (!request.force && now - current.pullRequestCheckedAt < pullRequestPollDelay)
           return undefined;
         const pullRequest = yield* probes
           .pullRequest(currentCwd())
           .pipe(Effect.orElseSucceed(() => undefined));
-        pullRequestPollDelay =
-          pullRequest === undefined && !request.force
-            ? Math.min(pullRequestPollDelay * 2, PULL_REQUEST_MAX_REFRESH_INTERVAL_MS)
-            : PULL_REQUEST_REFRESH_INTERVAL_MS;
-        return { checkedAt: now, pullRequest };
+        return { checkedAt: now, pullRequest, force: request.force };
       });
       // Unchanged probe results skip the commit and its repaint; outside a repository every
       // poll finds no status.
@@ -181,6 +184,10 @@ export class CosmicUiService extends Context.Service<CosmicUiService>()(
         fetch: fetchPullRequest,
         commit: (value) => {
           if (value === undefined) return Effect.void;
+          pullRequestPollDelay =
+            value.pullRequest === undefined && !value.force
+              ? Math.min(pullRequestPollDelay * 2, PULL_REQUEST_MAX_REFRESH_INTERVAL_MS)
+              : PULL_REQUEST_REFRESH_INTERVAL_MS;
           const checked = (current: CosmicUiLiveState): CosmicUiLiveState => ({
             ...current,
             pullRequestNumber: value.pullRequest?.number,
@@ -199,8 +206,32 @@ export class CosmicUiService extends Context.Service<CosmicUiService>()(
       const refreshGit = Effect.fn("CosmicUiService.refreshGit")((force?: boolean) =>
         gitRefresh.request({ force: force === true }),
       );
-      const installConfig = (next: ResolvedCosmicUiConfig) =>
-        commit((current) => ({ ...current, config: next }));
+      const installConfig = Effect.fn("CosmicUiService.installConfig")(function* (
+        next: ResolvedCosmicUiConfig,
+      ) {
+        // The settings lock serializes config changes. Only revoke the probe being hidden:
+        // an in-flight lookup for the other segment still belongs to the current branch.
+        const previous = (yield* state.getState).config;
+        const git = probeVisible(next, "git");
+        const pull = probeVisible(next, "pullRequest");
+        const gitChanged = git !== probeVisible(previous, "git");
+        const pullChanged = pull !== probeVisible(previous, "pullRequest");
+        let install = updateState((current) => ({
+          ...current,
+          config: next,
+          ...(gitChanged && !git && { gitStatus: undefined, gitRevision: current.gitRevision + 1 }),
+          ...(pullChanged && !pull && noPullRequest),
+        }));
+        if (pullChanged && !pull) install = pullRefresh.invalidateWith(install);
+        if (gitChanged && !git) install = gitRefresh.invalidateWith(install);
+        yield* install;
+        yield* notifyChanged;
+
+        // A masked settings commit must not wait on a process or network request.
+        if (!isTui() || options.canPublish?.() === false) return;
+        if (gitChanged && git) yield* Effect.forkIn(refreshGit(true), scope);
+        if (pullChanged && pull) yield* Effect.forkIn(pullRefresh.request({ force: true }), scope);
+      });
       /**
        * Totals whose usage invalidation and render were requested. An interruption after the state
        * commit leaves them behind, so the next reconciliation repairs the missed notification.
@@ -252,10 +283,8 @@ export class CosmicUiService extends Context.Service<CosmicUiService>()(
               updateState((current) => ({
                 ...current,
                 gitStatus: undefined,
-                pullRequestNumber: undefined,
-                pullRequestUrl: undefined,
-                pullRequestCheckedAt: 0,
-                probeRevision: current.probeRevision + 1,
+                ...noPullRequest,
+                gitRevision: current.gitRevision + 1,
               })),
             ),
           );

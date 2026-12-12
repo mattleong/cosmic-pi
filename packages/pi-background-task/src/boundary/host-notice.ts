@@ -16,12 +16,8 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { hasUnansweredNotice, registerSessionWake } from "pi-cosmic-core/host-wake";
 import { sanitizeDiagnosticContent, sanitizeTerminalLine } from "pi-cosmic-core/security";
 import type { BackgroundTaskNotice, BackgroundTaskSnapshot } from "../task/model.ts";
-import {
-  MAX_NOTICE_TAIL_CHARS,
-  TASK_NOTICE_MESSAGE_TYPE,
-  taskNoticeDetails,
-} from "../task/notice.ts";
-import { recentOutput } from "../tools/log-page.ts";
+import { TASK_NOTICE_MESSAGE_TYPE, taskNoticeDetails } from "../task/notice.ts";
+import { recentNoticeOutput } from "../tools/log-page.ts";
 
 const NOTICE_TYPES: ReadonlySet<string> = new Set([TASK_NOTICE_MESSAGE_TYPE]);
 const WAKE_MESSAGE_TYPE = "pi-background-task-wake";
@@ -87,10 +83,9 @@ const taskLabel = (task: BackgroundTaskSnapshot): string => {
  * failure's cause, and its newest output, then how to read more while the task is still listed.
  * Credentials it recognizes are redacted and the whole notice is bounded.
  */
-export const taskNoticeContent = ({ task, recent, retained }: BackgroundTaskNotice): string => {
+const noticeContent = (task: BackgroundTaskSnapshot, output: string, retained: boolean): string => {
   const duration =
     task.endedAt === undefined ? "" : ` after ${formatDuration(task.endedAt - task.startedAt)}`;
-  const output = Str.trimEnd(recentOutput(recent));
   const cause = task.failureCause === undefined ? "" : sanitizeTerminalLine(task.failureCause);
   const content = Arr.join(
     Arr.filter(
@@ -111,16 +106,17 @@ export const taskNoticeContent = ({ task, recent, retained }: BackgroundTaskNoti
 };
 
 /** The stored notice: the text the agent reads and redacted details for its renderer. */
-export const taskNoticeMessage = (notice: BackgroundTaskNotice) => ({
-  customType: TASK_NOTICE_MESSAGE_TYPE,
-  content: taskNoticeContent(notice),
-  details: taskNoticeDetails(
-    notice.task,
-    sanitizeDiagnosticContent(Str.trimEnd(recentOutput(notice.recent)), {
-      maximumLength: MAX_NOTICE_TAIL_CHARS,
-    }),
-  ),
-});
+export const taskNoticeMessage = ({ task, recent, retained }: BackgroundTaskNotice) => {
+  const details = taskNoticeDetails(task, Str.trimEnd(recentNoticeOutput(recent)));
+  return {
+    customType: TASK_NOTICE_MESSAGE_TYPE,
+    content: noticeContent(details.task, details.tail ?? "", retained),
+    details,
+  };
+};
+
+export const taskNoticeContent = (notice: BackgroundTaskNotice): string =>
+  taskNoticeMessage(notice).content;
 
 export interface TaskNoticeHost {
   /** Whether the session has neither a run nor a compaction in progress. */

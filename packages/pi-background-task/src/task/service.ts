@@ -13,7 +13,6 @@ import * as Rec from "effect/Record";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { clipText } from "pi-cosmic-core/display";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { sanitizeDiagnosticError } from "pi-cosmic-core/security";
 import { synchronousRandomToken } from "pi-cosmic-core/platform/native-crypto";
@@ -29,6 +28,7 @@ import type { BackgroundTaskConfig } from "../config/schema.ts";
 import { BackgroundTaskConfigStore } from "../config/store.ts";
 import { normalizeStartRequest, validateWaitRequest } from "./admission.ts";
 import { BACKGROUND_LOG_BOUNDS, BACKGROUND_TASK_FIELD_BOUNDS } from "./bounds.ts";
+import { displayCommand } from "./redaction.ts";
 import {
   afterCursorAhead,
   BackgroundTaskCapacityError,
@@ -541,7 +541,7 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (
             const created = taskRecord(
               {
                 id,
-                command: clipText(command, BACKGROUND_TASK_FIELD_BOUNDS.maxCommandDisplayChars),
+                command: displayCommand(command),
                 cwd,
                 state: "starting",
                 startedAt,

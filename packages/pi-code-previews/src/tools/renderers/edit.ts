@@ -26,12 +26,12 @@ import {
   diffSkippedNote,
   formatDiffPreview,
 } from "./shared/diff-preview";
-import { setResultDiffShown, unlessResultDiffShown } from "./shared/result-diff";
+import { resultDiffPreview, setResultDiffShown, unlessResultDiffShown } from "./shared/result-diff";
 import { editDiffShowsOperations } from "./shared/edit-diff-coverage";
 import { renderPreviewError } from "./shared/result-prelude";
 import { previewHeadingText } from "../../preview/heading-wrap";
 import { countLabel } from "pi-cosmic-core/display";
-import { previewIssuesSlot } from "../../preview/preview-issues";
+import { drawsExpandedHeading, previewIssuesSlot } from "../../preview/preview-issues";
 import { hostObject } from "../../shared/untrusted-value";
 
 const COLLAPSED_EDIT_BLOCKS = 3;
@@ -50,13 +50,17 @@ export function editPreviewRenderers(cwd: string): PreviewRenderers {
         state.editSummaryText = undefined;
       }
 
+      // The expanded heading is captured from a collapsed call, alongside a collapsed result probe.
+      const expandedHeading = drawsExpandedHeading(renderContext);
       const title = `${renderCodePreviewToolTitle("edit", theme)} ${renderDisplayPath(path, cwd, theme)}`;
       const separator = diffSummarySeparator(theme);
       const preview = new Container();
       preview.addChild(
         previewHeadingText(() => {
           const summary = state.editSummaryText;
-          return Predicate.isString(summary) && summary ? title + separator + summary : title;
+          if (!Predicate.isString(summary) || !summary) return title;
+          const limit = expandedHeading ? "" : (state.editSummaryLimit ?? "");
+          return title + separator + summary + limit;
         }),
       );
       preview.addChild(previewIssuesSlot(renderContext));
@@ -109,6 +113,7 @@ export function editPreviewRenderers(cwd: string): PreviewRenderers {
 
     renderResult: (result, { expanded, isPartial }, theme, renderContext) => {
       setResultDiffShown(renderContext.state, false);
+      renderContext.state.editSummaryLimit = undefined;
       if (isPartial) return new Text(theme.fg("warning", "Editing…"), 0, 0);
 
       const firstText = getTextContent(result.content);
@@ -134,7 +139,11 @@ export function editPreviewRenderers(cwd: string): PreviewRenderers {
             expanded,
             codePreviewSettings.editCollapsedLines,
           );
-      renderContext.state.editSummaryText = formatEditSummary(summary, limit, theme);
+      renderContext.state.editSummaryText = formatEditSummary(summary, theme);
+      if (summary.totalLines > limit)
+        renderContext.state.editSummaryLimit =
+          diffSummarySeparator(theme) +
+          theme.fg("muted", `showing ${limit}/${summary.totalLines} diff lines`);
       if (hidePreview) {
         const callHint = renderContext.argsComplete && getEditPreviewOperations(input).length > 0;
         return callHint
@@ -158,23 +167,14 @@ export function editPreviewRenderers(cwd: string): PreviewRenderers {
           theme,
           { intensity: settings.diffIntensity, expanded },
         );
-      const previewKey = previewCacheKey(
+      return resultDiffPreview(
+        renderContext,
+        "edit",
+        expanded ? "expanded" : "collapsed",
         [diff],
         filePath,
-        expanded,
-        theme,
-        codePreviewSettings.editCollapsedLines,
-      );
-      return cachedDeferredPreview(
-        renderContext.state,
-        "editResultPreview",
-        previewKey,
-        diff.length,
-        "Rendering edit diff…",
         theme,
         render,
-        invalidate,
-        captureCodePreviewSessionCapability(),
       );
     },
   };
@@ -253,10 +253,7 @@ function renderEditCallPreview(
   return new FullWidthDiffText(text, theme, { intensity: settings.diffIntensity, expanded });
 }
 
-function formatEditSummary(summary: DiffSummary, limit: number, theme: Theme): string {
+function formatEditSummary(summary: DiffSummary, theme: Theme): string {
   const separator = diffSummarySeparator(theme);
-  let text = `${theme.fg("muted", countLabel(summary.hunks, "hunk"))}${separator}${diffCounts(theme, summary)}`;
-  if (summary.totalLines > limit)
-    text += separator + theme.fg("muted", `showing ${limit}/${summary.totalLines} diff lines`);
-  return text;
+  return `${theme.fg("muted", countLabel(summary.hunks, "hunk"))}${separator}${diffCounts(theme, summary)}`;
 }

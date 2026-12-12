@@ -17,7 +17,7 @@ const REQUEST: BtwRequest = {
 interface FakeRex {
   readonly splits: RexSplitInput[];
   readonly closed: Set<string>;
-  splitFailure?: RexBtwError;
+  splitFailure?: RexBtwError | undefined;
 }
 
 const fakeRex = (columns = 120) => {
@@ -29,7 +29,11 @@ const fakeRex = (columns = 120) => {
         ? Effect.fail(RexBtwError.make({ reason: "anchorMissing", message: "gone" }))
         : Effect.succeed(columns),
     split: (input) => {
-      if (state.splitFailure) return Effect.fail(state.splitFailure);
+      if (state.splitFailure) {
+        const failure = state.splitFailure;
+        state.splitFailure = undefined;
+        return Effect.fail(failure);
+      }
       state.splits.push(input);
       next += 1;
       return Effect.succeed(`block:btw-${next}`);
@@ -62,7 +66,29 @@ describe("BTW pane placement", () => {
     }).pipe(Effect.provide(btwLayer(rex.layer)));
   });
 
-  it.effect("falls back to the caller when the newest BTW pane was closed", () => {
+  it.effect("uses the newest surviving BTW pane even if another closes during the split", () => {
+    const rex = fakeRex();
+    return Effect.gen(function* () {
+      const btw = yield* RexBtw;
+      const first = yield* btw.open(REQUEST);
+      const second = yield* btw.open(REQUEST);
+      const third = yield* btw.open(REQUEST);
+      rex.state.closed.add(third);
+      // The second pane closes between measuring its width and splitting beside it.
+      rex.state.splitFailure = RexBtwError.make({ reason: "anchorMissing", message: "gone" });
+      const fourth = yield* btw.open(REQUEST);
+      yield* btw.open(REQUEST);
+      expect(Arr.map(rex.state.splits, (split) => split.anchorBlockId)).toEqual([
+        CALLER,
+        first,
+        second,
+        first,
+        fourth,
+      ]);
+    }).pipe(Effect.provide(btwLayer(rex.layer)));
+  });
+
+  it.effect("falls back to the caller when all BTW panes were closed", () => {
     const rex = fakeRex();
     return Effect.gen(function* () {
       const btw = yield* RexBtw;
@@ -83,9 +109,15 @@ describe("BTW pane placement", () => {
     return Effect.gen(function* () {
       const btw = yield* RexBtw;
       yield* btw.open(REQUEST);
+      const second = yield* btw.open(REQUEST);
       rex.state.splitFailure = RexBtwError.make({ reason: "uncertain", message: "maybe" });
       expect((yield* Effect.flip(btw.open(REQUEST))).reason).toBe("uncertain");
-      expect(rex.state.splits).toHaveLength(1);
+      yield* btw.open(REQUEST);
+      expect(Arr.map(rex.state.splits, (split) => split.anchorBlockId)).toEqual([
+        CALLER,
+        "block:btw-1",
+        second,
+      ]);
     }).pipe(Effect.provide(btwLayer(rex.layer)));
   });
 

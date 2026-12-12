@@ -125,7 +125,8 @@ export function registerIntercomApplication(
 
   registerIntercomCommand(pi, {
     isActive: slot.isActive,
-    list: () => slot.run(listSessions()),
+    captureAuthority: slot.captureAuthority,
+    list: (signal) => slot.run(listSessions(), signal),
     receiving: delivery.receiving,
     setReceiving: delivery.setReceiving,
   });

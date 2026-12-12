@@ -10,8 +10,8 @@ saves no child sessions, and never closes panes.
   overview and opens nothing; any other text becomes the side question. It captures the model,
   thinking level, and parent session when the command runs, and only notifies the session that
   issued the command.
-- [BTW service](src/btw.ts) chooses the anchor pane and remembers, in memory only, the newest BTW
-  pane so later panes stack beside it. Commands are serialized.
+- [BTW service](src/btw.ts) serializes commands and keeps an in-memory stack of confirmed BTW
+  pane IDs so later panes stack beside the newest one still open.
 - [Rex client](src/rex.ts) owns the CLI transport: fixed argument arrays, an allowlisted
   environment, deadlines, output bounds, Schema decoding, and failure classification.
 - [Launch policy](src/launch.ts) is pure: child arguments, split direction, input admission, and
@@ -26,14 +26,15 @@ saves no child sessions, and never closes panes.
   scanner rejoins split JSONL lines before decoding with Schema, skips malformed lines, and
   follows the newest entry's parent chain. It stops the read at the session's start, a compaction,
   the first message beyond the requested count (default 15, at most 50), or the result's character
-  budget. Results render through the code-preview shell.
+  budget. Exhausting the read window without a message or summary is a read failure, not
+  evidence of an empty conversation. Results render through the code-preview shell.
 
 ## Lifecycle
 
 Session start inside Rex (`REX_BLOCK` set) creates the runtime; elsewhere no runtime exists and
 `/btw` explains that it needs a Rex pane. The client scopes each call to the session that currently
 holds the caller pane, using its block ID so the command follows the caller if its tab moves.
-Shutdown disposes the runtime and forgets the newest pane; panes and their Pi processes stay with
+Shutdown disposes the runtime and forgets the pane IDs; panes and their Pi processes stay with
 the user.
 
 In a child, session start also loads trusted preview settings and starts the parent-conversation
@@ -44,15 +45,15 @@ runtime.
 ## Critical invariants
 
 - A split that may have run is never retried. Only Rex's `block target "…" not found` reply, which
-  it sends before creating anything, lets the service forget the remembered pane and split the
-  caller instead.
+  it sends before creating anything, lets the service discard that pane and try the previous
+  one. It splits the caller only when no remembered pane remains.
 - Child arguments are passed positionally. The interactive-shell wrapper (`exec "$0" "$@"`) never
   reparses them, and a prompt beginning with `@` is kept from being read as a file attachment.
 - The child loads this package with `-e` because Pi rejects unregistered flags; Pi skips the copy
   when settings also load it.
 - The parent reference conveys a path only. The child reads the transcript through the read-only
-  `parent_conversation` tool, or for older history its own read-only tools; nothing is imported,
-  synchronized, or sent back to the parent.
+  `parent_conversation` tool or, for history beyond its limits, other read-only tools. Nothing is
+  imported, synchronized, or sent back to the parent.
 
 [Launch tests](tests/launch.test.ts), [placement tests](tests/btw.test.ts),
 [Rex client tests](tests/rex.test.ts), [parent-reference tests](tests/parent-reference.test.ts), and

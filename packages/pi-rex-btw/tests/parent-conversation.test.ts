@@ -8,11 +8,18 @@ import * as Path from "effect/Path";
 import type * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { getTextContent } from "pi-code-previews";
+import { createToolPresentationHarness } from "pi-code-previews/testing";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { extensionContextFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { describe, expect, vi } from "vitest";
 import { registerParentConversation } from "../src/parent/application.ts";
-import { conversationText, countedMessages, PARENT_TOOL } from "../src/parent/contract.ts";
+import {
+  conversationText,
+  countedMessages,
+  PARENT_TOOL,
+  type ParentReadFailure,
+} from "../src/parent/contract.ts";
+import { failureIssue } from "../src/parent/presentation.ts";
 import { ParentTranscript } from "../src/parent/reader.ts";
 import {
   MAX_PARENT_MESSAGES,
@@ -357,6 +364,46 @@ describe("BTW child registration", () => {
         expect(getTextContent(result.content)).toContain("Fixed `cart.test.ts`.");
         expect(getTextContent(result.content)).not.toContain(file);
       }).pipe(Effect.scoped, Effect.provide(nodeFilePlatformLayer)),
+  );
+
+  it.effect("distinguishes an empty conversation from a read window with no messages", () =>
+    Effect.gen(function* () {
+      const { fs, file } = yield* parentFile;
+      const h = child({
+        "rex-btw": true,
+        "rex-btw-parent": PARENT_ID,
+        "rex-btw-parent-file": file,
+      });
+      yield* h.started;
+      const tool = h.tools.get(PARENT_TOOL)!;
+      const read = Effect.promise(() =>
+        Promise.resolve(
+          tool.execute("call", {}, undefined, undefined, extensionContextFixture({})),
+        ),
+      );
+      yield* fs.writeFileString(file, jsonl([]));
+      const empty = yield* read;
+      expect(empty.isError).not.toBe(true);
+      expect(empty.details).toMatchObject({ items: [], earlier: false });
+
+      const large = user(null, Fn.pipe("x", Str.repeat(16 * 1024 * 1024)));
+      yield* fs.writeFileString(file, jsonl([large]));
+      const limited = yield* read;
+      const failure = { failure: "windowLimit", requested: 15 } satisfies ParentReadFailure;
+      expect(limited.isError).toBe(true);
+      expect(limited.details).toEqual(failure);
+      expect(getTextContent(limited.content)).toMatch(/read-only/u);
+      const issue = failureIssue(failure);
+      const frames = createToolPresentationHarness(tool, { width: 180 }).cycle({}, limited, {
+        overrides: () => ({ isError: true }),
+      });
+      for (const frame of frames) expect(frame.text).toContain(issue.message);
+
+      // A complete metadata entry is not proof that the branch contains no messages either.
+      const metadata = entry(large.id, { type: "model_change" });
+      yield* fs.writeFileString(file, `${metadata.line}\n`, { flag: "a" });
+      expect((yield* read).details).toEqual(failure);
+    }).pipe(Effect.scoped, Effect.provide(nodeFilePlatformLayer)),
   );
 
   it.effect(

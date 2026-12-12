@@ -31,6 +31,7 @@ import { formatCount } from "pi-cosmic-core/display";
 export interface DialogInputMode {
   readonly kind: "custom" | "text" | "note";
   readonly question: number;
+  readonly editor: Editor;
 }
 
 interface QuestionnaireRenderModel {
@@ -41,7 +42,6 @@ interface QuestionnaireRenderModel {
   readonly alternateHelp: boolean;
   readonly externalEditorBusy: boolean;
   readonly keys: EditorKeyLabels;
-  readonly editor: Editor;
   readonly preview: PreviewPane;
 }
 
@@ -276,9 +276,9 @@ function renderInput(
       note ? `Note for ${titleLabel(question.title)}` : stripTerminalControls(question.prompt),
     ),
   );
-  lines.push(...model.editor.render(width));
+  lines.push(...input.editor.render(width));
   const maximum = note ? MAX_NOTE_LENGTH : MAX_CUSTOM_ANSWER_LENGTH;
-  const characterCount = Str.trim(model.editor.getExpandedText()).length;
+  const characterCount = Str.trim(input.editor.getExpandedText()).length;
   append(
     " ",
     model.theme.fg(

@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
+import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
+import { BACKGROUND_TASK_FIELD_BOUNDS as BOUNDS } from "./bounds.ts";
 import type { BackgroundTaskStatus } from "./model.ts";
-import { detailsSnapshot } from "./redaction.ts";
+import { detailsSnapshot, displayCommand, redactedLine } from "./redaction.ts";
 import { BackgroundTaskSnapshotSchema } from "./schema.ts";
 
 /** The custom message type an exit notice is delivered and stored as. */
@@ -19,7 +21,17 @@ export const TaskNoticeDetailsSchema = Schema.Struct({
 });
 export type TaskNoticeDetails = typeof TaskNoticeDetailsSchema.Type;
 
-export const taskNoticeDetails = (task: BackgroundTaskStatus, tail: string): TaskNoticeDetails => ({
-  task: detailsSnapshot(task),
-  tail,
-});
+export const taskNoticeDetails = (task: BackgroundTaskStatus, tail: string): TaskNoticeDetails => {
+  const { name, error, signal, ...snapshot } = detailsSnapshot(task);
+  return {
+    task: {
+      ...snapshot,
+      command: displayCommand(task.command),
+      cwd: sanitizeDiagnosticContent(task.cwd, { maximumLength: BOUNDS.maxCwdChars }),
+      ...(name && { name: redactedLine(name, BOUNDS.maxNameChars) ?? "" }),
+      ...(error && { error: redactedLine(error, BOUNDS.maxErrorChars) ?? "" }),
+      ...(signal && { signal: redactedLine(signal, BOUNDS.maxSignalChars) ?? "" }),
+    },
+    tail: sanitizeDiagnosticContent(tail, { maximumLength: MAX_NOTICE_TAIL_CHARS }),
+  };
+};

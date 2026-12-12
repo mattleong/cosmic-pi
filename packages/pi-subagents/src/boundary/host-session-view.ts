@@ -41,6 +41,7 @@ type ViewAction =
   | {
       readonly type: "submit";
       readonly text: string;
+      readonly restoreDraft: () => void;
       readonly expected: SubagentControlExpectation;
     }
   | { readonly type: "interrupt"; readonly expected: SubagentControlExpectation };
@@ -103,7 +104,8 @@ export const openSubagentSessionView = Effect.fn("SubagentSessionView.open")(fun
         if (event.type === "snapshot") {
           transcript.reset(event.messages, event.live);
           view.markLoaded();
-        } else if (event.type === "gap" || transcript.apply(event.value) === "stale")
+        } else if (event.type === "queue_cleared") view.clearSteering();
+        else if (event.type === "gap" || transcript.apply(event.value) === "stale")
           offer({ type: "watch" });
         requestRender();
       };
@@ -128,12 +130,12 @@ export const openSubagentSessionView = Effect.fn("SubagentSessionView.open")(fun
         );
       });
 
-      const report = (text: string) => (error: SubagentError) =>
+      const report = (restoreDraft?: () => void) => (error: SubagentError) =>
         Effect.sync(() => {
-          if (text) view?.restoreDraft(text);
+          restoreDraft?.();
           view?.setNotice(
             subagentErrorCode(error) === "run_control_changed"
-              ? text
+              ? restoreDraft
                 ? "Not sent: subagent changed. Review before retrying."
                 : "Subagent changed. Check its state and try again."
               : userFailureText(error),
@@ -167,17 +169,22 @@ export const openSubagentSessionView = Effect.fn("SubagentSessionView.open")(fun
           case "watch":
             return Effect.asVoid(watch);
           case "projection": {
-            const pid = currentRun()?.pid;
+            const run = currentRun();
+            if (run?.state === "paused") view?.clearSteering();
+            const pid = run?.pid;
             // A resume gives the run a new process, whose conversation needs a new watch.
             if (pid !== undefined && pid !== watchedPid) return Effect.asVoid(watch);
             return Effect.sync(requestRender);
           }
           case "submit":
-            return submit(action.text, action.expected).pipe(Effect.catch(report(action.text)));
+            return submit(action.text, action.expected).pipe(
+              Effect.catch(report(action.restoreDraft)),
+            );
           case "interrupt":
-            return service
-              .interrupt(runId, action.expected)
-              .pipe(Effect.asVoid, Effect.catch(report("")));
+            return service.interrupt(runId, action.expected).pipe(
+              Effect.map(() => view?.clearSteering()),
+              Effect.catch(report()),
+            );
         }
         return Fn.absurd(action);
       };
@@ -228,8 +235,13 @@ export const openSubagentSessionView = Effect.fn("SubagentSessionView.open")(fun
           getNow: () => now,
           transcript,
           getRun: currentRun,
-          onSubmit: (text, run) =>
-            offer({ type: "submit", text, expected: captureSubagentControlExpectation(run) }),
+          onSubmit: (text, run, restoreDraft) =>
+            offer({
+              type: "submit",
+              text,
+              restoreDraft,
+              expected: captureSubagentControlExpectation(run),
+            }),
           onInterrupt: (run) =>
             offer({ type: "interrupt", expected: captureSubagentControlExpectation(run) }),
           onLeave: () => finish(undefined),

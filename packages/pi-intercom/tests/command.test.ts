@@ -1,7 +1,12 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
-import { listReport } from "../src/command.ts";
+import {
+  deferredPromise,
+  extensionContextFixture,
+  recordingExtensionHost,
+} from "pi-cosmic-core/testing";
+import { describe, expect, it, vi } from "vitest";
+import { listReport, registerIntercomCommand } from "../src/command.ts";
 import { contractEnvelope, SESSION_TOOL, type SessionListContract } from "../src/tools/contract.ts";
 
 const listing = (names: ReadonlyArray<string>): SessionListContract => ({
@@ -18,6 +23,31 @@ const listing = (names: ReadonlyArray<string>): SessionListContract => ({
 });
 
 const LONG_NAME = "checkout redesign review for the acme platform team and billing";
+
+it.each(["result", "failure"])("drops a late list %s after replacement", (outcome) => {
+  const host = recordingExtensionHost();
+  const notify = vi.fn();
+  const pending = deferredPromise<SessionListContract>();
+  let generation = 1;
+  registerIntercomCommand(host.pi, {
+    isActive: () => true,
+    captureAuthority: () => {
+      const original = generation;
+      return () => original === generation;
+    },
+    list: () => pending.promise,
+    receiving: () => true,
+    setReceiving: () => {},
+  });
+  const command = host.commands.get("intercom");
+  if (!command) throw new Error("Missing intercom command");
+  const done = command.handler("list", extensionContextFixture({ ui: { notify } }));
+
+  generation++;
+  if (outcome === "result") pending.resolve(listing(["web"]));
+  else pending.reject(new Error("Listing interrupted"));
+  return Promise.resolve(done).then(() => expect(notify).not.toHaveBeenCalled());
+});
 
 describe("/intercom list example", () => {
   const mentions = (names: ReadonlyArray<string>, word: string) =>

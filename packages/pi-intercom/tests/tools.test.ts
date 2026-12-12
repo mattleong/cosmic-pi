@@ -546,6 +546,34 @@ layer(nodeFilePlatformLayer)("intercom session tools", (it) => {
     }),
   );
 
+  it.effect("cancels /intercom list without notifying when the original turn ends", () =>
+    Effect.gen(function* () {
+      const a = yield* harness();
+      yield* a.start();
+      const socket = (yield* Path.Path).join(a.base, "stuck.sock");
+      const stuck = yield* hangingListener(socket);
+      yield* writeForeignRecord(a, "stuck", { socket });
+
+      const command = yield* Effect.fromNullishOr(a.host.commands.get("intercom"));
+      const controller = new AbortController();
+      const pending = command.handler("list", {
+        ...a.ctx,
+        get signal() {
+          return controller.signal.aborted ? undefined : controller.signal;
+        },
+      });
+      yield* stuck.arrived(1);
+      controller.abort();
+
+      // Cancellation settles before the live runtime's describe deadline.
+      yield* Effect.promise(() => Promise.resolve(pending)).pipe(
+        Effect.timeout("1 second"),
+        TestClock.withLive,
+      );
+      expect(a.notify).not.toHaveBeenCalled();
+    }),
+  );
+
   it.effect("lists sessions and toggles receiving from /intercom", () =>
     Effect.gen(function* () {
       const { a, b } = yield* twoSessions;

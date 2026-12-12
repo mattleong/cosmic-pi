@@ -155,6 +155,7 @@ export const toBackendExit = (exit: {
  */
 export type BackendTranscriptEvent =
   | { readonly type: "entries"; readonly data: Schema.Json | undefined }
+  | { readonly type: "queue_cleared" }
   | { readonly type: "event"; readonly value: Schema.Json }
   | { readonly type: "gap" };
 

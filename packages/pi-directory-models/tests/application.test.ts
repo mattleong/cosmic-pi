@@ -155,7 +155,8 @@ const harness = (
     );
     let activeModel = initial;
     let thinkingLevel: "low" | "medium" | "high" = "low";
-    const notify = vi.fn();
+    const notify = vi.fn<ExtensionContext["ui"]["notify"]>();
+    const confirm = vi.fn(() => Promise.resolve(false));
     const delayedThinkingEvents: ThinkingLevelSelectEvent[] = [];
     const thinkingEvents: Array<Promise<Effect.Effect<void>>> = [];
     const drainThinkingEvents = () =>
@@ -228,10 +229,13 @@ const harness = (
         getLeafId,
         buildSessionProjection: () => buildSessionProjection(getEntries(), getLeafId()),
       },
-      ui: { notify },
+      mode: "tui",
+      ui: { notify, confirm },
     });
     registerDirectoryModelsApplication(host.pi, options.explicitPreference ?? false);
 
+    const command = host.commands.get("directory-models");
+    if (!command) throw new Error("Directory Models command unavailable");
     const start = (reason: SessionStartEvent["reason"] = "startup") =>
       Effect.promise(() => host.emit("session_start", ctx, { type: "session_start", reason })).pipe(
         Effect.tap(drainThinkingEvents),
@@ -261,6 +265,9 @@ const harness = (
         ),
       alternate,
       notify,
+      confirm,
+      command: (args: string, signal?: AbortSignal) =>
+        Effect.promise(() => command.handler(args, signal ? { ...ctx, signal } : ctx)),
       /** Notices at one level: the info notice after a restore is separate from any warning. */
       notices: (level: "info" | "warning") =>
         Arr.filter(notify.mock.calls, ([, shown]) => shown === level),
@@ -303,6 +310,162 @@ const harness = (
   });
 
 layer(nodeFilePlatformLayer)("directory models application", (it) => {
+  it.effect("reports the saved and live selections without applying or saving either", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const h = yield* harness({ explicitPreference: true });
+      yield* h.start();
+      yield* h.command("status");
+      expect(yield* h.preferenceExists()).toBe(false);
+      expect(h.notices("info")[0]?.[0]).toContain(h.initial.id);
+
+      yield* h.seedRememberedPreference();
+      yield* h.stampPreference();
+      yield* h.command("status");
+      const report = h.notices("info").at(-1)?.[0];
+      for (const fact of [
+        yield* fs.realPath(h.cwd),
+        h.initial.id,
+        "low",
+        h.remembered.id,
+        "high",
+      ]) {
+        expect(report).toContain(fact);
+      }
+      expect(yield* h.preferenceModifiedAt()).toBe(UNCHANGED_STAMP_SECONDS);
+      expect(h.model()).toEqual(h.initial);
+      expect(h.thinking()).toBe("low");
+    }),
+  );
+
+  it.effect("forgets only the confirmed canonical directory until the next selection change", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parent = yield* fs.makeTempDirectoryScoped();
+      const project = path.join(parent, "project");
+      const alias = path.join(parent, "alias");
+      yield* fs.makeDirectory(project);
+      yield* fs.symlink(project, alias);
+      const h = yield* harness({ cwd: alias, delayThinkingEvents: true });
+      yield* h.seedRememberedPreference();
+      const other = preferenceOf(h.alternate, "medium");
+      yield* writePreference(h.agentDirectory, parent, other);
+      yield* h.start();
+
+      yield* h.command("forget");
+      expect(yield* h.readPreference()).toMatchObject(h.rememberedPreference);
+      h.confirm.mockResolvedValue(true);
+      yield* h.command("forget another-directory");
+      expect(yield* h.preferenceExists()).toBe(true);
+      yield* h.command("forget");
+      yield* h.flushThinkingEvents();
+      expect(yield* h.preferenceExists()).toBe(false);
+      expect(yield* readPreference(h.agentDirectory, parent)).toMatchObject(other);
+      expect(h.model()).toEqual(h.remembered);
+      expect(h.thinking()).toBe("high");
+
+      h.confirm.mockClear();
+      yield* h.command("forget");
+      expect(h.confirm).not.toHaveBeenCalled();
+      expect(yield* h.preferenceExists()).toBe(false);
+      h.select(h.alternate, "medium");
+      yield* h.emitModel(h.alternate, h.remembered);
+      expect(yield* h.readPreference()).toMatchObject(other);
+    }),
+  );
+
+  it.effect("leaves the preference intact if confirmation fails or is cancelled", () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.seedRememberedPreference();
+      yield* h.start("resume");
+      h.confirm.mockRejectedValueOnce(new Error("dialog unavailable"));
+      yield* h.command("forget");
+      expect(h.notices("warning")).not.toHaveLength(0);
+      h.notify.mockClear();
+
+      const controller = new AbortController();
+      h.confirm.mockImplementationOnce(() => {
+        controller.abort();
+        return Promise.resolve(true);
+      });
+      yield* h.command("forget", controller.signal);
+      expect(controller.signal.aborted).toBe(true);
+      expect(h.notify).not.toHaveBeenCalled();
+      expect(yield* h.readPreference()).toMatchObject(h.rememberedPreference);
+    }),
+  );
+
+  it.effect.each(["selection", "external", "replacement"] as const)(
+    "does not act on a stale confirmation after a %s change",
+    (change) => {
+      const confirmation = Deferred.makeUnsafe<boolean>();
+      const confirmed = Effect.runPromise(Deferred.await(confirmation));
+      return Effect.gen(function* () {
+        const opened = yield* Deferred.make<void>();
+        const h = yield* harness();
+        yield* h.seedRememberedPreference();
+        yield* h.start("resume");
+        h.confirm.mockImplementation(() => {
+          Deferred.doneUnsafe(opened, Effect.void);
+          return confirmed;
+        });
+        const pending = yield* h.command("forget").pipe(Effect.forkScoped());
+        yield* Deferred.await(opened);
+        const newer = preferenceOf(h.alternate, "medium");
+        if (change === "selection") {
+          h.select(h.alternate, "medium");
+          yield* h.emitModel(h.alternate, h.initial);
+        } else if (change === "external") {
+          yield* writePreference(h.agentDirectory, h.cwd, newer);
+        } else {
+          yield* h.start("reload");
+        }
+        yield* Deferred.succeed(confirmation, true);
+        yield* Fiber.join(pending);
+        if (change === "replacement") {
+          expect(yield* h.readPreference()).toMatchObject(h.rememberedPreference);
+          expect(h.notify).not.toHaveBeenCalled();
+        } else {
+          expect(yield* h.readPreference()).toMatchObject(newer);
+          expect(h.notices("warning")).not.toHaveLength(0);
+        }
+      }).pipe(Effect.ensuring(Deferred.succeed(confirmation, false)));
+    },
+  );
+
+  it.effect("refuses invalid, foreign and linked preferences without removing their targets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const h = yield* harness();
+      yield* h.start("resume");
+      h.confirm.mockResolvedValue(true);
+      const file = yield* h.seedRememberedPreference();
+      const linked = file + ".other";
+      const original = yield* fs.readFileString(file);
+      for (const contents of [
+        "{",
+        yield* encodeJsonDocument({ ...h.rememberedPreference, version: 1, cwd: "/other" }),
+      ]) {
+        yield* fs.writeFileString(file, contents);
+        yield* h.command("status");
+        yield* h.command("forget");
+        expect(yield* fs.readFileString(file)).toBe(contents);
+        expect(h.confirm).not.toHaveBeenCalled();
+        expect(h.notices("warning")).not.toHaveLength(0);
+        h.notify.mockClear();
+      }
+      yield* fs.remove(file);
+      yield* fs.writeFileString(linked, original);
+      yield* fs.symlink(linked, file);
+      yield* h.command("forget");
+      expect(yield* fs.readLink(file)).toBe(linked);
+      expect(yield* fs.readFileString(linked)).toBe(original);
+      expect(h.notices("warning")).not.toHaveLength(0);
+    }),
+  );
+
   it.effect("initializes a readable preference for an ordinary fresh session", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -338,6 +501,36 @@ layer(nodeFilePlatformLayer)("directory models application", (it) => {
       expect(h.setModel).toHaveBeenLastCalledWith(h.remembered);
       expect(h.thinking()).toBe("high");
     }),
+  );
+
+  it.effect.each(["high", "invalid"] as const)(
+    "keeps a newer selection saved during setModel when restoring thinking level %s",
+    (thinkingLevel) => {
+      const settlement = Deferred.makeUnsafe<void>();
+      const settlementPromise = Effect.runPromise(Deferred.await(settlement));
+      return Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const admitted = yield* Deferred.make<void>();
+        const h = yield* harness({
+          setModelSettlement: settlementPromise,
+          onSetModel: () => Deferred.doneUnsafe(admitted, Effect.void),
+        });
+        const target = yield* h.seedRememberedPreference();
+        yield* fs.writeFileString(
+          target,
+          yield* encodeJsonDocument({ ...(yield* h.readPreference()), thinkingLevel }),
+        );
+        const startup = yield* h.start().pipe(Effect.forkScoped());
+        yield* Deferred.await(admitted);
+        const newer = preferenceOf(h.alternate, "medium");
+        yield* writePreference(h.agentDirectory, h.cwd, newer);
+        yield* Deferred.succeed(settlement, undefined);
+        yield* Fiber.join(startup);
+
+        expect(h.model()).toEqual(h.remembered);
+        expect(yield* h.readPreference()).toMatchObject(newer);
+      }).pipe(Effect.ensuring(Deferred.succeed(settlement, undefined)));
+    },
   );
 
   it.effect("keeps a valid level Pi clamped until the user changes the selection", () =>

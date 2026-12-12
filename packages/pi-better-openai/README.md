@@ -36,6 +36,8 @@ All commands live under `/openai`. Type `/openai ` to autocomplete them.
 
 Use `pi --fast` or `pi --ultrafast` to start with that mode; `--ultrafast` wins if both are set. Either command switches directly from the other tier. Repeating the selected command turns it off. On an unsupported model, the selected mode pauses: it sends no tier until you switch to a supported model. Ultrafast never falls back to priority.
 
+Both `openai_image` and `/openai image` show progress while OpenAI generates the image and Pi validates it, then while Pi saves it if requested.
+
 Agents call `openai_image` with a `prompt` and optional parameters. Null or blank optional values, including blank `images` entries, count as absent:
 
 - `action`: `auto`, `generate`, or `edit`.
@@ -104,7 +106,7 @@ Settings live in `~/.pi/agent/extensions/pi-better-openai.json`; a project's `.p
 
 `/openai settings fast.enabled on|off|ultrafast` sets the mode explicitly. The existing `true` and `false` inputs still mean on (priority) and off. With `persistState` on, `desiredActive` remembers the choice as `true`, `false`, or `"ultrafast"`. With it off, a startup flag or command affects only that session.
 
-The footer shows ⚡ for active fast mode, ⚡⚡ for active ultrafast, and neither while paused. `/openai settings status` shows the effective tier and last fast request. Footer visibility is set in `/cosmic-ui settings`. Hiding usage stops automatic requests; `/openai usage` still works. Hiding the fast indicator doesn't turn off fast mode.
+The footer shows ⚡ for active fast mode, ⚡⚡ for active ultrafast, and neither while paused. `/openai settings status` shows the effective tier and last fast request. Footer visibility is set in `/cosmic-ui settings`. Hiding usage stops automatic requests; `/openai usage` still works. If a refresh temporarily fails, the footer marks the last reading as stale and shows how long ago it was updated. Changing `usage.showResetTimes` updates the display without requesting usage. Hiding the fast indicator doesn't turn off fast mode.
 
 ## How it works
 

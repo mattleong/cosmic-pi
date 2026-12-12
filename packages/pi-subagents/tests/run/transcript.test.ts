@@ -1,5 +1,8 @@
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import * as os from "node:os";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { vi } from "vitest";
 import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -10,6 +13,7 @@ import { yieldUntil } from "pi-cosmic-core/testing";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import type { RpcCommand } from "../../src/backend/local-pi-protocol.ts";
 import { TRANSCRIPT_REPLY_OVERSIZED } from "../../src/backend/model.ts";
+import * as sessionTranscript from "../../src/boundary/session-transcript.ts";
 import type { SubagentTranscriptEvent } from "../../src/run/transcript.ts";
 import { nodeFs, nodePath } from "../support/node-builtins.ts";
 import { oversizedLine, OVERSIZED_IMAGE_DATA } from "../support/oversized-line.ts";
@@ -102,6 +106,67 @@ describe("watching a run's conversation", () => {
       });
       yield* completeLocalRun(service, child, run.id);
       expect(events).toHaveLength(2);
+    });
+  });
+
+  it.live("releases off-branch history while the watch still forwards live events", () => {
+    const file = sessionFile();
+    const abandoned = messageEntry("abandoned", null, "user", "old branch");
+    const active = messageEntry("active", null, "user", "current branch");
+    appendEntries(file, abandoned, active);
+    const { fake, layer } = localServiceFixture(
+      {},
+      fakeChildLayer(Effect.void, { sessionFile: file }),
+    );
+    return withService(layer, function* (service) {
+      const run = yield* service.start(request());
+      const child = fake.controls[0]!;
+      child.sessionEntries.push(abandoned, active);
+      const read = sessionTranscript.readSessionEntries;
+      let old: WeakRef<object> | undefined;
+      const spy = vi.spyOn(sessionTranscript, "readSessionEntries").mockImplementation((path) =>
+        read(path).pipe(
+          Effect.tap((entries) =>
+            Effect.sync(() => {
+              old = new WeakRef(entries[0]!);
+            }),
+          ),
+        ),
+      );
+      const events: SubagentTranscriptEvent[] = [];
+      yield* service
+        .watchTranscript(run.id, (event) => events.push(event))
+        .pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())));
+      expect(old).toBeDefined();
+      // Weak references keep their targets alive for at least the current JS job.
+      yield* Effect.sleep("1 millis");
+      setFlagsFromString("--expose-gc");
+      runInNewContext("gc()");
+      expect(old?.deref()).toBeUndefined();
+      const next = { type: "agent_start" };
+      child.offer(next);
+      yield* yieldUntil(() => events.length === 2);
+      expect(events).toEqual([
+        { type: "snapshot", live: true, messages: [active.message] },
+        { type: "event", value: next },
+      ]);
+    });
+  });
+
+  it.effect("reports a confirmed queue clear even before the child acknowledges abort", () => {
+    const { fake, layer } = localServiceFixture();
+    return withService(layer, function* (service) {
+      const run = yield* service.start(request());
+      const child = fake.controls[0]!;
+      const events: SubagentTranscriptEvent[] = [];
+      yield* service.watchTranscript(run.id, (event) => events.push(event));
+      const abort = yield* Deferred.make<void>();
+      child.gateNextSend("abort", abort);
+      const interrupt = yield* service.interrupt(run.id).pipe(Effect.forkScoped);
+      yield* yieldUntil(() => child.sent("abort"));
+      expect(events).toContainEqual({ type: "queue_cleared" });
+      yield* Deferred.succeed(abort, undefined);
+      yield* Fiber.join(interrupt);
     });
   });
 

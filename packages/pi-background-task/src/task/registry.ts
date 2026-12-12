@@ -11,7 +11,8 @@ import type {
 } from "../boundary/local-process.ts";
 import type { BackgroundRuntimeClosedError } from "./errors.ts";
 import { LogBuffer, ownedText, readLogBuffer } from "./log-buffer.ts";
-import { lastLines, logOutput } from "./log-text.ts";
+import { lastLines } from "./log-text.ts";
+import { redactedLogOutput } from "./redaction.ts";
 import {
   isActiveTaskState,
   sortTasksByActivity,
@@ -97,7 +98,7 @@ export const readRecordLogs = (
 const FAILURE_LINES = 200;
 
 const recentOutputLines = (record: TaskRecord): string[] => {
-  const output = logOutput(record.logs.tail(FAILURE_LINES).events);
+  const output = redactedLogOutput(record.logs.tail(FAILURE_LINES).events);
   return Str.split(lastLines(output, FAILURE_LINES), "\n");
 };
 

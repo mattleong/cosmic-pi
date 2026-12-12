@@ -5,21 +5,22 @@ import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { countLabel, formatClockTime } from "pi-cosmic-core/display";
+import { countLabel, formatBytes, formatClockTime } from "pi-cosmic-core/display";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import {
   MAX_PARENT_MESSAGES,
   MAX_RESULT_CHARS,
   ParentConversationSchema,
+  ParentReadFailureReason,
+  READ_WINDOW_BYTES,
   type ConversationItem,
   type ParentConversation,
 } from "./transcript.ts";
 
 export const PARENT_TOOL = "parent_conversation";
 
-/** A read that failed: the parent's file is gone, or it couldn't be read safely. */
 const ParentReadFailureSchema = Schema.Struct({
-  failure: Schema.Literals(["missing", "unreadable"]),
+  failure: ParentReadFailureReason,
   requested: Schema.Int,
 });
 export type ParentReadFailure = typeof ParentReadFailureSchema.Type;
@@ -109,6 +110,7 @@ export const conversationText = (conversation: ParentConversation): string => {
 };
 
 const FAILURE_TEXT: Record<ParentReadFailure["failure"], string> = {
+  windowLimit: `No complete parent messages could be read from the last ${formatBytes(READ_WINDOW_BYTES)} of the session file. Changing the message count won't extend that limit. Search the parent session file with read-only tools if you need more context.`,
   missing:
     "The parent conversation is no longer available: its session file was moved or deleted. Tell the user this side session can't see the parent anymore.",
   unreadable:

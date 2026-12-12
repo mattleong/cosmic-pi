@@ -48,7 +48,7 @@ const thinkingReadError = hostError(
   "Couldn't read Pi's thinking level, so it wasn't saved for this directory\nPick it again with /thinking to save it",
 );
 
-const readThinkingLevel = (
+export const readThinkingLevel = (
   pi: ExtensionAPI,
 ): Effect.Effect<ThinkingLevel, DirectoryModelHostError> =>
   Effect.try(() => decodeThinkingLevel(pi.getThinkingLevel())).pipe(

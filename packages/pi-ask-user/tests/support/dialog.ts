@@ -42,6 +42,7 @@ export const keybindings = keybindingsFixture({
 export const makeDialog = (
   request: AskUserRequest,
   editExternally: (value: string) => Promise<string | undefined> = () => Promise.resolve(undefined),
+  height = Infinity,
 ) => {
   const done = vi.fn<(outcome: AskUserOutcome) => void>();
   const collapse = vi.fn();
@@ -51,6 +52,7 @@ export const makeDialog = (
   });
   const dialog = new AskUserDialog({
     tui,
+    getHeight: () => height,
     theme: plainTheme,
     keybindings,
     request,

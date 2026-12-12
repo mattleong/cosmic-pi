@@ -60,6 +60,33 @@ it.live("updates a symlinked document's target and keeps the link", () =>
   }).pipe(Effect.provide(fileLayer), Effect.scoped),
 );
 
+it.live("conditionally removes only the reviewed unlinked document", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryDirectory("cosmic-json-remove-");
+    const store = yield* JsonDocumentStore;
+    const real = path.join(root, "config.json");
+    const linked = path.join(root, "alias.json");
+    const saved = { model: "one", extra: { keep: true } };
+    const forget = (file: string) => store.removeObjectIfUnchanged(file, saved);
+    yield* store.writeObject(real, saved);
+    expect(yield* store.removeObjectIfUnchanged(real, { model: "one" })).toBe(false);
+    yield* promise(() => fs.symlink(real, linked));
+    expect((yield* Effect.flip(forget(linked))).operation).toBe("remove");
+    expect(yield* isSymlink(linked)).toBe(true);
+    yield* promise(() => fs.unlink(linked));
+    yield* promise(() => fs.symlink(root, linked));
+    expect((yield* Effect.flip(forget(path.join(linked, "config.json")))).operation).toBe("remove");
+    yield* promise(() => fs.unlink(linked));
+    yield* promise(() => fs.link(real, linked));
+    expect((yield* Effect.flip(forget(real))).operation).toBe("remove");
+    expect(yield* readJson(real)).toEqual(saved);
+    yield* promise(() => fs.unlink(linked));
+    expect(yield* forget(real)).toBe(true);
+    expect(yield* forget(real)).toBe(false);
+    expect(yield* readJson(real)).toBeUndefined();
+  }).pipe(Effect.provide(fileLayer), Effect.scoped),
+);
+
 it.live("keeps every concurrent update from separate processes", () =>
   Effect.gen(function* () {
     const root = yield* temporaryDirectory("cosmic-json-processes-");
@@ -87,6 +114,10 @@ it.live("fails as locked while another process holds the real path, then reclaim
 
     const busy = yield* Effect.flip(addField(linked, "blocked"));
     expect(busy.operation).toBe("lock");
+    const removal = yield* Effect.flip(
+      JsonDocumentStore.use((store) => store.removeObjectIfUnchanged(real, {})),
+    );
+    expect(removal.operation).toBe("lock");
     expect(yield* readJson(real)).toEqual({});
 
     yield* killChild(holder.child);

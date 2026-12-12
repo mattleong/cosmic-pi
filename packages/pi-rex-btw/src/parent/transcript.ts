@@ -12,6 +12,9 @@ import { safeTextPrefix } from "pi-cosmic-core/text";
 export const DEFAULT_PARENT_MESSAGES = 15;
 /** The most messages one read returns; larger requests read this many. */
 export const MAX_PARENT_MESSAGES = 50;
+/** One read examines only the end of the parent's session file. */
+export const READ_WINDOW_BYTES = 16 * 1024 * 1024;
+export const ParentReadFailureReason = Schema.Literals(["missing", "unreadable", "windowLimit"]);
 
 // Bounds keep one read's result small enough for the child's context and the saved transcript.
 const MAX_TEXT_CHARS = 4_000;

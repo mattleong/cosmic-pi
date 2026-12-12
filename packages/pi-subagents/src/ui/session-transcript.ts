@@ -10,6 +10,7 @@ import {
   type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Spacer, type TUI } from "@earendil-works/pi-tui";
+import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
@@ -98,7 +99,8 @@ export class SessionTranscript {
   private expanded = false;
   private thinkingHidden = false;
   private turnActive = false;
-  private userMessages = 0;
+  private userMessages = new Map<number, string[]>();
+  private readonly steering = new Set<{ readonly text: string; readonly notBefore: number }>();
 
   constructor(options: SessionTranscriptOptions) {
     this.options = options;
@@ -109,9 +111,21 @@ export class SessionTranscript {
     return this.turnActive;
   }
 
-  /** The user messages drawn since the last snapshot, so a view can tell a sent one arrived. */
-  get userMessageCount(): number {
-    return this.userMessages;
+  /** Bare user guidance not yet seen in the conversation, oldest first. */
+  get pendingSteering(): readonly string[] {
+    return Arr.map([...this.steering], (item) => item.text);
+  }
+
+  /** Withdraw this submission alone. False means the conversation or a clear already took it. */
+  queueSteering(text: string, notBefore: number): () => boolean {
+    // The service trims the prompt before sending it to Pi.
+    const item = { text: Str.trim(text), notBefore };
+    this.steering.add(item);
+    return () => this.steering.delete(item);
+  }
+
+  clearSteering(): void {
+    this.steering.clear();
   }
 
   get toolsExpanded(): boolean {
@@ -147,8 +161,9 @@ export class SessionTranscript {
     this.assistants.clear();
     this.streaming = undefined;
     this.turnActive = false;
-    this.userMessages = 0;
-    for (const message of messages) this.guarded(() => this.addSaved(message));
+    const previous = this.userMessages;
+    this.userMessages = new Map();
+    for (const message of messages) this.guarded(() => this.addSaved(message, previous));
     if (!live) return;
     for (const tool of this.pendingTools.values())
       this.guarded(() => {
@@ -247,12 +262,31 @@ export class SessionTranscript {
     this.pendingTools.clear();
   }
 
-  private addSaved(message: TranscriptMessage): void {
+  // Snapshots replay old prompts and may lose a prefix to compaction. Match each old occurrence
+  // once by timestamp and text; only a new occurrence can retire one matching submission.
+  private observeUser(text: string, timestamp: number, previous?: Map<number, string[]>): void {
+    const prompts = this.userMessages.get(timestamp);
+    if (prompts) prompts.push(text);
+    else this.userMessages.set(timestamp, [text]);
+    const replayed = previous?.get(timestamp);
+    const old = replayed?.indexOf(text) ?? -1;
+    if (replayed && old >= 0) {
+      replayed.splice(old, 1);
+      return;
+    }
+    for (const item of this.steering) {
+      if (item.text !== text || timestamp < item.notBefore) continue;
+      this.steering.delete(item);
+      break;
+    }
+  }
+
+  private addSaved(message: TranscriptMessage, previous?: Map<number, string[]>): void {
     switch (message.role) {
       case "user": {
         const text = contentText(message.content);
         if (!text) break;
-        this.userMessages++;
+        this.observeUser(text, message.timestamp, previous);
         if (this.rows.children.length > 0) this.rows.addChild(new Spacer(1));
         this.rows.addChild(new UserMessageComponent(text, getMarkdownTheme()));
         break;

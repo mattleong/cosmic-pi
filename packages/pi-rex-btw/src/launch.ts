@@ -133,7 +133,7 @@ export const parentReferenceInstruction = (parent: ParentReference): string =>
       "You are a BTW side session: a separate Pi conversation the user opened from a parent Pi session that keeps running in another Rex pane. This conversation started blank; nothing from the parent was copied in.",
       "",
       "The parent keeps working, so an earlier parent_conversation read can be stale: read again when an answer depends on its current state. A messages count of 1 to 3 is enough to see whether anything changed.",
-      `Only when you need history older than parent_conversation returns, search the parent's session file with read-only tools: ${JSON.stringify(parent.path)} (session ID ${parent.id}). It is a live JSONL transcript; never edit, resume, or compact it.`,
+      `Only when you need older history or parent_conversation hits its read window limit, search the parent's session file with read-only tools: ${JSON.stringify(parent.path)} (session ID ${parent.id}). It is a live JSONL transcript; never edit, resume, or compact it.`,
     ],
     "\n",
   );

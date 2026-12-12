@@ -19,7 +19,7 @@ import {
 import { SharpAdapter } from "../src/boundary/sharp.ts";
 import { DEFAULT_IMAGE_CONFIG, type ResolvedConfig } from "../src/config/schema.ts";
 import { OpenAIImageService } from "../src/image/service.ts";
-import { OpenAIImageError, type ToolParams } from "../src/image/types.ts";
+import { OpenAIImageError, type ImageStage, type ToolParams } from "../src/image/types.ts";
 import { makeResolvedConfig, serializedSnapshot, testContext, testModel } from "./helpers.ts";
 
 const registryToken = JSON.stringify({ access: "test-token", accountId: "acct_test" });
@@ -76,6 +76,23 @@ function imageServiceLayer(
 }
 
 describe("OpenAIImageService", () => {
+  it.effect("reports only stages reached by each request, without saving a rejected image", () =>
+    Effect.gen(function* () {
+      const service = yield* OpenAIImageService;
+      const progress: ImageStage[] = [];
+      const report = (stage: ImageStage) => progress.push(stage);
+      yield* service.generate({ prompt: "no file", save: "none" }, report);
+      expect(progress).toEqual(["generating", "validating"]);
+
+      progress.length = 0;
+      const failure = yield* service
+        .generate({ prompt: "bad format", save: "project" }, report)
+        .pipe(Effect.flip);
+      expect(failure.operation).toBe("response");
+      expect(progress).toEqual(["generating", "validating"]);
+    }).pipe(provideBuiltLayer(imageServiceLayer({ decodedFormats: ["png", "unsupported"] }))),
+  );
+
   it.effect("rejects unknown, blank, or unreadable parameters before any request", () => {
     const requests: StreamingHttpTestRequest[] = [];
     const hostile = new Proxy(
@@ -278,8 +295,10 @@ describe("OpenAIImageService", () => {
       );
       yield* Effect.gen(function* () {
         const service = yield* OpenAIImageService;
+        const firstStages: ImageStage[] = [];
+        const secondStages: ImageStage[] = [];
         const first = yield* service
-          .generate({ prompt: "first" })
+          .generate({ prompt: "first" }, (stage) => firstStages.push(stage))
           .pipe(Effect.forkScoped({ startImmediately: true }));
         yield* Deferred.await(firstStarted);
         MutableRef.set(context, { ...MutableRef.get(context), cwd: secondCwd });
@@ -287,12 +306,16 @@ describe("OpenAIImageService", () => {
           image: { ...DEFAULT_IMAGE_CONFIG, defaultModel: "second-model", defaultSave: "project" },
         });
         const second = yield* service
-          .generate({ prompt: "second" })
+          .generate({ prompt: "second" }, (stage) => secondStages.push(stage))
           .pipe(Effect.forkScoped({ startImmediately: true }));
         yield* Deferred.await(secondStarted);
+        expect(firstStages).toEqual(["generating"]);
+        expect(secondStages).toEqual(["generating"]);
         yield* Deferred.succeed(release, undefined);
         const firstResult = yield* Fiber.join(first);
         const secondResult = yield* Fiber.join(second);
+        expect(firstStages).toEqual(["generating", "validating", "saving"]);
+        expect(secondStages).toEqual(["generating", "validating", "saving"]);
         expect(firstResult).toMatchObject({ prompt: "first", model: "first-model" });
         expect(secondResult).toMatchObject({ prompt: "second", model: "second-model" });
         expect(
