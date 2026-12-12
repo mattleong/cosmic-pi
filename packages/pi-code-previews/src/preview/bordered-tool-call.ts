@@ -4,6 +4,7 @@ import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
+import { lastDraw } from "./last-draw";
 import type { CompactStatus } from "../tools/compact-summary";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { renderExpansionAffordance } from "pi-cosmic-ui/tool";
@@ -11,15 +12,13 @@ import { renderExpansionAffordance } from "pi-cosmic-ui/tool";
 type BorderSlot = "call" | "result";
 
 interface BorderState {
-  codePreviewBorderCallComponent?: Component;
-  codePreviewBorderResultComponent?: Component;
-  codePreviewBorderShell?: BorderedToolCall;
-  codePreviewBorderTheme?: Theme;
-  codePreviewBorderCurrentSlot?: BorderSlot | undefined;
-  codePreviewBorderCallExpandLabel?: string | undefined;
-  codePreviewBorderResultExpandLabel?: string | undefined;
-  codePreviewBorderLastCallExecutionStarted?: boolean;
-  codePreviewBorderLastCallPartial?: boolean;
+  call?: Component;
+  result?: Component;
+  shell?: BorderedToolCall;
+  current?: BorderSlot | undefined;
+  labels?: Partial<Record<BorderSlot, string | undefined>>;
+  executionStarted?: boolean;
+  partial?: boolean;
 }
 
 type BorderColorKey = "borderMuted" | "accent" | "warning" | "success" | "error";
@@ -34,30 +33,25 @@ export function borderState({ state }: { readonly state: unknown }): BorderState
  * The label a slot's hidden-content hint recorded for the row while it was built, the result's before the call's. Bordered rows draw it in the bottom corner;
  * preview rows in the heading's tag.
  */
-export const recordedExpandLabel = (state: BorderState): string | undefined =>
-  state.codePreviewBorderResultExpandLabel ?? state.codePreviewBorderCallExpandLabel;
+export const recordedExpandLabel = (state: BorderState): string | undefined => state.labels?.result ?? state.labels?.call;
 
 /**
  * Builds a slot's body so the hints it draws record their labels for the row's frame. Outside any slot (`undefined`), a body draws its own hints instead of
  * labeling the border.
  */
 export function renderWithBorderSlot<T>(state: BorderState, slot: BorderSlot | undefined, render: () => T): T {
-  const previousSlot = state.codePreviewBorderCurrentSlot;
-  state.codePreviewBorderCurrentSlot = slot;
-  if (slot === "call") state.codePreviewBorderCallExpandLabel = undefined;
-  else if (slot === "result") state.codePreviewBorderResultExpandLabel = undefined;
+  const previous = state.current;
+  state.current = slot;
+  if (slot && state.labels) state.labels[slot] = undefined;
   try {
     return render();
   } finally {
-    state.codePreviewBorderCurrentSlot = previousSlot;
+    state.current = previous;
   }
 }
 
 export function shouldRenderBorderResultSeparately(state: BorderState, isPartial: boolean): boolean {
-  return (
-    state.codePreviewBorderLastCallPartial === undefined ||
-    (state.codePreviewBorderLastCallPartial !== isPartial && state.codePreviewBorderLastCallExecutionStarted === true)
-  );
+  return state.partial === undefined || (state.partial !== isPartial && state.executionStarted === true);
 }
 
 export function borderColorKey(context: { isError: boolean; isPartial: boolean }): BorderColorKey {
@@ -80,11 +74,9 @@ export function frameBorderShell(
   timingLabel: string | undefined,
 ): BorderedToolCall {
   const state = borderState(context);
-  const previous = state.codePreviewBorderShell;
-  const shell = previous instanceof BorderedToolCall && state.codePreviewBorderTheme === theme ? previous : new BorderedToolCall(theme);
-  shell.setContent(state.codePreviewBorderCallComponent, state.codePreviewBorderResultComponent, state, borderColorKey(context), timingLabel);
-  state.codePreviewBorderShell = shell;
-  state.codePreviewBorderTheme = theme;
+  const shell = state.shell?.theme === theme ? state.shell : new BorderedToolCall(theme);
+  shell.setContent(state.call, state.result, state, borderColorKey(context), timingLabel);
+  state.shell = shell;
   return shell;
 }
 
@@ -101,8 +93,8 @@ export class BorderedToolCall implements Component {
   private expandLabel: string | undefined;
   private expandFallback: BorderExpandFallback | undefined;
   private timingLabel: string | undefined;
-  private cache: { width: number; rows: readonly string[] } | undefined;
-  private readonly theme: Theme;
+  private readonly cache = lastDraw((width: number) => this.renderUncached(width));
+  readonly theme: Theme;
 
   constructor(theme: Theme) {
     this.theme = theme;
@@ -117,18 +109,17 @@ export class BorderedToolCall implements Component {
     this.borderColorKey = color;
     this.expandLabel = recordedExpandLabel(state);
     this.timingLabel = timingLabel;
-    this.cache = undefined;
+    this.cache.invalidate();
   }
 
   /** Labels the frame's corner with this label when no slot labeled it. */
   setExpandFallback(fallback: BorderExpandFallback | undefined): void {
     this.expandFallback = fallback;
-    this.cache = undefined;
+    this.cache.invalidate();
   }
 
   render(width: number): readonly string[] {
-    if (this.cache?.width !== width) this.cache = { width, rows: this.renderUncached(width) };
-    return this.cache.rows;
+    return this.cache.render(width);
   }
 
   handleMouse(event: TuiMouseEvent) {
@@ -142,7 +133,7 @@ export class BorderedToolCall implements Component {
   }
 
   invalidate(): void {
-    this.cache = undefined;
+    this.cache.invalidate();
     this.body.invalidate();
   }
 
@@ -197,10 +188,9 @@ function startsWithDiffBackground(line: string): boolean {
  */
 export function hiddenPreviewExpandHintForShell(row: { readonly state: unknown }, theme: Theme, label: string): string {
   const shellState = borderState(row);
-  const slot = shellState.codePreviewBorderCurrentSlot;
-  if (slot !== "call" && slot !== "result") return renderExpansionAffordance(label, false, theme);
-  if (slot === "call") shellState.codePreviewBorderCallExpandLabel = label;
-  else shellState.codePreviewBorderResultExpandLabel = label;
+  const slot = shellState.current;
+  if (!slot) return renderExpansionAffordance(label, false, theme);
+  (shellState.labels ??= {})[slot] = label;
   return "";
 }
 

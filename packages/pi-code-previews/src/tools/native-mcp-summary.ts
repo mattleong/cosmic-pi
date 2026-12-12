@@ -69,11 +69,7 @@ const decodeTemplateListing = decodeUnknownOrUndefined(
 const MAX_LISTING_TEXT = 64 * 1024;
 const MAX_LISTED_FAILURES = 3;
 
-interface NativeMcpListing {
-  readonly count: number;
-  readonly more: boolean;
-  readonly failures: readonly (typeof ListingFailure.Type)[];
-}
+type NativeMcpListing = Readonly<{ count: number; more: boolean; failures: readonly (typeof ListingFailure.Type)[] }>;
 
 function nativeMcpListing(
   name: "list_mcp_resources" | "list_mcp_resource_templates",

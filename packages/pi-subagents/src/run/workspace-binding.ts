@@ -121,11 +121,7 @@ export const updateKnowledge = (binding: WorkspaceBinding, update: (knowledge: R
 };
 
 /** A binding an operation keeps busy; `heldLocked` confirms, under the run lock, it still does. */
-export interface HeldBinding {
-  readonly binding: WorkspaceBinding;
-  readonly token: symbol;
-  readonly heldLocked: Effect.Effect<void, SubagentError>;
-}
+export type HeldBinding = Readonly<{ binding: WorkspaceBinding; token: symbol; heldLocked: Effect.Effect<void, SubagentError> }>;
 
 /** Marks a settled binding busy for one operation, which its token alone then admits; undefined while a launch, revision, or another operation holds it. */
 export const holdBindingLocked = (bindings: ReadonlyMap<string, WorkspaceBinding>, binding: WorkspaceBinding): HeldBinding | undefined => {
@@ -197,12 +193,7 @@ export const workspaceErrorText = (error: WorkspaceFailure): GuidedText => {
   return error.remedy === undefined ? guidedText(facts) : withGuidance(facts, `Remedy: ${error.remedy}`, "\n");
 };
 
-interface WorkspaceFailure {
-  readonly message: string;
-  readonly detail?: string | undefined;
-  readonly remedy?: string | undefined;
-  readonly code?: string | undefined;
-}
+type WorkspaceFailure = Readonly<{ message: string; detail?: string | undefined; remedy?: string | undefined; code?: string | undefined }>;
 export const mapWorkspaceError = (error: WorkspaceFailure) => invalid(error.code ?? "workspace_operation_failed", workspaceErrorText(error));
 
 export const isWithin = (cwd: string, root: string) => cwd === root || Fn.pipe(cwd, Str.startsWith(`${Fn.pipe(root, Str.replace(/\/$/, ""))}/`));

@@ -16,11 +16,7 @@ import { wrapKeyHints, keyHint, keyHintBar, keyRangeLabel, moveKeyHint } from "p
 import { LIST_CURSOR, selectionMarker } from "pi-cosmic-ui/manager/style";
 import { formatCount } from "pi-cosmic-core/display";
 
-export interface DialogInputMode {
-  readonly kind: "custom" | "text" | "note";
-  readonly question: number;
-  readonly editor: Editor;
-}
+export type DialogInputMode = Readonly<{ kind: "custom" | "text" | "note"; question: number; editor: Editor }>;
 
 interface QuestionnaireRenderModel {
   readonly theme: Theme;
@@ -36,40 +32,31 @@ interface QuestionnaireRenderModel {
 /** One question needs no tabs, progress, or review: answering it submits the questionnaire. */
 export const isSingleQuestion = (state: QuestionnaireState): boolean => state.request.questions.length === 1;
 
-// Answered tabs carry the suite's done mark; unanswered ones stay unmarked rather than borrowing
-// the queued glyph, and Review has no mark until it is the current tab.
-function renderTabs(model: QuestionnaireRenderModel, width: number): string[] {
-  const parts = Arr.map(model.state.request.questions, (question, index) => {
-    const answered = model.state.drafts[index]?.answer !== undefined;
-    const label = titleLabel(question.title);
-    if (index === model.state.currentTab) return model.theme.bg("selectedBg", model.theme.fg("text", ` ${answered ? "✓ " : ""}${label} `));
-    return answered ? ` ${model.theme.fg("success", "✓")} ${model.theme.fg("muted", label)} ` : model.theme.fg("muted", ` ${label} `);
-  });
-  const review = " Review ";
-  parts.push(
-    model.state.currentTab === model.state.request.questions.length
-      ? model.theme.bg("selectedBg", model.theme.fg("text", review))
-      : model.theme.fg(isQuestionnaireComplete(model.state) ? "accent" : "dim", review),
-  );
-  return packTabs(parts, width);
-}
-
-function renderHeading(model: QuestionnaireRenderModel, width: number): string[] {
-  const { state, theme } = model;
+function renderHeading({ state, theme }: QuestionnaireRenderModel, width: number): string[] {
   const { questions, askedBy } = state.request;
   const lines: string[] = [];
   const line = (text: string) => appendWrapped(lines, " ", text, width);
   if (askedBy !== undefined) line(`${theme.fg("text", askerLabel(askedBy))} ${theme.fg("dim", "asks")}`);
-  if (isSingleQuestion(state)) {
-    const [question] = questions;
-    if (question) line(theme.fg("accent", theme.bold(titleLabel(question.title))));
-  } else {
-    lines.push(...renderTabs(model, width));
-    const total = questions.length;
-    const answered = Arr.filter(state.drafts, (draft) => draft.answer !== undefined).length;
-    const position = state.currentTab === total ? "" : `Question ${state.currentTab + 1} of ${total} · `;
-    line(theme.fg("dim", `${position}${answered} of ${total} answered`));
+  const [first] = questions;
+  if (first && isSingleQuestion(state)) {
+    line(theme.fg("accent", theme.bold(titleLabel(first.title))));
+    return lines;
   }
+  // Unanswered tabs stay unmarked rather than borrowing the queued glyph.
+  const selected = (label: string) => theme.bg("selectedBg", theme.fg("text", label));
+  const tabs = Arr.map(questions, ({ title }, index) => {
+    const answered = state.drafts[index]?.answer !== undefined;
+    const label = titleLabel(title);
+    if (index === state.currentTab) return selected(` ${answered ? "✓ " : ""}${label} `);
+    return answered ? ` ${theme.fg("success", "✓")} ${theme.fg("muted", label)} ` : theme.fg("muted", ` ${label} `);
+  });
+  const total = questions.length;
+  const reviewing = state.currentTab === total;
+  tabs.push(reviewing ? selected(" Review ") : theme.fg(isQuestionnaireComplete(state) ? "accent" : "dim", " Review "));
+  lines.push(...packTabs(tabs, width));
+  const answered = Arr.filter(state.drafts, (draft) => draft.answer !== undefined).length;
+  const position = reviewing ? "" : `Question ${state.currentTab + 1} of ${total} · `;
+  line(theme.fg("dim", `${position}${answered} of ${total} answered`));
   return lines;
 }
 
@@ -122,13 +109,10 @@ function renderReview(model: QuestionnaireRenderModel, width: number): string[] 
     const value =
       answer?.kind === "choices" && question.mode !== "text"
         ? Arr.join(
-            Arr.map(
-              Arr.filter(question.choices, (choice) => answer.values.includes(choice.value)),
-              (choice) => choice.label,
-            ),
+            Arr.flatMap(question.choices, (choice) => (answer.values.includes(choice.value) ? [choice.label] : [])),
             ", ",
           )
-        : answer?.kind === "custom" || answer?.kind === "text"
+        : answer && answer.kind !== "choices"
           ? answer.text
           : "Unanswered";
     // An unanswered question awaits the user's decision; it is not a problem.
@@ -161,81 +145,58 @@ function renderInput(model: QuestionnaireRenderModel, input: DialogInputMode, qu
   return lines;
 }
 
-function inputHelp(model: QuestionnaireRenderModel, note: boolean): string {
-  const { submit, newLine, externalEditor } = model.keys;
-  const commit = !note && isSingleQuestion(model.state) ? "Submit" : "Save";
-  return keyHintBar(
-    { hints: [keyHint(submit, commit), newLine && keyHint(newLine, "Newline"), externalEditor && keyHint(externalEditor, "Editor")], exit: "nested" },
-    false,
-  );
-}
-
 function renderQuestionPane(model: QuestionnaireRenderModel, question: AskUserQuestion, draft: QuestionDraft, width: number): string[] {
   const choices = question.mode === "text" ? [] : question.choices;
   const choice = choices[draft.cursor];
   model.preview.setChoice(choice?.preview ? choice : undefined);
-  const hasAnyPreview = Arr.some(choices, (candidate) => candidate.preview !== undefined && candidate.preview !== "");
-  const lines: string[] = [];
-  if (hasAnyPreview && width >= 92) {
-    const leftWidth = Math.max(36, Math.floor(width * 0.48));
-    const rightWidth = Math.max(8, width - leftWidth - 2);
-    lines.push(...joinColumns(renderQuestion(model, question, draft, leftWidth), model.preview.render(rightWidth), leftWidth, rightWidth));
-  } else {
-    lines.push(...renderQuestion(model, question, draft, width));
-    if (hasAnyPreview) lines.push("", ...model.preview.render(width));
-  }
+  const preview = Arr.some(choices, (candidate) => candidate.preview !== undefined && candidate.preview !== "");
+  const split = preview && width >= 92;
+  const leftWidth = split ? Math.max(36, Math.floor(width * 0.48)) : width;
+  const rightWidth = split ? Math.max(8, width - leftWidth - 2) : width;
+  const questionLines = renderQuestion(model, question, draft, leftWidth);
+  const lines = split ? joinColumns(questionLines, model.preview.render(rightWidth), leftWidth, rightWidth) : questionLines;
+  if (preview && !split) lines.push("", ...model.preview.render(width));
   if (model.inputError) appendWrapped(lines, " ", model.theme.fg("warning", model.inputError), width);
   return lines;
 }
 
-interface HintSet {
-  readonly hints: string[];
-  readonly more: string[];
-}
-
-function questionHints(model: QuestionnaireRenderModel, question: AskUserQuestion): HintSet {
-  const draft = model.state.drafts[model.state.currentTab];
-  const single = isSingleQuestion(model.state);
-  const choices = question.mode === "text" ? undefined : question.choices.length;
-  const cursor = draft?.cursor ?? 0;
-  const choice = choices !== undefined && cursor < choices;
-  const choose = question.mode === "multiple" ? "Toggle" : single ? "Choose & Submit" : "Choose";
-  const written = draft?.answer && draft.answer.kind !== "choices";
-  const verb = choice ? choose : choices !== undefined && cursor > choices ? (single ? "Submit" : "Continue") : written ? "Edit" : "Write";
-  const toggles = choice && question.mode === "multiple";
-  return {
-    hints: [...(choices === undefined ? [] : [moveKeyHint()]), keyHint(toggles ? "Space" : "Enter", verb)],
-    more: [
-      ...(toggles ? [keyHint("Enter", "Toggle")] : []),
-      ...(choices === undefined ? [] : [keyHint(keyRangeLabel(1, choices), choose), keyHint("j/k", "Move")]),
-      keyHint("n", "Note"),
-    ],
-  };
-}
-
-function reviewHints(model: QuestionnaireRenderModel): HintSet {
-  const verb = model.state.reviewCursor === 1 ? "Cancel" : isQuestionnaireComplete(model.state) ? "Submit" : "Answer";
-  return { hints: [moveKeyHint(), keyHint("Enter", verb)], more: [keyHint("j/k", "Move")] };
-}
-
 /** Default hints stay first; `?` appends aliases and secondary keys rather than replacing them. */
-function navigationHelp(model: QuestionnaireRenderModel): string {
-  const question = model.state.request.questions[model.state.currentTab];
-  const { hints, more } = question ? questionHints(model, question) : reviewHints(model);
-  const tabs = !isSingleQuestion(model.state);
+function helpBar({ state, keys, input, alternateHelp }: QuestionnaireRenderModel): string {
+  const single = isSingleQuestion(state);
+  if (input) {
+    const { submit, newLine, externalEditor } = keys;
+    const commit = input.kind !== "note" && single ? "Submit" : "Save";
+    const hints = [keyHint(submit, commit), newLine && keyHint(newLine, "Newline"), externalEditor && keyHint(externalEditor, "Editor")];
+    return keyHintBar({ hints, exit: "nested" }, false);
+  }
+  const question = state.request.questions[state.currentTab];
+  const { cursor, answer } = state.drafts[state.currentTab] ?? { cursor: 0 };
+  const choices = question && question.mode !== "text" ? question.choices.length : undefined;
+  const choice = choices !== undefined && cursor < choices;
+  const toggles = choice && question?.mode === "multiple";
+  const choose = question?.mode === "multiple" ? "Toggle" : single ? "Choose & Submit" : "Choose";
+  const moves = question?.mode !== "text";
+  let verb: string;
+  if (!question) verb = state.reviewCursor === 1 ? "Cancel" : isQuestionnaireComplete(state) ? "Submit" : "Answer";
+  else if (choice) verb = choose;
+  else if (choices !== undefined && cursor > choices) verb = single ? "Submit" : "Continue";
+  else verb = answer && answer.kind !== "choices" ? "Edit" : "Write";
   return keyHintBar(
     {
-      hints: [...hints, tabs && keyHint("←→", "Switch")],
+      hints: [moves && moveKeyHint(), keyHint(toggles ? "Space" : "Enter", verb), !single && keyHint("←→", "Switch")],
       more: [
-        ...more,
-        tabs && keyHint("Tab/⇧Tab/h/l", "Switch"),
+        toggles && keyHint("Enter", "Toggle"),
+        choices !== undefined && keyHint(keyRangeLabel(1, choices), choose),
+        moves && keyHint("j/k", "Move"),
+        question && keyHint("n", "Note"),
+        !single && keyHint("Tab/⇧Tab/h/l", "Switch"),
         keyHint("b", `Hide (${RESUME_HINT})`),
         keyHint("PgUp/PgDn", "Scroll"),
         keyHint("Home/End", "Jump"),
       ],
       exit: "decision",
     },
-    model.alternateHelp,
+    alternateHelp,
   );
 }
 
@@ -252,7 +213,7 @@ function renderBody(model: QuestionnaireRenderModel, width: number): string[] {
 export function renderQuestionnaireView(model: QuestionnaireRenderModel, width: number): string[] {
   const lines = [borderLine(width, model.theme), ...renderHeading(model, width), "", ...renderBody(model, width), ""];
   // One hint line, in the same place whether the user is choosing or writing.
-  const help = model.input ? inputHelp(model, model.input.kind === "note") : navigationHelp(model);
+  const help = helpBar(model);
   for (const hint of wrapKeyHints(help, Math.max(1, width - 1))) appendWrapped(lines, " ", model.theme.fg("dim", hint), width);
   lines.push(borderLine(width, model.theme));
   return lines;

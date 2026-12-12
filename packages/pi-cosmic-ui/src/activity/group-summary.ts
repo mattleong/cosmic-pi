@@ -2,19 +2,7 @@ import * as Arr from "effect/Array";
 import * as Attention from "./attention.ts";
 import { isFinished, type ActivityRow } from "./model.ts";
 
-export interface GroupSummary {
-  readonly items: number;
-  readonly running: number;
-  readonly pending: number;
-  readonly queued: number;
-  readonly stopping: number;
-  readonly paused: number;
-  readonly terminal: number;
-  readonly stopped: number;
-  readonly awaited: number;
-  readonly attention: Attention.ActivityAttentionCounts;
-}
-
+export type GroupSummary = Readonly<ReturnType<typeof rowSummary>>;
 export const emptyGroupSummary: GroupSummary = {
   items: 0,
   running: 0,
@@ -41,7 +29,7 @@ export const addGroupSummaries = (left: GroupSummary, right: GroupSummary): Grou
   attention: Attention.addAttention(left.attention, right.attention),
 });
 
-const rowSummary = (row: ActivityRow): GroupSummary => ({
+export const rowSummary = (row: ActivityRow) => ({
   items: 1,
   running: Number(row.status === "running"),
   pending: Number(row.status === "pending"),
@@ -57,17 +45,17 @@ const rowSummary = (row: ActivityRow): GroupSummary => ({
 export const summarizeGroup = (rows: readonly ActivityRow[]): GroupSummary =>
   Arr.reduce(rows, emptyGroupSummary, (total, row) => addGroupSummaries(total, rowSummary(row)));
 
-export const activeWorkLabels = (summary: GroupSummary): string[] => [
-  ...(summary.running ? [`${summary.running} running`] : []),
-  ...(summary.pending > summary.queued ? [`${summary.pending - summary.queued} starting`] : []),
-  ...(summary.queued ? [`${summary.queued} queued`] : []),
-  ...(summary.stopping ? [`${summary.stopping} stopping`] : []),
-  ...(summary.paused ? [`${summary.paused} paused`] : []),
+const count = (n: number, label: string): string[] => (n ? [`${n} ${label}`] : []);
+
+export const activeWorkLabels = ({ running, pending, queued, stopping, paused }: GroupSummary): string[] => [
+  ...count(running, "running"),
+  ...count(Math.max(0, pending - queued), "starting"),
+  ...count(queued, "queued"),
+  ...count(stopping, "stopping"),
+  ...count(paused, "paused"),
 ];
 
-export const endedWorkLabels = (summary: Pick<GroupSummary, "stopped">): string[] => (summary.stopped ? [`${summary.stopped} stopped`] : []);
-
-const finishedWork = (summary: GroupSummary): number => Math.max(0, summary.terminal - summary.stopped - summary.attention.failed);
+export const endedWorkLabels = (summary: Pick<GroupSummary, "stopped">): string[] => count(summary.stopped, "stopped");
 
 /**
  * Section rows use the same attention words as the title and the Needs-your-input banner. As room runs out, ended work and awaits go first, then live work,
@@ -78,15 +66,12 @@ export const groupSummaryLabels = (summary: GroupSummary, detail: "full" | "live
   ...Attention.activityAttentionLabels(detail === "urgent" ? { ...summary.attention, parent: 0 } : summary.attention),
   ...(detail === "attention" || detail === "urgent" ? [] : activeWorkLabels(summary)),
   ...(detail === "full" ? endedWorkLabels(summary) : []),
-  ...(detail === "full" && summary.awaited ? [`${summary.awaited} awaited`] : []),
+  ...(detail === "full" ? count(summary.awaited, "awaited") : []),
 ];
 
-export const workStateLabels = (summary: GroupSummary): string[] => {
-  const finished = finishedWork(summary);
-  return [
-    ...activeWorkLabels(summary),
-    ...Attention.activityAttentionLabels(summary.attention),
-    ...(finished ? [`${finished} finished`] : []),
-    ...endedWorkLabels(summary),
-  ];
-};
+export const workStateLabels = (summary: GroupSummary): string[] => [
+  ...activeWorkLabels(summary),
+  ...Attention.activityAttentionLabels(summary.attention),
+  ...count(Math.max(0, summary.terminal - summary.stopped - summary.attention.failed), "finished"),
+  ...endedWorkLabels(summary),
+];

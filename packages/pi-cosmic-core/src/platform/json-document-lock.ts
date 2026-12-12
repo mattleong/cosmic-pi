@@ -43,10 +43,7 @@ const lockError = (cause: unknown): JsonDocumentLockError =>
 // An unconfirmed release leaves the slot held until this process exits; writers then reclaim it.
 const releaseLease = (lease: OffThreadLease) => Effect.ignore(lease.release);
 
-interface CheckedOwner {
-  readonly token: string;
-  readonly checkedAt: number;
-}
+type CheckedOwner = Readonly<{ token: string; checkedAt: number }>;
 
 const makeNodeJsonDocumentLock = (options: JsonDocumentLockOptions): JsonDocumentLockContract => {
   const timeoutMillis = Duration.toMillis(options.timeout);

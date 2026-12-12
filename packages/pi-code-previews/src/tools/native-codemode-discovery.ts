@@ -111,11 +111,7 @@ function plumbing({ callee }: CallExpression, shadowed: ReadonlySet<string>): bo
   return object.name === "console" && ["log", "info", "warn", "error", "debug"].includes(property.name);
 }
 
-interface Frame {
-  readonly node: AnyNode;
-  readonly active: boolean;
-  readonly depth: number;
-}
+type Frame = Readonly<{ node: AnyNode; active: boolean; depth: number }>;
 
 const isFunction = (node: AnyNode) => node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression";
 

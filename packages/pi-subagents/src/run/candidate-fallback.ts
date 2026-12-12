@@ -65,10 +65,7 @@ const fallbackWarning = (failed: ReadonlyArray<SkippedProfileCandidate>, next: s
 };
 
 /** Why a launch stopped moving through its route before trying another candidate. */
-export interface FallbackStop {
-  readonly code: string;
-  readonly reason: string;
-}
+export type FallbackStop = Readonly<{ code: string; reason: string }>;
 
 /**
  * The start's final failure once it moved past at least one candidate or stopped trying, naming each candidate it tried and why it stopped; the failure's own

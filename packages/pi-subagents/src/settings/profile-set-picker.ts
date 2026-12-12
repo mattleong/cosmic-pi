@@ -3,10 +3,10 @@ import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { paneSize, type DashboardPaneHost } from "./ui/two-pane-frame.ts";
-import { matchesKey, type Component, type Focusable } from "@earendil-works/pi-tui";
+import type { Component } from "@earendil-works/pi-tui";
 import { decodeFullScreenPrintable, pageSteps } from "pi-cosmic-ui/manager/keymap";
 import { listDetailMotionFromAction } from "pi-cosmic-ui/manager/list-detail";
-import { ListDetailShell } from "pi-cosmic-ui/manager/list-detail-shell";
+import { ProfileDashboardPane } from "./profile-dashboard-pane.ts";
 import type { SubagentConfigScope } from "../config/store.ts";
 import { isListMotion, nextListMotionIndex } from "pi-cosmic-ui/manager/list-navigation";
 import { SCOPE_LABELS, type PersistentProfileSetRef, type ProfileSettingsInspection } from "./profile-route-editor.ts";
@@ -15,8 +15,7 @@ import type { ProfileEditorModels } from "./ui/profile-workspace-model.ts";
 import type { DashboardPrompt } from "./ui/profile-dashboard-render.ts";
 import { PROFILE_SET_SHORTCUTS, renderProfileSetPicker } from "./ui/profile-set-picker-render.ts";
 import { selectChoice } from "./ui/profile-workspace-selectors.ts";
-import { withoutNavigationKeys } from "./ui/profile-workspace-keys.ts";
-import { SearchableSelectPage, type SearchableSelectPageChoice } from "pi-cosmic-ui/manager/searchable-select";
+import type { SearchableSelectPageChoice } from "pi-cosmic-ui/manager/searchable-select";
 
 export type ProfileSetPickerAction =
   | { readonly action: "use-current"; readonly target: PersistentProfileSetRef }
@@ -79,46 +78,41 @@ const savedSetMenuChoices = (entry: Picker.SelectableProfileSetEntry): ReadonlyA
   ];
 };
 
+/** Keep the rendered rows and the shell's selectable keys in sync across searches and refreshes. */
+const filteredEntries = (all: ReadonlyArray<Picker.ProfileSetPickerEntry>, query: string) => {
+  const text = Fn.pipe(query, Str.trim, Str.toLocaleLowerCase());
+  const entries = !text
+    ? all
+    : Arr.filter(
+        all,
+        (entry) =>
+          Picker.isSelectableProfileSetEntry(entry) &&
+          Fn.pipe(`${entry.label} ${entry.description} ${entry.scope}`, Str.toLocaleLowerCase(), Str.includes(text)),
+      );
+  const selectable = Arr.filter(entries, Picker.isSelectableProfileSetEntry);
+  return { query, entries, selectable, ids: Arr.map(selectable, (entry) => entry.key) };
+};
+
 /**
  * The Saved profiles tab: saved sets grouped by scope beside a read-only preview of the selected set. The shared shell owns pane focus, the selection, the
  * preview's scrolling, and the panes' arrangement; Enter edits the selected set from either pane.
  */
-export class ProfileSetPickerComponent implements Component, Focusable {
+export class ProfileSetPickerComponent extends ProfileDashboardPane<ProfileSetPickerOptions, "info" | "warning" | "error"> implements Component {
   private allEntries: ReadonlyArray<Picker.ProfileSetPickerEntry>;
-  private query = "";
+  private filter: ReturnType<typeof filteredEntries>;
   private searching = false;
-  private hintsExpanded = false;
   // The preview opens at its first line whenever it shows another set.
   private previewAtTop = true;
-  private menu: SearchableSelectPage<ProfileSetPickerAction> | undefined;
-  private message: { readonly kind: "info" | "warning" | "error"; readonly text: string } | undefined;
-  private readonly shell = new ListDetailShell();
-  private options: ProfileSetPickerOptions;
-  private disposed = false;
-  private focusState = false;
 
   constructor(options: ProfileSetPickerOptions) {
-    this.options = { ...options, matchesKeybinding: withoutNavigationKeys(options.matchesKeybinding) };
+    super(options);
     this.allEntries = Picker.profileSetPickerEntries(options.inspection, options.projectTrusted);
+    this.filter = filteredEntries(this.allEntries, "");
     this.reset();
   }
 
-  get focused(): boolean {
-    return this.focusState;
-  }
-
-  set focused(value: boolean) {
-    this.focusState = value;
-    if (this.menu) this.menu.focused = value;
-  }
-
   get hasOverlay(): boolean {
-    return this.menu !== undefined || this.searching;
-  }
-
-  /** A transient message for the host's status row. */
-  get status() {
-    return this.message;
+    return this.selectPage !== undefined || this.searching;
   }
 
   dismissStatus(): void {
@@ -129,70 +123,45 @@ export class ProfileSetPickerComponent implements Component, Focusable {
     if (this.disposed) return;
     this.options = { ...this.options, inspection, projectTrusted };
     this.allEntries = Picker.profileSetPickerEntries(inspection, projectTrusted);
-    if (this.shell.reconcile(this.ids()).changed) this.previewAtTop = true;
-    this.menu = undefined;
-  }
-
-  /** Entries the filter keeps, notes included, in display order. */
-  private entries(): ReadonlyArray<Picker.ProfileSetPickerEntry> {
-    const query = Fn.pipe(this.query, Str.trim, Str.toLocaleLowerCase());
-    if (!query) return this.allEntries;
-    return Arr.filter(
-      this.allEntries,
-      (entry) =>
-        Picker.isSelectableProfileSetEntry(entry) &&
-        Fn.pipe(`${entry.label} ${entry.description} ${entry.scope}`, Str.toLocaleLowerCase(), Str.includes(query)),
-    );
-  }
-
-  private selectable(): ReadonlyArray<Picker.SelectableProfileSetEntry> {
-    return Arr.filter(this.entries(), Picker.isSelectableProfileSetEntry);
-  }
-
-  private ids(): ReadonlyArray<string> {
-    return Arr.map(this.selectable(), (entry) => entry.key);
+    this.filter = filteredEntries(this.allEntries, this.filter.query);
+    if (this.shell.reconcile(this.filter.ids).changed) this.previewAtTop = true;
+    this.selectPage = undefined;
   }
 
   private selected(): Picker.SelectableProfileSetEntry | undefined {
-    return this.selectable()[this.shell.state.selected];
+    return this.filter.selectable[this.shell.state.selected];
   }
 
   private select(index: number): void {
-    if (this.shell.select(index, this.ids()).changed) this.previewAtTop = true;
+    if (this.shell.select(index, this.filter.ids).changed) this.previewAtTop = true;
   }
 
   /** A search starts at the first set. Leaving it returns to the default. */
   private reset(searching = false): void {
     this.searching = searching;
-    this.query = "";
-    this.select(searching ? 0 : Picker.initialProfileSetPickerIndex(this.selectable()));
+    if (this.filter.query) this.filter = filteredEntries(this.allEntries, "");
+    this.select(searching ? 0 : Picker.initialProfileSetPickerIndex(this.filter.selectable));
     if (this.shell.state.pane === "detail") this.shell.applyMotion("back", { rowCount: 0, hasSelection: false });
     if (searching) this.message = undefined;
   }
 
-  private renderSoon(): void {
+  protected renderSoon(): void {
     if (!this.disposed) this.options.requestRender();
-  }
-
-  private setMessage(kind: "info" | "warning" | "error", text: string): void {
-    this.message = { kind, text };
-    this.renderSoon();
   }
 
   private activate(action: "edit" | "use-current"): void {
     const entry = this.selected();
     if (entry?.kind !== "set") return this.openActions();
-    if (entry.invalid && (action === "use-current" || !entry.repairable)) return this.setMessage("warning", entry.description);
+    if (entry.invalid && (action === "use-current" || !entry.repairable)) return this.notice("warning", entry.description);
     this.options.close({ action, target: entry.ref });
   }
 
   private openActions(): void {
     const entry = this.selected();
-    if (!entry) return this.setMessage("info", "Save the current session as a set first.");
+    if (!entry) return this.notice("info", "Save the current session as a set first.");
     this.message = undefined;
-    this.shell.keymap.resetChord();
-    this.menu = new SearchableSelectPage({
-      ...this.options,
+    this.keymap.resetChord();
+    this.choose({
       breadcrumb: "Saved profiles › Actions",
       title: entry.kind === "set" ? `Actions · ${Picker.qualifiedProfileSetLabel(entry.ref)}` : `${SCOPE_LABELS[entry.scope]} default`,
       subtitle:
@@ -203,34 +172,32 @@ export class ProfileSetPickerComponent implements Component, Focusable {
             : "New sessions without a Project default use Global, else built-ins",
       choices: savedSetMenuChoices(entry),
       emptyText: "No matching actions",
-      select: (action) => {
-        this.menu = undefined;
-        this.options.close(action);
-      },
-      cancel: () => {
-        this.menu = undefined;
-        this.renderSoon();
-      },
+      select: (action) => this.options.close(action),
     });
-    this.menu.focused = this.focusState;
-    this.renderSoon();
   }
 
+  protected readonly cancelPicker = () => {
+    this.selectPage = undefined;
+    this.renderSoon();
+  };
+
   private search(data: string): void {
-    const action = this.shell.keymap.action(data, "search", this.options.matchesKeybinding);
+    const action = this.keymap.action(data, "search", this.options.matchesKeybinding);
     if (!action) {
-      if (data === "\u007f" || data === "\b") this.query = Fn.pipe(this.query, Str.slice(0, -1));
+      let { query } = this.filter;
+      if (data === "\u007f" || data === "\b") query = Fn.pipe(query, Str.slice(0, -1));
       else {
         const printable = decodeFullScreenPrintable(data);
         if (!printable || printable === "/") return;
-        this.query += printable;
+        query += printable;
       }
+      this.filter = filteredEntries(this.allEntries, query);
       this.select(0);
       this.message = undefined;
       return;
     }
     if (isListMotion(action))
-      this.select(nextListMotionIndex(action, this.shell.state.selected, this.selectable().length, pageSteps(this.options.getHeight() - 8)));
+      this.select(nextListMotionIndex(action, this.shell.state.selected, this.filter.ids.length, pageSteps(this.options.getHeight() - 8)));
     else if (action === "cancel") this.reset();
     else if (action === "confirm") {
       const selected = this.selected();
@@ -239,27 +206,18 @@ export class ProfileSetPickerComponent implements Component, Focusable {
         return;
       }
       this.searching = false;
-      this.query = "";
-      this.select(this.ids().indexOf(selected.key));
+      this.filter = filteredEntries(this.allEntries, "");
+      this.select(this.filter.ids.indexOf(selected.key));
       this.activate("edit");
     }
   }
 
-  handleInput(data: string): void {
-    if (this.disposed) return;
-    if (this.menu) {
-      if (!matchesKey(data, "right")) this.menu.handleInput(data);
-      return;
-    }
+  protected handlePaneInput(data: string): void {
     if (this.searching) {
       this.search(data);
       return this.renderSoon();
     }
-    const resolution = this.shell.keymap.resolve(data, {
-      mode: "navigation",
-      matchesKeybinding: this.options.matchesKeybinding,
-      reservedKeys: PROFILE_SET_SHORTCUTS,
-    });
+    const resolution = this.navigation(data, PROFILE_SET_SHORTCUTS);
     if (!resolution) return;
     if (Predicate.isTagged(resolution, "Shortcut")) {
       if (resolution.key === "u") return this.activate("use-current");
@@ -272,7 +230,7 @@ export class ProfileSetPickerComponent implements Component, Focusable {
     else if (action === "help") this.hintsExpanded = !this.hintsExpanded;
     else {
       const motion = listDetailMotionFromAction(action);
-      const result = motion ? this.shell.applyMotion(motion, { rowCount: this.selectable().length, hasSelection: this.selected() !== undefined }) : undefined;
+      const result = motion ? this.shell.applyMotion(motion, { rowCount: this.filter.ids.length, hasSelection: this.selected() !== undefined }) : undefined;
       if (Predicate.isTagged(result, "Close")) return this.options.close(undefined);
       if (Predicate.isTagged(result, "Update") && result.movedSelection) {
         this.select(result.state.selected);
@@ -282,40 +240,23 @@ export class ProfileSetPickerComponent implements Component, Focusable {
     this.renderSoon();
   }
 
-  render(width: number): string[] {
-    return this.renderWithPrompt(width);
-  }
-
   /** Draws the library; a host's `prompt`, such as a confirmation, takes a band above the border. */
   renderWithPrompt(width: number, prompt?: DashboardPrompt): string[] {
     if (this.disposed) return [];
-    this.shell.reconcile(this.ids());
+    this.shell.reconcile(this.filter.ids);
     const follow = this.previewAtTop ? "top" : false;
     this.previewAtTop = false;
     return renderProfileSetPicker(
       {
-        entries: this.entries(),
+        entries: this.filter.entries,
         selected: this.selected(),
-        shell: this.shell,
+        ...this.paneState(prompt),
         previewFollow: follow,
         searching: this.searching,
-        query: this.query,
-        hintsExpanded: this.hintsExpanded,
-        parentModel: this.options.parentModel,
-        availableModel: this.options.availableModel,
-        menu: this.menu,
-        prompt,
+        query: this.filter.query,
+        menu: this.selectPage,
       },
       paneSize(this.options, width),
     );
-  }
-
-  invalidate(): void {
-    this.menu?.invalidate();
-  }
-
-  dispose(): void {
-    this.disposed = true;
-    this.menu = undefined;
   }
 }

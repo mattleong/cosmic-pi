@@ -3,10 +3,10 @@ import * as Str from "effect/String";
 import { isCustomAgentName } from "../profiles/agents.ts";
 import { safeTextPrefix } from "pi-cosmic-core/text";
 import { sanitizeDiagnosticContent, sanitizeDiagnosticError, sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
-import { PROFILE_IDS, type ProfileId } from "../profiles/model.ts";
+import { isProfileId, type ProfileId } from "../profiles/model.ts";
 import { isTerminalRunState, isParentActionRequiredRun, type SubagentRunView } from "../run/model.ts";
 import { agentMessageSenders, type AgentMessageArrivals } from "../run/message-watches.ts";
-import type { SubagentAwaitUntil, SubagentRunObservation } from "../run/service.ts";
+import type { SubagentRunObservation } from "../run/service.ts";
 import { MAX_NAME_CHARS, sanitizeName } from "../run/state.ts";
 import { SUBAGENT_TOOL_NAME } from "../run/tool-policy.ts";
 import { runAttention } from "../run/attention.ts";
@@ -19,7 +19,6 @@ import { MAX_FAILURE_CODE_CHARS } from "./details-schema.ts";
 import type { SubagentActionFailure, SubagentStartFailure, SubagentStartOutcome } from "./model.ts";
 import { actionFailureDisposition } from "./outcome.ts";
 import type { SubagentStartSpec } from "./schema.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const batchOutcome = <Success extends string>(succeeded: number, total: number, success: Success) =>
   succeeded === 0 ? ("failed" as const) : succeeded === total ? success : ("partial" as const);
@@ -31,18 +30,15 @@ export const metadata = (value: string | undefined, maximum: number): string | u
 
 export const projectName = (value: string): string => sanitizeName(metadata(value, MAX_NAME_CHARS) ?? "");
 
-export const knownProfile = (profile: string | undefined): ProfileId | undefined => findOrUndefined(PROFILE_IDS, (id) => id === profile);
+export const knownProfile = (profile: string | undefined): ProfileId | undefined => (isProfileId(profile) ? profile : undefined);
 
 export const knownAgent = (agent: string | undefined): { readonly agent?: string } => (agent !== undefined && isCustomAgentName(agent) ? { agent } : {});
 
-const projectFailure = (failure: Pick<SubagentActionFailure, "code" | "message">): Receipt.ContractFailure => {
-  const code = metadata(failure.code, MAX_FAILURE_CODE_CHARS);
-  return {
-    disposition: actionFailureDisposition(failure),
-    ...(code !== undefined && { code }),
-    message: metadata(failure.message, Receipt.MAX_CONTRACT_MESSAGE_CHARS) ?? "Action failed.",
-  };
-};
+const projectFailure = (failure: Pick<SubagentActionFailure, "code" | "message">): Receipt.ContractFailure => ({
+  disposition: actionFailureDisposition(failure),
+  ...optionalFields({ code: metadata(failure.code, MAX_FAILURE_CODE_CHARS) }),
+  message: metadata(failure.message, Receipt.MAX_CONTRACT_MESSAGE_CHARS) ?? "Action failed.",
+});
 
 /** A question's preview, or with `questionChars` its whole retained text. */
 export const projectAttention = (run: SubagentRunView, questionChars = Receipt.MAX_CONTRACT_PREVIEW_CHARS): Receipt.ContractAttention | undefined => {
@@ -66,16 +62,10 @@ export const projectStall = (run: SubagentRunView, now: number): Receipt.Contrac
 /** The retained child and system warnings. */
 const projectWarnings = (run: SubagentRunView, chars: number): Receipt.ContractRunTarget["warnings"] => {
   const warnings = distinctRunWarnings(run);
-  return Arr.flatMap(
-    [
-      ["child", warnings.child],
-      ["system", warnings.system],
-    ] as const,
-    ([source, warning]) => {
-      const message = metadata(warning, chars);
-      return message === undefined ? [] : [{ source, message }];
-    },
-  );
+  return Arr.flatMap(["child", "system"] as const, (source) => {
+    const message = metadata(warnings[source], chars);
+    return message === undefined ? [] : [{ source, message }];
+  });
 };
 
 const WITHHELD_REPORT_STATUS = { available: "deferred", claimed: "claimed", delivered: "already_delivered", missing: "missing" } as const satisfies Record<
@@ -89,8 +79,7 @@ const withheldReport = (run: SubagentRunView): Receipt.ContractWithheldReport =>
 
 /** Every claimed report an await observes is delivered: its result always shows the outcome. */
 const observedReport = ({ run, completionReceipt }: SubagentRunObservation): Receipt.ContractReport => {
-  if (!isTerminalRunState(run.state)) return { status: "not_finished" };
-  if (completionReceipt === undefined) return withheldReport(run);
+  if (completionReceipt === undefined || !isTerminalRunState(run.state)) return withheldReport(run);
   const text = stripTerminalControls(run.finalText ?? "");
   if (!Str.trim(text)) return { status: "missing" };
   const file = projectReportFile(run.reportArchive);
@@ -176,10 +165,10 @@ export const startContract = (specs: ReadonlyArray<SubagentStartSpec>, outcomes:
   return { tool: SUBAGENT_TOOL_NAME.start, outcome: batchOutcome(started, launches.length, "started"), launches };
 };
 
-interface AwaitContractInput {
+type AwaitRequest = Pick<Receipt.SubagentAwaitContract, "until" | "requestedRunIds">;
+
+interface AwaitContractInput extends AwaitRequest {
   readonly observations: ReadonlyArray<SubagentRunObservation>;
-  readonly until: SubagentAwaitUntil;
-  readonly requestedRunIds: ReadonlyArray<string>;
   /** Another run that the caller did not await asked it a question. */
   readonly questionsElsewhere?: boolean | undefined;
   /** Agent messages delivered to the caller during the wait. */
@@ -188,7 +177,7 @@ interface AwaitContractInput {
   readonly now: number;
 }
 
-const settled = ({ run }: SubagentRunObservation): boolean => isTerminalRunState(run.state);
+const settled = (target: Receipt.ContractRunTarget): boolean => target.finished;
 
 export const awaitContract = (input: AwaitContractInput): Receipt.SubagentAwaitContract => {
   const targets = Arr.map(
@@ -196,7 +185,7 @@ export const awaitContract = (input: AwaitContractInput): Receipt.SubagentAwaitC
     (observation): Receipt.ContractRunTarget => ({ ...targetFields(observation.run, input.now), report: observedReport(observation) }),
   );
   const senders = input.messages ? agentMessageSenders(input.messages) : [];
-  const finished = input.until === "any_finished" ? Arr.some(input.observations, settled) : Arr.every(input.observations, settled);
+  const finished = input.until === "any_finished" ? Arr.some(targets, settled) : Arr.every(targets, settled);
   return {
     tool: SUBAGENT_TOOL_NAME.await,
     // Why the wait ended: a message ends it only when its targets alone wouldn't have.
@@ -213,10 +202,8 @@ export const awaitContract = (input: AwaitContractInput): Receipt.SubagentAwaitC
   };
 };
 
-interface CancelledAwaitContractInput {
+interface CancelledAwaitContractInput extends AwaitRequest {
   readonly runs: ReadonlyArray<SubagentRunView>;
-  readonly requestedRunIds: ReadonlyArray<string>;
-  readonly until: SubagentAwaitUntil;
   readonly cleanup: "confirmed" | "unconfirmed";
   readonly deliveryAttemptedIds: ReadonlySet<string>;
   readonly ending: "cancelled" | "timed_out" | "user_input";

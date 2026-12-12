@@ -17,24 +17,29 @@ import { MAX_ERROR_CHARS, sanitizeDiagnosticText } from "../run/state.ts";
 import { requestRegistry, protocolError } from "./driver-shared.ts";
 import type { LocalPiParentControl, RpcCommand, RpcResponse } from "./local-pi-protocol.ts";
 
-const RPC_TIMEOUT = "10 seconds";
+export const RPC_TIMEOUT = "10 seconds";
 
 const commandLabel = (command: RpcCommand): string => (command.type === "prompt" && command.streamingBehavior === "steer" ? "guidance" : command.type);
 
 const rpcOutcomeCode = (command: RpcCommand): string => `${command.type === "abort" ? "interrupt" : commandLabel(command)}_outcome_uncertain`;
 
-const appendQueueNote = (text: GuidedText): GuidedText => appendShared(text, " Queue clearing could not be confirmed; abort was not sent.");
+const retry = (command: RpcCommand, detail: string | GuidedText, label = "") =>
+  withGuidance(detail, `Inspect the run with agent_read before retrying${command.type === "clear_queue" ? " interrupt" : label}.`);
 
-const mapTransportUncertainty = (command: RpcCommand, error: SubagentError): SubagentError =>
-  Predicate.isTagged(error, "SubagentProcessError") && error.code === "transport_outcome_uncertain"
-    ? processError(
-        `execute ${command.type} in`,
-        rpcOutcomeCode(command),
-        command.type === "clear_queue"
-          ? withGuidance(appendQueueNote(errorText(error)), "Inspect the run with agent_read before retrying interrupt.")
-          : withGuidance(errorText(error), `Inspect the run with agent_read before retrying ${commandLabel(command)}.`),
-      )
-    : error;
+const mapTransportUncertainty = (command: RpcCommand, error: SubagentError): SubagentError => {
+  if (!Predicate.isTagged(error, "SubagentProcessError") || error.code !== "transport_outcome_uncertain") return error;
+  const text = errorText(error);
+  const detail = command.type === "clear_queue" ? appendShared(text, " Queue clearing could not be confirmed; abort was not sent.") : text;
+  return processError(`execute ${command.type} in`, rpcOutcomeCode(command), retry(command, detail, ` ${commandLabel(command)}`));
+};
+
+const rpcTimeout = (command: RpcCommand) => {
+  const detail =
+    command.type === "clear_queue"
+      ? "Subagent did not answer clear_queue; queue clearing may already have applied, but abort was not sent."
+      : `Subagent did not answer ${commandLabel(command)}; the command may already have applied.`;
+  return processError("await RPC response from", rpcOutcomeCode(command), retry(command, detail));
+};
 
 type RpcResponseResolution = "unmatched" | "mismatched" | "resolved";
 
@@ -64,20 +69,7 @@ export const localPiRpc = (child: Pick<ChildProcessHandle, "send" | "sendContact
         "backend-rpc",
         { command: command.type, onResponse },
         (id) => child.send({ ...command, id }).pipe(Effect.mapError((error) => mapTransportUncertainty(command, error))),
-        () =>
-          processError(
-            "await RPC response from",
-            rpcOutcomeCode(command),
-            command.type === "clear_queue"
-              ? withGuidance(
-                  "Subagent did not answer clear_queue; queue clearing may already have applied, but abort was not sent.",
-                  "Inspect the run with agent_read before retrying interrupt.",
-                )
-              : withGuidance(
-                  `Subagent did not answer ${commandLabel(command)}; the command may already have applied.`,
-                  "Inspect the run with agent_read before retrying.",
-                ),
-          ),
+        () => rpcTimeout(command),
         timeout,
       )
       .pipe(
@@ -124,9 +116,8 @@ export const localPiRpc = (child: Pick<ChildProcessHandle, "send" | "sendContact
     }
     return "resolved";
   };
-  const resolveResponse = (value: RpcResponse) => settleResponse(value);
   /** A reply too large to read fails only the request it answers. */
   const rejectResponse = (header: RpcResponseHeader, failure: SubagentError) => settleResponse({ ...header, failure });
 
-  return { rpc, ipcAck, resolveIpcAck, resolveResponse, rejectResponse, cancel };
+  return { rpc, ipcAck, resolveIpcAck, resolveResponse: (value: RpcResponse) => settleResponse(value), rejectResponse, cancel };
 };

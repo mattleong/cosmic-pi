@@ -20,6 +20,11 @@ const encode = Schema.encodeExit(Schema.toCodecJson(ImageToolResultSchema), { er
 
 export const imageDetails = ({ data: _data, ...details }: CodexImageResult): CodexImageDetails => details;
 
+export const imageContent = (result: CodexImageResult, text = imageResultText(result)): AgentToolResult<CodexImageDetails>["content"] => [
+  { type: "text", text },
+  { type: "image", data: result.data, mimeType: result.mimeType },
+];
+
 const structuredImageResult = (result: CodexImageResult): Schema.Json | undefined => {
   const encoded = encode({
     contract: "pi-better-openai/image",
@@ -44,10 +49,7 @@ export const imageToolResult = (result: CodexImageResult): AgentToolResult<Codex
   const structuredContent = structuredImageResult(result);
   const text = imageResultText(result);
   return {
-    content: [
-      { type: "text", text: structuredContent === undefined ? `Image result is unavailable; generation or saving may have completed\n${text}` : text },
-      { type: "image", data: result.data, mimeType: result.mimeType },
-    ],
+    content: imageContent(result, structuredContent === undefined ? `Image result is unavailable; generation or saving may have completed\n${text}` : text),
     details: imageDetails(result),
     ...(structuredContent === undefined ? { isError: true } : { structuredContent }),
   };

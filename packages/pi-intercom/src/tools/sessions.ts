@@ -11,7 +11,7 @@ import { synchronousRandomHex } from "pi-cosmic-core/platform/native-crypto";
 import type { SessionRecord } from "../registry/schema.ts";
 import { IntercomRegistry, LIVENESS_CONCURRENCY, ownerIsDead } from "../registry/store.ts";
 import { IntercomSession } from "../session/service.ts";
-import { sessionAnswered, deliverMessage, describeSessions, readLastMessage, type IntercomClientError } from "../transport/client.ts";
+import { sessionAnswered, deliverMessage, describeSessions, readLastMessage, uncertainFailure, type IntercomClientError } from "../transport/client.ts";
 import { MAX_CWD_CHARS, MAX_IDENTITY_CHARS, MAX_MESSAGE_CHARS, type IntercomRefused } from "../transport/protocol.ts";
 import * as Contract from "./contract.ts";
 
@@ -49,15 +49,14 @@ const describeLive = Effect.fn("IntercomTools.describeLive")(function* (records:
   );
 });
 
-const clientRefusalCode = (error: IntercomClientError): Contract.ToolRefusalCode =>
-  error.reason === "timeout" || error.reason === "unresponsive" ? "session_unresponsive" : "session_unreachable";
+const unresponsive = ({ reason }: IntercomClientError) => reason === "timeout" || reason === "unresponsive";
 
 type Described = Effect.Success<ReturnType<typeof describeLive>>[number];
 
 /** How much a failed `Describe` shows about its session: a refusal proves the token, and taking the connection proves more than nothing answering. */
 const evidenceRank = ({ result }: Described): number => {
   if (Result.isSuccess(result) || Predicate.isTagged(result.failure, "IntercomRefused")) return 0;
-  return clientRefusalCode(result.failure) === "session_unresponsive" ? 1 : 2;
+  return unresponsive(result.failure) ? 1 : 2;
 };
 
 /** Most informative first, then by instance, so the outcome doesn't depend on listing order. */
@@ -66,7 +65,10 @@ const byEvidence: Order.Order<Described> = (left, right) =>
 
 /** The caller couldn't reach the recipient, or the recipient refused before handling anything. */
 const refusedBy = (record: SessionRecord) => (error: IntercomClientError | IntercomRefused) =>
-  SessionToolRefusal.make({ code: Predicate.isTagged(error, "IntercomRefused") ? error.code : clientRefusalCode(error), session: viewOf(record) });
+  SessionToolRefusal.make({
+    code: Predicate.isTagged(error, "IntercomRefused") ? error.code : unresponsive(error) ? "session_unresponsive" : "session_unreachable",
+    session: viewOf(record),
+  });
 
 /**
  * A lone match is checked by the call itself. Among duplicates, the one session that answered `Describe` is addressed: answering proves it holds its record's
@@ -98,7 +100,7 @@ const unanswered = Effect.fn("IntercomTools.unanswered")(function* (record: Sess
 /** A refusal comes from the session itself, which proved it holds its token. */
 const silentState = (error: IntercomClientError | IntercomRefused): Contract.ListedSession["state"] => {
   if (Predicate.isTagged(error, "IntercomRefused")) return "unavailable";
-  return clientRefusalCode(error) === "session_unresponsive" ? "unresponsive" : "unreachable";
+  return unresponsive(error) ? "unresponsive" : "unreachable";
 };
 
 const byName = (left: Contract.ListedSession, right: Contract.ListedSession): number =>
@@ -172,11 +174,8 @@ export const sendToSession = Effect.fn("IntercomTools.send")(function* (to: stri
       const delivered = yield* Effect.result(deliverMessage(record, message));
       if (Result.isSuccess(delivered)) return { ...base, outcome: "delivered", disposition: delivered.success } satisfies Contract.SessionSendDetails;
       const failure = delivered.failure;
-      if (Predicate.isTagged(failure, "IntercomClientError")) {
-        const { reason } = failure;
-        if (reason === "timeout" || reason === "disconnected" || reason === "protocol")
-          return { ...base, outcome: "uncertain", reason } satisfies Contract.SessionSendDetails;
-      }
+      const reason = Predicate.isTagged(failure, "IntercomClientError") && uncertainFailure(failure.reason);
+      if (reason) return { ...base, outcome: "uncertain", reason } satisfies Contract.SessionSendDetails;
       return yield* failure;
     }),
   );

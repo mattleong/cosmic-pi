@@ -1,7 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import type { SubagentError } from "./errors.ts";
-import { snapshotRun, type RunContext, type RunRecord } from "./internal.ts";
+import { runLock, snapshotRun, type RunContext, type RunRecord } from "./internal.ts";
 import type { SubagentControlExpectation, SubagentRunView } from "./model.ts";
 import { runSessionOwned } from "./session-owned.ts";
 import { descendantRunIds } from "./tree.ts";
@@ -17,18 +17,16 @@ export const subtreeStopper =
     const { ownerScope, withLock, records, requireRecord, stopRun } = dependencies;
     return runSessionOwned(
       ownerScope,
-      withLock(
-        Effect.gen(function* () {
-          const root = yield* requireRecord(id);
-          yield* requireControlExpectation(root, expected);
-          const ordered = Arr.flatMap([...descendantRunIds(records, id), root.view.id], (targetId): ReadonlyArray<RunRecord> => {
-            const target = records.get(targetId);
-            return target ? [target] : [];
-          });
-          for (const target of ordered) target.stoppedByParent = true;
-          return ordered;
-        }),
-      ),
+      runLock(withLock).gen(function* () {
+        const root = yield* requireRecord(id);
+        yield* requireControlExpectation(root, expected);
+        const ordered = Arr.flatMap([...descendantRunIds(records, id), root.view.id], (targetId): ReadonlyArray<RunRecord> => {
+          const target = records.get(targetId);
+          return target ? [target] : [];
+        });
+        for (const target of ordered) target.stoppedByParent = true;
+        return ordered;
+      }),
       (ordered) =>
         Effect.gen(function* () {
           const [stopped, failures] = yield* Effect.partition(ordered, (target) => stopRun(target.view.id));

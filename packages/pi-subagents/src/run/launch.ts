@@ -12,7 +12,7 @@ import { firstLineMessage } from "pi-cosmic-core/message-text";
 import type { BackendDriver } from "../backend/model.ts";
 import { skippedCandidateRoute, type SkippedProfileCandidate } from "../profiles/model.ts";
 import { DEFAULT_SUBAGENT_NESTING_POLICY } from "../config/schema.ts";
-import { canonicalizeWriterCwd, capacityError, writerConflictError } from "./admission.ts";
+import { canonicalizeWriterCwd, capacityError, matchesWriterCwd, type RunStartup, writerConflictError } from "./admission.ts";
 import { holdStartFailureLocked, releaseUnlessStartFailedLocked, type StartFailureHold } from "./completion.ts";
 import { peerNoticeText } from "./coordination.ts";
 import { taskPrompt } from "./tool-policy.ts";
@@ -24,9 +24,6 @@ import { samePiModel } from "./model-catalog.ts";
 import * as Runs from "./model.ts";
 import type { RunAssignment } from "./assignment.ts";
 import type { identityAllocators } from "./identity.ts";
-import type { RunNotificationDelivery } from "./notification-delivery.ts";
-import type { RunProcessInitializer } from "./process-lifecycle.ts";
-import type { WriterPoolLookup, WriterPools } from "./writer-pool.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
 import { cleanupFailureDiagnostic } from "./cleanup-diagnostic.ts";
 import type { RunSettlement } from "./settlement.ts";
@@ -58,45 +55,21 @@ const startFailureMessage = (cause: Cause.Cause<Errors.SubagentError>): string =
     },
   });
 
-interface RunLaunchDependencies extends Pick<
-  State.RunContext,
-  "writerLeases" | "withLock" | "publish" | "allocateAssignmentAttemptToken" | "sendPeerNotices" | "sessionUsage"
-> {
-  readonly writerPools: WriterPoolLookup & Pick<WriterPools, "joinLocked">;
+interface RunLaunchDependencies extends RunStartup, Pick<State.RunContext, "sessionUsage"> {
   readonly driver: BackendDriver;
   readonly records: Map<string, State.RunRecord>;
-  readonly delivery: RunNotificationDelivery;
   readonly isClosed: () => boolean;
   readonly allocateRunIdentity: ReturnType<typeof identityAllocators>["allocateRunIdentity"];
   readonly cleanup: RunRecordCleanup;
   readonly settle: RunSettlement["settle"];
   readonly submitPrompt: RunAssignment["submitPrompt"];
-  readonly initializeProcess: RunProcessInitializer;
   readonly workspaces: Pick<RunWorkspaceControl, "bind" | "heldLaunchSlots">;
 }
 
 const runtimeClosedError = () => Errors.SubagentRuntimeClosedError.make({ message: "The subagent session runtime is closed." });
 
 export function launchOperations(dependencies: RunLaunchDependencies) {
-  const {
-    driver,
-    writerLeases,
-    records,
-    writerPools,
-    withLock,
-    publish,
-    delivery,
-    isClosed,
-    allocateRunIdentity,
-    allocateAssignmentAttemptToken,
-    cleanup,
-    settle,
-    submitPrompt,
-    initializeProcess,
-    sendPeerNotices,
-    workspaces,
-    sessionUsage,
-  } = dependencies;
+  const { driver, records, writerPools, withLock, publish, delivery, isClosed, cleanup, settle, workspaces } = dependencies;
   const locked = State.runLock(withLock);
 
   const parentLocked = Effect.fn("SubagentLaunch.parentLocked")(function* (request: Runs.StartSubagentRequest, scriptedRoot: boolean) {
@@ -139,13 +112,8 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         yield* validate(request, scriptedRoot);
         const parentRunId = request.parentRunId ?? Runs.SUBAGENT_ROOT_RUN_ID;
         const nestingPolicy = request.nestingPolicy ?? DEFAULT_SUBAGENT_NESTING_POLICY;
-        const canonicalWriterCwd = request.writeIntent === "writer" ? yield* restore(canonicalizeWriterCwd(writerLeases, request.cwd)) : undefined;
-        if (
-          request.workspace &&
-          (request.workspace.writerCwd === undefined ||
-            canonicalWriterCwd?.filesystemIdentity !== request.workspace.writerCwd.filesystemIdentity ||
-            canonicalWriterCwd.digest !== request.workspace.writerCwd.digest)
-        )
+        const canonicalWriterCwd = request.writeIntent === "writer" ? yield* restore(canonicalizeWriterCwd(dependencies.writerLeases, request.cwd)) : undefined;
+        if (request.workspace && !matchesWriterCwd(canonicalWriterCwd, request.workspace.writerCwd))
           return yield* Errors.invalidRequest(
             "writer_cwd_identity_changed",
             "The workspace writer directory no longer matches its original lease identity; startup was denied.",
@@ -171,12 +139,12 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         const admitLocked = Effect.fn("SubagentLaunch.admitLocked")(function* (evicted: State.RunRecord | undefined, parent: State.RunRecord | undefined) {
           if (evicted) {
             evicted.evictionClaim = undefined;
-            retireRunUsageLocked(sessionUsage, evicted);
+            retireRunUsageLocked(dependencies.sessionUsage, evicted);
             records.delete(evicted.view.id);
             delivery.discardQuestionLocked(evicted.view.id);
           }
-          const { id, name } = allocateRunIdentity(requestedName, (candidate) => records.has(candidate));
-          const attemptToken = allocateAssignmentAttemptToken();
+          const { id, name } = dependencies.allocateRunIdentity(requestedName, (candidate) => records.has(candidate));
+          const attemptToken = dependencies.allocateAssignmentAttemptToken();
           const writerPool = canonicalWriterCwd ? yield* writerPools.joinLocked(canonicalWriterCwd, id) : undefined;
           const plan: Records.LaunchPlan = { request, parentRunId, cwd, depth: Records.childDepth(parent) };
           const record: State.RunRecord = {
@@ -259,7 +227,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         const peerNotice = peerNoticeText(records, reserved.view.id);
         const startCancelled = () => Errors.invalidRequest("start_cancelled", `Subagent ${reserved.view.id} was stopped during startup.`);
         const initialize = Effect.fn("SubagentLaunch.initialize")(function* (candidate: Runs.StartSubagentRequest) {
-          const state = yield* initializeProcess(reserved);
+          const state = yield* dependencies.initializeProcess(reserved);
           yield* Effect.yieldNow;
           if (state.model !== undefined && !samePiModel(state.model, candidate.model))
             return yield* Errors.invalidRequest("pi_model_mismatch", `Pi selected model ${state.model} instead of required model ${candidate.model}.`);
@@ -288,8 +256,8 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
             reserved.assignment.phase = "issuing";
             return reserved.assignment.attemptToken;
           });
-          const issued = yield* submitPrompt(reserved, taskPrompt(candidate, peerNotice), "start", attemptToken);
-          yield* sendPeerNotices;
+          const issued = yield* dependencies.submitPrompt(reserved, taskPrompt(candidate, peerNotice), "start", attemptToken);
+          yield* dependencies.sendPeerNotices;
           return issued;
         });
 

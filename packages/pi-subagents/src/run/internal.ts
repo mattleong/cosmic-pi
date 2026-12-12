@@ -34,10 +34,7 @@ export interface RunContext {
   readonly sessionUsage: SessionUsageLedger;
 }
 
-export interface PendingInitializationSettlement {
-  readonly state: "completed" | "failed" | "stopped";
-  readonly error?: string | GuidedText | undefined;
-}
+export type PendingInitializationSettlement = Readonly<{ state: "completed" | "failed" | "stopped"; error?: string | GuidedText | undefined }>;
 
 /** A backend initialization in progress; settlements that arrive meanwhile wait for it. */
 export interface RunInitialization {
@@ -52,27 +49,7 @@ export const isInactiveRunRecord = (record: RunRecord): boolean =>
 export const isStopClaimedRunRecord = (record: RunRecord): boolean =>
   record.stoppedByParent || record.view.state === "stopping" || record.view.state === "stopped";
 
-export interface CompletionGenerationRecord {
-  readonly generation: number;
-  readonly outcome: "completed" | "failed";
-  readonly finalText?: string | undefined;
-  readonly finalTextTruncation?: Runs.SubagentReportTruncation | undefined;
-  readonly reportArchive?: Runs.SubagentReportArchive | undefined;
-  readonly error?: string | undefined;
-  /** `error` and `warning` without the agent procedures they carry; absent when they match. */
-  readonly userError?: string | undefined;
-  readonly errorArchive?: Runs.SubagentReportArchive | undefined;
-  readonly warning?: string | undefined;
-  readonly userWarning?: string | undefined;
-  /** Times an ancestor run took this report and then failed, paused, or stopped. */
-  readonly handOns?: number | undefined;
-  /** What the user told the run directly during the assignment that ended in this outcome. */
-  readonly userGuidance?: Runs.SubagentUserGuidance | undefined;
-  /** The run's time from its start to this outcome, in milliseconds. */
-  readonly duration?: number | undefined;
-  /** The run's usage up to this outcome. */
-  readonly usage?: Runs.SubagentUsage | undefined;
-}
+export type { CompletionGenerationRecord } from "./model.ts";
 
 interface AssignmentState {
   readonly epoch: number;
@@ -140,7 +117,7 @@ export interface RunRecord {
   /** Counts failures too; view.reportGeneration is the latest accepted report's generation. */
   completionGeneration: number;
   warningSlots: RunWarningSlots;
-  readonly completionGenerations: Map<number, CompletionGenerationRecord>;
+  readonly completionGenerations: Map<number, Runs.CompletionGenerationRecord>;
   readonly completionClaims: Map<number, string>;
   assignment: AssignmentState;
   nextAssignmentEpoch: number;

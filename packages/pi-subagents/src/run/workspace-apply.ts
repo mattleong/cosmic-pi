@@ -1,14 +1,8 @@
 import * as Effect from "effect/Effect";
 import type { SubagentError } from "./errors.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";
-import {
-  integrationQuarantinedError,
-  isBindingFinished,
-  revisionKnowledge,
-  type WorkspaceControlContext,
-  workspaceFinishedError,
-} from "./workspace-binding.ts";
-import type { WorkspaceIntegrationOutcome, workspaceIntegrationOperations } from "./workspace-integration.ts";
+import * as Binding from "./workspace-binding.ts";
+import type { WorkspaceIntegrationResult, workspaceIntegrationOperations } from "./workspace-integration.ts";
 import type { workspaceReviewOperations } from "./workspace-review.ts";
 
 const MAX_APPLY_LISTED_PATHS = 20;
@@ -24,21 +18,16 @@ export interface WorkspaceApplyOptions {
  */
 type WorkspaceApplyTesting = "parent-tested" | "untested";
 
-export interface WorkspaceApplyResult extends WorkspaceIntegrationOutcome {
+export interface WorkspaceApplyResult extends WorkspaceIntegrationResult {
   readonly revisionId: string;
   readonly preparationId: string;
-  /** The prepared tree the integration published from. */
-  readonly preparedCwd: string;
-  /** The first changed paths applied; `changedPathCount` counts them all. */
-  readonly changedPaths: ReadonlyArray<string>;
+  /** Only the first changed paths are returned in `changedPaths`; this counts them all. */
   readonly changedPathCount: number;
-  /** Credential files the worker created, which the revision leaves out on purpose. */
-  readonly leftOutPaths: ReadonlyArray<string>;
   readonly testing: WorkspaceApplyTesting;
 }
 
 export function workspaceApplyOperations(
-  context: WorkspaceControlContext,
+  context: Binding.WorkspaceControlContext,
   phases: ReturnType<typeof workspaceReviewOperations>["held"],
   integrateHeld: ReturnType<typeof workspaceIntegrationOperations>,
 ) {
@@ -58,9 +47,9 @@ export function workspaceApplyOperations(
       Effect.gen(function* (): Effect.gen.Return<WorkspaceApplyResult, SubagentError> {
         const { binding } = held;
         const prepared = yield* locked.gen(function* () {
-          if (isBindingFinished(binding)) return yield* workspaceFinishedError(binding);
-          if (state.integrationQuarantined) return yield* integrationQuarantinedError();
-          const knowledge = revisionKnowledge(binding);
+          if (Binding.isBindingFinished(binding)) return yield* Binding.workspaceFinishedError(binding);
+          if (state.integrationQuarantined) return yield* Binding.integrationQuarantinedError();
+          const knowledge = Binding.revisionKnowledge(binding);
           return knowledge?.kind === "prepared" &&
             knowledge.origin === "prepare" &&
             (pinnedRevisionId === undefined || pinnedRevisionId === knowledge.revisionId)
@@ -68,14 +57,9 @@ export function workspaceApplyOperations(
             : undefined;
         });
         const { revisionId } = prepared ?? (yield* phase(phases.settledRevision(service, held, pinnedRevisionId)));
-        let preparationId: string;
-        let beforeLocked: Effect.Effect<void, SubagentError> | undefined;
-        if (prepared) preparationId = prepared.preparationId;
-        else {
-          const preparation = yield* phase(phases.prepareHeld(service, held, revisionId));
-          preparationId = preparation.preparationId;
-          beforeLocked = phases.markPrepared(held, preparation, "apply");
-        }
+        const preparation = prepared ?? (yield* phase(phases.prepareHeld(service, held, revisionId)));
+        const { preparationId } = preparation;
+        const beforeLocked = prepared ? undefined : phases.markPrepared(held, preparation, "apply");
         const { changedPaths, ...integration } = yield* phase(integrateHeld(held, caller, revisionId, preparationId, beforeLocked));
         return {
           ...integration,

@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -68,78 +67,54 @@ export const httpFailure = Effect.fn("OpenAIImage.httpFailure")(function* (statu
 export const parseImageSse = Effect.fn("OpenAIImage.parseSse")(function* (body: Stream.Stream<Uint8Array, StreamingHttpError>) {
   const fallbackId = `ig_${yield* randomHex8}`;
   let totalBytes = 0;
-  let completed: ExtractedImageResult | undefined;
-  let providerFailure: OpenAIImageError | undefined;
+  let terminal: Effect.Effect<ExtractedImageResult, OpenAIImageError> | undefined;
   // A failed item carries no reason; keep reading so a later response failure can supply one.
   let imageFailed = false;
-  let terminated = false;
-  const pendingEvents: Sse.Event[] = [];
+  const exhausted = () => (imageFailed ? generationFailure("response", NO_REASON) : generationFailure("stream", "OpenAI returned no completed image."));
+  const pendingEvents: string[] = [];
   const parser = Sse.makeParser(
     (event) => {
-      if (Predicate.isTagged(event, "Event")) pendingEvents.push(event);
+      if (Predicate.isTagged(event, "Event")) pendingEvents.push(event.data);
     },
     { maxEventSize: MAX_SSE_EVENT_CHARS },
   );
 
+  // Decode one event per effect so even a chunk full of blank events remains interruptible.
   const processData = Effect.fn("OpenAIImage.processSseData")(function* (source: string) {
     const data = Str.trim(source);
     if (!data) return true;
     if (data === "[DONE]") {
-      terminated = true;
+      terminal = exhausted();
       return false;
     }
-    const rawEvent = yield* decodeSseJson(data).pipe(Effect.mapError(() => generationFailure("stream", "OpenAI sent malformed JSON.")));
-    const event = yield* decodeImageStreamEvent(rawEvent, fallbackId).pipe(
-      Effect.mapError(() => generationFailure("stream", "OpenAI sent a malformed event.")),
-    );
-    return Match.valueTags(event, {
-      Image: ({ image }) => {
-        if (image.data && image.status === "completed") {
-          completed = image;
-          return false;
-        }
-        return true;
-      },
-      ImageFailed: () => {
-        imageFailed = true;
-        return true;
-      },
-      Failed: ({ message }) => {
-        providerFailure = generationFailure("response", sanitizeDiagnosticError(message));
-        return false;
-      },
-      Ignored: () => true,
-    });
+    const raw = yield* decodeSseJson(data).pipe(Effect.mapError(() => generationFailure("stream", "OpenAI sent malformed JSON.")));
+    const event = yield* decodeImageStreamEvent(raw, fallbackId).pipe(Effect.mapError(() => generationFailure("stream", "OpenAI sent a malformed event.")));
+    if (Predicate.isTagged(event, "ImageFailed")) imageFailed = true;
+    else if (Predicate.isTagged(event, "Failed")) terminal = generationFailure("response", sanitizeDiagnosticError(event.message));
+    else if (Predicate.isTagged(event, "Image") && event.image.data && event.image.status === "completed") terminal = Effect.succeed(event.image);
+    return !terminal;
   });
 
   const drainEvents = Effect.fn("OpenAIImage.drainSseEvents")(function* () {
-    while (pendingEvents.length > 0) {
-      const event = pendingEvents.shift();
-      if (event && !(yield* processData(event.data))) return false;
-    }
+    for (const source of pendingEvents) if (!(yield* processData(source))) return false;
+    pendingEvents.length = 0;
     return true;
   });
 
   const feed = Effect.fn("OpenAIImage.feedSseParser")(function* (chunk: string) {
-    const parserError = parser.feed(chunk);
-    if (parserError) return yield* generationFailure("stream", "OpenAI sent an event that was too large.");
+    if (parser.feed(chunk)) return yield* generationFailure("stream", "OpenAI sent an event that was too large.");
     return yield* drainEvents();
   });
 
-  const bounded = body.pipe(
+  yield* body.pipe(
     Stream.mapEffect((bytes) => {
       totalBytes += bytes.byteLength;
       return totalBytes > MAX_IMAGE_RESPONSE_BYTES ? Effect.fail(generationFailure("stream", "OpenAI's response was too large.")) : Effect.succeed(bytes);
     }),
     Stream.decodeText,
-  );
-  yield* bounded.pipe(
     Stream.runForEachWhile(feed),
     Effect.catchTag("StreamingHttpError", () => Effect.fail(generationFailure("stream", "OpenAI's response broke off."))),
   );
-  if (!completed && !providerFailure && !terminated) yield* feed("\n\n");
-  if (completed) return completed;
-  if (providerFailure) return yield* providerFailure;
-  if (imageFailed) return yield* generationFailure("response", NO_REASON);
-  return yield* generationFailure("stream", "OpenAI returned no completed image.");
+  if (!terminal) yield* feed("\n\n");
+  return yield* terminal ?? exhausted();
 });

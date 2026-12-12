@@ -4,11 +4,7 @@ import { formatKeyIds } from "pi-cosmic-ui/manager/key-labels";
 type EditorKeybindings = Pick<KeybindingsManager, "getKeys">;
 
 /** The first configured key of each editor action, so hints name the keys that actually work. */
-export interface EditorKeyLabels {
-  readonly submit: string;
-  readonly newLine: string | undefined;
-  readonly externalEditor: string | undefined;
-}
+export type EditorKeyLabels = Readonly<{ submit: string; newLine: string | undefined; externalEditor: string | undefined }>;
 
 const firstKey = (keybindings: EditorKeybindings, id: "tui.input.submit" | "tui.input.newLine" | "app.editor.external"): string | undefined => {
   const [key] = keybindings.getKeys(id);

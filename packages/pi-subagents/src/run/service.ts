@@ -87,16 +87,9 @@ export interface SubagentServiceOptions {
 
 export type SubagentAwaitUntil = "all_finished" | "any_finished";
 
-interface SubagentCompletionReceipt {
-  readonly id: string;
-  readonly generation: number;
-  readonly claimToken: string;
-}
+type SubagentCompletionReceipt = Readonly<{ id: string; generation: number; claimToken: string }>;
 
-export interface SubagentRunObservation {
-  readonly run: Runs.SubagentRunView;
-  readonly completionReceipt?: SubagentCompletionReceipt | undefined;
-}
+export type SubagentRunObservation = Readonly<{ run: Runs.SubagentRunView; completionReceipt?: SubagentCompletionReceipt | undefined }>;
 
 /** The operations that start runs, bound to one `withStartFailureHold` call. */
 export type SubagentHeldStarts = Pick<SubagentServiceContract, "startSessionOwned" | "startScriptSessionOwned" | "startSessionOwnedFrom" | "workspaceRevise">;
@@ -226,41 +219,24 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   });
 
   const handoff = notificationHandoff(records);
-  const delivery = yield* notificationDelivery({
-    ...runContext,
-    withCompletionGate,
-    handoff,
-    notify: notificationRouter({ ...runContext, handoff, ...turnInput, notifyHost: (notification) => options.notify?.(notification) }),
-  });
-  const messageWatches = agentMessageWatches();
-  const observations = completionObservationOperations({
-    ...runContext,
-    withCompletionGate,
-    currentProjection: () => SubscriptionRef.getUnsafe(projectionRef),
-    waitForRevision,
-    delivery,
-    messageWatches,
-  });
+  const notify = notificationRouter({ ...runContext, handoff, ...turnInput, notifyHost: (notification) => options.notify?.(notification) });
+  const delivery = yield* notificationDelivery({ ...runContext, withCompletionGate, handoff, notify });
+  const messaging = { ...runContext, waitForRevision, messageWatches: agentMessageWatches() };
+  const currentProjection = () => SubscriptionRef.getUnsafe(projectionRef);
+  const observations = completionObservationOperations({ ...messaging, withCompletionGate, currentProjection, delivery });
 
   const cleanup = recordCleanup(runContext);
-  const settlement = settlementOperations({
-    ...runContext,
-    delivery,
-    closeRecordScope: cleanup.closeRecordScope,
-    ...turnInput,
-    settleCompletedWorkspace: workspaces.settleCompletedWorkspace,
-    archiveReport: options.archiveReport,
-  });
-
+  const lifecycle = { ...runContext, ...cleanup, ...turnInput };
+  const { settleCompletedWorkspace } = workspaces;
+  const settlement = settlementOperations({ ...lifecycle, delivery, settleCompletedWorkspace, archiveReport: options.archiveReport });
   const processControls = processControlOperations(withLock);
   const assignment = assignmentOperations({ ...runContext, ...processControls, ...settlement });
+  const { handOnTakenByLocked } = delivery;
   const controls = controlOperations({
-    ...runContext,
+    ...lifecycle,
     processControls,
-    ...turnInput,
-    ...cleanup,
     settle: settlement.settle,
-    handOnTakenByLocked: delivery.handOnTakenByLocked,
+    handOnTakenByLocked,
     recordQuestionAnswer: options.recordQuestionAnswer,
   });
   const stop = subtreeStopper({ ...runContext, stopRun: controls.stop });
@@ -287,9 +263,8 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   });
 
   const initializeProcess = processInitializer({
-    ...runContext,
+    ...lifecycle,
     ...processControls,
-    ...cleanup,
     handleBackendEvent: handleWireEvent,
     prepareBackendSpawn: writerSpawnPreparation(runContext),
     failRun: settlement.failRun,
@@ -309,13 +284,11 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   const revision = projection.pipe(Effect.map((current) => current.revision));
 
   const agentMessages = agentMessageOperations({
-    ...runContext,
+    ...messaging,
     main: options.agentMain,
     deliverToRun: controls.deliver,
     resume: (id, agentMessage) => resume(id, undefined, undefined, agentMessage),
     revision,
-    waitForRevision,
-    messageWatches,
   });
 
   const { heldStarts, start, captureLaunchParent } = sessionStartOperations({

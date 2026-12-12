@@ -11,8 +11,6 @@ import { IMAGE_OUTPUT_FORMATS, IMAGE_SAVE_MODES, ImageOutputFormatSchema, ImageS
 const NonBlankStringSchema = Schema.String.check(Schema.makeFilter((value: string) => Str.trim(value).length > 0, { identifier: "NonBlankSettingString" }));
 
 const ON_OFF_VALUES = ["on", "off"] as const;
-const ON_OFF_RULE = "must be on or off";
-const DURATION_RULE = "must be a duration such as 30s or 2m";
 export const formatOnOff = (value: boolean): string => (value ? "on" : "off");
 
 /** `on`/`off`, also accepting `true`/`false` and any letter case. */
@@ -41,61 +39,57 @@ const DurationMillisecondsSchema = Schema.String.check(Schema.isPattern(DURATION
   Schema.decodeTo(Schema.Finite, SchemaTransformation.transform({ decode: durationMilliseconds, encode: (value) => formatDuration(value) })),
 );
 
-const ON_OFF = { values: ON_OFF_VALUES, decoder: OnOffSchema, rule: ON_OFF_RULE } as const;
+type Descriptor = SettingsOptionDescriptor<ResolvedConfig>;
+const toggle = (id: string, label: string, read: (cfg: ResolvedConfig) => boolean, description: string): Descriptor => ({
+  id,
+  label,
+  currentValue: (cfg) => formatOnOff(read(cfg)),
+  values: ON_OFF_VALUES,
+  decoder: OnOffSchema,
+  rule: "must be on or off",
+  description,
+});
+const duration = (id: string, label: string, read: (cfg: ResolvedConfig) => number, values: readonly string[], description: string): Descriptor => ({
+  id,
+  label,
+  currentValue: (cfg) => formatDuration(read(cfg)),
+  values,
+  description,
+  decoder: DurationMillisecondsSchema,
+  rule: "must be a duration such as 30s or 2m",
+});
 
 // Each label names its setting on every surface: inside its settings group, and in help, status,
 // and confirmations, where no group frames it.
-export const FAST_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor<ResolvedConfig>[] = [
-  {
-    id: "persistState",
-    label: "Remember fast mode",
-    currentValue: (cfg) => formatOnOff(cfg.persistState),
-    ...ON_OFF,
-    description: "Keep the selected fast mode in new sessions.",
-  },
+export const FAST_SETTING_DESCRIPTORS: readonly Descriptor[] = [
+  toggle("persistState", "Remember fast mode", (cfg) => cfg.persistState, "Keep the selected fast mode in new sessions."),
 ];
-export const COMPACTION_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor<ResolvedConfig>[] = [
-  {
-    id: "compaction.enabled",
-    label: "OpenAI compaction",
-    currentValue: (cfg) => formatOnOff(cfg.compaction.enabled),
-    ...ON_OFF,
-    description: "Use OpenAI native compaction when Pi triggers compaction for OpenAI Responses models.",
-  },
+export const COMPACTION_SETTING_DESCRIPTORS: readonly Descriptor[] = [
+  toggle(
+    "compaction.enabled",
+    "OpenAI compaction",
+    (cfg) => cfg.compaction.enabled,
+    "Use OpenAI native compaction when Pi triggers compaction for OpenAI Responses models.",
+  ),
 ];
-export const USAGE_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor<ResolvedConfig>[] = [
-  {
-    id: "usage.refreshIntervalMs",
-    label: "Usage refresh",
-    currentValue: (cfg) => formatDuration(cfg.usage.refreshIntervalMs),
-    values: ["15s", "30s", "1m", "2m", "5m", "10m"],
-    description: "How often usage refreshes.",
-    decoder: DurationMillisecondsSchema,
-    rule: DURATION_RULE,
-  },
-  {
-    id: "usage.showOnlyOnSubscriptionModels",
-    label: "Usage on plans only",
-    currentValue: (cfg) => formatOnOff(cfg.usage.showOnlyOnSubscriptionModels),
-    ...ON_OFF,
-    description: "Show usage only when the current OpenAI model signs in with a subscription plan.",
-  },
-  {
-    id: "usage.showResetTimes",
-    label: "Usage reset times",
-    currentValue: (cfg) => formatOnOff(cfg.usage.showResetTimes),
-    ...ON_OFF,
-    description: "Show when each usage window resets.",
-  },
+export const USAGE_SETTING_DESCRIPTORS: readonly Descriptor[] = [
+  duration(
+    "usage.refreshIntervalMs",
+    "Usage refresh",
+    (cfg) => cfg.usage.refreshIntervalMs,
+    ["15s", "30s", "1m", "2m", "5m", "10m"],
+    "How often usage refreshes.",
+  ),
+  toggle(
+    "usage.showOnlyOnSubscriptionModels",
+    "Usage on plans only",
+    (cfg) => cfg.usage.showOnlyOnSubscriptionModels,
+    "Show usage only when the current OpenAI model signs in with a subscription plan.",
+  ),
+  toggle("usage.showResetTimes", "Usage reset times", (cfg) => cfg.usage.showResetTimes, "Show when each usage window resets."),
 ];
-const IMAGE_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor<ResolvedConfig>[] = [
-  {
-    id: "image.enabled",
-    label: "Image tool",
-    currentValue: (cfg) => formatOnOff(cfg.image.enabled),
-    ...ON_OFF,
-    description: "Allow image requests from the openai_image tool and /openai image.",
-  },
+const IMAGE_SETTING_DESCRIPTORS: readonly Descriptor[] = [
+  toggle("image.enabled", "Image tool", (cfg) => cfg.image.enabled, "Allow image requests from the openai_image tool and /openai image."),
   {
     id: "image.defaultModel",
     label: "Image fallback model",
@@ -122,15 +116,7 @@ const IMAGE_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor<ResolvedConfi
     decoder: ImageOutputFormatSchema,
     rule: oneOfRule(IMAGE_OUTPUT_FORMATS),
   },
-  {
-    id: "image.timeoutMs",
-    label: "Image timeout",
-    currentValue: (cfg) => formatDuration(cfg.image.timeoutMs),
-    values: ["30s", "1m", "2m", "3m", "5m"],
-    description: "How long an image request may take.",
-    decoder: DurationMillisecondsSchema,
-    rule: DURATION_RULE,
-  },
+  duration("image.timeoutMs", "Image timeout", (cfg) => cfg.image.timeoutMs, ["30s", "1m", "2m", "3m", "5m"], "How long an image request may take."),
 ];
 export const imageSettingDescriptors = (modelIds: readonly string[]): readonly SettingsOptionDescriptor<ResolvedConfig>[] =>
   modelIds.length === 0

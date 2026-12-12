@@ -2,6 +2,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import { lastDraw } from "./last-draw";
 import { Container, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { clipToWidth, wrapWords } from "pi-cosmic-ui/manager";
 import { cachedComponent } from "pi-cosmic-ui/tool";
@@ -34,28 +35,23 @@ export function unlabeledSection(theme: Pick<Theme, "fg">, ...children: Componen
 }
 
 function section(theme: Pick<Theme, "fg">, label: string | undefined, takesBodyLabel: boolean, children: readonly Component[]): Component {
-  const content = new Container();
-  for (const child of children) content.addChild(child);
   // Children that cache their rows return the same arrays, so unchanged content is not re-indented.
-  let cached:
-    | { readonly width: number; readonly label: string | undefined; readonly parts: readonly (readonly string[])[]; readonly rows: string[] }
-    | undefined;
+  const cache = lastDraw((width: number, shown: string | undefined, indent: number, ...parts: readonly (readonly string[])[]) => {
+    const heading = shown ? [clipToWidth(`  ${theme.fg("muted", shown)}`, width, "")] : [];
+    const pad = Fn.pipe(" ", Str.repeat(indent));
+    return heading.concat(Arr.flatMap(parts, (lines) => Arr.map(lines, (line) => (line === "" ? "" : pad + line))));
+  });
   return {
     render(width) {
       if (width <= 0) return [];
       const shown = label ?? (takesBodyLabel ? bodyLabel : undefined);
       const indent = Math.min(shown ? 4 : 2, Math.max(0, width - 2));
-      const parts = drawWithBodyLabel(undefined, () => Arr.map(content.children, (child) => child.render(width - indent)));
-      if (cached?.width === width && cached.label === shown && Arr.every(parts, (part, index) => part === cached?.parts[index])) return cached.rows;
-      const heading = shown ? [clipToWidth(`  ${theme.fg("muted", shown)}`, width, "")] : [];
-      const pad = Fn.pipe(" ", Str.repeat(indent));
-      const rows = heading.concat(Arr.flatMap(parts, (lines) => Arr.map(lines, (line) => (line === "" ? "" : `${pad}${line}`))));
-      cached = { width, label: shown, parts, rows };
-      return rows;
+      const parts = drawWithBodyLabel(undefined, () => Arr.map(children, (child) => child.render(width - indent)));
+      return cache.render(width, shown, indent, ...parts);
     },
     invalidate() {
-      cached = undefined;
-      content.invalidate();
+      cache.invalidate();
+      for (const child of children) child.invalidate?.();
     },
   };
 }

@@ -53,44 +53,20 @@ interface PeerNotice {
 const peerNotice = (records: ReadonlyMap<string, RunRecord>, self: RunRecord): PeerNotice => {
   const peers = relevantPeers(records, self);
   const selfLine = `Your current ownership summary: ${ownershipSummary(self)}.`;
-  const lines = Arr.map(peers, peerLine);
-  if (isSharedCheckoutWriter(self))
-    return {
-      relevant: true,
-      peers,
-      text:
-        lines.length === 0
-          ? `${selfLine}\n\nYou are currently the only active subagent in this workspace.`
-          : Arr.join(
-              [
-                selfLine,
-                "",
-                `You share this working directory with ${countLabel(lines.length, "other active subagent")}:`,
-                "",
-                ...lines,
-                "",
-                SHARED_CHECKOUT_RULES,
-              ],
-              "\n",
-            ),
-    };
-  return {
-    relevant: lines.length > 0,
-    peers,
-    text:
-      lines.length === 0
-        ? `${selfLine}\n\nNo shared-checkout writer is active in this working directory now.`
-        : Arr.join(
-            [
-              selfLine,
-              "",
-              `${countLabel(lines.length, "shared-checkout writer")} also ${lines.length === 1 ? "works" : "work"} in this working directory, so files there may change while you work:`,
-              "",
-              ...lines,
-            ],
-            "\n",
-          ),
-  };
+  const writer = isSharedCheckoutWriter(self);
+  const count = peers.length;
+  if (count === 0) {
+    const alone = writer
+      ? "You are currently the only active subagent in this workspace."
+      : "No shared-checkout writer is active in this working directory now.";
+    return { relevant: writer, peers, text: `${selfLine}\n\n${alone}` };
+  }
+  const heading = writer
+    ? `You share this working directory with ${countLabel(count, "other active subagent")}:`
+    : `${countLabel(count, "shared-checkout writer")} also ${count === 1 ? "works" : "work"} in this working directory, so files there may change while you work:`;
+  const roster = Arr.join(Arr.map(peers, peerLine), "\n");
+  const text = `${selfLine}\n\n${heading}\n\n${roster}`;
+  return { relevant: true, peers, text: writer ? `${text}\n\n${SHARED_CHECKOUT_RULES}` : text };
 };
 
 /**

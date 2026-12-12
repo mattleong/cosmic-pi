@@ -23,10 +23,7 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 import { listingRows } from "./render-preview.ts";
 
 /** A parent model and the profile's default effort. */
-interface InheritedRoute {
-  readonly model?: string | undefined;
-  readonly effort?: string | undefined;
-}
+type InheritedRoute = Readonly<{ model?: string | undefined; effort?: string | undefined }>;
 
 /**
  * A candidate's model and effort. One that runs on the caller's model reads as the model it inherits, `inherit (provider/model)`, with the effort it pins, as
@@ -62,24 +59,30 @@ interface RouteRow {
   readonly attention: boolean;
 }
 
+/** An empty, valid profile is disabled. An agent must have a selected route to be usable. */
+export const routeAvailability = (item: AgentRouteCard | SubagentProfileRouteCard) => {
+  const invalid = "id" in item && Fn.pipe(item.source, Str.endsWith("-invalid"));
+  const eligible = Arr.filter(item.candidates, (candidate) => candidate.status === "eligible");
+  const selected = invalid ? undefined : eligible[0];
+  return { invalid, eligible, selected, attention: invalid || (!selected && item.candidates.length > 0) };
+};
+
 /** Resolve a row and its expanded details from the same candidate defaults. */
 const routeView = (item: AgentRouteCard | SubagentProfileRouteCard, details: ModelsDetails) => {
   const profile = "id" in item;
   const { candidates } = item;
   const name = profile ? item.id : item.name;
-  const invalid = profile && Fn.pipe(item.source, Str.endsWith("-invalid"));
+  const { invalid, eligible, selected, attention } = routeAvailability(item);
   const first = candidates[0];
   const context = profile ? item.defaultContext : (item.context ?? first?.context);
   const intent = profile ? item.defaultWriteIntent : (item.writeIntent ?? first?.writeIntent);
   const effort = profile ? item.defaultEffort : (item.effort ?? findOrUndefined(details.profiles, (p) => p.id === item.profile)?.defaultEffort);
   const render = (candidate: SubagentProfileCandidateCard) => candidateRoute(candidate, { model: details.parentModel, effort });
-  const eligible = Arr.filter(candidates, (c) => c.status === "eligible");
-  const selected = invalid ? undefined : eligible[0];
   const route = invalid ? "invalid settings" : selected ? render(selected) : candidates.length === 0 ? "disabled" : "unavailable";
   const row: RouteRow = {
     name,
     route,
-    attention: invalid || (!selected && candidates.length > 0),
+    attention,
     writeIntent: profile ? (selected?.writeIntent ?? item.defaultWriteIntent) : (item.writeIntent ?? selected?.writeIntent ?? "read-only"),
     source: profile ? PROFILE_SOURCE_LABELS[item.source] : `${item.source} agent`,
   };
@@ -115,7 +118,7 @@ const routeView = (item: AgentRouteCard | SubagentProfileRouteCard, details: Mod
 
 export const profileRow = (profile: SubagentProfileRouteCard, details: ModelsDetails) => routeView(profile, details).row;
 
-const routeRowLines = (row: RouteRow, width: number, theme: Theme, expanded: boolean): string[] =>
+const routeRowLines = ({ row }: ReturnType<typeof routeView>, width: number, theme: Theme, expanded: boolean): string[] =>
   factRowLines(
     [
       ["•", row.attention ? "warning" : "muted"],
@@ -133,13 +136,7 @@ const routeRowLines = (row: RouteRow, width: number, theme: Theme, expanded: boo
 /** One row per route, with eligibility and each candidate among expanded details. */
 export const renderProfileRoutesComponent = (details: ModelsDetails, expanded: boolean, theme: Theme): Component => {
   const views = Arr.map([...details.profiles, ...(details.agents ?? [])], (item) => routeView(item, details));
-  const render = listingRows(
-    theme,
-    expanded,
-    Arr.map(views, (v) => v.row),
-    "route",
-    routeRowLines,
-  );
+  const render = listingRows(theme, expanded, views, "route", routeRowLines);
   const lines = (width: number) => {
     const safeWidth = Math.max(1, width);
     const rows = render(safeWidth);

@@ -1,6 +1,7 @@
 import * as Predicate from "effect/Predicate";
 
 import { createWriteToolDefinition } from "@earendil-works/pi-coding-agent";
+import { stack } from "./shared/components";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { captureCodePreviewSessionCapability, hasCodePreviewSessionCapability } from "../../application/capability";
 import { renderDisplayPath } from "../../paths/display";
@@ -57,9 +58,10 @@ export function writePreviewRenderers(cwd: string): PreviewRenderers {
       const details = [formatBytes(Buffer.byteLength(content, "utf8")), countLabel(countContentLines(content), "line"), headingLanguageFact(detected)];
       // A new file needs no fact: an overwrite is told apart by the diff beneath it.
       const header = title + metadata(theme, details);
-      const container = new Container();
-      container.addChild(previewHeadingText(() => header));
-      container.addChild(previewIssuesSlot(renderContext));
+      const container = stack(
+        previewHeadingText(() => header),
+        previewIssuesSlot(renderContext),
+      );
       if (!expanded && !codePreviewSettings.writeContentPreview) {
         const hint = hiddenPreviewExpandHintForShell({ state }, theme, "content");
         if (hint) container.addChild(new Text(hint, 0, 0));

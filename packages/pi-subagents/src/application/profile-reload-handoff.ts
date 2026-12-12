@@ -17,11 +17,7 @@ const PROFILE_RELOAD_HANDOFF_KEY = Symbol.for("@cosmic-pi/pi-subagents/profile-r
 const ProfileReloadSessionKeySchema = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1_024));
 const isProfileReloadSessionKey = Schema.is(ProfileReloadSessionKeySchema);
 
-interface ProfileReloadEnvelope {
-  readonly version: 2;
-  readonly sessionKey: string;
-  readonly seed: SessionProfileOverrideSeed;
-}
+type ProfileReloadEnvelope = Readonly<{ version: 2; sessionKey: string; seed: SessionProfileOverrideSeed }>;
 
 // An envelope may come from an earlier module instance, so it is decoded as unknown input. Its
 // session key decodes alone, so a session recognizes its own envelope even in another shape.

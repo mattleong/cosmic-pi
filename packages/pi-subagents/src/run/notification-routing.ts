@@ -9,16 +9,15 @@ import type { NoticeDetails } from "../ui/notice-details.ts";
 import { formatRunBlock, withInlineReports } from "../tools/run-block.ts";
 import { ancestorCompletionKey, completionNotificationKey, deliveredCompletionKeys } from "./completion.ts";
 import { isOutcomeUncertain } from "./errors.ts";
-import type { RunContext, RunRecord } from "./internal.ts";
+import type { TurnInputGates } from "./turn-input.ts";
+import { runLock, type RunContext, type RunRecord } from "./internal.ts";
 import { MAX_PARENT_MESSAGE_CHARS } from "./limits.ts";
 import type { NotificationHandoff } from "./notification-handoff.ts";
 import { isActiveRunState, SUBAGENT_ROOT_RUN_ID } from "./model.ts";
 import { sanitizeOutputText } from "./state.ts";
 
-interface RunNotificationRoutingDependencies extends Pick<RunContext, "records" | "withLock"> {
+interface RunNotificationRoutingDependencies extends Pick<RunContext, "records" | "withLock">, Pick<TurnInputGates, "admitTurnInput" | "releaseTurnInput"> {
   readonly handoff: NotificationHandoff;
-  readonly admitTurnInput: (record: RunRecord) => void;
-  readonly releaseTurnInput: (record: RunRecord) => Effect.Effect<void>;
   readonly notifyHost: (notification: Notifier.SubagentNotification) => Notifier.SubagentNotificationDelivery | undefined | void;
 }
 
@@ -69,6 +68,7 @@ export const questionRecipientRunId = (records: ReadonlyMap<string, RunRecord>, 
 
 export function notificationRouter(dependencies: RunNotificationRoutingDependencies) {
   const { records, withLock, handoff, admitTurnInput, releaseTurnInput, notifyHost } = dependencies;
+  const locked = runLock(withLock);
 
   const notifyRoot = (notification: Notifier.SubagentNotification): Notifier.SubagentNotificationDelivery | undefined => {
     const delivered = invokeHostCallback<Notifier.SubagentNotificationDelivery | undefined | void>(
@@ -94,22 +94,20 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
         const candidate = candidates[index];
         if (!candidate || handoff.isRetiring()) return Effect.succeed(false);
         return Effect.acquireUseRelease(
-          withLock(
-            Effect.sync(() => {
-              const current = records.get(candidate.view.id);
-              const deliverNotification = current?.process?.controls.deliverNotification;
-              if (current !== candidate || !deliverNotification || !canAcceptNotification(current)) return undefined;
-              admitTurnInput(current);
-              return { record: current, deliverNotification };
-            }),
-          ),
+          locked.sync(() => {
+            const current = records.get(candidate.view.id);
+            const deliverNotification = current?.process?.controls.deliverNotification;
+            if (current !== candidate || !deliverNotification || !canAcceptNotification(current)) return undefined;
+            admitTurnInput(current);
+            return { record: current, deliverNotification };
+          }),
           (admission) =>
             admission
               ? Effect.raceFirst(
                   admission.deliverNotification(message, key, details).pipe(
                     // Recorded while its turn input is still admitted, so it precedes the
                     // recipient's settlement.
-                    Effect.tap(() => (takeLocked ? withLock(Effect.sync(() => takeLocked(admission.record))) : Effect.void)),
+                    Effect.tap(() => (takeLocked ? locked.sync(() => takeLocked(admission.record)) : Effect.void)),
                     Effect.as(true),
                   ),
                   handoff.retired.pipe(Effect.as(false)),

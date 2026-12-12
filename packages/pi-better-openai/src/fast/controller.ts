@@ -4,12 +4,7 @@ import * as Predicate from "effect/Predicate";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
 import { serviceTierForFastMode, supportsFastModel, type OpenAIFastMode } from "./models.ts";
 
-export interface FastSnapshot {
-  readonly desiredActive: OpenAIFastMode;
-  readonly active: boolean;
-  readonly lastInjectedModel?: string;
-  readonly lastInjectedTier?: string;
-}
+export type FastSnapshot = Readonly<{ desiredActive: OpenAIFastMode; active: boolean; lastInjectedModel?: string; lastInjectedTier?: string }>;
 
 export const initialFastSnapshot = (): FastSnapshot => freezeSnapshot({ desiredActive: false, active: false });
 export const currentModelKey = (ctx: ExtensionContext): string => (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "none");

@@ -18,10 +18,7 @@ import { SUBAGENT_EFFORTS, type SubagentEffort } from "../domain/routing.ts";
 
 export type ProfileSettingsScope = "session" | SubagentConfigScope;
 
-export interface PersistentProfileSetRef {
-  readonly scope: SubagentConfigScope;
-  readonly name: string;
-}
+export type PersistentProfileSetRef = Readonly<{ scope: SubagentConfigScope; name: string }>;
 
 export type ProfileWorkspaceTarget = { readonly kind: "session" } | { readonly kind: "profile-set"; readonly set: PersistentProfileSetRef };
 
@@ -37,16 +34,9 @@ export interface ProfileSettingsInspection extends SubagentConfigInspection {
 
 type ProfileRouteDraftKind = "explicit" | "disabled" | "reset" | "inherit" | "invalid";
 
-export interface ProfileRouteDraft {
-  readonly kind: ProfileRouteDraftKind;
-  readonly candidates: ReadonlyArray<ProfileCandidate>;
-}
+export type ProfileRouteDraft = Readonly<{ kind: ProfileRouteDraftKind; candidates: ReadonlyArray<ProfileCandidate> }>;
 
-export interface CandidateUpdate {
-  readonly candidate?: ProfileCandidate | undefined;
-  readonly notices: ReadonlyArray<string>;
-  readonly error?: string | undefined;
-}
+export type CandidateUpdate = Readonly<{ candidate?: ProfileCandidate | undefined; notices: ReadonlyArray<string>; error?: string | undefined }>;
 
 export type ProfileFastModes = ReadonlyArray<Exclude<OpenAIFastMode, false>>;
 

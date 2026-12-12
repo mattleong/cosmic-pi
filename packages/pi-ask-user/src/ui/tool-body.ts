@@ -2,7 +2,7 @@ import type { Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import * as Preview from "pi-code-previews";
@@ -13,7 +13,16 @@ import { cachedComponent, composeToolComponent, renderToolHeader, toolRunningLin
 import type { Static } from "typebox";
 import type { AskUserAsyncControl, AskUserAsyncToolParameters, AskUserToolParameters } from "../questionnaire/schema.ts";
 import { appendWrapped, askerLabel, titleLabel } from "./layout.ts";
-import { headingAnswer, requestArguments, type ReplayedAnswer, type RequestArguments, type RequestView } from "./tool-render-projection.ts";
+import {
+  headingAnswer,
+  requestArguments,
+  stateCounts,
+  stateWords,
+  type QuestionnaireState,
+  type ReplayedAnswer,
+  type RequestArguments,
+  type RequestView,
+} from "./tool-render-projection.ts";
 
 export type RenderContext = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
 export type QuestionnaireArgs = Partial<Static<typeof AskUserToolParameters> | Static<typeof AskUserAsyncToolParameters> | AskUserAsyncControl>;
@@ -22,25 +31,22 @@ export const emptyBody = () => Preview.expandedBody();
 
 export const cancelledLine = (theme: Pick<Theme, "fg">): Component => new Text(toolStatusLine(theme, "stopped", "Cancelled"), 0, 0);
 
-const stateLine = (alternatives: readonly string[], draw: (text: string) => string, inset: number): Component =>
-  composeToolComponent((width) => {
-    const text = Option.getOrElse(
-      Arr.findFirst(alternatives, (entry) => visibleWidth(entry) <= width - inset),
-      () => alternatives.at(-1) ?? "",
-    );
-    return text ? [clipToWidth(draw(Str.capitalize(text)), width)] : [];
+/** The same waiting and queued marks for live progress, single receipts, and lists. Hidden and failed rows have their own issues. */
+export function stateLine(theme: Theme, states: readonly QuestionnaireState[], list = false): Component {
+  const counted = Arr.filter(states, (state) => state !== "hidden" && state !== "failed");
+  const waiting = counted.includes("waiting");
+  const queued = !waiting && counted.includes("queued");
+  if ((states.length && !counted.length) || (!list && !waiting && !queued)) return emptyBody();
+  const alternatives = list ? stateCounts(counted, counted.length < states.length) : stateWords(waiting ? "waiting" : "queued");
+  return composeToolComponent((width) => {
+    const room = width - (waiting || queued ? 2 : 0);
+    const text = findOrUndefined(alternatives, (entry) => visibleWidth(entry) <= room) ?? alternatives.at(-1);
+    if (!text) return [];
+    const label = Str.capitalize(text);
+    const line = waiting ? toolStatusLine(theme, "waiting", label) : theme.fg("muted", queued ? `${SUITE_STATUS_GLYPHS.queued} ${label}` : label);
+    return [clipToWidth(line, width)];
   });
-
-export const mutedState = (alternatives: readonly string[], theme: Pick<Theme, "fg">): Component =>
-  stateLine(alternatives, (text) => theme.fg("muted", text), 0);
-
-/** Questionnaires still waiting on the user's answers. */
-export const waitingState = (alternatives: readonly string[], theme: Pick<Theme, "fg">): Component =>
-  stateLine(alternatives, (text) => toolStatusLine(theme, "waiting", text), 2);
-
-/** Questionnaires waiting their turn behind earlier ones, marked as Activity marks them. */
-export const queuedState = (alternatives: readonly string[], theme: Pick<Theme, "fg">): Component =>
-  stateLine(alternatives, (text) => theme.fg("muted", `${SUITE_STATUS_GLYPHS.queued} ${text}`), 2);
+}
 
 // Each continuation hangs past nested rows like a choice or an answer's note.
 const CONTINUATION_HANG = 4;
@@ -112,16 +118,22 @@ export function answerPanel(answers: readonly ReplayedAnswer[], titles: Readonly
       },
     };
   };
-  return { full, hidesMore, collapsed };
+  // The heading draws first. Leave out a lone answer only when the compact heading just carried it.
+  const expanded = (shown: () => boolean): Component => {
+    const section = Preview.expandedSection(theme, "Answers", full);
+    return { render: (width) => (shown() ? [] : section.render(width)), invalidate: () => section.invalidate() };
+  };
+  return { expanded, hidesMore, collapsed };
 }
 
-const rawResultSection = (theme: Theme, text: string, isError: boolean): Component =>
-  Preview.expandedSection(theme, isError ? "Error" : "Raw result", new Text(theme.fg(isError ? "error" : "toolOutput", text), 0, 0));
+/** Keep undecodable results verbatim, unless the shell's issue already shows that one-sentence error. */
+export function fallback(theme: Theme, text: string, isError = false, request?: Component): Component {
+  const repeated = isError && restatesText(text, failureMessage(text, ""));
+  const raw = text && !repeated ? new Text(theme.fg(isError ? "error" : "toolOutput", text), 0, 0) : undefined;
+  return Preview.expandedBody(raw && Preview.expandedSection(theme, isError ? "Error" : "Raw result", raw), request);
+}
 
-// The shell's error issue already shows a one-sentence error; repeating it as detail adds nothing.
-const restatesIssue = (raw: string, isError: boolean): boolean => isError && restatesText(raw, failureMessage(raw, ""));
-
-const detailsSection = (theme: Theme, facts: readonly string[]): Component => Preview.expandedDetails(theme, Arr.map(facts, stripTerminalControls));
+export const detailsSection = (theme: Theme, facts: readonly string[]): Component => Preview.expandedDetails(theme, Arr.map(facts, stripTerminalControls));
 
 const MODE_NOTES = { single: undefined, multiple: "any number", text: "written answer" } as const;
 
@@ -161,7 +173,7 @@ function requestRows(request: RequestView, theme: Theme, width: number): string[
  * The questions a call asked, written out readably with every prompt, choice, description, and preview. Calls whose arguments don't read as a questionnaire
  * keep their raw arguments, and a control call's arguments are dropped only once its decoded result names the request.
  */
-function requestSection(theme: Theme, args: RequestArguments | undefined, identified = false): Component {
+export function requestSection(theme: Theme, args: RequestArguments | undefined, identified = false): Component {
   // Tool arguments are always objects; anything else has no fields to show.
   if (!args) return emptyBody();
   const { control, request } = args;
@@ -207,28 +219,6 @@ export function callBody(
   return Preview.expandedBody(heading, Preview.previewIssuesSlot(context), body);
 }
 
-interface ExpandedResultInput {
-  /** The model-facing text, shown only when the details don't decode. */
-  readonly raw: string;
-  readonly isError: boolean;
-  readonly decoded: boolean;
-  readonly answers?: Component | undefined;
-  /** Whether the heading drawn just before the body carried the lone answer as its fact, read as the body draws, so the answer shows once. */
-  readonly answerInHeading?: () => boolean;
-  /** A result section between the request and the details, such as a list of questionnaires. */
-  readonly listing?: Component | undefined;
-  /** Technical facts, such as request and delivery IDs, for the dim details section. */
-  readonly facts?: readonly string[];
-  /** The call's arguments, written out above the answers once the result arrived. */
-  readonly args?: RequestArguments | undefined;
-}
-
-/** A section drawn only while `hidden` says nothing else on the row shows it. */
-const unlessShown = (hidden: () => boolean, component: Component): Component => ({
-  render: (width) => (hidden() ? [] : component.render(width)),
-  invalidate: () => component.invalidate(),
-});
-
 /**
  * Whether a row's expanded compact heading, drawn just before its body, carried `answers` as its fact. Only a compact heading records its counter, so a preview
  * row always keeps its answers.
@@ -239,17 +229,3 @@ export const answerInCompactHeading = (answers: readonly ReplayedAnswer[], conte
   const shown = Preview.headingCounter(state);
   return shown !== undefined && shown === headingAnswer(answers);
 };
-
-/** The result in the shared order: what was asked, then the answers or list, then Details. */
-export function expandedResult(input: ExpandedResultInput, theme: Theme): Component {
-  const request = requestSection(theme, input.args, input.decoded);
-  if (!input.decoded)
-    return Preview.expandedBody(input.raw && !restatesIssue(input.raw, input.isError) ? rawResultSection(theme, input.raw, input.isError) : undefined, request);
-  const answers = input.answers && Preview.expandedSection(theme, "Answers", input.answers);
-  return Preview.expandedBody(
-    request,
-    answers && input.answerInHeading ? unlessShown(input.answerInHeading, answers) : answers,
-    input.listing,
-    detailsSection(theme, input.facts ?? []),
-  );
-}

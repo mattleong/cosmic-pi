@@ -8,11 +8,7 @@ interface BoundedLineInput {
 }
 
 /** A line longer than the parser keeps, summarized by its ends so a reader can classify it. */
-export interface OversizedLine {
-  readonly prefix: string;
-  readonly suffix: string;
-  readonly bytes: number;
-}
+export type OversizedLine = Readonly<{ prefix: string; suffix: string; bytes: number }>;
 
 interface BoundedLineParserOptions {
   readonly maxLineBytes: number;
@@ -26,12 +22,6 @@ interface BoundedLineParserOptions {
 export const OVERSIZED_LINE_PREFIX_BYTES = 2 * 1024;
 const OVERSIZED_LINE_SUFFIX_BYTES = 256;
 const NEWLINE = 0x0a;
-
-interface SkippedLine {
-  readonly prefix: Buffer;
-  suffix: Buffer;
-  bytes: number;
-}
 
 const withTail = (tail: Buffer, segment: Buffer): Buffer => {
   if (segment.length >= OVERSIZED_LINE_SUFFIX_BYTES) return Buffer.from(segment.subarray(segment.length - OVERSIZED_LINE_SUFFIX_BYTES));
@@ -47,60 +37,44 @@ const lineText = (bytes: Buffer): string => {
 export function attachBoundedLineParser(stream: BoundedLineInput, options: BoundedLineParserOptions): () => void {
   const chunks: Buffer[] = [];
   let queuedBytes = 0;
-  let line: Buffer[] = [];
+  const line: Buffer[] = [];
   let lineBytes = 0;
-  let skipped: SkippedLine | undefined;
+  let skipped: { readonly prefix: Buffer; suffix: Buffer } | undefined;
   let draining = false;
   let overflowed = false;
   let finalized = false;
   let detached = false;
 
   const reset = () => {
-    chunks.length = 0;
-    queuedBytes = 0;
-    line = [];
-    lineBytes = 0;
+    chunks.length = line.length = 0;
+    queuedBytes = lineBytes = 0;
     skipped = undefined;
   };
 
-  const overflow = () => {
-    if (overflowed || detached) return;
-    overflowed = true;
-    reset();
-    options.onOverflow();
-  };
-
   const append = (segment: Buffer) => {
-    if (segment.length === 0) return;
+    if (!segment.length) return;
+    lineBytes += segment.length;
     if (skipped) {
-      skipped.bytes += segment.length;
       skipped.suffix = withTail(skipped.suffix, segment);
       return;
     }
-    if (lineBytes + segment.length <= options.maxLineBytes) {
-      line.push(segment);
-      lineBytes += segment.length;
-      return;
-    }
-    const parts = [...line, segment];
-    const bytes = lineBytes + segment.length;
-    const suffix = Arr.reduce(parts, Buffer.alloc(0), withTail);
-    skipped = { prefix: Buffer.concat(parts, Math.min(bytes, OVERSIZED_LINE_PREFIX_BYTES)), suffix, bytes };
-    line = [];
-    lineBytes = 0;
+    line.push(segment);
+    if (lineBytes <= options.maxLineBytes) return;
+    skipped = { prefix: Buffer.concat(line, Math.min(lineBytes, OVERSIZED_LINE_PREFIX_BYTES)), suffix: Arr.reduce(line, Buffer.alloc(0), withTail) };
+    line.length = 0;
   };
 
   const finishLine = () => {
-    const oversized = skipped;
-    if (oversized) {
-      skipped = undefined;
-      options.onOversizedLine({ prefix: oversized.prefix.toString("utf8"), suffix: lineText(oversized.suffix), bytes: oversized.bytes });
-      return;
-    }
-    if (lineBytes === 0) return;
-    const text = lineText(Buffer.concat(line, lineBytes));
-    line = [];
+    if (!lineBytes) return;
+    const bytes = lineBytes;
     lineBytes = 0;
+    if (skipped) {
+      const { prefix, suffix } = skipped;
+      skipped = undefined;
+      return options.onOversizedLine({ prefix: prefix.toString("utf8"), suffix: lineText(suffix), bytes });
+    }
+    const text = lineText(Buffer.concat(line, bytes));
+    line.length = 0;
     if (text) options.onLine(text);
   };
 
@@ -135,7 +109,11 @@ export function attachBoundedLineParser(stream: BoundedLineInput, options: Bound
     if (overflowed || finalized || detached) return;
     const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8");
     queuedBytes += chunk.length;
-    if (queuedBytes > options.maxQueuedBytes) return overflow();
+    if (queuedBytes > options.maxQueuedBytes) {
+      overflowed = true;
+      reset();
+      return options.onOverflow();
+    }
     chunks.push(chunk);
     drain();
   };

@@ -1,6 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
-import * as Result from "effect/Result";
 import * as Str from "effect/String";
 import * as Struct from "effect/Struct";
 import { clipProse, countLabel } from "pi-cosmic-core/display";
@@ -39,32 +38,26 @@ function childProblemIssues(summary: CompactSummary): CompactIssue[] {
   if (!children) return [];
   const troubled = Arr.filter(children.entries, (child) => Arr.some(problemsOf(child), (issue) => !repeatsIssueMessage(issue.message, issues)));
   const { entries } = selectCompactChildren({ entries: troubled, total: troubled.length }, MAX_CHILD_PROBLEMS);
+  const lifted: CompactIssue[] = [];
+  for (const child of entries) {
+    const name = childName(child);
+    for (const { severity, code, message } of problemsOf(child)) {
+      if (repeatsIssueMessage(message, issues)) continue;
+      lifted.push({ severity, code, message: code === CHILD_FAILED ? `${name} failed` : `${name}: ${message}` });
+    }
+  }
   const shown = new Set(entries);
-  const lifted = Arr.flatMap(entries, (child) =>
-    Arr.filterMap(
-      problemsOf(child),
-      (issue): Result.Result<CompactIssue, void> =>
-        repeatsIssueMessage(issue.message, issues)
-          ? Result.failVoid
-          : Result.succeed({
-              severity: issue.severity,
-              code: issue.code,
-              message: issue.code === CHILD_FAILED ? `${childName(child)} failed` : `${childName(child)}: ${issue.message}`,
-            }),
-    ),
-  );
   const rest = Arr.filter(troubled, (child) => !shown.has(child));
-  if (rest.length === 0) return mergeCompactIssues(lifted);
-  const more = countLabel(rest.length, "more call");
-  return mergeCompactIssues(lifted, [
-    Arr.every(rest, (child) => child.status === "error")
-      ? { severity: "error", code: "child-problems-omitted", message: `${more} failed` }
-      : {
-          severity: Arr.some(rest, (child) => child.status === "error") ? "error" : "warning",
-          code: "child-problems-omitted",
-          message: `${more} with problems`,
-        },
-  ]);
+  if (rest.length) {
+    const failed = Arr.filter(rest, (child) => child.status === "error").length;
+    const more = countLabel(rest.length, "more call");
+    lifted.push({
+      severity: failed ? "error" : "warning",
+      code: "child-problems-omitted",
+      message: failed === rest.length ? `${more} failed` : `${more} with problems`,
+    });
+  }
+  return mergeCompactIssues(lifted);
 }
 
 /**

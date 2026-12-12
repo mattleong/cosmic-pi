@@ -83,17 +83,17 @@ export interface SettingsHintSource {
   readonly settingsHint: (expanded: boolean) => string;
 }
 
+const selectExit = (keys: ReturnType<typeof piSelectHintKeys>, exit: SettingsHintOptions["level"]) => ({
+  exit,
+  exitKey: keys.cancel,
+  exitAliases: [...keys.cancelAliases, "h", "q"],
+});
+
 // Pi's select keys drive pi-tui lists, so their configured cancel aliases (`C-c`) join the exit.
 export const selectSubmenuHint = (expanded: boolean, more: readonly string[] = []) => {
   const keys = piSelectHintKeys();
   return keyHintBar(
-    {
-      hints: [moveKeyHint(keys.move), keyHint(keys.confirm, "Select")],
-      more: [keyHint("j/k", "Move"), ...more],
-      exit: "nested",
-      exitKey: keys.cancel,
-      exitAliases: [...keys.cancelAliases, "h", "q"],
-    },
+    { hints: [moveKeyHint(keys.move), keyHint(keys.confirm, "Select")], more: [keyHint("j/k", "Move"), ...more], ...selectExit(keys, "nested") },
     expanded,
   );
 };
@@ -114,22 +114,16 @@ export const settingsListHint = (list: Component, options: SettingsHintOptions):
   const enter = affordance && settingAffordanceHint(affordance);
   const keys = piSelectHintKeys();
   const move = moveKeyHint(keys.move);
-  if (options.searching) return joinKeyHints(["Type to filter", move, enter, keyHint(keys.cancel, "Clear")]);
-  if (options.filtered)
-    return keyHintBar(
-      {
-        hints: [move, enter, keyHint("/", "Filter"), keyHint(keys.cancel, "Clear")],
-        more: [keyHint("j/k", "Move"), keyHint("gg/G", "Ends"), keyHint("q", "Close")],
-      },
-      options.expanded,
-    );
+  const clear = keyHint(keys.cancel, "Clear");
+  if (options.searching) return joinKeyHints(["Type to filter", move, enter, clear]);
+  const hints = [move, enter, (options.filtered === true || options.filterable === true) && keyHint("/", "Filter")];
+  const more = [keyHint("j/k", "Move"), keyHint("gg/G", "Ends")];
+  if (options.filtered) return keyHintBar({ hints: [...hints, clear], more: [...more, keyHint("q", "Close")] }, options.expanded);
   return keyHintBar(
     {
-      hints: [move, enter, options.filterable === true && keyHint("/", "Filter")],
-      more: [keyHint("j/k", "Move"), keyHint("gg/G", "Ends"), keyHint("PgUp/PgDn/C-u/C-d", "Page"), affordance && settingAffordanceHint(affordance, "Space/l")],
-      exit: options.level,
-      exitKey: keys.cancel,
-      exitAliases: [...keys.cancelAliases, "h", "q"],
+      hints,
+      more: [...more, keyHint("PgUp/PgDn/C-u/C-d", "Page"), affordance && settingAffordanceHint(affordance, "Space/l")],
+      ...selectExit(keys, options.level),
     },
     options.expanded,
   );
@@ -165,9 +159,9 @@ export interface VimSettingsAdapterOptions {
   readonly filterable?: boolean | undefined;
 }
 
-const SETTINGS_ACTION_INPUT = {
-  up: ["\u001b[A", "tui.select.up"],
-  down: ["\u001b[B", "tui.select.down"],
+const SETTINGS_ACTION_INPUT: Partial<Record<FullScreenAction, readonly [input: string, id?: FullScreenSelectionKeybindingId]>> = {
+  up: [UP, "tui.select.up"],
+  down: [DOWN, "tui.select.down"],
   "half-page-up": ["\u001b[5~"],
   "full-page-up": ["\u001b[5~", "tui.select.pageUp"],
   "half-page-down": ["\u001b[6~"],
@@ -179,12 +173,7 @@ const SETTINGS_ACTION_INPUT = {
   cancel: ["\u001b", "tui.select.cancel"],
   back: ["\u001b"],
   quit: ["\u001b"],
-  help: [],
-  "next-pane": [],
-  "pending-first": [],
-  "previous-pane": [],
-  search: [],
-} satisfies Record<FullScreenAction, readonly [input?: string, id?: FullScreenSelectionKeybindingId]>;
+};
 
 const isTextCallback = Schema.is(ForeignCallable<[text: string]>());
 
@@ -244,7 +233,7 @@ export class VimSettingsAdapter implements Component, Focusable {
   }
 
   private forwardSelection(data: string, action: FullScreenAction): string | undefined {
-    const [input, id] = SETTINGS_ACTION_INPUT[action];
+    const [input, id] = SETTINGS_ACTION_INPUT[action] ?? [];
     return id && this.options.matchesKeybinding?.(data, id) ? data : input;
   }
 

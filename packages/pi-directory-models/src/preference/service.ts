@@ -71,34 +71,26 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
       // on the other hand, explicitly replaces a different preference from another process.
       const synchronize = Effect.fn("DirectoryModels.synchronize")(
         function* (restore: boolean) {
-          if (restore && (!input.fresh || input.explicitPreference)) return;
+          if (restore && (!input.fresh || input.explicitPreference)) return undefined;
           const resolved = yield* Effect.result(identity);
-          if (Result.isFailure(resolved)) {
-            yield* warnOnce(IDENTIFY_WARNING);
-            return;
-          }
+          if (Result.isFailure(resolved)) return yield* warnOnce(IDENTIFY_WARNING);
           const id = resolved.success;
           const save = (preference: DirectoryModelPreference, document?: JsonObject) =>
             store.write(id, preference, restore ? { ifUnchanged: document } : undefined).pipe(Effect.catch(() => warnOnce(writeWarningAt(shownPath(id)))));
           if (!restore) {
             const live = yield* currentPreference(id.canonicalCwd);
             // Late selection events must not undo a forget or replace a clamped level.
-            if (!live || (ignoredSelection && equivalentPreference(ignoredSelection, live))) return;
+            if (!live || (ignoredSelection && equivalentPreference(ignoredSelection, live))) return undefined;
             ignoredSelection = undefined;
             const saved = yield* store.read(id).pipe(Effect.orElseSucceed(() => undefined));
-            if (!saved || !equivalentPreference(saved, live)) yield* save(live);
-            return;
+            return !saved || !equivalentPreference(saved, live) ? yield* save(live) : undefined;
           }
           const loaded = yield* Effect.result(store.read(id));
-          if (Result.isFailure(loaded)) {
-            yield* warnOnce(readWarning(loaded.failure.reason, id));
-            return;
-          }
+          if (Result.isFailure(loaded)) return yield* warnOnce(readWarning(loaded.failure.reason, id));
           const saved = loaded.success;
           if (!saved) {
             const live = yield* currentPreference(id.canonicalCwd);
-            if (live) yield* save(live);
-            return;
+            return live && (yield* save(live));
           }
           if (saved.invalidThinkingLevel) yield* warnOnce(THINKING_LEVEL_WARNING);
           const { preference, changed } = yield* applyHostPreference(pi, input.models, saved);
@@ -106,11 +98,10 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
           const label = selectionLabel(preference);
           if (requested !== undefined && requested !== preference.thinkingLevel) {
             ignoredSelection = preference;
-            yield* warnOnce(`${label}\nCouldn't restore ${requested}. It's still saved here\nUse /thinking to save a different level`);
-            return;
+            return yield* warnOnce(`${label}\nCouldn't restore ${requested}. It's still saved here\nUse /thinking to save a different level`);
           }
           if (changed) yield* Effect.sync(() => notify(`${label}, saved for this directory`, "info"));
-          if (requested === undefined) yield* save(preference, saved.document);
+          return requested === undefined ? yield* save(preference, saved.document) : undefined;
         },
         Effect.catch((error) => warnOnce(error.message)),
         (effect) => gate.withPermit(effect),

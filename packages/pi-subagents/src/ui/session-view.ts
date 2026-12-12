@@ -5,7 +5,6 @@ import {
   Editor,
   visibleWidth,
   type Component,
-  type EditorTheme,
   type Focusable,
   type TUI,
   type TuiMouseEvent,
@@ -22,6 +21,7 @@ import { renderSessionFooter } from "pi-cosmic-ui/footer/session";
 import { clipToWidth, spinnerFrameAt } from "pi-cosmic-ui/manager";
 import { formatKeyIds, joinKeyHints, keyHint, keyHintRows } from "pi-cosmic-ui/manager/key-labels";
 import { padListDetailRow } from "pi-cosmic-ui/manager/list-detail";
+import { editorTheme } from "pi-cosmic-ui/manager/style";
 import { isResumableRunState, type SubagentRunView } from "../run/model.ts";
 import { userRunText } from "../run/warnings.ts";
 import { formatRunRouteLine } from "./run-presentation.ts";
@@ -72,17 +72,6 @@ class SessionEditor extends Editor {
   }
 }
 
-const editorTheme = (theme: Theme): EditorTheme => ({
-  borderColor: (text) => theme.fg("borderMuted", text),
-  selectList: {
-    selectedPrefix: (text) => theme.fg("accent", text),
-    selectedText: (text) => theme.fg("accent", text),
-    description: (text) => theme.fg("muted", text),
-    scrollInfo: (text) => theme.fg("dim", text),
-    noMatch: (text) => theme.fg("warning", text),
-  },
-});
-
 const MAX_QUEUED_ROWS = 3;
 
 type ViewportMotion = "pageUp" | "pageDown" | "halfUp" | "halfDown" | "lineUp" | "lineDown";
@@ -128,7 +117,7 @@ export class SubagentSessionView implements Component, Focusable {
 
   constructor(options: SessionViewOptions) {
     this.options = options;
-    this.editor = new SessionEditor(options.tui, editorTheme(options.theme), { paddingX: 1 });
+    this.editor = new SessionEditor(options.tui, editorTheme(options.theme, "borderMuted"), { paddingX: 1 });
     this.editor.onSubmit = (text) => {
       if (!text) return;
       this.editor.addToHistory(text);

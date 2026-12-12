@@ -83,10 +83,7 @@ export interface SearchableSelectPageOptions<A> extends SearchableSelectHostOpti
   readonly cancel: () => void;
 }
 
-interface SearchableSelectSearchState {
-  readonly query: string;
-  readonly active: boolean;
-}
+type SearchableSelectSearchState = Readonly<{ query: string; active: boolean }>;
 
 /**
  * A searchable choice list. `render` draws it as a full-screen framed page. A host can instead place it inside one pane of its own frame: `renderBody` draws
@@ -352,22 +349,17 @@ export class SearchableSelectPage<A> implements Component, Focusable {
     const frame = listDetailFrame(this.options.theme, "list");
     const footer = this.keyHints(inner);
     const hints = keyHintRows(footer.overflow, inner, (row) => this.options.theme.fg("dim", row));
+    const body = (rows: number) => {
+      // Text keeps a one-column gutter on each side of the frame.
+      const lines = framedGutter(this.renderBody(textWidth, rows), inner);
+      return framedFill(frame, lines, rows, inner, "list");
+    };
     return framedScreen(frame, {
       width: safeWidth,
       height,
       top: title,
       bottom: footer.border,
-      body: (fullHeight) =>
-        framedBodyWithHints(frame, { height: fullHeight, inner, hints }, (bodyHeight) =>
-          framedFill(
-            frame,
-            // Text keeps a one-column gutter on each side of the frame.
-            framedGutter(this.renderBody(textWidth, bodyHeight), inner),
-            bodyHeight,
-            inner,
-            "list",
-          ),
-        ),
+      body: (fullHeight) => framedBodyWithHints(frame, { height: fullHeight, inner, hints }, body),
     });
   }
 

@@ -6,10 +6,7 @@ import { captureCodePreviewSessionCapability, type CodePreviewSessionCapability 
 import { DeferredPreview, shouldRenderDeferred } from "../../../preview/deferred";
 import type { RendererState } from "./types";
 
-interface PreviewEntry {
-  readonly dependencies: readonly unknown[];
-  readonly component: Component;
-}
+type PreviewEntry = Readonly<{ dependencies: readonly unknown[]; component: Component }>;
 
 const entriesFor = Fn.memoize(() => new Map<string, PreviewEntry>());
 

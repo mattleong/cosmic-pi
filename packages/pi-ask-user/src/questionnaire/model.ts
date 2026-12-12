@@ -12,18 +12,9 @@ export type AskUserAnswerDraft = DraftAnswerContent & { readonly note?: string }
 
 export type AskUserAnswer = Extract<AskUserOutcome, { outcome: "submitted" }>["answers"][number];
 
-export interface QuestionDraft {
-  readonly cursor: number;
-  readonly answer?: DraftAnswerContent;
-  readonly note?: string;
-}
+export type QuestionDraft = Readonly<{ cursor: number; answer?: DraftAnswerContent; note?: string }>;
 
-export interface QuestionnaireState {
-  readonly request: AskUserRequest;
-  readonly currentTab: number;
-  readonly reviewCursor: 0 | 1;
-  readonly drafts: ReadonlyArray<QuestionDraft>;
-}
+export type QuestionnaireState = Readonly<{ request: AskUserRequest; currentTab: number; reviewCursor: 0 | 1; drafts: ReadonlyArray<QuestionDraft> }>;
 
 export type QuestionnaireAction =
   | { readonly type: "set-tab"; readonly tab: number }

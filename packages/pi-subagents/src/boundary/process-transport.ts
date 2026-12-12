@@ -28,11 +28,7 @@ const MAX_STDERR_BYTES = 128 * 1024;
 const EVENT_CAPACITY = 65_536;
 const WRITE_TIMEOUT = "10 seconds";
 
-export interface ProcessExit {
-  readonly exitCode: number | null;
-  readonly signal?: string;
-  readonly stderr: string;
-}
+export type ProcessExit = Readonly<{ exitCode: number | null; signal?: string; stderr: string }>;
 
 export type ProcessWireEvent<Message> =
   | Message
@@ -49,14 +45,14 @@ export interface ProcessTransportHandle<Message, Frame> {
   readonly terminate: (mode: "graceful" | "force") => Effect.Effect<void, SubagentProcessError>;
 }
 
-const processCleanupDiagnostic = (phase: SubagentCleanupDiagnostic["phase"], failure: SubagentProcessError) =>
-  cleanupFailureDiagnostic(phase, Cause.fail(failure));
-
 const observeCleanupPhase = <A, E, R>(phase: SubagentCleanupDiagnostic["phase"], effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.catchCause((cause) => Effect.fail(cleanupFailureDiagnostic(phase, cause))));
 
 const cleanupUnconfirmed = (message = "Process tree exit was not confirmed after forced termination.") =>
   processCauseError("confirm subagent process cleanup", message, "cleanup_unconfirmed");
+
+const incomplete = (phase: SubagentCleanupDiagnostic["phase"], message: string) =>
+  Effect.fail(cleanupFailureDiagnostic(phase, Cause.fail(cleanupUnconfirmed(message))));
 
 export interface ProcessTransportRuntime {
   readonly spawn: (...args: Parameters<typeof nodeSpawn>) => NodeChildProcess;
@@ -123,12 +119,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         return Effect.fail(failure);
       };
       const attest = <A, E, R>(phase: SubagentCleanupDiagnostic["phase"], effect: Effect.Effect<A, E, R>) =>
-        effect.pipe(
-          Effect.catchCause((cause) => {
-            const evidence = cleanupFailureDiagnostic(phase, cause);
-            return failAttested(evidence);
-          }),
-        );
+        effect.pipe(Effect.catchCause((cause) => failAttested(cleanupFailureDiagnostic(phase, cause))));
       // Descendants reparent once the child dies, so they are recorded before any signal.
       const recordDetachedGroups = Effect.suspend(() =>
         options.confirmDetachedDescendants && child.pid && !settled
@@ -161,17 +152,13 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         );
       // Pi's bash commands run in their own process groups and die only through its SIGTERM
       // handler, so even an overflow gives the child a grace period before SIGKILL.
-      const force = () => {
-        runFork(
-          Effect.uninterruptible(
-            Effect.gen(function* () {
-              yield* Effect.exit(terminate("graceful"));
-              yield* waitForExit;
-              yield* Effect.exit(terminate("force"));
-            }),
-          ),
-        );
-      };
+      const stopAfterOverflow = Effect.uninterruptible(
+        Effect.gen(function* () {
+          yield* Effect.exit(terminate("graceful"));
+          yield* waitForExit;
+          yield* Effect.exit(terminate("force"));
+        }),
+      );
       const appendStderr = (chunk: Buffer) => {
         stderr.push(chunk);
         stderrBytes += chunk.byteLength;
@@ -190,7 +177,8 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
           backlogOverflowed = true;
           appendStderr(Buffer.from(`\n${label} event backlog exceeded ${formatBytes(MAX_QUEUED_BYTES)}.`));
           Queue.offerUnsafe(events, { type: "protocol_error", message: `${label} event backlog exceeded its byte budget.` });
-          return force();
+          runFork(stopAfterOverflow);
+          return;
         }
         if (Queue.offerUnsafe(events, event)) {
           weights.set(event, bytes);
@@ -200,7 +188,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         if (queueOverflowed) return;
         queueOverflowed = true;
         appendStderr(Buffer.from(`\n${label} event queue exceeded ${EVENT_CAPACITY} pending events.`));
-        force();
+        runFork(stopAfterOverflow);
       };
       const acknowledge = (event: ProcessWireEvent<Message>) => {
         const weight = weights.get(event);
@@ -224,14 +212,12 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
             onOverflow: () => offer({ type: "protocol_error", message: `${label} output exceeded its bounded parser budget.` }),
           })
         : () => {};
-      const onStdoutError = (error: Error) => {
-        appendStderr(Buffer.from(`\n${label} stdout error: ${error.message}\n`));
-        offer({ type: "protocol_error", message: `${label} output stream failed.` });
+      const streamError = (stream: "stdout" | "stderr", kind: "output" | "diagnostic") => (error: Error) => {
+        appendStderr(Buffer.from(`\n${label} ${stream} error: ${error.message}\n`));
+        offer({ type: "protocol_error", message: `${label} ${kind} stream failed.` });
       };
-      const onStderrError = (error: Error) => {
-        appendStderr(Buffer.from(`\n${label} stderr error: ${error.message}\n`));
-        offer({ type: "protocol_error", message: `${label} diagnostic stream failed.` });
-      };
+      const onStdoutError = streamError("stdout", "output");
+      const onStderrError = streamError("stderr", "diagnostic");
       const onStdinError = (error: Error) => {
         stdinError = error;
       };
@@ -250,7 +236,6 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         Deferred.doneUnsafe(ready, Effect.fail(processError("spawn", error)));
         if (!spawned) finish(null, null);
       };
-      const onClose = (code: number | null, signal: NodeJS.Signals | null) => finish(code, signal);
       const cleanup = () => {
         if (cleaned) return;
         cleaned = true;
@@ -262,7 +247,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         child.off("spawn", onSpawn);
         attachment.detach();
         child.off("error", onError);
-        child.off("close", onClose);
+        child.off("close", finish);
         child.stdin?.destroy();
         child.stdout?.destroy();
         child.stderr?.destroy();
@@ -273,7 +258,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
       child.stdin?.on("error", onStdinError);
       child.once("spawn", onSpawn);
       child.once("error", onError);
-      child.once("close", onClose);
+      child.once("close", finish);
       yield* Deferred.await(ready).pipe(Effect.onError(() => Effect.sync(cleanup)));
       const pid = child.pid;
       if (!pid) {
@@ -290,6 +275,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
           Effect.flatMap((gone) => (gone ? exitGuard.release : Effect.void)),
         ),
       );
+      const uncertain = (cause: unknown) => Effect.fail(processError("send frame to", cause, "transport_outcome_uncertain"));
       const send = (frame: Frame) =>
         Effect.callback<void, SubagentProcessError>((resume) => {
           const notSent = (operation: string, cause: unknown) => resume(Effect.fail(processError(operation, cause, "transport_not_sent")));
@@ -302,17 +288,14 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
             return notSent("encode frame for", error);
           }
           try {
-            stdin.write(encoded, (error) => resume(error ? Effect.fail(processError("send frame to", error, "transport_outcome_uncertain")) : Effect.void));
+            stdin.write(encoded, (error) => resume(error ? uncertain(error) : Effect.void));
           } catch (error) {
             notSent("send frame to", error);
           }
         }).pipe(
           Effect.timeoutOrElse({
             duration: WRITE_TIMEOUT,
-            orElse: () =>
-              Effect.fail(
-                processError("send frame to", `Transport write exceeded ${WRITE_TIMEOUT}; delivery may already have occurred.`, "transport_outcome_uncertain"),
-              ),
+            orElse: () => uncertain(`Transport write exceeded ${WRITE_TIMEOUT}; delivery may already have occurred.`),
           }),
         );
       const confirmDetachedGroupsExit = Effect.suspend(() =>
@@ -323,21 +306,18 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         if (detachedSnapshotFailure) return yield* Effect.fail(detachedSnapshotFailure);
         // A child that exited on its own was never snapshotted, and its descendants have
         // reparented, so nothing can show they are gone.
-        if (!detachedSnapshotComplete)
-          return yield* Effect.fail(
-            processCleanupDiagnostic("descendant-snapshot", cleanupUnconfirmed("No complete pre-exit descendant snapshot was retained.")),
-          );
+        if (!detachedSnapshotComplete) return yield* incomplete("descendant-snapshot", "No complete pre-exit descendant snapshot was retained.");
         yield* observeCleanupPhase(
           "process-group",
           runtime.confirmGroupExit(pid, 2_000).pipe(Effect.flatMap((gone) => (gone ? Effect.void : cleanupUnconfirmed(groupPresent)))),
         );
         const remaining = yield* observeCleanupPhase("descendant-groups", confirmDetachedGroupsExit);
-        if (remaining.length > 0) return yield* Effect.fail(processCleanupDiagnostic("descendant-groups", cleanupUnconfirmed(descendantsPresent(remaining))));
+        if (remaining.length > 0) return yield* incomplete("descendant-groups", descendantsPresent(remaining));
         return undefined;
       });
       const observe = Effect.gen(function* () {
         if (!settled && child.exitCode === null && child.signalCode === null)
-          return yield* Effect.fail(processCleanupDiagnostic("process-exit", cleanupUnconfirmed("The exact child process has not exited.")));
+          return yield* incomplete("process-exit", "The exact child process has not exited.");
         return yield* confirmTreeGone("The original process group is still present.", () => "Recorded detached descendant groups are still present.");
       });
       const cleanupVerifier: BackendCleanupVerifier = {

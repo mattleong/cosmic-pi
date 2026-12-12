@@ -1,13 +1,13 @@
 import * as Arr from "effect/Array";
 import { findOrUndefined } from "pi-cosmic-core/array";
-import * as Result from "effect/Result";
+import * as Rec from "effect/Record";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { clipToWidth, joinInline, SUITE_STATUS_GLYPHS, wrapFacts } from "pi-cosmic-ui/manager";
 import { managerTable, managerTableNaturalWidth } from "pi-cosmic-ui/manager/table";
 import { configuredKeyLabels, framedKeyHintBar, framedKeyHints, keyHint, moveKeyHint, type FramedKeyHints } from "pi-cosmic-ui/manager/key-labels";
 import * as Panes from "pi-cosmic-ui/manager/list-detail";
-import { listDetailHeading, paneHeadingText, type ListDetailShell } from "pi-cosmic-ui/manager/list-detail-shell";
+import { listDetailHeading, paneHeadingText } from "pi-cosmic-ui/manager/list-detail-shell";
 import { focusedField, LIST_CURSOR, managerTone } from "pi-cosmic-ui/manager/style";
 import type { SearchableSelectHostOptions, SearchableSelectPage } from "pi-cosmic-ui/manager/searchable-select";
 import { profileRouteOptionLabel, SCOPE_LABELS } from "../profile-route-editor.ts";
@@ -20,25 +20,18 @@ import {
   type ProfileSetPickerEntry,
   type SelectableProfileSetEntry,
 } from "./profile-set-picker-model.ts";
-import { candidateCells, type ProfileEditorModels } from "./profile-workspace-model.ts";
-import type { DashboardPrompt } from "./profile-dashboard-render.ts";
-import { renderTwoPaneFrame, type DashboardPaneSize } from "./two-pane-frame.ts";
+import { candidateCells } from "./profile-workspace-model.ts";
+import { renderTwoPaneFrame, type DashboardPaneState, type DashboardPaneSize } from "./two-pane-frame.ts";
 
-interface ProfileSetPickerRenderState extends ProfileEditorModels {
+interface ProfileSetPickerRenderState extends DashboardPaneState {
   /** The entries the filter keeps, scope notes included, in display order. */
   readonly entries: ReadonlyArray<ProfileSetPickerEntry>;
   readonly selected: SelectableProfileSetEntry | undefined;
-  /** Pane focus, the selection among selectable entries, preview scrolling, and arrangement. */
-  readonly shell: ListDetailShell;
   readonly previewFollow: Panes.DetailWindowPosition;
   readonly query: string;
   readonly searching: boolean;
-  /** `?` expanded the hint bar to every key the picker takes. */
-  readonly hintsExpanded?: boolean | undefined;
   /** The selected set's Actions menu, drawn in the preview pane. */
   readonly menu?: Pick<SearchableSelectPage<unknown>, "renderBody" | "keyHints"> | undefined;
-  /** A host's pending decision in a band above the border; the panes above stay in view. */
-  readonly prompt?: DashboardPrompt | undefined;
 }
 
 export const PROFILE_SET_SHORTCUTS: ReadonlySet<string> = new Set(["/", "a", "u"]);
@@ -180,14 +173,8 @@ const libraryRows = (state: ProfileSetPickerRenderState, theme: Theme, width: nu
 /** How a profile reaches the set: `set here` when the set declares it, else where it comes from. */
 const provenance = (scope: SubagentConfigScope, source: ProfileRouteSource): string => (ownSource(scope, source) ? "set here" : profileSourceLabel(source));
 
-/** The provenance most profiles share, stated once; a row that differs carries its own. */
-const commonProvenance = (labels: ReadonlyArray<string>): string => {
-  const counts = Arr.groupBy(labels, (label) => label);
-  return Arr.reduce(labels, "", (best, label) => ((counts[label]?.length ?? 0) > (counts[best]?.length ?? 0) ? label : best));
-};
-
-type PreviewFit = "full" | "short" | "unlabelled";
-const PREVIEW_FITS = ["full", "short", "unlabelled"] as const satisfies ReadonlyArray<PreviewFit>;
+const PREVIEW_FITS = ["full", "short", "unlabelled"] as const;
+type PreviewFit = (typeof PREVIEW_FITS)[number];
 
 // An empty column, such as Primary when no profile has a fallback, takes no space.
 const PREVIEW_COLUMNS = [
@@ -208,19 +195,21 @@ const previewLines = (state: ProfileSetPickerRenderState, theme: Theme, width: n
       ? wrapped("No saved sets match this search.", "muted")
       : wrapped("Save the current session as a set from the Current session tab.", "muted");
   if (entry.kind !== "set") return wrapped(entry.description, "error");
-  const labels = Arr.map(entry.preview, (profile) => provenance(entry.scope, profile.source));
-  const common = commonProvenance(labels);
-  // Where the profiles come from, said once: the profiles that differ by name, then the rest.
-  const differing = Arr.dedupe(Arr.filter(labels, (label) => label !== common));
-  const note = differing.length
-    ? joinInline([
-        ...Arr.map(differing, (label) => {
-          const names = Arr.filterMap(entry.preview, (profile, index) => (labels[index] === label ? Result.succeed(profile.id) : Result.failVoid));
-          return `${Arr.join(names, ", ")} ${label}`;
-        }),
-        `others ${common}`,
-      ])
-    : `All ${common === "set here" ? "profiles set here" : common}`;
+  // State the most common source once. Name the exceptions in first appearance order.
+  const groups = Arr.groupBy(entry.preview, ({ source }) => provenance(entry.scope, source));
+  const labels = Rec.keys(groups);
+  const common = Arr.reduce(labels, "", (best, label) => ((groups[label]?.length ?? 0) > (groups[best]?.length ?? 0) ? label : best));
+  const exceptions = Arr.flatMap(labels, (label) =>
+    label === common
+      ? []
+      : [
+          `${Arr.join(
+            Arr.map(groups[label] ?? [], ({ id }) => id),
+            ", ",
+          )} ${label}`,
+        ],
+  );
+  const note = exceptions.length ? joinInline([...exceptions, `others ${common}`]) : `All ${common === "set here" ? "profiles set here" : common}`;
   const fallbacks = Arr.some(entry.preview, (profile) => profile.candidates.length > 1);
   // A narrow pane gives up `inherit (…)` around a reasoning level, then the candidate labels,
   // before it clips a model.

@@ -16,27 +16,17 @@ import { argumentSummary, projectedSubject, rejectedCall, requestedRunIds, type 
 import { asksPartOfQuestion, compactRunIssues, hasChangesToReview } from "./compact-run-issues.ts";
 import { compactWorkspaceSummary } from "./compact-workspace-summary.ts";
 import { summarizeStart } from "./compact-start-summary.ts";
-import { profileRow } from "./render-management.ts";
+import { profileRow, routeAvailability } from "./render-management.ts";
 import { awaitedStateCounts } from "./render-await.ts";
-import { cardShowsQuestion } from "./render-run-cards.ts";
+import { cardShowsQuestion, stopStateLabel } from "./render-run-cards.ts";
+import { stateCounter } from "./text-fragments.ts";
 import { formatRunRoute } from "../ui/run-presentation.ts";
 
 function cardCounters(cards: readonly Details.SubagentRunCard[], singleTarget = false, action = ""): string[] {
-  // A stop found a finished run already ended; plain "finished" reads as the stop's result.
-  const label = (card: Details.SubagentRunCard) =>
-    action === "stop" && (card.state === "completed" || card.state === "failed") ? `already ${runStateLabel(card.state)}` : runStateLabel(card.state);
+  const label = (card: Details.SubagentRunCard) => (action === "stop" ? stopStateLabel(card.state) : runStateLabel(card.state));
   const [only] = cards;
   if (cards.length === 1 && singleTarget && only) return [label(only)];
-  const counts = new Map<string, number>();
-  for (const card of cards) {
-    counts.set(label(card), (counts.get(label(card)) ?? 0) + 1);
-  }
-  const text = Fn.pipe(
-    [...counts],
-    Arr.map(([state, count]) => `${count} ${state}`),
-    Arr.join(" · "),
-  );
-  return text ? [text] : [];
+  return cards.length ? [stateCounter(cards, label)] : [];
 }
 
 type CollapsedStyle = "compact" | "preview";
@@ -209,16 +199,7 @@ function runIssues(details: Details.RunActionDetails, summary: CompactSummary, i
 
 /** An unavailable route's detail: each skipped candidate on its line with its reason, then the commands that diagnose and change the route. */
 const unavailableRouteDetail = (candidates: ReadonlyArray<Details.SubagentProfileCandidateCard>): string =>
-  Arr.join(
-    [
-      ...Arr.map(
-        Arr.filter(candidates, (candidate) => candidate.status === "skipped"),
-        (candidate) => `${formatRunRoute(candidate)}: ${candidate.reason}`,
-      ),
-      ROUTE_RECOVERY,
-    ],
-    "\n",
-  );
+  Arr.join([...Arr.map(candidates, (candidate) => `${formatRunRoute(candidate)}: ${candidate.reason}`), ROUTE_RECOVERY], "\n");
 
 // A route's first `provider/`, at its start or inside `inherit (…)`, as a narrow column drops it.
 const ROUTE_PROVIDER = /(^|\()[^\s/()]+\//u;
@@ -231,10 +212,8 @@ function summarizeModels(details: Details.ModelsDetails, summary: CompactSummary
   let unavailable = 0;
 
   for (const profile of details.profiles) {
-    const invalid = profile.source === "global-invalid" || profile.source === "project-invalid";
-    const options = invalid ? 0 : Arr.countBy(profile.candidates, (candidate) => candidate.status === "eligible");
-
-    if (invalid || (profile.candidates.length > 0 && options === 0)) {
+    const { invalid, attention } = routeAvailability(profile);
+    if (attention) {
       unavailable++;
       issues.push({
         severity: "warning",
@@ -248,7 +227,7 @@ function summarizeModels(details: Details.ModelsDetails, summary: CompactSummary
   }
   const agents = details.agents ?? [];
   for (const agent of agents)
-    if (Arr.every(agent.candidates, (candidate) => candidate.status !== "eligible"))
+    if (!routeAvailability(agent).selected)
       issues.push({
         severity: "warning",
         code: `agent:${agent.name}:unavailable`,

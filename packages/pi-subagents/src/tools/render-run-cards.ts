@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -7,14 +8,13 @@ import { runAttention } from "../run/attention.ts";
 import { isTerminalRunState, type SubagentRunState } from "../run/model.ts";
 import { agentTextBlockLines, factRowLines, type AgentTextBlock } from "../ui/agent-text.ts";
 import { quotesWhole } from "./compact-run-issues.ts";
-import { aggregateUsage } from "../ui/metrics.ts";
 import { savedFileFact, workspaceNote } from "../ui/notice-facts.ts";
-import { agentFactLines, runRouteFact, writerFact } from "../ui/run-facts.ts";
+import { agentFactLines } from "../ui/run-facts.ts";
 import { withoutStatusGlyphWords } from "pi-cosmic-ui/manager";
-import { runRowStateLabel, runSnapshotGlyphMeaning, runStateColor, runStateSnapshotGlyph } from "../ui/run-state.ts";
+import { runStateLabel, runRowStateLabel, runSnapshotGlyphMeaning, runStateColor, runStateSnapshotGlyph } from "../ui/run-state.ts";
 import type { SubagentRunCard } from "./details-schema.ts";
-import { runTiming } from "./render-run-rows.ts";
-import { isTextFragment } from "./text-fragments.ts";
+import { runTiming, runDetailFacts } from "./render-run-rows.ts";
+import { isTextFragment, stateGroups } from "./text-fragments.ts";
 
 const REPORT_STATUS_NOTES = {
   missing: "No final report was accepted",
@@ -85,15 +85,7 @@ export const cardBlockLines = (cards: ReadonlyArray<SubagentRunCard>, width: num
 export const cardFactLines = (card: SubagentRunCard): ReadonlyArray<string> =>
   agentFactLines(
     card.name,
-    [
-      card.id,
-      runRouteFact(card),
-      writerFact(card),
-      card.context === "fork" && "forked context",
-      card.reportGeneration > 1 && `assignment ${card.reportGeneration}`,
-      aggregateUsage([card]),
-      runTiming(card),
-    ],
+    [...runDetailFacts(card, card.reportGeneration), runTiming(card)],
     [
       card.reportArchive && savedFileFact("Report file", card.reportArchive),
       ...Arr.map(card.selection.skippedCandidates, (skipped) => `Skipped ${skippedCandidateLabel(skipped.candidate)}: ${sanitizeTerminalLine(skipped.reason)}`),
@@ -102,28 +94,22 @@ export const cardFactLines = (card: SubagentRunCard): ReadonlyArray<string> =>
     ],
   );
 
-const GROUP_VERBS: Readonly<Record<SubagentRunState, string>> = {
-  starting: "Starting",
-  running: "Still running",
-  waiting_for_parent: "Waiting for reply",
-  paused: "Paused",
-  completed: "Already finished",
-  failed: "Already failed",
-  stopping: "Stopping",
-  stopped: "Stopped",
-};
+/** A stop may find the run already finished. Its heading and grouped rows must not credit the stop with that outcome. */
+export const stopStateLabel = (state: SubagentRunState) =>
+  state === "completed" || state === "failed" ? `already ${runStateLabel(state)}` : runStateLabel(state);
 
 /**
  * Runs grouped by state in one line each, such as `⊘ auth-review, schema-check`. A group's verb shows only where its glyph doesn't say it: `✓ Already finished
  * auth-review`, `• Still running`.
  */
 export const stateGroupLines = (cards: ReadonlyArray<SubagentRunCard>, width: number, theme: Theme, expanded = false): string[] => {
-  const groups = new Map<SubagentRunState, string[]>();
-  for (const card of cards) groups.set(card.state, [...(groups.get(card.state) ?? []), sanitizeTerminalLine(card.name)]);
   // Expanded, a long list of names wraps beneath the first.
-  return Arr.flatMap([...groups], ([state, names]) => {
+  return Arr.flatMap(stateGroups(cards), (group) => {
+    const { state } = group[0];
+    const names = Arr.map(group, (card) => sanitizeTerminalLine(card.name));
     const glyph = runStateSnapshotGlyph(state);
-    const verb = withoutStatusGlyphWords(GROUP_VERBS[state], runSnapshotGlyphMeaning(state));
+    const label = state === "running" ? "Still running" : Str.capitalize(stopStateLabel(state));
+    const verb = withoutStatusGlyphWords(label, runSnapshotGlyphMeaning(state));
     const lead = verb === undefined ? " " : ` ${verb} `;
     return factRowLines([[glyph, runStateColor(state)], [lead], [Arr.join(names, ", "), "toolTitle"]], width, theme, expanded, {
       hang: visibleWidth(`${glyph}${lead}`),

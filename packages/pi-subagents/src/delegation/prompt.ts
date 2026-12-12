@@ -19,10 +19,7 @@ export const NESTED_START_GUIDELINE =
 export const CUSTOM_AGENT_START_GUIDELINE =
   "The user configured custom agents, listed under the agent parameter. When the user names one, or a slice matches an agent's description, set agent instead of profile; the agent supplies its own instructions and route.";
 
-interface DelegationPrompt {
-  readonly startGuideline: string;
-  readonly section?: string | undefined;
-}
+type DelegationPrompt = Readonly<{ startGuideline: string; section?: string | undefined }>;
 
 // Each stronger mode lowers the bar the default sets. Its guideline says when to call agent_start;
 // its section says what the user asked for and why, so the two don't repeat each other.

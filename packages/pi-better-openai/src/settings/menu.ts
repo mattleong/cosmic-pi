@@ -24,14 +24,6 @@ import { settingsSummary } from "../fast/controller.ts";
 import { OpenAIConfigService } from "../config/store.ts";
 import type { SettingsControllerOptions } from "./controller.ts";
 
-interface MenuGroup {
-  readonly id: string;
-  readonly label: string;
-  readonly description: string;
-  readonly items: () => SettingsSurfaceItem[];
-  readonly summary: () => string;
-}
-
 export function openOpenAISettingsMenu(
   ctx: ExtensionCommandContext,
   session: SettingsSession<ResolvedConfig>,
@@ -53,108 +45,81 @@ export function openOpenAISettingsMenu(
       if (!initialConfig) return OwnedSurfaceOutcome.Blocked();
       let cfg = initialConfig;
       const imageDescriptors = imageSettingDescriptors(
-        invokeHostCallback(
-          () => [
-            ...new Set(
-              Arr.map(
-                Arr.filter(ctx.modelRegistry.getAll(), (model) => model.provider === "openai-codex"),
-                (model) => model.id,
-              ),
-            ),
-          ],
-          [],
-        ),
+        invokeHostCallback(() => {
+          const models = Arr.filter(ctx.modelRegistry.getAll(), (model) => model.provider === "openai-codex");
+          return [...new Set(Arr.map(models, (model) => model.id))];
+        }, []),
       );
       return openSettingsList(
         ctx,
         ({ tui, theme }) => {
           let outerList: SettingsList | undefined;
-          const textPanel = (title: string, lines: ReadonlyArray<string>, complete: () => void) =>
-            new TextPanelComponent({ theme, title, lines, done: complete, exit: "nested" });
-          const diagnosticItems = (): SettingItem[] => [
-            {
-              id: "diagnostics",
-              label: "Debug info",
-              currentValue: "open",
-              description: "Show Better OpenAI diagnostics.",
-              submenu: (_value, complete) => textPanel("Debug info", diagnosticLines(ctx), complete),
-            },
-            {
-              id: "config.paths",
-              label: "Config paths",
-              currentValue: cfg.configPath === cfg.projectConfigPath ? "project" : "global",
-              description: "Show which config file Better OpenAI reads and writes.",
-              submenu: (_value, complete) =>
-                textPanel(
-                  "Config paths",
-                  [
-                    `Selected: ${formatDisplayPath(cfg.configPath, ctx.cwd)}`,
-                    `Project:  ${formatDisplayPath(cfg.projectConfigPath, ctx.cwd)}`,
-                    `Global:   ${formatDisplayPath(cfg.globalConfigPath, ctx.cwd)}`,
-                  ],
-                  complete,
-                ),
-            },
-            {
-              id: "config.print",
-              label: "Redacted config",
-              currentValue: "open",
-              description: "Show the selected raw config with sensitive fields redacted.",
-              submenu: (_value, complete) => textPanel("Redacted config", Str.split(JSON.stringify(redactedConfig, null, 2), "\n"), complete),
-            },
-          ];
-          const fastGroup: MenuGroup = {
-            id: "section.fast",
-            label: "Fast mode",
-            description: "Choose a service tier for supported OpenAI models, and remember the choice.",
-            items: () => settingsItemsFromDescriptors([fastEnabledDescriptor, ...FAST_SETTING_DESCRIPTORS], cfg),
-            summary: () => settingsSummary(ctx, MutableRef.get(fastProjection)),
-          };
-          const laterGroups: ReadonlyArray<MenuGroup> = [
-            {
-              id: "section.usage",
-              label: "Usage",
-              description: "How subscription usage refreshes. Footer visibility is in /cosmic-ui settings.",
-              items: () => settingsItemsFromDescriptors(USAGE_SETTING_DESCRIPTORS, cfg),
-              summary: () => `refresh every ${formatDuration(cfg.usage.refreshIntervalMs)}`,
-            },
-            {
-              id: "section.image",
-              label: "Image tool",
-              description: "Defaults for the openai_image tool and /openai image.",
-              items: () => settingsItemsFromDescriptors(imageDescriptors, cfg),
-              summary: () => (cfg.image.enabled ? `on · ${cfg.image.defaultModel} · ${cfg.image.outputFormat} to ${cfg.image.defaultSave}` : "off"),
-            },
-            {
-              id: "section.diagnostics",
-              label: "Diagnostics",
-              description: "Show diagnostics, config paths, and redacted raw config.",
-              items: diagnosticItems,
-              summary: () => "debug info · config",
-            },
-          ];
-          const groupItem = (group: MenuGroup): SettingsSurfaceItem => ({
-            kind: "group",
-            id: group.id,
-            label: group.label,
-            currentValue: group.summary(),
-            description: group.description,
-            submenu: (_value, complete) =>
-              createSettingsGroupSubmenu({
-                title: group.label,
-                description: group.description,
-                items: group.items,
-                onChange: writeSetting,
-                done: complete,
-                summary: group.summary,
-                listTheme: managerSettingsTheme(theme),
-              }),
+          const panel = (id: string, label: string, description: string, lines: () => ReadonlyArray<string>, currentValue = "open"): SettingItem => ({
+            id,
+            label,
+            currentValue,
+            description,
+            submenu: (_value, done) => new TextPanelComponent({ theme, title: label, lines: lines(), done, exit: "nested" }),
           });
+          const diagnosticItems = () => [
+            panel("diagnostics", "Debug info", "Show Better OpenAI diagnostics.", () => diagnosticLines(ctx)),
+            panel(
+              "config.paths",
+              "Config paths",
+              "Show which config file Better OpenAI reads and writes.",
+              () => [
+                `Selected: ${formatDisplayPath(cfg.configPath, ctx.cwd)}`,
+                `Project:  ${formatDisplayPath(cfg.projectConfigPath, ctx.cwd)}`,
+                `Global:   ${formatDisplayPath(cfg.globalConfigPath, ctx.cwd)}`,
+              ],
+              cfg.configPath === cfg.projectConfigPath ? "project" : "global",
+            ),
+            panel("config.print", "Redacted config", "Show the selected raw config with sensitive fields redacted.", () =>
+              Str.split(JSON.stringify(redactedConfig, null, 2), "\n"),
+            ),
+          ];
+          const group = (id: string, label: string, description: string, items: () => SettingsSurfaceItem[], summary: () => string): SettingsSurfaceItem => ({
+            kind: "group",
+            id,
+            label,
+            currentValue: summary(),
+            description,
+            submenu: (_value, done) =>
+              createSettingsGroupSubmenu({ title: label, description, items, onChange: writeSetting, done, summary, listTheme: managerSettingsTheme(theme) }),
+          });
+          const fastGroup = () =>
+            group(
+              "section.fast",
+              "Fast mode",
+              "Choose a service tier for supported OpenAI models, and remember the choice.",
+              () => settingsItemsFromDescriptors([fastEnabledDescriptor, ...FAST_SETTING_DESCRIPTORS], cfg),
+              () => settingsSummary(ctx, MutableRef.get(fastProjection)),
+            );
           // Compaction has one setting, so it is a row of its own rather than a group.
           const sections = (): SettingsSurfaceItem[] => [
-            ...(options.ownsFastMode ? [groupItem(fastGroup)] : []),
+            ...(options.ownsFastMode ? [fastGroup()] : []),
             ...settingsItemsFromDescriptors(COMPACTION_SETTING_DESCRIPTORS, cfg),
-            ...Arr.map(laterGroups, groupItem),
+            group(
+              "section.usage",
+              "Usage",
+              "How subscription usage refreshes. Footer visibility is in /cosmic-ui settings.",
+              () => settingsItemsFromDescriptors(USAGE_SETTING_DESCRIPTORS, cfg),
+              () => `refresh every ${formatDuration(cfg.usage.refreshIntervalMs)}`,
+            ),
+            group(
+              "section.image",
+              "Image tool",
+              "Defaults for the openai_image tool and /openai image.",
+              () => settingsItemsFromDescriptors(imageDescriptors, cfg),
+              () => (cfg.image.enabled ? `on · ${cfg.image.defaultModel} · ${cfg.image.outputFormat} to ${cfg.image.defaultSave}` : "off"),
+            ),
+            group(
+              "section.diagnostics",
+              "Diagnostics",
+              "Show diagnostics, config paths, and redacted raw config.",
+              diagnosticItems,
+              () => "debug info · config",
+            ),
           ];
           const reconcilePicker = () =>
             invokeBestEffort(() => {

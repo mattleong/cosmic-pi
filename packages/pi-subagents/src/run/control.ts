@@ -13,12 +13,10 @@ import type { RunSettlement } from "./settlement.ts";
 import { commitSessionOwned, runSessionOwned } from "./session-owned.ts";
 import { sanitizeGuidedDiagnostic, sanitizeName } from "./state.ts";
 import { recordRunWarning } from "./warnings.ts";
+import type { TurnInputGates } from "./turn-input.ts";
 import { requireControlExpectation } from "./control-admission.ts";
 
-interface RunControlDependencies extends Pick<RunContext, "ownerScope" | "withLock" | "requireRecord" | "publish" | "sendPeerNotices"> {
-  readonly admitTurnInput: (record: RunRecord) => void;
-  readonly releaseTurnInput: (record: RunRecord) => Effect.Effect<void>;
-  readonly claimTurnInputDrain: (record: RunRecord, drained: Deferred.Deferred<void>) => void;
+interface RunControlDependencies extends Pick<RunContext, "ownerScope" | "withLock" | "requireRecord" | "publish" | "sendPeerNotices">, TurnInputGates {
   readonly processControls: RunProcessControls;
   readonly closeRecordScope: RunRecordCleanup["closeRecordScope"];
   readonly verifyCleanup: RunRecordCleanup["verifyCleanup"];
@@ -38,22 +36,8 @@ export interface RunControlMessage {
 }
 
 export function controlOperations(dependencies: RunControlDependencies) {
-  const {
-    ownerScope,
-    withLock,
-    requireRecord,
-    processControls,
-    publish,
-    sendPeerNotices,
-    admitTurnInput,
-    releaseTurnInput,
-    claimTurnInputDrain,
-    handOnTakenByLocked,
-    closeRecordScope,
-    verifyCleanup,
-    settle,
-  } = dependencies;
-  const locked = runLock(withLock);
+  const { ownerScope, requireRecord, processControls, publish, admitTurnInput, releaseTurnInput, handOnTakenByLocked } = dependencies;
+  const locked = runLock(dependencies.withLock);
 
   const retainControlWarning = Effect.fn("SubagentControl.retainControlWarning")(function* (record: RunRecord, warning: Errors.GuidedText) {
     const now = yield* Clock.currentTimeMillis;
@@ -221,7 +205,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
         if (record.pauseRequested) return yield* Errors.invalidRequest("interrupt_in_flight", `Subagent ${id} already has an interrupt pending.`);
         record.pauseRequested = true;
         record.pauseOutcome = pauseOutcome;
-        claimTurnInputDrain(record, turnInputsDrained);
+        dependencies.claimTurnInputDrain(record, turnInputsDrained);
         return { record, pauseOutcome, turnInputsDrained };
       }),
       ({ record, pauseOutcome, turnInputsDrained }) =>
@@ -277,7 +261,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
       yield* publish;
       return snapshotRun(record);
     });
-    yield* sendPeerNotices;
+    yield* dependencies.sendPeerNotices;
     return view;
   });
 
@@ -306,9 +290,9 @@ export function controlOperations(dependencies: RunControlDependencies) {
       }),
       ({ record, cleanupRequired, preserveOutcome, recoverCleanup }) =>
         cleanupRequired
-          ? closeRecordScope(record).pipe(
-              Effect.andThen(recoverCleanup ? verifyCleanup(record) : Effect.void),
-              Effect.andThen(() => (preserveOutcome ? Effect.succeed(snapshotRun(record)) : settle(record, "stopped"))),
+          ? dependencies.closeRecordScope(record).pipe(
+              Effect.andThen(recoverCleanup ? dependencies.verifyCleanup(record) : Effect.void),
+              Effect.andThen(() => (preserveOutcome ? Effect.succeed(snapshotRun(record)) : dependencies.settle(record, "stopped"))),
             )
           : Effect.succeed(snapshotRun(record)),
     );

@@ -4,7 +4,7 @@ import * as Str from "effect/String";
 import { countLabel, formatRelativeAge } from "pi-cosmic-core/display";
 import { sanitizeDiagnosticContent, sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { joinInline } from "../manager/chrome.ts";
-import type { ListDetailField } from "../manager/list-detail-shell.ts";
+import { listDetailHeading, type ListDetailField } from "../manager/list-detail-shell.ts";
 import { managerTone } from "../manager/style.ts";
 import { type ActivityActionKeys, isSectionAction } from "./action-keys.ts";
 import { activityStatus } from "./attention.ts";
@@ -53,15 +53,13 @@ interface GroupedDetailOptions {
   readonly ownership: readonly ActivityRow[];
 }
 
-const heading = (theme: DetailTheme, value: string, focused: boolean): string =>
-  focused ? theme.fg("accent", theme.bold(value)) : theme.fg(managerTone.identity, theme.bold(value));
-
 export function groupedDetail(options: GroupedDetailOptions): readonly ActivityDetailBlock[] {
   const { selected, theme } = options;
   if (!selected) return [text(theme.fg("dim", "Select an item"))];
   const onHeading = selected.type === "section";
   const blocks = onHeading ? [{ kind: "fields" as const, fields: sectionFields(selected.summary) }] : sourceDetail(options, selected);
-  return [text(heading(theme, Arr.join(selected.breadcrumbs, " › "), options.focused)), ...blocks, ...actionBlocks(theme, options.actions, onHeading)];
+  const heading = listDetailHeading(theme, Arr.join(selected.breadcrumbs, " › "), options.focused, managerTone.identity);
+  return [text(heading), ...blocks, ...actionBlocks(theme, options.actions, onHeading)];
 }
 
 /** Children shown by name in a parent's rollup before the rest are counted. */
@@ -117,14 +115,10 @@ const technicalFields = (row: ActivityRow, ownership: readonly ActivityRow[], pr
     { label: "Source", value: `${technicalIdentity(row.providerId)} / ${technicalIdentity(row.id)}`, tone: managerTone.identity },
     { label: "Revision", value: `${technicalIdentity(row.revision)} · generation ${row.generation}` },
   ];
-  if (ownership.length > 1)
-    shell.push({
-      label: "Ownership",
-      value: Arr.join(
-        Arr.map(ownership, (item) => item.title),
-        " › ",
-      ),
-    });
+  if (ownership.length > 1) {
+    const owners = Arr.map(ownership, (item) => item.title);
+    shell.push({ label: "Ownership", value: Arr.join(owners, " › ") });
+  }
   return [...provided, ...Arr.filter(shell, (field) => !labels.has(Str.toLowerCase(field.label)))];
 };
 

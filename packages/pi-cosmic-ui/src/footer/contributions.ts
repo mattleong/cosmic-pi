@@ -44,23 +44,19 @@ function contributionColor(entry: Entry): CosmicFooterColor {
 /** Built-in counter metadata stays local to rendering, outside the producer protocol. */
 export type FooterRenderEntry = Entry & { readonly gitCounters?: readonly GitCounter[] };
 
+export const gitCounterText = (counters: readonly GitCounter[], theme?: CosmicFooterTheme) => {
+  const values = Arr.map(counters, ({ color, text }) => (theme ? theme.fg(color, text) : text));
+  return Arr.join(values, " ");
+};
+
 export function tone(theme: CosmicFooterTheme, contribution: FooterRenderEntry, text: string): string {
   if (contribution.gitCounters) {
     const counters = contribution.gitCounters;
-    const raw = Arr.join(
-      Arr.map(counters, (counter) => counter.text),
-      " ",
-    );
+    const raw = gitCounterText(counters);
     // Decorations can prefix the fitted text. Color only the built-in counters, not the prefix.
     if (Fn.pipe(text, Str.endsWith(raw))) {
       const prefix = Fn.pipe(text, Str.slice(0, text.length - raw.length));
-      return (
-        (prefix ? theme.fg(contributionColor(contribution), prefix) : "") +
-        Arr.join(
-          Arr.map(counters, (counter) => theme.fg(counter.color, counter.text)),
-          " ",
-        )
-      );
+      return (prefix ? theme.fg(contributionColor(contribution), prefix) : "") + gitCounterText(counters, theme);
     }
   }
   const speedMark = contribution.id === "effort" ? /^⚡+/u.exec(text)?.[0] : undefined;

@@ -1,7 +1,5 @@
 import * as Arr from "effect/Array";
-import * as Fn from "effect/Function";
 import { compactIssueSeverity, type CompactIssue, type CompactSummary, type CompactSummaryProvider } from "pi-code-previews";
-import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { countLabel } from "pi-cosmic-core/display";
@@ -11,7 +9,7 @@ import { AGENT_TOOL_NAME, type AgentToolName } from "../run/tool-policy.ts";
 import { displayName } from "../ui/notice-details.ts";
 import { agentFailureIssues } from "./compact-action-failures.ts";
 import { shortNameList } from "./compact-heading.ts";
-import { nonBlankIds } from "./text-fragments.ts";
+import { nonBlankIds, stateCounter } from "./text-fragments.ts";
 import { quotesPartOfQuestion } from "./compact-run-issues.ts";
 import { rejectedFailure } from "./failure-details.ts";
 import { agentStateLabel, sendStatus } from "./render-agents.ts";
@@ -124,11 +122,7 @@ const summarizeRead = (details: AgentReadDetails): CompactSummary => {
   const statusIssues = Arr.flatMap(details.agents, (agent) => agent.issues ?? []);
   const names = Arr.map(details.agents, (agent) => displayName(agent.name));
   // How many agents were read in each state, as one combined counter.
-  const states = Fn.pipe(
-    Arr.groupBy(details.agents, (agent) => agentStateLabel(agent.state)),
-    (groups) => Arr.map(Rec.toEntries(groups), ([state, agents]) => `${agents.length} ${state}`),
-    Arr.join(" · "),
-  );
+  const states = stateCounter(details.agents, (agent) => agentStateLabel(agent.state));
   const agents = countLabel(details.agents.length, "agent");
   const issues = [...statusIssues, ...missingIssue(details.missingIds)];
   const severity = compactIssueSeverity(issues);

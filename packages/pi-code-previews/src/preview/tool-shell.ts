@@ -1,12 +1,11 @@
 import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
 import type { ToolRenderContext } from "../tools/renderers/shared/types";
 import { createCompactToolShell, type CompactShellOptions } from "./compact-shell";
-import { withSelfBackground } from "./self-background";
-import { PreviewFrames, previewIssues, renderWithPreviewIssues, type PreviewClosing } from "./preview-issues";
+import { rowPerState, withSelfBackground } from "./self-background";
+import { previewFrame, renderWithPreviewIssues, type PreviewClosing, type PreviewFrame } from "./preview-issues";
 import { drawsRows, previewExpandLabel, showsAffordance } from "./expand-affordance";
 import { BARE_TAG_RESERVE, tagFirstRow } from "./heading-tag";
 import { headingShowedSubject } from "./heading-coverage";
-import type { CompactSummaryProvider } from "../tools/compact-summary";
 import { previewExpandedSlot, unwrapPreviewExpanded } from "./preview-expanded";
 import { Container, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import {
@@ -47,8 +46,11 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
   collapsedStyle: ToolCallCollapsedStyle = codePreviewSettings.toolCallCollapsedStyle,
 ): CodePreviewToolShell<TArgs, TDetails, TState> {
   if (collapsedStyle === "compact") return createCompactToolShell(mode, compact);
-  const summary = compact.compactSummary;
-  const frames = new PreviewFrames<TArgs, TDetails, TState>();
+  const { compactSummary } = compact;
+  const row = rowPerState((context: ToolRenderContext<TState, TArgs>) => {
+    const frame = previewFrame(context, compactSummary);
+    return { frame, tag: previewHeadingTag(frame) };
+  });
   const animateProgress = compact.animateProgress ?? false;
   // Preview bodies draw time-based frames only when they declare animateProgress; otherwise only
   // the elapsed label changes while running.
@@ -59,17 +61,17 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
     cadence,
     showShortTiming: compact.showShortTiming ?? false,
   };
-  const tag = previewHeadingTag(frames, summary);
   const shell: CodePreviewToolShell<TArgs, TDetails, TState> = {
     renderShell: mode === "on" ? "default" : "self",
     renderCall: (context, theme, body, content) => {
+      const { frame, tag } = row(context, theme);
       const closing = mode === "border" ? undefined : tag.call(context, theme);
       const render = (latest: typeof context) => {
         const current = withLastComponent(latest, unwrapPreviewExpanded(latest.lastComponent));
-        const original = renderWithPreviewIssues(frames, body, summary, current, theme, closing);
+        const original = renderWithPreviewIssues(frame, body, current, theme, closing);
         if (!current.expanded || !content) return original;
         const title = compact.previewTitle ?? compact.name;
-        return previewExpandedSlot(frames, summary, current, theme, original, content, body, { name: "call", title });
+        return previewExpandedSlot(frame, current, theme, original, content, body, { name: "call", title });
       };
       if (mode !== "border") {
         // A collapsed body's hidden-content hint names the heading's tag rather than drawing a row.
@@ -78,15 +80,16 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
         return component;
       }
       const state = borderState(context);
-      const callComponent = renderWithBorderSlot(state, "call", () => render(withLastComponent(context, state.codePreviewBorderCallComponent)));
+      const callComponent = renderWithBorderSlot(state, "call", () => render(withLastComponent(context, state.call)));
       const label = updateToolCallTiming(context, timing)?.label;
-      state.codePreviewBorderCallComponent = callComponent;
-      state.codePreviewBorderLastCallExecutionStarted = context.executionStarted;
-      state.codePreviewBorderLastCallPartial = context.isPartial;
-      return tag.border(frameBorderShell(context, theme, label), context);
+      state.call = callComponent;
+      state.executionStarted = context.executionStarted;
+      state.partial = context.isPartial;
+      return tag.border(frameBorderShell(context, theme, label));
     },
     renderResult: (context, theme, body, result, content) => {
-      frames.record(context, result);
+      const { frame, tag } = row(context, theme);
+      frame.record(context, result);
       const label = updateToolCallTiming(context, timing)?.label;
       const expandedTiming = mode === "border" ? undefined : label;
       const render = (latest: typeof context) => {
@@ -94,7 +97,7 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
         const current = withLastComponent(latest, prior);
         const original = body(current);
         if (!current.expanded || !content) return original;
-        return previewExpandedSlot(frames, summary, current, theme, original, content, body, { name: "result", timing: expandedTiming });
+        return previewExpandedSlot(frame, current, theme, original, content, body, { name: "result", timing: expandedTiming });
       };
       // Expanded composition draws its own timing line at the body column.
       const footer = context.expanded && content ? undefined : label;
@@ -103,9 +106,9 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
           renderTimedResultFooter(context, theme, (latest) => tag.recordResult(latest, render(latest)), footer, tag.result(context, theme)),
         );
       const state = borderState(context);
-      const resultComponent = renderWithBorderSlot(state, "result", () => render(withLastComponent(context, state.codePreviewBorderResultComponent)));
-      state.codePreviewBorderResultComponent = resultComponent;
-      tag.border(frameBorderShell(context, theme, label), context);
+      const resultComponent = renderWithBorderSlot(state, "result", () => render(withLastComponent(context, state.result)));
+      state.result = resultComponent;
+      tag.border(frameBorderShell(context, theme, label));
       return shouldRenderBorderResultSeparately(state, context.isPartial) ? resultComponent : new Container();
     },
   };
@@ -167,19 +170,16 @@ const collapsedResultBodies = new WeakMap<WeakKey, CollapsedResultBody>();
  * draw, so a row with a result still shows it on its heading; only a call that draws nothing leaves the tag to its result's first row. Bordered rows label
  * their bottom corner instead.
  */
-function previewHeadingTag<TArgs, TDetails, TState extends object>(
-  frames: PreviewFrames<TArgs, TDetails, TState>,
-  provider: CompactSummaryProvider<TArgs, TDetails, TState>,
-) {
+function previewHeadingTag<TArgs, TDetails, TState extends object>(frame: PreviewFrame<TArgs, TDetails, TState>) {
   const label = (context: ToolRenderContext<TState, TArgs>, above: readonly string[], result: readonly string[] | undefined): string | undefined => {
     if (context.expanded) return undefined;
     const hinted = recordedExpandLabel(borderState(context));
     if (hinted !== undefined) return hinted;
     if (showsAffordance(above)) return undefined;
-    const { summary } = previewIssues(frames, provider, context);
+    const { summary } = frame.issues(context);
     if (!summary) return undefined;
     const shown = result !== undefined && drawsRows(result);
-    return previewExpandLabel(summary, frames.currentResult(context), shown);
+    return previewExpandLabel(summary, frame.currentResult(context), shown);
   };
   // Closures hold the row's state, never a render context, so replaced arguments can be released.
   return {
@@ -187,13 +187,13 @@ function previewHeadingTag<TArgs, TDetails, TState extends object>(
       if (context.expanded) return undefined;
       const { state } = context;
       return (width) => {
-        const current = frames.latestFor(state);
-        const peekResult = () => (current && frames.currentResult(current) ? (collapsedResultBodies.get(state)?.peek(width) ?? []) : undefined);
+        const current = frame.context;
+        const peekResult = () => (frame.currentResult(current) ? (collapsedResultBodies.get(state)?.peek(width) ?? []) : undefined);
         const coverage = headingShowedSubject(state);
         const peeked = peekResult();
         // The heading first keeps room for the tag the result alone calls for; rows that then
         // decide otherwise draw again with the room their tag takes, none when it is withdrawn.
-        const expected = current ? label(current, peeked ?? [], peeked) : undefined;
+        const expected = label(current, peeked ?? [], peeked);
         const reserve = expected === undefined ? 0 : BARE_TAG_RESERVE;
         return {
           reserve,
@@ -202,7 +202,7 @@ function previewHeadingTag<TArgs, TDetails, TState extends object>(
             // The result was peeked before the heading drew; a body that leaves out a subject the
             // heading showed whole draws again once the heading has changed what it reports.
             const result = headingShowedSubject(state) === coverage ? peeked : peekResult();
-            if (!current || !drawsRows(rows)) return { rows, reserve };
+            if (!drawsRows(rows)) return { rows, reserve };
             const tag = label(current, [...rows, ...(result ?? [])], result);
             return { rows: tagFirstRow(rows, tag, theme, width), reserve: tag === undefined ? 0 : BARE_TAG_RESERVE };
           },
@@ -214,8 +214,8 @@ function previewHeadingTag<TArgs, TDetails, TState extends object>(
       const { state } = context;
       return (rows, body, width) => {
         const above = collapsedCallRows.get(state) ?? [];
-        const current = frames.latestFor(state);
-        if (!current || drawsRows(above)) return rows;
+        const current = frame.context;
+        if (drawsRows(above)) return rows;
         return tagFirstRow(rows, label(current, [...above, ...body], body), theme, width);
       };
     },
@@ -226,12 +226,10 @@ function previewHeadingTag<TArgs, TDetails, TState extends object>(
       collapsedResultBodies.set(context.state, recorded);
       return recorded;
     },
-    border: (shell: BorderedToolCall, context: ToolRenderContext<TState, TArgs>) => {
-      const { state } = context;
+    border: (shell: BorderedToolCall) => {
       shell.setExpandFallback((call, result) => {
-        const current = frames.latestFor(state);
-        if (!current) return undefined;
-        const shown = frames.currentResult(current) ? result : undefined;
+        const current = frame.context;
+        const shown = frame.currentResult(current) ? result : undefined;
         return label(current, [...call, ...result], shown);
       });
       return shell;

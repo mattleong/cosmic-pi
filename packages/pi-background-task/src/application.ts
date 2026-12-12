@@ -1,7 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import type * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import {
   loadCodePreviewSettings,
@@ -30,11 +29,10 @@ import { BackgroundTaskService } from "./task/service.ts";
 import { backgroundTaskHostLayer } from "./layer.ts";
 import type * as Layer from "effect/Layer";
 import { registerTasksCommand } from "./settings/controller.ts";
-import { registerBackgroundTaskTool } from "./tools/background-task.ts";
+import { registerBackgroundTaskTool, type BackgroundTaskToolRunner } from "./tools/background-task.ts";
 import { renderTaskNotice } from "./ui/notice-message.ts";
 
 type HostLayer = ReturnType<typeof backgroundTaskHostLayer>;
-type TaskEnvironment = BackgroundTaskService | Path.Path;
 
 interface BackgroundTaskSessionActivation {
   readonly ctx: ExtensionContext;
@@ -129,12 +127,8 @@ export function registerBackgroundTaskApplication(
           const parked = input.key ? takeTaskOwner(input.key, input.reload) : {};
           const owner = parked.owner ?? taskOwner();
           input.owner = owner;
-          return Promise.resolve(parked.cleanup).then(() =>
-            owner.run(
-              BackgroundTaskService.use((service) => service.configure(config, input.shell)),
-              signal,
-            ),
-          );
+          const configure = BackgroundTaskService.use((service) => service.configure(config, input.shell));
+          return Promise.resolve(parked.cleanup).then(() => owner.run(configure, signal));
         },
         catch: () => PiSessionRuntimeError.make({ operation: "start", message: UNAVAILABLE }),
       });
@@ -144,12 +138,19 @@ export function registerBackgroundTaskApplication(
       const { ctx, publishesReplay } = input;
       activation = input;
       const isCurrent = () => slot.isCurrent(token);
+      const run: BackgroundTaskToolRunner["run"] = (effect, signal) => {
+        if (!input.owner || !isCurrent()) return Promise.reject(PiSessionRuntimeError.make({ operation: "run", message: UNAVAILABLE }));
+        const callers = input.callers.signal;
+        const call = input.owner.run(effect, signal ? AbortSignal.any([callers, signal]) : callers);
+        const tracked = call.finally(() => {
+          input.calls.delete(tracked);
+        });
+        input.calls.add(tracked);
+        return tracked;
+      };
       registerBackgroundTaskTool(
         pi,
-        {
-          run: (effect, signal) => runTask(input, isCurrent, effect, signal),
-          scheduleAnimation: (interval, tick) => (isCurrent() ? prepared.scheduler.schedule(interval, tick) : undefined),
-        },
+        { run, scheduleAnimation: (interval, tick) => (isCurrent() ? prepared.scheduler.schedule(interval, tick) : undefined) },
         { shell: replay.shell, subagentChild, maxWaitSeconds: prepared.config.maxWaitSeconds, logBufferBytesPerTask: prepared.config.logBufferBytesPerTask },
       );
       if (publishesReplay) replay.publish();
@@ -177,16 +178,12 @@ export function registerBackgroundTaskApplication(
           bridge,
           isCurrent,
           stop: (id, signal) =>
-            runTask(
-              input,
-              isCurrent,
+            run(
               BackgroundTaskService.use((service) => Effect.asVoid(service.stop(id))),
               signal,
             ),
           clear: (signal) =>
-            runTask(
-              input,
-              isCurrent,
+            run(
               BackgroundTaskService.use((service) => Effect.asVoid(service.clear)),
               signal,
             ),
@@ -220,21 +217,6 @@ export function registerBackgroundTaskApplication(
     },
   });
 
-  const runTask = <A, E>(
-    input: BackgroundTaskSessionActivation | undefined,
-    isCurrent: () => boolean,
-    effect: Effect.Effect<A, E, TaskEnvironment>,
-    signal?: AbortSignal,
-  ): Promise<A> => {
-    if (!input?.owner || !isCurrent()) return Promise.reject(PiSessionRuntimeError.make({ operation: "run", message: UNAVAILABLE }));
-    const callers = input.callers.signal;
-    const call = input.owner.run(effect, signal ? AbortSignal.any([callers, signal]) : callers);
-    const tracked = call.finally(() => {
-      input.calls.delete(tracked);
-    });
-    input.calls.add(tracked);
-    return tracked;
-  };
   registerTasksCommand(pi, {
     captureAuthority: slot.captureAuthority,
     isAvailable: slot.isActive,
@@ -253,22 +235,18 @@ export function registerBackgroundTaskApplication(
       const discarded = key ? takeTaskOwner(key, false) : {};
       return slot.shutdown().then(() => discarded.cleanup);
     }
-    return slot
-      .start(
-        {
-          ctx,
-          cwd: captured.cwd,
-          projectTrusted,
-          shell: readHostShellSettings(pi),
-          key,
-          reload,
-          publishesReplay,
-          callers: new AbortController(),
-          calls: new Set(),
-        },
-        captured.signal,
-      )
-      .then(() => undefined);
+    const input = {
+      ctx,
+      cwd: captured.cwd,
+      projectTrusted,
+      shell: readHostShellSettings(pi),
+      key,
+      reload,
+      publishesReplay,
+      callers: new AbortController(),
+      calls: new Set<Promise<unknown>>(),
+    };
+    return slot.start(input, captured.signal).then(() => undefined);
   };
 
   pi.on("session_start", (event, ctx) => startSession(ctx, true, event.reason === "reload").finally(replay.finishStartup));

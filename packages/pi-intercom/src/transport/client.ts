@@ -52,7 +52,8 @@ type IntercomClient = RpcClient.FromGroup<typeof IntercomRpcGroup, RpcClientErro
 const failWith = (reason: IntercomClientFailure) => IntercomClientError.make({ reason });
 
 /** Failures that leave a request's outcome open once it went out. */
-const UNCERTAIN = new Set<IntercomClientFailure>(["disconnected", "timeout", "protocol"]);
+export const uncertainFailure = (reason: IntercomClientFailure) =>
+  reason === "disconnected" || reason === "timeout" || reason === "protocol" ? reason : undefined;
 
 const clientFailure = Match.type<RpcClientError.RpcClientError["reason"]>().pipe(
   Match.withReturnType<IntercomClientFailure>(),
@@ -65,15 +66,16 @@ const clientFailure = Match.type<RpcClientError.RpcClientError["reason"]>().pipe
  * Opens the handshake and requires the listener to prove it holds the record's token before anything else is sent; only then does the client prove its own. The
  * token itself never crosses the socket.
  */
-const authenticate = Effect.fn("IntercomClient.authenticate")(function* (client: IntercomClient, token: string) {
-  const key = yield* handshakeKey(token).pipe(Effect.mapError(() => failWith("protocol")));
-  const clientNonce = yield* freshNonce;
-  const challenge = yield* client.Hello({ nonce: clientNonce });
-  const genuine = yield* key.check("server", clientNonce, challenge.nonce, challenge.proof).pipe(Effect.mapError(() => failWith("protocol")));
-  if (!genuine) return yield* failWith("unauthorized");
-  const proof = yield* key.prove("client", clientNonce, challenge.nonce).pipe(Effect.mapError(() => failWith("protocol")));
-  return yield* client.Authenticate({ proof });
-});
+const authenticate = Effect.fn("IntercomClient.authenticate")(
+  function* (client: IntercomClient, token: string) {
+    const key = yield* handshakeKey(token);
+    const clientNonce = yield* freshNonce;
+    const { nonce, proof } = yield* client.Hello({ nonce: clientNonce });
+    if (!(yield* key.check("server", clientNonce, nonce, proof))) return yield* failWith("unauthorized");
+    return yield* client.Authenticate({ proof: yield* key.prove("client", clientNonce, nonce) });
+  },
+  Effect.catchTag("IntercomHandshakeError", () => Effect.fail(failWith("protocol"))),
+);
 
 /**
  * Runs one request on its own connection to `target`, bounded by `deadline` from connecting to the answer, once the handshake has authenticated both ends. The
@@ -115,7 +117,7 @@ const call = <A>(
       // Until the request goes out, the recipient has handled nothing; a listener that held the
       // connection past the deadline is still told apart from one that failed it.
       Effect.mapError((error) =>
-        !requested && Predicate.isTagged(error, "IntercomClientError") && UNCERTAIN.has(error.reason)
+        !requested && Predicate.isTagged(error, "IntercomClientError") && uncertainFailure(error.reason)
           ? failWith(error.reason === "timeout" ? "unresponsive" : "unreachable")
           : error,
       ),
@@ -131,12 +133,6 @@ export const readLastMessage = (target: IntercomTarget, deadline: Duration.Input
 
 /** Describes every target, at most `DESCRIBE_CONCURRENCY` at once, keeping input order. */
 export const describeSessions = <Target extends IntercomTarget>(targets: ReadonlyArray<Target>, deadline: Duration.Input = DESCRIBE_DEADLINE) =>
-  Effect.forEach(
-    targets,
-    (target) =>
-      describeSession(target, deadline).pipe(
-        Effect.result,
-        Effect.map((result) => ({ target, result })),
-      ),
-    { concurrency: DESCRIBE_CONCURRENCY },
-  );
+  Effect.forEach(targets, (target) => Effect.map(Effect.result(describeSession(target, deadline)), (result) => ({ target, result })), {
+    concurrency: DESCRIBE_CONCURRENCY,
+  });

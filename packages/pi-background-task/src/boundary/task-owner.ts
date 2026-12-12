@@ -56,12 +56,7 @@ export type TaskOwner = ReturnType<typeof taskOwner>;
 
 type SessionManager = ExtensionContext["sessionManager"];
 
-export interface TaskSessionKey {
-  readonly manager: SessionManager;
-  readonly sessionId: string;
-  readonly cwd: string;
-  readonly projectTrusted: boolean;
-}
+export type TaskSessionKey = Readonly<{ manager: SessionManager; sessionId: string; cwd: string; projectTrusted: boolean }>;
 
 export const taskSessionKey = (ctx: ExtensionContext, cwd: string, projectTrusted: boolean): TaskSessionKey | undefined =>
   invokeHostCallback(() => {

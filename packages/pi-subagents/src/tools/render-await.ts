@@ -32,10 +32,7 @@ interface AwaitProgressRun {
   readonly usage?: { readonly totalTokens: number; readonly cost?: number | undefined } | undefined;
 }
 
-interface AwaitHierarchy {
-  readonly awaitedRunIds: ReadonlySet<string>;
-  readonly contextOmitted?: boolean | undefined;
-}
+type AwaitHierarchy = Readonly<{ awaitedRunIds: ReadonlySet<string>; contextOmitted?: boolean | undefined }>;
 
 const firstFinishedSummary = (run: AwaitProgressRun): string => `${sanitizeTerminalLine(run.name)} ${runStateLabel(run.state)} first`;
 

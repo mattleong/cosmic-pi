@@ -19,7 +19,7 @@ import { AGENT_TOOL_NAME } from "../run/tool-policy.ts";
 import { MAX_CONTRACT_MODEL_CHARS, MAX_CONTRACT_TASK_CHARS, type AgentReadContract } from "./contract-schema.ts";
 import { knownAgent, knownProfile, metadata, projectAttention, projectStall, readStatusTarget } from "./contract.ts";
 import { toolResult } from "./execute-result.ts";
-import { agentName, listDetails, readDetails, sendDetails } from "./agent-details.ts";
+import { agentName, listedIdentity, listDetails, readDetails, sendDetails } from "./agent-details.ts";
 import { optionalFields, projectReportFile } from "./details-projection.ts";
 import { formatRunCard, proposalGuidance, runStallFact, type RunFormatOptions } from "./format.ts";
 import type { AgentToolInput } from "./schema.ts";
@@ -94,10 +94,7 @@ const listContract = (result: Messages.AgentListResult, now: number): AgentReadC
     const { run } = entry;
     const outcome = run?.workspaceOutcome;
     return {
-      id: entry.id,
-      name: agentName(entry),
-      kind: entry.kind,
-      state: entry.state,
+      ...listedIdentity(entry),
       ...optionalFields({
         parentId: entry.parentId,
         depth: entry.depth,
@@ -175,10 +172,7 @@ const agentReadCard = (run: SubagentRunView, { caller, ...options }: AgentReadOp
 const MAX_READ_HEADING_CHARS = 64;
 
 /** A read section, and the retained copy of a saved report that may follow it. */
-interface ReadSection {
-  readonly text: string;
-  readonly retained?: string | undefined;
-}
+type ReadSection = Readonly<{ text: string; retained?: string | undefined }>;
 
 /**
  * A run's status card, then its latest message, its report's file and retained copy, or its unsaved report. The card fits whole, and so does a retained report

@@ -7,19 +7,13 @@ import * as Str from "effect/String";
  * Failure text whose model copy adds an agent procedure the user's view never draws. `message` is exactly what the model reads; `userMessage` is the same
  * account without the procedure.
  */
-export interface GuidedText {
-  readonly message: string;
-  readonly userMessage: string;
-}
+export type GuidedText = Readonly<{ message: string; userMessage: string }>;
 
 /** Plain text, which both readers read alike, as guided text. */
 export const guidedText = (text: string | GuidedText): GuidedText => (Predicate.isString(text) ? { message: text, userMessage: text } : text);
 
 /** An error's text: the model's copy, and the user's where it differs. */
-interface FailureText {
-  readonly message: string;
-  readonly userMessage?: string | undefined;
-}
+type FailureText = Readonly<{ message: string; userMessage?: string | undefined }>;
 
 /** `text`, followed in the model's copy only by `guidance`: a sentence after a space by default, or a line or paragraph of its own. */
 export const withGuidance = (text: string | GuidedText, guidance: string, separator: " " | "\n" | "\n\n" = " "): GuidedText => {

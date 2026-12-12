@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Filter from "effect/Filter";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
@@ -79,8 +80,7 @@ export const captureTree = (root: string, scratch: string, leaveOut: (name: stri
         yield* Process.gitFields(root, ["ls-files", "--others", "--exclude-standard", "-z"], { environment }),
         (name) => !Fn.pipe(name, Str.endsWith("/")) && !omitted.has(name),
       );
-      const droppedPaths = Arr.filter(untracked, leaveOut);
-      const added = Arr.filter(untracked, (name) => !leaveOut(name));
+      const [droppedPaths, added] = Arr.partition(untracked, Filter.fromPredicate(leaveOut));
       yield* updatePaths(root, "--add", added, environment);
       const tree = yield* Process.git(root, ["write-tree"], { environment }).pipe(Effect.flatMap(Process.oid));
       return { tree, droppedPaths: Arr.sort(droppedPaths, Order.String) };
@@ -143,32 +143,27 @@ export const captureWorker = Effect.fn("GitCapture.captureWorker")(function* (
   checkedOut: string = record.baseline,
 ) {
   const paths = record.includedPaths ?? [];
-  let included: ReadonlyArray<string> = paths;
-  if (paths.length > 0) {
-    const held = new Set(
-      yield* Process.repositoryGitFields(record.repository, [
-        "ls-tree",
-        "-r",
-        "-z",
-        "--name-only",
-        "--full-tree",
-        checkedOut,
-        "--",
-        ...Arr.map(paths, (name) => `:(literal)${name}`),
-      ]),
-    );
-    included = Arr.filter(paths, (name) => !held.has(name));
-  }
-  return yield* captureTree(root, record.handle.artifactRoot, workerLeftOut, included);
+  if (paths.length === 0) return yield* captureTree(root, record.handle.artifactRoot, workerLeftOut);
+  const literals = Arr.map(paths, (name) => `:(literal)${name}`);
+  const held = new Set(
+    yield* Process.repositoryGitFields(record.repository, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", checkedOut, "--", ...literals]),
+  );
+  const excluded = Arr.filter(paths, (name) => !held.has(name));
+  return yield* captureTree(root, record.handle.artifactRoot, workerLeftOut, excluded);
+});
+
+export const captureParent = Effect.fn("GitCapture.captureParent")(function* (record: WorkspaceRecord, purpose: "baseline" | "parent") {
+  const identity = yield* sourceIdentity(record.handle.sourceRoot);
+  const { tree } = yield* captureSource(record);
+  const commit = yield* commitTree(record.repository, tree, identity.commit, purpose);
+  return { identity, tree, commit };
 });
 
 /** A baseline must contain the session directory and span no branch or index change. */
 export const snapshotBaseline = Effect.fn("GitCapture.snapshotBaseline")(function* (record: WorkspaceRecord, operation: "create" | "rebase") {
   const { sourceRoot } = record.handle;
   const { repository } = record;
-  const identity = yield* sourceIdentity(sourceRoot);
-  const source = yield* captureSource(record);
-  const parent = yield* commitTree(repository, source.tree, identity.commit, "baseline");
+  const { identity, commit: parent } = yield* captureParent(record, "baseline");
   const relative = Store.workspaceSubdirectory(record);
   if (relative !== "" && !(yield* treeHolds(repository, parent, relative))) {
     return yield* operation === "create"
@@ -193,13 +188,7 @@ export const snapshotBaseline = Effect.fn("GitCapture.snapshotBaseline")(functio
   return parent;
 });
 
-export interface ChangedEntry {
-  readonly path: string;
-  readonly from: string;
-  readonly to: string;
-  readonly fromObject: string;
-  readonly toObject: string;
-}
+export type ChangedEntry = Readonly<{ path: string; from: string; to: string; fromObject: string; toObject: string }>;
 
 /** The paths that differ between two stored trees, with each side's mode and object. */
 export const changedEntries = (repository: string, base: string, next: string) =>
@@ -239,20 +228,14 @@ const numstatFile = (line: string, modes: ReadonlyMap<string, ChangedEntry>): Wo
   };
 };
 
+// Neither review stats nor the patch can use external diff tools or converted text.
+const RAW_DIFF = ["--no-ext-diff", "--no-textconv"];
+const PATCH_FORMAT = ["--binary", "--full-index", ...RAW_DIFF, "--no-renames", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
+
 /** Git's line counts for each path that differs between two stored trees. */
 export const diffStat = Effect.fn("GitCapture.diffStat")(function* (repository: string, from: string, to: string) {
   const modes = new Map(Arr.map(yield* changedEntries(repository, from, to), (entry) => [entry.path, entry]));
-  const lines = yield* Process.repositoryGitFields(repository, [
-    "diff-tree",
-    "-r",
-    "-z",
-    "--numstat",
-    "--no-renames",
-    "--no-ext-diff",
-    "--no-textconv",
-    from,
-    to,
-  ]);
+  const lines = yield* Process.repositoryGitFields(repository, ["diff-tree", "-r", "-z", "--numstat", "--no-renames", ...RAW_DIFF, from, to]);
   return Arr.map(lines, (line) => numstatFile(line, modes));
 });
 
@@ -268,22 +251,7 @@ export const patchBytes = Effect.fn("GitWorktreePatch.patchBytes")(function* (
 ) {
   const output = path.join(record.handle.artifactRoot, `${yield* Store.newWorkspaceId}.diff`);
   return yield* Effect.gen(function* () {
-    yield* Process.repositoryGit(record.repository, [
-      "diff-tree",
-      "-r",
-      "-p",
-      "--binary",
-      "--full-index",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--no-renames",
-      "--no-color",
-      "--src-prefix=a/",
-      "--dst-prefix=b/",
-      `--output=${output}`,
-      record.baseline,
-      commit,
-    ]);
+    yield* Process.repositoryGit(record.repository, ["diff-tree", "-r", "-p", ...PATCH_FORMAT, `--output=${output}`, record.baseline, commit]);
     const size = (yield* Process.workspaceIO(operation, () => fs.lstat(output))).size;
     if (size > Store.MAX_REVISION_DIFF_BYTES) return yield* Process.workspaceFailure(operation, "The proposal's patch is too large.");
     const bytes = yield* Process.workspaceIO(operation, () => fs.readFile(output));

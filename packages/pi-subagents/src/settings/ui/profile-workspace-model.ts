@@ -17,13 +17,7 @@ export type ProfileWorkspacePane = "profiles" | "fields";
 
 export type ProfileWorkspaceField = keyof ProfileCandidate | "advanced";
 
-interface ProfileWorkspaceFieldRow {
-  readonly field: ProfileWorkspaceField;
-  readonly label: string;
-  readonly value: string;
-  readonly fixed: boolean;
-  readonly fixedReason?: string | undefined;
-}
+type ProfileWorkspaceFieldRow = Readonly<{ field: ProfileWorkspaceField; label: string; value: string; fixed: boolean; fixedReason?: string | undefined }>;
 
 /** Model capabilities from the current catalog, resolving inherited and unavailable models. */
 export interface ProfileEditorModels {
@@ -103,42 +97,6 @@ const fastModeValue = (candidate: ProfileCandidate, fastModes: RouteEditor.Profi
   return (mode ? !fastModes.includes(mode) : fastModes.length === 0) ? `${value}, unavailable` : value;
 };
 
-const fieldRow = (field: ProfileWorkspaceField, label: string, value: string, fixedReason?: string): ProfileWorkspaceFieldRow => ({
-  field,
-  label,
-  value,
-  fixed: fixedReason !== undefined,
-  ...(fixedReason && { fixedReason }),
-});
-
-const candidateFieldRows = (
-  candidate: ProfileCandidate,
-  profile: ProfileId,
-  models: ProfileEditorModels,
-  advancedExpanded = false,
-): ReadonlyArray<ProfileWorkspaceFieldRow> => {
-  const fastModes = models.availableModel(candidate.model)?.fastModes ?? [];
-  const fast = fastModeValue(candidate, fastModes);
-  const summary = Arr.join(Arr.filter([candidate.context === "fork" && "forked context", candidate.openaiFastMode && fast], Predicate.isString), ", ");
-  const rows = [
-    fieldRow("model", "Model", candidateModelLabel(candidate, models.parentModel)),
-    fieldRow("effort", "Reasoning", candidateEffortLabel(profile, candidate)),
-    fieldRow("writeIntent", "File access", candidate.writeIntent),
-    fieldRow("advanced", advancedExpanded ? "Advanced ▾" : "Advanced ▸", advancedExpanded ? "" : summary || "all standard"),
-  ];
-  if (advancedExpanded)
-    rows.push(
-      fieldRow("context", "  Context", candidate.context),
-      fieldRow(
-        "openaiFastMode",
-        "  OpenAI fast mode",
-        fast,
-        fastModes.length === 0 && !candidate.openaiFastMode ? "OpenAI fast mode is unavailable on the selected model." : undefined,
-      ),
-    );
-  return rows;
-};
-
 export type ProfileWorkspaceRow = ProfileWorkspaceFieldRow &
   ({ readonly scope: "candidate"; readonly candidateIndex: number } | { readonly scope: "profile"; readonly candidateIndex?: undefined });
 
@@ -151,27 +109,42 @@ export const profileWorkspaceRows = (
   profile: ProfileId,
   models: ProfileEditorModels,
   expanded: ReadonlySet<number>,
-): ReadonlyArray<ProfileWorkspaceRow> =>
-  draft.candidates.length === 0
-    ? [
-        {
-          scope: "profile",
-          field: "model",
-          label: "Add model…",
-          value: Match.value(draft.kind).pipe(
-            Match.when("invalid", () => "repair this profile"),
-            Match.when("disabled", () => "enable this profile"),
-            Match.orElse(() => ""),
-          ),
-          fixed: false,
-        },
-      ]
-    : Arr.flatMap(draft.candidates, (candidate, candidateIndex) =>
-        Arr.map(
-          candidateFieldRows(candidate, profile, models, expanded.has(candidateIndex)),
-          (row): ProfileWorkspaceRow => ({ ...row, scope: "candidate", candidateIndex }),
-        ),
-      );
+): ReadonlyArray<ProfileWorkspaceRow> => {
+  if (!draft.candidates.length) {
+    const value = Match.value(draft.kind).pipe(
+      Match.when("invalid", () => "repair this profile"),
+      Match.when("disabled", () => "enable this profile"),
+      Match.orElse(() => ""),
+    );
+    return [{ scope: "profile", field: "model", label: "Add model…", value, fixed: false }];
+  }
+  return Arr.flatMap(draft.candidates, (candidate, candidateIndex) => {
+    const row = (field: ProfileWorkspaceField, label: string, value: string, fixedReason?: string): ProfileWorkspaceRow => ({
+      field,
+      label,
+      value,
+      fixed: fixedReason !== undefined,
+      ...(fixedReason && { fixedReason }),
+      scope: "candidate",
+      candidateIndex,
+    });
+    const fastModes = models.availableModel(candidate.model)?.fastModes ?? [];
+    const fast = fastModeValue(candidate, fastModes);
+    const summary = Arr.join(Arr.filter([candidate.context === "fork" && "forked context", candidate.openaiFastMode && fast], Predicate.isString), ", ");
+    const open = expanded.has(candidateIndex);
+    const rows = [
+      row("model", "Model", candidateModelLabel(candidate, models.parentModel)),
+      row("effort", "Reasoning", candidateEffortLabel(profile, candidate)),
+      row("writeIntent", "File access", candidate.writeIntent),
+      row("advanced", open ? "Advanced ▾" : "Advanced ▸", open ? "" : summary || "all standard"),
+    ];
+    if (open) {
+      const fixed = fastModes.length === 0 && !candidate.openaiFastMode ? "OpenAI fast mode is unavailable on the selected model." : undefined;
+      rows.push(row("context", "  Context", candidate.context), row("openaiFastMode", "  OpenAI fast mode", fast, fixed));
+    }
+    return rows;
+  });
+};
 
 export type SelectableCandidateField = Exclude<ProfileWorkspaceField, "model" | "advanced">;
 

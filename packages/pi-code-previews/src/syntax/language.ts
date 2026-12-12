@@ -2,6 +2,8 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Option from "effect/Option";
+import * as Rec from "effect/Record";
+import * as Schema from "effect/Schema";
 import { getLanguageFromPath } from "@earendil-works/pi-coding-agent";
 import { bundledLanguages, type BundledLanguage } from "shiki/langs";
 import type { SpecialLanguage } from "shiki/types";
@@ -19,52 +21,41 @@ export function isShikiLanguage(language: string): language is BundledLanguage |
   );
 }
 
-const EXACT_BASENAMES = new Map<string, string>([
-  ["makefile", "makefile"],
-  ["gnumakefile", "makefile"],
-  ["justfile", "makefile"],
-  ["procfile", "shellscript"],
-  ["gemfile", "ruby"],
-  ["rakefile", "ruby"],
-  ["cargo.lock", "toml"],
-  ["composer.lock", "json"],
-  ["yarn.lock", "yaml"],
-]);
+// Use own keys only. File names and tool-supplied language IDs are arbitrary strings.
+const aliases = (entries: Readonly<Record<string, string>>) => new Map(Rec.toEntries(entries));
 
-const LANGUAGE_ALIASES = new Map<string, string>([
-  ["sh", "bash"],
-  ["shell", "bash"],
-  ["zsh", "bash"],
-  ["shell-session", "shellscript"],
-  ["shellsession", "shellscript"],
-  ["terminal", "shellscript"],
-  ["console", "shellscript"],
-  ["ts", "typescript"],
-  ["js", "javascript"],
-  ["md", "markdown"],
-  ["yml", "yaml"],
-]);
+const EXACT_BASENAMES = aliases({
+  makefile: "makefile",
+  gnumakefile: "makefile",
+  justfile: "makefile",
+  procfile: "shellscript",
+  gemfile: "ruby",
+  rakefile: "ruby",
+  "cargo.lock": "toml",
+  "composer.lock": "json",
+  "yarn.lock": "yaml",
+});
+const LANGUAGE_ALIASES = aliases({
+  sh: "bash",
+  shell: "bash",
+  zsh: "bash",
+  "shell-session": "shellscript",
+  shellsession: "shellscript",
+  terminal: "shellscript",
+  console: "shellscript",
+  ts: "typescript",
+  js: "javascript",
+  md: "markdown",
+  yml: "yaml",
+});
 
 export function normalizePreviewLanguageAlias(language: string): string {
   const normalized = Str.toLowerCase(language);
   return LANGUAGE_ALIASES.get(normalized) ?? normalized;
 }
 
-const JSX_LANGUAGES = new Map<string, string>([
-  [".tsx", "tsx"],
-  [".jsx", "jsx"],
-]);
-
-const SHEBANG_ALIASES = new Map<string, string>([
-  ["bash", "bash"],
-  ["sh", "bash"],
-  ["zsh", "bash"],
-  ["python", "python"],
-  ["node", "javascript"],
-  ["deno", "typescript"],
-  ["ruby", "ruby"],
-  ["php", "php"],
-]);
+const JSX_LANGUAGES = aliases({ ".tsx": "tsx", ".jsx": "jsx" });
+const SHEBANG_ALIASES = aliases({ bash: "bash", sh: "bash", zsh: "bash", python: "python", node: "javascript", deno: "typescript", ruby: "ruby", php: "php" });
 
 /**
  * A file's preview language and where it came from: `path` when its name or extension says it, so a heading that shows the path need not repeat it, or
@@ -75,10 +66,7 @@ export interface DetectedPreviewLanguage {
   readonly from: "path" | "content";
 }
 
-interface PreviewLanguageInput {
-  readonly path?: string | undefined;
-  readonly content?: string | undefined;
-}
+type PreviewLanguageInput = Readonly<{ path?: string | undefined; content?: string | undefined }>;
 
 export function detectPreviewLanguage({ path, content }: PreviewLanguageInput): DetectedPreviewLanguage | undefined {
   // Content heuristics can parse the whole document, so they run only when the path is unknown.
@@ -114,11 +102,14 @@ function languageFromShebang(content: string | undefined): string | undefined {
   return SHEBANG_ALIASES.get(Fn.pipe(nodePath.basename(command), Str.toLowerCase, Str.replace(/\d+(\.\d+)?$/, "")));
 }
 
+// Only syntax matters here. Do not recursively validate or copy a parsed preview.
+const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
 function languageFromContent(content: string | undefined): string | undefined {
   if (!content || content.length > codePreviewPerformanceConfig.contentLanguageDetectionChars) return undefined;
   const trimmed = Str.trim(content);
   if (!trimmed) return undefined;
-  if ((Fn.pipe(trimmed, Str.startsWith("{")) || Fn.pipe(trimmed, Str.startsWith("["))) && isJson(trimmed)) return "json";
+  if ((Fn.pipe(trimmed, Str.startsWith("{")) || Fn.pipe(trimmed, Str.startsWith("["))) && Option.isSome(parseJson(trimmed))) return "json";
   if (/^<(!doctype\s+html|html)(\s|>)/i.test(trimmed)) return "html";
   if (/^<\?xml\s/i.test(trimmed)) return "xml";
   return undefined;
@@ -130,13 +121,4 @@ function firstSupported(candidates: ReadonlyArray<() => string | undefined>): st
     if (language && language in bundledLanguages) return language;
   }
   return undefined;
-}
-
-function isJson(text: string): boolean {
-  try {
-    JSON.parse(text);
-    return true;
-  } catch {
-    return false;
-  }
 }

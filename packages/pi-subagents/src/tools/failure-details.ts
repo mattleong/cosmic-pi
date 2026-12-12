@@ -31,10 +31,7 @@ export const toolFailureDetails = (cause: unknown): ToolFailureDetails | undefin
 const decodeToolFailureDetails = decodeUnknownOrUndefined(ToolFailureDetailsSchema);
 
 /** A rejected call's failure: its code, when known, and the text the user may read. */
-export interface RejectedFailure {
-  readonly code?: string | undefined;
-  readonly message: string;
-}
+export type RejectedFailure = Readonly<{ code?: string | undefined; message: string }>;
 
 export const CODED_FAILURE = /^\[([a-z][a-z0-9_]*)\] /u;
 

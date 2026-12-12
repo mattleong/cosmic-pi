@@ -59,10 +59,7 @@ const failAs = (operation: RegistryOperation) => Effect.mapError(() => IntercomR
  */
 export type SkippedRecordReason = "unsafe" | "unreadable" | "invalid";
 
-export interface SkippedRecord {
-  readonly file: string;
-  readonly reason: SkippedRecordReason;
-}
+export type SkippedRecord = Readonly<{ file: string; reason: SkippedRecordReason }>;
 
 export interface IntercomRegistryOptions {
   /** Where this user's fallback socket namespace goes when socket paths would be too long. */

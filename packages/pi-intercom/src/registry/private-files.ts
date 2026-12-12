@@ -20,11 +20,7 @@ export const ensureDirectoryPath = (path: string): Effect.Effect<void, PrivateFi
   Effect.asVoid(attempt(() => fs.mkdir(path, { recursive: true, mode: 0o700 })));
 
 /** Identifies one entry, so a claim by rename can be checked to have moved that entry. */
-export interface EntryIdentity {
-  readonly device: number;
-  readonly inode: number;
-  readonly modifiedMillis: number;
-}
+export type EntryIdentity = Readonly<{ device: number; inode: number; modifiedMillis: number }>;
 
 type EntryKind = (info: { isDirectory(): boolean; isFile(): boolean }) => boolean;
 

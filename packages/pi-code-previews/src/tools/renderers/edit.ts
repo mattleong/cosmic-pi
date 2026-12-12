@@ -2,6 +2,7 @@ import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import { stack } from "./shared/components";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { FullWidthDiffText } from "../../diff/full-width-text";
 import { createSnippetDiff } from "../../diff/structured";
@@ -48,16 +49,15 @@ export function editPreviewRenderers(cwd: string): PreviewRenderers {
       const expandedHeading = drawsExpandedHeading(renderContext);
       const title = `${renderCodePreviewToolTitle("edit", theme)} ${renderDisplayPath(path, cwd, theme)}`;
       const separator = diffSummarySeparator(theme);
-      const preview = new Container();
-      preview.addChild(
+      const preview = stack(
         previewHeadingText(() => {
           const summary = state.editSummaryText;
           if (!Predicate.isString(summary) || !summary) return title;
           const limit = expandedHeading ? "" : (state.editSummaryLimit ?? "");
           return title + separator + summary + limit;
         }),
+        previewIssuesSlot(renderContext),
       );
-      preview.addChild(previewIssuesSlot(renderContext));
       if (!renderContext.argsComplete || operations.length === 0) return preview;
 
       if (!expanded && !codePreviewSettings.editDiffPreview) {

@@ -167,12 +167,7 @@ export interface WorkspaceSweepTarget extends WorkspaceOrphanTarget {
   readonly minimumAgeMillis: number;
 }
 /** An orphan the sweep discarded, with the revision patch kept beside its record. */
-export interface WorkspaceSwept {
-  readonly workspaceId: string;
-  readonly sourceRoot: string;
-  readonly changedPathCount: number;
-  readonly patchPath: string;
-}
+export type WorkspaceSwept = Readonly<{ workspaceId: string; sourceRoot: string; changedPathCount: number; patchPath: string }>;
 export interface WorkspaceSettledTarget extends WorkspaceTarget {
   readonly processCleanupConfirmed: true;
 }

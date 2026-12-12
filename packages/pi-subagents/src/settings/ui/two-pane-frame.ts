@@ -6,6 +6,16 @@ import type { ListDetailPane } from "pi-cosmic-ui/manager/list-detail";
 import * as Frame from "pi-cosmic-ui/manager/list-detail-shell";
 import type { DashboardPrompt } from "./profile-dashboard-render.ts";
 import type { SearchableSelectHostOptions } from "pi-cosmic-ui/manager/searchable-select";
+import type { ProfileEditorModels } from "./profile-workspace-model.ts";
+
+export interface DashboardPaneState extends ProfileEditorModels {
+  /** Pane focus, selection, arrangement, and preview scrolling. The editor keeps its own field cursor. */
+  readonly shell: Frame.ListDetailShell;
+  /** `?` expanded the hint bar to every key the pane takes. */
+  readonly hintsExpanded?: boolean | undefined;
+  /** A host's pending decision in a band above the border; the panes above stay in view. */
+  readonly prompt?: DashboardPrompt | undefined;
+}
 
 export interface DashboardPaneHost extends SearchableSelectHostOptions {
   readonly theme: Theme;

@@ -11,11 +11,7 @@ import { IntercomRegistry } from "../registry/store.ts";
 import { serveIntercom } from "../transport/server.ts";
 
 /** The Pi session a runtime registers, as captured at `session_start`. */
-export interface IntercomSessionInput {
-  readonly sessionId: string;
-  readonly name: string | undefined;
-  readonly cwd: string;
-}
+export type IntercomSessionInput = Readonly<{ sessionId: string; name: string | undefined; cwd: string }>;
 
 /**
  * Owns this session runtime's registry record and socket from startup to disposal. Startup reserves the socket path, writes the record with a fresh instance
@@ -30,29 +26,18 @@ export class IntercomSession extends Context.Service<IntercomSession>()("pi-inte
     const token = yield* Effect.sync(() => synchronousRandomHex(TOKEN_BYTES));
     const owner = yield* Effect.sync(currentProcessIdentity);
     const socket = yield* registry.reserveSocket(instance, owner);
-    const initial = sessionRecord({
-      instance,
-      pid: owner.pid,
-      started: owner.started,
-      sessionId: input.sessionId,
-      name: input.name,
-      cwd: input.cwd,
-      socket,
-      token,
-    });
+    const { sessionId, name: originalName, cwd } = input;
+    const initial = sessionRecord({ instance, pid: owner.pid, started: owner.started, sessionId, name: originalName, cwd, socket, token });
 
     const writes = yield* Semaphore.make(1);
     const current = yield* Ref.make(initial);
     let retired = false;
+    const retire = Effect.suspend(() => {
+      retired = true;
+      return registry.remove(instance);
+    });
     yield* Effect.acquireRelease(registry.write(initial), () =>
-      writes
-        .withPermit(
-          Effect.suspend(() => {
-            retired = true;
-            return registry.remove(instance);
-          }),
-        )
-        .pipe(Effect.catch(() => Effect.logWarning("Couldn't remove the intercom record."))),
+      writes.withPermit(retire).pipe(Effect.catch(() => Effect.logWarning("Couldn't remove the intercom record."))),
     );
 
     yield* serveIntercom({ socket, token });
@@ -80,13 +65,13 @@ export class IntercomSession extends Context.Service<IntercomSession>()("pi-inte
       (effect) => writes.withPermit(effect),
     );
 
-    /** This runtime's current record: its own instance and the identity it sends as. */
-    const record = Ref.get(current);
-
-    /** Ends once the sweep started with this runtime has finished or been interrupted. */
-    const swept = Effect.asVoid(Fiber.await(sweep));
-
-    return { rename, record, swept };
+    return {
+      rename,
+      /** This runtime's current record: its own instance and the identity it sends as. */
+      record: Ref.get(current),
+      /** Ends once the sweep started with this runtime has finished or been interrupted. */
+      swept: Effect.asVoid(Fiber.await(sweep)),
+    };
   }),
 }) {
   static readonly layer = (input: IntercomSessionInput) => Layer.effect(this, this.make(input));

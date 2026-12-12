@@ -129,10 +129,7 @@ const runActivityItem = (run: SubagentRunView, awaited: boolean, nameOf: RunName
   );
 };
 
-interface CachedActivityItem {
-  readonly item: ActivityItem;
-  readonly activeDescendants: number;
-}
+type CachedActivityItem = Readonly<{ item: ActivityItem; activeDescendants: number }>;
 type CachedActivityItems = Partial<Record<"awaited" | "idle", CachedActivityItem>>;
 
 // Projections keep an unchanged run's frozen view, so its item is built once per change.

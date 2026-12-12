@@ -17,51 +17,12 @@ import { getTextContent } from "../tools/data/results";
 import { renderCompactIssues } from "./compact-issues";
 import { reservingHeadingRoom, type HeadingRoom } from "./heading-wrap";
 
-interface PreviewResult<TDetails> {
-  readonly result: AgentToolResult<TDetails>;
-  readonly partial: boolean;
-}
-
 export interface PreviewIssues {
   readonly issues: readonly CompactIssue[];
   readonly cancelled: boolean;
   /** The tool's valid summary; expanded rows compose from it, and without it keep their bodies. */
   readonly summary: CompactSummary | undefined;
   readonly status: CompactStatus;
-}
-
-interface PreviewFrame<TArgs, TDetails, TState> {
-  context?: ToolRenderContext<TState, TArgs> | undefined;
-  result?: PreviewResult<TDetails> | undefined;
-  issues?: { readonly inputs: readonly unknown[]; readonly value: PreviewIssues } | undefined;
-}
-
-export class PreviewFrames<TArgs, TDetails, TState extends object> {
-  private readonly frameFor = Fn.memoize<TState, PreviewFrame<TArgs, TDetails, TState>>(() => ({}));
-
-  frame(context: ToolRenderContext<TState, TArgs>) {
-    return this.frameFor(context.state);
-  }
-
-  record(context: ToolRenderContext<TState, TArgs>, result: AgentToolResult<TDetails>): void {
-    const frame = this.frame(context);
-    frame.context = context;
-    frame.result = { result, partial: context.isPartial };
-  }
-
-  latest(context: ToolRenderContext<TState, TArgs>): ToolRenderContext<TState, TArgs> {
-    return this.frame(context).context ?? context;
-  }
-
-  /** The latest context recorded for a row, which holds no earlier render context. */
-  latestFor(state: TState): ToolRenderContext<TState, TArgs> | undefined {
-    return this.frameFor(state).context;
-  }
-
-  currentResult(context: ToolRenderContext<TState, TArgs>): AgentToolResult<TDetails> | undefined {
-    const recorded = this.frame(context).result;
-    return recorded && recorded.partial === context.isPartial ? recorded.result : undefined;
-  }
 }
 
 export const compactPhase = <TArgs, TDetails, TState>(result: AgentToolResult<TDetails> | undefined, context: ToolRenderContext<TState, TArgs>): CompactPhase =>
@@ -79,23 +40,38 @@ export const compactPresentationInput = <TArgs, TDetails, TState>(
   errorText: context.isError ? getTextContent(result?.content ?? []) : "",
 });
 
-export function previewIssues<TArgs, TDetails, TState extends object>(
-  frames: PreviewFrames<TArgs, TDetails, TState>,
+/** The latest context and matching result for one row, never a chain of earlier contexts. */
+export function previewFrame<TArgs, TDetails, TState extends object>(
+  initial: ToolRenderContext<TState, TArgs>,
   provider: CompactSummaryProvider<TArgs, TDetails, TState>,
-  context: ToolRenderContext<TState, TArgs>,
-): PreviewIssues {
-  const result = frames.currentResult(context);
-  const phase = compactPhase(result, context);
-  const inputs = [result?.content, result?.details, context.args, context.isError, phase, codePreviewSettings];
-  const frame = frames.frame(context);
-  const cached = frame.issues;
-  if (cached && Arr.every(inputs, (value, index) => Object.is(value, cached.inputs[index]))) return cached.value;
-  const { summary, collapsedSummary } = planCompactPresentation({ ...compactPresentationInput(provider, phase, result, context), expanded: true });
-  const status = compactStatus(phase, collapsedSummary);
-  const value = { summary, status, issues: collapsedSummary.issues ?? [], cancelled: phase === "settled" && context.isError && status === "cancelled" };
-  frame.issues = { inputs, value };
-  return value;
+) {
+  let recorded: { result: AgentToolResult<TDetails>; partial: boolean } | undefined;
+  let cached: { inputs: readonly unknown[]; value: PreviewIssues } | undefined;
+  return {
+    context: initial,
+    record(current: typeof initial, result: AgentToolResult<TDetails>) {
+      this.context = current;
+      recorded = { result, partial: current.isPartial };
+    },
+    currentResult(current: typeof initial) {
+      return recorded && recorded.partial === current.isPartial ? recorded.result : undefined;
+    },
+    issues(context: ToolRenderContext<TState, TArgs>) {
+      const result = this.currentResult(context);
+      const phase = compactPhase(result, context);
+      const inputs = [result?.content, result?.details, context.args, context.isError, phase, codePreviewSettings];
+      const prior = cached;
+      if (prior && Arr.every(inputs, (value, index) => Object.is(value, prior.inputs[index]))) return prior.value;
+      const { summary, collapsedSummary } = planCompactPresentation({ ...compactPresentationInput(provider, phase, result, context), expanded: true });
+      const status = compactStatus(phase, collapsedSummary);
+      const value = { summary, status, issues: collapsedSummary.issues ?? [], cancelled: phase === "settled" && context.isError && status === "cancelled" };
+      cached = { inputs, value };
+      return value;
+    },
+  };
 }
+
+export type PreviewFrame<TArgs, TDetails, TState extends object> = ReturnType<typeof previewFrame<TArgs, TDetails, TState>>;
 
 /**
  * How a collapsed preview call draws its expansion tag at a width: the columns its heading keeps clear on its first row, decided before it draws, and what then
@@ -216,19 +192,17 @@ export function capturePreviewCall<TArgs, TState extends object>(
 }
 
 export function renderWithPreviewIssues<TArgs, TDetails, TState extends object>(
-  frames: PreviewFrames<TArgs, TDetails, TState>,
+  frame: PreviewFrame<TArgs, TDetails, TState>,
   render: (context: ToolRenderContext<TState, TArgs>) => Component,
-  provider: CompactSummaryProvider<TArgs, TDetails, TState>,
   context: ToolRenderContext<TState, TArgs>,
   theme: Theme,
   closing?: PreviewClosing,
 ): Component {
-  frames.frame(context).context = context;
-  const detached: ToolRenderContext<TState, TArgs> = { ...context, lastComponent: undefined };
+  frame.context = context;
   const issues = lastDraw((value: PreviewIssues, width: number, expanded: boolean) => previewIssueRows(value, theme, width, expanded, ""));
   const lines = composeToolComponent((width) => {
-    const current = frames.latest(detached);
-    return issues.render(previewIssues(frames, provider, current), width, current.expanded);
+    const current = frame.context;
+    return issues.render(frame.issues(current), width, current.expanded);
   });
   const slot: IssueSlot = { lines, placed: false };
   issueSlots.set(context.state, slot);

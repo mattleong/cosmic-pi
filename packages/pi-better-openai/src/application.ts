@@ -4,13 +4,7 @@ import * as Fiber from "effect/Fiber";
 import * as MutableRef from "effect/MutableRef";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import {
-  loadCodePreviewSettings,
-  registerCodePreviewReplay,
-  CodePreviewSchedulerService,
-  type CodePreviewSchedulerServiceContract,
-  type CodePreviewSettings,
-} from "pi-code-previews";
+import { loadCodePreviewSettings, registerCodePreviewReplay, CodePreviewSchedulerService, type CodePreviewSettings } from "pi-code-previews";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
 import {
   capturedHostSignal,
@@ -110,14 +104,11 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
   const noteImageCwd = registerOpenAIImageMessageRenderer(pi, dependencies.imageMessageRenderer);
   registerOpenAIImageMessageOrigin(pi);
   const replay = registerCodePreviewReplay(pi, { command: COMMAND, tools: [OPENAI_IMAGE_TOOL] });
-  const config = () => {
-    const cfg = MutableRef.get(configProjection);
-    if (cfg) return cfg;
-    throw sessionNotStarted("config");
-  };
   const setStatus = makeSetStatusSafely("better-openai");
   const clearUsageForNewContext = OpenAIUsageService.use((service) => service.contextChanged(true));
-  const refreshUsage = OpenAIUsageService.use((service) => service.refresh({ force: true }));
+  const forceRefresh = OpenAIUsageService.use((service) => service.refresh({ force: true }));
+  const manualRefresh = OpenAIUsageService.use((service) => service.refresh({ notify: true, force: true }));
+  const turnRefresh = OpenAIUsageService.use((service) => service.refresh());
   const syncUsageVisibility = OpenAIUsageService.use((service) => service.visibilityChanged());
   const isUsageVisible = () => {
     cosmicUi.query();
@@ -136,15 +127,10 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
       if (usage) cosmicUi.upsert(usage);
       else cosmicUi.remove("openai.usage");
     }
-    setStatus(
-      ctx,
-      hasTerminalUI(ctx) && cosmicUi.active
-        ? undefined
-        : joinInline([
-            fast ? statusSegment(ctx, MutableRef.get(fastProjection)) : undefined,
-            usage ? openAIUsageStatusText(ctx, cfg, projection, now) : undefined,
-          ]) || undefined,
-    );
+    if (hasTerminalUI(ctx) && cosmicUi.active) return setStatus(ctx, undefined);
+    const mode = fast ? statusSegment(ctx, MutableRef.get(fastProjection)) : undefined;
+    const status = usage ? openAIUsageStatusText(ctx, cfg, projection, now) : undefined;
+    setStatus(ctx, joinInline([mode, status]) || undefined);
   };
   /** Renders, then lets the usage service react if the render found usage shown or hidden. */
   const renderFooter = (ctx: ExtensionContext) => {
@@ -164,7 +150,7 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
     OpenAIApplication,
     OpenAIConfigError,
     OpenAIRuntimeError,
-    { readonly injectionIngress: FastInjectionIngress; readonly scheduler: CodePreviewSchedulerServiceContract }
+    { readonly injectionIngress: FastInjectionIngress; readonly scheduler: CodePreviewSchedulerService["Service"] }
   >({
     makeRuntime: (input) =>
       makePiManagedRuntime(
@@ -267,8 +253,7 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
     handler: (_args, ctx) => {
       updateContext(ctx);
       const signal = capturedHostSignal(ctx);
-      const refresh = OpenAIUsageService.use((service) => service.refresh({ notify: true, force: true }));
-      return runHostCommand(refresh, "usage", ctx, signal);
+      return runHostCommand(manualRefresh, "usage", ctx, signal);
     },
   });
   for (const name of ownsFastMode ? FAST_COMMANDS : []) {
@@ -305,16 +290,19 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
       },
     });
   }
-  const diagnostics = (ctx: ExtensionContext) =>
-    diagnosticLines({
+  const diagnostics = (ctx: ExtensionContext) => {
+    const cfg = MutableRef.get(configProjection);
+    if (!cfg) throw sessionNotStarted("config");
+    return diagnosticLines({
       ctx,
-      configPath: config().configPath,
+      configPath: cfg.configPath,
       fast: MutableRef.get(fastProjection),
       ownsFastMode,
       usage: MutableRef.get(projection),
       footerUsageVisible: cosmicUi.isVisible("openai.usage"),
       compactionUnavailable: projectionMismatch,
     });
+  };
   registerSettingsController(command, {
     config: () => MutableRef.get(configProjection),
     updateContext,
@@ -352,10 +340,7 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
   pi.on("agent_start", (_event, ctx) => refreshFooter(ctx));
   pi.on("turn_end", (_event, ctx) => {
     refreshFooter(ctx);
-    slot.fork(
-      OpenAIUsageService.use((service) => service.refresh()),
-      capturedHostSignal(ctx),
-    );
+    slot.fork(turnRefresh, capturedHostSignal(ctx));
   });
   const openAICompactionRequested = (ctx: ExtensionContext) =>
     MutableRef.get(configProjection)?.compaction.enabled === true && invokeHostCallback(() => isEligibleOpenAICompactionModel(ctx.model), false);
@@ -407,7 +392,7 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
     // tied to the host signal: an abort while it waits for the commit lock would leave the old
     // model's usage visible. Only the network refresh that follows it is.
     const cleared = slot.fork(clearUsageForNewContext);
-    if (cleared) slot.fork(Fiber.join(cleared).pipe(Effect.andThen(refreshUsage)), signal);
+    if (cleared) slot.fork(Fiber.join(cleared).pipe(Effect.andThen(forceRefresh)), signal);
     renderFooter(ctx);
     const fast = MutableRef.get(fastProjection);
     const active = isFastActive(ctx, fast);

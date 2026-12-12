@@ -25,10 +25,7 @@ export const agentFactLines = (
 export const savedAgentFactLines = (name: string, facts: ReadonlyArray<string>): ReadonlyArray<string> =>
   agentFactLines(name, facts.slice(0, 1), facts.slice(1));
 
-interface RunRoleInput {
-  readonly agent?: string | undefined;
-  readonly profile?: string | undefined;
-}
+type RunRoleInput = Readonly<{ agent?: string | undefined; profile?: string | undefined }>;
 
 /** A run's role: its profile, or its custom agent with the profile it resolved to. */
 export const runRoleLabel = (run: RunRoleInput): string => {

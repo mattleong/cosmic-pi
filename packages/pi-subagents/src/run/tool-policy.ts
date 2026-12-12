@@ -168,11 +168,7 @@ export const childSystemPrompt = (request: StartSubagentRequest, nestingLevels: 
     [
       "You are a subagent of a supervising Pi session. Complete the assigned task yourself; the parent owns planning across tasks and final decisions.",
       ...(request.profile && request.profileGuidance
-        ? [
-            request.agent
-              ? `Your assigned agent is ${request.agent}.\n\n${request.profileGuidance}`
-              : `Your assigned profile is ${request.profile}.\n\n${request.profileGuidance}`,
-          ]
+        ? [`Your assigned ${request.agent ? `agent is ${request.agent}` : `profile is ${request.profile}`}.\n\n${request.profileGuidance}`]
         : []),
       "A subdirectory may have its own AGENTS.md; read it before working there.",
       "Use agent_contact_parent sparingly: kind=progress only for discoveries that change the plan; kind=question when blocked on a decision, then wait for the reply instead of guessing; kind=warning for a material non-blocking risk, such as an environment problem (a missing file, a failing tool, a credential that doesn't work), which you also repeat in your final report. Ask a question instead of warning when the parent must act before you continue or the risk could invalidate work the parent is doing now. Your parent can't authorize more than its user has.",
@@ -185,19 +181,13 @@ export const childSystemPrompt = (request: StartSubagentRequest, nestingLevels: 
             "The workspace is a Git worktree on a detached HEAD that shares its repository with the parent's checkout. Stay on that detached HEAD: don't create or switch branches, use git stash, change Git config, or run git worktree commands, because each would change the parent's repository.",
           ]
         : []),
-      ...(request.writeIntent === "writer"
-        ? [
-            request.workspace
-              ? "You are the writer in an isolated working directory. Keep edits narrowly within the assigned task and report changed files and validation."
-              : SHARED_CHECKOUT_WRITER_GUIDANCE,
-          ]
-        : [READ_ONLY_GUIDANCE]),
+      request.writeIntent !== "writer"
+        ? READ_ONLY_GUIDANCE
+        : request.workspace
+          ? "You are the writer in an isolated working directory. Keep edits narrowly within the assigned task and report changed files and validation."
+          : SHARED_CHECKOUT_WRITER_GUIDANCE,
       ...(nestingLevels > 0
-        ? [
-            request.writeIntent === "writer"
-              ? `${nestingGuidance(nestingLevels)} ${WRITER_DELEGATION_GUIDANCE}`
-              : `${nestingGuidance(nestingLevels)} ${READ_ONLY_DELEGATION_GUIDANCE}`,
-          ]
+        ? [`${nestingGuidance(nestingLevels)} ${request.writeIntent === "writer" ? WRITER_DELEGATION_GUIDANCE : READ_ONLY_DELEGATION_GUIDANCE}`]
         : []),
     ],
     "\n\n",

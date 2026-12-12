@@ -3,7 +3,6 @@ import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import * as Option from "effect/Option";
 import { clipText, formatDuration } from "pi-cosmic-core/display";
 import { runBoundedProcessNode } from "pi-cosmic-core/platform/process";
 import { sanitizeDiagnosticContent, stripTerminalControls } from "pi-cosmic-core/security";
@@ -43,28 +42,13 @@ const lastLine = (stdout: string, stderr: string) => {
   const recent = sanitizeDiagnosticContent(stripTerminalControls(Fn.pipe(text, Str.slice(-REDACTION_WINDOW_CHARS))), {
     maximumLength: Number.POSITIVE_INFINITY,
   });
-  return Fn.pipe(
-    Str.split(recent, "\n"),
-    Arr.findLast((line) => Str.isNonEmpty(Str.trim(line))),
-    Option.getOrElse(() => ""),
-    Str.trim,
-    Str.slice(-MESSAGE_LINE_CHARS),
-  );
+  return Fn.pipe(Str.split(Str.trimEnd(recent), "\n"), Arr.lastNonEmpty, Str.trim, Str.slice(-MESSAGE_LINE_CHARS));
 };
 
 export const describeWorktreeHook = (hook: { readonly command: ReadonlyArray<string> }) => clipText(Arr.join(hook.command, " "), 80);
 
-const stdinPayload = (input: WorktreeHookInput) =>
-  new TextEncoder().encode(
-    `${JSON.stringify({
-      event: input.event,
-      workspaceId: input.workspaceId,
-      worktreePath: input.worktreePath,
-      sourceCwd: input.sourceCwd,
-      kind: input.kind,
-      ...(input.runId !== undefined && { runId: input.runId }),
-    })}\n`,
-  );
+const stdinPayload = ({ event, workspaceId, worktreePath, sourceCwd, kind, runId }: WorktreeHookInput) =>
+  new TextEncoder().encode(`${JSON.stringify({ event, workspaceId, worktreePath, sourceCwd, kind, runId })}\n`);
 
 /**
  * Runs one configured hook at `input.worktreePath` without a shell, in its own process group with the user's environment minus Git variables that would
@@ -72,16 +56,16 @@ const stdinPayload = (input: WorktreeHookInput) =>
  * that can't be confirmed stopped is a logged warning naming the workspace and changes no outcome: a hook that exited 0 still succeeds.
  */
 export const runWorktreeHook = (hook: WorktreeHook, input: WorktreeHookInput, options: WorktreeHookOptions = {}): Effect.Effect<void, WorktreeHookError> => {
+  const failed = (message: string) => Effect.fail(WorktreeHookError.make({ message }));
   const [executable, ...args] = hook.command;
   const label = `${input.event} hook \`${describeWorktreeHook(hook)}\``;
   // The first line names what failed in the user's terms; the hook and its output follow.
   const step = input.event === "WorktreeCreate" ? "Workspace setup" : "Workspace cleanup";
-  if (executable === undefined) return Effect.fail(WorktreeHookError.make({ message: `${input.event} hook has no command.` }));
+  if (executable === undefined) return failed(`${input.event} hook has no command.`);
   const timeoutSeconds = hook.timeout ?? DEFAULT_WORKTREE_HOOK_TIMEOUT_SECONDS[input.event];
   const cleanupWarning = Effect.logWarning(`${label}'s process group couldn't be confirmed stopped.`).pipe(
     Effect.annotateLogs({ workspaceId: input.workspaceId, tree: input.worktreePath, ...(input.runId !== undefined && { runId: input.runId }) }),
   );
-  const failed = (message: string) => Effect.fail(WorktreeHookError.make({ message }));
   return runBoundedProcessNode({
     executable,
     args,

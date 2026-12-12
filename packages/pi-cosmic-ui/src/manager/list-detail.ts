@@ -118,11 +118,7 @@ export const computeDetailWindow = (options: {
 export const detailWindowPositionLabel = (overflow: NonNullable<DetailWindow["overflow"]>): string =>
   `lines ${overflow.start}–${overflow.end} of ${overflow.total}`;
 
-interface ListDetailPaneGeometry {
-  readonly inner: number;
-  readonly listWidth: number;
-  readonly detailWidth: number;
-}
+type ListDetailPaneGeometry = Readonly<{ inner: number; listWidth: number; detailWidth: number }>;
 
 export const wideListDetailGeometry = (width: number, minListWidth: number, listRatio: number): ListDetailPaneGeometry => {
   const inner = width - 2;

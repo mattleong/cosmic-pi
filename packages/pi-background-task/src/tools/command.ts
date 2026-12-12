@@ -33,11 +33,7 @@ import type { BackgroundTaskToolInput } from "./schema.ts";
 export type BackgroundTaskToolDetails = typeof BackgroundTaskDetailsSchema.Type;
 export type BackgroundTaskFailureDetails = typeof BackgroundTaskFailureDetailsSchema.Type;
 
-export interface BackgroundTaskContractResult {
-  readonly text: string;
-  readonly details: BackgroundTaskToolDetails;
-  readonly contract: BackgroundTaskContract;
-}
+export type BackgroundTaskContractResult = Readonly<{ text: string; details: BackgroundTaskToolDetails; contract: BackgroundTaskContract }>;
 
 type BackgroundTaskAction = BackgroundTaskToolInput["action"];
 type BackgroundTaskField = Exclude<keyof BackgroundTaskToolInput, "action">;
@@ -362,10 +358,7 @@ export const executeBackgroundTaskCommand = Effect.fn("BackgroundTaskCommand.exe
   return yield* invalidCommand(UNKNOWN_ACTION, "invalid", ["action"]);
 });
 
-export interface BackgroundTaskFailureResult {
-  readonly text: string;
-  readonly details: BackgroundTaskFailureDetails;
-}
+export type BackgroundTaskFailureResult = Readonly<{ text: string; details: BackgroundTaskFailureDetails }>;
 
 // Requested IDs and paths are display facts here, so they are sanitized and bounded.
 const displayFact = (text: string, maximum: number): string => clipText(sanitizeTerminalLine(text), maximum);

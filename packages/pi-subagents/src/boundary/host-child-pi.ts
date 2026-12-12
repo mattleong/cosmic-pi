@@ -33,10 +33,7 @@ const decodeNestingLevels = Schema.decodeUnknownOption(Schema.fromJsonString(Sch
 /** A missing or malformed value fails closed: the child can't start subagents. */
 export const childNestingLevels = (environment: NodeJS.ProcessEnv): number => Option.getOrElse(decodeNestingLevels(environment[NESTING_LEVELS_ENV]), () => 0);
 
-interface RuntimeApiCredentials {
-  readonly apiKey?: string | undefined;
-  readonly provider?: string | undefined;
-}
+type RuntimeApiCredentials = Readonly<{ apiKey?: string | undefined; provider?: string | undefined }>;
 
 export const consumeRuntimeApiCredentials = (environment: NodeJS.ProcessEnv): RuntimeApiCredentials => {
   const apiKey = environment.PI_SUBAGENT_RUNTIME_API_KEY;

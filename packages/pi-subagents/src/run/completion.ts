@@ -94,11 +94,7 @@ const completionNotification = (record: RunRecord, completion: CompletionGenerat
   };
 };
 
-interface CompletionDeliverySelection {
-  readonly record: RunRecord;
-  readonly completion: CompletionGenerationRecord;
-  readonly notification: SubagentCompletionNotification;
-}
+type CompletionDeliverySelection = Readonly<{ record: RunRecord; completion: CompletionGenerationRecord; notification: SubagentCompletionNotification }>;
 
 export function collectCompletionDeliveryBatch(records: ReadonlyMap<string, RunRecord>): ReadonlyArray<CompletionDeliverySelection> {
   const selected: CompletionDeliverySelection[] = [];

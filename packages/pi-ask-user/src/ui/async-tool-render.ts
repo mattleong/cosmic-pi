@@ -5,25 +5,14 @@ import { INLINE_SEPARATOR, SUITE_STATUS_GLYPHS, wrapFacts } from "pi-cosmic-ui/m
 import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { countLabel } from "pi-cosmic-core/display";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { composeToolComponent, toolRunningLine, toolStatusLine } from "pi-cosmic-ui/tool";
-import type { PendingPresentation } from "../questionnaire/async-model.ts";
 import * as Body from "./tool-body.ts";
 import * as Projection from "./tool-render-projection.ts";
 
 import { askUserCompactSummaryFor, asyncAskUserCompactSummaryFor } from "./compact-summary.ts";
 
 const envelope = decodeUnknownOrUndefined(Schema.Struct({ details: Schema.optional(Schema.Unknown), content: Schema.optional(Schema.Unknown) }));
-const notification = decodeUnknownOrUndefined(
-  Schema.Struct({
-    requestId: Schema.String,
-    deliveryId: Schema.String,
-    generation: Schema.String,
-    outcome: Projection.answerOutcome,
-    titles: Schema.optional(Schema.Unknown),
-  }),
-);
 type ResultContext = Partial<Pick<Body.RenderContext, "args" | "isError" | "state">>;
 
 type ToolKind = "blocking" | "async";
@@ -56,7 +45,7 @@ const LISTED_GLYPHS = {
  */
 function questionnaireList(rows: readonly Projection.ReplayedSnapshot[], theme: Theme): Component {
   const entries = Arr.map(rows, (row) => {
-    const state = Projection.questionnaireState(row);
+    const { state } = row;
     const mark = state === undefined ? undefined : LISTED_GLYPHS[state];
     const name = theme.fg("toolOutput", Projection.storedTitlesLabel(row.titles) ?? row.requestId);
     const words = state === undefined || mark?.says ? [] : Arr.map(Projection.stateWords(state), (word) => theme.fg("muted", word));
@@ -81,50 +70,47 @@ const resultRenderer =
       Body.markReported(context);
       if (options.isPartial) {
         const progress = Projection.decodePresentation(result?.details);
-        if (async) return presentationLine(progress, theme);
+        // An await spins only until it knows its presentation; a hidden one already has a resume issue.
+        if (async && progress) return Body.stateLine(theme, [progress === "open" ? "waiting" : progress]);
         const text = progress === "open" ? toolStatusLine(theme, "waiting", "Needs your input") : toolRunningLine(theme);
         return new Text(text, 0, 0);
       }
     }
-    const rows = async ? Projection.decodeAsyncRows(result?.details) : undefined;
-    const states = Projection.questionnaireStates(rows);
-    const only = rows?.length === 1 ? rows[0] : undefined;
+    const { rows, states, only } = async ? Projection.asyncView(result?.details) : {};
     const list = async && (!only || Projection.isStatusList(context.args));
     const outcome = async ? only?.outcome : Projection.decodeOutcome(result?.details);
     const decoded = async ? rows !== undefined : outcome !== undefined;
-    const cancelled = async ? states?.[0] === "cancelled" : outcome?.outcome === "cancelled";
-    const answers = outcome?.outcome === "submitted" && (!async || states?.[0] === "answered") ? outcome.answers : undefined;
+    const state = async ? states?.[0] : outcome?.outcome === "submitted" ? "answered" : outcome?.outcome;
+    const answers = state === "answered" && outcome?.outcome === "submitted" ? outcome.answers : undefined;
     const panel = answers && Body.answerPanel(answers, async ? Projection.titlesOf(only?.titles) : Projection.titlesByKey(context.args), theme);
     const collapsed = () => {
       if (context.isError) return Body.emptyBody();
       if (!decoded || (async && !states)) return new Text(Projection.contentText(result?.content), 0, 0);
-      if (list && states) return listStatus(states, theme);
-      if (cancelled) return Body.cancelledLine(theme);
+      if (list && states) return Body.stateLine(theme, states, true);
+      if (state === "cancelled") return Body.cancelledLine(theme);
       if (panel) {
         // A blocking call names the questions; a control call's heading does not.
-        const state: unknown = context.state;
-        return panel.collapsed(async && state === undefined ? undefined : { state }, !async && Predicate.isObject(state) ? state : undefined);
+        const heading: unknown = context.state;
+        return panel.collapsed(async && heading === undefined ? undefined : { state: heading }, !async && Predicate.isObject(heading) ? heading : undefined);
       }
-      if (states?.[0] === "waiting") return Body.waitingState(Projection.stateWords("waiting"), theme);
-      return states?.[0] === "queued" ? Body.queuedState(Projection.stateWords("queued"), theme) : Body.emptyBody();
+      return Body.stateLine(theme, states ?? []);
     };
     if (!contentOnly && !options.expanded) return collapsed();
-    const content = Body.expandedResult(
-      {
-        raw: Projection.contentText(result?.content),
-        isError: context.isError ?? false,
-        decoded,
-        answers: panel?.full,
-        ...(answers && { answerInHeading: Body.answerInCompactHeading(answers, context) }),
-        listing: rows?.length && list ? questionnaireList(rows, theme) : undefined,
-        facts: rows ? Projection.requestFacts(rows, list) : [],
-        // The call still shows the request until the final result arrives.
-        args: options.isPartial ? undefined : Projection.requestArguments(context.args),
-      },
-      theme,
+    const raw = Projection.contentText(result?.content);
+    const listing = rows?.length && list ? questionnaireList(rows, theme) : undefined;
+    const facts = rows ? Projection.requestFacts(rows, list) : [];
+    // The call shows the request until the final result, then it belongs above the answers.
+    const args = options.isPartial ? undefined : Projection.requestArguments(context.args);
+    const request = Body.requestSection(theme, args, decoded);
+    if (!decoded) return Body.fallback(theme, raw, context.isError, request);
+    const content = Preview.expandedBody(
+      request,
+      answers && panel?.expanded(Body.answerInCompactHeading(answers, context)),
+      listing,
+      Body.detailsSection(theme, facts),
     );
     // A list keeps its counts and a lone cancellation its line; expanded issues state pending work.
-    return !contentOnly && !context.isError && ((list && states) || cancelled) ? Preview.expandedBody(collapsed(), content) : content;
+    return !contentOnly && !context.isError && ((list && states) || state === "cancelled") ? Preview.expandedBody(collapsed(), content) : content;
   };
 
 export const renderAsyncResult = resultRenderer("async");
@@ -144,30 +130,10 @@ export function questionnairePresentation(kind: ToolKind, scheduleAnimation?: Pr
   };
 }
 
-/**
- * A live call's line: an await says where its questionnaire stands, as its compact row does, and spins only until it knows. A hidden one's issue already says
- * so and how to resume it.
- */
-function presentationLine(presentation: PendingPresentation | undefined, theme: Theme): Component {
-  if (presentation === "open") return Body.waitingState(Projection.stateWords("waiting"), theme);
-  if (presentation === "hidden") return Body.emptyBody();
-  if (presentation === "queued") return Body.queuedState(Projection.stateWords("queued"), theme);
-  return new Text(toolRunningLine(theme), 0, 0);
-}
-
-function listStatus(states: readonly Projection.QuestionnaireState[], theme: Theme): Component {
-  if (!states.length) return Body.mutedState(["No questionnaires", "None"], theme);
-  // Hidden and failed questionnaires have their own issues.
-  const counted = Arr.filter(states, (entry) => entry !== "hidden" && entry !== "failed");
-  if (!counted.length) return Body.emptyBody();
-  const line = counted.includes("waiting") ? Body.waitingState : counted.includes("queued") ? Body.queuedState : Body.mutedState;
-  return line(Projection.stateCounts(counted, counted.length < states.length), theme);
-}
-
 /** An async questionnaire's answer message: what happened as its heading, then the answers. A message whose details don't decode keeps its stored text. */
 export const presentAsyncMessage: Preview.CodePreviewMessagePresenter = (input, options, theme) => {
   const message = envelope(input);
-  const delivered = notification(message?.details);
+  const delivered = Projection.notification(message?.details);
   const outcome = delivered?.outcome;
   const titles = Projection.titlesOf(delivered?.titles);
   const raw = Projection.contentText(message?.content);
@@ -179,18 +145,12 @@ export const presentAsyncMessage: Preview.CodePreviewMessagePresenter = (input, 
   // expansion shows. A preview body shows the answers beneath a count.
   const lone = !preview && answers ? Projection.headingAnswer(answers) : undefined;
   const expanded = () =>
-    Body.expandedResult(
-      {
-        raw,
-        isError: false,
-        decoded: delivered !== undefined,
-        answers: panel?.full,
-        // A compact heading carries a lone short answer, so its body leaves it out.
-        answerInHeading: () => lone !== undefined,
-        facts: delivered ? Projection.deliveryFacts(delivered.requestId, delivered.deliveryId) : [],
-      },
-      theme,
-    );
+    delivered
+      ? Preview.expandedBody(
+          panel?.expanded(() => lone !== undefined),
+          Body.detailsSection(theme, Projection.deliveryFacts(delivered.requestId, delivered.deliveryId)),
+        )
+      : Body.fallback(theme, raw);
   // The icon says whether it was answered or cancelled; the heading names the questions.
   const subject = Projection.storedTitlesLabel(delivered?.titles) ?? "questionnaire";
   const presentation = { name: "ask_user_answers", label: "Answers", expanded };
@@ -201,12 +161,7 @@ export const presentAsyncMessage: Preview.CodePreviewMessagePresenter = (input, 
   const cancellation = preview && cancelled;
   return {
     ...presentation,
-    summary: {
-      subject,
-      outcome: cancelled ? "cancelled" : "success",
-      // An answer is a fact about the questions, so it stays even where it is a word the glyph says.
-      ...(lone === undefined ? { counters: answers?.length ? [countLabel(answers.length, "answer")] : [] } : { counters: [lone], subjectState: true }),
-    },
+    summary: { subject, outcome: cancelled ? "cancelled" : "success", ...Projection.answerFacts(answers?.length ?? 0, lone) },
     // The answers' hidden lines, else the request and delivery IDs.
     expandLabel: panel && lone === undefined && (!preview || panel.hidesMore) ? "answers" : "details",
     // The heading names the questions, so a lone answer may leave its title to it.

@@ -4,6 +4,7 @@ import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
+import * as Struct from "effect/Struct";
 import { clipText } from "pi-cosmic-core/display";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { SUBAGENT_EFFORTS } from "../domain/routing.ts";
@@ -126,11 +127,7 @@ const boundedInteger = ({ minimum, maximum }: { minimum: number; maximum: number
 export const SubagentNestingOverridesSchema = Schema.Struct(Rec.map(NESTING_BOUNDS, boundedInteger));
 export type SubagentNestingOverrides = typeof SubagentNestingOverridesSchema.Type;
 
-export interface SubagentNestingPolicy {
-  readonly maxDirectChildren: number;
-  readonly maxDepth: number;
-  readonly maxActiveRuns?: number;
-}
+export type SubagentNestingPolicy = Readonly<{ maxDirectChildren: number; maxDepth: number; maxActiveRuns?: number }>;
 
 export const DEFAULT_SUBAGENT_NESTING_POLICY: SubagentNestingPolicy = Object.freeze({
   maxDirectChildren: 12,
@@ -214,18 +211,6 @@ const ProfileSetInputSchema = Schema.Struct({ profiles: UnknownRecordSchema });
 const decodeProfileSetInput = decodeUnknownOrUndefined(ProfileSetInputSchema, EXACT_FIELDS);
 const SET_KEYS: ReadonlySet<string> = new Set(["profiles"]);
 
-type DecodedBody = Omit<DecodedSubagentConfig, "diagnostics" | "unsupportedVersion">;
-
-const EMPTY_BODY: DecodedBody = Object.freeze({
-  file: Object.freeze({}),
-  invalidProfileSetRoutes: Object.freeze({}),
-  invalidProfileSets: Object.freeze([]),
-  invalidDefaultProfileSet: false,
-  invalidAgents: Object.freeze([]),
-  invalidAgentsContainer: false,
-  invalidWorktreeCreate: Object.freeze([]),
-});
-
 // Set and agent names can be private; identify entries by position in diagnostics.
 const namedEntries = (
   value: FieldValue,
@@ -251,9 +236,9 @@ const namedEntries = (
 
 const decodeProfileSets = (value: FieldValue, path: string, diagnostics: string[]) => {
   const sets = nullPrototypeRecord<SubagentProfileSet>();
-  const invalidProfileSetRoutes: Record<string, ReadonlyArray<Profiles.ProfileId>> = {};
+  const invalidProfileSetRoutes = nullPrototypeRecord<ReadonlyArray<Profiles.ProfileId>>();
   const invalidProfileSets: string[] = [];
-  const valid = namedEntries(value, path, diagnostics, MAX_PROFILE_SETS, isProfileSetName, (name, setPath, raw) => {
+  namedEntries(value, path, diagnostics, MAX_PROFILE_SETS, isProfileSetName, (name, setPath, raw) => {
     const set = decodeProfileSetInput(raw);
     const profilesPath = `${setPath}.profiles`;
     if (!set) {
@@ -275,7 +260,7 @@ const decodeProfileSets = (value: FieldValue, path: string, diagnostics: string[
     sets[name] = { profiles };
     if (invalid.length) invalidProfileSetRoutes[name] = invalid;
   });
-  return { sets: valid ? sets : {}, invalidProfileSetRoutes, invalidProfileSets };
+  return { sets, invalidProfileSetRoutes, invalidProfileSets };
 };
 
 const utf8 = new TextEncoder();
@@ -317,22 +302,10 @@ const decodeCustomAgents = (value: FieldValue, path: string, diagnostics: string
     if (cut) diagnostics.push(`${entryPath}.description`);
     agents[name] = cut ? { ...agent, description: clipText(agent.description, Agents.MAX_CUSTOM_AGENT_DESCRIPTION_CHARS) } : agent;
   });
-  return { agents: valid ? agents : {}, invalidAgents, containerInvalid: !valid };
+  return { agents, invalidAgents, containerInvalid: !valid };
 };
 
 export const isSupportedConfigVersion = Schema.is(Schema.Literal(SUBAGENT_CONFIG_VERSION));
-
-const ROOT_KEYS: ReadonlySet<string> = new Set([
-  "version",
-  "defaultProfileSet",
-  "profileSets",
-  "nesting",
-  "writerWorkspaceMode",
-  "delegation",
-  "sessionHost",
-  "hooks",
-  "agents",
-]);
 
 const NESTING_KEYS: ReadonlySet<string> = new Set(NESTING_FIELDS);
 
@@ -359,67 +332,62 @@ export const decodeDocumentNesting = (value: FieldValue, path: string, diagnosti
   return Rec.size<string, unknown>(nesting) > 0 ? Object.freeze(nesting) : undefined;
 };
 
-const decodeHookCommand = decodeUnknownOrUndefined(WorktreeHookCommandSchema);
-const HOOK_KEYS: ReadonlySet<string> = new Set(["command", "timeout"]);
+const decodeHook = Fn.flow(
+  decodeUnknownRecord,
+  decodeUnknownOrUndefined(Schema.Struct({ command: WorktreeHookCommandSchema, timeout: Schema.optionalKey(Schema.Finite) }), EXACT_FIELDS),
+);
 const HOOK_EVENT_KEYS: ReadonlySet<string> = new Set(WORKTREE_HOOK_EVENTS);
-
-/** A hook without a valid command or timeout, or with keys it doesn't understand, is invalid. */
-const decodeWorktreeHook = (value: FieldValue, path: string, diagnostics: string[]): WorktreeHook | undefined => {
-  const record = decodeUnknownRecord(value);
-  const command = record && decodeHookCommand(record.command);
-  if (!record || !command || !hasOnlyKeys(record, HOOK_KEYS)) return undefined;
-  if (!Rec.has(record, "timeout")) return Object.freeze({ command: Object.freeze([...command]) });
-  const timeout = flooredInBounds(record.timeout, 1, MAX_WORKTREE_HOOK_TIMEOUT_SECONDS, `${path}.timeout`, diagnostics);
-  return timeout === undefined ? undefined : Object.freeze({ command: Object.freeze([...command]), timeout });
-};
-
-const decodeWorktreeHookList = (value: FieldValue, path: string, diagnostics: string[]) => {
-  const list = decodeUnknownList(value);
-  if (!list || list.length > MAX_WORKTREE_HOOKS_PER_EVENT) {
-    const invalid = list ? `${path}[${MAX_WORKTREE_HOOKS_PER_EVENT}+]` : path;
-    diagnostics.push(invalid);
-    return { hooks: [], invalid: [invalid] };
-  }
-  const invalid: string[] = [];
-  const hooks = Arr.flatMap(list, (entry, index) => {
-    const entryPath = `${path}[${index}]`;
-    const hook = decodeWorktreeHook(entry, entryPath, diagnostics);
-    if (hook) return [hook];
-    diagnostics.push(entryPath);
-    invalid.push(entryPath);
-    return [];
-  });
-  return { hooks: Object.freeze(hooks), invalid };
-};
-
-interface DecodedWorktreeHooks {
-  readonly hooks?: WorktreeHooks | undefined;
-  readonly invalidCreate: ReadonlyArray<string>;
-}
 
 /**
  * WorktreeRemove is best effort, so an invalid hook is dropped and the rest run. WorktreeCreate is sequential setup a writer depends on, so any invalid
  * declaration, including a malformed `hooks` value that could have held it, blocks setup instead of skipping a step.
  */
-const decodeWorktreeHooks = (value: FieldValue, path: string, diagnostics: string[]): DecodedWorktreeHooks => {
+const decodeWorktreeHooks = (value: FieldValue, path: string, diagnostics: string[]) => {
   const record = decodeUnknownRecord(value);
-  if (!record) {
-    diagnostics.push(path);
-    return { invalidCreate: [path] };
-  }
-  if (!hasOnlyKeys(record, HOOK_EVENT_KEYS)) diagnostics.push(`${path}.<unknown>`);
   const hooks: { -readonly [Event in WorktreeHookEvent]?: ReadonlyArray<WorktreeHook> } = {};
-  let invalidCreate: ReadonlyArray<string> = [];
+  const invalidCreate: string[] = [];
+  const reject = (at: string, event: WorktreeHookEvent = "WorktreeCreate") => {
+    diagnostics.push(at);
+    if (event === "WorktreeCreate") invalidCreate.push(at);
+  };
+  if (!record) reject(path);
+  else if (!hasOnlyKeys(record, HOOK_EVENT_KEYS)) diagnostics.push(`${path}.<unknown>`);
   for (const event of WORKTREE_HOOK_EVENTS) {
-    if (!Rec.has(record, event)) continue;
-    const list = decodeWorktreeHookList(record[event], `${path}.${event}`, diagnostics);
-    if (event === "WorktreeCreate") invalidCreate = list.invalid;
-    if (list.hooks.length > 0) hooks[event] = list.hooks;
+    if (!record || !Rec.has(record, event)) continue;
+    const list = decodeUnknownList(record[event]);
+    const at = `${path}.${event}`;
+    if (!list || list.length > MAX_WORKTREE_HOOKS_PER_EVENT) {
+      reject(list ? `${at}[${MAX_WORKTREE_HOOKS_PER_EVENT}+]` : at, event);
+      continue;
+    }
+    const valid: WorktreeHook[] = [];
+    Arr.forEach(list, (entry, index) => {
+      const hook = decodeHook(entry);
+      const key = `${at}[${index}]`;
+      if (!hook) return reject(key, event);
+      const command = Object.freeze([...hook.command]);
+      if (hook.timeout === undefined) valid.push(Object.freeze({ command }));
+      else {
+        const timeout = flooredInBounds(hook.timeout, 1, MAX_WORKTREE_HOOK_TIMEOUT_SECONDS, `${key}.timeout`, diagnostics);
+        if (timeout === undefined) return reject(key, event);
+        valid.push(Object.freeze({ command, timeout }));
+      }
+    });
+    if (valid.length) hooks[event] = Object.freeze(valid);
   }
-  return { ...(Rec.size<string, unknown>(hooks) > 0 && { hooks: Object.freeze(hooks) }), invalidCreate };
+  return { hooks: Rec.size<string, unknown>(hooks) ? Object.freeze(hooks) : undefined, invalidCreate };
 };
 
-const decodeCurrentBody = (root: UnknownRecord, scope: string, diagnostics: string[]): DecodedBody => {
+type FileFields = { -readonly [K in keyof SubagentConfigFile]: SubagentConfigFile[K] };
+
+const decodeConfigRoot = (input: UnknownRecord | undefined, scope: string): DecodedSubagentConfig => {
+  const diagnostics: string[] = [];
+  if (!input) diagnostics.push(scope);
+  const version = isSupportedConfigVersion(input?.version) ? input.version : undefined;
+  const unsupportedVersion = version === undefined;
+  if (unsupportedVersion) diagnostics.push(`${scope}.version`);
+  // Never interpret fields from a document using a different route contract.
+  const root: UnknownRecord = !input || unsupportedVersion ? {} : input;
   const field = <T>(key: keyof SubagentConfigFile, decode: (value: FieldValue, path: string, diagnostics: string[]) => T) =>
     Rec.has(root, key) ? decode(root[key], `${scope}.${key}`, diagnostics) : undefined;
   const choice = <T>(key: keyof SubagentConfigFile, valid: (value: FieldValue) => value is T, fallback?: T) =>
@@ -437,53 +405,34 @@ const decodeCurrentBody = (root: UnknownRecord, scope: string, diagnostics: stri
   const decoded = field("profileSets", decodeProfileSets);
   const agents = field("agents", decodeCustomAgents);
   const defaultProfileSet = choice("defaultProfileSet", (value): value is string => Predicate.isString(value) && isProfileSetName(value));
-  const invalidDefaultProfileSet = Rec.has(root, "defaultProfileSet") && defaultProfileSet === undefined;
-  return {
-    file: {
-      ...(decoded && Rec.size(decoded.sets) > 0 && { profileSets: decoded.sets }),
-      ...(defaultProfileSet !== undefined && { defaultProfileSet }),
-      ...(nesting !== undefined && { nesting }),
-      ...(writerWorkspaceMode !== undefined && { writerWorkspaceMode }),
-      ...(delegation !== undefined && { delegation }),
-      ...(sessionHost !== undefined && { sessionHost }),
-      ...(hooks?.hooks !== undefined && { hooks: hooks.hooks }),
-      ...(agents && Rec.size(agents.agents) > 0 && { agents: agents.agents }),
-    },
-    invalidProfileSetRoutes: decoded?.invalidProfileSetRoutes ?? {},
-    invalidProfileSets: decoded?.invalidProfileSets ?? [],
-    invalidDefaultProfileSet,
-    invalidAgents: agents?.invalidAgents ?? [],
-    invalidAgentsContainer: agents?.containerInvalid ?? false,
-    invalidWorktreeCreate: hooks?.invalidCreate ?? [],
+  const profileSets = decoded && Rec.size(decoded.sets) ? decoded.sets : undefined;
+  const invalidDefaultProfileSet = Rec.has(root, "defaultProfileSet") && (!defaultProfileSet || !profileSets || !Rec.has(profileSets, defaultProfileSet));
+  if (defaultProfileSet && invalidDefaultProfileSet) diagnostics.push(`${scope}.defaultProfileSet`);
+  const file: FileFields = {
+    version,
+    profileSets,
+    defaultProfileSet,
+    nesting,
+    writerWorkspaceMode,
+    delegation,
+    sessionHost,
+    hooks: hooks?.hooks,
+    agents: agents && Rec.size(agents.agents) ? agents.agents : undefined,
   };
-};
-
-const declaresMissingDefault = (file: SubagentConfigFile): boolean => {
-  const defaultName = file.defaultProfileSet;
-  return defaultName !== undefined && !(file.profileSets && Rec.has(file.profileSets, defaultName));
-};
-
-const decodeConfigRoot = (decodedRoot: UnknownRecord | undefined, scope: string): DecodedSubagentConfig => {
-  const diagnostics: string[] = [];
-  const root: UnknownRecord = decodedRoot ?? {};
-  if (!decodedRoot) diagnostics.push(scope);
-  const version = isSupportedConfigVersion(root.version) ? root.version : undefined;
-  if (!hasOnlyKeys(root, ROOT_KEYS)) diagnostics.push(`${scope}.<unknown>`);
-
-  const body = version === undefined ? EMPTY_BODY : decodeCurrentBody(root, scope, diagnostics);
-  const file: SubagentConfigFile = { ...(version !== undefined && { version }), ...body.file };
-
-  const missingDefault = declaresMissingDefault(file);
-  if (missingDefault) diagnostics.push(`${scope}.defaultProfileSet`);
-  const unsupportedVersion = version === undefined;
-  if (unsupportedVersion) diagnostics.push(`${scope}.version`);
-
+  // The complete projection is also the list of recognized document keys.
+  const keys = Struct.keys(file);
+  if (input && !hasOnlyKeys(input, new Set(keys))) diagnostics.unshift(`${scope}.<unknown>`);
+  for (const key of keys) if (file[key] === undefined) delete file[key];
+  const emptyList = (): ReadonlyArray<string> => (unsupportedVersion ? Object.freeze([]) : []);
   return {
-    ...body,
     file,
+    invalidProfileSetRoutes: decoded?.invalidProfileSetRoutes ?? nullPrototypeRecord(),
+    invalidProfileSets: decoded?.invalidProfileSets ?? emptyList(),
+    invalidDefaultProfileSet,
+    invalidAgents: agents?.invalidAgents ?? emptyList(),
+    invalidAgentsContainer: agents?.containerInvalid ?? false,
+    invalidWorktreeCreate: hooks?.invalidCreate ?? emptyList(),
     diagnostics: [...new Set(diagnostics)],
-    invalidProfileSetRoutes: Object.assign(nullPrototypeRecord<ReadonlyArray<Profiles.ProfileId>>(), body.invalidProfileSetRoutes),
-    invalidDefaultProfileSet: body.invalidDefaultProfileSet || missingDefault,
     unsupportedVersion,
   };
 };

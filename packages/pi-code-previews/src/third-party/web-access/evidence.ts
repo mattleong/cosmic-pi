@@ -104,10 +104,7 @@ export function webAccessArgumentReference(args: HostContainer | undefined): str
 
 export type WebAccessDetails = typeof Details.Type;
 
-interface WebAccessEvidence {
-  readonly details: WebAccessDetails;
-  readonly researchErrors: number;
-}
+type WebAccessEvidence = Readonly<{ details: WebAccessDetails; researchErrors: number }>;
 
 function artifactResearchErrors(value: HostContainer | undefined): number | undefined {
   if (!Predicate.isObject(value)) return undefined;

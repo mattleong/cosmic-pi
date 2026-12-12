@@ -6,13 +6,7 @@ import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import {
-  CodePreviewSchedulerService,
-  type CodePreviewSchedulerServiceContract,
-  type CodePreviewSettings,
-  loadCodePreviewSettings,
-  registerCodePreviewReplay,
-} from "pi-code-previews";
+import { CodePreviewSchedulerService, type CodePreviewSettings, loadCodePreviewSettings, registerCodePreviewReplay } from "pi-code-previews";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
 import { captureSessionHost, invokeHostCallback, isProjectTrusted, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { makePiManagedRuntime } from "pi-cosmic-core/runtime";
@@ -37,17 +31,16 @@ import { subagentProjectionBridge } from "../boundary/host-ui.ts";
 import type { SessionProfileRestoreResets } from "../profiles/session-overrides.ts";
 import { STARTUP_PROFILE_SET_FLAG } from "../config/startup-profile-set.ts";
 import { subagentApplicationLayer, type SubagentApplication, type SubagentRuntimeError } from "../layer.ts";
-import type { SubagentProjection } from "../run/model.ts";
 import { invalidRequest, userFailureText } from "../run/errors.ts";
 import { SubagentProfileService } from "../profiles/service.ts";
 import { SubagentService, type SubagentServiceContract } from "../run/service.ts";
 import { CONTACT_PARENT_TOOL_NAME, ROOT_TOOL_NAMES, SUBAGENT_TOOL_NAME } from "../run/tool-policy.ts";
 import { contactParentToolRenderers } from "../tools/render-parent.ts";
 import { executeAgentActionEffect } from "../tools/execute-agents.ts";
-import { executeSubagentActionEffect, type SubagentToolRuntime } from "../tools/execute.ts";
+import { executeSubagentActionEffect } from "../tools/execute.ts";
 import { decodeAgentProxyRequest, decodeSubagentProxyParent, decodeSubagentProxyRequest } from "../tools/proxy-protocol.ts";
 import { registerSubagentTools } from "../tools/subagent.ts";
-import { registerApplicationCommands } from "./commands.ts";
+import { registerApplicationCommands, type CommandActivation } from "./commands.ts";
 import { orphanSweepNotice, registerSubagentMessageRenderers, subagentMessageRenderer } from "./messages.ts";
 import { createProfileOverrideHandoff } from "./profile-override-handoff.ts";
 import { profileReloadHandoff, profileReloadSessionKey, sessionRestoreNotice, type ProfileReloadCapture } from "./profile-reload-handoff.ts";
@@ -65,22 +58,11 @@ const LIVE_APPLICATION_BOUNDARIES: SubagentApplicationBoundaries = { loadSetting
 
 type ActivationTrigger = "start" | "reload" | "tree";
 
-interface CapturedActivation {
-  readonly ctx: ExtensionContext;
-  readonly cwd: string;
+interface CapturedActivation extends CommandActivation {
   readonly projectTrusted: boolean;
-  readonly agentDirectory: string;
   readonly trigger: ActivationTrigger;
-  readonly sessionKey?: string | undefined;
   /** `--subagents-profile-set`, read for start and reload activations; /tree keeps its setup. */
   readonly startupProfileSet?: string | undefined;
-}
-
-interface PreparedActivation {
-  readonly scheduler: CodePreviewSchedulerServiceContract;
-  readonly projection: SubagentProjection;
-  readonly agents: SubagentToolRuntime["agents"];
-  readonly toolPresentation: SubagentToolRuntime["toolPresentation"];
 }
 
 const deactivateSubagentTools = (pi: ExtensionAPI, keep?: ReadonlySet<string>) =>
@@ -211,12 +193,21 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
     }
   };
 
+  const startup = Effect.fn("SubagentsExtension.startup")(function* (activation: CapturedActivation) {
+    yield* bestEffortHostBootstrap("pi-subagents.preview-settings", (signal) => boundaries.loadSettings(activation.cwd, activation.projectTrusted, signal));
+    const projection = yield* SubagentService.use((service) => service.projection);
+    const scheduler = yield* CodePreviewSchedulerService;
+    // The start schema lists the agents this activation's configuration declares.
+    const profiles = yield* SubagentProfileService.use((service) => service.capture);
+    return { scheduler, projection, agents: profiles.effectiveConfig.agents, toolPresentation: bridge.bindToolPresentation() };
+  });
+
   const slot: PiSessionRuntimeSlot<CapturedActivation, SubagentApplication, SubagentRuntimeError> = makePiSessionRuntimeSlot<
     CapturedActivation,
     SubagentApplication,
     never,
     SubagentRuntimeError,
-    PreparedActivation
+    Effect.Success<ReturnType<typeof startup>>
   >({
     makeRuntime: (activation) => {
       const ownsActivation = slot.captureAuthority();
@@ -226,21 +217,22 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
       if (activation.trigger === "reload") pendingRestore = activation.sessionKey ? profileReloadHandoff.capture(activation.sessionKey) : undefined;
       const restore = pendingRestore;
       const sessionBaseConfig = profileOverrideHandoff.captureBaseConfig();
+      const { ctx, cwd, projectTrusted, agentDirectory, sessionKey, startupProfileSet } = activation;
       let worktreeSeen = false;
       const layer = subagentApplicationLayer({
         rexHost,
-        sessionKey: activation.sessionKey,
+        sessionKey,
         sweepPrivateState: activation.trigger === "start",
-        cwd: activation.cwd,
-        agentDirectory: activation.agentDirectory,
-        projectTrusted: activation.projectTrusted,
+        cwd,
+        agentDirectory,
+        projectTrusted,
         ...(sessionBaseConfig && { sessionBaseConfig }),
         initialSessionOverrides: profileOverrideHandoff.capture(),
         restoredSession: restore?.restore,
         reportRestoreResets: (resets) => {
           if (ownsActivation()) unannouncedResets = resets;
         },
-        startupProfileSet: activation.startupProfileSet,
+        startupProfileSet,
         reportStartupProfileSetIssue: (issue) => {
           if (ownsActivation()) unannouncedStartupIssue = issue;
         },
@@ -259,15 +251,15 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
             activateSubagentTools(pi);
           }
         },
-        restoredSessionUsage: restoreSessionUsage(activation.ctx),
+        restoredSessionUsage: restoreSessionUsage(ctx),
         // Not gated on activation authority: runs closed while this runtime is replaced still
         // spent their usage in this session.
-        recordSessionUsage: sessionUsageRecorder(pi, activation.ctx),
+        recordSessionUsage: sessionUsageRecorder(pi, ctx),
         notify: (notification) => (isLive() ? notify(notification) : { deliveredCompletionKeys: [], actionAccepted: false }),
         recordQuestionAnswer: (questionId) => {
           if (isLive()) answers.record(questionId);
         },
-        agentMain: agentMainCapabilities(pi, { wake, session: () => (isLive() ? activation.ctx : undefined) }),
+        agentMain: agentMainCapabilities(pi, { wake, session: () => (isLive() ? ctx : undefined) }),
         proxyHandler: Effect.fn("SubagentsExtension.proxyHandler")(function* (service, callerRunId, request) {
           if (!isLive()) return yield* invalidRequest("proxy_caller_disconnected", "The subagent session was replaced.");
           // The authenticated channel names the caller; agent payloads carry no identity.
@@ -283,28 +275,15 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
           const input = yield* Effect.fromResult(decodeSubagentProxyRequest(decoded.request));
           const caller = yield* callerRun(service, callerRunId);
           if (!caller) return yield* invalidRequest("parent_run_not_found", "The authenticated caller is no longer registered.");
-          return yield* executeSubagentActionEffect(
-            pi,
-            { cwd: caller.cwd, projectTrusted: activation.projectTrusted, ...(parent && { parentContext: parent.parentContext }) },
-            input,
-            undefined,
-            activation.ctx,
-            callerRunId,
-            undefined,
-            false,
-          ).pipe(Effect.provideService(SubagentService, service));
+          const environment = { cwd: caller.cwd, projectTrusted, ...(parent && { parentContext: parent.parentContext }) };
+          return yield* executeSubagentActionEffect(pi, environment, input, undefined, ctx, callerRunId, undefined, false).pipe(
+            Effect.provideService(SubagentService, service),
+          );
         }),
       });
-      return makePiManagedRuntime(pi, layer, { agentDirectory: () => activation.agentDirectory, packageName: "pi-subagents" });
+      return makePiManagedRuntime(pi, layer, { agentDirectory: () => agentDirectory, packageName: "pi-subagents" });
     },
-    startup: Effect.fn("SubagentsExtension.startup")(function* (activation) {
-      yield* bestEffortHostBootstrap("pi-subagents.preview-settings", (signal) => boundaries.loadSettings(activation.cwd, activation.projectTrusted, signal));
-      const projection = yield* SubagentService.use((service) => service.projection);
-      const scheduler = yield* CodePreviewSchedulerService;
-      // The start schema lists the agents this activation's configuration declares.
-      const profiles = yield* SubagentProfileService.use((service) => service.capture);
-      return { scheduler, projection, agents: profiles.effectiveConfig.agents, toolPresentation: bridge.bindToolPresentation() };
-    }),
+    startup,
     onActivated: (activation, token, prepared) => {
       if (!slot.isCurrent(token)) return;
       const owns = () => slot.isCurrent(token);
@@ -446,7 +425,7 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
     run: slot.run,
     current: () => currentActivation,
     captureAuthority: slot.captureAuthority,
-    isActive: () => slot.isActive(),
+    isActive: slot.isActive,
   });
 
   const resetHandoff = () => {
@@ -476,8 +455,7 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
       // session replacement and reload.
       ...(!tree && { startupProfileSet: startupProfileSetFlag(pi) }),
     };
-    const start = () => slot.start(activation, captured.signal);
-    return transition(tree, start).then(Fn.constVoid);
+    return transition(tree, () => slot.start(activation, captured.signal)).then(Fn.constVoid);
   };
 
   pi.on("session_start", (event, ctx) => {
@@ -495,8 +473,7 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
   });
 
   pi.on("turn_end", () => {
-    if (!currentActivation) return;
-    bridge.setContext(currentActivation.ctx);
+    if (currentActivation) bridge.setContext(currentActivation.ctx);
   });
 
   // Reloading or leaving the session stops every run, so first append pending reports without a

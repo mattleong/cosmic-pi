@@ -46,10 +46,7 @@ interface Value {
   readonly complete: boolean;
   readonly scalar?: NativeArgumentScalar;
 }
-interface Redaction {
-  readonly start: number;
-  readonly end: number;
-}
+type Redaction = Readonly<{ start: number; end: number }>;
 
 const unfinished = (): Value => ({ complete: false });
 const whitespace = (value: string | undefined) => value === " " || value === "\n" || value === "\r" || value === "\t";

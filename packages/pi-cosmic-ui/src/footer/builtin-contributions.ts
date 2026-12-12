@@ -5,7 +5,7 @@ import type { ResolvedCosmicUiConfig } from "../config/schema.ts";
 import { abbreviateHomePath } from "pi-cosmic-core/platform/paths";
 import { formatTokens, formatCost } from "pi-cosmic-core/display";
 import type { CosmicFooterColor, CosmicFooterStatusContribution, CosmicFooterTextContribution } from "../protocol/protocol.ts";
-import { contributionOrder, type FooterRenderEntry } from "./contributions.ts";
+import { contributionOrder, gitCounterText, type FooterRenderEntry } from "./contributions.ts";
 import { gitCounters, type FooterGitStatus } from "./git.ts";
 import type { FooterHostProjection } from "../boundary/host-footer-projection.ts";
 import type { FooterTotals } from "../boundary/host-usage.ts";
@@ -85,13 +85,7 @@ export function builtinContributions(
   }
   if (gitStatus) {
     const counters = gitCounters(gitStatus);
-    if (counters.length) {
-      const text = Arr.join(
-        Arr.map(counters, (counter) => counter.text),
-        " ",
-      );
-      add("git", text, "identity", 80, 300, { gitCounters: counters, align: "right" });
-    }
+    if (counters.length) add("git", gitCounterText(counters), "identity", 80, 300, { gitCounters: counters, align: "right" });
     // Count summaries use the Unicode minus; ASCII `-` stays a diff line prefix.
     const { linesAdded, linesRemoved } = gitStatus;
     const changes = [];

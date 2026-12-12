@@ -1,24 +1,18 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Order from "effect/Order";
-import { addGroupSummaries, emptyGroupSummary, summarizeGroup, type GroupSummary } from "./group-summary.ts";
+import { addGroupSummaries, emptyGroupSummary, rowSummary, type GroupSummary } from "./group-summary.ts";
 import { isFinished, ownershipIndex, type ActivityRow } from "./model.ts";
 import type { ActivitySection } from "./view-protocol.ts";
 
 type Section = ActivitySection | "attention";
-interface PresentationBase {
-  readonly id: string;
-  readonly title: string;
-  readonly section: Section;
-  readonly parentId: string | undefined;
+type PresentationBase = Readonly<Pick<Node, "id" | "title" | "section" | "parentId" | "history" | "summary">> & {
   readonly depth: number;
   readonly continuations: readonly boolean[];
   readonly children: number;
   readonly expanded: boolean;
-  readonly history: boolean;
-  readonly summary: GroupSummary;
   readonly breadcrumbs: readonly string[];
-}
+};
 export type GroupedActivityRow = PresentationBase &
   (
     | { readonly type: "section" }
@@ -33,32 +27,32 @@ export const groupedActivitySource = (entry: GroupedActivityRow | undefined): Ac
 
 export const activitySectionId = (section: Section): string => `section:${section}`;
 
-interface NodeState {
+interface Node {
   readonly id: string;
   readonly title: string;
   readonly children: Node[];
+  readonly row?: ActivityRow;
   section: Section;
   parentId: string | undefined;
   summary: GroupSummary;
   history: boolean;
   matched: boolean;
 }
-type SectionNode = NodeState & { readonly type: "section" };
-type RowNode = NodeState & { readonly type: "member"; readonly row: ActivityRow };
-type Node = SectionNode | RowNode;
 
 const ROOT_SECTIONS = { agent: "subagents", command: "tasks", question: "attention" } as const satisfies Record<ActivityRow["kind"], Section>;
-const blankNode = (id: string, title: string): NodeState => ({
+const branch = (id: string, title: string, section: Section, row?: ActivityRow): Node => ({
   id,
   title,
+  section,
+  ...(row && { row }),
   children: [],
-  section: "attention",
   parentId: undefined,
   matched: false,
   summary: emptyGroupSummary,
   history: false,
 });
-const sectionNode = (section: Section, title: string): SectionNode => ({ ...blankNode(activitySectionId(section), title), type: "section", section });
+const sectionNode = (section: Section, title: string) => branch(activitySectionId(section), title, section);
+
 interface GroupedActivityTreeOptions {
   readonly collapsed?: ReadonlySet<string>;
   readonly expandedHistory?: ReadonlySet<string>;
@@ -80,16 +74,16 @@ function buildNodes(rows: readonly ActivityRow[], parents: ReadonlyMap<string, s
     // Only failures still need inspection after a standalone question settles. Exclude the
     // others from the section's counts as well as its list.
     if (row.kind === "question" && !parents.has(row.key) && (row.status === "done" || row.status === "cancelled")) continue;
-    nodes.set(row.key, { ...blankNode(row.key, row.title), type: "member", row });
+    nodes.set(row.key, branch(row.key, row.title, "attention", row));
   }
   for (const row of rows) {
     const node = nodes.get(row.key);
     if (!node) continue;
     const parent = parents.get(row.key);
-    const branch = parent ? nodes.get(parent) : byName[ROOT_SECTIONS[row.kind]];
-    if (!branch) continue;
-    node.parentId = branch.id;
-    branch.children.push(node);
+    const owner = parent ? nodes.get(parent) : byName[ROOT_SECTIONS[row.kind]];
+    if (!owner) continue;
+    node.parentId = owner.id;
+    owner.children.push(node);
   }
   return { sections: ordered, nodes };
 }
@@ -100,8 +94,8 @@ export function groupedActivityTree(rows: readonly ActivityRow[], options: Group
   // Classify finished branches from the unfiltered totals. A match also keeps all its owners.
   const complete = (node: Node, section: Section): GroupSummary => {
     node.section = section;
-    const row = node.type === "member" ? node.row : undefined;
-    let total = row ? summarizeGroup([row]) : emptyGroupSummary;
+    const { row } = node;
+    let total = row ? rowSummary(row) : emptyGroupSummary;
     node.summary = total;
     for (const child of node.children) {
       total = addGroupSummaries(total, complete(child, section));
@@ -119,32 +113,29 @@ export function groupedActivityTree(rows: readonly ActivityRow[], options: Group
   const focused = options.focus ? nodes.get(options.focus) : undefined;
   // `Subagents` and `Tasks` name their rows' kind; `Attention` doesn't, and a focused subtree is
   // drawn without its section heading.
-  const kindSection = (node: RowNode) => focused === undefined && node.row.kind !== "question" && node.section === ROOT_SECTIONS[node.row.kind];
+  const kindSection = (row: ActivityRow, section: Section) => !focused && row.kind !== "question" && section === ROOT_SECTIONS[row.kind];
   const visit = (node: Node, continuations: readonly boolean[], breadcrumbs: readonly string[]) => {
     if (!visible(node)) return;
     const children = Arr.filter(node.children, visible);
-    if (node.type === "section" && !children.length) return;
-    const expanded =
-      children.length > 0 && !options.collapsed?.has(node.id) && (!node.history || matches !== undefined || options.expandedHistory?.has(node.id) === true);
-    const base: PresentationBase = {
-      id: node.id,
-      title: node.title,
-      section: node.section,
-      parentId: node.parentId,
+    const { row, section, id, title, parentId, history, summary } = node;
+    if (!row && !children.length) return;
+    const expanded = children.length > 0 && !options.collapsed?.has(id) && (!history || matches !== undefined || options.expandedHistory?.has(id) === true);
+    const base = {
+      id,
+      title,
+      section,
+      parentId,
       depth: continuations.length,
       continuations,
       children: children.length,
       expanded,
-      history: node.history,
-      summary: node.summary,
-      breadcrumbs: [...breadcrumbs, node.title],
+      history,
+      summary,
+      breadcrumbs: [...breadcrumbs, title],
     };
-    result.push(node.type === "section" ? { ...base, type: "section" } : { ...base, type: "member", row: node.row, kindSection: kindSection(node) });
+    result.push(row ? { ...base, type: "member", row, kindSection: kindSection(row, section) } : { ...base, type: "section" });
     if (!expanded) return;
-    const ordered = Arr.sort(
-      children,
-      Order.mapInput(Order.Boolean, (child: Node) => child.history),
-    );
+    const ordered = Arr.sortWith(children, (child) => child.history, Order.Boolean);
     Arr.forEach(ordered, (child, index) => visit(child, [...continuations, index < ordered.length - 1], base.breadcrumbs));
   };
   if (focused) visit(focused, [], []);

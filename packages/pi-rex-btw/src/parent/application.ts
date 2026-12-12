@@ -18,11 +18,7 @@ export const ORIENTATION = {
   blind: "BTW · the parent wasn't saved, so this can't see it",
 } as const;
 
-interface ParentRuntimeInput {
-  readonly parent: ParentReference;
-  readonly cwd: string;
-  readonly projectTrusted: boolean;
-}
+type ParentRuntimeInput = Readonly<{ parent: ParentReference; cwd: string; projectTrusted: boolean }>;
 
 export interface ParentConversationBoundaries {
   readonly loadSettings: (cwd: string, projectTrusted: boolean, signal: AbortSignal) => PromiseLike<CodePreviewSettings | void>;

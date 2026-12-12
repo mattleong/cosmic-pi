@@ -16,18 +16,30 @@ export const ACTIVITY_DISCOVER = "cosmic-ui:activity:discover:v1";
 export const ACTIVITY_HOST = "cosmic-ui:activity:host:v1";
 
 const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(ACTIVITY_LIMITS.id));
-const Text = Schema.String.check(Schema.isMaxLength(ACTIVITY_LIMITS.text));
+const boundedText = (limit: number) => Schema.String.check(Schema.isMaxLength(limit));
+const Text = boundedText(ACTIVITY_LIMITS.text);
+const Action = Schema.Struct({
+  id: Id,
+  label: Text,
+  confirmation: Schema.optional(Text),
+  handoff: Schema.optional(Schema.Boolean),
+  /**
+   * `section`: the action acts on the item's whole section, such as clearing every finished task. Activity offers it on the section heading rather than among
+   * the row's own actions.
+   */
+  scope: Schema.optional(Schema.Literal("section")),
+});
 const Timestamp = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 export const ActivityStartingSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(ACTIVITY_LIMITS.starting));
 const ActivityFields = {
   id: Id,
   kind: Schema.Literals(["agent", "command", "question"]),
-  title: Schema.String.check(Schema.isMaxLength(ACTIVITY_LIMITS.title)),
-  profile: Schema.optional(Schema.String.check(Schema.isMaxLength(ACTIVITY_LIMITS.profile))),
+  title: boundedText(ACTIVITY_LIMITS.title),
+  profile: Schema.optional(boundedText(ACTIVITY_LIMITS.profile)),
   /** The model an agent runs on, as `provider/model`; live rows keep it beside the profile. */
-  model: Schema.optional(Schema.String.check(Schema.isMaxLength(ACTIVITY_LIMITS.model))),
+  model: Schema.optional(boundedText(ACTIVITY_LIMITS.model)),
   /** What qualifies `model` when there is room, such as effort, fast mode, or a fallback. */
-  modelDetail: Schema.optional(Schema.String.check(Schema.isMaxLength(ACTIVITY_LIMITS.model))),
+  modelDetail: Schema.optional(boundedText(ACTIVITY_LIMITS.model)),
   awaited: Schema.optional(Schema.Boolean),
   revision: Id,
   startedAt: Schema.optional(Timestamp),
@@ -35,41 +47,23 @@ const ActivityFields = {
   updatedAt: Schema.optional(Timestamp),
   parent: Schema.optional(Schema.Struct({ providerId: Id, itemId: Id })),
   summary: Schema.optional(Text),
-  detail: Schema.optional(Schema.String.check(Schema.isMaxLength(ACTIVITY_LIMITS.detail))),
-  actions: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        id: Id,
-        label: Text,
-        confirmation: Schema.optional(Text),
-        handoff: Schema.optional(Schema.Boolean),
-        /**
-         * `section`: the action acts on the item's whole section, such as clearing every finished task. Activity offers it on the section heading rather than
-         * among the row's own actions.
-         */
-        scope: Schema.optional(Schema.Literal("section")),
-      }),
-    ).check(Schema.isMaxLength(ACTIVITY_LIMITS.actions)),
-  ),
+  detail: Schema.optional(boundedText(ACTIVITY_LIMITS.detail)),
+  actions: Schema.optional(Schema.Array(Action).check(Schema.isMaxLength(ACTIVITY_LIMITS.actions))),
 };
+const absent = Schema.optional(Schema.Never);
 const ActivityItemSchema = Schema.Union([
-  Schema.Struct({
-    ...ActivityFields,
-    status: Schema.Literal("needs-input"),
-    inputTarget: Schema.Literals(["user", "parent"]),
-    blockedReason: Schema.optional(Schema.Never),
-  }),
+  Schema.Struct({ ...ActivityFields, status: Schema.Literal("needs-input"), inputTarget: Schema.Literals(["user", "parent"]), blockedReason: absent }),
   Schema.Struct({
     ...ActivityFields,
     status: Schema.Literal("blocked"),
-    inputTarget: Schema.optional(Schema.Never),
+    inputTarget: absent,
     blockedReason: Schema.optional(Schema.Literals(["parent-review", "file-access-review", "file-access", "write-containment"])),
   }),
   Schema.Struct({
     ...ActivityFields,
     status: Schema.Literals(["pending", "running", "paused", "stopping", "done", "failed", "cancelled"]),
-    inputTarget: Schema.optional(Schema.Never),
-    blockedReason: Schema.optional(Schema.Never),
+    inputTarget: absent,
+    blockedReason: absent,
   }),
 ]);
 export type ActivityItem = typeof ActivityItemSchema.Type;
@@ -121,7 +115,7 @@ export interface ActivityProviderRegistration {
   isAvailable(): boolean;
 }
 export const ActivityEnvelopeSchema = Schema.Struct({
-  version: Schema.Literal(1),
+  version: Schema.Literal(ACTIVITY_VERSION),
   sessionId: Schema.String,
   providerId: Id,
   operation: Schema.Literals(["register", "publish", "revoke"]),
@@ -140,7 +134,12 @@ type PublishedActivityEnvelope = Omit<ActivityEnvelope, "invoke" | "getDetail" |
   readonly getDetail?: ActivityProviderOptions["getDetail"];
   readonly acknowledge?: (available: boolean) => void;
 };
-const ActivityHostSchema = Schema.Struct({ version: Schema.Literal(1), sessionId: Id, hostToken: Schema.ObjectKeyword, available: Schema.Boolean });
+const ActivityHostSchema = Schema.Struct({
+  version: Schema.Literal(ACTIVITY_VERSION),
+  sessionId: Id,
+  hostToken: Schema.ObjectKeyword,
+  available: Schema.Boolean,
+});
 const isActivityHost = Schema.is(ActivityHostSchema);
 
 const detachedSummaries = (items: readonly ActivityItem[]): readonly ActivityItem[] =>

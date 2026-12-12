@@ -47,11 +47,7 @@ export interface AgentMessageFrame {
   readonly text: string;
 }
 
-export interface AgentMainReadout {
-  readonly text: string;
-  readonly truncated: boolean;
-  readonly state: AgentMainState;
-}
+export type AgentMainReadout = Readonly<{ text: string; truncated: boolean; state: AgentMainState }>;
 
 /** Synchronous host capabilities through which agents reach the root session's main agent. */
 export interface AgentMainCapabilities {
@@ -82,11 +78,7 @@ export interface AgentListResult {
   readonly agents: ReadonlyArray<AgentListEntry>;
 }
 
-interface AgentReadText {
-  readonly textStatus: "text" | "none";
-  readonly text?: string | undefined;
-  readonly truncated: boolean;
-}
+type AgentReadText = Readonly<{ textStatus: "text" | "none"; text?: string | undefined; truncated: boolean }>;
 
 export type AgentReadout =
   | (AgentReadText & {
@@ -110,10 +102,7 @@ export type AgentReadout =
       readonly run: SubagentRunView;
     });
 
-export interface AgentReadResult {
-  readonly agents: ReadonlyArray<AgentReadout>;
-  readonly missingIds: ReadonlyArray<string>;
-}
+export type AgentReadResult = Readonly<{ agents: ReadonlyArray<AgentReadout>; missingIds: ReadonlyArray<string> }>;
 
 export interface AgentSendResult {
   readonly messageId: string;
@@ -127,11 +116,7 @@ export interface AgentSendResult {
   readonly run?: SubagentRunView | undefined;
 }
 
-export interface AgentSender {
-  readonly id: string;
-  readonly name: string;
-  readonly label: string;
-}
+export type AgentSender = Readonly<{ id: string; name: string; label: string }>;
 
 const parentIdOf = (view: Pick<SubagentRunView, "parentRunId">): string =>
   view.parentRunId === undefined || view.parentRunId === SUBAGENT_ROOT_RUN_ID ? MAIN_AGENT_ID : view.parentRunId;

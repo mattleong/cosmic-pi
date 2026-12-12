@@ -1,4 +1,3 @@
-import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { codeUnitAt, indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
@@ -10,6 +9,7 @@ const COMPACTION_MIN_DEAD_EVENTS = 32;
 // Evicted cursors whose discard totals are kept, so a read from one of them reports exactly how
 // much output it missed; a read from an older cursor gets a lower bound. The ledger starts small
 // and doubles as evictions accumulate; a finished task keeps fewer, since its output is complete.
+const EMPTY_LEDGER = new Float64Array(0);
 const LEDGER_INITIAL_CURSORS = 64;
 const LEDGER_MAX_CURSORS = 4_096;
 const LEDGER_FINISHED_CURSORS = 256;
@@ -67,64 +67,8 @@ export const splitLogText = (text: string): string[] => {
   return pieces;
 };
 
-/**
- * The discard total as each recent evicted cursor left. Cursors are evicted in order, one at a time, so the ring holds the totals of the `count` newest evicted
- * cursors, ending at `newest`.
- */
-class DiscardLedger {
-  private limit: number;
-  private totals: Float64Array;
-  private newest = 0;
-  private count = 0;
-
-  constructor(limit: number) {
-    this.limit = limit;
-    this.totals = new Float64Array(Math.min(LEDGER_INITIAL_CURSORS, limit));
-  }
-
-  /** The oldest cursor whose total is held. */
-  get oldest(): number {
-    return this.newest - this.count + 1;
-  }
-
-  /** The oldest total held, which bounds the total of any older cursor from above. */
-  get oldestTotal(): number {
-    return this.totalAt(this.oldest) ?? 0;
-  }
-
-  /** Records the total after evicting `cursor`, the cursor after the newest one recorded. */
-  record(cursor: number, total: number): void {
-    if (this.count === this.totals.length && this.count < this.limit) this.resize(Math.min(this.limit, this.count * 2));
-    this.totals[cursor % this.totals.length] = total;
-    this.newest = cursor;
-    this.count = Math.min(this.count + 1, this.totals.length);
-  }
-
-  /** The total recorded for `cursor`, unless it is older than every total held. */
-  totalAt(cursor: number): number | undefined {
-    if (this.count === 0 || cursor < this.oldest || cursor > this.newest) return undefined;
-    return this.totals[cursor % this.totals.length];
-  }
-
-  /** Holds at most the newest `capacity` totals from now on. */
-  limitTo(capacity: number): void {
-    this.limit = Math.min(this.limit, capacity);
-    if (this.totals.length > this.limit) this.resize(this.limit);
-  }
-
-  private resize(capacity: number): void {
-    const totals = new Float64Array(capacity);
-    this.count = Math.min(this.count, capacity);
-    for (let cursor = this.oldest; cursor <= this.newest; cursor += 1) totals[cursor % capacity] = this.totals[cursor % this.totals.length] ?? 0;
-    this.totals = totals;
-  }
-}
-
 /** The events holding a read's newest lines; see `LogBuffer.tail`. */
-interface LogTail {
-  readonly events: BackgroundLogEvent[];
-  readonly fromOldest: boolean;
-}
+type LogTail = Readonly<{ events: BackgroundLogEvent[]; fromOldest: boolean }>;
 
 export class LogBuffer {
   private snapshot: ReadonlyArray<BackgroundLogEvent> | undefined;
@@ -136,9 +80,10 @@ export class LogBuffer {
   // Output discarded up to and including the newest evicted event: everything before the oldest
   // retained event apart from the gap just before it.
   private discardedThroughEarliest = 0;
-  // `discardedThroughEarliest` as it was when each recent evicted cursor left.
-  private ledger: DiscardLedger | undefined;
-  private ledgerCursors = LEDGER_MAX_CURSORS;
+  // Cursors start at 1 and are evicted in sequence, so the ring always ends at earliestCursor.
+  // No entries until the first eviction; each holds discardedThroughEarliest at that cursor.
+  private ledger = EMPTY_LEDGER;
+  private ledgerLimit = LEDGER_MAX_CURSORS;
   // A display slice may begin anywhere, including after eviction or a gap in either stream.
   private readonly startsLine: Record<BackgroundLogStream, boolean> = { stdout: true, stderr: true };
   bytes = 0;
@@ -176,46 +121,47 @@ export class LogBuffer {
   append(stream: BackgroundLogStream, text: string, timestamp: number, maxBytes: number): LogBuffer {
     if (!text) return this;
     const pieces = splitLogText(text);
-    const sizes = Arr.map(pieces, utf8ByteLength);
     let first = pieces.length;
-    let charged = 0;
+    let remaining = maxBytes;
     while (first > 0) {
-      const next = charged + (sizes[first - 1] ?? 0) + LOG_BOUNDS.eventOverheadBytes;
-      if (next > maxBytes) break;
-      charged = next;
+      remaining -= utf8ByteLength(pieces[first - 1] ?? "") + LOG_BOUNDS.eventOverheadBytes;
+      if (remaining < 0) break;
       first -= 1;
     }
     if (first === pieces.length) {
       // Only a budget smaller than one event reaches this: keep what fits of the newest piece.
-      const newest = pieces.at(-1) ?? "";
+      const newest = pieces.pop() ?? "";
       const kept = utf8Suffix(newest, maxBytes - LOG_BOUNDS.eventOverheadBytes);
-      for (const bytes of sizes.slice(0, -1)) this.addDropped(bytes);
-      this.addDropped((sizes.at(-1) ?? 0) - utf8ByteLength(kept));
-      pieces.splice(0, pieces.length, kept);
-      first = 0;
-    } else for (const bytes of sizes.slice(0, first)) this.addDropped(bytes);
-    for (const piece of pieces.slice(first)) {
-      if (!piece) continue;
-      this.snapshot = undefined;
-      const bytes = utf8ByteLength(piece);
-      this.store.push(
-        Object.freeze({
-          cursor: this.nextCursor,
-          stream,
-          text: ownedText(piece),
-          timestamp,
-          bytes,
-          ...(this.startsLine[stream] && this.nextCursor > 1 && { startsLine: true as const }),
-          ...(this.pendingDroppedBytes > 0 && { droppedBefore: this.pendingDroppedBytes }),
-        }),
-      );
-      this.startsLine[stream] = Fn.pipe(piece, Str.endsWith("\n"));
-      this.pendingDroppedBytes = 0;
-      this.bytes += bytes;
-      this.nextCursor += 1;
+      this.addDropped(utf8ByteLength(newest) - utf8ByteLength(kept));
+      pieces.push(kept);
+      first -= 1;
+    }
+    for (const [index, piece] of pieces.entries()) {
+      if (index < first) this.addDropped(utf8ByteLength(piece));
+      else if (piece) this.storeEvent(stream, piece, timestamp);
     }
     this.evictOver(maxBytes);
     return this;
+  }
+
+  private storeEvent(stream: BackgroundLogStream, text: string, timestamp: number): void {
+    this.snapshot = undefined;
+    const bytes = utf8ByteLength(text);
+    this.store.push(
+      Object.freeze({
+        cursor: this.nextCursor,
+        stream,
+        text: ownedText(text),
+        timestamp,
+        bytes,
+        ...(text && this.startsLine[stream] && this.nextCursor > 1 && { startsLine: true as const }),
+        ...(this.pendingDroppedBytes > 0 && { droppedBefore: this.pendingDroppedBytes }),
+      }),
+    );
+    if (text) this.startsLine[stream] = Fn.pipe(text, Str.endsWith("\n"));
+    this.pendingDroppedBytes = 0;
+    this.bytes += bytes;
+    this.nextCursor += 1;
   }
 
   /**
@@ -223,22 +169,10 @@ export class LogBuffer {
    * and the next read starts past it. The ledger then keeps fewer cursors, which bounds what retained finished tasks hold.
    */
   finish(timestamp: number, maxBytes: number): LogBuffer {
-    this.ledgerCursors = LEDGER_FINISHED_CURSORS;
-    this.ledger?.limitTo(LEDGER_FINISHED_CURSORS);
+    this.ledgerLimit = LEDGER_FINISHED_CURSORS;
+    if (this.ledger.length > this.ledgerLimit) this.resizeLedger(this.ledgerLimit);
     if (this.pendingDroppedBytes <= 0) return this;
-    this.snapshot = undefined;
-    this.store.push(
-      Object.freeze({
-        cursor: this.nextCursor,
-        stream: this.store.at(-1)?.stream ?? "stdout",
-        text: "",
-        timestamp,
-        bytes: 0,
-        droppedBefore: this.pendingDroppedBytes,
-      }),
-    );
-    this.pendingDroppedBytes = 0;
-    this.nextCursor += 1;
+    this.storeEvent(this.store.at(-1)?.stream ?? "stdout", "", timestamp);
     this.evictOver(maxBytes);
     return this;
   }
@@ -261,16 +195,26 @@ export class LogBuffer {
     return this;
   }
 
+  private resizeLedger(capacity: number): void {
+    const totals = new Float64Array(capacity);
+    const last = this.earliestCursor;
+    const first = Math.max(1, last - Math.min(capacity, this.ledger.length) + 1);
+    for (let cursor = first; cursor <= last; cursor += 1) totals[cursor % capacity] = this.ledger[cursor % this.ledger.length] ?? 0;
+    this.ledger = totals;
+  }
+
   dropOldest(): LogBuffer {
     const first = this.oldestEvent;
     if (!first) return this;
+    if (first.cursor > this.ledger.length && this.ledger.length < this.ledgerLimit)
+      this.resizeLedger(Math.min(this.ledgerLimit, this.ledger.length * 2 || LEDGER_INITIAL_CURSORS));
     this.snapshot = undefined;
     this.store[this.start] = undefined;
     this.start += 1;
     this.bytes -= first.bytes;
     this.droppedBytes += first.bytes;
     this.discardedThroughEarliest += (first.droppedBefore ?? 0) + first.bytes;
-    (this.ledger ??= new DiscardLedger(this.ledgerCursors)).record(first.cursor, this.discardedThroughEarliest);
+    this.ledger[first.cursor % this.ledger.length] = this.discardedThroughEarliest;
     if (this.start > COMPACTION_MIN_DEAD_EVENTS && this.start * 2 > this.store.length) {
       this.store = this.store.slice(this.start);
       this.start = 0;
@@ -284,14 +228,15 @@ export class LogBuffer {
    */
   discardedSince(cursor: number): BackgroundOutputSkip | undefined {
     if (cursor >= this.earliestCursor) return undefined;
-    const exact = cursor <= 0 ? 0 : this.ledger?.totalAt(cursor);
-    const before = exact ?? this.ledger?.oldestTotal ?? 0;
+    const oldest = Math.max(1, this.earliestCursor - this.ledger.length + 1);
+    const exact = cursor <= 0 ? 0 : cursor < oldest ? undefined : this.ledger[cursor % this.ledger.length];
+    const before = exact ?? this.ledger[oldest % this.ledger.length] ?? 0;
     const bytes = this.discardedThroughEarliest - before;
     if (bytes <= 0) return undefined;
     return exact === undefined ? { bytes, atLeast: true } : { bytes };
   }
 
-  /** Retained events after `cursor`, found by binary search without copying older events. */
+  /** Retained events after `cursor`, without copying older events. */
   eventsAfter(cursor: number): BackgroundLogEvent[] {
     return this.range(this.indexAfter(cursor));
   }
@@ -314,14 +259,10 @@ export class LogBuffer {
   }
 
   private indexAfter(cursor: number): number {
-    let low = this.start;
-    let high = this.store.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if ((this.store[middle]?.cursor ?? Number.POSITIVE_INFINITY) > cursor) high = middle;
-      else low = middle + 1;
-    }
-    return low;
+    // Retained cursors are consecutive. Like a search for the first cursor greater than the
+    // supplied one, this treats a fractional cursor as the integer just before it.
+    if (!(cursor < this.latestCursor)) return this.store.length;
+    return this.start + Math.max(0, Math.floor(cursor) - this.earliestCursor);
   }
 
   /**
@@ -333,19 +274,16 @@ export class LogBuffer {
     if (lineLimit <= 0) return { events: [], fromOldest: false };
     let newest = this.store.length - 1;
     while (newest > this.start && this.store[newest]?.text === "") newest -= 1;
-    let ignoredBreaks = Fn.pipe(this.store[newest]?.text ?? "", Str.endsWith("\n")) ? 1 : 0;
     let linesLeft = lineLimit;
-    for (let index = this.store.length - 1; index >= this.start; index -= 1) {
+    for (let index = newest; index >= this.start; index -= 1) {
       const event = this.store[index];
       const text = event?.text ?? "";
-      for (let end = text.length; end > 0; ) {
+      // A final newline ends the last line rather than starting an empty one.
+      let end = index === newest && Fn.pipe(text, Str.endsWith("\n")) ? text.length - 1 : text.length;
+      while (end > 0) {
         const newline = lastIndexAt(text, "\n", end - 1);
         if (newline < 0) break;
         end = newline;
-        if (ignoredBreaks > 0) {
-          ignoredBreaks -= 1;
-          continue;
-        }
         linesLeft -= 1;
         if (linesLeft === 0 && event) return { events: this.trimmedFrom(index, event, newline + 1), fromOldest: false };
       }

@@ -1,11 +1,10 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { clipText } from "./display.ts";
-import { isJsonObject, type JsonObject, type JsonValue } from "./platform/json-document.ts";
+import { isJsonObject, type JsonObject } from "./platform/json-document.ts";
 import { safeTextPrefix } from "./text.ts";
 import { lastIndexOfFrom } from "./text-scan.ts";
 import { findOrUndefined } from "./array.ts";
@@ -48,13 +47,11 @@ export const completeSettingsArguments = (
   extras: ReadonlyArray<SettingsCompletionChoice> = [],
   scopes: ReadonlyArray<SettingsCompletionChoice> = [],
 ): SettingsCompletionChoice[] | null => {
-  const normalized = Fn.pipe(prefix, Str.replace(/^\s+/, ""));
-  const scoped = /^(\S+)\s+([\s\S]*)$/u.exec(normalized);
-  const scope = scoped && findOrUndefined(scopes, (choice) => choice.value === scoped[1]);
+  const tokens = Str.split(Str.trimStart(prefix), /\s+/);
+  const scope = tokens.length > 1 && findOrUndefined(scopes, (choice) => choice.value === tokens[0]);
   const prepend = scope ? `${scope.value} ` : "";
-  const input = scoped && scope ? (scoped[2] ?? "") : normalized;
-  const [head, ...rest] = Str.split(input, /\s+/);
-  if (rest.length === 0 && !/\s$/.test(input)) {
+  const [head = "", query] = scope ? tokens.slice(1) : tokens;
+  if (query === undefined) {
     const ids = Arr.map(descriptors, ({ id, label }) => settingChoice(id, label));
     return matching(head, scope ? ids : [...ids, ...scopes, ...extras], prepend);
   }
@@ -62,7 +59,7 @@ export const completeSettingsArguments = (
   const entry = findOrUndefined(descriptors, ({ id }) => Str.toLowerCase(id) === key);
   if (!entry) return null;
   return matching(
-    rest[0] ?? "",
+    query,
     Arr.map(entry.values ?? [], (value) => settingChoice(value, entry.label)),
     `${prepend}${entry.id} `,
   );
@@ -84,14 +81,6 @@ export const settingsCommandMetadata = (
       Arr.map(scopes, (scope) => settingChoice(scope.name, scope.description)),
     ),
 });
-
-const sectionSettingValue =
-  (section: string, key: string, value: JsonValue): ((current: JsonObject) => JsonObject) =>
-  (current) => {
-    const existing = current[section];
-    const sectionObject: JsonObject = isJsonObject(existing) ? existing : {};
-    return { ...current, [section]: { ...sectionObject, [key]: value } };
-  };
 
 // A rejected value is quoted within one notice line beside its setting's name.
 const REJECTED_VALUE_COLUMNS = 24;
@@ -120,9 +109,9 @@ export interface SettingsOptionDescriptor<Config = unknown> {
  * value reads this way.
  */
 export const oneOfRule = (values: ReadonlyArray<string>): string => {
-  const [last = "", ...rest] = Arr.reverse(values);
-  if (rest.length === 0) return `must be ${last}`;
-  return `must be ${Arr.join(Arr.reverse(rest), ", ")}${rest.length > 1 ? "," : ""} or ${last}`;
+  const last = values.at(-1) ?? "";
+  if (values.length <= 1) return `must be ${last}`;
+  return `must be ${Arr.join(values.slice(0, -1), ", ")}${values.length > 2 ? "," : ""} or ${last}`;
 };
 
 export const decodeSettingUpdate = <Config>(descriptors: ReadonlyArray<Pick<SettingsOptionDescriptor<Config>, "id" | "decoder" | "rule">>) =>
@@ -134,7 +123,12 @@ export const decodeSettingUpdate = <Config>(descriptors: ReadonlyArray<Pick<Sett
     const parsedValue = yield* Schema.decodeEffect(descriptor.decoder)(rawValue).pipe(
       Effect.mapError(() => InvalidSettingError.make({ id, message: `${id} ${rule}` })),
     );
-    const separator = Fn.pipe(id, Str.indexOf("."));
-    if (Option.isNone(separator)) return (current: JsonObject): JsonObject => ({ ...current, [id]: parsedValue });
-    return sectionSettingValue(Fn.pipe(id, Str.slice(0, separator.value)), Fn.pipe(id, Str.slice(separator.value + 1)), parsedValue);
+    const [section, ...rest] = Str.split(id, ".");
+    if (!rest.length) return (current: JsonObject): JsonObject => ({ ...current, [id]: parsedValue });
+    const key = Arr.join(rest, ".");
+    return (current: JsonObject): JsonObject => {
+      const existing = current[section];
+      const fields: JsonObject = isJsonObject(existing) ? existing : {};
+      return { ...current, [section]: { ...fields, [key]: parsedValue } };
+    };
   });

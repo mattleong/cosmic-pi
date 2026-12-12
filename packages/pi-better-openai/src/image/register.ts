@@ -11,10 +11,9 @@ import { containCommandFailure } from "../boundary/host-ui.ts";
 import { imageCompactSummaryFor, imageGenerationCause, isSignInFailure } from "./compact-summary.ts";
 import { presentImageMessage } from "./message.ts";
 import { renderImageCall, renderImageContent, renderImageRequest, renderImageResult } from "./presentation.ts";
-import { imageResultText } from "./result-text.ts";
 import { OpenAIImageService } from "./service.ts";
 import { sessionNotStarted } from "../usage/controller.ts";
-import { IMAGE_OUTPUT_SCHEMA, imageDetails, imageToolResult } from "./tool-result.ts";
+import { IMAGE_OUTPUT_SCHEMA, imageContent, imageDetails, imageToolResult } from "./tool-result.ts";
 import { imageStageText, prepareImageArguments, TOOL_PARAMS, type CodexImageDetails, type ImageStage, type ToolParams } from "./types.ts";
 
 export const OPENAI_IMAGE_TOOL = "openai_image";
@@ -22,10 +21,7 @@ const OPENAI_IMAGE_MESSAGE = "openai-image";
 
 export type NoteImageCwd = (source: { readonly cwd: string }) => void;
 
-export interface OpenAIImageMessageRenderer {
-  readonly render: MessageRenderer;
-  readonly noteCwd: NoteImageCwd;
-}
+export type OpenAIImageMessageRenderer = Readonly<{ render: MessageRenderer; noteCwd: NoteImageCwd }>;
 
 export function createOpenAIImageMessageRenderer(): OpenAIImageMessageRenderer {
   let cwd = "";
@@ -119,15 +115,7 @@ export function registerOpenAIImage(
           return Promise.resolve()
             .then(() => {
               if (!canDeliver()) return undefined;
-              pi.sendMessage({
-                customType: OPENAI_IMAGE_MESSAGE,
-                content: [
-                  { type: "text", text: imageResultText(image) },
-                  { type: "image", data: image.data, mimeType: image.mimeType },
-                ],
-                display: true,
-                details: imageDetails(image),
-              });
+              pi.sendMessage({ customType: OPENAI_IMAGE_MESSAGE, content: imageContent(image), display: true, details: imageDetails(image) });
               return undefined;
             })
             .catch(() => {

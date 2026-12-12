@@ -22,7 +22,7 @@ import { requireNodeExecutable } from "../boundary/node-executable.ts";
 import { isSafeNativeModelSelector } from "../profiles/model.ts";
 import * as Protocol from "./local-pi-protocol.ts";
 import { normalizeParentContact, normalizeRpcEvent, parentContactAckOutcome } from "./local-pi-events.ts";
-import { localPiRpc } from "./local-pi-rpc.ts";
+import { localPiRpc, RPC_TIMEOUT } from "./local-pi-rpc.ts";
 import { MAX_ERROR_CHARS, sanitizeStreamDiagnostic } from "../run/state.ts";
 import { oversizedLineError, protocolError } from "./driver-shared.ts";
 import {
@@ -39,7 +39,6 @@ import {
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 
 const STARTUP_RPC_TIMEOUT = "30 seconds";
-const RPC_TIMEOUT = "10 seconds";
 /** The child events a transcript view draws; every other event stays with the run's own state. */
 const TRANSCRIPT_EVENT_TYPES: ReadonlySet<string> = new Set([
   "agent_start",
@@ -70,6 +69,10 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
 
   const { events, offer, release, acknowledge } = yield* localCliEventIngress(child.acknowledge);
 
+  const failTransport = (error: SubagentError) => {
+    transportFailure = error;
+    cancelPending(error);
+  };
   const awaitExit = child.awaitExit.pipe(
     Effect.map((exit) => {
       const stderr = Str.trim(exit.stderr);
@@ -82,12 +85,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
       const diagnostic = `${summary}\n${sanitizeStreamDiagnostic(stderr, MAX_ERROR_CHARS - summary.length - 1)}`;
       return { ...toBackendExit(exit), diagnostic, failure: processError("run", "pi_model_not_found", diagnostic) };
     }),
-    Effect.tapError((error) =>
-      Effect.sync(() => {
-        transportFailure = error;
-        cancelPending(error);
-      }),
-    ),
+    Effect.tapError((error) => Effect.sync(() => failTransport(error))),
   );
 
   const usageRequests = yield* Queue.dropping<void>(1);
@@ -215,17 +213,11 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
   yield* Stream.fromQueue(child.events).pipe(
     Stream.runForEach(consumeChildEvent),
     Effect.andThen(awaitExit),
-    Effect.tap((exit) =>
-      Effect.sync(() => {
-        transportFailure = exit.failure ?? SubagentProcessError.make({ operation: "run", message: exit.diagnostic });
-        cancelPending(transportFailure);
-      }),
-    ),
+    Effect.tap((exit) => Effect.sync(() => failTransport(exit.failure ?? SubagentProcessError.make({ operation: "run", message: exit.diagnostic })))),
     Effect.ignoreCause,
     Effect.ensuring(
       Effect.gen(function* () {
-        transportFailure ??= SubagentProcessError.make({ operation: "run", message: "Subagent backend transport closed." });
-        cancelPending(transportFailure);
+        failTransport(transportFailure ?? SubagentProcessError.make({ operation: "run", message: "Subagent backend transport closed." }));
         yield* withUsageControl(drainUsage).pipe(Effect.interruptible, Effect.ensuring(Effect.sync(() => Queue.endUnsafe(events))));
       }),
     ),
@@ -359,17 +351,8 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
       ),
   };
 
-  return {
-    pid: child.pid,
-    events,
-    transcript,
-    awaitExit,
-    controls,
-    acknowledge,
-    terminate: child.terminate,
-    cleanupVerifier: child.cleanupVerifier,
-    cancelPending,
-  };
+  const { pid, terminate, cleanupVerifier } = child;
+  return { pid, events, transcript, awaitExit, controls, acknowledge, terminate, cleanupVerifier, cancelPending };
 });
 
 export const localPiBackendDriver = (

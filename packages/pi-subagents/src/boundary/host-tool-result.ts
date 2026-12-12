@@ -1,4 +1,4 @@
-import type { AgentToolResult, ExtensionAPI, ToolResultEvent, ToolResultEventResult } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionAPI, ToolCallEvent, ToolExecutionStartEvent } from "@earendil-works/pi-coding-agent";
 import { MAX_TOOL_OUTPUT_CHARS } from "../run/limits.ts";
 import { ROOT_TOOL_NAMES, type AgentToolName, type SubagentToolName } from "../run/tool-policy.ts";
 import type { ToolFailureDetails } from "../tools/details-schema.ts";
@@ -29,21 +29,20 @@ export const registerSubagentErrorReceipts = (pi: ExtensionAPI) => {
     failures.clear();
     calls.clear();
   };
-  pi.on("tool_execution_start", (event) => {
-    if (!activation || !ownedNames.has(event.toolName)) return;
-    const known = calls.get(event.toolCallId);
-    if (event.toolCallId.length > 1_024 || (known === undefined && calls.size >= 256)) return;
-    if (event.parentToolCallId !== undefined) calls.set(event.toolCallId, "script");
-    else if (known === undefined) calls.set(event.toolCallId, "pending");
-  });
-  pi.on("tool_call", (event) => {
+  const classify = (event: ToolCallEvent | ToolExecutionStartEvent, start: boolean) => {
     if (!activation || !ownedNames.has(event.toolName)) return undefined;
-    const known = calls.get(event.toolCallId);
-    if (event.toolCallId.length > 1_024 || (known === undefined && calls.size >= 256)) return { block: true, reason: "Too many active subagent calls" };
-    calls.set(event.toolCallId, event.parentToolCallId === undefined && known === "pending" ? "model" : "script");
+    const { toolCallId: id } = event;
+    const known = calls.get(id);
+    if (id.length > 1_024 || (known === undefined && calls.size >= MAX_RETAINED_RESULTS))
+      return start ? undefined : { block: true, reason: "Too many active subagent calls" };
+    if (event.parentToolCallId !== undefined) calls.set(id, "script");
+    else if (!start) calls.set(id, known === "pending" ? "model" : "script");
+    else if (known === undefined) calls.set(id, "pending");
     return undefined;
-  });
-  const apply = (event: ToolResultEvent): ToolResultEventResult | undefined => {
+  };
+  pi.on("tool_execution_start", (event) => void classify(event, true));
+  pi.on("tool_call", (event) => classify(event, false));
+  pi.on("tool_result", (event) => {
     calls.delete(event.toolCallId);
     const failure = failures.get(event.toolCallId);
     failures.delete(event.toolCallId);
@@ -52,8 +51,7 @@ export const registerSubagentErrorReceipts = (pi: ExtensionAPI) => {
     if (!receipt || event.toolName !== receipt.tool || event.details !== receipt.details) return undefined;
     receipts.delete(event.toolCallId);
     return { isError: true };
-  };
-  pi.on("tool_result", apply);
+  });
   pi.on("tool_execution_end", (event) => {
     calls.delete(event.toolCallId);
   });
@@ -90,7 +88,4 @@ export const registerSubagentErrorReceipts = (pi: ExtensionAPI) => {
   };
 };
 
-export interface SubagentErrorReceiptOwner {
-  readonly owner: symbol;
-  readonly receipts: ReturnType<typeof registerSubagentErrorReceipts>;
-}
+export type SubagentErrorReceiptOwner = Readonly<{ owner: symbol; receipts: ReturnType<typeof registerSubagentErrorReceipts> }>;

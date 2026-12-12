@@ -6,11 +6,7 @@ const STATUS_KEY = "pi-ask-user";
 /** How a hidden questionnaire comes back; the dialog, Activity row, and status line share it. */
 export const RESUME_HINT = "/ask-user to resume";
 
-interface DialogActivity {
-  readonly id: string;
-  readonly token: number;
-  readonly phase: "open" | "hidden" | "closing";
-}
+type DialogActivity = Readonly<{ id: string; token: number; phase: "open" | "hidden" | "closing" }>;
 
 const setStatus = makeSetStatusSafely(STATUS_KEY);
 

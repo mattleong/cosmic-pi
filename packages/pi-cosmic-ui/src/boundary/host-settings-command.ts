@@ -17,10 +17,7 @@ import * as Surface from "../manager/settings-surface.ts";
 import { hasCustomSurface, openOwnedSurfacePromise, type OwnedSurfaceHost, type OwnedSurfaceOutcome } from "./host-surface.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 
-interface SettingsCommandScope {
-  readonly name: string;
-  readonly description: string;
-}
+type SettingsCommandScope = Readonly<{ name: string; description: string }>;
 
 export interface SettingsCommandOwner {
   readonly run: (isCurrent: () => boolean, operation: () => Promise<void>) => Promise<void>;

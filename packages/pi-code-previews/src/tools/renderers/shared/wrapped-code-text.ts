@@ -8,10 +8,7 @@ import { hiddenRowsStandIn } from "../../../preview/format";
 import { wrapAnsiToWidth } from "../../../shared/terminal-text";
 
 /** One logical preview line and the prefix its wrapped continuation rows start with. */
-interface CodeLine {
-  readonly text: string;
-  readonly continuation: string;
-}
+type CodeLine = Readonly<{ text: string; continuation: string }>;
 
 export type WrappedCodeRow = CodeLine | { readonly hidden: number };
 

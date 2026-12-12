@@ -21,11 +21,7 @@ import { listSessions } from "./tools/sessions.ts";
 const FALLBACK_SOCKET_ROOT = "/tmp";
 const IDLE_CHECK_INTERVAL = "50 millis";
 
-interface IntercomRuntimeInput {
-  readonly ctx: ExtensionContext;
-  readonly session: IntercomSessionInput;
-  readonly projectTrusted: boolean;
-}
+type IntercomRuntimeInput = Readonly<{ ctx: ExtensionContext; session: IntercomSessionInput; projectTrusted: boolean }>;
 
 export interface IntercomApplicationBoundaries {
   /** Where socket directories go when the agent directory's socket path would be too long. */

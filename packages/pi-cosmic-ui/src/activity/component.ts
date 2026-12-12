@@ -7,7 +7,7 @@ import type { FullScreenAction, FullScreenKeymapOptions, FullScreenSelectionKeyb
 import { listDetailMotionFromAction, type DetailWindowPosition } from "../manager/list-detail.ts";
 import { ListDetailShell } from "../manager/list-detail-shell.ts";
 import { isListMotion } from "../manager/list-navigation.ts";
-import { activityActionKeys, type ActivityActionKeys, activityShortcuts, isSectionAction } from "./action-keys.ts";
+import { activityActionKeys, activityShortcuts, isSectionAction } from "./action-keys.ts";
 import { activityCanFollow, needsYou } from "./attention.ts";
 import { activityFilterMatcher } from "./filter.ts";
 import { activityInspectionKey } from "./widget-projection.ts";
@@ -51,15 +51,9 @@ export interface ActivityComponentOptions {
   readonly keybindingLabel?: (id: FullScreenSelectionKeybindingId, fallback: string) => string;
 }
 type Entries = readonly Entry[];
-interface VisibleCache {
-  readonly rows: readonly ActivityRow[];
-  readonly entries: Entries;
-  readonly focus: string | undefined;
-  readonly collapsed: ReadonlySet<string>;
-  readonly expandedHistory: ReadonlySet<string>;
-  readonly query: string;
-}
 const idsOf = (entries: Entries) => Arr.map(entries, (entry) => entry.id);
+const hasId = (entries: Entries, id: string | undefined) => Arr.some(entries, (entry) => entry.id === id);
+const forRow = (request: ActivityDetailRequest | undefined, row: ActivityRow) => request?.key === row.key && request.generation === row.generation;
 const detailRequest = ({ key, revision, generation }: ActivityRow): ActivityDetailRequest => ({ key, revision, generation });
 const sameSet = (left: ReadonlySet<string>, right: ReadonlySet<string>) => left.size === right.size && Arr.every([...left], (value) => right.has(value));
 const handsOff = (action: ActivityAction) => action.handoff !== false;
@@ -70,17 +64,10 @@ const sameAction = (left: ActivityAction, right: ActivityAction) =>
   left.scope === right.scope &&
   handsOff(left) === handsOff(right);
 
-interface PendingConfirmation {
-  readonly request: ActivityActionRequest;
-  readonly action: ActivityAction;
-  readonly key: string | undefined;
-}
+type PendingConfirmation = Readonly<{ request: ActivityActionRequest; action: ActivityAction; key: string | undefined }>;
 
 /** An action on screen and the source it runs on; a section heading gathers its members'. */
-interface ActionOffer {
-  readonly row: ActivityRow;
-  readonly action: ActivityAction;
-}
+type ActionOffer = Readonly<{ row: ActivityRow; action: ActivityAction }>;
 
 /** Running work opens following its newest output; anything else opens at its top. */
 const opensFollowed = (row: ActivityRow | undefined): boolean => row?.status === "running" && activityCanFollow(row);
@@ -98,7 +85,7 @@ export class ActivityComponent {
   private technical = false;
   private selectedIdentity: string | undefined;
   private requested: ActivityDetailRequest | undefined;
-  private displayed: { readonly identity: string | undefined; readonly offers: ReadonlyArray<ActionOffer>; readonly actions: ActivityActionKeys } | undefined;
+  private displayed: ReturnType<ActivityComponent["actionOffers"]> | undefined;
   private filterQuery = "";
   private filterTyping = false;
   private readonly filterInput = new Input();
@@ -109,7 +96,7 @@ export class ActivityComponent {
   private matches: ReturnType<typeof activityFilterMatcher>;
   private loaded: { readonly request: ActivityDetailRequest; readonly detail: ActivityDetail } | undefined;
   private confirmation: PendingConfirmation | undefined;
-  private visibleTree: VisibleCache | undefined;
+  private visibleTree: ReturnType<ActivityComponent["project"]> | undefined;
   private readonly options: ActivityComponentOptions;
   constructor(options: ActivityComponentOptions) {
     this.options = options;
@@ -127,29 +114,27 @@ export class ActivityComponent {
   private get collapsed() {
     return this.matches ? this.filterFolded : this.presentation.collapsed;
   }
+  private project(rows: readonly ActivityRow[]) {
+    const { matches, collapsed } = this;
+    const { focus, expandedHistory } = this.presentation;
+    const entries = groupedActivityTree(rows, { collapsed, expandedHistory, ...(focus && { focus }), ...(matches && { matches }) });
+    return { rows, entries, focus, collapsed: new Set(collapsed), expandedHistory: new Set(expandedHistory), matches };
+  }
   private entries() {
     const prefs = this.presentation;
     const rows = this.options.snapshot();
     if (prefs.focus && !fullActivityTree(rows).byId.has(prefs.focus)) prefs.focus = undefined;
-    const { matches, collapsed } = this;
-    const query = matches ? this.filterQuery : "";
     const cached = this.visibleTree;
     if (
       cached?.rows === rows &&
       cached.focus === prefs.focus &&
-      cached.query === query &&
-      sameSet(cached.collapsed, collapsed) &&
+      cached.matches === this.matches &&
+      sameSet(cached.collapsed, this.collapsed) &&
       sameSet(cached.expandedHistory, prefs.expandedHistory)
     )
       return cached.entries;
-    const entries = groupedActivityTree(rows, {
-      collapsed,
-      expandedHistory: prefs.expandedHistory,
-      ...(prefs.focus && { focus: prefs.focus }),
-      ...(matches && { matches }),
-    });
-    this.visibleTree = { rows, entries, focus: prefs.focus, collapsed: new Set(collapsed), expandedHistory: new Set(prefs.expandedHistory), query };
-    return entries;
+    this.visibleTree = this.project(rows);
+    return this.visibleTree.entries;
   }
   private reveal(id: string): void {
     this.presentation.focus = undefined;
@@ -189,7 +174,7 @@ export class ActivityComponent {
   private selected() {
     let entries = this.entries();
     const id = this.shell.state.selectedId;
-    if (id && !Arr.some(entries, (entry) => entry.id === id)) {
+    if (id && !hasId(entries, id)) {
       for (const ancestor of this.tree.path(id)) if (ancestor.history) this.presentation.expandedHistory.add(ancestor.id);
       entries = this.entries();
     }
@@ -227,14 +212,8 @@ export class ActivityComponent {
   }
   private dispatch(displayed: ActivityActionRequest, action: ActivityAction): void {
     const row = findOrUndefined(this.options.snapshot(), (candidate) => candidate.key === displayed.key);
-    const request =
-      row &&
-      !row.retained &&
-      row.generation === displayed.generation &&
-      row.actions !== undefined &&
-      Arr.some(row.actions, (offered) => sameAction(offered, action))
-        ? { ...displayed, revision: row.revision }
-        : displayed;
+    const stillOffered = row && !row.retained && forRow(displayed, row) && Arr.some(row.actions ?? [], (offered) => sameAction(offered, action));
+    const request = stillOffered ? { ...displayed, revision: row.revision } : displayed;
     const invoke = this.options.invoke;
     if (handsOff(action) || !invoke) this.close(request);
     else invoke(request);
@@ -246,14 +225,7 @@ export class ActivityComponent {
     this.options.loadDetail?.(request, (detail) => {
       const id = this.shell.state.selectedId;
       const current = id === undefined ? undefined : source(this.tree.byId.get(id));
-      if (
-        this.closed ||
-        this.requested !== request ||
-        current?.retained ||
-        current?.key !== request.key ||
-        current.revision !== request.revision ||
-        current.generation !== request.generation
-      )
+      if (this.closed || this.requested !== request || !current || current.retained || !forRow(request, current) || current.revision !== request.revision)
         return;
       this.loaded = { request, detail };
       this.preserveDetailPosition = preservePosition;
@@ -269,8 +241,7 @@ export class ActivityComponent {
   private syncDetails(row: ActivityRow | undefined): void {
     if (this.closed || this.confirmation || !row || row.retained) return;
     const current = this.requested ?? this.loaded?.request;
-    const sameItem = current?.key === row.key && current.generation === row.generation;
-    if (!sameItem) return this.loadDetails(row);
+    if (!current || !forRow(current, row)) return this.loadDetails(row);
     if (current.revision === row.revision) return;
     if (this.follow || this.shell.state.pane === "list") this.loadDetails(row);
     else if (isFinished(row) && this.shell.detailAtTop) this.loadDetails(row, true);
@@ -334,7 +305,7 @@ export class ActivityComponent {
     this.matches = matches;
     this.filterFolded.clear();
     const entries = this.entries();
-    if (Arr.some(entries, (entry) => entry.id === this.shell.state.selectedId)) return;
+    if (hasId(entries, this.shell.state.selectedId)) return;
     const first = findOrUndefined(entries, (entry) => entry.type === "member" && (matches === undefined || matches(entry.row))) ?? entries[0];
     if (first) this.selectId(entries, first.id);
   }
@@ -348,7 +319,7 @@ export class ActivityComponent {
     this.filterFolded.clear();
     const id = this.shell.state.selectedId ?? this.filterOrigin;
     this.filterOrigin = undefined;
-    if (filtered && id && !Arr.some(this.entries(), (entry) => entry.id === this.shell.state.selectedId) && this.tree.byId.has(id)) this.reveal(id);
+    if (filtered && id && !hasId(this.entries(), this.shell.state.selectedId) && this.tree.byId.has(id)) this.reveal(id);
   }
   private handleConfirmationInput(data: string, confirmation: PendingConfirmation): void {
     const result = this.resolve(data, "confirmation");
@@ -369,7 +340,7 @@ export class ActivityComponent {
       this.setExpanded(selected.id, !back);
       return true;
     }
-    if (!back || !selected.parentId || !Arr.some(entries, (entry) => entry.id === selected.parentId)) return false;
+    if (!back || !selected.parentId || !hasId(entries, selected.parentId)) return false;
     this.selectId(entries, selected.parentId);
     return true;
   }
@@ -383,7 +354,7 @@ export class ActivityComponent {
   }
   private handleShortcut(key: string, selected: Entry | undefined, row: ActivityRow | undefined): void {
     if (key === "w") this.revealNextWaiting(row);
-    else if (key === "a") this.actionPage = (this.actionPage + 1) % activityActionKeys(Arr.map(this.offers(selected), (offer) => offer.action)).pages;
+    else if (key === "a") this.actionPage = (this.actionPage + 1) % this.actionOffers(selected).actions.pages;
     else if (key === "z") this.presentation.focus = this.presentation.focus ? undefined : selected?.id;
     else if (row && key === "r") this.loadDetails(row, !this.follow);
     else if (row && key === "t") this.technical = !this.technical;
@@ -409,24 +380,28 @@ export class ActivityComponent {
     }
   }
   /** The actions on screen: a row's own, or, on a section heading, the section actions its members offer, once per provider and action. */
-  private offers(selected: Entry | undefined): ReadonlyArray<ActionOffer> {
-    if (!selected) return [];
-    if (selected.type === "member") {
-      const row = selected.row;
-      return row.retained ? [] : Arr.map(row.actions ?? [], (action) => ({ row, action }));
-    }
-    const seen = new Set<string>();
+  private actionOffers(selected: Entry | undefined) {
     const offers: ActionOffer[] = [];
-    for (const entry of this.tree.members) {
-      if (entry.section !== selected.section || entry.row.retained) continue;
-      for (const action of entry.row.actions ?? []) {
-        const id = JSON.stringify([entry.row.providerId, action.id]);
-        if (!isSectionAction(action) || seen.has(id)) continue;
-        seen.add(id);
-        offers.push({ row: entry.row, action });
+    if (selected?.type === "member") {
+      const { row } = selected;
+      if (!row.retained) for (const action of row.actions ?? []) offers.push({ row, action });
+    } else if (selected) {
+      const seen = new Set<string>();
+      for (const { section, row } of this.tree.members) {
+        if (section !== selected.section || row.retained) continue;
+        for (const action of row.actions ?? []) {
+          const id = JSON.stringify([row.providerId, action.id]);
+          if (!isSectionAction(action) || seen.has(id)) continue;
+          seen.add(id);
+          offers.push({ row, action });
+        }
       }
     }
-    return offers;
+    const actions = activityActionKeys(
+      Arr.map(offers, (offer) => offer.action),
+      this.actionPage,
+    );
+    return { identity: this.selectedIdentity, offers, actions };
   }
   /** The selected member's direct children, in tree order. */
   private childrenOf(selected: Entry | undefined): readonly ActivityRow[] {
@@ -484,15 +459,12 @@ export class ActivityComponent {
   private frame() {
     const { entries, selected, row } = this.selected();
     const detailPosition = this.follow ? true : (this.anchor ?? (this.preserveDetailPosition ? false : undefined));
-    const loaded = row && this.loaded?.request.key === row.key && this.loaded.request.generation === row.generation ? this.loaded : undefined;
+    const loaded = row && forRow(this.loaded?.request, row) ? this.loaded : undefined;
 
-    const offers = this.offers(selected);
-    const actions = activityActionKeys(
-      Arr.map(offers, (offer) => offer.action),
-      this.actionPage,
-    );
+    const offered = this.actionOffers(selected);
+    const { actions } = offered;
     this.actionPage = actions.page;
-    this.displayed = offers.length ? { identity: this.selectedIdentity, offers, actions } : undefined;
+    this.displayed = offered.offers.length ? offered : undefined;
     const { shell, alternateHelp, technical, follow, confirmation } = this;
     const loading = Boolean(this.options.loadDetail && row && this.requested?.key === row.key);
     return {

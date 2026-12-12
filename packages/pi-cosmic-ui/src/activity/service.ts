@@ -54,10 +54,7 @@ export interface ActivityServiceContract {
   readonly invoke: (request: ActivityActionRequest) => Effect.Effect<void, ActivityError>;
   readonly detail: (request: ActivityDetailRequest) => Effect.Effect<ActivityDetail, ActivityError>;
 }
-interface ActivityViewSnapshot {
-  readonly rows: readonly ActivityRow[];
-  readonly starting: number;
-}
+type ActivityViewSnapshot = Readonly<{ rows: readonly ActivityRow[]; starting: number }>;
 export interface ActivityServiceOptions {
   readonly publish: (rows: readonly ActivityRow[], starting: number) => void;
   readonly changed?: () => void;

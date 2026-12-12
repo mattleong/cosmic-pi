@@ -4,20 +4,26 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { headingValue } from "pi-code-previews";
+import { headingValue, type CompactSummary } from "pi-code-previews";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import { countLabel } from "pi-cosmic-core/display";
 import { joinInline } from "pi-cosmic-ui/manager";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { stripTerminalControls } from "pi-cosmic-core/security";
 import * as Receipts from "../questionnaire/async-model.ts";
 import { ASYNC_CONTROL_ACTIONS, MAX_CHOICES, MAX_KEY_LENGTH, MAX_QUESTIONS, MAX_TITLE_LENGTH } from "../questionnaire/schema.ts";
-import { titleLabel } from "./layout.ts";
+import { questionTitles } from "./layout.ts";
 
-const questions = <S extends Schema.Top>(item: S) => Schema.Array(item).check(Schema.isMaxLength(MAX_QUESTIONS));
-const choices = <S extends Schema.Top>(item: S) => Schema.Array(item).check(Schema.isMaxLength(MAX_CHOICES));
-const answerFields = { key: Schema.String, note: Schema.optional(Schema.String) };
+const boundedList =
+  (max: number) =>
+  <S extends Schema.Top>(item: S) =>
+    Schema.Array(item).check(Schema.isMaxLength(max));
+const questions = boundedList(MAX_QUESTIONS);
+const choices = boundedList(MAX_CHOICES);
+const optionalText = Schema.optional(Schema.String);
+const answerFields = { key: Schema.String, note: optionalText };
 
-export const answerOutcome = Schema.Union([
+const answerOutcome = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("cancelled") }),
   Schema.Struct({
     outcome: Schema.Literal("submitted"),
@@ -43,61 +49,62 @@ export type ReplayedAnswer = Extract<ReplayedOutcome, { outcome: "submitted" }>[
 
 /**
  * The lone short answer a heading may carry as its fact, `✓ ask_user_answers Colour · red`: one answer without a note, a single choice or written words short
- * enough for `headingValue`. `labels` names a choice answer's labels, or undefined where they can't be shown verbatim.
+ * enough for `headingValue`. For a call's heading, only trust a choice label the call actually offered.
  */
 export function headingAnswer(
   answers: readonly ReplayedAnswer[],
-  labels: (answer: Extract<ReplayedAnswer, { kind: "choices" }>) => readonly string[] | undefined = (answer) => answer.labels,
+  offered?: NonNullable<ReturnType<typeof decodeCompactChoices>>["questions"],
 ): string | undefined {
-  const [answer, ...others] = answers;
-  if (answer === undefined || others.length > 0) return undefined;
-  if (answer.note !== undefined && Str.isNonEmpty(Str.trim(answer.note))) return undefined;
+  const [answer] = answers;
+  if (!answer || answers.length !== 1 || Str.trim(answer.note ?? "")) return undefined;
   if (answer.kind !== "choices") return headingValue(answer.text);
-  const [label, ...more] = labels(answer) ?? [];
-  return label === undefined || more.length > 0 ? undefined : headingValue(label);
+  const [label] = answer.labels;
+  if (label === undefined || answer.labels.length !== 1) return undefined;
+  if (offered) {
+    const options = findOrUndefined(offered, (question) => question.key === answer.key)?.choices;
+    if (!options || !Arr.some(options, (choice) => choice.label === label)) return undefined;
+  }
+  return headingValue(label);
 }
+
+/** Count answers behind expansion, or keep the lone answer even where it's a word the glyph says. */
+export const answerFacts = (count: number, lone?: string): Pick<CompactSummary, "counters" | "subjectState"> =>
+  lone === undefined ? { counters: count ? [countLabel(count, "answer")] : [] } : { counters: [lone], subjectState: true };
 export const decodeOutcome = decodeUnknownOrUndefined(answerOutcome);
 
+const ids = { requestId: Schema.String, deliveryId: Schema.String };
+// Decode titles separately, so a malformed label never hides a row or a delivery.
+const storedTitles = Schema.optional(Schema.Unknown);
+export const notification = decodeUnknownOrUndefined(Schema.Struct({ ...ids, generation: Schema.String, outcome: answerOutcome, titles: storedTitles }));
 const asyncSnapshot = Schema.Struct({
-  requestId: Schema.String,
-  deliveryId: Schema.String,
+  ...ids,
   status: Receipts.AsyncStatusSchema,
   delivery: Receipts.AsyncDeliverySchema,
   outcome: Schema.optional(answerOutcome),
   presentation: Schema.optional(Receipts.AsyncPresentationSchema),
-  // Decoded on its own by titlesOf, so a malformed label never hides the row.
-  titles: Schema.optional(Schema.Unknown),
+  titles: storedTitles,
 });
-export type ReplayedSnapshot = typeof asyncSnapshot.Type;
+export type ReplayedSnapshot = typeof asyncSnapshot.Type & { readonly state: QuestionnaireState | undefined };
 
-const asyncList = Schema.Struct({ requests: Schema.Array(asyncSnapshot).check(Schema.isMaxLength(Receipts.MAX_RETAINED_REQUESTS)) });
+const asyncList = Schema.Struct({ requests: boundedList(Receipts.MAX_RETAINED_REQUESTS)(asyncSnapshot) });
 
-/** One stored async snapshot or a list of them, as rows. */
-export const decodeAsyncRows = Fn.flow(
-  decodeUnknownOrUndefined(Schema.Union([asyncSnapshot, asyncList])),
-  (decoded): readonly ReplayedSnapshot[] | undefined => {
-    if (decoded === undefined) return undefined;
-    return "requests" in decoded ? decoded.requests : [decoded];
-  },
-);
+/** Classify a receipt or list once. An invalid state disqualifies the aggregate, never shifting the labels on individual rows. */
+export const asyncView = Fn.flow(decodeUnknownOrUndefined(Schema.Union([asyncSnapshot, asyncList])), (decoded) => {
+  if (!decoded) return {};
+  const rows = Arr.map("requests" in decoded ? decoded.requests : [decoded], (row) => ({ ...row, state: questionnaireState(row) }));
+  const states = Arr.map(rows, (row) => row.state);
+  return { rows, states: Arr.every(states, Predicate.isNotUndefined) ? states : undefined, only: rows.length === 1 ? rows[0] : undefined };
+});
 
-export const decodeAsyncControl = decodeUnknownOrUndefined(
-  Schema.Struct({ action: Schema.Literals(ASYNC_CONTROL_ACTIONS), requestId: Schema.optional(Schema.String) }),
-);
+export const decodeAsyncControl = decodeUnknownOrUndefined(Schema.Struct({ action: Schema.Literals(ASYNC_CONTROL_ACTIONS), requestId: optionalText }));
 
 export const isStatusList = Fn.flow(decodeAsyncControl, (control) => control?.action === "status" && control.requestId === undefined);
 
 export const decodeCallQuestions = decodeUnknownOrUndefined(
-  Schema.Struct({ questions: questions(Schema.Struct({ title: Schema.String, key: Schema.optional(Schema.String) })) }),
+  Schema.Struct({ questions: questions(Schema.Struct({ title: Schema.String, key: optionalText })) }),
 );
 
-export const titlesLabel = (titles: ReadonlyArray<{ readonly title: string }>): string | undefined => {
-  const label = Arr.join(
-    Arr.map(titles, ({ title }) => titleLabel(title)),
-    ", ",
-  );
-  return label === "" ? undefined : label;
-};
+export const titlesLabel = (titles: Parameters<typeof questionTitles>[0]) => questionTitles(titles) || undefined;
 
 export const callTitles = Fn.flow(decodeCallQuestions, (decoded) => titlesLabel(decoded?.questions ?? []));
 
@@ -115,33 +122,23 @@ export const titlesOf = Fn.flow(decodeTitles, titleMap);
 export const titlesByKey = Fn.flow(decodeCallQuestions, (decoded) => titleMap(decoded?.questions));
 
 /** What a questionnaire call asked, for its readable expanded request. */
+const requestChoice = Schema.Struct({ label: Schema.String, description: optionalText, preview: optionalText });
+const requestQuestion = Schema.Struct({
+  title: Schema.String,
+  prompt: Schema.String,
+  mode: Schema.optional(Schema.Literals(["single", "multiple", "text"])),
+  choices: Schema.optional(choices(requestChoice)),
+});
 const decodeRequestView = decodeUnknownOrUndefined(
-  Schema.Struct({
-    questions: questions(
-      Schema.Struct({
-        title: Schema.String,
-        prompt: Schema.String,
-        mode: Schema.optional(Schema.Literals(["single", "multiple", "text"])),
-        choices: Schema.optional(
-          choices(Schema.Struct({ label: Schema.String, description: Schema.optional(Schema.String), preview: Schema.optional(Schema.String) })),
-        ),
-      }),
-    ),
-    askedBy: Schema.optional(Schema.String),
-    independentWork: Schema.optional(Schema.String),
-    blockedWork: Schema.optional(Schema.String),
-  }),
+  Schema.Struct({ questions: questions(requestQuestion), askedBy: optionalText, independentWork: optionalText, blockedWork: optionalText }),
 );
 export type RequestView = NonNullable<ReturnType<typeof decodeRequestView>>;
-
-// Tool arguments are always objects; anything else has no fields to show.
-const ArgumentFields = Schema.Record(Schema.String, Schema.Unknown);
 
 /** A call's arguments, read as an async control, a questionnaire, or plain fields. */
 export type RequestArguments = NonNullable<ReturnType<typeof requestArguments>>;
 
 export const requestArguments = Fn.flow(
-  decodeUnknownOrUndefined(ArgumentFields),
+  decodeUnknownOrUndefined(Schema.Record(Schema.String, Schema.Unknown)),
   (fields) => fields && { fields, control: decodeAsyncControl(fields), request: decodeRequestView(fields) },
 );
 
@@ -156,45 +153,27 @@ const textPart = decodeUnknownOrUndefined(Schema.Struct({ type: Schema.Literal("
 const replayContent = decodeUnknownOrUndefined(Schema.Union([Schema.String, Schema.Array(Schema.Unknown)]));
 
 // Each part is stripped alone, so an unterminated control string in one part can't swallow the next.
-const partsText = (decoded: ReadonlyArray<unknown> | undefined): string =>
-  Arr.join(
-    Arr.filterMap(decoded ?? [], (part) => {
-      const text = textPart(part);
-      return text ? Result.succeed(stripTerminalControls(text.text)) : Result.failVoid;
-    }),
-    "\n",
-  );
-
-export const contentText = Fn.flow(replayContent, (decoded) => (Predicate.isString(decoded) ? stripTerminalControls(decoded) : partsText(decoded)));
+export const contentText = Fn.flow(replayContent, (decoded) => {
+  if (Predicate.isString(decoded)) return stripTerminalControls(decoded);
+  const lines = Arr.flatMap(decoded ?? [], (part) => {
+    const text = textPart(part);
+    return text ? [stripTerminalControls(text.text)] : [];
+  });
+  return Arr.join(lines, "\n");
+});
 
 /** `waiting` is on screen; `hidden` is open but hidden until the user resumes it. */
 const STATE_ORDER = ["failed", "waiting", "hidden", "queued", "answered", "cancelled"] as const;
 export type QuestionnaireState = (typeof STATE_ORDER)[number];
 
-type StateRow = Pick<ReplayedSnapshot, "status" | "delivery" | "presentation" | "outcome">;
-
-export function questionnaireState(row: StateRow): QuestionnaireState | undefined {
+function questionnaireState(row: typeof asyncSnapshot.Type): QuestionnaireState | undefined {
   const { status, presentation, outcome } = row;
-  switch (status) {
-    case "pending":
-      if (outcome || row.delivery !== "pending" || presentation === "settled") return undefined;
-      return presentation === "queued" || presentation === "hidden" ? presentation : "waiting";
-    case "failed":
-      return outcome ? undefined : "failed";
-    case "submitted":
-    case "cancelled":
-      if (outcome && outcome.outcome !== status) return undefined;
-      if (outcome?.outcome === "submitted" && outcome.answers.length === 0) return undefined;
-      return status === "submitted" ? "answered" : "cancelled";
-  }
-  return undefined;
-}
-
-/** Classify all rows or none: a malformed row must not shift the state of another. */
-export function questionnaireStates(rows: readonly ReplayedSnapshot[] | undefined) {
-  if (!rows) return undefined;
-  const states = Arr.map(rows, questionnaireState);
-  return Arr.every(states, Predicate.isNotUndefined) ? states : undefined;
+  if (outcome && outcome.outcome !== status) return undefined;
+  if (outcome?.outcome === "submitted" && !outcome.answers.length) return undefined;
+  if (status === "submitted") return "answered";
+  if (status !== "pending") return status;
+  if (row.delivery !== "pending" || presentation === "settled") return undefined;
+  return presentation === "queued" || presentation === "hidden" ? presentation : "waiting";
 }
 
 const stateWord = (state: QuestionnaireState, count: number): string => (state !== "waiting" ? state : count === 1 ? "needs your input" : "need your input");

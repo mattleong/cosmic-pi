@@ -1,5 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import { getAgentDir, getShellConfig } from "@earendil-works/pi-coding-agent";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import { awaitProcessGroupExit, signalProcessGroup } from "pi-cosmic-core/platform/process-tree";
 import { guardProcessGroupAtHostExit, type ProcessGroupExitGuard } from "pi-cosmic-core/platform/process-group-exit-guard";
 import { nodeFilePlatformLayer } from "pi-cosmic-core/platform/node-file";
@@ -15,7 +16,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Rec from "effect/Record";
@@ -38,21 +38,11 @@ export interface LocalProcessRequest {
 }
 
 /** Pi's shell settings, which its bash tool also runs commands with. */
-export interface HostShellSettings {
-  readonly shellPath?: string;
-  readonly commandPrefix?: string;
-}
+export type HostShellSettings = Readonly<{ shellPath?: string; commandPrefix?: string }>;
 
-export interface LocalProcessOutput {
-  readonly stream: BackgroundLogStream;
-  readonly text: string;
-  readonly droppedBytes: number;
-}
+export type LocalProcessOutput = Readonly<{ stream: BackgroundLogStream; text: string; droppedBytes: number }>;
 
-export interface LocalProcessExit {
-  readonly exitCode: number | null;
-  readonly signal?: string;
-}
+export type LocalProcessExit = Readonly<{ exitCode: number | null; signal?: string }>;
 
 export interface LocalProcessHandle {
   readonly pid: number;
@@ -94,10 +84,7 @@ export function makeBackgroundProcessEnvironment(source: NodeJS.ProcessEnv, binD
   const environment = Rec.fromEntries(Arr.filter(Rec.toEntries(source), ([key, value]) => value !== undefined && !BLOCKED_ENVIRONMENT_KEYS.has(key)));
   if (binDirectory) {
     // Matches Pi's own lookup, which takes the first key that names PATH in any case.
-    const pathKey = Option.getOrElse(
-      Arr.findFirst(Rec.keys(environment), (key) => Str.toLowerCase(key) === "path"),
-      () => "PATH",
-    );
+    const pathKey = findOrUndefined(Rec.keys(environment), (key) => Str.toLowerCase(key) === "path") ?? "PATH";
     const current = environment[pathKey] ?? "";
     if (!Arr.contains(Str.split(current, nodePath.delimiter), binDirectory))
       environment[pathKey] = current ? `${binDirectory}${nodePath.delimiter}${current}` : binDirectory;
@@ -105,10 +92,7 @@ export function makeBackgroundProcessEnvironment(source: NodeJS.ProcessEnv, binD
   return environment;
 }
 
-interface ShellInvocation {
-  readonly file: string;
-  readonly args: ReadonlyArray<string>;
-}
+type ShellInvocation = Readonly<{ file: string; args: ReadonlyArray<string> }>;
 
 /**
  * Runs the command as Pi's bash tool does: in Pi's shell, normally bash, after Pi's command prefix. The package's `shellPath` replaces both, since a prefix
@@ -126,22 +110,11 @@ const shellInvocation = (request: LocalProcessRequest, host: HostShellSettings):
 
 const isMissingFile = Schema.is(Schema.Struct({ code: Schema.Literal("ENOENT") }));
 
-interface ProcessTreeTermination {
-  readonly terminate: (mode: "graceful" | "force") => Effect.Effect<void, LocalProcessError>;
-  readonly settleExit: Effect.Effect<void>;
-}
-
-interface GroupLeader {
-  /** The leader's exit was observed. Until then its ID stays reserved for its group. */
-  readonly exited: () => boolean;
-  readonly awaitExit: Effect.Effect<LocalProcessExit>;
-  /** Signals the leader alone, for a group that refuses the signal. */
-  readonly kill: () => void;
-}
-
+// Until its exit is observed, the leader's ID stays reserved for its group.
 const makePosixGroupTermination = Effect.fn("LocalProcess.makePosixGroupTermination")(function* (
   pid: number,
-  leader: GroupLeader,
+  child: Pick<NodeChildProcess, "kill">,
+  leaderExit: Deferred.Deferred<LocalProcessExit>,
   exitGuard: ProcessGroupExitGuard,
 ) {
   const forceRequested = yield* Deferred.make<void>();
@@ -159,9 +132,10 @@ const makePosixGroupTermination = Effect.fn("LocalProcess.makePosixGroupTerminat
     return markSettled;
   });
   const forceLeader = Effect.suspend(() => {
-    if (leader.exited()) return sweepExitedGroup;
-    if (signalProcessGroup(pid, "SIGKILL") !== "present") leader.kill();
-    return leader.awaitExit.pipe(
+    if (Deferred.isDoneUnsafe(leaderExit)) return sweepExitedGroup;
+    // Signal the leader alone if its group refused the signal.
+    if (signalProcessGroup(pid, "SIGKILL") !== "present") child.kill("SIGKILL");
+    return Deferred.await(leaderExit).pipe(
       Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.fail(processError("terminate")) }),
       Effect.andThen(Effect.suspend(() => (signalProcessGroup(pid, 0) === "absent" ? markSettled : Effect.void))),
     );
@@ -173,11 +147,12 @@ const makePosixGroupTermination = Effect.fn("LocalProcess.makePosixGroupTerminat
     return signalProcessGroup(pid, "SIGTERM") === "absent" ? markSettled : Effect.void;
   });
   return {
-    terminate: (mode) => (mode === "force" ? Deferred.succeed(forceRequested, undefined).pipe(Effect.andThen(forceLeader)) : signalGracefully),
+    terminate: (mode: "graceful" | "force") =>
+      mode === "force" ? Deferred.succeed(forceRequested, undefined).pipe(Effect.andThen(forceLeader)) : signalGracefully,
     settleExit: Effect.suspend(() =>
       gracefulStop ? Effect.raceFirst(awaitProcessGroupExit(pid), Deferred.await(forceRequested).pipe(Effect.as(false))) : Effect.succeed(false),
     ).pipe(Effect.flatMap((gone) => (gone ? markSettled : sweepExitedGroup))),
-  } satisfies ProcessTreeTermination;
+  };
 });
 
 const missingShell = (shellPath: string | undefined) =>
@@ -243,8 +218,7 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (request: Loc
   let queuedBytes = 0;
   let totalDroppedBytes = 0;
   let reportedDroppedBytes = 0;
-  let outputClosed = false;
-  let abandoned = false;
+  let delivery: "open" | "closed" | "abandoned" = "open";
 
   const leaderExit = yield* Deferred.make<LocalProcessExit>();
   const child = yield* spawnGroupLeader(request, host, leaderExit);
@@ -257,11 +231,7 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (request: Loc
   }
   // Covers host exits that skip scope cleanup until the group is confirmed settled.
   const exitGuard = yield* guardProcessGroupAtHostExit(pid);
-  const tree = yield* makePosixGroupTermination(
-    pid,
-    { exited: () => Deferred.isDoneUnsafe(leaderExit), awaitExit: Deferred.await(leaderExit), kill: () => void child.kill("SIGKILL") },
-    exitGuard,
-  );
+  const tree = yield* makePosixGroupTermination(pid, child, leaderExit, exitGuard);
 
   const takeQueued = () => {
     const taken = Queue.takeUnsafe(outputQueue);
@@ -271,11 +241,11 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (request: Loc
   const offer = (stream: BackgroundLogStream, original: string) => {
     if (!original) return;
     // Output that arrives once delivery was abandoned is never delivered, so it counts as dropped.
-    if (abandoned) {
+    if (delivery === "abandoned") {
       totalDroppedBytes += utf8ByteLength(original);
       return;
     }
-    if (outputClosed) return;
+    if (delivery === "closed") return;
     const tail = utf8Suffix(original, ingressBufferBytes);
     const tailBytes = utf8ByteLength(tail);
     totalDroppedBytes += utf8ByteLength(original) - tailBytes;
@@ -283,15 +253,15 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (request: Loc
 
     while (Queue.isFullUnsafe(outputQueue) || queuedBytes + tailBytes > ingressBufferBytes) {
       const evicted = takeQueued();
-      if (!evicted) break;
+      // The reader may already hold the whole budget in an in-flight batch.
+      if (!evicted) {
+        totalDroppedBytes += tailBytes;
+        return;
+      }
       const evictedBytes = utf8ByteLength(evicted.text);
       queuedBytes = Math.max(0, queuedBytes - evictedBytes);
       totalDroppedBytes += evictedBytes;
       reportedDroppedBytes = Math.max(0, reportedDroppedBytes - evicted.droppedBytes);
-    }
-    if (Queue.isFullUnsafe(outputQueue) || queuedBytes + tailBytes > ingressBufferBytes) {
-      totalDroppedBytes += tailBytes;
-      return;
     }
     const event = { stream, text: tail, droppedBytes: totalDroppedBytes - reportedDroppedBytes } satisfies LocalProcessOutput;
     if (Queue.offerUnsafe(outputQueue, event)) {
@@ -302,40 +272,41 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (request: Loc
     }
   };
   const closeOutput = () => {
-    if (outputClosed) return;
+    if (delivery !== "open") return;
     offer("stdout", decoders.stdout.end());
     offer("stderr", decoders.stderr.end());
-    outputClosed = true;
+    delivery = "closed";
     Queue.endUnsafe(outputQueue);
   };
   // Queued bytes cover every event the reader has not received, including the rest of a batch it
   // already pulled, so they all become dropped here and the reader skips them, as it does anything
   // that arrives later. Undelivered gaps were already counted in the total.
-  const abandonOutput = () => {
-    outputClosed = true;
-    abandoned = true;
+  const abandonOutput = Effect.sync(() => {
+    delivery = "abandoned";
     totalDroppedBytes += queuedBytes;
     queuedBytes = 0;
     while (takeQueued()) continue;
     Queue.endUnsafe(outputQueue);
-  };
+  });
   let openStreams = 2;
+  const ended = () => {
+    openStreams -= 1;
+    if (openStreams === 0) closeOutput();
+  };
   // Reading continues until each pipe ends, even after output closes, so a process that kept a
   // pipe never blocks on it; output arriving after closing is discarded, and after abandonment
   // it is also counted as dropped.
-  const observe = (stream: BackgroundLogStream, source: NodeChildProcess["stdout"]) => {
-    const ended = () => {
-      openStreams -= 1;
-      if (openStreams === 0) closeOutput();
-    };
-    if (!source) return ended();
+  for (const stream of ["stdout", "stderr"] as const) {
+    const source = child[stream];
+    if (!source) {
+      ended();
+      continue;
+    }
     source.on("data", (chunk: Buffer) => offer(stream, decoders[stream].write(chunk)));
     source.once("error", () => offer("stderr", `\nLocal process ${stream} stream failed.\n`));
     // A pipe closes after it ends or fails.
     source.once("close", ended);
-  };
-  observe("stdout", child.stdout);
-  observe("stderr", child.stderr);
+  }
   const exitFiber = yield* Deferred.await(leaderExit).pipe(
     Effect.tap(tree.settleExit),
     Effect.tap(Effect.sync(closeInput)),
@@ -347,7 +318,7 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (request: Loc
   const output = Stream.fromQueue(outputQueue).pipe(
     Stream.mapEffect((event) =>
       Effect.sync(() => {
-        if (abandoned) return undefined;
+        if (delivery === "abandoned") return undefined;
         queuedBytes = Math.max(0, queuedBytes - utf8ByteLength(event.text));
         return event;
       }),
@@ -361,7 +332,7 @@ const acquireProcess = Effect.fn("LocalProcess.acquire")(function* (request: Loc
     awaitExit: Fiber.join(exitFiber),
     leaderExited: Deferred.isDone(leaderExit),
     droppedOutputBytes: () => totalDroppedBytes,
-    abandonOutput: Effect.sync(abandonOutput),
+    abandonOutput,
     terminate,
     release: terminate("force").pipe(
       Effect.timeoutOrElse({ duration: "2500 millis", orElse: () => Effect.void }),
@@ -383,9 +354,8 @@ export class LocalProcess extends Context.Service<LocalProcess, LocalProcessCont
   static readonly layerFor = (host: HostShellSettings) =>
     Layer.effect(
       this,
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        return LocalProcess.of({
+      Effect.map(FileSystem.FileSystem, (fs) =>
+        LocalProcess.of({
           spawn: (request) =>
             verifyCwd(fs, request.cwd).pipe(
               Effect.andThen(
@@ -394,8 +364,8 @@ export class LocalProcess extends Context.Service<LocalProcess, LocalProcessCont
               ),
               Effect.map(({ release: _release, ...handle }) => handle),
             ),
-        });
-      }),
+        }),
+      ),
     ).pipe(Layer.provide(nodeFilePlatformLayer));
 
   /** Spawns as Pi does without shell settings. */

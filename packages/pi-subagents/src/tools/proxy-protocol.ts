@@ -20,10 +20,7 @@ import {
   type SubagentToolParameters,
 } from "./schema.ts";
 
-export interface SubagentProxyRequest {
-  readonly tool: string;
-  readonly argumentsJson: string;
-}
+export type SubagentProxyRequest = Readonly<{ tool: string; argumentsJson: string }>;
 
 export const encodeSubagentProxyInput = (input: SubagentToolInput | AgentToolInput): SubagentProxyRequest => ({
   tool: input.tool,

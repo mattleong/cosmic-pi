@@ -8,7 +8,7 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { failureMessage, isAgentGuidance } from "pi-cosmic-core/message-text";
 import { sanitizeDiagnosticError, stripTerminalControls } from "pi-cosmic-core/security";
 import { clipToWidth } from "pi-cosmic-ui/manager";
-import { toolRunningLine, toolStatusLine } from "pi-cosmic-ui/tool";
+import { composeToolComponent, toolRunningLine, toolStatusLine } from "pi-cosmic-ui/tool";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { renderHiddenPreviewExpandHint } from "../preview/bordered-tool-call";
 import { getCodePreviewAnimationFrame } from "../preview/tool-timing";
@@ -46,13 +46,10 @@ export function visibleDiagnosticLine(text: string, maximumLength: number): stri
 
 export function plainRows(raw: string, maxRows: number): Component {
   let lines: readonly string[] | undefined;
-  return {
-    render(width) {
-      lines ??= Arr.map(splitLinesLimited(raw, maxRows), (line) => escapeControlChars(line));
-      return Arr.map(lines, (line) => clipToWidth(line, width));
-    },
-    invalidate() {},
-  };
+  return composeToolComponent((width) => {
+    lines ??= Arr.map(splitLinesLimited(raw, maxRows), (line) => escapeControlChars(line));
+    return Arr.map(lines, (line) => clipToWidth(line, width));
+  });
 }
 
 /** Escaped plain text, built only when a fallback is actually drawn. */
@@ -61,14 +58,11 @@ export function plainText(text: string | (() => string)): Component {
 }
 
 export function runningLine(theme: Theme, state: RendererState, progress?: string): Component {
-  return {
-    render(width) {
-      const frame = getCodePreviewAnimationFrame({ state });
-      const line = progress ? toolStatusLine(theme, "running", progress, frame) : toolRunningLine(theme, frame);
-      return progress === undefined ? new Text(line, 0, 0).render(width) : [clipToWidth(line, width)];
-    },
-    invalidate() {},
-  };
+  return composeToolComponent((width) => {
+    const frame = getCodePreviewAnimationFrame({ state });
+    const line = progress ? toolStatusLine(theme, "running", progress, frame) : toolRunningLine(theme, frame);
+    return progress === undefined ? new Text(line, 0, 0).render(width) : [clipToWidth(line, width)];
+  });
 }
 
 /** A collapsed result that hides its whole content, which the row's tag names. */

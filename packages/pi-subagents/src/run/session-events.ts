@@ -10,6 +10,8 @@ import { MAX_PROTOCOL_ID_CHARS, MAX_TARGET_RUNS } from "./limits.ts";
 import { sanitizeDiagnosticText, sanitizeOutputText } from "./state.ts";
 import { SUBAGENT_TOOL_NAME } from "./tool-policy.ts";
 
+type SessionEvents = ReadonlyArray<SubagentSessionEvent>;
+
 const MAX_SESSION_EVENTS = 120;
 const MAX_SESSION_BYTES = 192 * 1024;
 const MAX_TOOL_TARGET_CHARS = 500;
@@ -25,9 +27,13 @@ const ToolArgumentsSchema = Schema.Record(Schema.String, Schema.Unknown);
 type ToolArguments = typeof ToolArgumentsSchema.Type;
 const decodeToolArguments = Fn.flow(Schema.decodeUnknownOption(ToolArgumentsSchema), Option.getOrUndefined);
 
-const stringField = (value: ToolArguments | undefined, key: string): string | undefined => {
-  const field = value?.[key];
-  return Predicate.isString(field) && Str.trim(field) ? Str.trim(field) : undefined;
+const stringField = (input: ToolArguments | undefined, ...keys: string[]): string | undefined => {
+  for (const key of keys) {
+    const value = input?.[key];
+    const text = Predicate.isString(value) && Str.trim(value);
+    if (text) return text;
+  }
+  return undefined;
 };
 
 /** Drops surrounding blank lines and trailing spaces but keeps the first line's indentation. */
@@ -66,14 +72,7 @@ const bytes = (event: SubagentSessionEvent): number => {
 };
 
 const toolTarget = (toolName: string, input: ToolArguments | undefined): string | undefined => {
-  const path = stringField(input, "path") ?? stringField(input, "file_path") ?? stringField(input, "cwd");
-  const fallbackTarget = () =>
-    path ??
-    stringField(input, "query") ??
-    stringField(input, "id") ??
-    stringField(input, "name") ??
-    stringField(input, "message") ??
-    stringField(input, "command");
+  const path = stringField(input, "path", "file_path", "cwd");
   switch (Str.toLowerCase(toolName)) {
     case "bash":
       return stringField(input, "command");
@@ -92,17 +91,17 @@ const toolTarget = (toolName: string, input: ToolArguments | undefined): string 
     case "agent_contact_parent":
       return Arr.join(Arr.filter([stringField(input, "kind"), stringField(input, "message")], Predicate.isNotUndefined), ": ");
     default:
-      return fallbackTarget();
+      return path ?? stringField(input, "query", "id", "name", "message", "command");
   }
 };
 
-function appendSessionEvent(current: ReadonlyArray<SubagentSessionEvent>, event: SubagentSessionEvent): ReadonlyArray<SubagentSessionEvent> {
+function appendSessionEvent(current: SessionEvents, event: SubagentSessionEvent): SessionEvents {
   if (bytes(event) > MAX_SESSION_BYTES) return current;
   return fitSessionEvents([...current, event].slice(-MAX_SESSION_EVENTS));
 }
 
 // Keeps the newest events that fit the byte budget.
-function fitSessionEvents(next: ReadonlyArray<SubagentSessionEvent>): ReadonlyArray<SubagentSessionEvent> {
+function fitSessionEvents(next: SessionEvents): SessionEvents {
   let retainedBytes = 0;
   let start = next.length;
   while (start > 0) {
@@ -116,21 +115,17 @@ function fitSessionEvents(next: ReadonlyArray<SubagentSessionEvent>): ReadonlyAr
   return next.slice(start);
 }
 
-export function appendAssistantSessionEvent(
-  current: ReadonlyArray<SubagentSessionEvent>,
-  text: string,
-  createdAt: number,
-): ReadonlyArray<SubagentSessionEvent> {
+export function appendAssistantSessionEvent(current: SessionEvents, text: string, createdAt: number): SessionEvents {
   const sanitized = Str.trim(sanitizeOutputText(text, MAX_ASSISTANT_TEXT_CHARS));
   return sanitized ? appendSessionEvent(current, { type: "assistant", text: sanitized, createdAt }) : current;
 }
 
 export function appendNoticeSessionEvent(
-  current: ReadonlyArray<SubagentSessionEvent>,
+  current: SessionEvents,
   kind: "parent" | "progress" | "warning" | "question",
   text: string,
   createdAt: number,
-): ReadonlyArray<SubagentSessionEvent> {
+): SessionEvents {
   return appendSessionEvent(current, { type: "notice", kind, text: sanitizeDiagnosticText(text, MAX_NOTICE_CHARS), createdAt });
 }
 
@@ -149,13 +144,7 @@ export const userNotice = (view: StoredRunView, kind: "Reply" | "Guidance" | "Re
   );
 
 /** Records an agent message this run received (`in`) or sent (`out`). */
-export function appendMessageSessionEvent(
-  current: ReadonlyArray<SubagentSessionEvent>,
-  direction: "in" | "out",
-  peer: string,
-  text: string,
-  createdAt: number,
-): ReadonlyArray<SubagentSessionEvent> {
+export function appendMessageSessionEvent(current: SessionEvents, direction: "in" | "out", peer: string, text: string, createdAt: number): SessionEvents {
   return appendSessionEvent(current, {
     type: "notice",
     kind: "message",
@@ -167,9 +156,9 @@ export function appendMessageSessionEvent(
 }
 
 export function startToolSessionEvent(
-  current: ReadonlyArray<SubagentSessionEvent>,
+  current: SessionEvents,
   input: { readonly toolCallId: string; readonly toolName: string; readonly args: unknown; readonly startedAt: number },
-): ReadonlyArray<SubagentSessionEvent> {
+): SessionEvents {
   const args = decodeToolArguments(input.args);
   const summary = toolTarget(input.toolName, args);
   const target = summary ? sanitizeDiagnosticText(summary, MAX_TOOL_TARGET_CHARS) : undefined;
@@ -186,7 +175,7 @@ export function startToolSessionEvent(
 }
 
 export function finishToolSessionEvent(
-  current: ReadonlyArray<SubagentSessionEvent>,
+  current: SessionEvents,
   input: {
     readonly toolCallId: string;
     readonly toolName: string;
@@ -195,7 +184,7 @@ export function finishToolSessionEvent(
     readonly outputPreview?: string | undefined;
     readonly activity?: SubagentToolActivity | undefined;
   },
-): ReadonlyArray<SubagentSessionEvent> {
+): SessionEvents {
   const toolCallId = sanitizeDiagnosticText(input.toolCallId, MAX_PROTOCOL_ID_CHARS);
   const outputPreview = input.outputPreview && trimOutput(sanitizeOutputText(input.outputPreview, MAX_TOOL_PREVIEW_CHARS));
   const activity = input.activity && boundedActivity(input.activity);
@@ -219,7 +208,7 @@ export function finishToolSessionEvent(
 
 // Tool calls still open when an assignment stops never finish; closing them keeps an interrupted
 // call from looking like a live one after the run resumes.
-export const closeOpenToolSessionEvents = (current: ReadonlyArray<SubagentSessionEvent>): ReadonlyArray<SubagentSessionEvent> =>
+export const closeOpenToolSessionEvents = (current: SessionEvents): SessionEvents =>
   Arr.some(current, (event) => event.type === "tool" && event.state === "running")
     ? Arr.map(current, (event) =>
         event.type === "tool" && event.state === "running" ? { ...event, state: "failed" as const, endedAt: event.startedAt } : event,

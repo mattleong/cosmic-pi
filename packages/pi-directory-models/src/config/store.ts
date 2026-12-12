@@ -12,10 +12,7 @@ import { decodeSavedPreference, DirectoryModelPreferenceSchema, type DirectoryMo
 /** The agent-directory folder that holds every directory's preference file. */
 export const STORE_DIRECTORY = "pi-directory-models";
 
-export interface DirectoryIdentity {
-  readonly canonicalCwd: string;
-  readonly preferencePath: string;
-}
+export type DirectoryIdentity = Readonly<{ canonicalCwd: string; preferencePath: string }>;
 
 export class DirectoryModelStoreError extends Schema.TaggedError<DirectoryModelStoreError, { readonly brand: unique symbol }>()("DirectoryModelStoreError", {
   reason: Schema.Literals(["unreadable", "invalid", "foreign", "unwritable"]),

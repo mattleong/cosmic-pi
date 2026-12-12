@@ -11,30 +11,21 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export function middleElide(text: string, width: number): string {
   if (width <= 0) return "";
   if (visibleWidth(text) <= width) return text;
-  const parts = Array.from(graphemes.segment(text), ({ segment }) => ({ text: segment, width: visibleWidth(segment) }));
-  let remaining = width - 1;
+  const parts = Array.from(graphemes.segment(text), ({ segment }) => segment);
+  const head = { width: 0, text: "" };
+  const tail = { width: 0, text: "" };
   let left = 0;
   let right = parts.length;
-  let head = "";
-  let tail = "";
-  let headWidth = 0;
-  let tailWidth = 0;
   while (left < right) {
-    const fromLeft = headWidth <= tailWidth;
-    const part = parts[fromLeft ? left : right - 1];
-    if (!part || part.width > remaining) break;
-    remaining -= part.width;
-    if (fromLeft) {
-      head += part.text;
-      headWidth += part.width;
-      left++;
-    } else {
-      tail = part.text + tail;
-      tailWidth += part.width;
-      right--;
-    }
+    const side = head.width <= tail.width ? head : tail;
+    const segment = parts[side === head ? left++ : --right];
+    if (!segment) break;
+    const size = visibleWidth(segment);
+    if (head.width + tail.width + size > width - 1) break;
+    side.width += size;
+    side.text = side === head ? side.text + segment : segment + side.text;
   }
-  return `${head}…${tail}`;
+  return `${head.text}…${tail.text}`;
 }
 
 /** How a subject that doesn't fit is shortened. */
@@ -75,15 +66,12 @@ export function endElide(text: string, width: number, slack = WORD_CUT_SLACK): s
     if (NAME_BREAK.test(segment)) lastNameBreak = head;
   }
   const enough = (cut: string) => visibleWidth(cut) >= (width - 1) * (1 - slack);
-  const kept = Option.getOrElse(
-    Arr.findFirst([lastBreak, lastNameBreak], (cut) => {
-      if (cut === undefined) return Option.none();
-      const trimmed = Fn.pipe(cut, Str.replace(TRAILING_BREAK, ""));
-      return Str.isNonEmpty(trimmed) && enough(trimmed) ? Option.some(trimmed) : Option.none();
-    }),
-    () => Fn.pipe(head, Str.replace(TRAILING_BREAK, "")),
-  );
-  return `${kept || head}…`;
+  for (const cut of [lastBreak, lastNameBreak]) {
+    if (cut === undefined) continue;
+    const trimmed = Fn.pipe(cut, Str.replace(TRAILING_BREAK, ""));
+    if (trimmed && enough(trimmed)) return `${trimmed}…`;
+  }
+  return `${Fn.pipe(head, Str.replace(TRAILING_BREAK, "")) || head}…`;
 }
 
 /** A cut that makes room for a fact keeps whole words, however much of the room it gives up. */

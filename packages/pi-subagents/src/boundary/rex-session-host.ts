@@ -31,6 +31,8 @@ export type RexPaneState = "hidden" | "open";
  */
 export const REX_SUBAGENT_LABEL_PREFIX = "subagent: ";
 
+const blockLabel = (name: string) => Fn.pipe(`${REX_SUBAGENT_LABEL_PREFIX}${name}`, Str.slice(0, 128));
+
 interface RexEntry {
   blockId?: string | undefined;
   /** Whether the pane was open when Rex was last asked; the user can hide it in Rex itself. */
@@ -57,10 +59,8 @@ export interface RexPaneAskHandlers {
 }
 
 /** A questionnaire a run's pane is showing for the root. */
-interface PaneAsk {
+interface PaneAsk extends RexPaneAskHandlers {
   readonly runId: string;
-  readonly shown: () => void;
-  readonly settle: (outcome: Schema.Json | undefined) => void;
   readonly withdraw: () => void;
 }
 
@@ -181,7 +181,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
   let enabled = false;
   let parking = true;
   let closed = false;
-  let park: { readonly directory: string; readonly socket: string; close: () => void } | undefined;
+  let park: { readonly socket: string; close: () => void } | undefined;
 
   const changed = (): void => {
     for (const listener of listeners) invokeBestEffort(listener);
@@ -246,7 +246,6 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
     });
     server.listen(socketPath);
     park = {
-      directory,
       socket: socketPath,
       close: () => {
         server.close();
@@ -282,19 +281,8 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
         for (const entry of waiting) if (entry !== parked && placed && !refreshPlacement(entry, placed)) closeBlock(entry);
       }
       if (!parked) entries.set(run.runId, { placed: false, adopting: false });
-      return {
-        args: [
-          RELAY_PATH,
-          JSON.stringify({
-            rex: executable,
-            session,
-            label: Fn.pipe(`${REX_SUBAGENT_LABEL_PREFIX}${run.name}`, Str.slice(0, 128)),
-            cwd: run.cwd,
-            command,
-            ...(adoptBlock && { adoptBlock }),
-          }),
-        ],
-      };
+      const launch = { rex: executable, session, label: blockLabel(run.name), cwd: run.cwd, command, ...(adoptBlock && { adoptBlock }) };
+      return { args: [RELAY_PATH, JSON.stringify(launch)] };
     },
     observe: (runId, value) => {
       const note = decodeNote(value);
@@ -309,7 +297,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
         const ask = asks.get(note.answer.id);
         if (ask?.runId !== runId) return;
         if (note.answer.shown) invokeBestEffort(ask.shown);
-        else ask.settle(note.answer.declined ? undefined : note.answer.outcome);
+        else ask.settled(note.answer.declined ? undefined : note.answer.outcome);
         return;
       }
       // The launcher of a resumed run takes its parked session back.
@@ -331,10 +319,10 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       }
       const id = synchronousRandomHex(12);
       let withdrawn = false;
-      const settled = Deferred.makeUnsafe<void>();
-      const settle = (outcome: Schema.Json | undefined) => {
+      const receipt = Deferred.makeUnsafe<void>();
+      const settled = (outcome: Schema.Json | undefined) => {
         if (!asks.delete(id)) return;
-        Deferred.doneUnsafe(settled, Effect.void);
+        Deferred.doneUnsafe(receipt, Effect.void);
         invokeBestEffort(() => handlers.settled(outcome));
       };
       const withdraw = () => {
@@ -346,11 +334,11 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       const shown = () => {
         if (!withdrawn) handlers.shown();
       };
-      asks.set(id, { runId, shown, settle, withdraw });
+      asks.set(id, { runId, shown, settled, withdraw });
       send({ type: REX_ASK_MESSAGE, ask: { id, request } });
       return () => {
         withdraw();
-        return Deferred.await(settled);
+        return Deferred.await(receipt);
       };
     },
     parkTarget: (runId) => {
@@ -368,7 +356,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       if (!entry) return;
       // The launcher that carried them is gone, so its pane's questionnaires go back to the caller.
       entry.send = undefined;
-      for (const ask of asks.values()) if (ask.runId === runId) ask.settle(undefined);
+      for (const ask of asks.values()) if (ask.runId === runId) ask.settled(undefined);
       // A parked session keeps its block until its pane closes or a launcher takes it back.
       if (entry.parked) return;
       forget(runId);
@@ -385,14 +373,11 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       if (previous) {
         const placed = placedBlocks();
         if (!placed) return false;
-        if (placed.has(previous.block)) {
-          previous.close();
-          return true;
-        }
+        const visible = placed.has(previous.block);
         // Rex may have detached it via a user keybinding; reveal the existing screen.
-        if (reveal(previous.block, anchor)) return true;
+        if (!visible && reveal(previous.block, anchor)) return true;
         previous.close();
-        return false;
+        return visible;
       }
       return invokeHostCallback(() => {
         const connection = writerViewConnection(executable, open, () => {
@@ -411,7 +396,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
             "-c",
             nodeTemporaryRoot(),
             "--label",
-            Fn.pipe(`${REX_SUBAGENT_LABEL_PREFIX}${name}`, Str.slice(0, 128)),
+            blockLabel(name),
             "--json",
             "--",
             ...connection.command,
@@ -465,7 +450,7 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       if (closed) return;
       closed = true;
       closeViews();
-      for (const ask of asks.values()) ask.settle(undefined);
+      for (const ask of asks.values()) ask.settled(undefined);
       for (const entry of entries.values())
         if (entry.parked) {
           entry.parked.destroy();

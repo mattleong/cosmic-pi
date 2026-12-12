@@ -1,10 +1,7 @@
 import * as Arr from "effect/Array";
 import { formatTokens, formatCost } from "pi-cosmic-core/display";
 
-interface FormatUsageInput {
-  readonly totalTokens: number;
-  readonly cost?: number | undefined;
-}
+type FormatUsageInput = Readonly<{ totalTokens: number; cost?: number | undefined }>;
 
 export const aggregateUsage = (runs: ReadonlyArray<{ readonly usage?: FormatUsageInput | undefined }>, style: "long" | "compact" = "long"): string => {
   const tokens = Arr.reduce(runs, 0, (total, run) => total + (run.usage?.totalTokens ?? 0));

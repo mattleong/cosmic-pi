@@ -9,7 +9,7 @@ import { runAttention } from "../run/attention.ts";
 import { failedRunNextCandidate, isTerminalRunState, SUBAGENT_ROOT_RUN_ID, type SubagentRunView } from "../run/model.ts";
 import { MAX_TOOL_OUTPUT_CHARS } from "../run/limits.ts";
 import { AGENT_TOOL_NAME } from "../run/tool-policy.ts";
-import { aggregateUsage } from "../ui/metrics.ts";
+import { runDetailFacts } from "./render-run-rows.ts";
 import { nextCandidateFact, savedFileFact, workspaceNote } from "../ui/notice-facts.ts";
 import { noticeText } from "../ui/notice-details.ts";
 import { runRouteFact, writerFact } from "../ui/run-facts.ts";
@@ -19,7 +19,7 @@ import { projectName } from "./contract.ts";
 import { projectSubagentRunCard } from "./details-projection.ts";
 import * as Details from "./details-schema.ts";
 import { runStallFact } from "./format.ts";
-import { isTextFragment, joinFacts } from "./text-fragments.ts";
+import { isTextFragment, joinFacts, stateGroups } from "./text-fragments.ts";
 import * as Fn from "effect/Function";
 
 export const agentName = (entry: { readonly name: string }): string => projectName(entry.name) || "agent";
@@ -56,14 +56,13 @@ const listFacts = (entry: AgentListEntry, names: ReadonlyMap<string, string>): s
   );
 };
 
+export const listedIdentity = (entry: AgentListEntry) => ({ id: entry.id, name: agentName(entry), kind: entry.kind, state: entry.state });
+
 const listEntry = (entry: AgentListEntry, names: ReadonlyMap<string, string>, now: number) => {
   const task = entry.task === undefined ? "" : sanitizeTerminalLine(entry.task);
   const shownStatus = entry.run ? runStatus(entry.run, now) : undefined;
   return {
-    id: entry.id,
-    name: agentName(entry),
-    kind: entry.kind,
-    state: entry.state,
+    ...listedIdentity(entry),
     ...(entry.depth !== undefined && { depth: entry.depth }),
     ...(task && { task: clipText(task, Details.MAX_AGENT_LIST_TASK_CHARS) }),
     ...(shownStatus && { status: status(shownStatus) }),
@@ -72,8 +71,6 @@ const listEntry = (entry: AgentListEntry, names: ReadonlyMap<string, string>, no
 };
 
 export const listDetails = (result: AgentListResult, now: number): Details.AgentToolDetails => {
-  const counts = new Map<AgentListEntry["state"], number>();
-  for (const entry of result.agents) counts.set(entry.state, (counts.get(entry.state) ?? 0) + 1);
   const [only] = result.agents;
   const names = new Map(Arr.map(result.agents, (entry) => [entry.id, agentName(entry)] as const));
   return {
@@ -81,7 +78,7 @@ export const listDetails = (result: AgentListResult, now: number): Details.Agent
     action: AGENT_TOOL_NAME.read,
     view: "list",
     agentCount: result.agents.length,
-    states: Arr.map([...counts], ([state, count]) => ({ state, count })),
+    states: Arr.map(stateGroups(result.agents), (group) => ({ state: group[0].state, count: group.length })),
     ...(result.agents.length === 1 && only && { only: { id: only.id, name: agentName(only) } }),
     entries: Arr.map(result.agents.slice(0, Details.MAX_AGENT_LIST_ENTRIES), (entry) => listEntry(entry, names, now)),
   };
@@ -128,21 +125,12 @@ const readIssues = (run: SubagentRunView, shown: { readonly error: boolean; read
 
 const runReadFacts = (readout: Extract<AgentReadout, { readonly kind: "run" }>, now: number): ReadonlyArray<string> => {
   const run = readout.run;
-  const usage = aggregateUsage([run]);
   const elapsed = formatSessionAge(run.endedAt ?? now, run.startedAt);
+  const parent = run.parentRunId !== undefined && run.parentRunId !== SUBAGENT_ROOT_RUN_ID && `child of ${run.parentRunId}`;
   const next = run.state === "failed" ? failedRunNextCandidate(run) : undefined;
   // The first fact is the run's one line of short facts; the rest nest beneath it.
   return facts([
-    joinFacts(
-      run.id,
-      runRouteFact(run),
-      writerFact(run),
-      run.parentRunId !== undefined && run.parentRunId !== SUBAGENT_ROOT_RUN_ID && `child of ${run.parentRunId}`,
-      run.context === "fork" && "forked context",
-      readout.reportGeneration > 1 && `assignment ${readout.reportGeneration}`,
-      usage,
-      elapsed,
-    ),
+    joinFacts(...runDetailFacts(run, readout.reportGeneration, parent), elapsed),
     readout.reportFile ? savedFileFact("Report file", readout.reportFile) : undefined,
     next === undefined ? undefined : nextCandidateFact(next),
   ]);

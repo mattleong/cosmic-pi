@@ -19,16 +19,6 @@ type ToolTimingRenderContext = ToolTimingUpdateContext & { lastComponent: Compon
 /** How often a running row's timer redraws it: every spinner frame for rows that draw time-based frames, or only when the elapsed label changes. */
 export type ToolTimingCadence = "frame" | "elapsed";
 
-interface TimingHandles {
-  cancel: (() => void) | undefined;
-  cadence: ToolTimingCadence | undefined;
-  resultComponent: Component | undefined;
-}
-
-const TIMING_FIELDS = { startedAt: "codePreviewTimingStartedAt", endedAt: "codePreviewTimingEndedAt", animationFrame: "codePreviewAnimationFrame" } as const;
-
-type TimingField = keyof typeof TIMING_FIELDS;
-
 interface TimingHost {
   codePreviewTimingStartedAt?: unknown;
   codePreviewTimingEndedAt?: unknown;
@@ -37,10 +27,12 @@ interface TimingHost {
 
 interface TimingState {
   readonly host: TimingHost;
-  readonly handles: TimingHandles;
+  cancel?: (() => void) | undefined;
+  cadence?: ToolTimingCadence | undefined;
+  resultComponent?: Component;
 }
 
-const timingHandles = Fn.memoize<object, TimingHandles>(() => ({ cancel: undefined, cadence: undefined, resultComponent: undefined }));
+const stateFor = Fn.memoize<TimingHost, TimingState>((host) => ({ host }));
 
 export const TIMING_VISIBLE_MS = 1_000;
 
@@ -59,7 +51,7 @@ export function renderTimedResultFooter<TContext extends ToolTimingRenderContext
   timingLabel: string | undefined,
   decorate?: ToolTimingDecoration,
 ): Component {
-  const handles = timingState(context)?.handles;
+  const handles = timingState(context);
   const resultComponent = render(withLastComponent(context, handles?.resultComponent ?? context.lastComponent));
   if (handles) handles.resultComponent = resultComponent;
   if (!timingLabel && !decorate) return resultComponent;
@@ -84,8 +76,8 @@ export function updateToolCallTiming(context: ToolTimingUpdateContext, options: 
     return undefined;
   }
   if (context.executionStarted && startedAt(state) === undefined && context.isPartial) {
-    writeTiming(state, "startedAt", synchronousNow());
-    writeTiming(state, "endedAt", undefined);
+    state.host.codePreviewTimingStartedAt = synchronousNow();
+    state.host.codePreviewTimingEndedAt = undefined;
   }
 
   const started = startedAt(state);
@@ -113,27 +105,23 @@ function formatTiming(state: TimingState, started: number, running: boolean, sho
   return { label: `${running ? "Elapsed" : "Took"} ${duration}`, duration, elapsedMs };
 }
 
-function readTiming(state: TimingState, field: TimingField): number | undefined {
-  const value = state.host[TIMING_FIELDS[field]];
+function timingNumber({ host }: TimingState, field: keyof TimingHost): number | undefined {
+  const value = host[field];
   return Predicate.isNumber(value) ? value : undefined;
 }
 
-function writeTiming(state: TimingState, field: TimingField, value: number | undefined): void {
-  state.host[TIMING_FIELDS[field]] = value;
-}
-
-const startedAt = (state: TimingState) => readTiming(state, "startedAt");
-const endedAt = (state: TimingState) => readTiming(state, "endedAt");
+const startedAt = (state: TimingState) => timingNumber(state, "codePreviewTimingStartedAt");
+const endedAt = (state: TimingState) => timingNumber(state, "codePreviewTimingEndedAt");
 
 function settleEndedAt(state: TimingState): void {
-  if (endedAt(state) === undefined) writeTiming(state, "endedAt", synchronousNow());
+  if (endedAt(state) === undefined) state.host.codePreviewTimingEndedAt = synchronousNow();
 }
 
 export function getCodePreviewAnimationFrame(context: { readonly state: unknown }): number {
   return invokeHostCallback(() => {
     const state = context.state;
     if (!Predicate.isObject(state) || Arr.isArray(state)) return 0;
-    const descriptor = Object.getOwnPropertyDescriptor(state, TIMING_FIELDS.animationFrame);
+    const descriptor = Object.getOwnPropertyDescriptor(state, "codePreviewAnimationFrame");
     const frame: unknown = descriptor && "value" in descriptor ? descriptor.value : undefined;
     return Predicate.isNumber(frame) && Number.isSafeInteger(frame) && frame >= 0 ? frame : 0;
   }, 0);
@@ -141,7 +129,7 @@ export function getCodePreviewAnimationFrame(context: { readonly state: unknown 
 
 function timingState(context: { readonly state: unknown }): TimingState | undefined {
   const host = context.state;
-  return Predicate.isObject(host) ? { host, handles: timingHandles(host) } : undefined;
+  return Predicate.isObject(host) ? stateFor(host) : undefined;
 }
 
 export function withLastComponent<TContext extends ToolTimingRenderContext>(context: TContext, lastComponent: Component | undefined): TContext {
@@ -149,8 +137,7 @@ export function withLastComponent<TContext extends ToolTimingRenderContext>(cont
 }
 
 function ensureToolCallAnimation(state: TimingState, invalidate: () => void, cadence: ToolTimingCadence, scheduleAnimation?: CompactAnimationScheduler): void {
-  const { handles } = state;
-  if (handles.cancel && handles.cadence === cadence) return;
+  if (state.cancel && state.cadence === cadence) return;
   clearToolCallTimingInterval(state);
   const schedule = scheduleAnimation ?? captureCodePreviewSessionCapability()?.schedule;
   if (!schedule) return;
@@ -159,12 +146,11 @@ function ensureToolCallAnimation(state: TimingState, invalidate: () => void, cad
     if (started !== undefined) scheduleElapsedRedraw(state, started, invalidate, schedule);
     return;
   }
-  handles.cancel = schedule(SPINNER_FRAME_MS, () => {
-    const frame = readTiming(state, "animationFrame") ?? 0;
-    writeTiming(state, "animationFrame", frame + 1);
+  state.cancel = schedule(SPINNER_FRAME_MS, () => {
+    state.host.codePreviewAnimationFrame = (timingNumber(state, "codePreviewAnimationFrame") ?? 0) + 1;
     invalidate();
   });
-  if (handles.cancel) handles.cadence = cadence;
+  if (state.cancel) state.cadence = cadence;
 }
 
 // A row without time-based frames changes only when its elapsed label does, which happens on whole
@@ -185,18 +171,18 @@ function scheduleElapsedRedraw(state: TimingState, started: number, invalidate: 
     if (formatTiming(state, started, true, false)?.label !== shown) invalidate();
   });
   if (!stop) return;
-  state.handles.cancel = () => {
+  state.cancel = () => {
     active = false;
     stop();
   };
-  state.handles.cadence = "elapsed";
+  state.cadence = "elapsed";
 }
 
 function clearToolCallTimingInterval(state: TimingState): void {
-  state.handles.cadence = undefined;
-  if (!state.handles.cancel) return;
-  state.handles.cancel();
-  state.handles.cancel = undefined;
+  state.cadence = undefined;
+  if (!state.cancel) return;
+  state.cancel();
+  state.cancel = undefined;
 }
 
 /**

@@ -4,7 +4,7 @@ import * as Order from "effect/Order";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { compactSettledStatus, type CompactChild, type CompactOutcome, type CompactSummary } from "../tools/compact-summary";
+import { compactSettledStatus, type CompactChild, type CompactSummary } from "../tools/compact-summary";
 import { layoutCompactRow, type CompactRowInput } from "./compact-row";
 import { compactIssueText, renderCompactDetails, renderCompactIssues, wrapHanging } from "./compact-issues";
 import { formatDuration, countLabel, formatCount } from "pi-cosmic-core/display";
@@ -12,33 +12,20 @@ import { clipToWidth } from "pi-cosmic-ui/manager";
 
 const MAX_CHILDREN = 5;
 
-type IndexedChild = { entry: CompactChild; index: number };
-
 // Active calls lead, then problems, then calls awaiting a reply or decision, then routine ones.
-const SETTLED_PRIORITY: Readonly<Record<CompactOutcome, number>> = {
-  error: 1,
-  warning: 1,
-  uncertain: 1,
-  cancelled: 1,
-  attention: 2,
-  success: 3,
-  returned: 3,
-  queued: 3,
-  paused: 3,
-};
-
-const priority = (child: CompactChild): number =>
-  child.status === "pending" || child.status === "running"
-    ? 0
-    : SETTLED_PRIORITY[compactSettledStatus({ subject: "", outcome: child.status, issues: child.issues ?? [] })];
+function priority(child: CompactChild): number {
+  if (child.status === "pending" || child.status === "running") return 0;
+  const status = compactSettledStatus({ subject: "", outcome: child.status, issues: child.issues ?? [] });
+  if (status === "attention") return 2;
+  return status === "error" || status === "warning" || status === "uncertain" || status === "cancelled" ? 1 : 3;
+}
 
 export function selectCompactChildren(children: NonNullable<CompactSummary["children"]>, limit = MAX_CHILDREN) {
   const entries = Fn.pipe(
-    Arr.map(children.entries, (entry, index): IndexedChild => ({ entry, index })),
-    Arr.sortBy(
-      Order.mapInput(Order.Number, (item: IndexedChild) => priority(item.entry)),
-      Order.mapInput(Order.flip(Order.Number), (item: IndexedChild) => item.index),
-    ),
+    Arr.map(children.entries, (entry, index) => ({ entry, index, rank: priority(entry) })),
+    // Most recent first within each priority; restore input order after selection.
+    Arr.reverse,
+    Arr.sortWith((item) => item.rank, Order.Number),
     Arr.take(limit),
     Arr.sortWith((item) => item.index, Order.Number),
     Arr.map(({ entry }) => entry),

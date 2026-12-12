@@ -1,17 +1,17 @@
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Fn from "effect/Function";
 import { hostProfileEnvironment } from "../boundary/host-profile-resolution.ts";
 import type { InvalidSubagentRequestError } from "../run/errors.ts";
 import type { SubagentParentContext } from "../run/model.ts";
-import { customAgentCandidate, type CustomAgent } from "../profiles/agents.ts";
-import { profileCandidateLabel, PROFILE_IDS, type ProfileCandidate, type ProfileDefinition, type ProfileId } from "../profiles/model.ts";
+import { customAgentCandidate } from "../profiles/agents.ts";
+import { profileCandidateLabel, PROFILE_IDS, type ProfileCandidate, type ProfileId } from "../profiles/model.ts";
 import { PROFILE_DEFINITIONS } from "../profiles/definitions.ts";
 import { resolveProfilePlan, type ProfileResolution } from "../profiles/resolve.ts";
 import { SubagentProfileService } from "../profiles/service.ts";
 import { toolResult } from "./execute-result.ts";
 import { modelsContract } from "./discovery-contract.ts";
+import { profileDefaults } from "./details-projection.ts";
 import { modelDetails } from "./details.ts";
 import type { ProfileCandidateDiscovery, SubagentAgentView, SubagentInvalidAgentView, SubagentProfileView } from "./model.ts";
 import type { SubagentModelsInput } from "./schema.ts";
@@ -83,12 +83,6 @@ const candidateDiscovery = (candidates: ReadonlyArray<ProfileCandidate>, resolut
   });
 };
 
-// The agent's private instructions stay out of discovery.
-const agentView = ({ instructions: _instructions, ...agent }: CustomAgent, candidates: ReadonlyArray<ProfileCandidateDiscovery>): SubagentAgentView => ({
-  ...agent,
-  candidates,
-});
-
 export const executeModelsAction = Effect.fn("SubagentTools.models")(function* (
   input: SubagentModelsInput,
   pi: ExtensionAPI,
@@ -99,32 +93,24 @@ export const executeModelsAction = Effect.fn("SubagentTools.models")(function* (
   const ids: ReadonlyArray<ProfileId> = input.profile ? [input.profile] : PROFILE_IDS;
   const environment = yield* hostProfileEnvironment(pi, ctx, parentContext);
   const profiles = Arr.map(ids, (id): SubagentProfileView => {
-    const definition: ProfileDefinition = PROFILE_DEFINITIONS[id];
-    const route = config.profiles[id];
-    const resolution = resolveProfilePlan(id, config, environment);
+    const definition = PROFILE_DEFINITIONS[id];
     return {
       id,
       description: definition.description,
       source: config.profileSources[id],
-      defaultContext: definition.defaultContext,
-      defaultWriteIntent: definition.defaultWriteIntent,
-      defaultEffort: definition.defaultEffort,
-      candidates: candidateDiscovery(route.candidates, resolution),
+      ...profileDefaults(definition),
+      candidates: candidateDiscovery(config.profiles[id].candidates, resolveProfilePlan(id, config, environment)),
     };
   });
-  const agents: ReadonlyArray<SubagentAgentView> = Fn.pipe(
-    config.agents,
-    Arr.filter((agent) => ids.includes(agent.profile)),
-    Arr.map((agent) =>
-      agentView(
-        agent,
-        candidateDiscovery(
-          // An agent's candidates show its overrides.
-          Arr.map(config.profiles[agent.profile].candidates, (candidate) => customAgentCandidate(candidate, agent)),
-          resolveProfilePlan(agent.profile, config, environment, agent),
-        ),
-      ),
-    ),
+  const agents = Arr.map(
+    Arr.filter(config.agents, (agent) => ids.includes(agent.profile)),
+    (agent): SubagentAgentView => {
+      // The agent's private instructions stay out of discovery; its candidates show its overrides.
+      const candidates = Arr.map(config.profiles[agent.profile].candidates, (candidate) => customAgentCandidate(candidate, agent));
+      const resolution = resolveProfilePlan(agent.profile, config, environment, agent);
+      const { instructions: _instructions, ...publicAgent } = agent;
+      return { ...publicAgent, candidates: candidateDiscovery(candidates, resolution) };
+    },
   );
   const { invalidAgents } = config;
   return toolResult(

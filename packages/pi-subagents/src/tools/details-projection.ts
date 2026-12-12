@@ -307,16 +307,32 @@ export const projectStartEntry = (entry: Details.SubagentStartEntry): Details.Su
 export const condenseStartEntry = (entry: Details.SubagentStartEntry): Details.SubagentStartEntry =>
   entry.routeStatus === "selected" && entry.warning !== undefined ? { ...entry, warning: condensed(entry.warning) } : entry;
 
+/** Both discovery surfaces whitelist the same candidate facts, but redact their text differently. */
+export const candidateFacts = ({ effort, context, writeIntent, openaiFastMode, status }: Model.ProfileCandidateDiscovery, model: string, reason: string) => ({
+  model,
+  effort,
+  context,
+  writeIntent,
+  openaiFastMode: openaiFastMode ?? false,
+  status,
+  reason,
+});
+
 const projectCandidateCards = (candidates: ReadonlyArray<Model.ProfileCandidateDiscovery>) =>
-  Arr.map(candidates.slice(0, MAX_PROFILE_CANDIDATES), (candidate) => ({
-    model: requiredText(candidate.model, MAX_PROFILE_MODEL_SELECTOR_CHARS, "omitted-model"),
-    effort: candidate.effort,
-    context: candidate.context,
-    writeIntent: candidate.writeIntent,
-    openaiFastMode: candidate.openaiFastMode ?? false,
-    status: candidate.status,
-    reason: requiredText(candidate.reason, Details.MAX_PROFILE_CANDIDATE_REASON_CHARS, "Route detail omitted."),
-  }));
+  Arr.map(candidates.slice(0, MAX_PROFILE_CANDIDATES), (candidate) =>
+    candidateFacts(
+      candidate,
+      requiredText(candidate.model, MAX_PROFILE_MODEL_SELECTOR_CHARS, "omitted-model"),
+      requiredText(candidate.reason, Details.MAX_PROFILE_CANDIDATE_REASON_CHARS, "Route detail omitted."),
+    ),
+  );
+
+/** Only public defaults, never the profile's private guidance. */
+export const profileDefaults = ({
+  defaultContext,
+  defaultWriteIntent,
+  defaultEffort,
+}: Pick<Model.SubagentProfileView, "defaultContext" | "defaultWriteIntent" | "defaultEffort">) => ({ defaultContext, defaultWriteIntent, defaultEffort });
 
 const projectProfileRouteCard = (profile: Model.SubagentProfileView): Details.SubagentProfileRouteCard => ({
   id: profile.id,
@@ -328,19 +344,18 @@ const projectProfileRouteCard = (profile: Model.SubagentProfileView): Details.Su
   defaultEffort: profile.defaultEffort,
 });
 
+/** Shared overrides; details keep only tool counts, while the native contract lists tool names. */
+export const agentOverrides = ({ profile, source, effort, context, writeIntent, isolation }: Model.SubagentAgentView) => ({
+  profile,
+  source,
+  ...optionalFields({ effort, context, writeIntent, isolation }),
+});
+
 const projectAgentRouteCard = (agent: Model.SubagentAgentView): Details.SubagentAgentRouteCard => ({
   name: requiredText(agent.name, MAX_CUSTOM_AGENT_NAME_CHARS, "agent"),
   description: requiredText(agent.description, MAX_CUSTOM_AGENT_DESCRIPTION_CHARS, "Custom agent."),
-  profile: agent.profile,
-  source: agent.source,
-  ...optionalFields({
-    effort: agent.effort,
-    context: agent.context,
-    writeIntent: agent.writeIntent,
-    isolation: agent.isolation,
-    allowedToolCount: agent.tools?.allow?.length,
-    deniedToolCount: agent.tools?.deny?.length,
-  }),
+  ...agentOverrides(agent),
+  ...optionalFields({ allowedToolCount: agent.tools?.allow?.length, deniedToolCount: agent.tools?.deny?.length }),
   candidates: projectCandidateCards(agent.candidates),
 });
 
@@ -348,10 +363,10 @@ export const projectSubagentAgentRoutes = (agents: ReadonlyArray<Model.SubagentA
   Arr.map(agents.slice(0, MAX_RESOLVED_CUSTOM_AGENTS), projectAgentRouteCard);
 
 export const projectInvalidAgents = (invalid: ReadonlyArray<Model.SubagentInvalidAgentView>): ReadonlyArray<Details.InvalidAgentCard> =>
-  Arr.map(invalid.slice(0, Details.MAX_INVALID_AGENT_ENTRIES), (entry) => {
-    const name = optionalText(entry.name, MAX_CUSTOM_AGENT_NAME_CHARS);
-    return name === undefined ? { scope: entry.scope } : { scope: entry.scope, name };
-  });
+  Arr.map(invalid.slice(0, Details.MAX_INVALID_AGENT_ENTRIES), ({ scope, name }) => ({
+    scope,
+    ...optionalFields({ name: optionalText(name, MAX_CUSTOM_AGENT_NAME_CHARS) }),
+  }));
 
 /** The caller's model as `agent_profiles` details keep it, when one is known. */
 export const projectParentModel = (model: string | undefined): string | undefined => optionalText(model, MAX_PROFILE_MODEL_SELECTOR_CHARS);
@@ -367,14 +382,11 @@ export const condenseRoute = <Route extends Details.SubagentProfileRouteCard | D
 });
 
 /** A target the call couldn't act on, with its failure as the user reads it. */
-const projectActionFailure = (failure: Model.SubagentActionFailure): Details.CompactToolActionFailure => {
-  const code = optionalText(failure.code, Details.MAX_ACTION_FAILURE_CODE_CHARS);
-  return {
-    id: requiredText(failure.id, Details.MAX_ACTION_FAILURE_ID_CHARS, "unknown-run"),
-    ...(code !== undefined && { code }),
-    message: requiredText(failure.userMessage ?? failure.message, Details.MAX_ACTION_FAILURE_MESSAGE_CHARS, "Action failed."),
-  };
-};
+const projectActionFailure = (failure: Model.SubagentActionFailure): Details.CompactToolActionFailure => ({
+  id: requiredText(failure.id, Details.MAX_ACTION_FAILURE_ID_CHARS, "unknown-run"),
+  ...optionalFields({ code: optionalText(failure.code, Details.MAX_ACTION_FAILURE_CODE_CHARS) }),
+  message: requiredText(failure.userMessage ?? failure.message, Details.MAX_ACTION_FAILURE_MESSAGE_CHARS, "Action failed."),
+});
 
 export const projectActionFailures = (
   failures: ReadonlyArray<Model.SubagentActionFailure> | undefined,

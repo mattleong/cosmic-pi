@@ -40,16 +40,10 @@ export function activityStatus(item: ActivityItem): string {
   return managerActivityLabel(item.status);
 }
 
-export interface ActivityAttentionCounts {
-  readonly user: number;
-  readonly parent: number;
-  readonly blocked: number;
-  readonly failed: number;
-}
-
+export type ActivityAttentionCounts = Readonly<ReturnType<typeof activityAttentionCounts>>;
 export const emptyAttention: ActivityAttentionCounts = { user: 0, parent: 0, blocked: 0, failed: 0 };
 
-export function activityAttentionCounts(item: ActivityItem): ActivityAttentionCounts {
+export function activityAttentionCounts(item: ActivityItem) {
   const attention = activityAttention(item);
   return {
     user: Number(attention === "user"),
@@ -71,17 +65,20 @@ export const activityAttentionColor = (counts: ActivityAttentionCounts) =>
   counts.blocked > 0 || counts.failed > 0 ? "warning" : managerNoticeColor("attention");
 
 /** Each attention count with its words and the tone its row glyphs use. */
-export const activityAttentionParts = (counts: ActivityAttentionCounts): ReadonlyArray<{ readonly label: string; readonly tone: ManagerStatusColor }> => {
-  const parts: Array<{ label: string; tone: ManagerStatusColor }> = [];
-  const { user, parent, blocked, failed } = counts;
-  const add = (count: number, message: string, tone: ManagerStatusColor = managerNoticeColor("attention")) => {
-    if (count) parts.push({ label: `${count} ${message}`, tone });
+export const mapAttention = <A>(
+  counts: ActivityAttentionCounts,
+  render: (kind: keyof ActivityAttentionCounts, label: string, tone: ManagerStatusColor) => A,
+): A[] => {
+  const parts: A[] = [];
+  const add = (kind: keyof ActivityAttentionCounts, message: string, tone: ManagerStatusColor = managerNoticeColor("attention")) => {
+    if (counts[kind]) parts.push(render(kind, `${counts[kind]} ${message}`, tone));
   };
-  add(user, user === 1 ? "needs your input" : "need your input");
-  add(parent, "waiting for reply");
-  add(blocked, "blocked", "warning");
-  add(failed, "failed", managerActivityColor("failed"));
+  add("user", counts.user === 1 ? "needs your input" : "need your input");
+  add("parent", "waiting for reply");
+  add("blocked", "blocked", "warning");
+  add("failed", "failed", managerActivityColor("failed"));
   return parts;
 };
 
-export const activityAttentionLabels = (counts: ActivityAttentionCounts): string[] => Arr.map(activityAttentionParts(counts), (part) => part.label);
+export const activityAttentionParts = (counts: ActivityAttentionCounts) => mapAttention(counts, (_, label, tone) => ({ label, tone }));
+export const activityAttentionLabels = (counts: ActivityAttentionCounts): string[] => mapAttention(counts, (_, label) => label);

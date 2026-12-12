@@ -43,8 +43,6 @@ export const makeSynchronousIngress = Effect.fn("SynchronousIngress.make")(funct
       ),
     );
 
-  const offerQueue = (value: A) => Queue.offerUnsafe(queue, value);
-
   const close = () => {
     closed = true;
     coalesced = undefined;
@@ -52,11 +50,10 @@ export const makeSynchronousIngress = Effect.fn("SynchronousIngress.make")(funct
   };
   const worker = Effect.forever(
     Effect.gen(function* () {
-      const current = yield* Queue.take(queue);
-      yield* handle(current);
+      yield* handle(yield* Queue.take(queue));
       const overflow = coalesced;
       coalesced = undefined;
-      if (overflow !== undefined && !offerQueue(overflow.value)) coalesced = overflow;
+      if (overflow !== undefined && !Queue.offerUnsafe(queue, overflow.value)) coalesced = overflow;
     }),
   ).pipe(Effect.ensuring(Effect.suspend(close)));
 
@@ -64,12 +61,11 @@ export const makeSynchronousIngress = Effect.fn("SynchronousIngress.make")(funct
 
   const offer = (value: A): SynchronousIngressOfferResult => {
     if (closed) return "closed";
-    if (options.overflow === "coalesce-latest" && coalesced !== undefined) {
-      coalesced = { value };
-      return "coalesced";
+    // Never let a new offer overtake the coalesced item.
+    if (options.overflow !== "coalesce-latest" || coalesced === undefined) {
+      if (Queue.offerUnsafe(queue, value)) return "accepted";
+      if (options.overflow === "drop") return "dropped";
     }
-    if (offerQueue(value)) return "accepted";
-    if (options.overflow === "drop") return "dropped";
     coalesced = { value };
     return "coalesced";
   };

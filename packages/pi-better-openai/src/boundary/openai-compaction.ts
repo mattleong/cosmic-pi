@@ -57,17 +57,9 @@ export interface OpenAICompactRequest {
   readonly serviceTier?: FastServiceTier;
 }
 
-export interface OpenAICompactUsage {
-  readonly inputTokens: number;
-  readonly cachedInputTokens?: number;
-  readonly outputTokens: number;
-  readonly totalTokens: number;
-}
+export type OpenAICompactUsage = Readonly<{ inputTokens: number; cachedInputTokens?: number; outputTokens: number; totalTokens: number }>;
 
-export interface OpenAICompactResult {
-  readonly output: readonly OpenAICompactionJsonObject[];
-  readonly usage: OpenAICompactUsage;
-}
+export type OpenAICompactResult = Readonly<{ output: readonly OpenAICompactionJsonObject[]; usage: OpenAICompactUsage }>;
 
 export interface OpenAICompactionClientContract {
   readonly compact: (request: OpenAICompactRequest) => Effect.Effect<OpenAICompactResult, OpenAICompactionBoundaryError>;

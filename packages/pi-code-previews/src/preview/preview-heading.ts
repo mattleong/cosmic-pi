@@ -1,6 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
@@ -75,49 +74,36 @@ export function layoutPreviewHeadingRow(
     (value) => room - visibleWidth(factTail([value], 1)) >= Math.min(subjectMinimum, subjectWidth),
   );
   const factSets = counters.length > 0 ? Arr.map(counters, (shownCounter) => [shownCounter, ...metadata]) : [metadata];
-  const firstFit = (form: string, sets: readonly (readonly string[])[], leastCount: number): HeadingChoice | undefined => {
-    for (const shownFacts of sets)
-      for (let count = shownFacts.length; count >= Math.max(1, leastCount); count--)
-        if (fits(form, shownFacts, count)) return { shown: form, facts: shownFacts, count };
+  const firstFit = (form: string, through?: string) => {
+    for (const facts of factSets) {
+      for (let count = facts.length; count > 0; count--) {
+        if (fits(form, facts, count)) return draw(form, facts, count);
+      }
+      if (through !== undefined && facts[0] === through) break;
+    }
     return undefined;
   };
+  const wholeRow = firstFit(subject);
+  if (wholeRow) return wholeRow;
   const cut = (kept: readonly string[]) =>
-    elideSubject(subject, room - visibleWidth(factTail(kept, kept.length)), kind, kept.length > 0 ? FACT_CUT_SLACK : undefined);
-  const subjectChoice = (): HeadingChoice => {
-    const withFacts = firstFit(subject, factSets, 1);
-    if (withFacts) return withFacts;
-    const kept = counter === undefined ? [] : [counter];
-    // Metadata gives way only to a cut that keeps whole words, or a path's file name.
-    if (kept.length > 0 && (counters.length > 0 || cutsCleanly(subject, cut(kept), kind))) return { shown: cut(kept), facts: kept, count: kept.length };
-    return { shown: fits(subject, [], 0) ? subject : cut([]), facts: [], count: 0 };
-  };
-  const base = subjectChoice();
-  const alternatives = expanded ? [] : Arr.drop(subjectForms(subject, Arr.map(summary.subjectAlternatives ?? [], compactSingleLine)), 1);
-  // A whole subject never gives way; an alternative replaces a cut one only when it keeps the
-  // counter the cut kept, or an earlier, more informative one, and at least as many facts.
-  if (base.shown === subject || alternatives.length === 0) return draw(base.shown, base.facts, base.count);
-  const keptIndex =
-    base.count > 0
-      ? Option.getOrElse(
-          Arr.findFirstIndex(counters, (value) => value === base.facts[0]),
-          () => counters.length - 1,
-        )
-      : counters.length - 1;
-  const sets = counters.length > 0 ? Arr.take(factSets, keptIndex + 1) : factSets;
-  for (const form of alternatives) {
-    const choice = firstFit(form, sets, base.count);
-    if (choice) return draw(choice.shown, choice.facts, choice.count);
+    elideSubject(subject, room - visibleWidth(factTail(kept, kept.length)), kind, kept.length ? FACT_CUT_SLACK : undefined);
+  let kept = counter === undefined ? [] : [counter];
+  // Metadata gives way to the subject unless the cut keeps whole words or a path's file name.
+  if (!counters.length && kept.length && !cutsCleanly(subject, cut(kept), kind)) kept = [];
+  const shown = !kept.length && fits(subject, [], 0) ? subject : cut(kept);
+  // A whole subject never gives way. A cut one can have at most one fact; an alternative
+  // must keep that counter or an earlier, more informative one.
+  if (!expanded && shown !== subject) {
+    const alternatives = Arr.drop(subjectForms(subject, Arr.map(summary.subjectAlternatives ?? [], compactSingleLine)), 1);
+    for (const form of alternatives) {
+      const choice = firstFit(form, kept[0]);
+      if (choice) return choice;
+    }
+    // A row that keeps no fact shows a narrower whole form before it cuts the subject.
+    const alone = !kept.length && findOrUndefined(alternatives, (form) => fits(form, [], 0));
+    if (alone) return draw(alone, [], 0);
   }
-  // A row that keeps no fact shows a narrower whole form before it cuts the subject.
-  const alone = base.count === 0 ? Arr.findFirst(alternatives, (form) => fits(form, [], 0)) : Option.none();
-  return Option.isSome(alone) ? draw(alone.value, [], 0) : draw(base.shown, base.facts, base.count);
-}
-
-/** The subject form and facts a one-row preview heading draws. */
-interface HeadingChoice {
-  readonly shown: string;
-  readonly facts: readonly string[];
-  readonly count: number;
+  return draw(shown, kept, kept.length);
 }
 
 /** A heading that names who a message goes to or comes from, such as `Message → web work`. */

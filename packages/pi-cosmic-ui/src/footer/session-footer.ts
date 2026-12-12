@@ -1,12 +1,11 @@
 import * as Arr from "effect/Array";
-import * as Order from "effect/Order";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { nodeDisplayHomeDirectory } from "pi-cosmic-core/platform/node-builtins";
 import type { CosmicFooterTextContribution, CosmicFooterTheme } from "../protocol/protocol.ts";
-import { clipToWidth } from "../manager/chrome.ts";
+import type { FooterTotals } from "../boundary/host-usage.ts";
 import { applyTextDecorations, builtinContributions } from "./builtin-contributions.ts";
-import { footerLines } from "./component.ts";
-import { DEFAULT_CONTRIBUTION_ORDER } from "./contributions.ts";
+import { footerLines, COMPACT_BELOW_COLUMNS } from "./component.ts";
+import { contributionOrder } from "./contributions.ts";
 
 /** What a footer says about a session other than the host's own, such as a subagent's. */
 export interface SessionFooter {
@@ -16,12 +15,10 @@ export interface SessionFooter {
   /** A mark before the thinking level, such as `⚡` for fast mode. */
   readonly thinkingMark?: string | undefined;
   readonly cwd: string;
-  readonly totals: { readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number; readonly cost: number };
+  readonly totals: FooterTotals;
   /** The share of the context window in use, when the session reports it. */
   readonly contextPercent?: number | undefined;
 }
-
-const COMPACT_BELOW_COLUMNS = 72;
 
 /**
  * The footer's own lines for another session: its model and context, its directory, and its usage, laid out by the same code as the host's footer so the two
@@ -55,12 +52,7 @@ export function renderSessionFooter(session: SessionFooter, width: number, theme
     : [];
   // A session that doesn't report its context share shows no meter, rather than an unknown one.
   const known = Arr.filter(builtin, (entry) => entry.id !== "context" || session.contextPercent !== undefined);
-  const text = applyTextDecorations(
-    Arr.sort(
-      [...known, ...mark],
-      Order.mapInput(Order.Number, (entry: CosmicFooterTextContribution) => entry.order ?? DEFAULT_CONTRIBUTION_ORDER),
-    ),
-  );
+  const text = applyTextDecorations(Arr.sort([...known, ...mark], contributionOrder));
   const usage = session.contextPercent === undefined ? undefined : { tokens: null, contextWindow: 0, percent: session.contextPercent };
-  return Arr.map(footerLines(text, width, theme, width < COMPACT_BELOW_COLUMNS, usage, undefined), (line) => clipToWidth(line, width, ""));
+  return footerLines(text, width, theme, width < COMPACT_BELOW_COLUMNS, usage, undefined);
 }

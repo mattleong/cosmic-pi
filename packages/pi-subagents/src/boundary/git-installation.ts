@@ -11,10 +11,7 @@ import { homeDisplayPath } from "../ui/display-path.ts";
 /** Oldest Git with every option isolated workspaces use (`rev-parse --path-format`). */
 export const MINIMUM_GIT_VERSION = [2, 31] as const;
 
-interface GitInstallation {
-  readonly executable: string;
-  readonly version: string;
-}
+type GitInstallation = Readonly<{ executable: string; version: string }>;
 
 /** The Git a check found, or why it found none it can use. */
 export type GitInstallationProbe =
@@ -28,21 +25,19 @@ const unavailable = (message: string, detail: string) => WorkspaceError.make({ o
 
 const usablePath = (value: string): boolean => path.isAbsolute(value) && value.length <= 4096 && !hasControlCharacter(value);
 
-const executableFile = (candidate: string) =>
-  Effect.promise(() =>
-    fs
-      .access(candidate, nodeFsConstants.X_OK)
-      .then(() => fs.stat(candidate))
-      .then(
-        (stat) => stat.isFile(),
-        () => false,
-      ),
-  );
 // Prefer the system Git, then the first absolute `git` on the user's PATH (NixOS has no /usr/bin/git).
 const locateGit = Effect.fn("GitInstallation.locateGit")(function* (environment: NodeJS.ProcessEnv) {
   const directories = Arr.filter(Str.split(environment.PATH ?? "", path.delimiter), usablePath);
   const candidates = [PREFERRED_GIT, ...Arr.map(directories, (directory) => path.join(directory, "git"))];
-  for (const candidate of new Set(candidates)) if (yield* executableFile(candidate)) return candidate;
+  for (const candidate of new Set(candidates)) {
+    const stat = yield* Effect.promise(() =>
+      fs
+        .access(candidate, nodeFsConstants.X_OK)
+        .then(() => fs.stat(candidate))
+        .catch(() => undefined),
+    );
+    if (stat?.isFile()) return candidate;
+  }
   return undefined;
 });
 
@@ -73,10 +68,7 @@ export const gitInstallationProbe: Effect.Effect<GitInstallationProbe> = Effect.
     environment: withoutGitLocalEnvironment(environment),
     stdoutLimitBytes: 8192,
     timeoutMillis: 10_000,
-  }).pipe(
-    Effect.map((result) => (result.code === 0 ? result.stdout : "")),
-    Effect.orElseSucceed(() => ""),
-  );
+  }).pipe(Effect.match({ onSuccess: (result) => (result.code === 0 ? result.stdout : ""), onFailure: () => "" }));
   const version = VERSION.exec(output)?.[1];
   if (!version) return { kind: "unversioned", executable } as const;
   resolved = { executable, version };

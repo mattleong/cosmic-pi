@@ -43,25 +43,20 @@ const decodeImage = decodeTolerantFields({
 });
 
 function decodeConfig(value: JsonObject) {
-  const raw = decodeRoot(value).value;
-  const { persistState, desiredActive } = raw;
-  const usage = decodeUsage(raw.usage).value;
-  const compaction = decodeCompaction(raw.compaction).value;
-  const image = decodeImage(raw.image).value;
+  const { usage: rawUsage, compaction: rawCompaction, image: rawImage, ...root } = decodeRoot(value).value;
+  const usage = decodeUsage(rawUsage).value;
+  const compaction = decodeCompaction(rawCompaction).value;
+  const image = decodeImage(rawImage).value;
   return {
-    ...(persistState !== undefined && { persistState }),
-    ...(desiredActive !== undefined && { desiredActive }),
+    ...root,
     ...(!Rec.isEmptyRecord<string, unknown>(usage) && { usage }),
     ...(!Rec.isEmptyRecord<string, unknown>(compaction) && { compaction }),
     ...(!Rec.isEmptyRecord<string, unknown>(image) && { image }),
   };
 }
 
-function resolveConfigFiles(
-  metadata: ScopedConfigMetadata,
-  project: ReturnType<typeof decodeConfig> | undefined,
-  global: ReturnType<typeof decodeConfig> | undefined,
-): Config.ResolvedConfig {
+type ConfigFile = ReturnType<typeof decodeConfig>;
+function resolveConfigFiles(metadata: ScopedConfigMetadata, project: ConfigFile | undefined, global: ConfigFile | undefined): Config.ResolvedConfig {
   const usage = { ...Config.DEFAULT_USAGE_CONFIG, ...global?.usage, ...project?.usage };
   const image = { ...Config.DEFAULT_IMAGE_CONFIG, ...global?.image, ...project?.image };
   usage.refreshIntervalMs = Num.clamp(usage.refreshIntervalMs, { minimum: 15_000, maximum: 600_000 });
@@ -89,11 +84,7 @@ const store = makeScopedConfigStore({
 
 export const { readConfig, readRawConfig, resolveConfig } = store;
 
-interface ConfigChange {
-  readonly previous: Config.ResolvedConfig;
-  readonly config: Config.ResolvedConfig;
-  readonly reason: "load" | "setting" | "fast";
-}
+type ConfigChange = Readonly<{ previous: Config.ResolvedConfig; config: Config.ResolvedConfig; reason: "load" | "setting" | "fast" }>;
 
 interface ConfigConsumer {
   readonly commit: (change: ConfigChange) => Effect.Effect<void>;
@@ -146,15 +137,10 @@ export class OpenAIConfigService extends Context.Service<OpenAIConfigService>()(
       readConfigDocument: provide(Ref.get(state).pipe(Effect.flatMap((config) => readRawConfig(config.configPath)))),
       observe: Effect.fnUntraced(function* (consumer: ConfigConsumer) {
         // The same permit protects registration, snapshots for notification, and removal.
-        yield* Effect.addFinalizer(() =>
-          !consumers.includes(consumer)
-            ? Effect.void
-            : changes.withPermit(
-                Effect.sync(() => {
-                  consumers = consumers.filter((entry) => entry !== consumer);
-                }),
-              ),
-        );
+        const remove = Effect.sync(() => {
+          consumers = consumers.filter((entry) => entry !== consumer);
+        });
+        yield* Effect.addFinalizer(() => (consumers.includes(consumer) ? changes.withPermit(remove) : Effect.void));
         yield* changes.withPermit(
           Effect.gen(function* () {
             const config = yield* Ref.get(state);

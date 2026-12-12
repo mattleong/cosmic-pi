@@ -154,13 +154,8 @@ const collectTrees = Effect.fn("GitWorktreeRecovery.collectTrees")(function* (
     yield* Process.checkDirectory(Store.workspaceDirectory(registry, workspaceId));
     if (!(yield* hasEditableTree(registry, workspaceId))) return false;
   }
-  const removed = yield* tryOwner(record)(
-    Effect.gen(function* () {
-      yield* removeWorkspaceTrees(registry, record, creating ? undefined : beforeRemove);
-      if (creating) yield* Store.saveWorkspaceRecord(registry, { ...record, status: "discarded" });
-    }),
-  );
-  return Option.isSome(removed);
+  const cleanup = creating ? discardRecord(registry, record, undefined) : removeWorkspaceTrees(registry, record, beforeRemove);
+  return Option.isSome(yield* tryOwner(record)(cleanup));
 });
 
 /**
@@ -188,12 +183,10 @@ const collectWorkspaceRecords = Effect.fn("GitWorktreeRecovery.collectWorkspaceR
     const workspaceId = record.handle.workspaceId;
     const creating = record.status === "creating";
     if ((!creating && !Model.isFinishedWorkspace(record)) || owned.has(workspaceId)) continue;
-    if (creating || (yield* hasEditableTree(registry, workspaceId).pipe(Effect.orElseSucceed(() => false))))
-      yield* attempt(
-        record,
-        creating ? "Abandoned workspace was not removed" : "Retained workspace trees were not removed",
-        collectTrees(session, record, beforeRemove),
-      );
+    if (creating || (yield* hasEditableTree(registry, workspaceId).pipe(Effect.orElseSucceed(() => false)))) {
+      const failure = creating ? "Abandoned workspace was not removed" : "Retained workspace trees were not removed";
+      yield* attempt(record, failure, collectTrees(session, record, beforeRemove));
+    }
     if (creating) continue;
     if (yield* attempt(record, "Workspace record was not collected", collectRecord(registry, workspaceId, now))) collected.push(workspaceId);
   }
@@ -248,23 +241,16 @@ export const recoveryOperations = (session: Store.WorkspaceSession, beforeRemove
       Effect.gen(function* () {
         yield* requireOriginalWorker(record, "takeover");
         const handle = { ...record.handle, ownerId: target.ownerId };
-        yield* Store.saveWorkspaceRecord(registry, { ...record, handle, ownerLease }, () => {
-          owned.add(target.workspaceId);
-        });
+        yield* Store.saveWorkspaceRecord(registry, { ...record, handle, ownerLease }, () => owned.add(target.workspaceId));
         return handle;
       }),
     );
   }, locked);
   // Unfinished records another session created whose owner lease is free right now.
-  const endedOwners = (records: ReadonlyArray<Model.WorkspaceRecord>) =>
-    Effect.filter(records, (record) =>
-      owned.has(record.handle.workspaceId) || Model.isFinishedWorkspace(record)
-        ? Effect.succeed(false)
-        : tryOwner(record)(Effect.void).pipe(
-            Effect.map(Option.isSome),
-            Effect.orElseSucceed(() => false),
-          ),
-    ).pipe(Effect.map(Arr.map((record) => record.handle.workspaceId)));
+  const ownerEnded = (record: Model.WorkspaceRecord) =>
+    owned.has(record.handle.workspaceId) || Model.isFinishedWorkspace(record)
+      ? Effect.succeed(false)
+      : tryOwner(record)(Effect.void).pipe(Effect.match({ onFailure: () => false, onSuccess: Option.isSome }));
   /** Records the orphan sweep may discard. A plain candidate scan: `sweepOrphan` rechecks each one under its checkout's lock and owner lease. */
   const eligible = (record: Model.WorkspaceRecord, now: number, minimumAgeMillis: number) =>
     !owned.has(record.handle.workspaceId) && Model.OPEN_WORKSPACE_STATUSES.has(record.status) && now - record.lastChangedAt >= minimumAgeMillis;
@@ -302,8 +288,8 @@ export const recoveryOperations = (session: Store.WorkspaceSession, beforeRemove
   }, locked);
   const listAll = Effect.gen(function* () {
     const listing = yield* listRecords;
-    const ended = yield* endedOwners(listing.records);
-    return ended.length > 0 ? { ...listing, endedOwners: ended } : listing;
+    const ended = yield* Effect.filter(listing.records, ownerEnded);
+    return ended.length > 0 ? { ...listing, endedOwners: Arr.map(ended, (record) => record.handle.workspaceId) } : listing;
   });
   const list = (input: { readonly ownerId: string }) =>
     listRecords.pipe(Effect.map(({ records }) => Arr.filter(records, (record) => record.handle.ownerId === input.ownerId)));

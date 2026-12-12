@@ -1,6 +1,5 @@
-import * as Predicate from "effect/Predicate";
 import type { ChildWarningReport } from "../boundary/child-warning-log.ts";
-import type { GuidedText } from "./errors.ts";
+import { guidedText, type GuidedText } from "./errors.ts";
 import type { RunRecord } from "./internal.ts";
 import type { SubagentRunView } from "./model.ts";
 import { appendNoticeSessionEvent } from "./session-events.ts";
@@ -26,8 +25,7 @@ export const recordRunWarning = (
   now: number,
   notice?: string,
 ) => {
-  const text = Predicate.isString(warning) ? warning : warning.message;
-  const user = Predicate.isString(warning) ? warning : warning.userMessage;
+  const { message: text, userMessage: user } = guidedText(warning);
   // A new system warning replaces the previous one's user copy too.
   const kept = source === "system" ? { child: record.warningSlots.child } : record.warningSlots;
   record.warningSlots = { ...kept, [source]: text, ...(source === "system" && user !== text && { systemUser: user }), latest: source };

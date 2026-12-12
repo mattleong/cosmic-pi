@@ -233,8 +233,15 @@ export const framedStackedRows = (
 
 const horizontalRule = (width: number) => Fn.pipe("─", Str.repeat(Math.max(0, width)));
 
+interface FrameBody {
+  readonly height: number;
+  readonly inner: number;
+  readonly columns?: { readonly listWidth: number; readonly detailWidth: number } | undefined;
+}
+type BodyRows = (height: number) => ReadonlyArray<string>;
+
 /** A rule across a frame's body; a two-pane layout passes its pane widths to close the column rule. */
-export const framedDivider = (frame: ListDetailFrame, inner: number, columns?: { readonly listWidth: number; readonly detailWidth: number }): string =>
+export const framedDivider = (frame: ListDetailFrame, inner: number, columns?: FrameBody["columns"]): string =>
   columns
     ? `${frame.outer("├")}${frame.outer(horizontalRule(columns.listWidth))}${frame.inner("┴")}${frame.outer(horizontalRule(columns.detailWidth))}${frame.outer("┤")}`
     : `${frame.outer("├")}${frame.outer(horizontalRule(inner))}${frame.outer("┤")}`;
@@ -255,13 +262,8 @@ export const framedGutter = (rows: ReadonlyArray<string>, width: number): string
  */
 export const framedBodyWithHints = (
   frame: ListDetailFrame,
-  options: {
-    readonly height: number;
-    readonly inner: number;
-    readonly hints: ReadonlyArray<string>;
-    readonly columns?: { readonly listWidth: number; readonly detailWidth: number } | undefined;
-  },
-  body: (height: number) => ReadonlyArray<string>,
+  options: FrameBody & { readonly hints: ReadonlyArray<string> },
+  body: BodyRows,
 ): ReadonlyArray<string> => {
   const { height, inner, hints, columns } = options;
   if (!hints.length || height <= hints.length + 4) return body(height);
@@ -287,13 +289,8 @@ export const firstLines = (lines: ReadonlyArray<string>, limit: number, width: n
  */
 export const framedBodyWithPrompt = (
   frame: ListDetailFrame,
-  options: {
-    readonly height: number;
-    readonly inner: number;
-    readonly prompt: string | ReadonlyArray<string>;
-    readonly columns?: { readonly listWidth: number; readonly detailWidth: number } | undefined;
-  },
-  body: (height: number) => ReadonlyArray<string>,
+  options: FrameBody & { readonly prompt: string | ReadonlyArray<string> },
+  body: BodyRows,
 ): ReadonlyArray<string> => {
   const { height, inner, columns } = options;
   if (height <= 0) return [];
@@ -316,19 +313,13 @@ export const paneHeadingText = (title: string, position: string | undefined, wid
 
 export const framedScreen = (
   frame: ListDetailFrame,
-  options: {
-    readonly width: number;
-    readonly height: number;
-    readonly top: string;
-    readonly bottom: string;
-    readonly body: (bodyHeight: number) => ReadonlyArray<string>;
-  },
+  options: { readonly width: number; readonly height: number; readonly top: string; readonly bottom: string; readonly body: BodyRows },
 ) => {
   const { width, height } = options;
   if (width <= 0 || height <= 0) return [];
-  const top = `${frame.outer("╭")}${options.top}${frame.outer(`${Fn.pipe("─", Str.repeat(Math.max(0, width - visibleWidth(options.top) - 2)))}╮`)}`;
+  const top = `${frame.outer("╭")}${options.top}${frame.outer(`${horizontalRule(width - visibleWidth(options.top) - 2)}╮`)}`;
   if (height === 1) return [clipToWidth(top, width, "")];
   if (width === 1) return Array.from({ length: height }, () => " ");
-  const bottom = `${frame.outer(`╰${Fn.pipe("─", Str.repeat(Math.max(0, width - visibleWidth(options.bottom) - 2)))}`)}${options.bottom}${frame.outer("╯")}`;
+  const bottom = `${frame.outer(`╰${horizontalRule(width - visibleWidth(options.bottom) - 2)}`)}${options.bottom}${frame.outer("╯")}`;
   return [clipToWidth(top, width, ""), ...options.body(height - 2), clipToWidth(bottom, width, "")];
 };

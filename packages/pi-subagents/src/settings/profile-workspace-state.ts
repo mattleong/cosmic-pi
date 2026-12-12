@@ -1,15 +1,13 @@
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import { ListDetailShell } from "pi-cosmic-ui/manager/list-detail-shell";
-import type { SearchableSelectPage } from "pi-cosmic-ui/manager/searchable-select";
+import { ProfileDashboardPane } from "./profile-dashboard-pane.ts";
 import { PROFILE_IDS, sameProfileCandidate, type ProfileCandidate, type ProfileId } from "../profiles/model.ts";
 import * as RouteEditor from "./profile-route-editor.ts";
 import type { ProfileWorkspaceOptions } from "./profile-workspace.ts";
-import type { ModelPickerPage } from "pi-cosmic-ui/manager/model-picker";
-import type { ProfileModelOption } from "./ui/model-picker.ts";
 import { profileWorkspaceRows, type ProfileWorkspaceField, type ProfileWorkspacePane } from "./ui/profile-workspace-model.ts";
 import { ProfileEditVisit } from "./profile-edit-visit.ts";
-import { withoutNavigationKeys } from "./ui/profile-workspace-keys.ts";
+
+export type { ProfileWorkspaceSelectPage } from "./profile-dashboard-pane.ts";
 
 const selectionFrom = (saved?: ProfileWorkspaceSelectionMemory) => ({
   control: saved?.control,
@@ -25,40 +23,26 @@ export interface ProfileWorkspaceSelectionMemory {
   readonly fields: ReadonlyMap<number, ProfileWorkspaceField>;
   readonly expanded: ReadonlySet<number>;
 }
-/** An embedded select page as the editor drives it, whatever its choices carry. */
-export type ProfileWorkspaceSelectPage = Pick<SearchableSelectPage<unknown>, "focused" | "handleInput" | "invalidate" | "renderBody" | "keyHints">;
-type WorkspaceMessage = { readonly kind: "info" | "success" | "warning" | "error"; readonly text: string };
+type WorkspaceMessageKind = "info" | "success" | "warning" | "error";
 
 const clampIndex = (index: number, rows: readonly unknown[]) => Math.max(0, Math.min(rows.length - 1, index));
 
-export abstract class ProfileWorkspaceState {
+export abstract class ProfileWorkspaceState extends ProfileDashboardPane<ProfileWorkspaceOptions, WorkspaceMessageKind> {
   protected inspection: RouteEditor.ProfileSettingsInspection;
   protected readonly scope: RouteEditor.ProfileSettingsScope;
-  /**
-   * Pane focus, the profile selection, the arrangement, and list paging. The fields pane keeps its own cursor (`fieldIndex`), so movement there never reaches
-   * the shell's detail scrolling.
-   */
-  protected readonly shell = new ListDetailShell();
+  /** Fields keep their own cursor so moving through a candidate never scrolls the shell's detail pane. */
   protected candidateIndex = 0;
   protected fieldIndex = 0;
   protected addingCandidate = false;
   protected readonly selections = new Map<ProfileId, Selection>();
-  protected optimisticDraft: RouteEditor.ProfileRouteDraft | undefined;
-  protected optimisticProfile: ProfileId | undefined;
+  protected optimistic: { readonly profile: ProfileId; readonly draft: RouteEditor.ProfileRouteDraft } | undefined;
   protected busy = false;
   protected refreshBlocked = false;
-  protected message: WorkspaceMessage | undefined;
   protected pendingAction: "remove" | "reset" | undefined;
-  protected hintsExpanded = false;
-  protected modelPicker: ModelPickerPage<ProfileModelOption> | undefined;
-  protected selectPage: ProfileWorkspaceSelectPage | undefined;
-  protected focusState = false;
-  protected disposed = false;
-  protected readonly options: ProfileWorkspaceOptions;
   protected readonly editVisit: ProfileEditVisit;
 
   constructor(options: ProfileWorkspaceOptions) {
-    this.options = { ...options, matchesKeybinding: withoutNavigationKeys(options.matchesKeybinding) };
+    super(options);
     this.inspection = options.inspection;
     this.editVisit = options.editVisit ?? new ProfileEditVisit(options.inspection);
     this.scope = RouteEditor.profileWorkspaceScope(options.target);
@@ -73,9 +57,6 @@ export abstract class ProfileWorkspaceState {
     this.selectField(options.initialField ?? "model");
   }
 
-  protected get keymap() {
-    return this.shell.keymap;
-  }
   protected get pane(): ProfileWorkspacePane {
     return this.shell.state.pane === "detail" ? "fields" : "profiles";
   }
@@ -84,14 +65,11 @@ export abstract class ProfileWorkspaceState {
     if (pane === this.pane) return;
     this.shell.applyMotion(pane === "fields" ? "forward" : "back", { rowCount: PROFILE_IDS.length, hasSelection: true });
   }
-  get focused(): boolean {
-    return this.focusState;
+  override get focused(): boolean {
+    return super.focused;
   }
-  set focused(value: boolean) {
-    if (this.disposed) return;
-    this.focusState = value;
-    if (this.modelPicker) this.modelPicker.focused = value;
-    if (this.selectPage) this.selectPage.focused = value;
+  override set focused(value: boolean) {
+    if (!this.disposed) super.focused = value;
   }
   get target(): RouteEditor.ProfileWorkspaceTarget {
     return this.options.target;
@@ -138,8 +116,8 @@ export abstract class ProfileWorkspaceState {
     return PROFILE_IDS[this.shell.state.selected] ?? PROFILE_IDS[0];
   }
   protected draft(): RouteEditor.ProfileRouteDraft {
-    if (this.optimisticDraft && this.optimisticProfile === this.profile()) return this.optimisticDraft;
-    return RouteEditor.loadProfileRouteDraft(this.inspection, this.options.target, this.profile());
+    const profile = this.profile();
+    return this.optimistic?.profile === profile ? this.optimistic.draft : RouteEditor.loadProfileRouteDraft(this.inspection, this.target, profile);
   }
   protected selection(): Selection {
     let selection = this.selections.get(this.profile());
@@ -168,13 +146,6 @@ export abstract class ProfileWorkspaceState {
     this.reconcile();
     this.options.requestRender();
   }
-  protected setMessage(kind: WorkspaceMessage["kind"], text: string): void {
-    this.message = { kind, text };
-  }
-  protected notice(kind: WorkspaceMessage["kind"], text: string): void {
-    this.setMessage(kind, text);
-    this.renderSoon();
-  }
   protected rememberSelection(): void {
     const row = this.rows()[this.fieldIndex];
     const selection = this.selection();
@@ -199,7 +170,12 @@ export abstract class ProfileWorkspaceState {
   protected selectProfileRow(index: number): void {
     this.rememberSelection();
     this.shell.select(index, PROFILE_IDS);
-    this.resetSelectionForProfile();
+    const selection = this.selection();
+    this.candidateIndex = selection.candidateIndex;
+    this.reconcile();
+    this.selectField(selection.control ?? selection.fields.get(this.candidateIndex) ?? "model");
+    this.pendingAction = undefined;
+    this.message = undefined;
   }
   protected moveRow(index: number): void {
     this.rememberSelection();
@@ -207,13 +183,6 @@ export abstract class ProfileWorkspaceState {
     const row = this.rows()[this.fieldIndex];
     if (row?.scope === "candidate") this.candidateIndex = row.candidateIndex;
     this.rememberSelection();
-  }
-  protected resetSelectionForProfile(): void {
-    this.candidateIndex = this.selection().candidateIndex;
-    this.reconcile();
-    this.selectField(this.selection().control ?? this.selection().fields.get(this.candidateIndex) ?? "model");
-    this.pendingAction = undefined;
-    this.message = undefined;
   }
   protected remapSelection(before: RouteEditor.ProfileRouteDraft, after: RouteEditor.ProfileRouteDraft): void {
     this.rememberSelection();

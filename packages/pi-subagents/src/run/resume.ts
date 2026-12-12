@@ -3,7 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import { canonicalizeWriterCwd, capacityError, writerConflictError } from "./admission.ts";
+import { canonicalizeWriterCwd, capacityError, matchesWriterCwd, type RunStartup, writerConflictError } from "./admission.ts";
 import type { SubagentNestingPolicy } from "../config/schema.ts";
 import { beginNextAssignmentLocked, type RunAssignment } from "./assignment.ts";
 import { hasCompletionGenerationCapacity } from "./completion.ts";
@@ -20,9 +20,6 @@ import {
 } from "./errors.ts";
 import * as State from "./internal.ts";
 import { isResumableRunState, isTerminalRunState, SUBAGENT_ROOT_RUN_ID, type SubagentRunView, type SubagentControlExpectation } from "./model.ts";
-import type { RunNotificationDelivery } from "./notification-delivery.ts";
-import type { RunProcessInitializer } from "./process-lifecycle.ts";
-import type { WriterPoolLookup, WriterPools } from "./writer-pool.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
 import type { RunSettlement } from "./settlement.ts";
 import { userNotice } from "./session-events.ts";
@@ -59,20 +56,10 @@ export interface AgentMessageResume {
   readonly recordNoticeLocked: (record: State.RunRecord, now: number) => void;
 }
 
-interface ClaimedResume {
-  readonly record: State.RunRecord;
-  readonly needsRespawn: boolean;
-  readonly attemptToken: string;
-}
+type ClaimedResume = Readonly<{ record: State.RunRecord; needsRespawn: boolean; attemptToken: string }>;
 
-interface RunResumeDependencies extends Pick<
-  State.RunContext,
-  "ownerScope" | "records" | "withLock" | "publish" | "writerLeases" | "requireRecord" | "allocateAssignmentAttemptToken" | "sendPeerNotices"
-> {
-  readonly writerPools: WriterPoolLookup & Pick<WriterPools, "joinLocked">;
+interface RunResumeDependencies extends RunStartup, Pick<State.RunContext, "ownerScope" | "records" | "requireRecord"> {
   readonly currentNesting: Effect.Effect<SubagentNestingPolicy>;
-  readonly delivery: RunNotificationDelivery;
-  readonly initializeProcess: RunProcessInitializer;
   readonly assignment: RunAssignment;
   readonly settlement: Pick<RunSettlement, "settle" | "failRun">;
   readonly closeRecordScope: RunRecordCleanup["closeRecordScope"];
@@ -80,24 +67,7 @@ interface RunResumeDependencies extends Pick<
 }
 
 export function resumeOperations(dependencies: RunResumeDependencies) {
-  const {
-    ownerScope,
-    records,
-    writerPools,
-    withLock,
-    publish,
-    writerLeases,
-    delivery,
-    requireRecord,
-    allocateAssignmentAttemptToken,
-    initializeProcess,
-    assignment,
-    settlement,
-    closeRecordScope,
-    workspaces,
-    sendPeerNotices,
-    currentNesting,
-  } = dependencies;
+  const { records, writerPools, withLock, publish, requireRecord, assignment, settlement, closeRecordScope, workspaces } = dependencies;
   const locked = State.runLock(withLock);
 
   const waitForRunCleanup = Effect.fn("SubagentResume.waitForRunCleanup")(
@@ -146,7 +116,7 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
           record.view = { ...record.view, cleanup: undefined };
           return undefined;
         });
-        const state = yield* initializeProcess(record);
+        const state = yield* dependencies.initializeProcess(record);
         const committed = yield* locked.gen(function* () {
           if (record.view.state !== "starting") return undefined;
           const pendingSettlement = State.commitRunInitialization(record, state);
@@ -168,7 +138,7 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
       });
       if (view.state !== "running" && !isTerminalRunState(view.state))
         return yield* SubagentProcessError.make({ operation: "resume", message: view.error ?? `Subagent ${id} stopped before resume completed.` });
-      yield* sendPeerNotices;
+      yield* dependencies.sendPeerNotices;
       return view;
     },
     (effect, _id, claimed) =>
@@ -204,12 +174,12 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
         validateCwd: record.view.writeIntent === "writer" && record.process === undefined && isResumableRunState(record.view.state),
       })),
     );
-    const currentCwd = candidate.validateCwd ? yield* canonicalizeWriterCwd(writerLeases, candidate.cwd) : undefined;
+    const currentCwd = candidate.validateCwd ? yield* canonicalizeWriterCwd(dependencies.writerLeases, candidate.cwd) : undefined;
     const prompt =
       agentMessage?.prompt ??
       (message !== undefined && Str.trim(message) ? yield* validateMessageText(message) : "Continue the assigned task from the current session state.");
     return yield* runSessionOwned(
-      ownerScope,
+      dependencies.ownerScope,
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const claimed = yield* locked.gen(function* () {
@@ -243,17 +213,17 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
             const canonicalCwd = selected.canonicalWriterCwd;
             if (!canonicalCwd)
               return yield* invalidRequest("writer_cwd_canonicalization_missing", `Subagent ${id} has no canonical writer cwd ownership evidence.`);
-            if (needsRespawn && (currentCwd?.filesystemIdentity !== canonicalCwd.filesystemIdentity || currentCwd.digest !== canonicalCwd.digest))
+            if (needsRespawn && !matchesWriterCwd(currentCwd, canonicalCwd))
               return yield* invalidRequest("writer_cwd_identity_changed", `Subagent ${id} cannot resume because its writer directory identity changed.`);
             const writerFailure = writerConflictError(records, writerPools, canonicalCwd, selected);
             if (writerFailure) return yield* writerFailure;
           }
           if (needsRespawn) {
             const parentRunId = selected.view.parentRunId ?? SUBAGENT_ROOT_RUN_ID;
-            const capacityFailure = capacityError(records, parentRunId, yield* currentNesting, selected, workspaces.heldLaunchSlots(parentRunId));
+            const capacityFailure = capacityError(records, parentRunId, yield* dependencies.currentNesting, selected, workspaces.heldLaunchSlots(parentRunId));
             if (capacityFailure) return yield* capacityFailure;
           }
-          const attemptToken = allocateAssignmentAttemptToken();
+          const attemptToken = dependencies.allocateAssignmentAttemptToken();
           // An explicit resume supersedes an earlier stop or failure of this run.
           selected.stoppedByParent = false;
           selected.backendFailure = undefined;
@@ -261,7 +231,7 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
           selected.pauseOutcome = undefined;
           State.clearRunActivity(selected);
           selected.notificationGeneration += 1;
-          delivery.discardQuestionLocked(selected.view.id);
+          dependencies.delivery.discardQuestionLocked(selected.view.id);
           selected.replyPendingRequestId = undefined;
           selected.initialization = needsRespawn ? { settled: yield* Deferred.make<void>() } : undefined;
           beginNextAssignmentLocked(selected, attemptToken, now);

@@ -1,5 +1,6 @@
 import type { MessageRenderer, MessageRenderOptions, Theme } from "@earendil-works/pi-coding-agent";
-import { Box, Container, Spacer, Text, type Component } from "@earendil-works/pi-tui";
+import { stack } from "../tools/renderers/shared/components";
+import { Box, Spacer, Text, type Component } from "@earendil-works/pi-tui";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -194,10 +195,8 @@ function messageShell(
     const tag = expanded ? undefined : collapsedTag();
     const frame = (): Component => {
       if (!bare && mode === "border") {
-        const rest = new Container();
-        if (body) rest.addChild(body);
         const shell = new BorderedToolCall(theme);
-        shell.setContent(composeToolComponent(heading), rest, {}, statusBorderColor(status, false), undefined);
+        shell.setContent(composeToolComponent(heading), stack(body), {}, statusBorderColor(status, false), undefined);
         shell.setExpandFallback((_, rows) => (showsAffordance(rows) ? undefined : tag));
         return shell;
       }
@@ -210,12 +209,11 @@ function messageShell(
         return [...(tag !== undefined && showsAffordance(rows) ? heading(width) : top), ...rows];
       });
       if (bare) return tagged;
-      const shell = mode === "on" ? new Box(outputPad, 1, (text) => theme.bg(statusBackground(status, false), text)) : new Container();
+      const shell = mode === "on" ? new Box(outputPad, 1, (text) => theme.bg(statusBackground(status, false), text)) : stack();
       shell.addChild(tagged);
       return shell;
     };
-    const shown = new Container();
-    shown.addChild(frame());
+    const shown = stack(frame());
     for (const attachment of message.attachments ?? []) {
       shown.addChild(new Spacer(1));
       shown.addChild(attachment);

@@ -19,13 +19,7 @@ export interface SessionRenderState {
 }
 
 /** The parts of Pi's render context these renderers read. */
-interface RenderContext {
-  readonly args: SessionToolArgs;
-  readonly state: SessionRenderState;
-  readonly expanded: boolean;
-  readonly executionStarted: boolean;
-  readonly isPartial: boolean;
-}
+type RenderContext = Readonly<{ args: SessionToolArgs; state: SessionRenderState; expanded: boolean; executionStarted: boolean; isPartial: boolean }>;
 
 const MAX_COLLAPSED_SESSIONS = 6;
 

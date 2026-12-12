@@ -22,11 +22,8 @@ export type UsageSnapshot = {
 export const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 
 const MAX_RESET_SECONDS = 366 * 86_400;
-const UsageWindowSchema = Schema.Struct({
-  used_percent: Schema.optional(Schema.NullOr(Schema.Finite)),
-  reset_after_seconds: Schema.optional(Schema.NullOr(Schema.Finite)),
-  reset_at: Schema.optional(Schema.NullOr(Schema.Finite)),
-});
+const OptionalNumber = Schema.optional(Schema.NullOr(Schema.Finite));
+const UsageWindowSchema = Schema.Struct({ used_percent: OptionalNumber, reset_after_seconds: OptionalNumber, reset_at: OptionalNumber });
 const RateLimitBucketSchema = Schema.Struct({
   allowed: Schema.optional(Schema.Boolean),
   limit_reached: Schema.optional(Schema.Boolean),
@@ -118,40 +115,35 @@ const usageWindows = (snapshot: UsageSnapshot, now: number) =>
     };
   });
 
+type UsageDisplay = { readonly showResetTimes: boolean };
+
+function usageSegments(snapshot: UsageSnapshot, options: UsageDisplay, now: number, mode: "footer" | "status") {
+  const footer = mode === "footer";
+  const visible = Arr.filter(usageWindows(snapshot, now), (window) => (footer ? window.reported : window.hasReading));
+  if (!footer && !visible.length) return "";
+  const segments = Arr.map(visible, ({ label, percent }) => (footer ? `${label}: ${percent}` : `${label} ${percent} left`));
+  if (options.showResetTimes) {
+    for (const { label, reset } of visible) {
+      const moment = reset();
+      // Cosmic UI parses the footer segment; neither part may contain "-" or "|".
+      if (moment) segments.push(footer ? `${label} ↺ ${moment.countdown} - ${moment.at}` : `${label} resets ${moment.at}`);
+    }
+  }
+  return Arr.join(segments, footer ? " | " : " · ");
+}
+
 /**
  * The footer text Cosmic UI parses: `Usage: 5h: 50% | 7d: 90% | 7d ↺ 6d 1h - Nov 9, 10:59 PM`. ` | ` separates protocol segments only; people see Cosmic UI's
  * rendering or {@link formatUsageStatus}.
  */
-export function formatUsageSnapshot(snapshot: UsageSnapshot, options: { readonly showResetTimes: boolean }, now: number): string {
-  const visible = Arr.filter(usageWindows(snapshot, now), (window) => window.reported);
-  const segments = Arr.map(visible, ({ label, percent }) => `${label}: ${percent}`);
-  if (options.showResetTimes) {
-    for (const { label, reset } of visible) {
-      const moment = reset();
-      // Cosmic UI parses this segment; neither part may contain "-" or "|".
-      if (moment) segments.push(`${label} ↺ ${moment.countdown} - ${moment.at}`);
-    }
-  }
-  return `Usage: ${Arr.join(segments, " | ") || "--"}`;
+export function formatUsageSnapshot(snapshot: UsageSnapshot, options: UsageDisplay, now: number): string {
+  return `Usage: ${usageSegments(snapshot, options, now, "footer") || "--"}`;
 }
 
 /** The one-line status Pi shows when Cosmic UI's footer is inactive: `OpenAI 5h 50% left · 7d 90% left · 7d resets Nov 9, 10:59 PM`. */
-export function formatUsageStatus(
-  snapshot: UsageSnapshot,
-  options: { readonly showResetTimes: boolean },
-  now: number,
-  providerLabel: string,
-): string | undefined {
-  const visible = Arr.filter(usageWindows(snapshot, now), (window) => window.hasReading);
-  if (visible.length === 0) return undefined;
-  const segments = Arr.map(visible, ({ label, percent }) => `${label} ${percent} left`);
-  if (options.showResetTimes) {
-    for (const { label, reset } of visible) {
-      const moment = reset();
-      if (moment) segments.push(`${label} resets ${moment.at}`);
-    }
-  }
-  return `${providerLabel} ${Arr.join(segments, " · ")}`;
+export function formatUsageStatus(snapshot: UsageSnapshot, options: UsageDisplay, now: number, providerLabel: string): string | undefined {
+  const status = usageSegments(snapshot, options, now, "status");
+  return status ? `${providerLabel} ${status}` : undefined;
 }
 
 /**

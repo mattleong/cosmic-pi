@@ -9,7 +9,7 @@ import { makeSynchronousIngress } from "pi-cosmic-core/coordination/synchronous-
 import { JsonDocumentStore, type JsonObject } from "pi-cosmic-core/platform/json-document";
 import { nodePath as path } from "pi-cosmic-core/platform/node-builtins";
 import { stripTerminalControls } from "pi-cosmic-core/security";
-import { SUBAGENT_WRITE_INTENTS, type SubagentWriteIntent } from "../domain/routing.ts";
+import { SUBAGENT_WRITE_INTENTS } from "../domain/routing.ts";
 import { sanitizeDiagnosticText } from "../run/state.ts";
 import { CHILD_WARNING_LOG_FILE, SUBAGENT_STATE_ROOT } from "./private-state.ts";
 
@@ -24,20 +24,13 @@ const MAX_CWD_CHARS = 1_024;
 const PENDING_WARNINGS = 32;
 
 /** A child's warning and the facts about its run, as the root saw them when it arrived. */
-export interface ChildWarningReport {
+export interface ChildWarningReport extends Pick<ChildWarningEntry, "runId" | "model" | "effort" | "writeIntent" | "depth" | "cwd" | "warning"> {
   readonly at: number;
-  readonly runId: string;
   readonly profile?: string | undefined;
   readonly agent?: string | undefined;
-  readonly model: string;
-  readonly effort: string;
   readonly routeSource?: string | undefined;
   readonly candidateIndex?: number | undefined;
-  readonly writeIntent: SubagentWriteIntent;
   readonly writerWorkspaceMode?: string | undefined;
-  readonly depth: number;
-  readonly cwd: string;
-  readonly warning: string;
 }
 
 const boundedText = (maximum: number) => Schema.String.check(Schema.isMaxLength(maximum));
@@ -77,8 +70,7 @@ const storedEntries = (document: JsonObject): ReadonlyArray<ChildWarningEntry> =
 
 // Whole escape sequences go first, so an OSC title or hyperlink leaves no payload behind.
 const clean = (value: string, maximum: number): string => sanitizeDiagnosticText(stripTerminalControls(value), maximum);
-const cleanOptional = (value: string | undefined, maximum: number): string | undefined =>
-  value === undefined || value === "" ? undefined : clean(value, maximum);
+const cleanId = (value: string | undefined) => (value === undefined || value === "" ? undefined : clean(value, MAX_ID_CHARS));
 const nonNegative = (value: number): number => (Number.isSafeInteger(value) && value > 0 ? value : 0);
 
 /**
@@ -86,25 +78,23 @@ const nonNegative = (value: number): number => (Number.isSafeInteger(value) && v
  * anything reaches the file.
  */
 export const childWarningEntry = (report: ChildWarningReport, session: string | undefined): ChildWarningEntry => {
-  const optional = {
-    session: cleanOptional(session, MAX_ID_CHARS),
-    profile: cleanOptional(report.profile, MAX_ID_CHARS),
-    agent: cleanOptional(report.agent, MAX_ID_CHARS),
-    routeSource: cleanOptional(report.routeSource, MAX_ID_CHARS),
-    writerWorkspaceMode: cleanOptional(report.writerWorkspaceMode, MAX_ID_CHARS),
-  };
+  const id = cleanId(session);
+  const profile = cleanId(report.profile);
+  const agent = cleanId(report.agent);
+  const routeSource = cleanId(report.routeSource);
+  const writerWorkspaceMode = cleanId(report.writerWorkspaceMode);
   return {
     at: DateTime.formatIso(DateTime.makeUnsafe(report.at)),
-    ...(optional.session !== undefined && { session: optional.session }),
+    ...(id !== undefined && { session: id }),
     runId: clean(report.runId, MAX_ID_CHARS),
-    ...(optional.profile !== undefined && { profile: optional.profile }),
-    ...(optional.agent !== undefined && { agent: optional.agent }),
+    ...(profile !== undefined && { profile }),
+    ...(agent !== undefined && { agent }),
     model: clean(report.model, MAX_ROUTE_FIELD_CHARS),
     effort: clean(report.effort, MAX_ID_CHARS),
-    ...(optional.routeSource !== undefined && { routeSource: optional.routeSource }),
+    ...(routeSource !== undefined && { routeSource }),
     ...(report.candidateIndex !== undefined && { candidateIndex: nonNegative(report.candidateIndex) }),
     writeIntent: report.writeIntent,
-    ...(optional.writerWorkspaceMode !== undefined && { writerWorkspaceMode: optional.writerWorkspaceMode }),
+    ...(writerWorkspaceMode !== undefined && { writerWorkspaceMode }),
     depth: nonNegative(report.depth),
     cwd: clean(report.cwd, MAX_CWD_CHARS),
     warning: clean(report.warning, MAX_CHILD_WARNING_TEXT_CHARS),
@@ -140,10 +130,7 @@ export interface ChildWarningLogContract {
   readonly record: (report: ChildWarningReport) => Effect.Effect<void>;
 }
 
-export interface ChildWarningLogOptions {
-  readonly agentDirectory: string;
-  readonly sessionKey?: string | undefined;
-}
+export type ChildWarningLogOptions = Readonly<{ agentDirectory: string; sessionKey?: string | undefined }>;
 
 const makeChildWarningLog = Effect.fn("ChildWarningLog.make")(function* (options: ChildWarningLogOptions) {
   const documents = yield* JsonDocumentStore;

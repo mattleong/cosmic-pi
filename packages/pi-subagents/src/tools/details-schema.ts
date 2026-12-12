@@ -93,15 +93,18 @@ export const WorkspaceToolDetailsSchema = Schema.Struct({
 export type WorkspaceToolDetails = typeof WorkspaceToolDetailsSchema.Type;
 
 export const EffortSchema = Schema.Literals(SUBAGENT_EFFORTS);
-export const CandidateEffortSchema = Schema.Literals(Profiles.PROFILE_CANDIDATE_EFFORTS);
-export const ContextSchema = Schema.Literals(Profiles.PROFILE_CANDIDATE_CONTEXTS);
-export const WriteIntentSchema = Schema.Literals(Profiles.PROFILE_CANDIDATE_WRITE_INTENTS);
+export const { effort: CandidateEffortSchema, context: ContextSchema, writeIntent: WriteIntentSchema } = Profiles.ProfileCandidateSchema.fields;
 export const ProfileIdSchema = Schema.Literals(Profiles.PROFILE_IDS);
 export const AgentNameSchema = NonEmptyText(MAX_CUSTOM_AGENT_NAME_CHARS);
 /** Each document fails at most every entry and its whole `agents` object closed. */
 export const MAX_INVALID_AGENT_ENTRIES = CUSTOM_AGENT_SCOPES.length * (MAX_CUSTOM_AGENTS + 1);
 export const InvalidAgentCardSchema = Schema.Struct({ scope: Schema.Literals(CUSTOM_AGENT_SCOPES), name: Schema.optionalKey(AgentNameSchema) });
 const ProfileSourceSchema = Schema.Literals(Profiles.PROFILE_ROUTE_SOURCES);
+export const RunIdSchema = NonEmptyText(MAX_PROTOCOL_ID_CHARS);
+export const AgentIdentityFields = { id: RunIdSchema, name: NonEmptyText(MAX_NAME_CHARS) };
+export const AgentTextFields = { textStatus: Schema.Literals(["text", "none"]), truncated: Schema.Boolean };
+export const RunStateSchema = Schema.Literals(SUBAGENT_RUN_STATES);
+export const RoleFields = { profile: Schema.optionalKey(ProfileIdSchema), agent: Schema.optionalKey(AgentNameSchema) };
 
 const UsageSchema = Schema.Struct({
   input: nonNegativeNumber,
@@ -154,16 +157,11 @@ const WorkspaceCardFields = {
 };
 
 export const MAX_CARD_DIFFSTAT_PATH_CHARS = 256;
+const LineCountFields = { addedLines: nonNegativeInteger, deletedLines: nonNegativeInteger };
 const WorkspaceDiffStatCardSchema = Schema.Struct({
-  addedLines: nonNegativeInteger,
-  deletedLines: nonNegativeInteger,
+  ...LineCountFields,
   files: boundedArray(
-    Schema.Struct({
-      path: NonEmptyText(MAX_CARD_DIFFSTAT_PATH_CHARS),
-      addedLines: nonNegativeInteger,
-      deletedLines: nonNegativeInteger,
-      binary: Schema.optionalKey(Schema.Literal(true)),
-    }),
+    Schema.Struct({ path: NonEmptyText(MAX_CARD_DIFFSTAT_PATH_CHARS), ...LineCountFields, binary: Schema.optionalKey(Schema.Literal(true)) }),
     MAX_OUTCOME_DIFFSTAT_FILES,
   ),
 });
@@ -192,11 +190,9 @@ const RouteFields = { model: NonEmptyText(MAX_CARD_MODEL_CHARS), effort: EffortS
 const SubagentRunCardSchema = Schema.Struct({
   ...WorkspaceCardFields,
   workspaceOutcome: Schema.optionalKey(WorkspaceOutcomeCardSchema),
-  id: NonEmptyText(MAX_PROTOCOL_ID_CHARS),
-  name: NonEmptyText(MAX_NAME_CHARS),
-  state: Schema.Literals(SUBAGENT_RUN_STATES),
-  profile: Schema.optionalKey(ProfileIdSchema),
-  agent: Schema.optionalKey(AgentNameSchema),
+  ...AgentIdentityFields,
+  state: RunStateSchema,
+  ...RoleFields,
   reportGeneration: nonNegativeInteger,
   reportStatus: Schema.optionalKey(Schema.Literals(["available", "claimed", "delivered", "missing"])),
   parentRunId: Schema.optionalKey(NonEmptyText(MAX_PROTOCOL_ID_CHARS)),
@@ -277,10 +273,8 @@ const hasValidProfileCandidatePolicy = Schema.makeFilter((candidate: Profiles.Pr
   Profiles.profileCandidateValidationIssues(candidate).length === 0 ? true : "Profile candidate violates cross-field policy.",
 );
 export const DiscoveryCandidateSchema = Schema.Struct({
+  ...Profiles.ProfileCandidateSchema.fields,
   model: NonEmptyText(Profiles.MAX_PROFILE_MODEL_SELECTOR_CHARS),
-  effort: CandidateEffortSchema,
-  context: ContextSchema,
-  writeIntent: WriteIntentSchema,
   openaiFastMode: Profiles.OpenAIFastModeSchema,
   status: Schema.Literals(["eligible", "skipped"] as const),
   reason: NonEmptyText(MAX_PROFILE_CANDIDATE_REASON_CHARS),
@@ -333,7 +327,7 @@ export const SubagentStartDetailsSchema = Schema.Struct({
 
 const AwaitAgentMessagesSchema = Schema.Struct({
   count: nonNegativeInteger.check(Schema.isGreaterThan(0)),
-  senders: boundedArray(Schema.Struct({ id: NonEmptyText(MAX_PROTOCOL_ID_CHARS), name: NonEmptyText(MAX_NAME_CHARS) }), MAX_TARGET_RUNS),
+  senders: boundedArray(Schema.Struct(AgentIdentityFields), MAX_TARGET_RUNS),
   /** The messages ended the wait (outcome `message`): no question did, and the targets hadn't. */
   endedWait: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -343,7 +337,7 @@ export const SubagentAwaitDetailsSchema = Schema.Struct({
   version: Schema.Literal(SUBAGENT_CARD_DETAILS_VERSION),
   action: Schema.Literal("await"),
   cards: boundedArray(SubagentRunCardSchema, MAX_TARGET_RUNS),
-  awaitedRunIds: boundedArray(NonEmptyText(MAX_PROTOCOL_ID_CHARS), MAX_TARGET_RUNS),
+  awaitedRunIds: boundedArray(RunIdSchema, MAX_TARGET_RUNS),
   awaitUntil: Schema.Literals(AWAIT_UNTIL),
   attentionRequired: Schema.optionalKey(Schema.Literal(true)),
   cancelled: Schema.optionalKey(Schema.Literal(true)),
@@ -405,9 +399,7 @@ export const AGENT_DETAILS_VERSION = 1;
 
 const AGENT_DETAILS_STATES = [...SUBAGENT_RUN_STATES, "idle", "busy", "unavailable"] as const;
 const AgentDetailsStateSchema = Schema.Literals(AGENT_DETAILS_STATES);
-const AgentIdSchema = NonEmptyText(MAX_PROTOCOL_ID_CHARS);
-const AgentDetailsIdsSchema = boundedArray(AgentIdSchema, MAX_TARGET_RUNS);
-const AgentDetailsNameSchema = NonEmptyText(MAX_NAME_CHARS);
+const AgentReadFields = { version: Schema.Literal(AGENT_DETAILS_VERSION), action: Schema.Literal("agent_read") };
 export const MAX_AGENT_READ_ISSUES = 6;
 export const MAX_AGENT_READ_ISSUE_TEXT_CHARS = 400;
 export const MAX_AGENT_LIST_ENTRIES = 64;
@@ -425,18 +417,16 @@ const AgentReadIssuesSchema = createBoundedCompactIssuesSchema({ maxTextLength: 
 /** Presentation receipts of `agent_read` and `agent_send`, with bounded display copies. A read without agent IDs lists every agent; one with them reads each. */
 export const AgentToolDetailsSchema = Schema.Union([
   Schema.Struct({
-    version: Schema.Literal(AGENT_DETAILS_VERSION),
-    action: Schema.Literal("agent_read"),
+    ...AgentReadFields,
     view: Schema.Literal("list"),
     agentCount: nonNegativeInteger,
     states: boundedArray(Schema.Struct({ state: AgentDetailsStateSchema, count: nonNegativeInteger }), AGENT_DETAILS_STATES.length),
     /** The only listed agent, when exactly one was listed. */
-    only: Schema.optionalKey(Schema.Struct({ id: AgentIdSchema, name: AgentDetailsNameSchema })),
+    only: Schema.optionalKey(Schema.Struct(AgentIdentityFields)),
     /** Each listed agent as the user sees it, parents before children. */
     entries: boundedArray(
       Schema.Struct({
-        id: AgentIdSchema,
-        name: AgentDetailsNameSchema,
+        ...AgentIdentityFields,
         kind: Schema.Literals(["main", "run"]),
         state: AgentDetailsStateSchema,
         depth: Schema.optionalKey(nonNegativeInteger),
@@ -452,8 +442,8 @@ export const AgentToolDetailsSchema = Schema.Union([
   Schema.Struct({
     version: Schema.Literal(AGENT_DETAILS_VERSION),
     action: Schema.Literal("agent_send"),
-    to: AgentIdSchema,
-    name: AgentDetailsNameSchema,
+    to: RunIdSchema,
+    name: AgentIdentityFields.name,
     disposition: Schema.Literals(["answered", "guided", "resumed"]),
     /** The main agent's state when guidance reached it. */
     mainState: Schema.optionalKey(Schema.Literals(["idle", "busy", "held"])),
@@ -461,16 +451,13 @@ export const AgentToolDetailsSchema = Schema.Union([
     parked: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
-    version: Schema.Literal(AGENT_DETAILS_VERSION),
-    action: Schema.Literal("agent_read"),
+    ...AgentReadFields,
     view: Schema.Literal("read"),
     agents: boundedArray(
       Schema.Struct({
-        id: AgentIdSchema,
-        name: AgentDetailsNameSchema,
+        ...AgentIdentityFields,
         state: AgentDetailsStateSchema,
-        textStatus: Schema.Literals(["text", "none"]),
-        truncated: Schema.Boolean,
+        ...AgentTextFields,
         source: Schema.optionalKey(Schema.Literals(["assistant", "report", "error", "question"])),
         /** A run's status card issues: attention, warnings, failure, cleanup, and its worktree. */
         issues: Schema.optionalKey(AgentReadIssuesSchema),
@@ -484,7 +471,7 @@ export const AgentToolDetailsSchema = Schema.Union([
       }),
       MAX_TARGET_RUNS,
     ),
-    missingIds: AgentDetailsIdsSchema,
+    missingIds: boundedArray(RunIdSchema, MAX_TARGET_RUNS),
   }),
 ]);
 export type AgentToolDetails = typeof AgentToolDetailsSchema.Type;

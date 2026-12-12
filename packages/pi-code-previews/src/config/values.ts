@@ -12,10 +12,7 @@ export const ON_OFF_VALUES = ["on", "off"] as const;
 
 const MAX_SETTINGS_DIAGNOSTICS = 16;
 
-interface NormalizedCodePreviewSettings {
-  readonly settings: CodePreviewSettings;
-  readonly diagnostics: readonly TolerantFieldDiagnostic[];
-}
+type NormalizedCodePreviewSettings = Readonly<{ settings: CodePreviewSettings; diagnostics: readonly TolerantFieldDiagnostic[] }>;
 
 export function formatOnOff(value: boolean): (typeof ON_OFF_VALUES)[number] {
   return value ? "on" : "off";

@@ -67,39 +67,37 @@ export function activityWidgetHeight(rows: readonly ActivityRow[], terminalRows:
   return Math.max(1, Math.min(Math.floor(terminalRows / 2), Math.max(8, failures + 4)));
 }
 
-const inSection = (heading: GroupedActivityRow) => (entry: GroupedActivityRow) => entry.type !== "section" && entry.section === heading.section;
+const sectionSlot = (heading: GroupedActivityRow) => ({ heading, candidates: Arr.empty<GroupedActivityRow>(), offered: 0, allocated: 0 });
 
 export function activityWidgetSections(
   rows: readonly ActivityRow[],
   maxRows = 8,
   options: WidgetOptions & WidgetAllocation = {},
 ): readonly ActivityWidgetSection[] {
-  const all = checklist(rows);
-  const hiddenDetail = new Set<string>();
-  const tree = Arr.flatMap(all, (entry): GroupedActivityRow[] => {
-    const suppressed = entry.parentId !== undefined && hiddenDetail.has(entry.parentId);
+  // The checklist is in preorder: every folded branch hides exactly the deeper rows that follow.
+  const slots: ReturnType<typeof sectionSlot>[] = [];
+  let folded = Infinity;
+  for (const entry of checklist(rows)) {
     const collapsed = options.collapsed?.has(entry.id);
-    if (!suppressed && !collapsed) return [entry];
-    hiddenDetail.add(entry.id);
-    if (entry.type === "member" && suppressed) return [];
-    return [{ ...entry, expanded: false }];
-  });
-  const slots = Arr.map(
-    Arr.filter(tree, (entry) => entry.type === "section"),
-    (heading) => {
-      const candidates = Arr.filter(tree, inSection(heading));
-      const offered = Arr.filter(all, inSection(heading));
-      return { heading, candidates, offered, allocated: 0 };
-    },
-  );
+    if (entry.depth <= folded) folded = collapsed ? entry.depth : Infinity;
+    const visible = collapsed ? { ...entry, expanded: false } : entry;
+    if (entry.type === "section") slots.push(sectionSlot(visible));
+    else {
+      const slot = slots.at(-1);
+      if (!slot) continue;
+      slot.offered++;
+      if (entry.depth <= folded) slot.candidates.push(visible);
+    }
+  }
   const budget = Math.max(0, maxRows - (options.reserved ?? Number(needsYou(rows).length > 0)));
-  let used = Arr.countBy(slots, (slot) => slot.offered.length > 0);
+  // Each section starts with a stand-in line, which its last member replaces.
+  let used = slots.length;
   while (true) {
     let changed = false;
     for (const slot of slots) {
       const next = slot.allocated + 1;
       if (next > slot.candidates.length) continue;
-      const cost = next === slot.offered.length ? 0 : 1;
+      const cost = next === slot.offered ? 0 : 1;
       if (used + cost > budget) continue;
       slot.allocated = next;
       used += cost;
@@ -107,8 +105,9 @@ export function activityWidgetSections(
     }
     if (!changed) break;
   }
-  return Arr.map(slots, ({ heading, candidates, offered, allocated }) => {
-    const entries = candidates.slice(0, allocated);
-    return { heading, entries, omittedRows: offered.length - entries.length };
-  });
+  return Arr.map(slots, ({ heading, candidates, offered, allocated }) => ({
+    heading,
+    entries: candidates.slice(0, allocated),
+    omittedRows: offered - allocated,
+  }));
 }

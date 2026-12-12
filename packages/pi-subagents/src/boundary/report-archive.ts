@@ -103,11 +103,7 @@ export const sessionReportArchive = (agentDirectory: string, sessionKey: string)
   return { save, discard };
 };
 
-interface ArchivedFile {
-  readonly file: string;
-  readonly size: number;
-  readonly modified: number;
-}
+type ArchivedFile = Readonly<{ file: string; size: number; modified: number }>;
 
 const archivedFiles = Effect.fnUntraced(function* (directory: string) {
   const names = yield* attempt(() => fs.readdir(directory));

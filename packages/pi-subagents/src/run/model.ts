@@ -25,10 +25,7 @@ export interface SubagentUsage {
 }
 
 /** A technical fact behind an agent tool's result, such as a started run's ID and route. */
-export interface SubagentToolActivityFact {
-  readonly label: string;
-  readonly value: string;
-}
+export type SubagentToolActivityFact = Readonly<{ label: string; value: string }>;
 
 /**
  * An owned agent tool's result as the user reads it, written from its display details rather than its model-facing content: a phrased summary, the words it
@@ -96,7 +93,6 @@ interface SubagentCleanup {
  * What became of a completed worktree writer's workspace once its cleanup was confirmed. Absent while unknown, including when inspection failed or a run still
  * used the tree.
  */
-/** A finished worktree writer's workspace: its proposal, or how the workspace was resolved. */
 export type SubagentWorkspaceOutcome =
   | { readonly status: "auto-discarded" | "integrated" | "discarded" }
   | {
@@ -118,11 +114,7 @@ export interface SubagentWorkspaceDiffStat {
 }
 
 /** A captured report longer than the in-memory cap; `finalText` keeps only its start. */
-export interface SubagentReportTruncation {
-  readonly retainedChars: number;
-  readonly originalChars: number;
-  readonly originalLines: number;
-}
+export type SubagentReportTruncation = Readonly<{ retainedChars: number; originalChars: number; originalLines: number }>;
 
 /** The frozen launch route's candidate after the one a run used, which a failed run's parent may start a new run on, or `none` when the route has no other. */
 export type SubagentNextCandidate = Pick<Profiles.ProfileCandidate, "model" | "effort"> | "none";
@@ -215,6 +207,22 @@ export interface SubagentRunView extends LaunchFacts {
   readonly userGuidance?: SubagentUserGuidance | undefined;
 }
 
+/** A notice's immutable outcome. Routing adds the run's current identity, route hint, and workspace at delivery. */
+export interface CompletionGenerationRecord extends Pick<
+  SubagentRunView,
+  "finalText" | "finalTextTruncation" | "reportArchive" | "error" | "userError" | "errorArchive" | "warning" | "userGuidance"
+> {
+  readonly generation: number;
+  readonly outcome: "completed" | "failed";
+  /** Warning without the agent procedure it carries; absent when the copies match. */
+  readonly userWarning?: string | undefined;
+  /** Times an ancestor run took this report and then failed, paused, or stopped. */
+  readonly handOns?: number | undefined;
+  /** The run's elapsed milliseconds and usage up to this outcome. */
+  readonly duration?: number | undefined;
+  readonly usage?: SubagentUsage | undefined;
+}
+
 /** The user's own messages to a run: typed into its session or sent from Activity. The run's parent never saw them, so the run's next outcome carries this note. */
 export interface SubagentUserGuidance {
   readonly count: number;
@@ -242,10 +250,7 @@ export const captureSubagentControlExpectation = (run: SubagentRunView): Subagen
 /** A parent message answers the target's pending question, or otherwise steers its turn. */
 export type SubagentSendDelivery = "answered" | "guided";
 
-export interface SubagentSendOutcome {
-  readonly delivery: SubagentSendDelivery;
-  readonly run: SubagentRunView;
-}
+export type SubagentSendOutcome = Readonly<{ delivery: SubagentSendDelivery; run: SubagentRunView }>;
 
 export const SUBAGENT_ROOT_RUN_ID = "root";
 
@@ -282,10 +287,7 @@ export interface SubagentParentContext {
   readonly contextTokens?: number | undefined;
 }
 
-export interface SubagentLaunchParent {
-  readonly cwd: string;
-  readonly parentContext: SubagentParentContext;
-}
+export type SubagentLaunchParent = Readonly<{ cwd: string; parentContext: SubagentParentContext }>;
 
 export interface StartSubagentRequest extends LaunchFacts {
   readonly name?: string | undefined;

@@ -1,6 +1,6 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import { managerActivityGlyph, managerNoticeColor, managerNoticeGlyph, clipToWidth, spinnerFrameAt, type ManagerStatusColor } from "../manager/chrome.ts";
 import { paintFacts } from "../tool/presentation.ts";
 import { activityAttentionLabels, needsYou } from "./attention.ts";
@@ -43,14 +43,8 @@ const widgetGroupLine = (summary: GroupSummary, width: number, hidden: number): 
     [],
   ];
   const line = (facts: readonly string[]) => (facts.length ? `${lead}${hidden ? " · " : " "}${Arr.join(facts, " · ")}` : lead);
-  return clipToWidth(
-    Option.getOrElse(
-      Arr.findFirst(Arr.map(tiers, line), (candidate) => visibleWidth(candidate) <= width),
-      () => line(attention),
-    ),
-    width,
-    "…",
-  );
+  const first = findOrUndefined(Arr.map(tiers, line), (candidate) => visibleWidth(candidate) <= width);
+  return clipToWidth(first ?? line(attention), width);
 };
 
 const overflowSummary = (
@@ -60,14 +54,10 @@ const overflowSummary = (
 ): GroupSummary => {
   const total = Arr.reduce(sections, summarizeGroup(foldedFailures), (summary, section) => addGroupSummaries(summary, section.heading.summary));
   // In overflow no members fit, so the input heading accounts for every user wait.
-  return shownInput.length
-    ? {
-        ...total,
-        items: total.items - total.attention.user,
-        awaited: total.awaited - Arr.countBy(shownInput, (row) => row.awaited === true),
-        attention: { ...total.attention, user: 0 },
-      }
-    : total;
+  if (!shownInput.length) return total;
+  const items = total.items - total.attention.user;
+  const awaited = total.awaited - Arr.countBy(shownInput, (row) => row.awaited === true);
+  return { ...total, items, awaited, attention: { ...total.attention, user: 0 } };
 };
 
 const sectionLines = (section: ActivityWidgetSection, width: number, options: WidgetOptions, style: (text: string) => string): string[] => {

@@ -124,24 +124,20 @@ export const detachCosmicFooterContribution = (contribution: CosmicFooterContrib
 
 const detachHostState = ({ active, ready, hidden }: CosmicUiHostState) => ({ active, ready, hidden: Object.freeze([...hidden]) });
 
-const hostQuery = (query: typeof HostQueryData.Type | undefined): CosmicUiHostQuery | undefined => {
-  if (!query) return undefined;
+const normalize = <S extends Schema.ConstraintDecoder<object>, A extends object>(schema: S, detach: (event: S["Type"]) => A) =>
+  Fn.flow(decodeUnknownOrUndefined(schema), (event): A | undefined => event && Object.freeze(detach(event)));
+
+export const normalizeCosmicUiHostQuery = normalize(HostQueryData, (query): CosmicUiHostQuery => {
   const respond = query.respond;
-  return Object.freeze({
-    version: query.version,
-    respond: (state: CosmicUiHostState) => invokeBestEffort(() => respond.call(query, Object.freeze(detachHostState(state)))),
-  });
-};
+  return { version: query.version, respond: (state) => invokeBestEffort(() => respond.call(query, Object.freeze(detachHostState(state)))) };
+});
 
-export const normalizeCosmicUiHostQuery = Fn.flow(decodeUnknownOrUndefined(HostQueryData), hostQuery);
+export const normalizeCosmicUiHostStateEvent = normalize(
+  HostStateData,
+  (event): CosmicUiHostStateEvent => ({ version: event.version, ...detachHostState(event) }),
+);
 
-const hostStateEvent = (event: typeof HostStateData.Type | undefined): CosmicUiHostStateEvent | undefined =>
-  event && Object.freeze({ version: event.version, ...detachHostState(event) });
-
-export const normalizeCosmicUiHostStateEvent = Fn.flow(decodeUnknownOrUndefined(HostStateData), hostStateEvent);
-
-const footerUpsertEvent = (event: typeof UpsertData.Type | undefined): CosmicFooterUpsertEvent | undefined => {
-  if (!event) return undefined;
+export const normalizeCosmicFooterUpsertEvent = normalize(UpsertData, (event): CosmicFooterUpsertEvent => {
   let contribution = event.contribution;
   if (contribution.kind === "text") {
     const { text, compactText, label, ...rest } = contribution;
@@ -155,15 +151,10 @@ const footerUpsertEvent = (event: typeof UpsertData.Type | undefined): CosmicFoo
       ...(sanitizedLabel !== "" && { label: sanitizedLabel }),
     };
   }
-  return Object.freeze({ version: event.version, owner: event.owner, contribution: detachCosmicFooterContribution(contribution) });
-};
+  return { version: event.version, owner: event.owner, contribution: detachCosmicFooterContribution(contribution) };
+});
 
-export const normalizeCosmicFooterUpsertEvent = Fn.flow(decodeUnknownOrUndefined(UpsertData), footerUpsertEvent);
-
-const footerRemoveEvent = (event: typeof RemoveData.Type | undefined): CosmicFooterRemoveEvent | undefined => {
-  if (!event) return undefined;
-  const { version, owner, id } = event;
-  return Object.freeze({ version, owner, ...(id !== undefined && { id }) });
-};
-
-export const normalizeCosmicFooterRemoveEvent = Fn.flow(decodeUnknownOrUndefined(RemoveData), footerRemoveEvent);
+export const normalizeCosmicFooterRemoveEvent = normalize(
+  RemoveData,
+  ({ version, owner, id }): CosmicFooterRemoveEvent => ({ version, owner, ...(id !== undefined && { id }) }),
+);

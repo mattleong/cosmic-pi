@@ -16,6 +16,19 @@ export interface ScopedConfigMetadata {
   readonly globalConfigExists: boolean;
 }
 
+const scopeMetadata = (
+  projectConfigPath: string,
+  globalConfigPath: string,
+  projectConfigExists: boolean,
+  globalConfigExists: boolean,
+): ScopedConfigMetadata => ({
+  configPath: projectConfigExists ? projectConfigPath : globalConfigPath,
+  projectConfigPath,
+  globalConfigPath,
+  projectConfigExists,
+  globalConfigExists,
+});
+
 export interface ScopedConfigStoreOptions<File, Resolved extends ScopedConfigMetadata, E> {
   readonly error: ConfigDocumentErrorClass<E>;
   readonly label: string;
@@ -89,29 +102,17 @@ export const makeScopedConfigStore = <File, Resolved extends ScopedConfigMetadat
       globalExists = globalReadable || (yield* exists(paths.global));
     }
     const [project, global] = yield* Effect.all([readIfPresent(paths.project, projectExists), readIfPresent(paths.global, globalReadable)], { concurrency: 2 });
-    return resolve(
-      {
-        configPath: projectExists ? paths.project : paths.global,
-        projectConfigPath: paths.project,
-        globalConfigPath: paths.global,
-        projectConfigExists: projectExists,
-        globalConfigExists: globalExists,
-      },
-      project,
-      global,
-    );
+    return resolve(scopeMetadata(paths.project, paths.global, projectExists, globalExists), project, global);
   });
 
   const resolveCommittedConfig = (current: Resolved, committed: JsonObject, fallback: JsonObject | undefined): Resolved => {
     const project = current.configPath === current.projectConfigPath;
-    const projectConfigExists = project || current.projectConfigExists;
-    const metadata: ScopedConfigMetadata = {
-      configPath: projectConfigExists ? current.projectConfigPath : current.globalConfigPath,
-      projectConfigPath: current.projectConfigPath,
-      globalConfigPath: current.globalConfigPath,
-      projectConfigExists,
-      globalConfigExists: !project || current.globalConfigExists,
-    };
+    const metadata = scopeMetadata(
+      current.projectConfigPath,
+      current.globalConfigPath,
+      project || current.projectConfigExists,
+      !project || current.globalConfigExists,
+    );
     const committedFile = decode(committed);
     const fallbackFile = fallback === undefined ? undefined : decode(fallback);
     return project ? resolve(metadata, committedFile, fallbackFile) : resolve(metadata, fallbackFile, committedFile);

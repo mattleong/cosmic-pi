@@ -14,6 +14,7 @@ import {
   clearRunActivity,
   commitRunPauseLocked,
   isInactiveRunRecord,
+  isStopClaimedRunRecord,
   recordLatestAssistantText,
   snapshotRun,
   type RunContext,
@@ -23,9 +24,10 @@ import {
 import type { SubagentReportArchive, SubagentUsage } from "./model.ts";
 import { MAX_OUTCOME_PREVIEW_CHARS, REPORT_SAVE_DEADLINE_MILLIS } from "./limits.ts";
 import type { RunNotificationDelivery } from "./notification-delivery.ts";
+import type { TurnInputGates } from "./turn-input.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
 import { addUsage, captureOutputText, sanitizeGuidedDiagnostic } from "./state.ts";
-import { settledAssignmentLocked, settledFailureMessage, settlementBlocked, type SettlementState } from "./settlement-outcome.ts";
+import { acceptsAssignmentEvent, settledAssignmentLocked, settledFailureMessage, settlementBlocked, type SettlementState } from "./settlement-outcome.ts";
 import { isScopeClosed } from "./session-owned.ts";
 import { accrueRunUsageLocked } from "./session-usage.ts";
 import { foldRunWarnings, foldUserRunWarnings } from "./warnings.ts";
@@ -33,7 +35,7 @@ import { foldRunWarnings, foldUserRunWarnings } from "./warnings.ts";
 interface RunSettlementDependencies extends Pick<RunContext, "ownerScope" | "withLock" | "publish" | "sendPeerNotices" | "sessionUsage"> {
   readonly delivery: RunNotificationDelivery;
   readonly closeRecordScope: RunRecordCleanup["closeRecordScope"];
-  readonly claimTurnInputDrain: (record: RunRecord, drained: Deferred.Deferred<void>) => void;
+  readonly claimTurnInputDrain: TurnInputGates["claimTurnInputDrain"];
   /** Session-owned follow-up for a completed worktree writer; it never delays delivery. */
   readonly settleCompletedWorkspace?: ((record: RunRecord, assignmentEpoch: number) => Effect.Effect<void>) | undefined;
   /** Saves each completed report, and each failure longer than its preview, in full; without it, the parent gets previews and agent_read. */
@@ -50,25 +52,14 @@ const warnArchiveFailure =
     );
 
 export function settlementOperations(dependencies: RunSettlementDependencies) {
-  const {
-    ownerScope,
-    withLock,
-    publish,
-    delivery,
-    closeRecordScope,
-    sendPeerNotices,
-    claimTurnInputDrain,
-    settleCompletedWorkspace,
-    archiveReport,
-    sessionUsage,
-  } = dependencies;
+  const { ownerScope, withLock, publish, delivery, sendPeerNotices, claimTurnInputDrain, settleCompletedWorkspace, archiveReport } = dependencies;
   const locked = runLock(withLock);
 
   const mergeUsageLocked = (record: RunRecord, usage: SubagentUsage) => {
     const merged = addUsage(record.view.usage, usage);
     if (merged === record.view.usage) return Effect.void;
     record.view = { ...record.view, usage: merged };
-    accrueRunUsageLocked(sessionUsage, record, usage);
+    accrueRunUsageLocked(dependencies.sessionUsage, record, usage);
     return publish;
   };
 
@@ -85,12 +76,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
   const mergeProcessUsage = (record: RunRecord, source: BackendHandle | undefined, usage: SubagentUsage) =>
     withLock(
       Effect.suspend(() =>
-        !source ||
-        record.process !== source ||
-        record.stoppedByParent ||
-        record.view.state === "stopping" ||
-        record.view.state === "stopped" ||
-        record.view.state === "failed"
+        !source || record.process !== source || isStopClaimedRunRecord(record) || record.view.state === "failed"
           ? Effect.void
           : mergeUsageLocked(record, usage),
       ),
@@ -237,19 +223,14 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     // Transfer post-commit work with the outcome, not its interruptible waiter. Peer notices still
     // precede backend closure, and their interruption cannot abandon cleanup. Neither fork joins
     // under the run lock; a closing session refuses both and closes every scope leaf-first.
-    if (completedScope) yield* sendPeerNotices.pipe(Effect.ensuring(closeRecordScope(record, completedScope)), Effect.forkIn(ownerScope));
+    if (completedScope) yield* sendPeerNotices.pipe(Effect.ensuring(dependencies.closeRecordScope(record, completedScope)), Effect.forkIn(ownerScope));
     if (state === "completed" && record.view.workspaceId !== undefined && settleCompletedWorkspace)
       yield* settleCompletedWorkspace(record, record.assignment.epoch).pipe(Effect.forkIn(ownerScope));
     return { notifyPeers: completedScope === undefined, view };
   }, Effect.uninterruptible);
 
-  const settle = Effect.fn("SubagentSettlement.settle")(function* (
-    record: RunRecord,
-    state: SettlementState,
-    error?: string | GuidedText,
-    assignmentEpoch?: number,
-  ) {
-    const result = yield* withLock(settleLocked(record, state, error, assignmentEpoch));
+  const settle = Effect.fn("SubagentSettlement.settle")(function* (...args: Parameters<typeof settleLocked>) {
+    const result = yield* withLock(settleLocked(...args));
     if (result.notifyPeers) yield* sendPeerNotices;
     return result.view;
   });
@@ -296,13 +277,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
   const runStartedFromBackend = Effect.fn("SubagentSettlement.runStartedFromBackend")(function* (record: RunRecord, assignmentEpoch: number) {
     const now = yield* Clock.currentTimeMillis;
     const replay = yield* locked.gen(function* () {
-      if (
-        record.assignment.epoch !== assignmentEpoch ||
-        record.assignment.phase === "preparing" ||
-        record.assignment.phase === "reported" ||
-        isInactiveRunRecord(record)
-      )
-        return undefined;
+      if (!acceptsAssignmentEvent(record, assignmentEpoch)) return undefined;
       record.assignment.startedObserved = true;
       record.pausedAssignmentEpoch = undefined;
       const running: StoredRunView = { ...record.view, state: "running", endedAt: undefined, error: undefined, lastActivityAt: now };

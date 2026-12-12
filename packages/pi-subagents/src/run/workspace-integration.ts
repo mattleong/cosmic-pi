@@ -5,17 +5,13 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import type { CanonicalWriterCwd, WriterLease } from "../boundary/writer-lease.ts";
-import type { WorkspaceHandle } from "../workspace/model.ts";
+import type { WorkspaceHandle, WorkspaceIntegration } from "../workspace/model.ts";
 import { invalidRequest as invalid, type SubagentError } from "./errors.ts";
 import { isCleanupOwed } from "./internal.ts";
 import { isActiveRunState } from "./model.ts";
 import * as Binding from "./workspace-binding.ts";
 
-export interface WorkspaceIntegrationOutcome {
-  readonly workerRoot: string;
-  /** Parent files the proposal doesn't touch that changed after preparation; they were kept. */
-  readonly untouchedDriftPaths: ReadonlyArray<string>;
-  readonly treeRemovalFailed: boolean;
+export interface WorkspaceIntegrationOutcome extends Omit<WorkspaceIntegration, "record"> {
   readonly leaseReleaseUnconfirmed: boolean;
 }
 
@@ -33,7 +29,7 @@ export interface WorkspaceIntegrationResult extends WorkspaceIntegrationOutcome 
  * writer-pool leases throughout. Their exclusion of the target keeps this session's new runs out of it until they end.
  */
 export function integrationTarget(context: Binding.WorkspaceControlContext) {
-  const { records, writerLeases: leases, state, withLock } = context;
+  const { records, writerLeases: leases, state, locked } = context;
   /** Refuses while a shared-checkout writer of this session is active or launching in the target. */
   const requireIdleLocked = (sourceRoot: string): Effect.Effect<void, SubagentError> =>
     Effect.suspend(() => {
@@ -97,12 +93,10 @@ export function integrationTarget(context: Binding.WorkspaceControlContext) {
               for (const lease of Arr.reverse(owned))
                 yield* leases.release(lease).pipe(
                   Effect.catch(() =>
-                    withLock(
-                      Effect.sync(() => {
-                        releaseFailed = true;
-                        state.integrationQuarantined = true;
-                      }),
-                    ),
+                    locked.sync(() => {
+                      releaseFailed = true;
+                      state.integrationQuarantined = true;
+                    }),
                   ),
                 );
             }),
@@ -121,7 +115,7 @@ export function integrationTarget(context: Binding.WorkspaceControlContext) {
 
 /** Integration of an exact prepared pair, which apply composes; see `integrateHeld`. */
 export function workspaceIntegrationOperations(context: Binding.WorkspaceControlContext, publish: Effect.Effect<void>) {
-  const { records, state, withLock, requireBinding, requireEngine, excludeTrees } = context;
+  const { records, state, withLock, locked, requireBinding, requireEngine, excludeTrees } = context;
   const checkout = integrationTarget(context);
   /**
    * Integrates the exact prepared pair of a binding `held` keeps busy. Callers hold the operations permit. `beforeLocked` runs first in the claim under the run
@@ -184,17 +178,15 @@ export function workspaceIntegrationOperations(context: Binding.WorkspaceControl
             Effect.gen(function* () {
               if (!applying) return;
               const current = yield* service.inspect({ workspaceId, ownerId }).pipe(Effect.option);
-              yield* withLock(
-                Effect.sync(() => {
-                  if (Option.isNone(current)) {
-                    state.integrationQuarantined = true;
-                    Binding.settleBinding(binding, { phase: "finished", outcome: "unknown" });
-                    return;
-                  }
-                  // Only discard, which rolls the touched files back, may follow.
-                  if (current.value.status === "integrating") Binding.settleBinding(binding, { phase: "stopped-integration" });
-                }),
-              );
+              yield* locked.sync(() => {
+                if (Option.isNone(current)) {
+                  state.integrationQuarantined = true;
+                  Binding.settleBinding(binding, { phase: "finished", outcome: "unknown" });
+                  return;
+                }
+                // Only discard, which rolls the touched files back, may follow.
+                if (current.value.status === "integrating") Binding.settleBinding(binding, { phase: "stopped-integration" });
+              });
             }),
           );
           const { record: _record, ...committed } = value;

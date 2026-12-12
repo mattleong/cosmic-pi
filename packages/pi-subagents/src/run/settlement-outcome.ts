@@ -25,19 +25,16 @@ const terminalFailureMessage = (terminal?: BackendAssistantTerminal): string => 
   return Fn.absurd(stopReason);
 };
 
+/** Backend start and settlement events can affect only an active assignment already issued. */
+export const acceptsAssignmentEvent = (record: RunRecord, epoch: number) =>
+  record.assignment.epoch === epoch && record.assignment.phase !== "preparing" && record.assignment.phase !== "reported" && !isInactiveRunRecord(record);
+
 export const settledAssignmentLocked = (
   record: RunRecord,
   assignmentEpoch: number,
   terminal: BackendAssistantTerminal | undefined,
 ): "ignored" | "buffered" | "running" => {
-  if (
-    record.assignment.epoch !== assignmentEpoch ||
-    record.pausedAssignmentEpoch === assignmentEpoch ||
-    record.assignment.phase === "preparing" ||
-    record.assignment.phase === "reported" ||
-    isInactiveRunRecord(record)
-  )
-    return "ignored";
+  if (!acceptsAssignmentEvent(record, assignmentEpoch) || record.pausedAssignmentEpoch === assignmentEpoch) return "ignored";
   if (record.assignment.phase === "issuing") {
     record.assignment.pendingRunSettled = { terminal };
     return "buffered";

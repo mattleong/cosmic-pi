@@ -37,11 +37,7 @@ export class CodePreviewSettingsSuperseded extends Schema.TaggedError<CodePrevie
 
 type SettingsWriteError = JsonDocumentError | CodePreviewSettingsSuperseded;
 
-interface SaveSettingsOptions {
-  readonly rehydrate?: LoadSettingsOptions;
-  readonly previous?: CodePreviewSettings;
-  readonly editedKeys?: readonly SettingKey[];
-}
+type SaveSettingsOptions = Readonly<{ rehydrate?: LoadSettingsOptions; previous?: CodePreviewSettings; editedKeys?: readonly SettingKey[] }>;
 
 export interface CodePreviewSettingsServiceContract {
   readonly load: (admission: SettingsAdmission, options?: LoadSettingsOptions) => Effect.Effect<CodePreviewSettings>;

@@ -2,45 +2,39 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { listingRows } from "./render-preview.ts";
+import { expandedList, listingRows } from "./render-preview.ts";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
-import { clipToWidth, managerActivityColor, type ManagerStatusColor } from "pi-cosmic-ui/manager";
+import { clipToWidth, managerActivityColor } from "pi-cosmic-ui/manager";
 import { composeToolComponent } from "pi-cosmic-ui/tool";
-import { SUBAGENT_RUN_STATES } from "../run/model.ts";
-import { expandedAuthoredText, expandedBody, expandedFields, expandedSection, expandedText, headingShowedSubject } from "pi-code-previews";
+import * as Schema from "effect/Schema";
+import { expandedAuthoredText, expandedBody, expandedFields, expandedText, headingShowedSubject } from "pi-code-previews";
 import * as Str from "effect/String";
 import { agentTextBlockLines, expandedFactDetails, expandedRowsBody, factRowLines } from "../ui/agent-text.ts";
 import { agentFactLines, savedAgentFactLines } from "../ui/run-facts.ts";
 import { runRowStateLabel, runStateColor, runStateLabel, runStateSnapshotGlyph, SNAPSHOT_RUNNING_GLYPH } from "../ui/run-state.ts";
+import { joinFacts } from "./text-fragments.ts";
 import { quotesWhole } from "./compact-run-issues.ts";
-import type { AgentListDetails as ListDetails, AgentReadDetails as ReadDetails, AgentSendDetails as SendDetails } from "./details-schema.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
+import {
+  RunStateSchema,
+  type AgentListDetails as ListDetails,
+  type AgentReadDetails as ReadDetails,
+  type AgentSendDetails as SendDetails,
+} from "./details-schema.ts";
 
 /** Columns a listed agent's row nests beneath its parent's. */
 const NESTED_ROW_INDENT = 2;
 type AgentState = ReadDetails["agents"][number]["state"];
 
-const runState = (state: string) => findOrUndefined(SUBAGENT_RUN_STATES, (known) => known === state);
+const isRunState = Schema.is(RunStateSchema);
 
 /** A run state in words; the main agent's states read as they are. */
-export const agentStateLabel = (state: string): string => {
-  const run = runState(state);
-  return run === undefined ? state : runStateLabel(run);
-};
+export const agentStateLabel = (state: string): string => (isRunState(state) ? runStateLabel(state) : state);
 
-interface AgentStatePresentation {
-  readonly glyph: string;
-  readonly tone: ManagerStatusColor;
-  /** The state in words, where the glyph doesn't already say it. */
-  readonly label?: string | undefined;
-}
-
-/** The glyph, tone, and label of a run's state or the main agent's. */
-const agentStatePresentation = (state: AgentState): AgentStatePresentation => {
-  const run = runState(state);
-  if (run !== undefined) return { glyph: runStateSnapshotGlyph(run), tone: runStateColor(run), label: runRowStateLabel(run) };
+/** The glyph, tone, and label of a run's state or the main agent's. The label omits what the glyph already says. */
+const agentStatePresentation = (state: AgentState) => {
+  if (isRunState(state)) return { glyph: runStateSnapshotGlyph(state), tone: runStateColor(state), label: runRowStateLabel(state) };
   if (state === "busy") return { glyph: SNAPSHOT_RUNNING_GLYPH, tone: managerActivityColor("running"), label: "busy" };
-  return { glyph: "•", tone: "muted", label: state };
+  return { glyph: "•", tone: "muted" as const, label: state };
 };
 
 // Short words for the heading; expansion explains them.
@@ -103,19 +97,6 @@ const listRowLines = (entry: NonNullable<ListDetails["entries"]>[number], width:
   );
 };
 
-/** A labelled list of glyph-led rows, then each run's technical facts. */
-const expandedList = (theme: Theme, label: string, hasEntries: boolean, rows: (width: number) => string[], facts: readonly string[]) =>
-  expandedBody(
-    hasEntries
-      ? expandedSection(
-          theme,
-          label,
-          composeToolComponent((width) => rows(Math.max(1, width))),
-        )
-      : undefined,
-    expandedFactDetails(theme, facts),
-  );
-
 export const renderListResult = ({ entries, agentCount }: ListDetails, expanded: boolean, theme: Theme): Component => {
   const render = listingRows(theme, expanded, entries, "agent", listRowLines, agentCount);
   // An empty listing says so once: here collapsed, beside a preview heading without a counter.
@@ -123,8 +104,7 @@ export const renderListResult = ({ entries, agentCount }: ListDetails, expanded:
   return expandedList(
     theme,
     "Agents",
-    entries.length > 0,
-    render,
+    entries.length ? render : undefined,
     Arr.flatMap(entries, (entry) => (entry.kind === "main" ? [] : agentFactLines(entry.name, [entry.facts]))),
   );
 };
@@ -144,10 +124,8 @@ const readNotes = (agent: ReadDetails["agents"][number], textShown: boolean): st
  * One agent read, expanded: its heading names it and states its state, so the body is its words under a label naming what they are, then its notes and
  * `Details`. A question its issue quotes whole shows only there.
  */
-const singleReadBody = (agent: ReadDetails["agents"][number], theme: Theme): Component => {
+const singleReadBody = (agent: ReadDetails["agents"][number], theme: Theme, text: string | undefined, facts: readonly string[]): Component => {
   const source = agent.source ?? "assistant";
-  const quoted = source === "question" && agent.text !== undefined && quotesWhole(agent.text);
-  const text = quoted ? undefined : agent.text;
   const notes = readNotes(agent, text !== undefined);
   return expandedBody(
     text === undefined
@@ -156,7 +134,7 @@ const singleReadBody = (agent: ReadDetails["agents"][number], theme: Theme): Com
         ? expandedText(theme, READ_SOURCE_LABELS.error, Str.split(text, "\n"))
         : expandedAuthoredText(theme, READ_SOURCE_LABELS[source], text),
     expandedText(theme, undefined, Arr.map(notes, sanitizeTerminalLine), "muted"),
-    expandedFactDetails(theme, agent.facts === undefined ? [] : savedAgentFactLines(agent.name, agent.facts)),
+    expandedFactDetails(theme, facts),
   );
 };
 
@@ -178,24 +156,14 @@ export const renderReadResult = (details: ReadDetails, expanded: boolean, theme:
         : READ_SOURCE_NOTES[agent.source];
     // A question is its issue's quote; expansion adds the whole of a long one.
     const hidden = agent.source === "question" && (!expanded || agent.text === undefined || quotesWhole(agent.text));
-    return {
-      glyph,
-      tone,
-      name: agent.name,
-      status: Arr.join(
-        Arr.filter([label, source], (part) => part !== undefined),
-        " · ",
-      ),
-      text: hidden ? undefined : agent.text,
-      notes: readNotes(agent, !hidden),
-    };
+    return { glyph, tone, name: agent.name, status: joinFacts(label, source), text: hidden ? undefined : agent.text, notes: readNotes(agent, !hidden) };
   });
   const rows = (width: number) => agentTextBlockLines(blocks, width, theme, expanded);
   if (!expanded) return composeToolComponent(rows);
   const facts = Arr.flatMap(agents, (agent) => (agent.facts === undefined ? [] : savedAgentFactLines(agent.name, agent.facts)));
-  if (!single) return expandedList(theme, allReports ? "Reports" : "Agents", agents.length > 0, rows, facts);
+  if (!single) return expandedList(theme, allReports ? "Reports" : "Agents", agents.length ? rows : undefined, facts);
   const listed = expandedRowsBody(theme, rows, facts);
   // The heading draws first: one that named the agent leaves the body only its words.
-  const alone = singleReadBody(only, theme);
+  const alone = singleReadBody(only, theme, blocks[0]?.text, facts);
   return composeToolComponent((width) => (headingState !== undefined && headingShowedSubject(headingState) ? alone.render(width) : listed.render(width)));
 };

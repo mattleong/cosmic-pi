@@ -21,7 +21,7 @@ export const activityMark = (row: ActivityRow, now = 0): ActivityMark => {
   if (row.status === "needs-input") return { glyph: Chrome.managerNoticeGlyph("attention"), color: Chrome.managerNoticeColor("attention"), meaning: undefined };
   if (row.status === "blocked") return { glyph: Chrome.managerNoticeGlyph("warning"), color: "warning", meaning: undefined };
   // Queued work and questions waiting their turn share the suite's single queued glyph.
-  if (Attention.activityAwaitingTurn(row)) return { glyph: "○", color: "muted", meaning: "queued" };
+  if (Attention.activityAwaitingTurn(row)) return { glyph: Chrome.SUITE_STATUS_GLYPHS.queued, color: "muted", meaning: "queued" };
   const kind = row.status === "cancelled" ? "stopped" : row.status;
   return {
     glyph: Chrome.managerActivityGlyph(kind, Chrome.spinnerFrameAt(now)),
@@ -79,19 +79,7 @@ function memberAttention(row: ActivityRow, meaning: Chrome.StatusGlyphMeaning | 
  * once the branch opens.
  */
 const warningParts = (counts: Attention.ActivityAttentionCounts): ActivityStatusPart[] =>
-  Arr.flatMap(
-    [
-      ["user", undefined],
-      ["parent", STATUS_DROP.elapsed],
-      ["blocked", STATUS_DROP.state],
-      ["failed", STATUS_DROP.state],
-    ] as const,
-    ([kind, drop]) =>
-      Arr.map(Attention.activityAttentionLabels({ ...Attention.emptyAttention, [kind]: counts[kind] }), (text) => ({
-        text,
-        ...(drop !== undefined && { drop }),
-      })),
-  );
+  Attention.mapAttention(counts, (kind, text) => (kind === "user" ? { text } : { text, drop: kind === "parent" ? STATUS_DROP.elapsed : STATUS_DROP.state }));
 
 const memberStatus = (row: ActivityRow, attention: string, reason: string, width: number, now: number | undefined): ActivityStatusPart[] => {
   if (reason)

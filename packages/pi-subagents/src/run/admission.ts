@@ -10,25 +10,32 @@ import {
   withGuidance,
   withGuidanceClause,
 } from "./errors.ts";
-import { isCleanupOwed, type RunRecord } from "./internal.ts";
+import { isCleanupOwed, type RunContext, type RunRecord } from "./internal.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";
-import type { WriterPoolLookup } from "./writer-pool.ts";
+import type { WriterPoolLookup, WriterPools } from "./writer-pool.ts";
+import type { RunNotificationDelivery } from "./notification-delivery.ts";
+import type { RunProcessInitializer } from "./process-lifecycle.ts";
+
+/** Capabilities shared by a new launch and a resuming assignment. */
+export interface RunStartup extends Pick<RunContext, "writerLeases" | "withLock" | "publish" | "allocateAssignmentAttemptToken" | "sendPeerNotices"> {
+  readonly writerPools: WriterPoolLookup & Pick<WriterPools, "joinLocked">;
+  readonly delivery: RunNotificationDelivery;
+  readonly initializeProcess: RunProcessInitializer;
+}
 
 export const canonicalizeWriterCwd = (writerLeases: WriterLeaseContract, cwd: string) =>
   writerLeases.canonicalize(cwd).pipe(Effect.mapError((error) => invalidRequest("writer_cwd_canonicalization_failed", error.message)));
 
+/** A launch or respawn must still point to the directory and lease identity it reserved. */
+export const matchesWriterCwd = (current: CanonicalWriterCwd | undefined, expected: CanonicalWriterCwd | undefined) =>
+  expected !== undefined && current?.filesystemIdentity === expected.filesystemIdentity && current.digest === expected.digest;
+
 const ownsProcessSlot = (record: RunRecord): boolean =>
   isCleanupOwed(record) || record.process !== undefined || record.view.state === "starting" || record.evictionClaim !== undefined;
 
-export interface SlotUse {
-  readonly used: number;
-  readonly limit: number;
-}
+export type SlotUse = Readonly<{ used: number; limit: number }>;
 
-export interface CapacityUse {
-  readonly direct: SlotUse;
-  readonly tree: SlotUse;
-}
+export type CapacityUse = Readonly<{ direct: SlotUse; tree: SlotUse }>;
 
 /** The slots `parentRunId`'s direct children and the whole tree hold now, as admission counts them. */
 export const capacityUse = (

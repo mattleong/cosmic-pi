@@ -6,12 +6,7 @@ export const FOOTER_DENSITIES = ["auto", "comfortable", "compact"] as const;
 export const FooterDensitySchema = Schema.Literals(FOOTER_DENSITIES);
 export type FooterDensity = typeof FooterDensitySchema.Type;
 
-interface FooterConfig {
-  readonly enabled: boolean;
-  readonly density: FooterDensity;
-  readonly order: readonly string[];
-  readonly hidden: readonly string[];
-}
+type FooterConfig = Readonly<{ enabled: boolean; density: FooterDensity; order: readonly string[]; hidden: readonly string[] }>;
 
 export interface CosmicUiConfigFile {
   readonly footer?: Partial<FooterConfig>;

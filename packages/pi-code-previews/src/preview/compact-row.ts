@@ -1,7 +1,6 @@
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -88,15 +87,11 @@ function compactGlyphMeaning(
 ): Chrome.StatusGlyphMeaning | undefined {
   if (hold && (status === "pending" || status === "running")) return hold === "queued" ? "queued" : undefined;
   if (messageIcon && (status === "success" || status === "returned")) return undefined;
-  return Match.value(status).pipe(
-    Match.when("returned", () => (returnedCheckmark ? "done" : undefined)),
-    Match.whenOr("pending", "running", () => "running" as const),
-    Match.when("success", () => "done" as const),
-    Match.when("error", () => "failed" as const),
-    Match.when("cancelled", () => "stopped" as const),
-    Match.whenOr("queued", "paused", "uncertain", (state) => state),
-    Match.orElse(() => undefined),
-  );
+  if (status === "returned") return returnedCheckmark ? "done" : undefined;
+  if (status === "pending") return "running";
+  if (status === "warning" || status === "attention") return undefined;
+  if (status === "queued" || status === "paused" || status === "uncertain") return status;
+  return ACTIVITY_KINDS[status];
 }
 
 export function renderCompactRow(input: CompactRowInput, theme: Theme, width: number): string {

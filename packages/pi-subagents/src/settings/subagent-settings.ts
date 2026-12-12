@@ -4,7 +4,6 @@ import {
   SCOPED_SETTING_IDS,
   INHERIT,
   isNestingField,
-  NESTING_FIELD_IDS,
   SCOPES,
   SUBAGENT_SETTING_DESCRIPTORS,
   SUBAGENT_SETTINGS_COMMAND,
@@ -54,7 +53,7 @@ const unresolvedSummary = ({ unresolvedWorkspaceCount: count }: WriterWorkspaceI
 
 const settingScope = (scope: string | undefined): ProfileSettingsScope => (scope === "global" || scope === "project" ? scope : "session");
 
-const editableScopes = (trusted: boolean): readonly ProfileSettingsScope[] => (trusted ? ["session", "global", "project"] : ["session", "global"]);
+const editableScopes = (trusted: boolean) => Arr.flatMap(SCOPES, ({ name }) => (name === "project" && !trusted ? [] : [name]));
 
 const scopeConfig = (inspection: ProfileSettingsInspection, scope: ProfileSettingsScope) =>
   scope === "session" ? inspection.session : inspection[scope]?.file;
@@ -66,16 +65,10 @@ const rowId = (id: string, scope: string | undefined) => (id === WORKSPACE || id
  * A scope's own limits after one field changes: its other limits stay, an inheriting field is dropped, and the scope inherits the whole policy (undefined) once
  * it declares none.
  */
-const withNestingField = (
-  own: Config.SubagentNestingOverrides | undefined,
-  field: NestingField,
-  limit: number | undefined,
-): Config.SubagentNestingOverrides | undefined => {
-  const fields = Arr.flatMap(NESTING_FIELD_IDS, (id) => {
-    const value = id === field ? limit : own?.[id];
-    return value === undefined ? [] : [[id, value] as const];
-  });
-  return fields.length === 0 ? undefined : Rec.fromEntries(fields);
+const withNestingField = (own: Config.SubagentNestingOverrides | undefined, field: NestingField, limit: number | undefined) => {
+  const fields = Rec.map(Config.NESTING_BOUNDS, (_, id) => (id === field ? limit : own?.[id]));
+  const nesting = Rec.filter(fields, Predicate.isNotUndefined);
+  return Rec.isEmptyReadonlyRecord<string, number>(nesting) ? undefined : nesting;
 };
 
 const failed = (message: string): SettingsResult => Result.fail({ message });
@@ -243,8 +236,8 @@ function subagentSettingsCommand(actions: SubagentCommandActions, isCurrent: () 
 
   const statusText = (ctx: ExtensionCommandContext): Promise<string> => {
     if (!actions.isAvailable()) return Promise.reject(new Error("Subagents are not active"));
-    return inspect(ctx).then(({ inspection, inEffect, hooks, scopes, unresolved }) => {
-      return settingsStatusText({
+    return inspect(ctx).then(({ inspection, inEffect, hooks, scopes, unresolved }) =>
+      settingsStatusText({
         title: "Subagents settings",
         sections: [
           { title: "In effect", rows: Arr.map(SUBAGENT_SETTING_DESCRIPTORS, ({ id, label }) => ({ id, label, value: inEffect[id] })) },
@@ -257,8 +250,8 @@ function subagentSettingsCommand(actions: SubagentCommandActions, isCurrent: () 
           `Worktree hooks: ${hooks.WorktreeCreate.length} on create and ${hooks.WorktreeRemove.length} on remove; changes apply after /reload.`,
           ...Arr.filter([unresolved], Predicate.isString),
         ],
-      });
-    });
+      }),
+    );
   };
 
   // What each row shows, kept current through the picker's saves: a scope's own value or

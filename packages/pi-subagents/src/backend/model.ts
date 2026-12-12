@@ -40,18 +40,9 @@ export interface BackendStartupState {
   readonly resumeToken?: BackendResumeToken | undefined;
 }
 
-export interface BackendProxyRequest {
-  readonly requestId: string;
-  readonly tool: string;
-  readonly argumentsJson: string;
-}
+export type BackendProxyRequest = Readonly<{ requestId: string; tool: string; argumentsJson: string }>;
 
-export interface BackendProxyResult {
-  readonly content: ReadonlyArray<unknown>;
-  readonly details?: unknown;
-  readonly structuredContent?: unknown;
-  readonly isError?: boolean;
-}
+export type BackendProxyResult = Readonly<{ content: ReadonlyArray<unknown>; details?: unknown; structuredContent?: unknown; isError?: boolean }>;
 
 export interface BackendAssistantTerminal {
   readonly stopReason?: "stop" | "length" | "toolUse" | "error" | "aborted" | undefined;

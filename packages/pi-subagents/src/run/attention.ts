@@ -1,13 +1,7 @@
 import type { SubagentRunView } from "./model.ts";
 
-export interface AttentionRun {
-  readonly id: string;
-  readonly name: string;
-  readonly state: SubagentRunView["state"];
+export interface AttentionRun extends Pick<SubagentRunView, "id" | "name" | "state" | "writeIntent" | "cleanup" | "writerCleanupQuarantined"> {
   readonly question?: { readonly message: string } | undefined;
-  readonly writeIntent: SubagentRunView["writeIntent"];
-  readonly cleanup?: SubagentRunView["cleanup"] | undefined;
-  readonly writerCleanupQuarantined?: boolean | undefined;
 }
 
 /** Cleanup is independent of the run state; both may need attention. Pending cleanup settles on its own, so only quarantine needs the parent. */

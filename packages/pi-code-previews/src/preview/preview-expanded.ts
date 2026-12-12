@@ -9,8 +9,8 @@ import { clipToWidth, RUNNING_SPINNER_FRAMES, SUITE_STATUS_GLYPHS } from "pi-cos
 import { toolRunningLine, toolStatusLine } from "pi-cosmic-ui/tool";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ToolRenderContext } from "../tools/renderers/shared/types";
-import type { CompactSummary, CompactSummaryProvider } from "../tools/compact-summary";
-import { capturePreviewCall, previewIssueRows, previewIssues, type PreviewFrames, type PreviewIssues } from "./preview-issues";
+import type { CompactSummary } from "../tools/compact-summary";
+import { capturePreviewCall, previewIssueRows, type PreviewFrame, type PreviewIssues } from "./preview-issues";
 import { getCodePreviewAnimationFrame, withLastComponent } from "./tool-timing";
 import { wrappedPreviewHeading } from "./preview-heading";
 import { recordHeadingSubject, recordOwnCallHeading } from "./heading-coverage";
@@ -46,8 +46,7 @@ const contentCache = Fn.memoize<object, ContentCache>(() => ({}));
  * preview body.
  */
 export function previewExpandedSlot<TArgs, TDetails, TState extends object>(
-  frames: PreviewFrames<TArgs, TDetails, TState>,
-  provider: CompactSummaryProvider<TArgs, TDetails, TState>,
+  frame: PreviewFrame<TArgs, TDetails, TState>,
   context: ToolRenderContext<TState, TArgs>,
   theme: Theme,
   original: Component,
@@ -68,9 +67,9 @@ export function previewExpandedSlot<TArgs, TDetails, TState extends object>(
   });
 
   const compose = (content: Component, width: number) => {
-    const current = frames.latestFor(state);
-    if (!current?.expanded) return undefined;
-    const value = previewIssues(frames, provider, current);
+    const current = frame.context;
+    if (!current.expanded) return undefined;
+    const value = frame.issues(current);
     if (!value.summary) return undefined;
     if (slot.name === "result") {
       const rows = content.render(width);

@@ -11,10 +11,7 @@ interface FooterRegistrySnapshot {
   readonly contributions: readonly CosmicFooterContribution[];
 }
 
-interface RegistryEntry {
-  readonly owner: string;
-  readonly contribution: CosmicFooterContribution;
-}
+type RegistryEntry = Readonly<{ owner: string; contribution: CosmicFooterContribution }>;
 
 export interface FooterRegistry {
   readonly snapshot: () => FooterRegistrySnapshot;

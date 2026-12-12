@@ -26,10 +26,7 @@ function leadingInstructionCount(input: readonly unknown[]): number {
 }
 
 /** The pi-ai versions behind Pi's provider requests and behind this projection. */
-export interface PiAiVersions {
-  readonly host: string;
-  readonly projection: string;
-}
+export type PiAiVersions = Readonly<{ host: string; projection: string }>;
 
 // Pi's extension loader aliases only pi-ai's root, `compat`, `models`, `oauth`, and `providers/all`
 // entrypoints, so the `#pi-ai-*` imports of its public `api/*` and `utils/*` subpaths load this

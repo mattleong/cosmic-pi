@@ -60,11 +60,7 @@ const ZERO_COUNT = /^0+$/u;
 const PROBLEM_COUNT = /(?<=^\s*(?:· )?| · )[1-9]\d*(?: of \d+)? (failed|needs? your input)(?=\s*$| · )/gu;
 const FAST_MODE = /⚡/gu;
 
-interface FactMark {
-  readonly start: number;
-  readonly end: number;
-  readonly color: ThemeColor;
-}
+type FactMark = Readonly<{ start: number; end: number; color: ThemeColor }>;
 
 const lineCountMarks = (text: string): FactMark[] =>
   Arr.flatMap([...Fn.pipe(text, Str.matchAll(LINE_COUNT_PAIR))], (match) => {

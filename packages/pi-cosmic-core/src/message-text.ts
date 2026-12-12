@@ -1,9 +1,9 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
+import { findOrUndefined } from "./array.ts";
 import { clipProse } from "./display.ts";
 import { decodeUnknownOrUndefined } from "./schema/decode.ts";
 import { sanitizeTerminalLine } from "./security.ts";
@@ -18,13 +18,9 @@ const textPart = decodeUnknownOrUndefined(Schema.Struct({ type: Schema.Literal("
 export const contentText = (content: string | ReadonlyArray<unknown> | undefined): string =>
   Predicate.isString(content)
     ? content
-    : Fn.pipe(
-        content ?? [],
-        Arr.flatMap((part) => {
-          const text = textPart(part)?.text;
-          return text === undefined ? [] : [text];
-        }),
-        Arr.join("\n"),
+    : Arr.join(
+        Arr.flatMapNullishOr(content ?? [], (part) => textPart(part)?.text),
+        "\n",
       );
 
 const ERROR_PREFIX = /^(?:Uncaught(?: exception)?(?::?\s+|:$)|(?:[A-Z][A-Za-z]*)?Error(?: \[[A-Z0-9_]+\])?:(?:\s+|$)|\[[A-Z][a-z]+(?:[A-Z][a-z]+)+\]\s+)/u;
@@ -46,8 +42,7 @@ function tidy(line: string): string {
   }
   text = ERROR_WRAPPER.exec(text)?.[1] ?? text;
   const [first, ...rest] = Str.split(text, SENTENCE_BREAK);
-  const advice = Arr.findFirstIndex(rest, (sentence) => ADVICE.test(sentence));
-  text = Arr.join([first, ...(Option.isNone(advice) ? rest : rest.slice(0, advice.value))], " ");
+  text = Arr.join([first, ...Arr.takeWhile(rest, (sentence) => !ADVICE.test(sentence))], " ");
   return Str.trim(withoutFinalPeriod(text));
 }
 
@@ -146,12 +141,9 @@ function failureFromFirstLine(message: string, fallback: string, limit = MESSAGE
   const line = clippedMessage(message, "");
   const status = STATUS.exec(line)?.[1];
   const code = status === undefined ? undefined : Number(status);
-  const phrase = Fn.pipe(
-    Arr.findFirst(PHRASE_FAILURES, ([pattern]) => pattern.test(line)),
-    Option.orElse(() => (code === undefined ? Option.none() : Arr.findFirst(STATUS_FAILURES, ([matches]) => matches(code)))),
-    Option.map(([, label]) => label),
-    Option.getOrUndefined,
-  );
+  const phrase =
+    findOrUndefined(PHRASE_FAILURES, ([pattern]) => pattern.test(line))?.[1] ??
+    (code === undefined ? undefined : findOrUndefined(STATUS_FAILURES, ([matches]) => matches(code))?.[1]);
   if (phrase === undefined) return clippedMessage(message, fallback, limit);
   const shownCode = code !== undefined && phrase !== "Too long for the model's context";
   return clipProse(`${phrase}${shownCode ? ` (${code})` : ""}`, limit);

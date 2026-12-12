@@ -21,10 +21,7 @@ export interface LaunchPlan {
 /** The depth of a run started by `parent`, or by the main session. */
 export const childDepth = (parent: RunRecord | undefined): number => (parent?.view.depth ?? 0) + 1;
 
-interface LaunchIdentity {
-  readonly id: string;
-  readonly name: string;
-}
+type LaunchIdentity = Readonly<{ id: string; name: string }>;
 
 export const scriptOriginForStart = (records: ReadonlyMap<string, RunRecord>, request: StartSubagentRequest, scriptedRoot: boolean): boolean =>
   scriptedRoot || (request.parentRunId !== undefined && records.get(request.parentRunId)?.scriptOrigin === true);

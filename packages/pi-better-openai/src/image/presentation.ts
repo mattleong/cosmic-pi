@@ -2,7 +2,6 @@ import type { AgentToolResult, Theme, ToolRenderResultOptions } from "@earendil-
 import { Container, Text, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
@@ -19,23 +18,11 @@ import { imageStageText, isImageStage, type CodexImageDetails, type ToolParams }
 
 const IMAGE_TITLE = "OpenAI image";
 
-export interface ImageView {
-  readonly record: CodexImageDetails | undefined;
-  readonly text: string;
-  readonly imageBytes: number | undefined;
-  readonly cwd: string;
-}
+export type ImageView = Readonly<{ record: CodexImageDetails | undefined; text: string; imageBytes: number | undefined; cwd: string }>;
 
-interface ImageBodyOptions {
-  readonly expanded: boolean;
-  readonly isError: boolean;
-  readonly nested: boolean;
-}
+type ImageBodyOptions = Readonly<{ expanded: boolean; isError: boolean; nested: boolean }>;
 
-interface ImageResultContext {
-  readonly cwd: string;
-  readonly isError: boolean;
-}
+type ImageResultContext = Readonly<{ cwd: string; isError: boolean }>;
 
 export const base64ByteLength = (data: string): number => {
   const padding = Fn.pipe(data, Str.endsWith("==")) ? 2 : Fn.pipe(data, Str.endsWith("=")) ? 1 : 0;
@@ -77,19 +64,11 @@ const optionFields = (args: Partial<ToolParams>, shown: ImageRequestOptions): Pr
   Arr.flatMap(Rec.toEntries<string, unknown>(args), ([key, value]) => {
     if (key === "prompt" || (key === "action" && shown.action) || value === undefined) return [];
     const entries: readonly unknown[] = Arr.isArray(value) ? value : [value];
-    return [
-      {
-        label: OPTION_LABELS.get(key) ?? key,
-        lines: Arr.map(entries, (entry) => {
-          const encoded: string | undefined = Predicate.isString(entry)
-            ? PATH_OPTIONS.has(key)
-              ? formatDisplayPath(entry, shown.cwd)
-              : entry
-            : JSON.stringify(entry);
-          return Preview.compactPlainText(encoded ?? "undefined");
-        }),
-      },
-    ];
+    const lines = Arr.map(entries, (entry) => {
+      if (!Predicate.isString(entry)) return Preview.compactPlainText(JSON.stringify(entry) ?? "undefined");
+      return Preview.compactPlainText(PATH_OPTIONS.has(key) ? formatDisplayPath(entry, shown.cwd) : entry);
+    });
+    return [{ label: OPTION_LABELS.get(key) ?? key, lines }];
   });
 
 export function renderImageRequest(args: Partial<ToolParams>, theme: Theme, shown: ImageRequestOptions): Component {
@@ -125,14 +104,6 @@ export function renderImageCall(
 
 const rawText = (view: ImageView): string => (Str.trim(view.text) && (!view.record || view.text !== imageResultText(view.record)) ? view.text : "");
 
-const imageModels = (record: CodexImageDetails, expanded: boolean): string =>
-  expanded
-    ? Arr.join(
-        Arr.filter([record.imageModel, `via ${record.model}`], (part): part is string => Predicate.isString(part) && Str.isNonEmpty(part)),
-        " ",
-      )
-    : (record.imageModel ?? "");
-
 const imageFormat = (record: CodexImageDetails, view: ImageView): string =>
   joinInline([Str.toUpperCase(record.outputFormat), view.imageBytes === undefined ? undefined : formatBytes(view.imageBytes)]);
 
@@ -147,51 +118,45 @@ const SAVED_TO = "Saved to";
  */
 const fittedSavedPath = (saved: string, room: number): string => {
   if (visibleWidth(saved) <= room) return saved;
-  const name = Option.getOrElse(Arr.last(Str.split(saved, "/")), () => saved);
+  const name = Arr.lastNonEmpty(Str.split(saved, "/"));
   return Preview.middleElide(name || saved, room);
 };
 
 /** A collapsed preview's facts: one muted summary line and where the image was saved. */
 const collapsedFacts = (record: CodexImageDetails, view: ImageView, theme: Theme): Component[] => {
-  const summary = joinInline([imageFormat(record, view), imageModels(record, false)]);
+  const summary = joinInline([imageFormat(record, view), record.imageModel ?? ""]);
   const saved = sanitizeTerminalLine(savedPath(record, view));
-  return [
-    // Facts wrap between whole facts, so no row ends with a separator.
-    composeToolComponent((width) =>
-      Number.isFinite(width) && width >= 1 ? Arr.map(wrapFacts(sanitizeTerminalLine(summary), width), (line) => theme.fg("muted", line)) : [],
-    ),
-    ...(saved
-      ? [
-          composeToolComponent((width) => [
-            clipToWidth(
-              `${theme.fg("muted", SAVED_TO)} ${theme.fg("toolOutput", fittedSavedPath(saved, Math.max(1, width - visibleWidth(SAVED_TO) - 1)))}`,
-              width,
-            ),
-          ]),
-        ]
-      : []),
-  ];
+  // Facts wrap between whole facts, so no row ends with a separator.
+  const facts = composeToolComponent((width) =>
+    Number.isFinite(width) && width >= 1 ? Arr.map(wrapFacts(sanitizeTerminalLine(summary), width), (line) => theme.fg("muted", line)) : [],
+  );
+  if (!saved) return [facts];
+  const path = composeToolComponent((width) => {
+    const name = fittedSavedPath(saved, Math.max(1, width - visibleWidth(SAVED_TO) - 1));
+    return [clipToWidth(`${theme.fg("muted", SAVED_TO)} ${theme.fg("toolOutput", name)}`, width)];
+  });
+  return [facts, path];
 };
 
 /** Expanded, the image's facts share one label column beneath the heading. */
-const factField = (label: string, value: string): Preview.ExpandedField[] => (Str.isNonEmpty(value) ? [{ label, lines: [sanitizeTerminalLine(value)] }] : []);
-
-const expandedFacts = (record: CodexImageDetails, view: ImageView, theme: Theme): Component =>
-  Preview.expandedFields(theme, factField("Image", imageFormat(record, view)));
+const expandedFacts = (record: CodexImageDetails, view: ImageView, theme: Theme): Component => {
+  const format = imageFormat(record, view);
+  return Preview.expandedFields(theme, format ? [{ label: "Image", lines: [sanitizeTerminalLine(format)] }] : []);
+};
 
 /** The model route and the saved file are technical facts, so they close the body in Details. */
 const technicalDetails = (record: CodexImageDetails, view: ImageView, theme: Theme): Component => {
   const saved = savedPath(record, view);
-  return Preview.expandedDetails(theme, [sanitizeTerminalLine(imageModels(record, true)), saved ? `${SAVED_TO} ${sanitizeTerminalLine(saved)}` : ""]);
+  const { imageModel, model } = record;
+  const route = Predicate.isString(imageModel) && imageModel ? `${imageModel} via ${model}` : `via ${model}`;
+  return Preview.expandedDetails(theme, [sanitizeTerminalLine(route), saved ? `${SAVED_TO} ${sanitizeTerminalLine(saved)}` : ""]);
 };
 
 // An error that only restates its issue adds nothing; the issue above already shows it.
-const restatesIssue = (raw: string, error: boolean): boolean => error && restatesImageFailure(raw);
-
 const expandedExtras = (record: CodexImageDetails | undefined, raw: string, error: boolean, theme: Theme): Component =>
   Preview.expandedBody(
     record?.revisedPrompt ? Preview.expandedText(theme, "Revised prompt", [Preview.compactPlainText(record.revisedPrompt)]) : undefined,
-    raw && !restatesIssue(raw, error)
+    raw && !(error && restatesImageFailure(raw))
       ? Preview.expandedText(theme, error ? "Error" : "Raw result", Str.split(Str.trimEnd(Preview.compactPlainText(raw)), "\n"), error ? "error" : "toolOutput")
       : undefined,
   );

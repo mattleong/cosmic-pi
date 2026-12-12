@@ -1,7 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { ModelPickerPage } from "pi-cosmic-ui/manager/model-picker";
-import { SearchableSelectPage, type SearchableSelectPageOptions } from "pi-cosmic-ui/manager/searchable-select";
 import { PROFILE_DEFINITIONS } from "../profiles/definitions.ts";
 import { PROFILE_IDS, type ProfileCandidate } from "../profiles/model.ts";
 import { fastModeName, profileRouteOptionLabel, updateCandidateControls, updateCandidateModel } from "./profile-route-editor.ts";
@@ -17,26 +16,12 @@ export abstract class ProfileWorkspacePickers extends ProfileWorkspaceSave {
     return index === undefined ? `${target} › ${label}` : `${target} › ${this.profile()} › ${profileRouteOptionLabel(index)} › ${label}`;
   }
 
-  private readonly cancelPicker = () => {
+  protected readonly cancelPicker = () => {
     this.selectPage = this.modelPicker = undefined;
     this.addingCandidate = false;
     this.message = undefined;
     this.renderSoon();
   };
-
-  private choose<A>(options: Omit<SearchableSelectPageOptions<A>, "theme" | "getHeight" | "requestRender" | "cancel">) {
-    this.selectPage = new SearchableSelectPage({
-      ...this.options,
-      ...options,
-      select: (value) => {
-        this.selectPage = undefined;
-        options.select(value);
-      },
-      cancel: this.cancelPicker,
-    });
-    this.selectPage.focused = this.focusState;
-    this.renderSoon();
-  }
 
   protected openActions(): void {
     const draft = this.draft();
@@ -103,7 +88,7 @@ export abstract class ProfileWorkspacePickers extends ProfileWorkspaceSave {
       },
       cancel: this.cancelPicker,
     });
-    this.modelPicker.focused = this.focusState;
+    this.modelPicker.focused = this.focused;
     this.renderSoon();
   }
 

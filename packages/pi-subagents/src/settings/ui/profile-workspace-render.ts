@@ -6,7 +6,7 @@ import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { listWindowPositionLabel, listWindowStart, stackedListHeight, type ListDetailPane } from "pi-cosmic-ui/manager/list-detail";
-import { FRAME_GUTTER, listDetailHeading, paneHeadingText, type ListDetailShell } from "pi-cosmic-ui/manager/list-detail-shell";
+import { FRAME_GUTTER, listDetailHeading, paneHeadingText } from "pi-cosmic-ui/manager/list-detail-shell";
 import { focusedField, LIST_CURSOR, managerTone } from "pi-cosmic-ui/manager/style";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { managerTable, managerTableNaturalWidth } from "pi-cosmic-ui/manager/table";
@@ -25,7 +25,7 @@ import {
 import type { SearchableSelectPage } from "pi-cosmic-ui/manager/searchable-select";
 import { profileWorkspaceKeys } from "./profile-workspace-keys.ts";
 import type { DashboardPrompt } from "./profile-dashboard-render.ts";
-import { renderTwoPaneFrame, type DashboardPaneSize as ProfileWorkspaceRenderOptions } from "./two-pane-frame.ts";
+import { renderTwoPaneFrame, type DashboardPaneState, type DashboardPaneSize as ProfileWorkspaceRenderOptions } from "./two-pane-frame.ts";
 import { countLabel } from "pi-cosmic-core/display";
 
 export interface ProfileWorkspaceConfirmation {
@@ -34,11 +34,9 @@ export interface ProfileWorkspaceConfirmation {
   /** The verb Enter performs, such as `Remove`. */
   readonly verb: string;
 }
-interface ProfileWorkspaceRenderState extends ProfileEditorModels {
+interface ProfileWorkspaceRenderState extends DashboardPaneState {
   readonly inspection: RouteEditor.ProfileSettingsInspection;
   readonly target: RouteEditor.ProfileWorkspaceTarget;
-  /** Pane focus, the profile selection, and the arrangement. */
-  readonly shell: ListDetailShell;
   readonly candidateIndex: number;
   readonly fieldIndex: number;
   readonly draft: RouteEditor.ProfileRouteDraft;
@@ -47,14 +45,10 @@ interface ProfileWorkspaceRenderState extends ProfileEditorModels {
   readonly changedProfiles: ReadonlySet<ProfileId>;
   /** Whether `u` can undo the selected profile's changes from this visit. */
   readonly canUndo: boolean;
-  /** `?` expanded the hint bar to every key the editor takes. */
-  readonly hintsExpanded?: boolean | undefined;
   readonly busy: boolean;
   /** A short choice list, drawn in the fields pane. */
   readonly choices?: Pick<SearchableSelectPage<unknown>, "renderBody" | "keyHints"> | undefined;
   readonly confirmation?: ProfileWorkspaceConfirmation | undefined;
-  /** A host's pending decision, such as saving the session as a set, in a band above the border. */
-  readonly prompt?: DashboardPrompt | undefined;
 }
 const selectedProfile = (state: ProfileWorkspaceRenderState): ProfileId => PROFILE_IDS[state.shell.state.selected] ?? PROFILE_IDS[0];
 const editorRows = (state: ProfileWorkspaceRenderState, profile: ProfileId) => profileWorkspaceRows(state.draft, profile, state, state.expandedCandidates);

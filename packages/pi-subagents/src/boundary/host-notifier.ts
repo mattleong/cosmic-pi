@@ -7,39 +7,16 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
 import { type SessionWakeDelivery } from "pi-cosmic-core/host-wake";
 import { MAX_NOTIFICATION_CHARS } from "../run/limits.ts";
-import type { SubagentRunView, SubagentUsage } from "../run/model.ts";
+import type { CompletionGenerationRecord, SubagentRunView } from "../run/model.ts";
 import { indentQuestionLines, proposalGuidance, runResourceFacts } from "../tools/format.ts";
 import { completionNoticeRuns, reportPartlySaved } from "../ui/notice-facts.ts";
 import { displayName, noticeName, noticeText, type NoticeDetails } from "../ui/notice-details.ts";
 import * as Block from "../tools/run-block.ts";
 
-export interface SubagentCompletionNotification extends Pick<
-  SubagentRunView,
-  | "id"
-  | "name"
-  | "finalText"
-  | "finalTextTruncation"
-  | "reportArchive"
-  | "error"
-  | "userError"
-  | "errorArchive"
-  | "warning"
-  | "nextCandidate"
-  | "workspaceId"
-  | "workspaceOutcome"
-  | "userGuidance"
-> {
-  readonly generation: number;
-  readonly outcome: "completed" | "failed";
-  /** The warning without agent procedures, absent when the two copies match. */
-  readonly userWarning?: string | undefined;
+/** Delivery adds current identity, route and workspace facts to the assignment's immutable outcome. */
+export interface SubagentCompletionNotification
+  extends CompletionGenerationRecord, Pick<SubagentRunView, "id" | "name" | "nextCandidate" | "workspaceId" | "workspaceOutcome"> {
   readonly profile?: string | undefined;
-  /** Times the report was handed on by an ancestor run that took it; see `CompletionGenerationRecord`. */
-  readonly handOns?: number | undefined;
-  /** The run's time from its start to this outcome, in milliseconds. */
-  readonly duration?: number | undefined;
-  /** The run's usage up to this outcome. */
-  readonly usage?: SubagentUsage | undefined;
 }
 
 export type SubagentNotification =
@@ -66,12 +43,11 @@ export type SubagentNotifier = (notification: SubagentNotification) => SubagentN
 const sanitizeNotificationContent = (value: string, maximumLength = Number.POSITIVE_INFINITY): string =>
   Str.trim(sanitizeDiagnosticContent(value, { maximumLength }));
 
-const clip = (value: string, maximumLength = MAX_NOTIFICATION_CHARS): string => clipText(sanitizeNotificationContent(value, maximumLength + 2), maximumLength);
+const clip = (value: string): string => clipText(sanitizeNotificationContent(value, MAX_NOTIFICATION_CHARS + 2), MAX_NOTIFICATION_CHARS);
 
-const workspaceAction = (run: SubagentCompletionNotification): string | undefined => {
-  const { workspaceId, workspaceOutcome } = run;
+const workspaceAction = ({ workspaceId, workspaceOutcome, outcome }: SubagentCompletionNotification): string | undefined => {
   if (workspaceId === undefined) return undefined;
-  return run.outcome === "failed" ? `Workspace: ${workspaceId} is kept.` : `Workspace: ${proposalGuidance(workspaceId, workspaceOutcome)}`;
+  return outcome === "failed" ? `Workspace: ${workspaceId} is kept.` : `Workspace: ${proposalGuidance(workspaceId, workspaceOutcome)}`;
 };
 
 /** A finished run's block, the same bounded block an await shows. */
@@ -130,12 +106,11 @@ export const canAskUser = (pi: Pick<ExtensionAPI, "getActiveTools">): boolean =>
  * What the parent does with a question only the user can decide: the questionnaire names the subagent by its ID, so it shows whose question it is, and opens in
  * the subagent's own pane when the user has that open. The parent passes the answer on.
  */
-export const userDecisionStep = (askUser: boolean, askerId?: string): string =>
-  askUser
-    ? `If only the user can decide it, don't decide for them: ask them with ${ASK_USER_TOOL_NAME}, ${
-        askerId === undefined ? "setting askedBy to the subagent's ID" : `setting askedBy to ${JSON.stringify(askerId)}`
-      }, then send their answer on with agent_send.`
-    : "If only the user can decide it, don't decide for them: ask the user, then send their answer on with agent_send.";
+export const userDecisionStep = (askUser: boolean, askerId?: string): string => {
+  const id = askUser && askerId !== undefined ? JSON.stringify(askerId) : "the subagent's ID";
+  const ask = askUser ? `ask them with ${ASK_USER_TOOL_NAME}, setting askedBy to ${id}` : "ask the user";
+  return `If only the user can decide it, don't decide for them: ${ask}, then send their answer on with agent_send.`;
+};
 
 const questionContent = (notification: Extract<SubagentNotification, { readonly type: "question" }>, askUser: boolean): string => {
   const reply = `agent_send({ to: "${notification.id}", message: "..." })`;
@@ -171,12 +146,6 @@ export const questionNoticeDetails = (notification: Extract<SubagentNotification
 export const COMPLETION_MESSAGE_TYPE = "pi-subagents-completed";
 export const QUESTION_MESSAGE_TYPE = "pi-subagents-question";
 
-const sendNotice = (pi: ExtensionAPI, message: Omit<Parameters<ExtensionAPI["sendMessage"]>[0], "display">, triggerTurn: boolean): boolean =>
-  invokeHostCallback(() => {
-    pi.sendMessage({ ...message, display: true }, { deliverAs: "steer", triggerTurn });
-    return true;
-  }, false);
-
 /** Decides whether a notice starts a parent turn, and learns when one was appended without one. */
 export interface NoticeDelivery {
   /** Runs `send` once; it starts a turn only when told to. Reports how Pi took the notice. */
@@ -199,7 +168,10 @@ export function hostNotifier(pi: ExtensionAPI, options: HostNotifierOptions = {}
         notification.type === "completed"
           ? { customType: COMPLETION_MESSAGE_TYPE, content: completionContent(notification.runs), details: completionNoticeDetails(notification.runs) }
           : { customType: QUESTION_MESSAGE_TYPE, details: questionNoticeDetails(notification), content: clip(questionContent(notification, canAskUser(pi))) };
-      accepted = sendNotice(pi, message, startTurn);
+      accepted = invokeHostCallback(() => {
+        pi.sendMessage({ ...message, display: true }, { deliverAs: "steer", triggerTurn: startTurn });
+        return true;
+      }, false);
       return accepted;
     });
     // Completions need the actual send receipt; a question can also be accepted for later.

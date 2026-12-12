@@ -1,9 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import { isHighSurrogate, isLowSurrogate } from "pi-cosmic-core/text";
+import { safeTextPrefix } from "pi-cosmic-core/text";
 import { revisionSummary } from "../workspace/diffstat.ts";
 import type { WorkspacePreparation, WorkspaceRevision, WorkspaceRevisionMetadata } from "../workspace/model.ts";
 import type { WorkspaceServiceContract } from "../workspace/service.ts";
@@ -32,21 +31,10 @@ export interface WorkspacePrepared extends WorkspacePreparation {
   readonly leftOutPaths: ReadonlyArray<string>;
 }
 
-export interface WorkspaceReviewOptions {
-  readonly revisionId?: string;
-  readonly offset?: number;
-}
+export type WorkspaceReviewOptions = Readonly<{ revisionId?: string; offset?: number }>;
 
 /** UTF-16 units per review page. */
 const REVIEW_PAGE_CHARS = 16_000;
-
-/** Where a page starting at `offset` ends: at most one page of UTF-16 units, never between the two halves of a character. */
-const pageEnd = (text: string, offset: number) => {
-  const end = Math.min(text.length, offset + REVIEW_PAGE_CHARS);
-  if (end >= text.length || !Option.exists(Str.charCodeAt(text, end - 1), isHighSurrogate) || !Option.exists(Str.charCodeAt(text, end), isLowSurrogate))
-    return end;
-  return end - 1;
-};
 
 const targetOf = ({ handle: { workspaceId, ownerId } }: Binding.WorkspaceBinding) => ({ workspaceId, ownerId });
 const engineRecord = (service: WorkspaceServiceContract, binding: Binding.WorkspaceBinding) =>
@@ -69,13 +57,16 @@ const reviewed = (knowledge: Binding.RevisionKnowledge, revisionId: string): Bin
 const withoutPreparation = (knowledge: Binding.RevisionKnowledge): Binding.RevisionKnowledge =>
   knowledge.kind === "prepared" ? { kind: "frozen" } : knowledge;
 
-/** Records a ready preparation, which makes it integrable. */
-const withPreparation = (preparation: WorkspacePreparation, origin: "prepare" | "apply") => (): Binding.RevisionKnowledge => ({
-  kind: "prepared",
-  revisionId: preparation.revisionId,
-  preparationId: preparation.preparationId,
-  origin,
-});
+type PreparationIds = Pick<WorkspacePreparation, "revisionId" | "preparationId">;
+
+/** Records a ready preparation under the run lock, which makes it integrable. */
+const markPrepared = ({ binding, heldLocked }: Binding.HeldBinding, preparation: PreparationIds, origin: "prepare" | "apply") =>
+  heldLocked.pipe(
+    Effect.map(() => {
+      const { revisionId, preparationId } = preparation;
+      Binding.updateKnowledge(binding, () => ({ kind: "prepared", revisionId, preparationId, origin }));
+    }),
+  );
 
 export function workspaceReviewOperations(context: Binding.WorkspaceControlContext, publish: Effect.Effect<void>) {
   const { records, withLock, locked, state, requireBinding, requireEngine, phase } = context;
@@ -86,9 +77,7 @@ export function workspaceReviewOperations(context: Binding.WorkspaceControlConte
     Effect.acquireUseRelease(
       locked.gen(function* () {
         const binding = yield* requireBinding(workspaceId, caller);
-        const held = Binding.holdBindingLocked(state.bindings, binding);
-        if (!held) return yield* Binding.workspaceBusyError();
-        return held;
+        return Binding.holdBindingLocked(state.bindings, binding) ?? (yield* Binding.workspaceBusyError());
       }),
       use,
       (held) => locked.sync(() => Binding.releaseBindingLocked(held)),
@@ -103,15 +92,12 @@ export function workspaceReviewOperations(context: Binding.WorkspaceControlConte
     if (Binding.revisionKnowledge(binding)?.kind === "reopened") {
       if (revisionId) return yield* staleRevision();
       yield* service.revise(target).pipe(Effect.mapError(Binding.mapWorkspaceError));
-      return yield* service.freeze(target).pipe(Effect.mapError(Binding.mapWorkspaceError));
+    } else {
+      const { status, revision } = yield* engineRecord(service, binding);
+      if (revisionId && revision?.revisionId !== revisionId) return yield* staleRevision();
+      // The engine freezes only active workspaces; a frozen or prepared one keeps its revision.
+      if (revisionId || (revision && (status === "frozen" || status === "prepared"))) return yield* engineRevision(service, binding);
     }
-    const { status, revision } = yield* engineRecord(service, binding);
-    if (revisionId) {
-      if (revision?.revisionId !== revisionId) return yield* staleRevision();
-      return yield* engineRevision(service, binding);
-    }
-    // The engine freezes only active workspaces; a frozen or prepared one keeps its revision.
-    if (revision && (status === "frozen" || status === "prepared")) return yield* engineRevision(service, binding);
     return yield* service.freeze(target).pipe(Effect.mapError(Binding.mapWorkspaceError));
   });
   /** Freezes or reuses the current revision; a freeze after resume or revision settles its reopen. */
@@ -137,9 +123,6 @@ export function workspaceReviewOperations(context: Binding.WorkspaceControlConte
     yield* locked.sync(() => Binding.updateKnowledge(binding, withoutPreparation));
     return yield* service.prepare({ ...targetOf(binding), revisionId }).pipe(Effect.mapError(Binding.mapWorkspaceError));
   });
-  /** Records a held binding's preparation under the run lock. */
-  const markPrepared = ({ binding, heldLocked }: Binding.HeldBinding, preparation: WorkspacePreparation, origin: "prepare" | "apply") =>
-    heldLocked.pipe(Effect.map(() => Binding.updateKnowledge(binding, withPreparation(preparation, origin))));
   /**
    * Like integration, destructive cleanup keeps admission out of the workspace's trees from the cwd check through removal; the engine removes them outside the
    * run lock. A stopped integration's rollback writes the parent's files, so it also holds the integration target. Natural writer completion does not stop its
@@ -195,15 +178,11 @@ export function workspaceReviewOperations(context: Binding.WorkspaceControlConte
         return yield* locked.gen(function* () {
           yield* heldLocked;
           if (offset > text.length) return yield* invalid("workspace_diff_bounds", "Review offset exceeds this revision.");
-          const nextOffset = pageEnd(text, offset);
+          // Cut the page only between complete UTF-16 characters.
+          const page = safeTextPrefix(Fn.pipe(text, Str.slice(offset)), REVIEW_PAGE_CHARS);
+          const nextOffset = offset + page.length;
           Binding.updateKnowledge(binding, (knowledge) => reviewed(knowledge, revision.revisionId));
-          return {
-            ...revision,
-            text: Fn.pipe(text, Str.slice(offset, nextOffset)),
-            offset,
-            totalChars: text.length,
-            ...(nextOffset < text.length && { nextOffset }),
-          };
+          return { ...revision, text: page, offset, totalChars: text.length, ...(nextOffset < text.length && { nextOffset }) };
         });
       }),
     );

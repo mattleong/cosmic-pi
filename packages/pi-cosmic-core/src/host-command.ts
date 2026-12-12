@@ -1,18 +1,13 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { clipText } from "./display.ts";
 import { notifyAtHostBoundary } from "./host-session.ts";
 import { findOrUndefined } from "./array.ts";
 
-interface CommandCompletion {
-  readonly value: string;
-  readonly label: string;
-  readonly description?: string;
-}
+type CommandCompletion = Readonly<{ value: string; label: string; description?: string }>;
 
 export interface ExtensionSubcommand {
   readonly name: string;
@@ -72,13 +67,19 @@ export type ExtensionSubcommandHelp = Pick<ExtensionSubcommand, "name" | "argume
 const OVERVIEW_COLUMNS = 55;
 
 /** Wraps between words, indenting continuation rows; a single overlong word keeps its own row. */
-const wrapWords = (text: string, first: string, rest: string): string[] =>
-  Arr.reduce(Str.split(Str.trim(text), /\s+/u), [first], (rows, word) => {
-    const last = Option.getOrElse(Arr.last(rows), () => "");
-    const blank = last === first || last === rest;
-    const joined = blank ? `${last}${word}` : `${last} ${word}`;
-    return joined.length <= OVERVIEW_COLUMNS || blank ? [...rows.slice(0, -1), joined] : [...rows, `${rest}${word}`];
-  });
+const wrapWords = (text: string, first: string, rest: string): string[] => {
+  const rows: string[] = [];
+  let line = first;
+  for (const word of Str.split(Str.trim(text), /\s+/u)) {
+    if (line === first || line === rest) line += word;
+    else if (line.length + 1 + word.length <= OVERVIEW_COLUMNS) line += ` ${word}`;
+    else {
+      rows.push(line);
+      line = rest + word;
+    }
+  }
+  return [...rows, line];
+};
 
 /**
  * The shared overview `/<name> help` shows: a title, then one line per subcommand with its description in a padded column; an entry with an empty name stands
@@ -91,29 +92,19 @@ export const extensionCommandOverview = (
   subcommands: ReadonlyArray<ExtensionSubcommandHelp>,
   notes: ReadonlyArray<string> = [],
 ): string => {
-  const usages = Arr.map(subcommands, (entry) =>
+  const usages = Arr.map(subcommands, ({ name: sub, arguments: args }) =>
     Arr.join(
-      Arr.filter([`/${name}`, entry.name, entry.arguments ?? ""], (part) => part !== ""),
+      Arr.filter([`/${name}`, sub, args ?? ""], (part) => part !== ""),
       " ",
     ),
   );
   const column = Math.max(0, ...Arr.map(usages, (usage) => usage.length));
   const aligned = Arr.map(subcommands, (entry, index) => `  ${Fn.pipe(usages[index] ?? "", Str.padEnd(column))}  ${entry.description}`);
-  const fits = Arr.every(aligned, (line) => line.length <= OVERVIEW_COLUMNS);
-  return Arr.join(
-    [
-      ...wrapWords(`/${name}: ${description}`, "", "  "),
-      ...(fits
-        ? aligned
-        : Arr.flatMap(subcommands, (entry, index) => [
-            // A wrapped usage hangs past the description's column, so it never reads as description.
-            ...wrapWords(usages[index] ?? "", "  ", "      "),
-            ...wrapWords(entry.description, "    ", "    "),
-          ])),
-      ...notes,
-    ],
-    "\n",
-  );
+  // A wrapped usage hangs past the description's column, so it never reads as description.
+  const rows = Arr.every(aligned, (line) => line.length <= OVERVIEW_COLUMNS)
+    ? aligned
+    : Arr.flatMap(subcommands, (entry, index) => [...wrapWords(usages[index] ?? "", "  ", "      "), ...wrapWords(entry.description, "    ", "    ")]);
+  return Arr.join([...wrapWords(`/${name}: ${description}`, "", "  "), ...rows, ...notes], "\n");
 };
 
 // Leaves room for the longest command name on a 55-column notice line.
@@ -137,9 +128,8 @@ const HELP_SUBCOMMAND = { name: "help", description: "Show this help" } as const
 export function registerExtensionCommand(pi: Pick<ExtensionAPI, "registerCommand">, options: ExtensionCommandOptions): ExtensionCommand {
   const subcommands = new Map<string, ExtensionSubcommand>();
   for (const subcommand of options.subcommands ?? []) subcommands.set(subcommand.name, subcommand);
-  const list = () => [...subcommands.values()];
   const { name, description, bare, overviewNotes } = options;
-  const withHelp = () => [...list(), ...(subcommands.has(HELP_SUBCOMMAND.name) ? [] : [HELP_SUBCOMMAND])];
+  const withHelp = () => [...subcommands.values(), ...(subcommands.has(HELP_SUBCOMMAND.name) ? [] : [HELP_SUBCOMMAND])];
   const overview = () =>
     extensionCommandOverview(
       name,

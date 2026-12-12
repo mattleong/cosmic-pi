@@ -115,15 +115,14 @@ const pathSegments = (pointer: string): ReadonlyArray<string> =>
     Arr.map((segment) => Fn.pipe(segment, Str.replaceAll("~1", "/"), Str.replaceAll("~0", "~"))),
   );
 
-const valueAt = (root: Schema.Json, pointer: string): Schema.Json | undefined =>
-  Arr.reduce<string, Schema.Json | undefined>(pathSegments(pointer), root, (node, segment) => {
-    if (node === undefined) return undefined;
+const valueAt = (root: Schema.Json, segments: readonly string[]): Schema.Json | undefined =>
+  Arr.reduce<string, Schema.Json | undefined>(segments, root, (node, segment) => {
     if (isJsonArray(node)) return node[Number(segment)];
     return isJsonRecord(node) ? node[segment] : undefined;
   });
 
-const displayPath = (pointer: string, root: string): string =>
-  Arr.reduce(pathSegments(pointer), root, (label, segment) => {
+const displayPath = (segments: readonly string[], root: string): string =>
+  Arr.reduce(segments, root, (label, segment) => {
     if (/^\d+$/u.test(segment)) return `${label}[${segment}]`;
     return label === root ? segment : `${label}.${segment}`;
   });
@@ -150,11 +149,7 @@ export const replacementField = (key: string, accepted: ReadonlyArray<string>, a
   );
 };
 
-interface IssueContext {
-  readonly toolName: string;
-  readonly schema: Schema.Json;
-  readonly aliases: ToolFieldAliases;
-}
+type IssueContext = Readonly<{ toolName: string; schema: Schema.Json; aliases: ToolFieldAliases }>;
 
 const enumValues = (schema: Schema.Json | undefined): ReadonlyArray<Schema.Json> | undefined =>
   !isJsonRecord(schema) ? undefined : isJsonArray(schema.enum) ? schema.enum : schema.const !== undefined ? [schema.const] : undefined;
@@ -168,15 +163,14 @@ const diagnosticSchema = (schema: Schema.Json, value: Schema.Json | undefined): 
   const result = Rec.fromEntries(Rec.toEntries(schema));
   const { items, anyOf, properties } = schema;
   if (isJsonArray(anyOf) && isJsonRecord(value)) {
-    const branches = anyOf;
-    for (const key of acceptedFields(branches[0])) {
+    for (const key of acceptedFields(anyOf[0])) {
       const tagValue = value[key];
       if (tagValue === undefined) continue;
-      const tags = Arr.map(branches, (branch) => enumValues(propertiesOf(branch)?.[key]));
+      const tags = Arr.map(anyOf, (branch) => enumValues(propertiesOf(branch)?.[key]));
       if (!Arr.every(tags, Predicate.isNotUndefined)) continue;
-      const selected = Arr.filter(branches, (_, index) => tags[index]?.includes(tagValue) === true);
+      const selected = Arr.filter(anyOf, (_, index) => tags[index]?.includes(tagValue) === true);
       if (selected.length === 0) return { type: "object", properties: { [key]: { enum: Arr.flatten(tags) } } };
-      if (selected.length < branches.length) return diagnosticSchema({ ...result, anyOf: selected }, value);
+      if (selected.length < anyOf.length) return diagnosticSchema({ ...result, anyOf: selected }, value);
     }
   }
   if (isJsonRecord(properties))
@@ -200,9 +194,8 @@ const schemasAt = (schema: Schema.Json, segments: ReadonlyArray<string>): Readon
 };
 
 const issueText = (error: ValidationError, args: Schema.Json, { toolName, schema, aliases }: IssueContext): string => {
-  const subject = displayPath(error.path, toolName);
+  const segments = pathSegments(error.path);
   if (error.keyword === "additionalProperties") {
-    const segments = pathSegments(error.path);
     const key = segments.at(-1) ?? "";
     const parent = segments.slice(0, -1);
     const accepted = [...new Set(Arr.flatMap(schemasAt(schema, parent), acceptedFields))];
@@ -211,11 +204,12 @@ const issueText = (error: ValidationError, args: Schema.Json, { toolName, schema
     const replacement = replacementField(key, accepted, aliases);
     const named = replacement ? `"${key}" (use "${replacement}")` : `"${key}"`;
     const fields = accepted.length > 0 ? `accepted fields: ${Arr.join(accepted, ", ")}` : "it takes no fields";
-    return `${displayPath(parentPath, toolName)} does not accept ${named}; ${fields}.`;
+    return `${displayPath(pathSegments(parentPath), toolName)} does not accept ${named}; ${fields}.`;
   }
+  const subject = displayPath(segments, toolName);
   if (error.keyword === "required") return `${subject} is required.`;
   if (error.keyword === "enum" || error.keyword === "const" || error.keyword === "anyOf")
-    return `${subject} ${error.message}; received ${reportedValue(valueAt(args, error.path))}.`;
+    return `${subject} ${error.message}; received ${reportedValue(valueAt(args, segments))}.`;
   return `${subject} ${error.message}.`;
 };
 

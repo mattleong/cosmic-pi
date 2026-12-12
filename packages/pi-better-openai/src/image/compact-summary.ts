@@ -7,6 +7,7 @@ import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { endElide, getTextContent, type CompactIssue, type CompactSummary, type CompactSummaryProvider, type ToolCallCollapsedStyle } from "pi-code-previews";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import { failureMessage, restatesText } from "pi-cosmic-core/message-text";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { CodexImageDetailsSchema, IMAGE_ACTIONS, isImageStage, GENERATION_FAILED, type CodexImageDetails, type ToolParams } from "./types.ts";
@@ -28,7 +29,7 @@ export const imageHeadingPrompt = (prompt: string): string => sanitizeTerminalLi
  * Whether a heading that showed its whole subject showed the prompt exactly, in either collapsed style, so an expanded body can leave the prompt out. A prompt
  * with line breaks never qualifies.
  */
-export const imageHeadingsShowPrompt = (prompt: string): boolean => imagePromptSubject(prompt) === prompt && imageHeadingPrompt(prompt) === prompt;
+export const imageHeadingsShowPrompt = (prompt: string): boolean => imagePromptSubject(prompt) === prompt && sanitizeTerminalLine(prompt) === prompt;
 
 const ImageRecordSchema = Schema.Struct({ ...CodexImageDetailsSchema.fields, id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)) });
 
@@ -46,10 +47,7 @@ const STATUS_SUMMARIES = new Map<string, StatusSummary>([
   ["incomplete", uncertain("image-incomplete", "Image generation did not finish")],
 ]);
 
-interface ImageSummaryOptions {
-  readonly hasImage: boolean;
-  readonly prompt?: string | undefined;
-}
+type ImageSummaryOptions = Readonly<{ hasImage: boolean; prompt?: string | undefined }>;
 
 export function imageRecordSummary(record: CodexImageDetails, options: ImageSummaryOptions): CompactSummary | undefined {
   // The prompt names the image; where it was saved shows expanded.
@@ -66,12 +64,7 @@ export function imageRecordSummary(record: CodexImageDetails, options: ImageSumm
 const SIGN_IN = /\/login openai-codex\b|\bopenai-codex OAuth credentials\b|\bcredentials are malformed\b/iu;
 
 export const isSignInFailure = (text: string): boolean =>
-  SIGN_IN.test(
-    Option.getOrElse(
-      Arr.findFirst(Str.split(text, /\r?\n/u), (line) => Str.isNonEmpty(Str.trim(line))),
-      () => "",
-    ),
-  );
+  SIGN_IN.test(findOrUndefined(Str.split(text, /\r?\n/u), (line) => Str.isNonEmpty(Str.trim(line))) ?? "");
 
 // Collapsed, a cause stays one short line; the full text shows expanded.
 const CAUSE_LIMIT = 90;
@@ -106,14 +99,6 @@ const textOnlyFailure = (result: AgentToolResult<unknown> | undefined): string |
   return Str.trim(text) ? text : undefined;
 };
 
-/**
- * Expanded, a row always shows the complete prompt and its options; once settled, also the image's facts or the failure's recovery step. Stages belong only to
- * live requests.
- */
-const PROMPT_LABEL = "prompt";
-const DETAILS_LABEL = "details";
-const OPTIONS_LABEL = "options";
-
 /** Whether the request names anything besides its prompt and action, which expansion lists. */
 const hasOptions = (args: Partial<ToolParams>): boolean =>
   Arr.some(Rec.toEntries<string, unknown>(args), ([key, value]) => key !== "prompt" && key !== "action" && value !== undefined);
@@ -123,19 +108,16 @@ const hasOptions = (args: Partial<ToolParams>): boolean =>
  * prompt it can't name exactly. A compact heading may cut it at any width, so a request without options declares that its `prompt` reveals only the subject,
  * which the shell drops where the row shows the prompt whole.
  */
-const requestExpansion = (
-  args: Partial<ToolParams>,
-  prompt: string,
-  style: ToolCallCollapsedStyle,
-): Pick<CompactSummary, "expandLabel" | "expandsSubjectOnly"> => {
-  const options = hasOptions(args);
-  const exact = imageHeadingsShowPrompt(prompt);
-  if (options) return { expandLabel: style === "compact" || !exact ? DETAILS_LABEL : OPTIONS_LABEL };
-  if (style === "preview") return { expandLabel: !exact && PROMPT_LABEL };
-  return { expandLabel: PROMPT_LABEL, ...(exact && { expandsSubjectOnly: true }) };
+const requestExpansion = (options: boolean, exact: boolean, style: ToolCallCollapsedStyle): Pick<CompactSummary, "expandLabel" | "expandsSubjectOnly"> => {
+  if (options) return { expandLabel: style === "compact" || !exact ? "details" : "options" };
+  if (style === "preview") return { expandLabel: !exact && "prompt" };
+  return { expandLabel: "prompt", ...(exact && { expandsSubjectOnly: true }) };
 };
 
-/** The image tool's summary for rows drawn in `style`, read when the shell wraps the tool. */
+/**
+ * The image tool's summary for rows drawn in `style`, read when the shell wraps the tool. Expansion shows the complete prompt and options, then the image's
+ * facts or recovery steps once settled. Stages belong only to live requests.
+ */
 export const imageCompactSummaryFor =
   (style: ToolCallCollapsedStyle): CompactSummaryProvider<ToolParams> =>
   ({ phase, args, result, context }) => {
@@ -147,11 +129,11 @@ export const imageCompactSummaryFor =
         action,
         subject,
         ...(phase === "running" && isImageStage(result?.details) && { counters: [result.details] }),
-        ...requestExpansion(args, args.prompt, style),
+        ...requestExpansion(hasOptions(args), imageHeadingsShowPrompt(args.prompt), style),
       };
     const record = imageRecord(result?.details);
     // A heading that can't name the prompt exactly leaves it for expansion to reveal.
-    const settledLabel = imageHeadingsShowPrompt(args.prompt) ? DETAILS_LABEL : PROMPT_LABEL;
+    const settledLabel = imageHeadingsShowPrompt(args.prompt) ? "details" : "prompt";
 
     if (context.isError && record?.status !== "cancelled") {
       const text = textOnlyFailure(result);

@@ -3,7 +3,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { registerActivityProvider, type ActivityEvents, type ActivityItem, type ActivityProviderRegistration } from "pi-cosmic-ui/activity";
 import type { QuestionnaireActivity } from "../questionnaire/service.ts";
-import { titleLabel } from "../ui/layout.ts";
+import { questionTitles } from "../ui/layout.ts";
 import { RESUME_HINT, type AskUserDialogBridge } from "./host-ui.ts";
 
 // The same words the questionnaire tool rows use for each state.
@@ -15,11 +15,7 @@ const PHASE_SUMMARIES = {
 } as const;
 const SETTLED_SUMMARIES = { submitted: "answered", cancelled: "cancelled", failed: "failed" } as const;
 
-interface Row {
-  readonly item: ActivityItem;
-  readonly cancel?: Effect.Effect<void>;
-  readonly token?: number | undefined;
-}
+type Row = Readonly<{ item: ActivityItem; cancel?: Effect.Effect<void>; token?: number | undefined }>;
 
 export function createQuestionnaireActivity(options: {
   readonly bridge: AskUserDialogBridge;
@@ -36,8 +32,8 @@ export function createQuestionnaireActivity(options: {
   const publish = () => {
     if (current()) registration?.publish();
   };
-  const set = (id: string, row: Row) => {
-    rows.set(id, { ...row, item: Object.freeze({ ...row.item, revision: String(++revision) }) });
+  const set = (item: ActivityItem, cancel?: Effect.Effect<void>, token?: number) => {
+    rows.set(item.id, { ...(cancel && { cancel }), token, item: Object.freeze({ ...item, revision: String(++revision) }) });
     publish();
   };
   const transition = (operation: () => void) =>
@@ -48,47 +44,32 @@ export function createQuestionnaireActivity(options: {
     admitted: (id, request, cancel) =>
       transition(() => {
         const { questions } = request;
-        set(id, {
+        const title = questionTitles(questions);
+        const prompts = Arr.map(questions, (question) => question.prompt);
+        set(
+          { id, kind: "question", title, status: "pending", revision: "", summary: "queued", detail: Arr.join(prompts, "\n\n"), actions: [cancelAction] },
           cancel,
-          item: {
-            id,
-            kind: "question",
-            title: Arr.join(
-              Arr.map(questions, (question) => titleLabel(question.title)),
-              ", ",
-            ),
-            status: "pending",
-            revision: "",
-            summary: "queued",
-            detail: Arr.join(
-              Arr.map(questions, (question) => question.prompt),
-              "\n\n",
-            ),
-            actions: [cancelAction],
-          },
-        });
+        );
       }),
     presenting: (id) =>
       transition(() => {
         options.bridge.setRequest(id);
         const row = rows.get(id);
-        if (row) set(id, { ...row, item: { ...row.item, summary: "opening" } });
+        if (row) set({ ...row.item, summary: "opening" }, row.cancel, row.token);
       }),
     settled: (id, outcome) =>
       Effect.flatMap(Clock.currentTimeMillis, (endedAt) =>
         transition(() => {
           const row = rows.get(id);
           if (!row?.cancel) return;
-          set(id, {
-            item: {
-              ...row.item,
-              endedAt,
-              status: outcome === "submitted" ? "done" : outcome,
-              inputTarget: undefined,
-              blockedReason: undefined,
-              summary: SETTLED_SUMMARIES[outcome],
-              actions: [],
-            },
+          set({
+            ...row.item,
+            endedAt,
+            status: outcome === "submitted" ? "done" : outcome,
+            inputTarget: undefined,
+            blockedReason: undefined,
+            summary: SETTLED_SUMMARIES[outcome],
+            actions: [],
           });
           const settled = Arr.filter([...rows.values()], (entry) => !entry.cancel);
           for (const old of settled.slice(0, Math.max(0, settled.length - 16))) rows.delete(old.item.id);
@@ -108,10 +89,8 @@ export function createQuestionnaireActivity(options: {
         if (!current()) return;
         const row = rows.get(event.id);
         if (!row?.cancel) return;
-        set(event.id, {
-          ...row,
-          token: event.phase === "closing" ? undefined : event.token,
-          item: {
+        set(
+          {
             ...row.item,
             status: "needs-input",
             inputTarget: "user",
@@ -119,7 +98,9 @@ export function createQuestionnaireActivity(options: {
             summary: PHASE_SUMMARIES[event.phase],
             actions: event.phase === "hidden" ? [resumeAction, cancelAction] : [cancelAction],
           },
-        });
+          row.cancel,
+          event.phase === "closing" ? undefined : event.token,
+        );
       });
       registration = registerActivityProvider(events, {
         sessionId,

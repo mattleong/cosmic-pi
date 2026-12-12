@@ -2,7 +2,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { defineTool, type AgentToolResult, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Container, Text, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Container, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import * as Preview from "pi-code-previews";
 import { countLabel, formatCount } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
@@ -16,7 +16,7 @@ import { CONTRACT_SCHEMAS, isSubagentContractTool } from "./contract-schema.ts";
 import type { AgentToolDetails } from "./details-schema.ts";
 import { hasRecordedFailure, rejectedFailureText } from "./failure-details.ts";
 import { renderListResult, renderReadResult, renderSendResult } from "./render-agents.ts";
-import { errorSection, previewCall, previewHeading, type RowResultRenderer, rejectionAwareCall, textResultBody } from "./render-preview.ts";
+import { previewCall, previewHeading, type RowResultRenderer, rejectionAwareCall, textResultBody } from "./render-preview.ts";
 import { AGENT_TOOL_SCHEMAS, agentArgumentPreparer, type AgentToolArgs, type AgentToolInput, type AgentToolParameters } from "./schema.ts";
 
 export interface AgentToolRuntime {
@@ -161,10 +161,8 @@ export function registerAgentTools(
           if (read) return read;
         }
         const raw = isError ? rejectedFailureText(result) : Preview.getTextContent(result.content);
-        if (!compactBody) return textResultBody(theme, stripTerminalControls(raw), { expanded, isError, args }, COLLAPSED_RESULT_LINES);
-        const text = Preview.escapeControlChars(raw);
-        if (!text) return new Container();
-        return isError ? errorSection(theme, text, args) : indentedBody(theme, new Text(theme.fg("toolOutput", text), 0, 0));
+        const text = compactBody ? Preview.escapeControlChars(raw) : stripTerminalControls(raw);
+        return textResultBody(theme, text, { expanded, isError, args }, COLLAPSED_RESULT_LINES);
       };
     const tool = defineTool<AgentToolParameters<N>, unknown, SendRowState>({
       ...spec,

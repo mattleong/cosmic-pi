@@ -61,11 +61,7 @@ interface Styled {
   readonly style: (text: string) => string;
 }
 
-interface Row {
-  readonly text: string;
-  readonly parts?: readonly Styled[];
-  readonly hang?: number;
-}
+type Row = Readonly<{ text: string; parts?: readonly Styled[]; hang?: number }>;
 
 function taskPreviewRow(task: BackgroundTaskSnapshot, theme: PreviewTheme, action: BackgroundTaskToolDetails["action"], expanded: boolean): Row {
   const listed = action === "list" || action === "stop_all";

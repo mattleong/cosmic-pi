@@ -1,6 +1,6 @@
 import * as Predicate from "effect/Predicate";
 import { paneSize, type DashboardPaneHost } from "./ui/two-pane-frame.ts";
-import { matchesKey, type Component, type Focusable } from "@earendil-works/pi-tui";
+import type { Component } from "@earendil-works/pi-tui";
 import { pageSteps, type FullScreenAction } from "pi-cosmic-ui/manager/keymap";
 import { listDetailMotionFromAction } from "pi-cosmic-ui/manager/list-detail";
 import { isMovementMotion, movementOffset } from "pi-cosmic-ui/manager/list-navigation";
@@ -43,12 +43,7 @@ export interface ProfileWorkspaceOptions extends DashboardPaneHost, ProfileEdito
   readonly onInspection?: ((inspection: ProfileSettingsInspection) => void) | undefined;
 }
 
-export class ProfileWorkspaceComponent extends ProfileWorkspacePickers implements Component, Focusable {
-  /** A transient message for the host's status row, such as `Updating explorer…`. */
-  get status() {
-    return this.message;
-  }
-
+export class ProfileWorkspaceComponent extends ProfileWorkspacePickers implements Component {
   /** Lets a finished message go, as when its tab is left; a pending write or a block stays. */
   dismissStatus(): void {
     if (!this.busy && !this.refreshBlocked) this.message = undefined;
@@ -73,15 +68,11 @@ export class ProfileWorkspaceComponent extends ProfileWorkspacePickers implement
   protected openSelectedField(): void {
     const row = this.rows()[this.fieldIndex];
     if (!row || this.busy) return;
-    if (row.fixed) {
-      this.notice("info", row.fixedReason ?? "Nothing to change");
-      return;
-    }
+    if (row.fixed) return this.notice("info", row.fixedReason ?? "Nothing to change");
     if (row.field === "advanced") {
       this.advancedExpanded = !this.advancedExpanded;
       this.selectField("advanced");
-      this.renderSoon();
-      return;
+      return this.renderSoon();
     }
     const candidate = row.scope === "candidate" ? this.draft().candidates[this.candidateIndex] : undefined;
     if (!candidate) this.performDraftAction("add");
@@ -89,30 +80,9 @@ export class ProfileWorkspaceComponent extends ProfileWorkspacePickers implement
     else this.showFieldPicker(candidate, row.field, row.label);
   }
 
-  protected back(): void {
-    this.message = undefined;
-    this.pendingAction = undefined;
-    this.keymap.resetChord();
-    if (this.pane === "fields") this.focusPane("profiles");
-    else this.options.close();
-    this.renderSoon();
-  }
-
-  protected forward(): void {
-    this.message = undefined;
-    if (this.pane === "profiles") this.focusPane("fields");
-    else this.openSelectedField();
-    this.keymap.resetChord();
-    this.renderSoon();
-  }
-
-  protected saveSession(): void {
-    if (this.options.target.kind === "session") this.options.saveSession?.();
-  }
-
   protected handleShortcutKey(key: string): boolean {
     if (key === "s") {
-      this.saveSession();
+      if (this.target.kind === "session") this.options.saveSession?.();
       return true;
     }
     if (key === "m" || key === "e") {
@@ -137,28 +107,27 @@ export class ProfileWorkspaceComponent extends ProfileWorkspacePickers implement
     } else if (action === "confirm") this.performDraftAction(this.pendingAction);
   }
 
-  handleInput(data: string): void {
-    if (this.disposed) return;
-    const page = this.modelPicker ?? this.selectPage;
-    if (page) {
-      if (!matchesKey(data, "right")) page.handleInput(data);
-      return;
-    }
+  protected handlePaneInput(data: string): void {
     if (this.pendingAction || this.busy) return this.handleModalInput(data);
-    const resolution = this.keymap.resolve(data, {
-      mode: "navigation",
-      matchesKeybinding: this.options.matchesKeybinding,
-      reservedKeys: PROFILE_WORKSPACE_SHORTCUTS,
-    });
+    const resolution = this.navigation(data, PROFILE_WORKSPACE_SHORTCUTS);
     if (!resolution) return;
     if (Predicate.isTagged(resolution, "Shortcut")) {
       if (!this.handleShortcutKey(resolution.key)) this.renderSoon();
       return;
     }
     const { action } = resolution;
-    if (action === "confirm") return this.forward();
-    if (action === "cancel" || action === "quit") return this.back();
-    if (action === "help") this.hintsExpanded = !this.hintsExpanded;
+    if (action === "confirm") {
+      this.message = undefined;
+      if (this.pane === "profiles") this.focusPane("fields");
+      else this.openSelectedField();
+      this.keymap.resetChord();
+    } else if (action === "cancel" || action === "quit") {
+      this.message = undefined;
+      this.pendingAction = undefined;
+      this.keymap.resetChord();
+      if (this.pane === "fields") this.focusPane("profiles");
+      else this.options.close();
+    } else if (action === "help") this.hintsExpanded = !this.hintsExpanded;
     else if (!this.handleNavigationAction(action)) return;
     this.renderSoon();
   }
@@ -198,10 +167,6 @@ export class ProfileWorkspaceComponent extends ProfileWorkspacePickers implement
       : undefined;
   }
 
-  render(width: number): string[] {
-    return this.renderWithPrompt(width);
-  }
-
   /** Draws the editor; a host's `prompt`, such as a confirmation, takes a band above the border. */
   renderWithPrompt(width: number, prompt?: DashboardPrompt): string[] {
     if (this.disposed) return [];
@@ -211,35 +176,18 @@ export class ProfileWorkspaceComponent extends ProfileWorkspacePickers implement
       {
         inspection: this.inspection,
         target: this.options.target,
-        parentModel: this.options.parentModel,
-        availableModel: this.options.availableModel,
-        shell: this.shell,
+        ...this.paneState(prompt),
         candidateIndex: this.candidateIndex,
         fieldIndex: this.fieldIndex,
         draft: this.draft(),
         expandedCandidates: this.selection().expanded,
-        hintsExpanded: this.hintsExpanded,
         changedProfiles: new Set(this.target.kind === "session" ? sessionChangedProfiles(this.inspection.session) : []),
         canUndo: !this.busy && this.canUndo(),
         busy: this.busy,
         choices: this.selectPage,
         confirmation: this.confirmation(),
-        prompt,
       },
       paneSize(this.options, width),
     );
-  }
-
-  invalidate(): void {
-    if (this.disposed) return;
-    this.modelPicker?.invalidate();
-    this.selectPage?.invalidate();
-  }
-
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.modelPicker = undefined;
-    this.selectPage = undefined;
   }
 }

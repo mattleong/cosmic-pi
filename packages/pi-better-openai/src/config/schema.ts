@@ -12,11 +12,7 @@ export const ImageOutputFormatSchema = Schema.Literals(IMAGE_OUTPUT_FORMATS);
 export type ImageSaveMode = typeof ImageSaveModeSchema.Type;
 export type ImageOutputFormat = typeof ImageOutputFormatSchema.Type;
 
-export interface UsageConfig {
-  readonly refreshIntervalMs: number;
-  readonly showOnlyOnSubscriptionModels: boolean;
-  readonly showResetTimes: boolean;
-}
+export type UsageConfig = Readonly<{ refreshIntervalMs: number; showOnlyOnSubscriptionModels: boolean; showResetTimes: boolean }>;
 
 export interface ResolvedConfig extends ScopedConfigMetadata {
   persistState: boolean;

@@ -276,39 +276,36 @@ export const conflict = (snapshot: SessionProfileSnapshot, expectedRevision: num
 const STALE_PROFILES = "Session profile settings changed while this page was open; refresh the profile workspace and try again.";
 const STALE_SETTINGS = "Session subagent settings changed while this page was open; refresh and try again.";
 
-const editSnapshot = (
-  snapshot: SessionProfileSnapshot,
-  expectedRevision: number,
-  staleMessage: string,
-  edit: () => Partial<SessionProfileOverrideSeed> | string | undefined,
-): Effect.Effect<SessionProfileSnapshot, SessionProfileEditError> => {
-  if (expectedRevision !== snapshot.revision) return conflict(snapshot, expectedRevision, staleMessage);
-  const changes = edit();
-  if (Predicate.isString(changes)) return Effect.fail(SessionProfileInvalidError.make({ message: changes }));
-  if (changes === undefined) return Effect.succeed(snapshot);
-  if (snapshot.revision >= MAX_SESSION_PROFILE_REVISION)
-    return Effect.fail(
-      SessionProfileInvalidError.make({
-        message: `Session profile revision reached the exact-integer limit ${MAX_SESSION_PROFILE_REVISION}; restart the Pi session before making another change.`,
-      }),
-    );
-  return Effect.succeed(sessionProfileSnapshot(snapshot.baseConfig, { ...snapshot, ...changes, revision: snapshot.revision + 1 }));
-};
+const sessionEdit =
+  <Patch extends RevisionCheck>(
+    staleMessage: string,
+    edit: (snapshot: SessionProfileSnapshot, patch: Patch) => Partial<SessionProfileOverrideSeed> | string | undefined,
+  ) =>
+  (snapshot: SessionProfileSnapshot, patch: Patch): Effect.Effect<SessionProfileSnapshot, SessionProfileEditError> => {
+    const { expectedRevision } = patch;
+    if (expectedRevision !== snapshot.revision) return conflict(snapshot, expectedRevision, staleMessage);
+    const changes = edit(snapshot, patch);
+    if (Predicate.isString(changes)) return Effect.fail(SessionProfileInvalidError.make({ message: changes }));
+    if (changes === undefined) return Effect.succeed(snapshot);
+    if (snapshot.revision >= MAX_SESSION_PROFILE_REVISION)
+      return Effect.fail(
+        SessionProfileInvalidError.make({
+          message: `Session profile revision reached the exact-integer limit ${MAX_SESSION_PROFILE_REVISION}; restart the Pi session before making another change.`,
+        }),
+      );
+    return Effect.succeed(sessionProfileSnapshot(snapshot.baseConfig, { ...snapshot, ...changes, revision: snapshot.revision + 1 }));
+  };
 
-export const patchSessionProfileSnapshot = (
-  snapshot: SessionProfileSnapshot,
-  patch: SessionProfilePatch,
-): Effect.Effect<SessionProfileSnapshot, SessionProfileEditError> =>
-  editSnapshot(snapshot, patch.expectedRevision, STALE_PROFILES, () => {
-    const route = patch.route === undefined ? undefined : Config.decodeProfileRoute(patch.route);
-    if (!Profiles.isProfileId(patch.profile) || (patch.route !== undefined && !route)) return "The profile route is invalid and was not applied.";
-    const current = snapshot.overrides[patch.profile];
-    if (route === undefined ? current === undefined : current && Profiles.sameProfileRoute(current, route)) return undefined;
-    const overrides = { ...snapshot.overrides };
-    if (route === undefined) delete overrides[patch.profile];
-    else overrides[patch.profile] = route;
-    return { overrides };
-  });
+export const patchSessionProfileSnapshot = sessionEdit<SessionProfilePatch>(STALE_PROFILES, (snapshot, patch) => {
+  const route = patch.route === undefined ? undefined : Config.decodeProfileRoute(patch.route);
+  if (!Profiles.isProfileId(patch.profile) || (patch.route !== undefined && !route)) return "The profile route is invalid and was not applied.";
+  const current = snapshot.overrides[patch.profile];
+  if (route === undefined ? current === undefined : current && Profiles.sameProfileRoute(current, route)) return undefined;
+  const overrides = { ...snapshot.overrides };
+  if (route === undefined) delete overrides[patch.profile];
+  else overrides[patch.profile] = route;
+  return { overrides };
+});
 
 const sameOrigin = (left: ResolvedProfileSetSelection, right: ResolvedProfileSetSelection) =>
   left.scope === right.scope &&
@@ -321,34 +318,22 @@ export const sameSessionBaseline = (left: SessionProfileBaseline, right: Session
     (id) => left.profileSources[id] === right.profileSources[id] && Profiles.sameProfileRoute(left.profiles[id], right.profiles[id]),
   );
 
-export const replaceSessionProfileSnapshot = (
-  snapshot: SessionProfileSnapshot,
-  patch: SessionProfileSetPatch,
-): Effect.Effect<SessionProfileSnapshot, SessionProfileEditError> =>
-  editSnapshot(snapshot, patch.expectedRevision, STALE_PROFILES, () => {
-    const baseline = decodeBaseline({ origin: patch.origin, profiles: patch.profiles, profileSources: patch.profileSources });
-    if (!baseline) return "The replacement profile baseline has invalid routes or provenance and was not applied.";
-    const unchanged = Rec.isEmptyReadonlyRecord<string, unknown>(snapshot.overrides) && sameSessionBaseline(snapshot.baseline, baseline);
-    return unchanged ? undefined : { overrides: {}, baseline };
-  });
+export const replaceSessionProfileSnapshot = sessionEdit<SessionProfileSetPatch>(STALE_PROFILES, (snapshot, patch) => {
+  const baseline = decodeBaseline({ origin: patch.origin, profiles: patch.profiles, profileSources: patch.profileSources });
+  if (!baseline) return "The replacement profile baseline has invalid routes or provenance and was not applied.";
+  const unchanged = Rec.isEmptyReadonlyRecord<string, unknown>(snapshot.overrides) && sameSessionBaseline(snapshot.baseline, baseline);
+  return unchanged ? undefined : { overrides: {}, baseline };
+});
 
-export const patchSessionNestingSnapshot = (
-  snapshot: SessionProfileSnapshot,
-  patch: SessionNestingPatch,
-): Effect.Effect<SessionProfileSnapshot, SessionProfileEditError> =>
-  editSnapshot(snapshot, patch.expectedRevision, STALE_SETTINGS, () => {
-    const decoded = patch.nesting === undefined ? undefined : Config.decodeSubagentNestingOverrides(patch.nesting);
-    // An override without fields inherits the whole policy.
-    const nesting = decoded && Rec.size<string, unknown>(decoded) > 0 ? decoded : undefined;
-    if (patch.nesting !== undefined && !decoded) return "The nesting policy is invalid and was not applied.";
-    return Arr.every(Rec.keys(Config.NESTING_BOUNDS), (id) => snapshot.nesting?.[id] === nesting?.[id]) ? undefined : { nesting };
-  });
+export const patchSessionNestingSnapshot = sessionEdit<SessionNestingPatch>(STALE_SETTINGS, (snapshot, patch) => {
+  const decoded = patch.nesting === undefined ? undefined : Config.decodeSubagentNestingOverrides(patch.nesting);
+  // An override without fields inherits the whole policy.
+  const nesting = decoded && Rec.size<string, unknown>(decoded) > 0 ? decoded : undefined;
+  if (patch.nesting !== undefined && !decoded) return "The nesting policy is invalid and was not applied.";
+  return Arr.every(Rec.keys(Config.NESTING_BOUNDS), (id) => snapshot.nesting?.[id] === nesting?.[id]) ? undefined : { nesting };
+});
 
-export const patchSessionDelegationSnapshot = (
-  snapshot: SessionProfileSnapshot,
-  patch: SessionDelegationPatch,
-): Effect.Effect<SessionProfileSnapshot, SessionProfileEditError> =>
-  editSnapshot(snapshot, patch.expectedRevision, STALE_SETTINGS, () => {
-    if (patch.delegation !== undefined && !Config.isDelegationMode(patch.delegation)) return "The delegation mode is invalid and was not applied.";
-    return snapshot.delegation === patch.delegation ? undefined : { delegation: patch.delegation };
-  });
+export const patchSessionDelegationSnapshot = sessionEdit<SessionDelegationPatch>(STALE_SETTINGS, (snapshot, patch) => {
+  if (patch.delegation !== undefined && !Config.isDelegationMode(patch.delegation)) return "The delegation mode is invalid and was not applied.";
+  return snapshot.delegation === patch.delegation ? undefined : { delegation: patch.delegation };
+});

@@ -42,11 +42,7 @@ const LOG_LABEL = "Better OpenAI";
 // The digest stays private to the controller, never in a UI projection.
 type UsageState = OpenAIProjection & { readonly tokenDigest?: string | undefined };
 
-interface UsageFailure {
-  readonly message: string;
-  readonly accountId?: string;
-  readonly transientTokenDigest?: string;
-}
+type UsageFailure = Readonly<{ message: string; accountId?: string; transientTokenDigest?: string }>;
 
 export type UsageFetchOutcome = Data.TaggedEnum<{
   Missing: Record<never, never>;

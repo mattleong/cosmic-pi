@@ -12,10 +12,7 @@ const WINDOW_PATTERN = /^([A-Za-z0-9][A-Za-z0-9_-]*):\s*(?:(\d+(?:\.\d+)?)%|--)$
 const RESET_PATTERN = /^([A-Za-z0-9][A-Za-z0-9_-]*)\s+↺(?:\s+(.*))?$/u;
 
 /** One way to show a reset: a muted label followed by the time it names. */
-interface ResetVariant {
-  readonly label: string;
-  readonly value: string;
-}
+type ResetVariant = Readonly<{ label: string; value: string }>;
 
 interface WindowEntry {
   kind: "window";

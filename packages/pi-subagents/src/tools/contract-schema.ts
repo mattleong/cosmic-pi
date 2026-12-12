@@ -5,8 +5,7 @@ import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
 import { MAX_AGENT_TARGETS, MAX_MAIN_READ_CHARS, MAX_RUN_READ_CHARS } from "../run/agent-messaging.ts";
 import * as Limits from "../run/limits.ts";
-import { FAILED_START_CLEANUP_DISPOSITIONS, SUBAGENT_RUN_STATES } from "../run/model.ts";
-import { MAX_NAME_CHARS } from "../run/state.ts";
+import { FAILED_START_CLEANUP_DISPOSITIONS } from "../run/model.ts";
 import { AGENT_TOOL_NAME, SUBAGENT_TOOL_NAME } from "../run/tool-policy.ts";
 import * as Details from "./details-schema.ts";
 import { ModelsContractFields } from "./discovery-contract-schema.ts";
@@ -26,10 +25,8 @@ export const MAX_CONTRACT_TOOL_NAME_CHARS = 128;
 const FAILURE_DISPOSITIONS = ["unconfirmed", "failed"] as const satisfies ReadonlyArray<ActionFailureDisposition>;
 
 const count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER));
-const RunIdSchema = Details.NonEmptyText(Limits.MAX_PROTOCOL_ID_CHARS);
+const { AgentIdentityFields, AgentTextFields, RoleFields, RunIdSchema, RunStateSchema } = Details;
 const RunIdsSchema = Details.boundedArray(RunIdSchema, Limits.MAX_TARGET_RUNS);
-const NameSchema = Details.NonEmptyText(MAX_NAME_CHARS);
-const StateSchema = Schema.Literals(SUBAGENT_RUN_STATES);
 const UntilSchema = Schema.Literals(AWAIT_UNTIL);
 
 const envelope = <Tool extends string>(tool: Tool) => ({ tool: Schema.Literal(tool) });
@@ -81,8 +78,7 @@ const FailureSchema = Schema.Struct({
   message: Details.NonEmptyText(MAX_CONTRACT_MESSAGE_CHARS),
 });
 
-const RoleFields = { profile: Schema.optionalKey(Details.ProfileIdSchema), agent: Schema.optionalKey(Details.AgentNameSchema) };
-const RunFields = { runId: RunIdSchema, name: NameSchema, ...RoleFields, state: StateSchema };
+const RunFields = { runId: RunIdSchema, name: AgentIdentityFields.name, ...RoleFields, state: RunStateSchema };
 const IntentFields = { writeIntent: Details.WriteIntentSchema, modelOverride: Schema.optionalKey(Details.ModelOverrideCardSchema) };
 
 /** `detailChars` bounds the question, warnings, and error: previews, or a read's whole text. */
@@ -120,7 +116,7 @@ const StartContractSchema = Schema.Struct({
       Schema.Struct({
         index: count,
         status: Schema.Literal("failed"),
-        name: Schema.optionalKey(NameSchema),
+        name: Schema.optionalKey(AgentIdentityFields.name),
         ...RoleFields,
         failure: FailureSchema,
         admittedRun: Schema.optionalKey(
@@ -149,7 +145,7 @@ const AwaitContractSchema = Schema.Struct({
   /** An ended wait (cancelled, timed out, or user input) withholds every report. */
   targets: RunTargetsSchema,
   /** Distinct senders of the first `MAX_TARGET_RUNS` agent messages delivered during the wait. */
-  messagesFrom: Schema.optionalKey(Details.boundedArray(Schema.Struct({ id: RunIdSchema, name: NameSchema }), Limits.MAX_TARGET_RUNS)),
+  messagesFrom: Schema.optionalKey(Details.boundedArray(Schema.Struct(AgentIdentityFields), Limits.MAX_TARGET_RUNS)),
   /** Only on an ended wait. */
   unobservedRunIds: Schema.optionalKey(RunIdsSchema),
   /** Only on an ended wait. */
@@ -172,14 +168,12 @@ const ModelsContractSchema = Schema.Struct({ ...envelope(SUBAGENT_TOOL_NAME.mode
 
 const AgentIdsSchema = Details.boundedArray(RunIdSchema, MAX_AGENT_TARGETS);
 const MainStateSchema = Schema.Literals(["idle", "busy"]);
-const AgentTextFields = { textStatus: Schema.Literals(["text", "none"]), truncated: Schema.Boolean };
 
 // A listing's entry: `main` or a run in the root tree, parents before children.
 const AgentListEntrySchema = Schema.Struct({
-  id: RunIdSchema,
-  name: NameSchema,
+  ...AgentIdentityFields,
   kind: Schema.Literals(["main", "run"]),
-  state: Schema.Union([StateSchema, MainStateSchema, Schema.Literal("unavailable")]),
+  state: Schema.Union([RunStateSchema, MainStateSchema, Schema.Literal("unavailable")]),
   parentId: Schema.optionalKey(RunIdSchema),
   depth: Schema.optionalKey(count),
   /** The run's model and effort, such as `provider/model:high`. */
@@ -202,8 +196,7 @@ const AgentListEntrySchema = Schema.Struct({
 
 const AgentMainReadSchema = Schema.Struct({
   kind: Schema.Literal("main"),
-  id: RunIdSchema,
-  name: NameSchema,
+  ...AgentIdentityFields,
   state: Schema.Union([MainStateSchema, Schema.Literal("unavailable")]),
   ...AgentTextFields,
   text: Schema.optionalKey(Details.NonEmptyText(MAX_MAIN_READ_CHARS)),
@@ -211,9 +204,8 @@ const AgentMainReadSchema = Schema.Struct({
 
 const AgentRunReadSchema = Schema.Struct({
   kind: Schema.Literal("run"),
-  id: RunIdSchema,
-  name: NameSchema,
-  state: StateSchema,
+  ...AgentIdentityFields,
+  state: RunStateSchema,
   ...AgentTextFields,
   text: Schema.optionalKey(Details.NonEmptyText(MAX_RUN_READ_CHARS)),
   source: Schema.optionalKey(Schema.Literals(["assistant", "report", "error"])),

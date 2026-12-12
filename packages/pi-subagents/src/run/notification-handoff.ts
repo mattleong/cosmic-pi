@@ -6,10 +6,7 @@ import { MAX_TAKEN_REPORTS_PER_RUN } from "./limits.ts";
 import { keepsTakingNotifications } from "./notification-routing.ts";
 
 /** A report an ancestor run took during its open assignment. */
-interface TakenReport {
-  readonly source: RunRecord;
-  readonly completion: CompletionGenerationRecord;
-}
+type TakenReport = Readonly<{ source: RunRecord; completion: CompletionGenerationRecord }>;
 
 /**
  * What routing and delivery share about where notices go: the root's retirement, after which every notice goes to the root session, and the reports each

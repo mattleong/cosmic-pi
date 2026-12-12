@@ -44,50 +44,24 @@ interface SubagentConfigPatchBase {
   readonly projectTrusted: boolean;
 }
 
-export interface SubagentProfilePatch extends SubagentConfigPatchBase {
-  readonly profileSet: string;
-  readonly profile: ProfileId;
-  readonly route?: DeclaredProfileRoute | undefined;
-}
-
-export interface SubagentProfileRestorePatch extends SubagentConfigPatchBase {
-  readonly profileSet: string;
-  readonly profile: ProfileId;
-  readonly declaration?: JsonObject[string] | undefined;
-}
+type SetPatch = SubagentConfigPatchBase & { readonly profileSet: string };
+type ProfilePatch = SetPatch & { readonly profile: ProfileId };
+export type SubagentProfilePatch = ProfilePatch & { readonly route?: DeclaredProfileRoute | undefined };
+export type SubagentProfileRestorePatch = ProfilePatch & { readonly declaration?: JsonObject[string] | undefined };
+export type SubagentCreateProfileSetFromSnapshotPatch = SetPatch & { readonly profiles: Readonly<Record<ProfileId, ProfileRoute>> };
+export type SubagentCopyProfileSetPatch = SetPatch & { readonly sourceProfileSet: string };
+export type SubagentRenameProfileSetPatch = SetPatch & { readonly nextProfileSet: string };
+export type SubagentDeleteProfileSetPatch = SetPatch;
 
 type SettingPatch<Key extends keyof Config.DecodedSubagentConfig["file"]> = SubagentConfigPatchBase & Pick<Config.DecodedSubagentConfig["file"], Key>;
 export type SubagentDefaultProfileSetPatch = SettingPatch<"defaultProfileSet">;
-
-export interface SubagentCreateProfileSetFromSnapshotPatch extends SubagentConfigPatchBase {
-  readonly profileSet: string;
-  readonly profiles: Readonly<Record<ProfileId, ProfileRoute>>;
-}
-
-export interface SubagentCopyProfileSetPatch extends SubagentConfigPatchBase {
-  readonly sourceProfileSet: string;
-  readonly profileSet: string;
-}
-
-export interface SubagentRenameProfileSetPatch extends SubagentConfigPatchBase {
-  readonly profileSet: string;
-  readonly nextProfileSet: string;
-}
-
-export interface SubagentDeleteProfileSetPatch extends SubagentConfigPatchBase {
-  readonly profileSet: string;
-}
-
 export type SubagentNestingPatch = SettingPatch<"nesting">;
 export type SubagentDelegationPatch = SettingPatch<"delegation">;
 
 type ConfigRead<A> = (cwd: string, agentDirectory: string, projectTrusted: boolean) => Effect.Effect<A, SubagentConfigStoreError>;
 
-type ConfigPatch<Patch, A = void> = (
-  cwd: string,
-  agentDirectory: string,
-  patch: Patch,
-) => Effect.Effect<A, SubagentConfigStoreError | SubagentConfigConflictError>;
+type PatchError = SubagentConfigStoreError | SubagentConfigConflictError;
+type ConfigPatch<Patch, A = void> = (cwd: string, agentDirectory: string, patch: Patch) => Effect.Effect<A, PatchError>;
 
 export interface SubagentConfigStoreContract {
   readonly load: ConfigRead<ResolvedSubagentConfig>;

@@ -1,4 +1,3 @@
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
@@ -37,12 +36,10 @@ const keepsMidConversationSystemMessages = (model: ExtensionContext["model"]): b
     onSome: ({ api, compat }) => compat?.supportsMidConvoSystemMessages === true && MID_CONVERSATION_SYSTEM_APIS.has(api),
   });
 
-const stateLabel = (run: SubagentRunView): string =>
-  Match.value(run.state).pipe(
-    Match.when("waiting_for_parent", () => "waiting for your reply"),
-    Match.when("paused", () => "paused"),
-    Match.orElse(() => "running"),
-  );
+const stateLabel = ({ state }: SubagentRunView): string => {
+  if (state === "waiting_for_parent") return "waiting for your reply";
+  return state === "paused" ? state : "running";
+};
 
 const runIdentity = (run: SubagentRunView): string => `- ${run.id} · ${run.profile ?? "subagent"} · ${displayName(run.name)}`;
 
@@ -76,13 +73,8 @@ const compactionRunsSection = (projection: SubagentProjection): string | undefin
     runIdentity,
   );
 
-interface CompactionSnapshot {
-  readonly key: string;
-  readonly section: string | undefined;
-}
-
 export const registerActiveRunsPrompt = (pi: ExtensionAPI, projection: () => SubagentProjection | undefined): void => {
-  let snapshot: CompactionSnapshot | undefined;
+  let snapshot: { readonly key: string; readonly section: string | undefined } | undefined;
   // Captured once per compaction on the current branch, so the leading prompt changes only when
   // compaction has already replaced the cached conversation. Before any compaction the launch
   // receipts in the conversation carry the same information.

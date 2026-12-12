@@ -11,12 +11,7 @@ import { countLabel } from "pi-cosmic-core/display";
 import { joinInline } from "pi-cosmic-ui/manager";
 
 type SavedEntry = ReturnType<typeof savedEntry>;
-interface LibraryEntry {
-  readonly key: string;
-  readonly scope: SubagentConfigScope;
-  readonly label: string;
-  readonly description: string;
-}
+type LibraryEntry = Readonly<{ key: string; scope: SubagentConfigScope; label: string; description: string }>;
 export type ProfileSetPickerEntry =
   | SavedEntry
   | (LibraryEntry & ({ readonly kind: "invalid-default"; readonly scopeDefault: true } | { readonly kind: "scope-note" }));
@@ -59,10 +54,7 @@ const savedEntry = (inspection: ProfileSettingsInspection, scope: SubagentConfig
     scopeDefault && "default for new sessions",
     inUse && "in use",
     status === "resolved"
-      ? setContents(
-          scope,
-          Arr.map(preview, (item) => item.source),
-        )
+      ? setContents(scope, Rec.values(profileSources))
       : repairable
         ? `${countLabel(invalidProfiles.length, "invalid profile")}, fix before use`
         : "invalid structure, delete and create a new set",
@@ -109,28 +101,11 @@ const scopeEntries = (inspection: ProfileSettingsInspection, scope: SubagentConf
 
 export const profileSetPickerEntries = (inspection: ProfileSettingsInspection, projectTrusted: boolean): ReadonlyArray<ProfileSetPickerEntry> =>
   Arr.flatMap(["project", "global"] as const, (scope): ReadonlyArray<ProfileSetPickerEntry> => {
+    const note = (key: string, label: string, description: string): ProfileSetPickerEntry => ({ kind: "scope-note", key, scope, label, description });
     if (scope === "project" && !projectTrusted)
-      return [
-        {
-          kind: "scope-note",
-          key: "project:locked",
-          scope,
-          label: "Project sets unavailable",
-          description: "Trust this project to view or edit its saved profile sets",
-        },
-      ];
+      return [note("project:locked", "Project sets unavailable", "Trust this project to view or edit its saved profile sets")];
     const sets = scopeEntries(inspection, scope);
-    return sets.length
-      ? sets
-      : [
-          {
-            kind: "scope-note",
-            key: `${scope}:empty`,
-            scope,
-            label: `No ${Str.toLowerCase(SCOPE_LABELS[scope])} sets saved`,
-            description: "Save the current session here to add one",
-          },
-        ];
+    return sets.length ? sets : [note(`${scope}:empty`, `No ${Str.toLowerCase(SCOPE_LABELS[scope])} sets saved`, "Save the current session here to add one")];
   });
 
 /** A saved set, or a repair row for an invalid default: the entries a reader can select. */

@@ -1,21 +1,15 @@
 import { processGroupSignalError, signalProcessGroup } from "pi-cosmic-core/platform/process-tree";
 import { runBoundedProcessNode } from "pi-cosmic-core/platform/process";
-import { type NodeChildProcess } from "pi-cosmic-core/platform/node-builtins";
+import type { NodeChildProcess } from "pi-cosmic-core/platform/node-builtins";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 import * as Fn from "effect/Function";
+import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { processCauseError, processError, type SubagentProcessError } from "../run/errors.ts";
 
 const hasExited = (child: NodeChildProcess) => child.exitCode !== null || child.signalCode !== null;
 
-const killLiveLeader = (child: NodeChildProcess, signal: NodeJS.Signals) => {
-  if (hasExited(child)) return false;
-  try {
-    return child.kill(signal);
-  } catch {
-    return false;
-  }
-};
+const killLiveLeader = (child: NodeChildProcess, signal: NodeJS.Signals) => !hasExited(child) && invokeHostCallback(() => child.kill(signal), false);
 
 export const terminateProcessTree = Effect.fn("ProcessTree.terminate")(function* (child: NodeChildProcess, mode: "graceful" | "force") {
   const pid = child.pid;
@@ -28,13 +22,8 @@ export const terminateProcessTree = Effect.fn("ProcessTree.terminate")(function*
 
 const PROCESS_ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*$/;
 
-interface ProcessRow {
-  readonly pid: number;
-  readonly group: number;
-}
-
 export const descendantGroupsFromTable = (table: string, groupId: number): ReadonlyArray<number> | undefined => {
-  const children = new Map<number, ProcessRow[]>();
+  const children = new Map<number, Array<{ readonly pid: number; readonly group: number }>>();
   const pending: number[] = [];
   for (const line of Str.split(table, "\n")) {
     if (Str.trim(line) === "") continue;
@@ -53,8 +42,8 @@ export const descendantGroupsFromTable = (table: string, groupId: number): Reado
   if (pending.length === 0) return undefined;
   const visited = new Set(pending);
   const groups = new Set<number>();
-  for (let index = 0; index < pending.length; index += 1)
-    for (const child of children.get(pending[index] ?? 0) ?? []) {
+  for (const parent of pending)
+    for (const child of children.get(parent) ?? []) {
       if (visited.has(child.pid)) continue;
       visited.add(child.pid);
       pending.push(child.pid);
@@ -64,6 +53,8 @@ export const descendantGroupsFromTable = (table: string, groupId: number): Reado
     }
   return [...groups];
 };
+
+const snapshotFailure = (code: string, reason: string) => Effect.fail(processError("snapshot detached descendants", code, reason));
 
 /**
  * Process groups that members of an owned group started outside it, such as the group Pi's bash tool gives each command. A signal to the owned group misses
@@ -83,23 +74,17 @@ export const detachedDescendantGroups = (
   }).pipe(
     Effect.mapError((error) => processCauseError("snapshot detached descendants", error, "descendant_snapshot_failed")),
     Effect.flatMap((result) => {
-      if (result.code !== 0 || result.overflowed || result.timedOut || result.cleanupUnconfirmed)
-        return Effect.fail(
-          processError(
-            "snapshot detached descendants",
-            "descendant_snapshot_incomplete",
-            result.timedOut
-              ? "Detached descendant snapshot timed out."
-              : result.overflowed
-                ? "Detached descendant snapshot exceeded its output limit."
-                : `Detached descendant snapshot failed (exit ${String(result.code)}). ${result.stderr}`,
-          ),
-        );
+      if (result.code !== 0 || result.overflowed || result.timedOut || result.cleanupUnconfirmed) {
+        const reason = result.timedOut
+          ? "Detached descendant snapshot timed out."
+          : result.overflowed
+            ? "Detached descendant snapshot exceeded its output limit."
+            : `Detached descendant snapshot failed (exit ${String(result.code)}). ${result.stderr}`;
+        return snapshotFailure("descendant_snapshot_incomplete", reason);
+      }
       const groups = descendantGroupsFromTable(result.stdout, groupId);
       return groups
         ? Effect.succeed(groups)
-        : Effect.fail(
-            processError("snapshot detached descendants", "descendant_snapshot_malformed", "Detached descendant snapshot contained malformed process rows."),
-          );
+        : snapshotFailure("descendant_snapshot_malformed", "Detached descendant snapshot contained malformed process rows.");
     }),
   );

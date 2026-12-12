@@ -53,21 +53,12 @@ export interface CustomAgent extends CustomAgentDefinition {
 }
 
 /** An agent that fails closed; without a name, a whole document's `agents` object is invalid. */
-export interface InvalidCustomAgent {
-  readonly scope: CustomAgentScope;
-  readonly name?: string | undefined;
-}
+export type InvalidCustomAgent = Readonly<{ scope: CustomAgentScope; name?: string | undefined }>;
 
 /** A document's decoded agents and the entries that failed to decode. */
-interface DeclaredCustomAgentLayer {
-  readonly scope: CustomAgentScope;
-  readonly decoded: DecodedSubagentConfig;
-}
+type DeclaredCustomAgentLayer = Readonly<{ scope: CustomAgentScope; decoded: DecodedSubagentConfig }>;
 
-interface ResolvedCustomAgents {
-  readonly agents: ReadonlyArray<CustomAgent>;
-  readonly invalidAgents: ReadonlyArray<InvalidCustomAgent>;
-}
+type ResolvedCustomAgents = Readonly<{ agents: ReadonlyArray<CustomAgent>; invalidAgents: ReadonlyArray<InvalidCustomAgent> }>;
 
 /**
  * Layers documents from lowest to highest precedence. A higher entry replaces a same-named lower one wholesale, and an invalid entry fails that name closed

@@ -10,25 +10,22 @@ export const containCommandFailure = <A, E extends { readonly message: string },
   ctx: ExtensionContext,
   messages: { readonly failed: (sanitized: string) => string; readonly unexpected: string; readonly defect: string },
   isCurrent: () => boolean = () => true,
-): Effect.Effect<Option.Option<A>, never, R> =>
-  effect.pipe(
+): Effect.Effect<Option.Option<A>, never, R> => {
+  const warn = (message: () => string) =>
+    Effect.sync(() => {
+      if (isCurrent()) notifyAtHostBoundary(ctx, message(), "warning");
+      return Option.none();
+    });
+  return effect.pipe(
     Effect.asSome,
-    Effect.catch((error) =>
-      Effect.sync(() => {
-        if (!isCurrent()) return;
-        notifyAtHostBoundary(ctx, messages.failed(sanitizeDiagnosticError(error.message)), "warning");
-      }).pipe(Effect.as(Option.none())),
-    ),
+    Effect.catch((error) => warn(() => messages.failed(sanitizeDiagnosticError(error.message)))),
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.succeedNone
-        : Effect.logError(messages.defect).pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                if (isCurrent()) notifyAtHostBoundary(ctx, messages.unexpected, "warning");
-              }),
-            ),
-            Effect.as(Option.none()),
+        : Effect.andThen(
+            Effect.logError(messages.defect),
+            warn(() => messages.unexpected),
           ),
     ),
   );
+};

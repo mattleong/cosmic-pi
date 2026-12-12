@@ -57,14 +57,8 @@ export interface IntercomConnection {
 
 interface ConnectionTransport {
   readonly connection: IntercomConnection;
-  readonly activeRequests: Set<string | number>;
-  readonly output: Queue.Queue<Uint8Array | string, Cause.Done>;
-  readonly encode: (response: RpcMessage.FromServerEncoded) => Uint8Array | string | undefined;
-  lastActivity: number;
-  /** Ends the output once every answer queued so far has reached the peer's socket. */
-  flush: Effect.Effect<void>;
-  /** Called, while draining, once nothing is in flight or the connection closed. */
-  settled: (() => void) | undefined;
+  readonly respond: (response: RpcMessage.FromServerEncoded, now: number) => void;
+  readonly drain: Effect.Effect<void>;
 }
 
 const RequestIdEncoded = Schema.Union([Schema.String, Schema.Finite]);
@@ -94,9 +88,6 @@ const isClientMessages = Schema.is(
 const validRequestId = (id: string | number): boolean =>
   Predicate.isNumber(id) ? Number.isSafeInteger(id) : id.length > 0 && id.length <= MAX_REQUEST_ID_CHARS;
 
-const responseRequestId = (response: RpcMessage.FromServerEncoded): string | number | undefined =>
-  "requestId" in response && (Predicate.isString(response.requestId) || Predicate.isNumber(response.requestId)) ? response.requestId : undefined;
-
 /**
  * Whether a connection in `phase` may make request `tag`. The handshake is strictly sequential: `Hello`, then `Authenticate`, each with nothing else in flight;
  * only an authenticated connection reaches the session.
@@ -111,25 +102,6 @@ const admits = (phase: ConnectionPhase, tag: string, inFlight: number): boolean 
   );
 
 const ignoreRequest = (): Effect.Effect<void> => Effect.void;
-
-/** Queues an answer for the peer, closing it when the answer can't be encoded or queued. */
-const queueResponse = (transport: ConnectionTransport, response: RpcMessage.FromServerEncoded, now: number): void => {
-  transport.lastActivity = now;
-  const encoded = Result.try(() => transport.encode(response));
-  if (Result.isFailure(encoded) || encoded.success === undefined) {
-    if (Result.isFailure(encoded)) transport.connection.close();
-    return;
-  }
-  if (!Queue.offerUnsafe(transport.output, encoded.success)) {
-    transport.connection.close();
-    return;
-  }
-  if (RpcMessage.isTerminalResponse(response)) {
-    const requestId = responseRequestId(response);
-    if (requestId !== undefined) transport.activeRequests.delete(requestId);
-    if (transport.activeRequests.size === 0) transport.settled?.();
-  }
-};
 
 /** Half-closes `socket` and waits until everything written to it has been handed to the OS. */
 const endSocket = (socket: NetSocket): Effect.Effect<void> =>
@@ -147,24 +119,6 @@ const endSocket = (socket: NetSocket): Effect.Effect<void> =>
     socket.on("close", done);
     socket.end();
     return Effect.sync(detach);
-  });
-
-/** Waits until nothing is in flight on the connection, or it closed, then flushes its answers. */
-const drainConnection = (transport: ConnectionTransport): Effect.Effect<void> =>
-  Effect.suspend(() => {
-    const answered =
-      transport.activeRequests.size === 0
-        ? Effect.void
-        : Effect.callback<void>((resume) => {
-            transport.settled = () => resume(Effect.void);
-            return Effect.sync(() => {
-              transport.settled = undefined;
-            });
-          });
-    return Effect.andThen(
-      answered,
-      Effect.suspend(() => transport.flush),
-    );
   });
 
 export interface GuardedProtocol {
@@ -198,17 +152,8 @@ export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProto
     writeRequest = write;
     return Effect.succeed({
       disconnects,
-      send: (clientId, response) =>
-        Effect.flatMap(Clock.currentTimeMillis, (now) =>
-          Effect.sync(() => {
-            const transport = transports.get(clientId);
-            if (transport) queueResponse(transport, response, now);
-          }),
-        ),
-      end: (clientId) =>
-        Effect.sync(() => {
-          transports.get(clientId)?.connection.close();
-        }),
+      send: (clientId, response) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => transports.get(clientId)?.respond(response, now))),
+      end: (clientId) => Effect.sync(() => transports.get(clientId)?.connection.close()),
       clientIds: Effect.sync(() => new Set(transports.keys())),
       initialMessage: Effect.succeedNone,
       supportsAck: true,
@@ -225,7 +170,7 @@ export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProto
         const netSocket = yield* Effect.serviceOption(NodeSocket.NetSocket);
         if (Option.isNone(netSocket)) return;
         const output = yield* Queue.bounded<Uint8Array | string, Cause.Done>(MAX_PENDING_WRITES);
-        const arrived = yield* Clock.currentTimeMillis;
+        let lastActivity = yield* Clock.currentTimeMillis;
         // From the bound check to taking the slot nothing yields, so concurrent connections can't
         // both take the last one.
         if (draining || transports.size >= limits.maxConnections) {
@@ -252,23 +197,43 @@ export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProto
           },
         };
         const parser = serialization.makeUnsafe();
-        const transport: ConnectionTransport = {
+        const activeRequests = new Set<string | number>();
+        let settled: (() => void) | undefined;
+        // The writer may not have started yet when disposal takes the connection's slot.
+        const endOutput = Effect.sync(() => void Queue.endUnsafe(output));
+        let flush: Effect.Effect<void> = endOutput;
+        const answered = Effect.callback<void>((resume) => {
+          if (activeRequests.size === 0) return resume(Effect.void);
+          settled = () => resume(Effect.void);
+          return Effect.sync(() => {
+            settled = undefined;
+          });
+        });
+        transports.set(clientId, {
           connection,
-          activeRequests: new Set(),
-          output,
-          encode: (response) => parser.encode(response),
-          lastActivity: arrived,
-          flush: Effect.sync(() => void Queue.endUnsafe(output)),
-          settled: undefined,
-        };
-        transports.set(clientId, transport);
+          // Wait for all replies or disconnect before flushing the writer.
+          drain: Effect.andThen(
+            answered,
+            Effect.suspend(() => flush),
+          ),
+          respond: (response, now) => {
+            lastActivity = now;
+            const encoded = Result.try(() => parser.encode(response));
+            if (Result.isFailure(encoded)) return connection.close();
+            if (encoded.success === undefined) return;
+            if (!Queue.offerUnsafe(output, encoded.success)) return connection.close();
+            if (!RpcMessage.isTerminalResponse(response)) return;
+            if ("requestId" in response) activeRequests.delete(response.requestId);
+            if (activeRequests.size === 0) settled?.();
+          },
+        });
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             phase = "refused";
             transports.delete(clientId);
             Queue.endUnsafe(output);
             Queue.offerUnsafe(disconnects, clientId);
-            transport.settled?.();
+            settled?.();
           }),
         );
 
@@ -278,10 +243,7 @@ export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProto
           Effect.catchCause(() => Effect.sync(connection.close)),
           Effect.forkScoped,
         );
-        transport.flush = Effect.sync(() => void Queue.endUnsafe(output)).pipe(
-          Effect.andThen(Fiber.await(writing)),
-          Effect.andThen(endSocket(netSocket.value)),
-        );
+        flush = endOutput.pipe(Effect.andThen(Fiber.await(writing)), Effect.andThen(endSocket(netSocket.value)));
         yield* Effect.sleep(limits.authenticationDeadline).pipe(
           Effect.andThen(
             Effect.sync(() => {
@@ -292,13 +254,12 @@ export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProto
         );
         yield* Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
-          if (transport.activeRequests.size === 0 && now - transport.lastActivity >= idleMillis) connection.close();
+          if (activeRequests.size === 0 && now - lastActivity >= idleMillis) connection.close();
         }).pipe(Effect.delay(limits.idleDeadline), Effect.forever, Effect.forkScoped);
 
         const admit = (message: RpcMessage.FromClientEncoded): boolean =>
           Match.value(message).pipe(
             Match.tag("Request", (request) => {
-              const { activeRequests } = transport;
               if (
                 request.isNotification === true ||
                 !validRequestId(request.id) ||
@@ -318,7 +279,7 @@ export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProto
         yield* Stream.fromPull(socket.reader.pipe(Effect.map((reader) => reader.pull))).pipe(
           Stream.runForEach((data) =>
             Effect.gen(function* () {
-              transport.lastActivity = yield* Clock.currentTimeMillis;
+              lastActivity = yield* Clock.currentTimeMillis;
               const decoded = Result.try(() => parser.decode(data));
               if (Result.isFailure(decoded) || !isClientMessages(decoded.success)) {
                 connection.close();
@@ -344,7 +305,7 @@ export const guardedRpcProtocol = Effect.fn("IntercomConnections.guardedRpcProto
     connection: (clientId: number) => transports.get(clientId)?.connection,
     drain: Effect.suspend(() => {
       draining = true;
-      return Effect.forEach([...transports.values()], drainConnection, { concurrency: "unbounded", discard: true });
+      return Effect.forEach([...transports.values()], ({ drain }) => drain, { concurrency: "unbounded", discard: true });
     }),
   } satisfies GuardedProtocol;
 });

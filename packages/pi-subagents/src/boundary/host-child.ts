@@ -2,7 +2,7 @@ import { openRexChildSession, type RexPaneAsks, type RexPanePresenter } from "./
 import type { AgentToolResult, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
+import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import * as Schema from "effect/Schema";
 import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
@@ -49,15 +49,13 @@ let nextRequest = 1;
 
 const clipToolReply = (value: string): string => clipUtf8Text(value, MAX_TOOL_REPLY_BYTES);
 
-const decodeProxyFailure = Schema.decodeUnknownOption(
+const decodeProxyFailure = decodeUnknownOrUndefined(
   Schema.fromJsonString(Schema.Struct({ message: Schema.String.check(Schema.isMaxLength(MAX_TOOL_OUTPUT_CHARS)) })),
 );
 
 const proxyFailure = (source: string): ParentContactError => {
   const decoded = decodeProxyFailure(source);
-  return ParentContactError.make({
-    message: Option.isSome(decoded) ? clipToolReply(decoded.value.message) : "The root subagent coordinator rejected the call.",
-  });
+  return ParentContactError.make({ message: decoded ? clipToolReply(decoded.message) : "The root subagent coordinator rejected the call." });
 };
 
 const ContactParentParameters = Type.Object(
@@ -110,13 +108,6 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
   // its connection to its children with it.
   const shownNotices = new Set<string>();
 
-  const removeProxyNames = (): void =>
-    invokeHostCallback(() => {
-      // Every private name is removed on deactivation, whichever surface this child registered.
-      const kept = Arr.filter(pi.getActiveTools(), (name) => !Policy.isCoordinationTool(name));
-      pi.setActiveTools(kept);
-    }, undefined);
-
   const rejectPending = (): void => {
     pending.rejectAll("The parent subagent supervisor disconnected.");
     pendingProxy.rejectAll("The root subagent coordinator disconnected.");
@@ -129,7 +120,8 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       input.detachPaneAsks = undefined;
     }
     if (currentSession === input) currentSession = undefined;
-    removeProxyNames();
+    // Every private name is removed on deactivation, whichever surface this child registered.
+    invokeHostCallback(() => pi.setActiveTools(Arr.filter(pi.getActiveTools(), (name) => !Policy.isCoordinationTool(name))), undefined);
     rejectPending();
   };
   const isSessionCurrent = (input: ChildSessionInput): boolean => currentSession === input;
@@ -143,10 +135,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       forkContact(input, { channel: "pi-subagents", type, requestId, ok });
     if (message.type === "proxy_response") {
       const result = message.ok ? decodeSubagentProxyResult(message.payloadJson) : undefined;
-      pendingProxy.settle(
-        message.requestId,
-        result ? Effect.succeed(result) : Effect.fail(message.ok ? proxyFailure("{}") : proxyFailure(message.payloadJson)),
-      );
+      pendingProxy.settle(message.requestId, result ? Effect.succeed(result) : Effect.fail(proxyFailure(message.ok ? "{}" : message.payloadJson)));
       return;
     }
     if (message.type === "proxy_notification") {
@@ -155,13 +144,9 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       if (ok) shownNotices.add(message.key);
       return ack("proxy_notification_ack", message.requestId, ok);
     }
-    if (message.type === "turn_input_barrier") {
-      forkContact(input, { channel: "pi-subagents", type: "turn_input_barrier_ack", requestId: message.requestId });
-      return;
-    }
-    if (message.type === "parent_reply") {
-      return ack("parent_reply_ack", message.ackId, pending.settle(message.requestId, Effect.succeed(message.message)));
-    }
+    if (message.type === "turn_input_barrier")
+      return forkContact(input, { channel: "pi-subagents", type: "turn_input_barrier_ack", requestId: message.requestId });
+    if (message.type === "parent_reply") return ack("parent_reply_ack", message.ackId, pending.settle(message.requestId, Effect.succeed(message.message)));
     if (message.type === "peer_notice")
       invokeBestEffort(() =>
         pi.sendMessage(
@@ -211,10 +196,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       if (!questionnaire || !sessionId || !current()) return Promise.resolve(undefined);
       // The root asks here on the main agent's behalf; each ask is its own owner.
       const asker = { runId: "root", assignmentEpoch: 0, requestId: synchronousRandomUuid() };
-      return slot.run(askSessionQuestionnaire(pi.events, sessionId, questionnaire, asker, shown, signal)).then(
-        (outcome) => encodeQuestionnaireOutcome(outcome),
-        () => undefined,
-      );
+      return slot.run(askSessionQuestionnaire(pi.events, sessionId, questionnaire, asker, shown, signal)).then(encodeQuestionnaireOutcome, () => undefined);
     };
     try {
       input.detachPaneAsks = boundaries.paneAsks?.listen(presentInPane);
@@ -228,7 +210,6 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
             run: () => Promise.reject(new Error("Nested Pi uses the root coordinator proxy.")),
           },
           { receipts, owner },
-          Preview.withCodePreviewShell,
         );
       registerAgentTools(pi, {
         execute: (toolInput, scripted, signal) =>
@@ -290,8 +271,8 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
     }
   };
 
-  const slot = makePiSessionRuntimeSlot<ChildSessionInput, Preview.CodePreviewSchedulerService, never, never, Preview.CodePreviewSchedulerServiceContract>({
-    makeRuntime: (input) =>
+  const slot = makePiSessionRuntimeSlot({
+    makeRuntime: (input: ChildSessionInput) =>
       makePiManagedRuntime(
         pi,
         Layer.effectDiscard(

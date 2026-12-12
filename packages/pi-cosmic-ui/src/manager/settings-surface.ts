@@ -14,6 +14,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
+import * as Filter from "effect/Filter";
 import * as Predicate from "effect/Predicate";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Str from "effect/String";
@@ -44,10 +45,8 @@ export const isInheritedSettingValue = (value: string): boolean =>
   value === "inherit" || (Fn.pipe(value, Str.startsWith("inherit (")) && Fn.pipe(value, Str.endsWith(")")));
 
 /** Every choice list leads with its inherit choice, then the values a scope can set itself. */
-export const inheritChoiceFirst = (values: ReadonlyArray<string>): string[] => [
-  ...Arr.filter(values, isInheritedSettingValue),
-  ...Arr.filter(values, (value) => !isInheritedSettingValue(value)),
-];
+export const inheritChoiceFirst = (values: ReadonlyArray<string>): string[] =>
+  Arr.flatten(Arr.partition(values, Filter.fromPredicate(isInheritedSettingValue)));
 
 /** A row's choices: its inherit choice, then a current value no preset names, then the presets. */
 export const inheritChoiceValues = (inherited: string, presets: ReadonlyArray<string>, current: string): string[] => [
@@ -123,27 +122,30 @@ const withClippedValueMarker = (theme: SettingsListTheme, items: ReadonlyArray<S
  */
 export type SettingsSurfaceItem = SettingItem & {
   readonly kind?: "setting" | "group";
-  readonly children?: ReadonlyArray<SettingsSurfaceItem> | (() => ReadonlyArray<SettingsSurfaceItem>) | undefined;
+  readonly children?: RowSource<ReadonlyArray<SettingsSurfaceItem>> | undefined;
   readonly summary?: (() => string) | undefined;
 };
 
 /** Shows each group row's current summary; a summary that throws keeps the row's last value. */
-const refreshGroupSummaries = (items: ReadonlyArray<SettingsSurfaceItem>, update: (id: string, value: string) => void): void => {
+const refreshGroupSummaries = (items: ReadonlyArray<SettingsSurfaceItem>, list: SettingsList): void => {
   for (const item of items) {
     const { summary } = item;
     if (!summary) continue;
     const current = invokeHostCallback<string | undefined>(summary, undefined);
-    if (current !== undefined && current !== item.currentValue) update(item.id, current);
+    if (current !== undefined && current !== item.currentValue) list.updateValue(item.id, current);
   }
 };
+
+type RowSource<A> = A | (() => A);
+const readRowSource = <A>(source: RowSource<A>): A => (Predicate.isFunction(source) ? source() : source);
 
 interface SettingsChoiceSubmenuOptions {
   readonly title: string;
   readonly description?: string | undefined;
   /** The choices, or a function the list reads each time it draws so its choices stay live. */
-  readonly values: ReadonlyArray<string> | (() => ReadonlyArray<string>);
+  readonly values: RowSource<ReadonlyArray<string>>;
   /** The marked value, or a function read each time the list draws. */
-  readonly current: string | (() => string);
+  readonly current: RowSource<string>;
   readonly theme: SettingsListTheme;
   /** Receives the chosen value, or undefined when cancelled or unchanged. */
   readonly done: (value?: string) => void;
@@ -156,14 +158,8 @@ interface SettingsChoiceSubmenuOptions {
  */
 export const createSettingsChoiceSubmenu = (options: SettingsChoiceSubmenuOptions): Component => {
   const keymap = new FullScreenKeymap();
-  const current = () => {
-    const { current: value } = options;
-    return Predicate.isFunction(value) ? value() : value;
-  };
-  const read = () => {
-    const { values } = options;
-    return inheritChoiceFirst(Predicate.isFunction(values) ? values() : values);
-  };
+  const current = () => readRowSource(options.current);
+  const read = () => inheritChoiceFirst(readRowSource(options.values));
   let values = read();
   let index = Option.getOrElse(
     Arr.findFirstIndex(values, (value) => value === current()),
@@ -374,7 +370,7 @@ export const createSettingsGroupSubmenu = (options: SettingsGroupSubmenuOptions)
   const group: Component & Adapter.SettingsHintSource = {
     settingsHint: (expanded) => Adapter.settingsListHint(list, { level: "nested", expanded }),
     render(width) {
-      refreshGroupSummaries(rows, (id, value) => list.updateValue(id, value));
+      refreshGroupSummaries(rows, list);
       return [...nestedTitleLines(listTheme, options.title, options.description, width), "", ...list.render(width)];
     },
     invalidate: () => list.invalidate(),
@@ -406,28 +402,21 @@ export const withSettingsGroupChildren = (
   Arr.map(items, (item): SettingsSurfaceItem => {
     const { children } = item;
     if (!children) return item;
-    const copy = (source: ReadonlyArray<SettingsSurfaceItem>) => Arr.map(source, (child): SettingsSurfaceItem => ({ ...child }));
+    const copy = () => Arr.map(readRowSource(children), (child): SettingsSurfaceItem => ({ ...child }));
     // Fixed rows persist what each save showed; derived rows come from the owner's current state.
-    let rows = Predicate.isFunction(children) ? [] : copy(children);
+    let rows = Predicate.isFunction(children) ? [] : copy();
     const derive = (): SettingsSurfaceItem[] => {
       // Rows that can't be derived again keep the ones last shown.
-      if (Predicate.isFunction(children)) rows = invokeHostCallback(() => copy(children()), rows);
+      if (Predicate.isFunction(children)) rows = invokeHostCallback(copy, rows);
       return rows;
     };
     return {
       ...item,
       kind: "group",
-      submenu: (_value, done) =>
-        createSettingsGroupSubmenu({
-          title: item.label,
-          description: item.description,
-          items: derive,
-          onChange: change,
-          done,
-          summary: item.summary,
-          listTheme,
-          saves,
-        }),
+      submenu: (_value, done) => {
+        const { label: title, description, summary } = item;
+        return createSettingsGroupSubmenu({ title, description, items: derive, onChange: change, done, summary, listTheme, saves });
+      },
     };
   });
 
@@ -450,7 +439,7 @@ export const createSettingsListSurface = (options: SettingsListSurfaceOptions) =
   // Group rows read their summaries as they draw, so a save in any group shows in all of them.
   const surface: Component = {
     render: (width) => {
-      refreshGroupSummaries(options.items, (id, value) => list.updateValue(id, value));
+      refreshGroupSummaries(options.items, list);
       return container.render(width);
     },
     invalidate: () => container.invalidate(),

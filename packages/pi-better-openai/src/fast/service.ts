@@ -12,10 +12,7 @@ import { supportsFastModel, type OpenAIFastMode } from "./models.ts";
 import { initialFastSnapshot, type FastSnapshot } from "./controller.ts";
 import { OpenAIConfigService } from "../config/store.ts";
 
-interface FastInjectionEvent {
-  readonly model: string;
-  readonly tier: string;
-}
+type FastInjectionEvent = Readonly<{ model: string; tier: string }>;
 
 export type FastInjectionIngress = (event: FastInjectionEvent) => void;
 

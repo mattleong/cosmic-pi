@@ -28,10 +28,8 @@ export abstract class ProfileWorkspaceSave extends ProfileWorkspaceState {
     if (action === "reset") {
       const plan = this.editVisit.undoDraft(this.options.target, this.profile(), this.inspection);
       this.pendingAction = undefined;
-      if ("error" in plan) {
-        this.notice("warning", plan.error);
-      } else this.persist(plan.draft, 0, undefined, plan.restore);
-      return;
+      if ("error" in plan) return this.notice("warning", plan.error);
+      return this.persist(plan.draft, 0, undefined, plan.restore);
     }
     const { candidateIndex: index } = this;
     const candidates = [...this.draft().candidates];
@@ -56,22 +54,15 @@ export abstract class ProfileWorkspaceSave extends ProfileWorkspaceState {
 
   protected persist(next: ProfileRouteDraft, preferredCandidateIndex = this.candidateIndex, successNotice?: string, restore?: ProfileEditRestore): void {
     if (this.busy) return;
-    if (this.refreshBlocked) {
-      this.notice("error", "Refresh failed. Close and reopen before editing.");
-      return;
-    }
+    if (this.refreshBlocked) return this.notice("error", "Refresh failed. Close and reopen before editing.");
     const declaration = declaredRouteForDraft(next);
-    if (!declaration.valid) {
-      this.notice("error", declaration.error);
-      return;
-    }
+    if (!declaration.valid) return this.notice("error", declaration.error);
     const profile = this.profile();
     const { target, inspection: before } = this;
     const savedTo = target.kind === "profile-set" ? ` to ${qualifiedProfileSetLabel(target.set)}` : "";
     const field = this.rows()[this.fieldIndex]?.field ?? "model";
     this.remapSelection(this.draft(), next);
-    this.optimisticDraft = next;
-    this.optimisticProfile = profile;
+    this.optimistic = { profile, draft: next };
     this.candidateIndex = preferredCandidateIndex;
     this.selectField(field);
     this.busy = true;
@@ -85,21 +76,20 @@ export abstract class ProfileWorkspaceSave extends ProfileWorkspaceState {
         this.candidateIndex = preferredCandidateIndex;
         if ("refreshError" in result) {
           this.refreshBlocked = true;
-          this.setMessage("error", result.refreshError);
+          this.message = { kind: "error", text: result.refreshError };
         } else {
           const { inspection, conflictMessage, receipt } = result;
           if (conflictMessage) this.editVisit.reconcile(inspection);
           else this.editVisit.recordSave(target, profile, before, inspection, next, receipt);
           this.inspection = inspection;
           this.options.onInspection?.(inspection);
-          this.optimisticDraft = undefined;
-          this.optimisticProfile = undefined;
+          this.optimistic = undefined;
           // A session edit applies to later launches; only a saved set's edit is saved.
           const done = `${savedTo ? "Saved" : "Updated"} ${profile}${savedTo}`;
-          this.setMessage(
-            conflictMessage ? "warning" : successNotice ? "info" : "success",
-            conflictMessage ?? (successNotice ? `${done} · ${successNotice}` : done),
-          );
+          this.message = {
+            kind: conflictMessage ? "warning" : successNotice ? "info" : "success",
+            text: conflictMessage ?? (successNotice ? `${done} · ${successNotice}` : done),
+          };
         }
         this.selectField(field);
         this.renderSoon();
@@ -107,8 +97,7 @@ export abstract class ProfileWorkspaceSave extends ProfileWorkspaceState {
       })
       .catch((cause: unknown) => {
         if (this.disposed) return;
-        this.optimisticDraft = undefined;
-        this.optimisticProfile = undefined;
+        this.optimistic = undefined;
         this.busy = false;
         this.refreshBlocked = true;
         const detail = cause instanceof Error ? cause.message : "Could not save profile settings.";

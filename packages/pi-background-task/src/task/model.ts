@@ -45,10 +45,7 @@ export interface BackgroundTaskLogs extends BackgroundLogSlice {
 }
 
 /** A stop request's result. `alreadyFinished` means the task had ended, so nothing was stopped. */
-export interface BackgroundTaskStopResult {
-  readonly snapshot: BackgroundTaskStatus;
-  readonly alreadyFinished: boolean;
-}
+export type BackgroundTaskStopResult = Readonly<{ snapshot: BackgroundTaskStatus; alreadyFinished: boolean }>;
 
 export interface BackgroundTaskView extends BackgroundTaskSnapshot {
   readonly awaited?: boolean;
@@ -62,13 +59,7 @@ export interface BackgroundTaskProjection {
 /** Which finish sends the agent a notice: any, or only a failure or timeout. */
 export type BackgroundTaskNotifyFilter = (typeof TaskSchema.BACKGROUND_TASK_NOTIFY_FILTERS)[number];
 
-export interface StartBackgroundTask {
-  readonly command: string;
-  readonly cwd: string;
-  readonly name?: string;
-  readonly timeoutSeconds?: number;
-  readonly notify?: BackgroundTaskNotifyFilter;
-}
+export type StartBackgroundTask = Readonly<{ command: string; cwd: string; name?: string; timeoutSeconds?: number; notify?: BackgroundTaskNotifyFilter }>;
 
 /** A task that finished with a notice due to the agent. */
 export interface BackgroundTaskNotice {
@@ -79,12 +70,7 @@ export interface BackgroundTaskNotice {
   readonly retained: boolean;
 }
 
-export interface ReadBackgroundLogs {
-  readonly id: string;
-  readonly afterCursor?: number;
-  readonly tailLines?: number;
-  readonly waitSeconds?: number;
-}
+export type ReadBackgroundLogs = Readonly<{ id: string; afterCursor?: number; tailLines?: number; waitSeconds?: number }>;
 
 export interface WaitForBackgroundTask extends Omit<ReadBackgroundLogs, "tailLines"> {
   readonly until: "exit" | "output";

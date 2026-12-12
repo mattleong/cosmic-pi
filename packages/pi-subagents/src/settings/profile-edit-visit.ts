@@ -19,10 +19,7 @@ export interface ProfileEditRestore {
 export type ProfileEditCommitReceipt =
   | { readonly kind: "session"; readonly snapshot: SessionProfileSnapshot }
   | { readonly kind: "saved"; readonly document: JsonObject };
-interface ProfileEditUndoPlan {
-  readonly draft: ProfileRouteDraft;
-  readonly restore?: ProfileEditRestore;
-}
+type ProfileEditUndoPlan = Readonly<{ draft: ProfileRouteDraft; restore?: ProfileEditRestore }>;
 
 const state = (target: ProfileWorkspaceTarget, profile: ProfileId, inspection: ProfileSettingsInspection): ProfileEditUndoPlan => {
   const draft = loadProfileRouteDraft(inspection, target, profile, true);

@@ -46,10 +46,7 @@ export interface RunMessagePreview {
   readonly createdAt: number;
 }
 
-interface RunMessageSummary {
-  readonly count: number;
-  readonly latest?: RunMessagePreview | undefined;
-}
+type RunMessageSummary = Readonly<{ count: number; latest?: RunMessagePreview | undefined }>;
 
 export interface SubagentActivityPanelProjection {
   readonly rows: ReadonlyArray<FleetTreeRow>;

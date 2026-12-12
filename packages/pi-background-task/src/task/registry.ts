@@ -12,51 +12,39 @@ import { redactedLogOutput } from "./redaction.ts";
 import * as Tasks from "./model.ts";
 import { TerminalTextNormalizer } from "./terminal-text.ts";
 
-export interface TaskRecord {
+export class TaskRecord {
   snapshot: Tasks.BackgroundTaskStatus;
-  readonly logs: LogBuffer;
+  readonly logs = new LogBuffer();
   /** Per-stream intake state; escape sequences split across writes stay with their stream. */
-  readonly terminal: Readonly<Record<Tasks.BackgroundLogStream, TerminalTextNormalizer>>;
-  wake: Deferred.Deferred<void>;
-  readonly completion: Deferred.Deferred<Tasks.BackgroundTaskStatus>;
-  readonly handleReady: Deferred.Deferred<LocalProcessHandle, LocalProcessError | BackgroundRuntimeClosedError>;
+  readonly terminal = { stdout: new TerminalTextNormalizer(), stderr: new TerminalTextNormalizer() } as const;
+  wake = Deferred.makeUnsafe<void>();
+  readonly completion = Deferred.makeUnsafe<Tasks.BackgroundTaskStatus>();
+  readonly handleReady = Deferred.makeUnsafe<LocalProcessHandle, LocalProcessError | BackgroundRuntimeClosedError>();
   terminalOutcome?: "stopped" | "timed_out";
   /** The first stop's grace window is still running; internal stops join it. */
-  graceWindowOpen: boolean;
+  graceWindowOpen = false;
   stopGraceMs?: number;
-  ingressDroppedObserved: number;
-  awaiters: number;
-  /** Which finish notifies the agent; absent when the start asked for no notice. */
-  readonly notify?: Tasks.BackgroundTaskNotifyFilter;
-  /** The agent learned of the finish from a tool result or caused it, so no notice is sent. */
-  noticeClaimed: boolean;
-  /** The task finished with a notice due once the reads in progress return. */
-  noticeDue: boolean;
+  ingressDroppedObserved = 0;
+  awaiters = 0;
+  /** Which finish should notify the agent. Cleared when claimed, whether by a read, a stop, or delivery. */
+  notify: Tasks.BackgroundTaskNotifyFilter | undefined;
   /** Waits and log reads in progress, which may report the finish themselves. */
-  readers: number;
+  readers = 0;
+
+  constructor(snapshot: Tasks.BackgroundTaskStatus, notify?: Tasks.BackgroundTaskNotifyFilter) {
+    this.snapshot = snapshot;
+    this.notify = notify;
+  }
 }
 
 export type TaskRegistry = Map<string, TaskRecord>;
 
-export const taskRecord = (snapshot: Tasks.BackgroundTaskStatus, notify?: Tasks.BackgroundTaskNotifyFilter): TaskRecord => ({
-  snapshot,
-  logs: new LogBuffer(),
-  terminal: { stdout: new TerminalTextNormalizer(), stderr: new TerminalTextNormalizer() },
-  wake: Deferred.makeUnsafe<void>(),
-  completion: Deferred.makeUnsafe<Tasks.BackgroundTaskStatus>(),
-  handleReady: Deferred.makeUnsafe(),
-  graceWindowOpen: false,
-  ingressDroppedObserved: 0,
-  awaiters: 0,
-  ...(notify && { notify }),
-  noticeClaimed: false,
-  noticeDue: false,
-  readers: 0,
-});
+export const taskRecord = (snapshot: Tasks.BackgroundTaskStatus, notify?: Tasks.BackgroundTaskNotifyFilter) => new TaskRecord(snapshot, notify);
 
 /** A finished state that a tool result reports answers the agent, so it claims the notice. */
 export const claimFinishedNotice = (record: TaskRecord) => {
-  if (!Tasks.isActiveTaskState(record.snapshot.state)) record.noticeClaimed = true;
+  if (!Tasks.isActiveTaskState(record.snapshot.state)) record.notify = undefined;
+  return record.snapshot;
 };
 
 export const logFields = (logs: LogBuffer) => ({ logCursor: logs.latestCursor, droppedLogBytes: logs.droppedBytes });
@@ -65,6 +53,11 @@ export const wakeTaskRecord = (record: TaskRecord) => {
   const current = record.wake;
   record.wake = Deferred.makeUnsafe<void>();
   Deferred.doneUnsafe(current, Effect.void);
+};
+
+export const refreshLogs = (record: TaskRecord) => {
+  record.snapshot = { ...record.snapshot, ...logFields(record.logs) };
+  wakeTaskRecord(record);
 };
 
 /** Reads a record's log buffer as a slice of its own task, in the state the record is in now. */
@@ -96,14 +89,10 @@ export const completedSnapshot = (record: TaskRecord, exit: LocalProcessExit, en
 
 export const activeRecords = (tasks: TaskRegistry): TaskRecord[] => Arr.filter([...tasks.values()], (record) => Tasks.isActiveTaskState(record.snapshot.state));
 
-export const registryProjection = (tasks: TaskRegistry): Tasks.BackgroundTaskProjection =>
-  Object.freeze({
-    tasks: Object.freeze(
-      Tasks.sortTasksByActivity(
-        Arr.map([...tasks.values()], (record) => Object.freeze({ ...record.snapshot, logs: record.logs.events, awaited: record.awaiters > 0 })),
-      ),
-    ),
-  });
+export const registryProjection = (tasks: TaskRegistry): Tasks.BackgroundTaskProjection => {
+  const views = Arr.map([...tasks.values()], ({ snapshot, logs, awaiters }) => Object.freeze({ ...snapshot, logs: logs.events, awaited: awaiters > 0 }));
+  return Object.freeze({ tasks: Object.freeze(Tasks.sortTasksByActivity(views)) });
+};
 
 /**
  * The record holding the oldest retained event, earliest in the registry on ties, and whether a fresh scan would still choose it once its oldest event has the
@@ -146,10 +135,7 @@ export const enforceRetainedLogBudget = (tasks: TaskRegistry, budget: number) =>
     } while (total > budget && logs.oldestEvent !== undefined && oldest.stillOldest(logs.oldestEvent.timestamp));
   }
   // Each trimmed record publishes its final log fields and wakes its readers once.
-  for (const record of trimmed) {
-    record.snapshot = { ...record.snapshot, ...logFields(record.logs) };
-    wakeTaskRecord(record);
-  }
+  for (const record of trimmed) refreshLogs(record);
 };
 
 export const trimRetention = (tasks: TaskRegistry, maxRetained: number) => {

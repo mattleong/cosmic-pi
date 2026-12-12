@@ -156,11 +156,7 @@ export const formatRunBlocks = (
 };
 
 /** A delivered report the run retained whole, which output may repeat after its blocks. */
-export interface InlineReport {
-  readonly id: string;
-  readonly name: string;
-  readonly text: string;
-}
+export type InlineReport = Readonly<{ id: string; name: string; text: string }>;
 
 /** A delivered report with a file whose retained copy is the whole report. */
 export const wholeSavedReport = (report: {

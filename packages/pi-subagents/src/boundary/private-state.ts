@@ -72,10 +72,7 @@ const newestModification = (directory: string): Effect.Effect<Option.Option<numb
     ),
   );
 
-interface SweepContext {
-  readonly now: number;
-  readonly liveness: Map<string, ProcessLiveness>;
-}
+type SweepContext = Readonly<{ now: number; liveness: Map<string, ProcessLiveness> }>;
 
 const ownerLiveness = (context: SweepContext, owner: ProcessIdentity): Effect.Effect<ProcessLiveness> => {
   const key = `${owner.pid}:${owner.started ?? ""}`;

@@ -187,7 +187,6 @@ export function openRexChildSession(pi: ExtensionAPI, environment: NodeJS.Proces
   };
   const respond = (command: { readonly type: string; readonly id?: string | undefined }, outcome: CommandOutcome, target = link) =>
     send(target, REX_FRAME.rpc, { type: "response", ...(command.id !== undefined && { id: command.id }), command: command.type, ...outcome });
-  const succeed = (command: Command, data?: ResponseData) => respond(command, { success: true, ...(data && { data }) });
 
   const admit = (active: Activation, from: Link, command: PromptCommand): void => {
     const current = () => activation === active && link === from && !closing && !from.socket.destroyed;
@@ -197,10 +196,7 @@ export function openRexChildSession(pi: ExtensionAPI, environment: NodeJS.Proces
 
     const submit = queryPrompt(pi, active.ctx.sessionManager.getSessionId());
     if (!current()) return;
-    if (!submit) {
-      reply({ success: false, error: "The subagent's prompt capability is unavailable." });
-      return;
-    }
+    if (!submit) return reply({ success: false, error: "The subagent's prompt capability is unavailable." });
     // Submit synchronously on this socket's turn. Only the SDK's preflight receipt is async.
     // A broken contract after submission isn't a refusal: without a valid disposition the
     // backend reports an uncertain outcome rather than inviting a duplicate prompt.
@@ -238,41 +234,36 @@ export function openRexChildSession(pi: ExtensionAPI, environment: NodeJS.Proces
 
   const handle = (active: Activation, from: Link, command: Command): void => {
     const { ctx } = active;
+    const succeed = (data?: ResponseData) => {
+      respond(command, { success: true, ...(data && { data }) });
+    };
     switch (command.type) {
       case "get_state": {
         const { model } = ctx;
         const sessionFile = ctx.sessionManager.getSessionFile();
-        succeed(command, {
+        return succeed({
           thinkingLevel: pi.getThinkingLevel(),
           ...(model && { model: { provider: model.provider, id: model.id } }),
           sessionId: ctx.sessionManager.getSessionId(),
           ...(sessionFile !== undefined && sessionFile !== null && { sessionFile }),
         });
-        return;
       }
       case "get_session_stats":
-        succeed(command, { ...assistantUsageTotals(ctx), contextUsage: { percent: ctx.getContextUsage()?.percent ?? null } });
-        return;
+        return succeed({ ...assistantUsageTotals(ctx), contextUsage: { percent: ctx.getContextUsage()?.percent ?? null } });
       case "prompt":
-        admit(active, from, command);
-        return;
+        return admit(active, from, command);
       // Pi returns queued messages to the editor when a turn is aborted, so there is no queue
       // to clear ahead of the abort; the settled turn below empties the editor of them.
       case "clear_queue":
-        succeed(command);
-        return;
+        return succeed();
       case "abort":
         ctx.abort();
-        succeed(command);
-        return;
+        return succeed();
       case "get_entries": {
         const entries = ctx.sessionManager.getEntries();
         const cursor = command.since === undefined ? Option.some(-1) : Arr.findFirstIndex(entries, (entry) => entry.id === command.since);
-        if (Option.isNone(cursor)) {
-          respond(command, { success: false, error: "Unknown session entry." });
-          return;
-        }
-        succeed(command, { entries: entries.slice(cursor.value + 1), leafId: ctx.sessionManager.getLeafId() });
+        if (Option.isNone(cursor)) respond(command, { success: false, error: "Unknown session entry." });
+        else succeed({ entries: entries.slice(cursor.value + 1), leafId: ctx.sessionManager.getLeafId() });
       }
     }
   };
@@ -298,17 +289,17 @@ export function openRexChildSession(pi: ExtensionAPI, environment: NodeJS.Proces
   // Withdrawal requests a terminal receipt, not a synthetic decline. The presenter may
   // already have the user's decision and still be releasing the dialog/editor.
   let presenter: RexPanePresenter | undefined;
-  const paneAsks = new Map<string, { readonly stop: () => Promise<void> }>();
+  const paneAsks = new Map<string, () => Promise<void>>();
   let moving = false;
   let hiding = false;
-  const stopAsks = () => Promise.all(Arr.map([...paneAsks.values()], (ask) => ask.stop()));
+  const stopAsks = () => Promise.all(Arr.map([...paneAsks.values()], (stop) => stop()));
   const receiveAsk = (from: Link, value: Schema.Json): void => {
     const ask = decodeAsk(value);
     if (!ask) return;
     const { id } = ask;
     const existing = paneAsks.get(id);
     if (!Predicate.hasProperty(ask, "request")) {
-      existing?.stop().catch(() => from.socket.destroy());
+      existing?.().catch(() => from.socket.destroy());
       return;
     }
     if (existing) return;
@@ -322,7 +313,7 @@ export function openRexChildSession(pi: ExtensionAPI, environment: NodeJS.Proces
     const done = Promise.resolve()
       .then(() =>
         present(ask.request, controller.signal, () => {
-          if (!controller.signal.aborted && paneAsks.get(id) === showing) send(from, REX_FRAME.ask, { id, shown: true });
+          if (!controller.signal.aborted && paneAsks.get(id) === stop) send(from, REX_FRAME.ask, { id, shown: true });
         }),
       )
       .catch(() => undefined)
@@ -331,26 +322,18 @@ export function openRexChildSession(pi: ExtensionAPI, environment: NodeJS.Proces
         send(from, REX_FRAME.ask, outcome === undefined ? { id, declined: true } : { id, outcome });
         return undefined;
       });
-    const showing = {
-      stop: () => {
-        if (stopping) return stopping;
-        controller.abort();
-        // Never tell the root it is safe to open a second dialog if this one won't stop.
-        stopping = Effect.runPromise(
-          Effect.promise(() => done).pipe(
-            Effect.timeoutOrElse({
-              duration: REX_HANDOFF_TIMEOUT_MS,
-              orElse: () =>
-                Effect.sync(() => {
-                  from.socket.destroy();
-                }),
-            }),
-          ),
-        );
-        return stopping;
-      },
+    const stop = () => {
+      if (stopping) return stopping;
+      controller.abort();
+      // Never tell the root it is safe to open a second dialog if this one won't stop.
+      stopping = Effect.runPromise(
+        Effect.promise(() => done).pipe(
+          Effect.timeoutOrElse({ duration: REX_HANDOFF_TIMEOUT_MS, orElse: () => Effect.sync(() => void from.socket.destroy()) }),
+        ),
+      );
+      return stopping;
     };
-    paneAsks.set(id, showing);
+    paneAsks.set(id, stop);
   };
 
   // Connecting isn't acceptance. Until the new owner authenticates the hello, the old

@@ -11,10 +11,7 @@ class SafeFileError extends Schema.TaggedError<SafeFileError, { readonly brand: 
   message: Schema.String,
 }) {}
 
-interface SafeFileResult {
-  readonly path: string;
-  readonly bytes: Uint8Array;
-}
+type SafeFileResult = Readonly<{ path: string; bytes: Uint8Array }>;
 
 export interface SafeFileContract {
   readonly readContainedRegularFile: (path: string, containmentRoot: string, maximumBytes: number) => Effect.Effect<SafeFileResult, SafeFileError>;

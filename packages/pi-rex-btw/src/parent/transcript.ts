@@ -146,26 +146,23 @@ const item = (role: ConversationItem["role"], entry: Entry, text: string, tools:
 
 /** Walking backwards, a tool's result arrives before the call that needs it. */
 const entryItem = (entry: Entry, results: Map<string, ToolResult>): ConversationItem | undefined => {
-  if (entry.type === "custom_message")
-    return entry.display === true && entry.content !== undefined ? item("note", entry, contentText(entry.content), [], entry.customType) : undefined;
-  if ((entry.type === "branch_summary" || entry.type === "compaction") && entry.summary !== undefined) return item("summary", entry, entry.summary);
-  if (entry.type !== "message") return undefined;
-  const message = decodeMessage(entry.message);
+  if (entry.type === "branch_summary" || entry.type === "compaction") return entry.summary !== undefined ? item("summary", entry, entry.summary) : undefined;
+  if (entry.type !== "message" && entry.type !== "custom_message") return undefined;
+  const message = entry.type === "message" ? decodeMessage(entry.message) : { ...entry, role: "custom" as const };
   if (message === undefined) return undefined;
   switch (message.role) {
     case "user":
       return item("user", entry, contentText(message.content));
     case "assistant": {
+      const calls = Arr.filter(message.content, (part) => "id" in part);
       const tools = Arr.map(
-        Arr.filter(message.content, (part) => "id" in part),
-        (call): ToolUse => {
-          return {
-            name: oneLine(call.name, MAX_TOOL_INPUT_CHARS),
-            input: toolInput(call.arguments),
-            subject: toolSubject(call.arguments),
-            ...(results.get(call.id) ?? { outcome: "pending", output: "" }),
-          };
-        },
+        calls,
+        (call): ToolUse => ({
+          name: oneLine(call.name, MAX_TOOL_INPUT_CHARS),
+          input: toolInput(call.arguments),
+          subject: toolSubject(call.arguments),
+          ...(results.get(call.id) ?? { outcome: "pending", output: "" }),
+        }),
       );
       const text = contentText(message.content);
       return Str.isNonEmpty(Str.trim(text)) || tools.length > 0 ? item("assistant", entry, text, tools) : undefined;
@@ -173,7 +170,7 @@ const entryItem = (entry: Entry, results: Map<string, ToolResult>): Conversation
     case "bashExecution":
       return item("shell", entry, `$ ${message.command}\n${clip(message.output, MAX_TOOL_OUTPUT_CHARS)}`);
     case "custom":
-      return message.display ? item("note", entry, contentText(message.content), [], message.customType) : undefined;
+      return message.display && message.content !== undefined ? item("note", entry, contentText(message.content), [], message.customType) : undefined;
     case "toolResult":
       if (!results.has(message.toolCallId)) {
         results.set(message.toolCallId, {

@@ -35,22 +35,11 @@ export class WriterLeaseReleaseError extends Schema.TaggedError<WriterLeaseRelea
   message: Schema.String,
 }) {}
 
-export interface CanonicalWriterCwd {
-  readonly path: string;
-  readonly filesystemIdentity: string;
-  readonly digest: string;
-}
+export type CanonicalWriterCwd = Readonly<{ path: string; filesystemIdentity: string; digest: string }>;
 
-export interface WriterLease {
-  readonly canonicalCwd: string;
-  readonly filesystemIdentityDigest: string;
-  readonly runId: string;
-}
+export type WriterLease = Readonly<{ canonicalCwd: string; filesystemIdentityDigest: string; runId: string }>;
 
-interface WriterLeaseAcquireRequest {
-  readonly cwd: CanonicalWriterCwd;
-  readonly runId: string;
-}
+type WriterLeaseAcquireRequest = Readonly<{ cwd: CanonicalWriterCwd; runId: string }>;
 
 export interface WriterLeaseContract {
   readonly canonicalize: (cwd: string) => Effect.Effect<CanonicalWriterCwd, WriterCwdCanonicalizationError>;

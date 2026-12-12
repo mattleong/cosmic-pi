@@ -10,10 +10,7 @@ const ESC = "\u001b";
 const RESET = `${ESC}[0m`;
 const HANG = "  ";
 
-interface Item {
-  readonly text: string;
-  readonly width: number;
-}
+type Item = Readonly<{ text: string; width: number }>;
 
 /** A run that never breaks inside, and whether a space or nothing separates it from the last. */
 interface Atom {
@@ -49,10 +46,7 @@ const isStyling = (item: Item) => item.width === 0 && Fn.pipe(item.text, Str.sta
 
 const visibleText = (atom: Atom) =>
   Arr.join(
-    Arr.map(
-      Arr.filter(atom.items, (item) => !isStyling(item)),
-      (item) => item.text,
-    ),
+    Arr.map(atom.items, (item) => (isStyling(item) ? "" : item.text)),
     "",
   );
 
@@ -164,22 +158,22 @@ function wrapRows(text: string, width: number, firstRowReserve: number, command:
   const reserve = Math.max(0, Math.min(firstRowReserve, width - HANG.length * 4));
   if (visibleWidth(text) <= width - reserve) return [text];
   const hang = width > HANG.length * 4 ? HANG : "";
-  const rows: Item[][] = [[]];
+  const rows: string[] = [];
   let used = 0;
-  const available = () => width - (rows.length > 1 ? hang.length : reserve);
+  let carried = "";
+  let row = "";
+  const available = () => width - (rows.length ? hang.length : reserve);
   const newRow = () => {
-    rows.push([]);
+    rows.push(row + RESET);
+    row = hang + carried;
     used = 0;
   };
   const place = (item: Item) => {
-    const row = rows.at(-1);
-    if (!row) return;
-    if (item.width > 0 && used > 0 && used + item.width > available()) {
-      newRow();
-      return place(item);
-    }
-    row.push(item);
+    if (item.width > 0 && used > 0 && used + item.width > available()) newRow();
+    row += item.text;
     used += item.width;
+    // Each continuation restates the styling still in effect at the break.
+    if (isStyling(item)) carried = item.text === RESET || item.text === `${ESC}[m` ? "" : carried + item.text;
   };
   const all = Arr.flatMap(atoms(text, command), (atom) => nameParts(atom, width - hang.length));
   for (const [index, atom] of all.entries()) {
@@ -192,23 +186,8 @@ function wrapRows(text: string, width: number, firstRowReserve: number, command:
     else if (gap) place({ text: " ", width: 1 });
     for (const item of atom.items) place(item);
   }
-  // Each row restates the styling before it, so a continuation keeps its color.
-  const styled: string[] = [];
-  let carried = "";
-  return Arr.map(rows, (row, index) => {
-    const body = Arr.join(
-      Arr.map(row, (item) => item.text),
-      "",
-    );
-    const line = `${index === 0 ? "" : hang}${carried}${body}${RESET}`;
-    for (const item of row)
-      if (isStyling(item)) {
-        if (item.text === RESET || item.text === `${ESC}[m`) styled.length = 0;
-        else styled.push(item.text);
-      }
-    carried = Arr.join(styled, "");
-    return line;
-  });
+  rows.push(row + RESET);
+  return rows;
 }
 
 /** Columns a collapsed row's first heading keeps clear on its first row, for the row's tag. */

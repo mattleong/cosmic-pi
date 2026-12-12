@@ -118,18 +118,16 @@ export const sourceLockNamespace = (sourceRoot: string) => `workspace-source:${s
 /** Held by a live engine; free once the session that created a workspace has ended. */
 export const ownerLockNamespace = (token: string) => `workspace-owner:${token}`;
 
-const lockFailure = (error: CrossProcessLockError, directory: string) =>
-  Model.WorkspaceError.make({
+const lockFailure = (error: CrossProcessLockError, directory: string) => {
+  const recovery = error.reason === "recovery-required";
+  return Model.WorkspaceError.make({
     operation: "lock",
-    message:
-      error.reason === "recovery-required"
-        ? "The workspace lock for this checkout needs manual recovery."
-        : "The workspace lock for this checkout couldn't be prepared.",
-    detail:
-      error.reason === "recovery-required"
-        ? `Lock: ${homeDisplayPath(error.slot ?? directory)}\nIts owner evidence is damaged or its directory permissions are unsafe. Remove that lock directory only after confirming no Pi session is changing workspaces for this checkout.`
-        : `Lock directory: ${homeDisplayPath(directory)}\nIt must be a private directory owned by the current user.`,
+    message: recovery ? "The workspace lock for this checkout needs manual recovery." : "The workspace lock for this checkout couldn't be prepared.",
+    detail: recovery
+      ? `Lock: ${homeDisplayPath(error.slot ?? directory)}\nIts owner evidence is damaged or its directory permissions are unsafe. Remove that lock directory only after confirming no Pi session is changing workspaces for this checkout.`
+      : `Lock directory: ${homeDisplayPath(directory)}\nIt must be a private directory owned by the current user.`,
   });
+};
 
 // A session's own operations queue behind its operation gate before taking the lock, so a holder
 // in this process is another engine here, such as another session of this Pi process.
@@ -158,12 +156,7 @@ const releaseLease = (lease: CrossProcessLease) =>
   );
 
 /** Runs `effect` under a lease on `namespace` when it is free, without waiting. */
-export const withFreeLock = <A, E, R>(
-  locks: CrossProcessLockContract,
-  directory: string,
-  namespace: string,
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<Option.Option<A>, E | Model.WorkspaceError, R> =>
+export const withFreeLock = <A, E, R>(locks: CrossProcessLockContract, directory: string, namespace: string, effect: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
     locks.tryAcquire(namespace).pipe(Effect.mapError((error) => lockFailure(error, directory))),
     (lease) => (lease ? Effect.asSome(effect) : Effect.succeed(Option.none<A>())),
@@ -174,12 +167,7 @@ export const withFreeLock = <A, E, R>(
  * Serializes workspace operations on one source checkout across every Pi process sharing the agent directory, waiting interruptibly for another session's
  * operation to finish.
  */
-export const withWorkspaceStoreLock = <A, E, R>(
-  locks: CrossProcessLockContract,
-  directory: string,
-  sourceRoot: string,
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | Model.WorkspaceError, R> =>
+export const withWorkspaceStoreLock = <A, E, R>(locks: CrossProcessLockContract, directory: string, sourceRoot: string, effect: Effect.Effect<A, E, R>) =>
   withFreeLock(locks, directory, sourceLockNamespace(sourceRoot), effect).pipe(
     Effect.repeat({ schedule: Schedule.spaced(WORKSPACE_LOCK_POLL).pipe(Schedule.upTo({ duration: WORKSPACE_LOCK_WAIT })), until: Option.isSome }),
     Effect.flatMap((value) => Effect.fromOption(value).pipe(Effect.mapError(() => lockTimeout(sourceRoot, directory)))),
@@ -240,17 +228,8 @@ export const workspaceSession = Effect.fn("GitWorktreeStore.session")(function* 
     (namespace: string) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       withFreeLock(locks, lockDirectory, namespace, effect);
-  return {
-    registry,
-    owned,
-    ownerPresence,
-    managedRecord,
-    checked,
-    settled,
-    lockedSource,
-    locked,
-    tryOwner: (record: Model.WorkspaceRecord) => tryLock(ownerLockNamespace(record.ownerLease)),
-    trySource: (record: Model.WorkspaceRecord) => tryLock(sourceLockNamespace(record.handle.sourceRoot)),
-  };
+  const tryOwner = (record: Model.WorkspaceRecord) => tryLock(ownerLockNamespace(record.ownerLease));
+  const trySource = (record: Model.WorkspaceRecord) => tryLock(sourceLockNamespace(record.handle.sourceRoot));
+  return { registry, owned, ownerPresence, managedRecord, checked, settled, lockedSource, locked, tryOwner, trySource };
 });
 export type WorkspaceSession = Effect.Success<ReturnType<typeof workspaceSession>>;

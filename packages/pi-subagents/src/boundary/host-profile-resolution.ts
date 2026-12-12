@@ -39,11 +39,7 @@ export interface SubagentProfileStartSpec {
   readonly context?: SubagentContextMode | undefined;
 }
 
-export interface SubagentSessionEnvironment {
-  readonly cwd: string;
-  readonly projectTrusted: boolean;
-  readonly parentContext?: SubagentParentContext | undefined;
-}
+export type SubagentSessionEnvironment = Readonly<{ cwd: string; projectTrusted: boolean; parentContext?: SubagentParentContext | undefined }>;
 
 type ModelRegistry = ExtensionContext["modelRegistry"];
 
@@ -148,6 +144,8 @@ const overrideRouteIndex = (candidates: ReadonlyArray<Profiles.ProfileCandidate>
   return Option.getOrUndefined(Option.isSome(exact) || override.effort !== undefined ? exact : Arr.findFirstIndex(candidates, sameModel));
 };
 
+const refuse = (...args: Parameters<typeof invalidRequest>) => Effect.fail(invalidRequest(...args));
+
 /**
  * Isolation chooses a writer's workspace. A read-only run still has write-capable tools, so a requested worktree fails closed; a shared checkout asks for
  * nothing stronger and is ignored.
@@ -156,22 +154,17 @@ const readOnlyIsolation = (subject: string, fromAgent: boolean, isolation: Write
   if (isolation !== "worktree")
     return Effect.succeed(`Ignored ${fromAgent ? "the agent's " : ""}isolation: ${subject} resolved read-only and shares the checkout.`);
   const rule = "A read-only run can't be isolated in a worktree.";
-  return Effect.fail(
-    invalidRequest(
-      "isolation_requires_writer",
-      fromAgent
-        ? `${subject} sets worktree isolation but resolved read-only.\n\n${rule} Set the agent's writeIntent to writer, or remove its isolation.`
-        : withGuidance(`${subject} resolved read-only, so it can't run in a worktree.\n\n${rule}`, "Use profile worker or a writer agent, or omit isolation."),
-    ),
+  return refuse(
+    "isolation_requires_writer",
+    fromAgent
+      ? `${subject} sets worktree isolation but resolved read-only.\n\n${rule} Set the agent's writeIntent to writer, or remove its isolation.`
+      : withGuidance(`${subject} resolved read-only, so it can't run in a worktree.\n\n${rule}`, "Use profile worker or a writer agent, or omit isolation."),
   );
 };
 
-const FORK_GUIDANCE = 'Start it again with context: "fresh" and a task that carries what it needs.';
-
-const isForkFailureCode = (code: string): boolean => Arr.some(Routing.FORK_FAILURE_CODES, (fork) => fork === code);
-
 /** A fork that can't be honoured fails rather than starting fresh: a child expected to know this conversation that doesn't would be silently misapplied. */
-const forkFailure = (code: string, message: string): InvalidSubagentRequestError => invalidRequest(code, withGuidance(message, FORK_GUIDANCE));
+const forkFailure = (code: string, message: string): InvalidSubagentRequestError =>
+  invalidRequest(code, withGuidance(message, 'Start it again with context: "fresh" and a task that carries what it needs.'));
 
 const modelOverrideUnavailable = (
   route: string,
@@ -201,13 +194,11 @@ const validatedModelOverride = (
   const candidate = Routing.launchCandidate(Profiles.modelOverrideCandidate(override, definition, agent), undefined, context);
   const issues = Arr.map(Profiles.profileCandidateValidationIssues(candidate), (issue) => issue.code);
   if (issues.length === 0) return Effect.succeed(candidate);
-  return Effect.fail(
-    invalidRequest(
-      "model_override_invalid",
-      withGuidance(
-        `Model override ${modelOverrideLabel(override)} is invalid for ${route}\n\nViolations: ${Arr.join(issues, ", ")}.`,
-        "Use a provider/model selector or parent.",
-      ),
+  return refuse(
+    "model_override_invalid",
+    withGuidance(
+      `Model override ${modelOverrideLabel(override)} is invalid for ${route}\n\nViolations: ${Arr.join(issues, ", ")}.`,
+      "Use a provider/model selector or parent.",
     ),
   );
 };
@@ -217,10 +208,7 @@ const exhaustedRoute = (name: string, exhausted: ReadonlyArray<Profiles.SkippedP
     Arr.map(exhausted, (candidate) => `${candidate.candidateIndex === undefined ? "route" : `candidate ${candidate.candidateIndex + 1}`}[${candidate.code}]`),
     ", ",
   );
-  const reasons = Arr.join(
-    Arr.map(exhausted, (candidate) => ` ${candidate.reason}`),
-    "",
-  );
+  const reasons = Arr.reduce(exhausted, "", (text, candidate) => `${text} ${candidate.reason}`);
   const subject = `${name} has no eligible candidate after pre-start checks.`;
   return invalidRequest(
     "profile_no_eligible_model",
@@ -267,16 +255,14 @@ const launchedAgent = (
   const name = Str.trim(rawInput.agent ?? "");
   if (!name) return Effect.undefined;
   if (Str.trim(rawInput.profile ?? ""))
-    return Effect.fail(
-      invalidRequest(
-        "agent_profile_conflict",
-        withGuidance(
-          `Agent ${name} can't be combined with a profile\n\nAn agent already routes through its configured profile.`,
-          "Set either agent or profile on the start item, not both.",
-        ),
+    return refuse(
+      "agent_profile_conflict",
+      withGuidance(
+        `Agent ${name} can't be combined with a profile\n\nAn agent already routes through its configured profile.`,
+        "Set either agent or profile on the start item, not both.",
       ),
     );
-  const config = profileSnapshot.effectiveConfig;
+  const { effectiveConfig: config } = profileSnapshot;
   const lookup = lookupCustomAgent(config, name);
   if (lookup.kind === "found") return Effect.succeed(lookup.agent);
   const available =
@@ -284,17 +270,15 @@ const launchedAgent = (
       Arr.map(config.agents, (agent) => agent.name),
       ", ",
     ) || "none";
-  return Effect.fail(
-    lookup.kind === "invalid"
-      ? invalidRequest(
-          "agent_invalid",
-          `Agent ${name} is invalid, so it can't start\n\nRepair its entry under agents in ${homeDisplayPath(lookup.scope === "project" ? config.projectConfigPath : config.globalConfigPath)}, then reload. /subagents doctor lists the invalid fields.`,
-        )
-      : invalidRequest(
-          "agent_unknown",
-          withGuidance(`Unknown agent ${name}\n\nConfigured agents: ${available}.`, "Call agent_profiles to list them, or launch a profile instead."),
-        ),
-  );
+  return lookup.kind === "invalid"
+    ? refuse(
+        "agent_invalid",
+        `Agent ${name} is invalid, so it can't start\n\nRepair its entry under agents in ${homeDisplayPath(lookup.scope === "project" ? config.projectConfigPath : config.globalConfigPath)}, then reload. /subagents doctor lists the invalid fields.`,
+      )
+    : refuse(
+        "agent_unknown",
+        withGuidance(`Unknown agent ${name}\n\nConfigured agents: ${available}.`, "Call agent_profiles to list them, or launch a profile instead."),
+      );
 };
 
 export const resolveProfileStart = Effect.fn("HostProfileResolution.resolveProfileStart")(function* (
@@ -330,7 +314,7 @@ export const resolveProfileStart = Effect.fn("HostProfileResolution.resolveProfi
     ? Routing.resolveProfileOverridePlan(definition.id, candidate, available)
     : Routing.resolveProfilePlan(definition.id, config, available, agent, rawInput.context);
   if (plan.kind === "failed") {
-    if (isForkFailureCode(plan.code)) return yield* forkFailure(plan.code, plan.message);
+    if (Arr.some(Routing.FORK_FAILURE_CODES, (code) => code === plan.code)) return yield* forkFailure(plan.code, plan.message);
     return yield* override ? modelOverrideUnavailable(route, override, plan.skippedCandidates) : invalidRequest(plan.code, plan.message);
   }
   // An override matching a route candidate keeps the remaining route for its next-candidate hint.

@@ -32,17 +32,14 @@ export interface WorkspaceRevised {
   readonly rebase?: WorkspaceRebase | undefined;
 }
 
-interface Succession {
-  readonly binding: Binding.WorkspaceBinding;
-  readonly revision: Binding.RevisionHold;
-}
+type Succession = Readonly<{ binding: Binding.WorkspaceBinding; revision: Binding.RevisionHold }>;
 
 // Pinning the mode keeps revision successors in this workspace after the session default changes.
-const bindingRequest = (request: StartSubagentRequest, handle: WorkspaceHandle, mode: WriterWorkspaceMode): StartSubagentRequest => ({
+const bindingRequest = (request: StartSubagentRequest, handle: WorkspaceHandle): StartSubagentRequest => ({
   ...request,
   cwd: handle.sourceCwd,
   workspace: undefined,
-  writerWorkspaceModeOverride: mode,
+  writerWorkspaceModeOverride: "worktree",
 });
 
 const launchFacts = (request: StartSubagentRequest): WorkspaceLaunch => ({
@@ -88,8 +85,6 @@ const heldRevision = ({ binding, revision }: Succession) => {
   const { state } = binding;
   return state.phase === "revising" && state.hold === revision ? state : undefined;
 };
-
-const holdsRevision = (succession: Succession) => heldRevision(succession) !== undefined;
 
 const releaseRevisionLocked = (succession: Succession) => {
   const current = heldRevision(succession);
@@ -206,7 +201,7 @@ export function workspaceLaunchOperations(context: Binding.WorkspaceControlConte
         let binding: Binding.WorkspaceBinding | undefined;
         const onAcquired = (handle: WorkspaceHandle) => {
           if (binding?.handle === handle) return;
-          binding = { handle, request: bindingRequest(request, handle, "worktree"), state: { phase: "creating", slot } };
+          binding = { handle, request: bindingRequest(request, handle), state: { phase: "creating", slot } };
           state.bindings.set(handle.workspaceId, binding);
         };
         const acquireHandle = Effect.gen(function* () {
@@ -254,7 +249,7 @@ export function workspaceLaunchOperations(context: Binding.WorkspaceControlConte
     const { binding } = held;
     const { workspaceId, ownerId } = binding.handle;
     yield* locked.gen(function* () {
-      if (!holdsRevision(held)) return yield* invalid("workspace_owner_unavailable", "The revision that requested this rebase no longer holds its workspace.");
+      if (!heldRevision(held)) return yield* invalid("workspace_owner_unavailable", "The revision that requested this rebase no longer holds its workspace.");
       // A rebase removes and rewrites the worker's files, like discard removes them.
       if (Binding.isTreeInUse(records, state.launchReservations, binding.handle.artifactRoot))
         return yield* invalid(
@@ -273,7 +268,7 @@ export function workspaceLaunchOperations(context: Binding.WorkspaceControlConte
   });
   const launchSuccessor = (held: Succession, start: WorkspaceStart): Effect.Effect<WorkspaceRevised, SubagentError> =>
     Effect.uninterruptibleMask((restore) => {
-      if (!holdsRevision(held) || held.revision.launched)
+      if (!heldRevision(held) || held.revision.launched)
         return Effect.fail(invalid("workspace_owner_unavailable", "The revision that requested this successor no longer holds its workspace."));
       held.revision.launched = true;
       return Effect.gen(function* () {
@@ -358,7 +353,7 @@ export function workspaceLaunchOperations(context: Binding.WorkspaceControlConte
                   const successor = binding.request
                     ? { ...binding.request, task: `${binding.request.task}\n\nParent revision request:\n${message}` }
                     : // An adopted workspace starts afresh with only this message as its task.
-                      resolved && { ...bindingRequest(resolved, binding.handle, "worktree"), task: message };
+                      resolved && { ...bindingRequest(resolved, binding.handle), task: message };
                   if (!successor) return yield* workspaceOwnerChanged();
                   const revision: Binding.RevisionHold = { successor, rebase: options.rebase === true, launched: false };
                   yield* checkLaunchLocked(revision.successor);

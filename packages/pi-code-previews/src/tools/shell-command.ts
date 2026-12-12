@@ -12,10 +12,7 @@ export function normalizeShellCommandWhitespace(command: string): string {
   return Fn.pipe(command, Str.replace(/\\\n/g, " "), Str.replace(/\s+/g, " "), Str.trim);
 }
 
-interface ShellScan {
-  readonly text: string;
-  readonly end: number;
-}
+type ShellScan = Readonly<{ text: string; end: number }>;
 
 function getLeadingShellWords(command: string): string[] {
   const words: string[] = [];

@@ -1,4 +1,3 @@
-import * as Fn from "effect/Function";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,30 +19,20 @@ export function writerSpawnPreparation({ withLock, writerLeases }: Pick<RunConte
     const stillAttached = locked.sync(attachedLocked);
     return Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const role = yield* locked.gen(function* () {
+        const state = yield* locked.gen(function* () {
           if (!attachedLocked() || record.view.state === "stopping" || record.view.state === "stopped") return yield* cancelled();
-          switch (pool.state) {
-            case "pending":
-              pool.claimPreparationLocked();
-              return "owner" as const;
-            case "preparing":
-              return "wait" as const;
-            case "held":
-              return "ready" as const;
-            case "failed":
-              return yield* pool.preparationError ?? cancelled();
-            case "releasing":
-            case "quarantined":
-              return yield* cancelled();
-          }
-          return Fn.absurd<never>(pool.state);
+          const current = pool.state;
+          if (current === "failed") return yield* pool.preparationError ?? cancelled();
+          if (current !== "pending" && current !== "preparing" && current !== "held") return yield* cancelled();
+          if (current === "pending") pool.claimPreparationLocked();
+          return current;
         });
-        if (role === "wait") {
+        if (state === "held") return undefined;
+        if (state === "preparing") {
           yield* restore(Deferred.await(pool.preparationSettled));
           if (!(yield* restore(stillAttached))) return yield* cancelled();
           return undefined;
         }
-        if (role === "ready") return undefined;
 
         let handedOff = false;
         const prepareOwner = Effect.gen(function* () {
@@ -60,9 +49,8 @@ export function writerSpawnPreparation({ withLock, writerLeases }: Pick<RunConte
             (ownedLease) => (!handedOff || pool.releaseAuthorized ? writerLeases.release(ownedLease).pipe(Effect.orDie) : Effect.void),
           ).pipe(Effect.provideService(Scope.Scope, pool.leaseScope));
           const attached = yield* locked.sync(() => {
-            if (record.writerPool !== pool || !pool.adoptLeaseLocked(lease)) return false;
-            handedOff = true;
-            return true;
+            handedOff = record.writerPool === pool && pool.adoptLeaseLocked(lease);
+            return handedOff;
           });
           if (!attached) return yield* cancelled();
           const marked = yield* writerLeases

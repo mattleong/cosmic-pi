@@ -8,16 +8,14 @@ import { MAX_OUTCOME_DIFFSTAT_FILES, type SubagentWorkspaceDiffStat } from "./mo
 import * as Binding from "./workspace-binding.ts";
 import type { workspaceReviewOperations } from "./workspace-review.ts";
 
-const outcomeFile = (file: WorkspaceDiffStatFile): SubagentWorkspaceDiffStat["files"][number] => ({
-  path: file.path,
-  addedLines: file.addedLines,
-  deletedLines: file.deletedLines,
-  ...(file.binary && { binary: true as const }),
-});
-
 const outcomeDiffStat = (files: ReadonlyArray<WorkspaceDiffStatFile>): SubagentWorkspaceDiffStat => ({
   ...diffStatTotals(files),
-  files: Arr.map(files.slice(0, MAX_OUTCOME_DIFFSTAT_FILES), outcomeFile),
+  files: Arr.map(files.slice(0, MAX_OUTCOME_DIFFSTAT_FILES), ({ path, addedLines, deletedLines, binary }) => ({
+    path,
+    addedLines,
+    deletedLines,
+    ...(binary && { binary: true as const }),
+  })),
 });
 
 /**

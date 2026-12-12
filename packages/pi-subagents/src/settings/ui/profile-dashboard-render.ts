@@ -15,16 +15,10 @@ import { countLabel } from "pi-cosmic-core/display";
  * A decision a pane keeps in view: `text` (styled, may hold line breaks) wraps in a band above the bottom border, or lines already fitted to it, such as a name
  * input that must not wrap; `hint` names its keys in the border, such as `Enter Delete · Esc Cancel`.
  */
-export interface DashboardPrompt {
-  readonly text: string | ReadonlyArray<string>;
-  readonly hint: string;
-}
+export type DashboardPrompt = Readonly<{ text: string | ReadonlyArray<string>; hint: string }>;
 
 /** The status row's content: a transient message, or the tab's standing context (`plain`). */
-export interface DashboardStatus {
-  readonly kind: Exclude<ManagerNoticeKind, "attention"> | "plain";
-  readonly text: string;
-}
+export type DashboardStatus = Readonly<{ kind: Exclude<ManagerNoticeKind, "attention"> | "plain"; text: string }>;
 
 type DashboardTab = "session" | "saved";
 

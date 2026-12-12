@@ -127,10 +127,7 @@ export type LaunchRouteSource = ProfileRouteSource | "override";
  * A per-launch model override: the only candidate a launch tries, with no fallback. Context and write intent still come from the profile, or the agent when one
  * is launched; fast mode is off.
  */
-export interface SubagentModelOverride {
-  readonly model: string;
-  readonly effort?: ProfileCandidateEffort | undefined;
-}
+export type SubagentModelOverride = Readonly<{ model: string; effort?: ProfileCandidateEffort | undefined }>;
 
 export const modelOverrideCandidate = (
   override: SubagentModelOverride,
@@ -159,12 +156,7 @@ export const skippedCandidateRoute = ({ model, effort }: SkippedCandidateRoute):
 
 export const skippedCandidateLabel = ({ model, effort }: SkippedCandidateRoute): string => `${model}:${effort}`;
 
-export interface SkippedProfileCandidate {
-  readonly candidateIndex?: number | undefined;
-  readonly candidate: SkippedCandidateRoute;
-  readonly code: string;
-  readonly reason: string;
-}
+export type SkippedProfileCandidate = Readonly<{ candidateIndex?: number | undefined; candidate: SkippedCandidateRoute; code: string; reason: string }>;
 
 /** The launch-time route, frozen so later edits never change what a run reports as its next candidate. */
 export interface ProfileRouteContinuation extends ProfileRoute {

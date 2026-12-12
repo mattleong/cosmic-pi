@@ -26,10 +26,7 @@ interface ProfileModelCatalogSnapshot {
   readonly scopedPiModels: ReadonlyArray<ProjectedPiModel>;
 }
 
-export interface ProfileModelRegistryRefreshResult {
-  readonly aborted: boolean;
-  readonly errors?: ReadonlyMap<string, Error> | undefined;
-}
+export type ProfileModelRegistryRefreshResult = Readonly<{ aborted: boolean; errors?: ReadonlyMap<string, Error> | undefined }>;
 
 export interface ProfileModelRegistry {
   readonly getAvailable: () => ReadonlyArray<Model<Api>>;
@@ -99,33 +96,20 @@ export interface CandidateModelPickerData {
   readonly warning?: string | undefined;
 }
 
-interface CandidateModelPickerInput {
-  readonly candidate: ProfileCandidate;
-  readonly piCatalog: ProfileModelCatalogSnapshot;
-  readonly parentSelector?: string | undefined;
-}
-
-const piModelOptions = ({ piCatalog, parentSelector }: CandidateModelPickerInput, models = piCatalog.piModels) =>
-  createPiModelOptions({ models, parentModel: parentSelector ? piCatalog.bySelector[parentSelector] : undefined });
+type CandidateModelPickerInput = Readonly<{ candidate: ProfileCandidate; piCatalog: ProfileModelCatalogSnapshot; parentSelector?: string | undefined }>;
 
 export const availableCandidateModel = (selector: string, catalog: ProfileModelCatalogSnapshot, parentSelector?: string) => {
   const resolved = selector === "parent" ? parentSelector : selector;
   return resolved ? catalog.bySelector[resolved] : undefined;
 };
 
-export function loadCandidateModelPicker(input: CandidateModelPickerInput): CandidateModelPickerData {
-  const candidate = input.candidate;
-  const snapshot = input.piCatalog;
-  const optionsFor = (models: ReadonlyArray<ProjectedPiModel>) => retainUnavailableCurrent(candidate.model, piModelOptions(input, models));
+export function loadCandidateModelPicker({ candidate, piCatalog: snapshot, parentSelector }: CandidateModelPickerInput): CandidateModelPickerData {
+  const parentModel = parentSelector ? snapshot.bySelector[parentSelector] : undefined;
+  const optionsFor = (models: ReadonlyArray<ProjectedPiModel>) => retainUnavailableCurrent(candidate.model, createPiModelOptions({ models, parentModel }));
   const choices = optionsFor(snapshot.piModels);
   const unsafeModels = Arr.filter(snapshot.piModels, (model) => !isSafeNativeModelSelector(modelSelector(model))).length;
-  const warnings = Arr.filter(
-    [
-      choices[0]?.available === false ? "The configured model is not available right now. Keep it unchanged or choose another model." : undefined,
-      unsafeModels > 0 ? `${unsafeModels} model${unsafeModels === 1 ? " was" : "s were"} left out because the model name could not be used safely.` : undefined,
-    ],
-    (warning) => warning !== undefined,
-  );
-  const base = { choices, scopedChoices: optionsFor(snapshot.scopedPiModels) };
-  return warnings.length > 0 ? { ...base, warning: Arr.join(warnings, " ") } : base;
+  const warnings: string[] = [];
+  if (choices[0]?.available === false) warnings.push("The configured model is not available right now. Keep it unchanged or choose another model.");
+  if (unsafeModels) warnings.push(`${unsafeModels} model${unsafeModels === 1 ? " was" : "s were"} left out because the model name could not be used safely.`);
+  return { choices, scopedChoices: optionsFor(snapshot.scopedPiModels), ...(warnings.length > 0 && { warning: Arr.join(warnings, " ") }) };
 }

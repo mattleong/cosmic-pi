@@ -8,9 +8,9 @@ import type { SessionHost, WriterWorkspaceMode } from "../config/schema.ts";
 import type { SubagentApplication } from "../layer.ts";
 import { SubagentProfileService } from "../profiles/service.ts";
 import { SubagentService } from "../run/service.ts";
-import { registerSubagentManagerCommand, type SubagentCommandActions } from "../settings/controller.ts";
+import { registerSubagentManagerCommand } from "../settings/controller.ts";
 
-interface CommandActivation {
+export interface CommandActivation {
   readonly ctx: ExtensionContext;
   readonly cwd: string;
   readonly agentDirectory: string;
@@ -29,12 +29,11 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
   const { run, current, isActive } = host;
   const withCurrentActivation = <A>(operation: (activation: CommandActivation) => Promise<A>): Promise<A> => {
     const activation = current();
-    return activation
-      ? operation(activation).then((result) => {
-          if (current() !== activation) throw new Error("Subagents session was replaced.");
-          return result;
-        })
-      : Promise.reject(new Error("Subagents are not active; run /reload and try again."));
+    if (!activation) return Promise.reject(new Error("Subagents are not active; run /reload and try again."));
+    return operation(activation).then((result) => {
+      if (current() !== activation) throw new Error("Subagents session was replaced.");
+      return result;
+    });
   };
 
   const runCurrent = <A, E>(effect: Effect.Effect<A, E, SubagentApplication>): Promise<A> => withCurrentActivation(() => run(effect));
@@ -68,16 +67,14 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
           const service = yield* SubagentService;
           const profiles = yield* SubagentProfileService;
           const save = store.patchWriterWorkspace(cwd, agentDirectory, { ...target, ...patch });
+          const mode = patch.writerWorkspaceMode;
           // The session's base configuration keeps the new default across /tree.
-          yield* service.setWriterWorkspaceMode(
-            patch.writerWorkspaceMode,
-            save.pipe(Effect.andThen(profiles.recordWriterWorkspaceMode(patch.writerWorkspaceMode))),
-          );
+          yield* service.setWriterWorkspaceMode(mode, save.pipe(Effect.andThen(profiles.recordWriterWorkspaceMode(mode))));
         }),
       );
     });
 
-  const managerActions: SubagentCommandActions = {
+  registerSubagentManagerCommand(pi, {
     captureAuthority: host.captureAuthority,
     openActivity: (signal) => {
       const activation = current();
@@ -151,6 +148,5 @@ export function registerApplicationCommands(pi: ExtensionAPI, host: ApplicationC
     replaceSessionProfiles: (patch) => runCurrent(SubagentProfileService.use((profiles) => profiles.replaceSessionProfiles(patch))),
     patchSessionNesting: (patch) => run(SubagentProfileService.use((profiles) => profiles.patchSessionNesting(patch))).then(() => undefined),
     patchSessionDelegation: (patch) => run(SubagentProfileService.use((profiles) => profiles.patchSessionDelegation(patch))).then(() => undefined),
-  };
-  registerSubagentManagerCommand(pi, managerActions);
+  });
 }

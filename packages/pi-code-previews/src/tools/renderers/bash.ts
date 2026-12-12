@@ -3,7 +3,8 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Container, Text, type Component } from "@earendil-works/pi-tui";
+import { stack } from "./shared/components";
+import { Text, type Component } from "@earendil-works/pi-tui";
 import { countLabel } from "pi-cosmic-core/display";
 import { renderExpansionAffordance, toolRunningLine } from "pi-cosmic-ui/tool";
 import { trimSingleTrailingNewline } from "../../preview/format";
@@ -71,10 +72,7 @@ export function bashPreviewRenderers(): PreviewRenderers {
       const [first = "", ...rest] = renderHighlightedText(command || "…", "bash", theme, renderContext.invalidate);
       const rows = [`${renderCodePreviewToolTitle("bash", theme)} ${first}`, ...rest];
       const lines = Arr.map(rows, (line, index) => (index === rows.length - 1 ? `${line}${timeout}` : line));
-      const heading = new Container();
-      heading.addChild(commandHeading(lines));
-      heading.addChild(previewIssuesSlot(renderContext));
-      return heading;
+      return stack(commandHeading(lines), previewIssuesSlot(renderContext));
     },
 
     renderResult: (result, { expanded, isPartial }, theme, renderContext) => {

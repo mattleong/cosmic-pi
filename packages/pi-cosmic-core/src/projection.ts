@@ -24,10 +24,7 @@ const isProjectionError = Schema.is(ProjectionError);
 const projectionError = (path: string, message: string) => ProjectionError.make({ path, message });
 
 /** A snapshot location, formatted only when a check fails. */
-interface SnapshotPath {
-  readonly parent: SnapshotPath | undefined;
-  readonly key: string | number;
-}
+type SnapshotPath = Readonly<{ parent: SnapshotPath | undefined; key: string | number }>;
 
 const rootPath: SnapshotPath = { parent: undefined, key: "$" };
 

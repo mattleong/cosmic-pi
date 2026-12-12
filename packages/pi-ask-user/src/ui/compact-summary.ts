@@ -1,6 +1,5 @@
 import type { CompactIssue, CompactOutcome, CompactSummary, CompactSummaryProvider } from "pi-code-previews";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { countLabel } from "pi-cosmic-core/display";
 import * as Projection from "./tool-render-projection.ts";
 import type { QuestionnaireArgs } from "./tool-body.ts";
@@ -30,21 +29,6 @@ function presentationSummary(presentation: PendingPresentation | undefined): Par
 type CollapsedStyle = "compact" | "preview";
 
 /**
- * The heading's answer facts: a lone short answer itself, which says the questions were answered however the glyph reads, else how many answers expansion shows
- * (`2 answers`).
- */
-function answerFacts(args: QuestionnaireArgs, answers: readonly Projection.ReplayedAnswer[]): Pick<CompactSummary, "counters" | "subjectState"> {
-  const questions = Projection.decodeCompactChoices(args)?.questions ?? [];
-  // A result's labels are trustworthy only if the call offered them.
-  const value = Projection.headingAnswer(answers, ({ key, labels }) => {
-    const choices = findOrUndefined(questions, (question) => question.key === key)?.choices;
-    return choices && Arr.every(labels, (label) => Arr.some(choices, (choice) => choice.label === label)) ? labels : undefined;
-  });
-  // An answer is a fact about the questions, so it stays even where it is a word the glyph says.
-  return value === undefined ? { counters: [countLabel(answers.length, "answer")] } : { counters: [value], subjectState: true };
-}
-
-/**
  * A listing's counter: each state's count where the questionnaires' states differ, else the total, unless their one state still needs something (`1 needs your
  * input`, `2 failed`).
  */
@@ -72,7 +56,7 @@ function issuesFor(rows: readonly Projection.ReplayedSnapshot[], states: readonl
   const count = (target: Projection.QuestionnaireState) => Arr.filter(states, (state) => state === target).length;
   const failed = count("failed");
   const hidden = count("hidden");
-  const undelivered = Arr.filter(states, (state, index) => rows[index]?.delivery === "failed" && (state === "answered" || state === "cancelled"));
+  const undelivered = Arr.filter(rows, ({ delivery, state }) => delivery === "failed" && (state === "answered" || state === "cancelled"));
   // A status only reports failures as facts. A single failure under ✗ says what it left undone.
   if (!inspecting && failed)
     issues.push({
@@ -87,7 +71,7 @@ function issuesFor(rows: readonly Projection.ReplayedSnapshot[], states: readonl
       message:
         undelivered.length > 1
           ? `Automatic delivery failed for ${undelivered.length} saved questionnaire results`
-          : undelivered[0] === "answered"
+          : undelivered[0]?.state === "answered"
             ? "Answers were saved, but automatic delivery failed"
             : "The cancellation was saved, but automatic delivery failed",
       detail: "The saved result stays available to the agent.",
@@ -118,7 +102,8 @@ const summaryFor =
     // A preview body shows the answers. Compact rows hide them unless the heading
     // itself carries the lone answer, leaving only the questions to reveal.
     const answered = (answers: readonly Projection.ReplayedAnswer[]) => {
-      const facts = answerFacts(args, answers);
+      const choices = Projection.decodeCompactChoices(args)?.questions ?? [];
+      const facts = Projection.answerFacts(answers.length, Projection.headingAnswer(answers, choices));
       return { ...facts, expandLabel: style === "compact" && !facts.subjectState ? "answers" : expandLabel };
     };
     const failed = context.isError ? { ...base, outcome: "error" as const } : undefined;
@@ -128,18 +113,16 @@ const summaryFor =
       if (failed || !outcome?.answers.length) return failed;
       return { ...identity, ...answered(outcome.answers), outcome: "success" };
     }
-    const rows = Projection.decodeAsyncRows(result?.details);
-    const states = Projection.questionnaireStates(rows);
+    const { rows, states, only } = Projection.asyncView(result?.details);
     if (!rows || !states || (failed && (!states.length || Arr.some(states, (state) => state !== "cancelled")))) return failed;
     const inspecting = control?.action === "status";
-    const list = rows.length !== 1 || (inspecting && control.requestId === undefined);
+    const list = !only || (inspecting && control.requestId === undefined);
     const issues = issuesFor(rows, states, list, inspecting);
     const summary = { ...base, outcome: rowsOutcome(states, inspecting), ...(issues.length > 0 && { issues }) };
     const [state] = states;
     if (list || !state) return { ...summary, counters: listCounters(states), expandLabel: rows.length > 0 && "questionnaires" };
-    const [only] = rows;
-    if (control) summary.subject = Projection.storedTitlesLabel(only?.titles) ?? "";
-    if (only?.outcome?.outcome === "submitted") return { ...summary, ...answered(only.outcome.answers) };
+    if (control) summary.subject = Projection.storedTitlesLabel(only.titles) ?? "";
+    if (only.outcome?.outcome === "submitted") return { ...summary, ...answered(only.outcome.answers) };
     const ended = state === "cancelled" || state === "failed";
     if (ended && !inspecting) return summary;
     return { ...summary, counters: Projection.stateWords(state), ...(ended && { subjectState: true }) };

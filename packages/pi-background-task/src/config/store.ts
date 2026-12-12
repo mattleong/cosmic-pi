@@ -32,10 +32,7 @@ const store = makeScopedConfigStore({
   resolve: (metadata, project, global) => ({ ...metadata, config: normalizeConfig({ ...global, ...project }) }),
 });
 
-export interface BackgroundTaskSettingsLocation {
-  readonly cwd: string;
-  readonly scope: "global" | "project";
-}
+export type BackgroundTaskSettingsLocation = Readonly<{ cwd: string; scope: "global" | "project" }>;
 
 export interface BackgroundTaskSettingsFilesContract {
   readonly read: (location: BackgroundTaskSettingsLocation) => Effect.Effect<Partial<BackgroundTaskConfig>, BackgroundTaskConfigError>;

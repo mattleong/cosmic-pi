@@ -62,16 +62,10 @@ export const sanitizeStreamDiagnostic = (value: string, limit: number): string =
 export const sanitizeOutputText = (value: string, limit: number): string => clipText(stripTerminalControls(value), limit);
 
 /** The size of output text before the archive cap cut it. */
-export interface OriginalTextSize {
-  readonly chars: number;
-  readonly lines: number;
-}
+export type OriginalTextSize = Readonly<{ chars: number; lines: number }>;
 
 /** Sanitized output text within the archive cap, with its original size when that cap cut it. */
-interface BoundedOutputText {
-  readonly text: string;
-  readonly originalSize?: OriginalTextSize | undefined;
-}
+type BoundedOutputText = Readonly<{ text: string; originalSize?: OriginalTextSize | undefined }>;
 
 /** Assistant output as a run retains it: the in-memory text and, when that was cut, its fuller copy. */
 export interface CapturedOutputText {

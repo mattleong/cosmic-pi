@@ -59,8 +59,11 @@ export class TerminalTextNormalizer {
       if (control > index) parts.push(this.kept(Fn.pipe(text, Str.slice(index, control))));
       if (control < text.length) {
         const code = codeAt(text, control);
-        if (code === CARRIAGE_RETURN) this.carriageReturn(parts);
-        else this.introduce(code);
+        if (code !== CARRIAGE_RETURN) this.introduce(code);
+        else if (this.line === "middle") {
+          parts.push("\n");
+          this.line = "carriage";
+        }
       }
       index = control + 1;
     }
@@ -74,12 +77,6 @@ export class TerminalTextNormalizer {
     const kept = completesBreak ? Fn.pipe(text, Str.slice(1)) : text;
     if (kept) this.line = codeAt(kept, kept.length - 1) === NEWLINE ? "start" : "middle";
     return kept;
-  }
-
-  private carriageReturn(parts: string[]): void {
-    if (this.line !== "middle") return;
-    parts.push("\n");
-    this.line = "carriage";
   }
 
   /**
@@ -106,69 +103,37 @@ export class TerminalTextNormalizer {
   /** Advances an open sequence; returns true when the character must be read again as text. */
   private consume(code: number): boolean {
     this.pending += 1;
-    if (this.pending > MAX_PENDING_SEQUENCE_CHARS) {
+    const expired = this.pending > MAX_PENDING_SEQUENCE_CHARS;
+    if (expired || code === CANCEL || code === SUBSTITUTE) {
       this.reset();
-      return true;
+      return expired;
     }
-    if (code === CANCEL || code === SUBSTITUTE) {
-      this.reset();
-      return false;
-    }
-    if (this.mode === "escape") return this.escape(code);
-    if (this.mode === "escape-intermediate") return this.escapeIntermediate(code);
-    if (this.mode === "csi") return this.controlSequence(code);
     if (this.mode === "string") {
       if (code === BELL || code === C1_STRING_TERMINATOR) this.reset();
       else if (code === ESCAPE) this.mode = "string-escape";
       return false;
     }
-    if (this.mode === "string-escape" && code === 0x5c) {
-      this.reset();
-      return false;
+    if (this.mode === "string-escape") {
+      if (code === 0x5c) {
+        this.reset();
+        return false;
+      }
+      // Any other escape inside a string ends the string and starts a new sequence.
+      this.introduce(ESCAPE);
+      return true;
     }
-    // Any other escape inside a string ends the string and starts a new sequence.
-    this.pending = 1;
-    this.mode = "escape";
-    return true;
-  }
-
-  private escape(code: number): boolean {
-    if (code === 0x5b) this.mode = "csi";
-    else if (ESCAPE_STRING_INTRODUCERS.has(code)) this.mode = "string";
-    else if (code === ESCAPE) this.pending = 1;
-    else if (code >= 0x20 && code <= 0x2f) this.mode = "escape-intermediate";
-    else {
+    if (code === ESCAPE) this.introduce(code);
+    else if (this.mode === "escape" && code === 0x5b) this.mode = "csi";
+    else if (this.mode === "escape" && ESCAPE_STRING_INTRODUCERS.has(code)) this.mode = "string";
+    else if (code < 0x20 || code > 0x7e) {
+      // A control or non-ASCII character cannot continue the sequence; read it as text.
       this.reset();
-      return code < 0x30 || code > 0x7e;
-    }
+      return true;
+    } else if (this.mode === "csi") {
+      // Parameter and intermediate bytes continue a CSI up to its final byte.
+      if (code >= 0x40) this.reset();
+    } else if (code < 0x30) this.mode = "escape-intermediate";
+    else this.reset();
     return false;
-  }
-
-  private escapeIntermediate(code: number): boolean {
-    if (code >= 0x20 && code <= 0x2f) return false;
-    if (code === ESCAPE) {
-      this.pending = 1;
-      this.mode = "escape";
-      return false;
-    }
-    this.reset();
-    return code < 0x30 || code > 0x7e;
-  }
-
-  private controlSequence(code: number): boolean {
-    if (code >= 0x40 && code <= 0x7e) {
-      this.reset();
-      return false;
-    }
-    // Parameter and intermediate characters.
-    if (code >= 0x20 && code <= 0x3f) return false;
-    if (code === ESCAPE) {
-      this.pending = 1;
-      this.mode = "escape";
-      return false;
-    }
-    // A control or non-ASCII character cannot continue the sequence; read it as text.
-    this.reset();
-    return true;
   }
 }

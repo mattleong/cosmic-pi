@@ -1,6 +1,5 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { codeUnitAt, indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
@@ -20,19 +19,17 @@ export interface OutputMatch {
   readonly line: string;
 }
 
-interface Found {
-  readonly index: number;
-  readonly text: string;
-}
+type Found = Readonly<{ index: number; text: string }>;
 
 /** The alternative that starts earliest in `text`, the first listed on a tie. */
-const earliest = (text: string, alternatives: ReadonlyArray<string>): Found | undefined =>
-  Arr.reduce(alternatives, undefined, (best: Found | undefined, alternative) =>
-    Option.match(Fn.pipe(text, Str.indexOf(alternative)), {
-      onNone: () => best,
-      onSome: (index) => (best === undefined || index < best.index ? { index, text: alternative } : best),
-    }),
-  );
+const earliest = (text: string, alternatives: ReadonlyArray<string>): Found | undefined => {
+  let best: Found | undefined;
+  for (const alternative of alternatives) {
+    const index = indexOfFrom(text, alternative, 0);
+    if (index >= 0 && (!best || index < best.index)) best = { index, text: alternative };
+  }
+  return best;
+};
 
 /**
  * The line of `text` holding `found` as one display line, at most `maxMatchedLineChars`, keeping the match in view when the line is longer. `clipped` means
@@ -109,42 +106,31 @@ export class OutputMatcher {
   /** Scans a slice read after `afterCursor`. */
   match(slice: BackgroundLogSlice): OutputMatch | undefined {
     if (this.alternatives.length === 0) return undefined;
-    this.countSkipped(slice);
+    const skipped = skippedWithin(slice);
+    if (skipped) {
+      this.skippedBytes += Math.max(0, skipped.bytes - this.ignoredGapBytes);
+      this.skippedAtLeast ||= skipped.atLeast === true;
+    }
+    this.ignoredGapBytes = 0;
     if (slice.earliestAvailableCursor > this.scannedCursor) this.reset();
-    let match: OutputMatch | undefined;
+    this.scannedCursor = Math.max(this.scannedCursor, slice.nextCursor);
     for (const event of slice.events) {
       if (event.droppedBefore) this.reset();
       const candidate = this.recent[event.stream] + event.text;
       const found = earliest(candidate, this.alternatives);
-      if (found) {
-        const line = matchedLine(candidate, found, this.clipped[event.stream]);
-        match = { cursor: event.cursor, text: found.text, line };
-        break;
-      }
+      if (found) return { cursor: event.cursor, text: found.text, line: matchedLine(candidate, found, this.clipped[event.stream]) };
       const cut = candidate.length - this.kept;
       if (cut > 0) {
         this.clipped[event.stream] = codeUnitAt(candidate, cut - 1) !== NEWLINE;
         this.recent[event.stream] = Fn.pipe(candidate, Str.slice(cut));
       } else this.recent[event.stream] = candidate;
     }
-    this.scannedCursor = Math.max(this.scannedCursor, slice.nextCursor);
-    return match;
-  }
-
-  private countSkipped(slice: BackgroundLogSlice): void {
-    const skipped = skippedWithin(slice);
-    const ignored = this.ignoredGapBytes;
-    this.ignoredGapBytes = 0;
-    if (!skipped) return;
-    this.skippedBytes += Math.max(0, skipped.bytes - ignored);
-    this.skippedAtLeast ||= skipped.atLeast === true;
+    return undefined;
   }
 
   // Output was lost, so no stream's next text is known to start a line.
   private reset(): void {
-    this.recent.stdout = "";
-    this.recent.stderr = "";
-    this.clipped.stdout = true;
-    this.clipped.stderr = true;
+    this.recent.stdout = this.recent.stderr = "";
+    this.clipped.stdout = this.clipped.stderr = true;
   }
 }

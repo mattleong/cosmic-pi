@@ -104,15 +104,14 @@ function workspaceControlOperations(context: Binding.WorkspaceControlContext, pu
         ? yield* service.listAll.pipe(Effect.mapError(Binding.mapWorkspaceError), Effect.flatMap(sourceRecords))
         : { records: yield* service.list({ ownerId: ownerFor(caller) }).pipe(Effect.mapError(Binding.mapWorkspaceError)), unavailable: [] };
     return yield* locked.sync(() => {
-      const orphans = new Map(
-        caller === SUBAGENT_ROOT_RUN_ID
-          ? Arr.flatMap(listing.records, (record) => {
-              const { workspaceId } = record.handle;
-              const disposition = state.bindings.has(workspaceId) ? undefined : orphanDisposition(record, listing);
-              return disposition ? [[workspaceId, disposition] as const] : [];
-            })
-          : [],
-      );
+      const orphans = new Map<string, OrphanDisposition>();
+      if (caller === SUBAGENT_ROOT_RUN_ID) {
+        for (const record of listing.records) {
+          const { workspaceId } = record.handle;
+          const disposition = state.bindings.has(workspaceId) ? undefined : orphanDisposition(record, listing);
+          if (disposition) orphans.set(workspaceId, disposition);
+        }
+      }
       return { ...listing, records: Arr.map(listing.records, currentRecord), ...(orphans.size > 0 && { orphans }) };
     });
   });

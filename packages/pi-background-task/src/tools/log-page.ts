@@ -54,10 +54,7 @@ const lineAlignedSuffix = (text: string, maxBytes: number): string => {
   return newline < 0 || newline === suffix.length - 1 ? suffix : Fn.pipe(suffix, Str.slice(newline + 1));
 };
 
-export interface LogPageBudget {
-  readonly maxBytes: number;
-  readonly maxLines: number;
-}
+export type LogPageBudget = Readonly<{ maxBytes: number; maxLines: number }>;
 
 /** Retained output a page leaves out, and the afterCursor that reads it. */
 export interface LogPageOmission {

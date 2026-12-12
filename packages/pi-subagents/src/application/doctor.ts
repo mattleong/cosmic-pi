@@ -29,11 +29,7 @@ import { homeDisplayPath } from "../ui/display-path.ts";
 
 type DoctorStatus = "ok" | "warning" | "failed";
 
-export interface DoctorCheck {
-  readonly label: string;
-  readonly status: DoctorStatus;
-  readonly detail: string;
-}
+export type DoctorCheck = Readonly<{ label: string; status: DoctorStatus; detail: string }>;
 
 interface DoctorInput {
   readonly pi: ExtensionAPI;
@@ -63,11 +59,7 @@ const attemptKey = (attempt: ProfileCandidateAttempt): string => Arr.join([attem
 
 const ROUTE_PROBE_CONCURRENCY = 4;
 
-interface RouteCheck {
-  readonly label: string;
-  readonly plan: ProfileResolution;
-  readonly prefix: string;
-}
+type RouteCheck = Readonly<{ label: string; plan: ProfileResolution; prefix: string }>;
 
 /**
  * A route Pi has no model for because none of its candidates is known or signed in: each model, then how to sign in to its provider, such as `run /login

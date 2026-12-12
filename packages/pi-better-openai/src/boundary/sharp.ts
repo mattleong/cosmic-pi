@@ -32,10 +32,7 @@ const unavailableError = () =>
  * One decoder runs at a time; later calls wait interruptibly for the permit. A decoder whose cleanup was unconfirmed disables decoding, because its child may
  * still hold resources. Production adapters share one process-wide admission.
  */
-export interface SharpAdmission {
-  readonly permit: Semaphore.Semaphore;
-  readonly disabled: MutableRef.MutableRef<boolean>;
-}
+export type SharpAdmission = Readonly<{ permit: Semaphore.Semaphore; disabled: MutableRef.MutableRef<boolean> }>;
 
 export const createSharpAdmission = (): SharpAdmission => ({ permit: Semaphore.makeUnsafe(1), disabled: MutableRef.make(false) });
 

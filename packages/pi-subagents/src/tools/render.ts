@@ -20,7 +20,7 @@ import { rejectedFailureText } from "./failure-details.ts";
 import { boundToolOutput } from "./format.ts";
 import { renderCompactResultComponent, renderProfileRoutesComponent } from "./render-management.ts";
 import { formatAwaitCounters, renderAwaitProgressComponent, type AwaitHeading } from "./render-await.ts";
-import { previewHeading, textResultBody, type RowResultRenderer } from "./render-preview.ts";
+import { expandedList, previewHeading, textResultBody, type RowResultRenderer } from "./render-preview.ts";
 import { cardBlockLines, cardFactLines } from "./render-run-cards.ts";
 import { expandedFactDetails, factRowLines, indentedBody } from "../ui/agent-text.ts";
 import { aggregateUsage } from "../ui/metrics.ts";
@@ -55,17 +55,15 @@ export const renderSubagentInputContent = (args: typeof CallArgumentsSchema.Type
   return new Text(theme.fg("toolOutput", Preview.escapeControlChars(Arr.join(lines, "\n"))), 0, 0);
 };
 
-const WORKSPACE_ARGUMENT_LABELS = new Map([
+const WORKSPACE_IDS = [
   ["workspaceId", "worktree"],
   ["revisionId", "revision"],
   ["preparationId", "preparation"],
-]);
+] as const;
+const WORKSPACE_ARGUMENT_LABELS: ReadonlyMap<string, string> = new Map(WORKSPACE_IDS);
 
 /** Run names a result resolved, by ID, and whether its drawn body names every one of them. */
-interface ResolvedRuns {
-  readonly names: ReadonlyMap<string, string>;
-  readonly shown: boolean;
-}
+type ResolvedRuns = Readonly<{ names: ReadonlyMap<string, string>; shown: boolean }>;
 
 /**
  * What a row's latest result leaves on the row's shared renderer state for the requested line drawn beside it. Each result replaces it, so a failure or an
@@ -182,18 +180,8 @@ const renderAwaitResult = (details: SubagentAwaitDetails, expanded: boolean, the
     });
   const total = details.cards.length > 1 ? aggregateUsage(details.cards) : undefined;
   // The wait's totals, then its runs as one labelled list, then each run's technical facts.
-  return Preview.expandedBody(
-    indentedBody(
-      theme,
-      renderComponent((width) => counterRows(Math.max(1, width))),
-    ),
-    Preview.expandedSection(
-      theme,
-      Arr.every(targets, (card) => card.state === "completed") ? (targets.length === 1 ? "Report" : "Reports") : "Subagents",
-      renderComponent((width) => blockRows(Math.max(1, width))),
-    ),
-    expandedFactDetails(theme, [...(total ? [`Total: ${total}`] : []), ...Arr.flatMap(details.cards, cardFactLines)]),
-  );
+  const label = Arr.every(targets, (card) => card.state === "completed") ? (targets.length === 1 ? "Report" : "Reports") : "Subagents";
+  return expandedList(theme, label, blockRows, [...(total ? [`Total: ${total}`] : []), ...Arr.flatMap(details.cards, cardFactLines)], counterRows);
 };
 
 const COLLAPSED_TEXT_LINES = 11;
@@ -214,6 +202,8 @@ const workspaceSpanText = (receipt: WorkspaceToolDetails, content: ToolTextConte
 };
 
 interface WorkspaceView {
+  /** The exact IDs named in these facts, omitted from the requested line only when shown. */
+  readonly ids: ReadonlyMap<string, string>;
   /** A review's diff page or an apply's changed files: what the user reads. */
   readonly body?: string | undefined;
   /** IDs, paths, and listed worktrees for the expanded details. */
@@ -240,13 +230,19 @@ const workspaceView = (receipt: WorkspaceToolDetails, content: ToolTextContent):
   const marked = Str.trim(span) ? span : undefined;
   if (receipt.operation === "prepare" && !receipt.preparedCwd && !marked) return undefined;
   const shownBody = receipt.operation === "review" || receipt.operation === "apply";
+  const ids = new Map<string, string>();
+  const identity = Arr.flatMap(WORKSPACE_IDS, ([key, label]) => {
+    const id = receipt[key];
+    if (id === undefined) return [];
+    ids.set(key, id);
+    return [`${Str.capitalize(label)} ${id}`];
+  });
   return {
+    ids,
     ...(shownBody && marked && { body: marked }),
     facts: Arr.filter(
       [
-        receipt.workspaceId && `Worktree ${receipt.workspaceId}`,
-        receipt.revisionId && `Revision ${receipt.revisionId}`,
-        receipt.preparationId && `Preparation ${receipt.preparationId}`,
+        ...identity,
         receipt.preparedCwd ? `Test cwd: ${homeDisplayPath(receipt.preparedCwd)}` : receipt.operation === "prepare" ? marked : undefined,
         receipt.successorRunId && `Revised by run ${receipt.successorRunId}`,
         ...Arr.map(receipt.entries ?? [], listEntryFact),
@@ -254,20 +250,6 @@ const workspaceView = (receipt: WorkspaceToolDetails, content: ToolTextContent):
       isTextFragment,
     ),
   };
-};
-
-/**
- * Records on the row the worktree, revision, and preparation IDs a shown receipt's Details name, so the requested line beside it leaves them out. A result that
- * isn't shown, such as a failure, names none.
- */
-const rememberWorkspaceIds = (row: RequestedRowState, receipt?: WorkspaceToolDetails) => {
-  const ids = new Map<string, string>();
-  if (receipt)
-    for (const key of ["workspaceId", "revisionId", "preparationId"] as const) {
-      const id = receipt[key];
-      if (id !== undefined) ids.set(key, id);
-    }
-  row.piSubagentsShownWorkspaceIds = receipt ? ids : undefined;
 };
 
 /** A receipt's body and technical facts at the heading's column; a review labels its diff. */
@@ -330,7 +312,8 @@ export const renderSubagentResult = (
   rememberRunNames(state, details, shown && (isPartial ? !panelOwnsLiveHierarchy : !carried));
   const workspace = shown && !carried && (!isError || compactBody) ? decodeWorkspaceToolDetails(result.details) : undefined;
   const view = workspace && workspaceView(workspace, result.content);
-  rememberWorkspaceIds(state, !isError && view ? workspace : undefined);
+  // A failure or an undecodable result clears any earlier IDs.
+  state.piSubagentsShownWorkspaceIds = isError ? undefined : view?.ids;
   if (!shown) return renderTextFallback(result, isPartial, true, theme);
   if (carried) return new Container();
   if (workspace) return renderWorkspace(workspace, view, result, theme, row, expanded, compactBody);

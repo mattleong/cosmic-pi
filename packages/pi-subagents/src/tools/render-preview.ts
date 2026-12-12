@@ -8,7 +8,7 @@ import type { TSchema } from "typebox";
 import * as Preview from "pi-code-previews";
 import { composeToolComponent, renderExpansionAffordance, renderToolHeader, toolRunningLine, type ToolHeader } from "pi-cosmic-ui/tool";
 import { countLabel } from "pi-cosmic-core/display";
-import { COLLAPSED_AGENT_TEXT_ROWS, agentTextLines } from "../ui/agent-text.ts";
+import { COLLAPSED_AGENT_TEXT_ROWS, agentTextLines, expandedFactDetails, indentedBody } from "../ui/agent-text.ts";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 
 /**
@@ -35,16 +35,21 @@ export const listingRows = <T>(
   };
 };
 
+type ListingRows = (width: number) => string[];
+const listBody = (lines: ListingRows) => composeToolComponent((width) => lines(Math.max(1, width)));
+
+/** A labelled list of glyph-led rows, then each run's technical facts. A wait's totals precede its list. */
+export const expandedList = (theme: Theme, label: string, rows: ListingRows | undefined, facts: readonly string[], totals?: ListingRows) =>
+  Preview.expandedBody(
+    totals && indentedBody(theme, listBody(totals)),
+    rows && Preview.expandedSection(theme, label, listBody(rows)),
+    expandedFactDetails(theme, facts),
+  );
+
 type ExpandedContent<State> = NonNullable<Preview.CodePreviewShellOptions<unknown, unknown, State>["expandedContent"]>;
 export type RowResultRenderer<State> = NonNullable<ExpandedContent<State>["renderResult"]>;
 
-interface PreviewRenderContext {
-  readonly state: unknown;
-  readonly expanded: boolean;
-  readonly executionStarted: boolean;
-  readonly isPartial: boolean;
-  readonly isError: boolean;
-}
+type PreviewRenderContext = Readonly<{ state: unknown; expanded: boolean; executionStarted: boolean; isPartial: boolean; isError: boolean }>;
 
 type RenderCall<Params extends TSchema, State> = NonNullable<ToolDefinition<Params, unknown, State>["renderCall"]>;
 
@@ -106,12 +111,10 @@ export const textResultBody = (
 ): Component => {
   if (!text) return new Container();
   if (state.isError) return state.expanded ? errorSection(theme, text, state.args) : new Container();
+  // Expanded, the text indents beneath the heading like every expanded body.
+  if (state.expanded) return indentedBody(theme, new Text(theme.fg("toolOutput", text), 0, 0));
   const lines = Str.split(text, "\n");
-  if (state.expanded || lines.length <= collapsedLines + 1) {
-    const body = new Text(theme.fg("toolOutput", text), 0, 0);
-    // Expanded, the text indents beneath the heading like every expanded body.
-    return state.expanded ? Preview.expandedSection(theme, undefined, body) : body;
-  }
+  if (lines.length <= collapsedLines + 1) return new Text(theme.fg("toolOutput", text), 0, 0);
   return new Text(
     Arr.join(
       [

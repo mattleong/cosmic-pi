@@ -79,11 +79,7 @@ export const askSessionQuestionnaire = (
 
 const encodeQuestions = Schema.encodeSync(Questions.QuestionnaireRequestSchema);
 
-interface QuestionnaireAskerRun {
-  readonly id: string;
-  readonly name: string;
-  readonly state: string;
-}
+type QuestionnaireAskerRun = Readonly<{ id: string; name: string; state: string }>;
 
 /**
  * The run an `askedBy` names: by its ID, or by a name only one run carries. Among namesakes, the one waiting on its parent is the one whose question the parent

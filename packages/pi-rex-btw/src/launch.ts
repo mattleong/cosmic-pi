@@ -27,10 +27,7 @@ const decodeParentReference = decodeUnknownOrUndefined(ParentReferenceSchema);
 
 export type ParentReference = typeof ParentReferenceSchema.Type;
 
-export interface ChildModel {
-  readonly provider: string;
-  readonly id: string;
-}
+export type ChildModel = Readonly<{ provider: string; id: string }>;
 
 export interface ChildLaunch {
   /** This package, loaded explicitly so the child understands the parent markers. */

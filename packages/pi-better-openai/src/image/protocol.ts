@@ -15,12 +15,16 @@ const ImageGenerationItemSchema = Schema.Struct({
   result: OptionalText,
   b64_json: OptionalText,
 });
-const TypedEvent = Schema.Struct({ type: Schema.String });
-const OutputItemDoneSchema = Schema.Struct({ item: Schema.Unknown });
-const PartialEventSchema = Schema.Struct({ type: Schema.optional(Schema.String), partial_image_b64: OptionalText, b64_json: OptionalText });
-const FailedEventSchema = Schema.Struct({ response: Schema.Struct({ error: Schema.optional(Schema.NullOr(Schema.Struct({ message: OptionalText }))) }) });
-const ProviderErrorEventSchema = Schema.Struct({ message: OptionalText });
-const EventDiscriminantSchema = Schema.Struct({ type: Schema.optional(Schema.String) });
+const decodeTyped = Schema.decodeUnknownEffect(Schema.Struct({ type: Schema.String }));
+const decodeItem = Schema.decodeUnknownEffect(Schema.Struct({ item: Schema.Unknown }));
+const decodePartial = Schema.decodeUnknownEffect(
+  Schema.Struct({ type: Schema.optional(Schema.String), partial_image_b64: OptionalText, b64_json: OptionalText }),
+);
+const ProviderError = Schema.Struct({ message: OptionalText });
+const decodeFailure = Schema.decodeUnknownEffect(Schema.Struct({ response: Schema.Struct({ error: Schema.optional(Schema.NullOr(ProviderError)) }) }));
+const decodeError = Schema.decodeUnknownEffect(ProviderError);
+const decodeType = Schema.decodeUnknownEffect(Schema.Struct({ type: Schema.optional(Schema.String) }));
+const decodeImage = Schema.decodeUnknownEffect(ImageGenerationItemSchema);
 
 type ImageGenerationItem = typeof ImageGenerationItemSchema.Type;
 
@@ -52,26 +56,20 @@ const normalizeImageItem = (item: ImageGenerationItem, fallbackId: string): Imag
 };
 
 export const decodeImageStreamEvent = Effect.fn("OpenAIImageProtocol.decodeEvent")(function* (value: Schema.Json, fallbackId: string) {
-  const { type } = yield* Schema.decodeUnknownEffect(EventDiscriminantSchema)(value);
+  const { type } = yield* decodeType(value);
   if (type === "response.output_item.done" || type === "image_generation_call") {
     const nested = type === "response.output_item.done";
-    const raw = nested ? (yield* Schema.decodeUnknownEffect(OutputItemDoneSchema)(value)).item : value;
-    if (nested && (yield* Schema.decodeUnknownEffect(TypedEvent)(raw)).type !== "image_generation_call") return ignoredEvent;
-    const image = yield* Schema.decodeUnknownEffect(ImageGenerationItemSchema)(raw);
-    return normalizeImageItem(image, fallbackId);
+    const raw = nested ? (yield* decodeItem(value)).item : value;
+    if (nested && (yield* decodeTyped(raw)).type !== "image_generation_call") return ignoredEvent;
+    return normalizeImageItem(yield* decodeImage(raw), fallbackId);
   }
-  if (type === "response.failed") {
-    const event = yield* Schema.decodeUnknownEffect(FailedEventSchema)(value);
-    return ImageStreamEvent.Failed({ message: event.response.error?.message ?? NO_REASON });
-  }
-  if (type === "error") {
-    const event = yield* Schema.decodeUnknownEffect(ProviderErrorEventSchema)(value);
-    return ImageStreamEvent.Failed({ message: event.message ?? NO_REASON });
+  if (type === "response.failed" || type === "error") {
+    const error = type === "error" ? yield* decodeError(value) : (yield* decodeFailure(value)).response.error;
+    return ImageStreamEvent.Failed({ message: error?.message ?? NO_REASON });
   }
   if (type === undefined) {
-    const partial = Predicate.hasProperty(value, "partial_image_b64") || Predicate.hasProperty(value, "b64_json");
-    if (partial) yield* Schema.decodeUnknownEffect(PartialEventSchema)(value);
-    else yield* Schema.decodeUnknownEffect(TypedEvent)(value);
+    if (Predicate.hasProperty(value, "partial_image_b64") || Predicate.hasProperty(value, "b64_json")) yield* decodePartial(value);
+    else yield* decodeTyped(value);
   }
   return ignoredEvent;
 });

@@ -6,7 +6,7 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import type { ResolvedCosmicUiConfig } from "../config/schema.ts";
-import type { CosmicFooterContribution, CosmicFooterTextContribution, CosmicFooterTheme } from "../protocol/protocol.ts";
+import type { CosmicFooterTextContribution, CosmicFooterTheme } from "../protocol/protocol.ts";
 import { applyTextDecorations, builtinContributions, orderedContributions, type FooterRepositoryProjection } from "./builtin-contributions.ts";
 import { renderContributionLine } from "./contributions.ts";
 import { renderModelContextLine } from "./layout.ts";
@@ -16,25 +16,7 @@ import * as Host from "../boundary/host-footer-projection.ts";
 import type { FooterRegistry } from "./registry.ts";
 import { clipToWidth } from "../manager/chrome.ts";
 
-/** Everything a footer render reads except the theme, whose changes reach `invalidate()`. */
-interface FooterRenderInputs {
-  readonly width: number;
-  readonly config: ResolvedCosmicUiConfig;
-  readonly projection: FooterRepositoryProjection;
-  readonly contributions: readonly CosmicFooterContribution[];
-  readonly contextUsage: Host.FooterContextUsage;
-  readonly host: Host.FooterHostProjection;
-  readonly hyperlinks: boolean;
-}
-
-const sameRenderInputs = (left: FooterRenderInputs, right: FooterRenderInputs): boolean =>
-  left.width === right.width &&
-  left.config === right.config &&
-  left.projection === right.projection &&
-  left.contributions === right.contributions &&
-  left.hyperlinks === right.hyperlinks &&
-  Host.sameContextUsage(left.contextUsage, right.contextUsage) &&
-  Host.sameFooterHostProjection(left.host, right.host);
+export const COMPACT_BELOW_COLUMNS = 72;
 
 const isRepositoryIdentity = (entry: CosmicFooterTextContribution) =>
   entry.id === "location" || entry.id === "branch" || entry.id === "pullRequest" || Fn.pipe(entry.id, Str.startsWith("git"));
@@ -73,7 +55,8 @@ export function footerLines(
   for (const entry of extensions) lines.push(line([entry]));
   if (!compact) for (const entry of other) lines.push(line([entry]));
   else if (other.length && width >= 64) lines.push(line(other));
-  return lines;
+  // Wrapped metric and usage rows can exceed narrow widths by a wide grapheme.
+  return Arr.map(lines, (textLine) => clipToWidth(textLine, width, ""));
 }
 
 export function createFooterComponent(options: {
@@ -87,8 +70,6 @@ export function createFooterComponent(options: {
 }) {
   const { pi, footerData, theme, registry } = options;
   let cached: { readonly leafId: string | null | undefined; readonly model: Host.FooterModel | undefined; readonly usage: Host.FooterContextUsage } | undefined;
-  // Pi renders the footer on every frame, mostly with unchanged inputs.
-  let rendered: { readonly inputs: FooterRenderInputs; readonly lines: readonly string[] } | undefined;
 
   function invalidateContextUsage(): void {
     cached = undefined;
@@ -101,6 +82,33 @@ export function createFooterComponent(options: {
     return cached.usage;
   }
 
+  /** Everything a footer render reads except the theme, whose changes reach `invalidate()`. */
+  const readInputs = (width: number) => {
+    const config = options.config();
+    const ctx = invokeHostCallback<ExtensionContext | undefined>(options.ctx, undefined);
+    const model = ctx ? Host.materializeModel(ctx) : undefined;
+    const usage = contextUsage(ctx, model?.source);
+    const host = Host.materializeFooterHostProjection({ pi, ctx, footerData, model });
+    const { contributions } = registry.snapshot();
+    return { width, config, contributions, usage, host, projection: options.projection(), hyperlinks: getCapabilities().hyperlinks };
+  };
+  type Inputs = ReturnType<typeof readInputs>;
+  // Pi renders the footer on every frame, mostly with unchanged inputs.
+  let rendered: { readonly inputs: Inputs; readonly lines: readonly string[] } | undefined;
+  const cacheMatches = (right: Inputs) => {
+    const left = rendered?.inputs;
+    return (
+      left &&
+      left.width === right.width &&
+      left.config === right.config &&
+      left.projection === right.projection &&
+      left.contributions === right.contributions &&
+      left.hyperlinks === right.hyperlinks &&
+      Host.sameContextUsage(left.usage, right.usage) &&
+      Host.sameFooterHostProjection(left.host, right.host)
+    );
+  };
+
   return {
     invalidate(): void {
       cached = undefined;
@@ -110,23 +118,9 @@ export function createFooterComponent(options: {
     render(width: number): string[] {
       if (width <= 0) return [];
       return invokeHostCallback(() => {
-        const config = options.config();
-        const ctx = invokeHostCallback<ExtensionContext | undefined>(options.ctx, undefined);
-        const model = ctx ? Host.materializeModel(ctx) : undefined;
-        const currentContextUsage = contextUsage(ctx, model?.source);
-        const host = Host.materializeFooterHostProjection({ pi, ctx, footerData, model });
-        const { contributions } = registry.snapshot();
-        const projection = options.projection();
-        const inputs: FooterRenderInputs = {
-          width,
-          config,
-          projection,
-          contributions,
-          contextUsage: currentContextUsage,
-          host,
-          hyperlinks: getCapabilities().hyperlinks,
-        };
-        if (rendered && sameRenderInputs(rendered.inputs, inputs)) return [...rendered.lines];
+        const inputs = readInputs(width);
+        if (rendered && cacheMatches(inputs)) return [...rendered.lines];
+        const { config, projection, contributions, usage, host } = inputs;
         const [statuses, external] = Arr.partition(
           contributions,
           Filter.fromPredicate((entry) => entry.kind === "status"),
@@ -134,12 +128,10 @@ export function createFooterComponent(options: {
         const placements = new Map(Arr.map(statuses, (entry) => [entry.id, entry] as const));
         const entries = [...builtinContributions(host, projection, placements), ...external];
         const text = applyTextDecorations(orderedContributions(entries, config));
-        const compact = config.footer.density === "compact" || (config.footer.density === "auto" && width < 72);
-        const lines = footerLines(text, width, theme, compact, currentContextUsage, projection.pullRequestUrl);
-        // Wrapped metric and usage rows can exceed narrow widths by a wide grapheme.
-        const clipped = Arr.map(lines, (line) => clipToWidth(line, width, ""));
-        rendered = { inputs, lines: clipped };
-        return [...clipped];
+        const compact = config.footer.density === "compact" || (config.footer.density === "auto" && width < COMPACT_BELOW_COLUMNS);
+        const lines = footerLines(text, width, theme, compact, usage, projection.pullRequestUrl);
+        rendered = { inputs, lines };
+        return [...lines];
       }, []);
     },
   };

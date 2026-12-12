@@ -2,7 +2,6 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { framedDivider, framedFill, framedScreen, listDetailFrame, type ListDetailFrame } from "./list-detail-shell.ts";
@@ -54,7 +53,7 @@ const wrapPlainFacts = (text: string, firstWidth: number, restWidth: number): st
     );
     leading = false;
     rows.push(...parts.slice(0, -1));
-    current = Option.getOrElse(Arr.last(parts), () => "");
+    current = parts.at(-1) ?? "";
   }
   if (current || rows.length === 0) rows.push(current);
   return rows;
@@ -140,14 +139,11 @@ export class TextPanelComponent implements Component {
       height: this.bodyHeight + helpHeight + 2,
       top: clipToWidth(` ${joinInline([theme.bold(title), position && theme.fg("dim", position)])} `, inner, "…"),
       bottom: hints.border ? theme.fg("dim", hints.border) : "",
-      body: (height) =>
-        help.length
-          ? [
-              ...framedFill(this.frame, visible, height - helpHeight, inner),
-              framedDivider(this.frame, inner),
-              ...framedFill(this.frame, help, help.length, inner),
-            ]
-          : framedFill(this.frame, visible, height, inner),
+      body: (height) => {
+        const visibleRows = framedFill(this.frame, visible, height - helpHeight, inner);
+        if (help.length) visibleRows.push(framedDivider(this.frame, inner), ...framedFill(this.frame, help, help.length, inner));
+        return visibleRows;
+      },
     });
   }
 

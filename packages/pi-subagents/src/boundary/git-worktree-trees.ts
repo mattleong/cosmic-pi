@@ -25,14 +25,8 @@ export const runHooks = (
   Effect.forEach(
     hooks,
     (hook) => {
-      const run = runWorktreeHook(hook, {
-        event,
-        workspaceId,
-        sourceCwd,
-        worktreePath: tree,
-        kind: path.basename(tree) === "worker" ? "worker" : "prepare",
-        runId,
-      });
+      const kind = path.basename(tree) === "worker" ? "worker" : "prepare";
+      const run = runWorktreeHook(hook, { event, workspaceId, sourceCwd, worktreePath: tree, kind, runId });
       return event === "WorktreeCreate"
         ? run.pipe(Effect.mapError((error) => Process.workspaceFailure("hook", error.message)))
         : run.pipe(Effect.catch((error) => Effect.logWarning(`${error.message} The tree is removed anyway.`).pipe(Effect.annotateLogs({ workspaceId, tree }))));
@@ -79,11 +73,9 @@ export const listedWorkspaceTrees = Effect.fn("GitWorktreeTrees.listedWorkspaceT
     const entry = findOrUndefined(lines, Str.startsWith("worktree "));
     if (!entry) continue;
     const tree = Fn.pipe(entry, Str.slice("worktree ".length));
-    if (Fn.pipe(tree, Str.startsWith(`${artifact}${path.sep}`)) && !trees.has(tree))
-      trees.set(
-        tree,
-        Arr.some(lines, (line) => /^locked(?: |$)/u.test(line)),
-      );
+    if (!Fn.pipe(tree, Str.startsWith(`${artifact}${path.sep}`)) || trees.has(tree)) continue;
+    const locked = Arr.some(lines, (line) => /^locked(?: |$)/u.test(line));
+    trees.set(tree, locked);
   }
   return trees;
 });

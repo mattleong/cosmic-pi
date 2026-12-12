@@ -10,20 +10,20 @@ export const isScopeClosed = (scope: Scope.Scope): boolean => Predicate.isTagged
 
 export const sessionClosed = () => SubagentRuntimeClosedError.make({ message: "Parent session shut down." });
 
+type Restore = <X, Y, Z>(effect: Effect.Effect<X, Y, Z>) => Effect.Effect<X, Y, Z>;
+
+// Check retirement at the fork, under the caller's mask. Each caller owns its wait policy.
+const forkInSession = <A, E, R>(owner: Scope.Scope, work: Effect.Effect<A, E, R>, wait: (fiber: Fiber.Fiber<A, E>) => Effect.Effect<A, E>) =>
+  Effect.suspend<A, E | SubagentRuntimeClosedError, R>(() =>
+    isScopeClosed(owner) ? Effect.fail(sessionClosed()) : Effect.forkIn(work, owner, { startImmediately: true }).pipe(Effect.flatMap(wait)),
+  );
+
 /**
  * Hands claimed work to the session scope and waits for it under `restore`, so a cancelled caller stops only its wait. Once the session is closing, the commit
  * never starts and the caller learns so; shutdown's leaf-first traversal reclaims whatever the claim left on its runs.
  */
-export const commitSessionOwned = <A, E, R>(
-  ownerScope: Scope.Scope,
-  commit: Effect.Effect<A, E, R>,
-  restore: <X, Y, Z>(effect: Effect.Effect<X, Y, Z>) => Effect.Effect<X, Y, Z>,
-) =>
-  Effect.suspend<A, E | SubagentRuntimeClosedError, R>(() =>
-    isScopeClosed(ownerScope)
-      ? Effect.fail(sessionClosed())
-      : Effect.forkIn(commit, ownerScope, { startImmediately: true }).pipe(Effect.flatMap((fiber) => restore(Fiber.join(fiber)))),
-  );
+export const commitSessionOwned = <A, E, R>(ownerScope: Scope.Scope, commit: Effect.Effect<A, E, R>, restore: Restore) =>
+  forkInSession(ownerScope, commit, (fiber) => restore(Fiber.join(fiber)));
 
 /**
  * Runs `work` in the session scope on its caller's behalf, so shutdown interrupts and joins it like other session-owned work, and its interruption reaches the
@@ -32,13 +32,7 @@ export const commitSessionOwned = <A, E, R>(
  */
 export const runInSessionScope = <A, E, R>(ownerScope: Scope.Scope, work: Effect.Effect<A, E, R>): Effect.Effect<A, E | SubagentRuntimeClosedError, R> =>
   Effect.uninterruptibleMask((restore) =>
-    Effect.suspend<A, E | SubagentRuntimeClosedError, R>(() =>
-      isScopeClosed(ownerScope)
-        ? Effect.fail(sessionClosed())
-        : Effect.forkIn(work, ownerScope, { startImmediately: true }).pipe(
-            Effect.flatMap((fiber) => restore(Fiber.join(fiber)).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)))),
-          ),
-    ),
+    forkInSession(ownerScope, work, (fiber) => restore(Fiber.join(fiber)).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)))),
   ).pipe(
     Effect.catchCauseIf(
       (cause) => isScopeClosed(ownerScope) && Cause.hasInterruptsOnly(cause),

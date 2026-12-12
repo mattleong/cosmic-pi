@@ -45,11 +45,7 @@ export const descendantRunIds = (records: ReadonlyMap<string, RunRecord>, rootRu
     (record) => record.view.id,
   );
 
-interface RunTreeView {
-  readonly directChildCount: number;
-  readonly descendantCount: number;
-  readonly view: SubagentRunView;
-}
+type RunTreeView = Readonly<{ directChildCount: number; descendantCount: number; view: SubagentRunView }>;
 
 // Keyed by the run's frozen snapshot, so an unchanged run keeps its tree view across projections.
 const runTreeViews = new WeakMap<SubagentRunView, RunTreeView>();
