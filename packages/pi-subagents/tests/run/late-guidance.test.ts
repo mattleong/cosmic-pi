@@ -9,6 +9,8 @@ import type { SubagentNotification } from "../../src/completions/protocol.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import type { SubagentServiceContract } from "../../src/run/service.ts";
 import {
+  askParent,
+  fakeChildLayer,
   type FakeChildControl,
   localServiceFixture,
   request,
@@ -47,6 +49,59 @@ const expectOldReportKept = ({ gate, service, run }: SavingReport) =>
     expect(yield* runView(service, run.id)).toMatchObject({ state: "completed", finalText: "Old report.", reportArchive: { path: "/archive/1.md" } });
     expect(gate.discarded).toEqual([]);
   });
+
+describe("a launch whose child starts before acknowledging its prompt", () => {
+  for (const scenario of ["pause", "question", "guidance", "resume"] as const)
+    it.effect(`preserves a later ${scenario} when the prompt response arrives`, () =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const { fake, layer, projections } = localServiceFixture(
+          {},
+          fakeChildLayer(Effect.void, { initialSendGates: [{ spawnIndex: 0, type: "prompt", gate }] }),
+        );
+        yield* withService(layer, function* (service) {
+          const launch = yield* service.startSessionOwned(request()).pipe(Effect.forkScoped);
+          yield* yieldUntil(() => fake.controls[0]?.sent("prompt") === true);
+          const child = fake.controls[0]!;
+          child.offer({ type: "agent_start" });
+          yield* yieldUntil(() => projections.at(-1)?.runs[0]?.state === "running");
+          const id = projections.at(-1)!.runs[0]!.id;
+          if (scenario === "guidance") {
+            const stats = child.commandTypes("get_session_stats").length;
+            child.settle("Old report.");
+            yield* yieldUntil(() => child.commandTypes("get_session_stats").length > stats);
+            yield* yieldTurns(15);
+            child.answerNextGuidance("started");
+            yield* service.send(id, "Also check the lexer.");
+            child.offer({ type: "agent_start" });
+          } else if (scenario === "question") {
+            yield* askParent(child, projections, "question");
+          } else {
+            yield* service.interrupt(id);
+            if (scenario === "resume") {
+              const original = child.commands.find((command) => command.type === "prompt")!;
+              yield* service.resume(id, "Continue with the next task.");
+              child.offer({ type: "response", id: original.id!, command: "prompt", success: false, error: "first prompt rejected" });
+              yield* yieldTurns(15);
+            }
+          }
+          yield* Deferred.succeed(gate, undefined);
+          if (scenario === "resume") yield* Fiber.join(launch).pipe(Effect.flip);
+          else yield* Fiber.join(launch);
+          const latest = yield* runView(service, id);
+          if (scenario === "pause") expect(latest.state).toBe("paused");
+          else if (scenario === "question") expect(latest).toMatchObject({ state: "waiting_for_parent", question: { requestId: "question" } });
+          else {
+            expect(latest).toMatchObject({ state: "running", assignmentEpoch: scenario === "resume" ? 2 : 1 });
+            expect(child.released()).toBe(0);
+            child.settle("New report.");
+            yield* yieldUntil(() => projections.at(-1)?.runs[0]?.state === "completed");
+            expect((yield* runView(service, id)).finalText).toBe("New report.");
+          }
+        });
+      }),
+    );
+});
 
 describe("guidance that reaches a finishing local Pi child", () => {
   it.effect("starts a new child turn when guidance arrives while settlement is pending", () => {

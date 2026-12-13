@@ -44,7 +44,6 @@ import { registerApplicationCommands, type CommandActivation } from "./commands.
 import { orphanSweepNotice, registerSubagentMessageRenderers, subagentMessageRenderer } from "./messages.ts";
 import { createProfileOverrideHandoff } from "./profile-override-handoff.ts";
 import { profileReloadHandoff, profileReloadSessionKey, sessionRestoreNotice, type ProfileReloadCapture } from "./profile-reload-handoff.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const ROOT_TOOL_NAME_SET: ReadonlySet<string> = new Set(ROOT_TOOL_NAMES);
 const PARENT_IDLE_CHECK_INTERVAL = "50 millis";
@@ -87,7 +86,7 @@ const activateSubagentTools = (pi: ExtensionAPI, names?: ReadonlyArray<string>) 
 
 /** The authenticated caller's own run, while the service still holds it. */
 const callerRun = (service: Pick<SubagentServiceContract, "visibleList">, id: string) =>
-  Effect.map(service.visibleList(id), (runs) => findOrUndefined(runs, (run) => run.id === id));
+  Effect.map(service.visibleList(id), (runs) => runs.find((run) => run.id === id));
 
 function notifyActivationWarning(ctx: ExtensionContext, message: string): void {
   if (invokeHostCallback(() => ctx.hasUI, false)) notifyAtHostBoundary(ctx, message, "warning");
@@ -388,7 +387,7 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
         );
       const writerView = (runId: string) =>
         rexHost.isEnabled() && rexHost.isAvailable()
-          ? findOrUndefined(bridge.get().runs, (candidate) => candidate.id === runId && candidate.writeIntent === "writer")
+          ? bridge.get().runs.find((candidate) => candidate.id === runId && candidate.writeIntent === "writer")
           : undefined;
       if (activation.sessionKey && isCurrent())
         releaseActivity = registerSubagentActivity({

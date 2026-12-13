@@ -6,7 +6,6 @@ import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { buildSessionContext, sessionEntryToContextMessages, SessionManager, type ContextWithSystemEvent } from "@earendil-works/pi-coding-agent";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { registerMessageOrigins } from "pi-cosmic-core/host-message-origin";
 import { extensionContextFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { describe, expect, it } from "@effect/vitest";
@@ -157,7 +156,7 @@ describe("owned checkpoint reconstruction", () => {
     expect(serializedSnapshot(repaired)).not.toContain("omitted user dialogue");
     expect(serializedSnapshot(repaired)).not.toContain("obsolete");
     expect(serializedSnapshot(repaired)).toContain("edited custom content");
-    expect(findOrUndefined(repaired, (message) => message.role === "toolResult")?.content).toEqual([{ type: "text", text: "edited tool content" }]);
+    expect(repaired.find((message) => message.role === "toolResult")?.content).toEqual([{ type: "text", text: "edited tool content" }]);
     expect(reconstructOpenAIContext(branch)?.coverageChanged).toBe(true);
     const fallback = prepareOpenAIFallback(branch, preparation)!;
     expect(serializedSnapshot(fallback.messagesToSummarize)).toContain("edited custom content");
@@ -190,10 +189,10 @@ describe("owned checkpoint reconstruction", () => {
     expect(prepareOpenAIFallback(manager.getBranch(), preparation)).toBeUndefined();
     appendCheckpoint(manager);
     const repaired = repairOpenAIContext(manager.getBranch(), manager.buildSessionContext().messages)!.messages!;
-    expect(findOrUndefined(repaired, (message) => message.role === "toolResult")).toEqual(result);
+    expect(repaired.find((message) => message.role === "toolResult")).toEqual(result);
     appendUser(manager, "safe retained boundary");
     const fallback = prepareOpenAIFallback(manager.getBranch(), preparation)!;
-    expect(findOrUndefined(fallback.messagesToSummarize, (message) => message.role === "toolResult")).toEqual(result);
+    expect(fallback.messagesToSummarize.find((message) => message.role === "toolResult")).toEqual(result);
     expect(fallback.fileOps.read.has("body.txt")).toBe(true);
   });
 

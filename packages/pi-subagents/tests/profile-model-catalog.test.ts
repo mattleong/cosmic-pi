@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { codeUnitAt } from "pi-cosmic-core";
 import { deferredPromise, modelFixture } from "pi-cosmic-core/testing";
 import { createModelPickerChoices } from "pi-cosmic-ui/manager/model-picker";
 import {
@@ -14,14 +13,13 @@ import {
 } from "../src/settings/profile-model-catalog.ts";
 import { profileCandidate } from "./fixtures/profiles.ts";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const piModel = (provider: string, id: string, name = id) =>
   modelFixture({ provider, id, name, reasoning: true, thinkingLevelMap: { low: "low", high: "high" } });
 
 const hasTerminalControls = (value: string): boolean => {
   for (let index = 0; index < value.length; index += 1) {
-    const code = codeUnitAt(value, index);
+    const code = value.charCodeAt(index);
     if (code < 32 || (code >= 127 && code <= 159)) return true;
   }
   return false;
@@ -111,7 +109,7 @@ describe("profile model catalog", () => {
     const pi = displayed(
       loadCandidateModelPicker({ candidate: profileCandidate("openai/gpt-old"), piCatalog: catalog.capture(), parentSelector: "openai/gpt-old" }),
     );
-    const renamed = findOrUndefined(pi, (choice) => choice.value === "openai/gpt-old");
+    const renamed = pi.find((choice) => choice.value === "openai/gpt-old");
     expect(renamed?.payload.selector).toBe("openai/gpt-old");
     expect(renamed?.item.description).toContain("renamed");
     expect(Arr.some(pi, (choice) => choice.payload.selector === "parent")).toBe(true);

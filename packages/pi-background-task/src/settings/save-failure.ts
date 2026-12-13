@@ -5,7 +5,6 @@ import * as Str from "effect/String";
 import { failureMessage } from "pi-cosmic-core/message-text";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
-import { lastIndexOfFrom } from "pi-cosmic-core/text-scan";
 
 const LEAD = "Couldn't save background tasks settings";
 
@@ -28,7 +27,7 @@ const CAUSES = {
 } as const satisfies Record<CommonCode, string>;
 
 const folderOf = (shown: string) => {
-  const slash = lastIndexOfFrom(shown, "/", shown.length - 1);
+  const slash = shown.lastIndexOf("/", shown.length - 1);
   return slash > 0 ? Fn.pipe(shown, Str.slice(0, slash + 1)) : shown;
 };
 

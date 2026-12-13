@@ -4,13 +4,13 @@ import * as Effect from "effect/Effect";
 import { withCodePreviewShell } from "pi-tool-presentation";
 import { toolArgumentPreparer } from "pi-cosmic-core/tool-arguments";
 import { Type } from "typebox";
-import type { ParentReference } from "../launch.ts";
-import { conversationText, failureText, PARENT_TOOL, type ParentToolDetails } from "./contract.ts";
+import { PARENT_TOOL, type ParentReference } from "../launch.ts";
+import { conversationText, failureText, type ParentToolDetails } from "./contract.ts";
 import { parentCompactSummary, parentResultBody, renderParentCall } from "./presentation.ts";
-import { ParentTranscript } from "./reader.ts";
+import { readParentConversation } from "./reader.ts";
 import { DEFAULT_PARENT_MESSAGES, MAX_PARENT_MESSAGES, parentMessageCount } from "./transcript.ts";
 
-export type ParentToolRunner = <A, E>(effect: Effect.Effect<A, E, ParentTranscript>, signal?: AbortSignal) => Promise<A>;
+export type ParentToolRunner = <A, E>(effect: Effect.Effect<A, E>, signal?: AbortSignal) => Promise<A>;
 
 // The cap is stated, not declared: Pi would reject a larger count before the tool could clamp it.
 export const ParentToolParameters = Type.Object(
@@ -52,7 +52,7 @@ export function registerParentConversationTool(
         execute: (_id, args, signal) => {
           const requested = parentMessageCount(args.messages);
           return run(
-            ParentTranscript.use((transcript) => transcript.read(parent, requested)).pipe(
+            readParentConversation(parent, requested).pipe(
               Effect.match({ onSuccess: parentResult, onFailure: ({ reason: failure }) => parentResult({ failure, requested }) }),
             ),
             signal,

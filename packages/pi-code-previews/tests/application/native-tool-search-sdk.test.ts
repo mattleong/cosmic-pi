@@ -10,7 +10,6 @@ import { nativeToolSearchReceipt } from "../../src/tools/native-tool-search-summ
 import { step } from "../support/effect-test";
 import { nativePresentation, offlineModels, scopedSession } from "../support/sdk-session";
 import { quietLoader, quietSettings } from "pi-cosmic-core/testing/sdk";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { drawToolRow, hostToolRow } from "../../testing";
 import { executeDescriptor } from "../support/tool-identity";
 import { hostContainer } from "pi-tool-presentation/rendering";
@@ -68,7 +67,7 @@ for (const order of ["native-first", "previews-first"] as const)
       const callable = session.getCallableToolNames();
       assert.equal(active.includes("tool_search"), false);
       assert.equal(active.includes("nebula_fixture"), false);
-      const metadata = findOrUndefined(session.getAllTools(), (tool) => tool.name === "tool_search");
+      const metadata = session.getAllTools().find((tool) => tool.name === "tool_search");
       assert.ok(metadata);
       assert.deepEqual(metadata.sourceInfo, { source: "builtin", path: "builtin:tool-search", scope: "temporary", origin: "top-level" });
       assert.equal(metadata.exposure, "model-only");
@@ -108,7 +107,7 @@ for (const order of ["native-first", "previews-first"] as const)
 
       session.setActiveToolsByName([...active, "tool_search"]);
       assert.equal(session.getCallableToolNames().includes("tool_search"), false);
-      const search = findOrUndefined(session.agent.state.tools, (tool) => tool.name === "tool_search");
+      const search = session.agent.state.tools.find((tool) => tool.name === "tool_search");
       assert.ok(search);
       const load = (id: string) =>
         step(() => search.execute(id, { query: "nebula", limit: 1 }, undefined)).pipe(

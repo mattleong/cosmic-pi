@@ -3,7 +3,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { contentText } from "pi-cosmic-core/message-text";
-import { indexOfFrom } from "pi-cosmic-core/text-scan";
 
 const TOOL_PREVIEW_LINES = 7;
 const TOOL_PREVIEW_CHARS = 1_000;
@@ -20,7 +19,7 @@ const outputText = (output: ToolOutputValue): string => (isContent(output) ? con
 const previewLinesEnd = (text: string): number | undefined => {
   let end = -1;
   for (let line = 0; line < TOOL_PREVIEW_LINES; line += 1) {
-    end = indexOfFrom(text, "\n", end + 1);
+    end = text.indexOf("\n", end + 1);
     if (end === -1) return undefined;
   }
   return end;

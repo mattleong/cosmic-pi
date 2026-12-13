@@ -5,9 +5,10 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import { invalidRequest, type SubagentError, processError, SubagentWriterConflictError } from "./errors.ts";
-import { runLock, type RunContext, type RunRecord } from "./internal.ts";
+import type { WriterLeaseContract } from "../boundary/writer-lease.ts";
+import { runLock, type WithRunLock, type RunRecord } from "./internal.ts";
 
-export function writerSpawnPreparation({ withLock, writerLeases }: Pick<RunContext, "withLock" | "writerLeases">) {
+export function writerSpawnPreparation({ withLock, writerLeases }: { readonly withLock: WithRunLock; readonly writerLeases: WriterLeaseContract }) {
   const locked = runLock(withLock);
   return (record: RunRecord): Effect.Effect<void, SubagentError> => {
     const { canonicalWriterCwd: canonicalCwd, writerPool: pool } = record;

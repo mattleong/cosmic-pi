@@ -247,6 +247,26 @@ describe("Rex session host", () => {
     }).pipe(Effect.provide(NodeFileSystem.layer)),
   );
 
+  it.live("closes peers that never completed the parking handshake", () =>
+    Effect.gen(function* () {
+      const h = fixture();
+      h.hosted();
+      h.host.togglePane(run.runId);
+      const target = h.host.parkTarget(run.runId)!;
+      const peer = nodeCreateConnection(target.socket);
+      peer.on("error", () => undefined);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          peer.destroy();
+          h.host.close();
+        }),
+      );
+      expect(yield* pollUntil(() => peer.readyState === "open")).toBe(true);
+      h.host.close();
+      expect(yield* pollUntil(() => peer.destroyed)).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
   it.live("ends a parked session when its pane is hidden or the root closes", () =>
     Effect.gen(function* () {
       const h = fixture();

@@ -3,14 +3,13 @@ import * as Filter from "effect/Filter";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import * as Order from "effect/Order";
 import type { WorkspaceDiffStatFile } from "../workspace/diffstat.ts";
 import { credentialPrivatePath, credentialWorkspacePath } from "../workspace/policy.ts";
-import { nodeFsPromises as fs, nodePath as path } from "pi-cosmic-core/platform/node-builtins";
+import { nodeFsPromises as fs } from "pi-cosmic-core/platform/node-builtins";
 import * as Process from "./git-worktree-process.ts";
 import { gitPath, sourceIdentity } from "./git-repository.ts";
-import type { WorkspaceRecord } from "../workspace/model.ts";
+import type { WorkspaceError, WorkspaceRecord } from "../workspace/model.ts";
 import * as Store from "./git-worktree-store.ts";
 
 /** Untracked files a capture of the user's checkout leaves out: any credential-shaped name, so local secrets never enter the repository's objects. */
@@ -37,17 +36,12 @@ export const updatePaths = (root: string, mode: "--force-remove" | "--add", name
 /** The paths with unmerged entries in the index of the tree at `root`, each once. */
 export const unmergedPaths = (root: string, options?: Process.GitOptions) =>
   Process.gitFields(root, ["ls-files", "--unmerged", "-z"], options).pipe(
-    Effect.map((lines) => Arr.dedupe(Arr.map(lines, (line) => Fn.pipe(line, Str.slice(indexOfFrom(line, "\t", 0) + 1))))),
+    Effect.map((lines) => Arr.dedupe(Arr.map(lines, (line) => Fn.pipe(line, Str.slice(line.indexOf("\t", 0) + 1))))),
   );
 
 /** Runs `use` with a temporary index in `scratch`, so Git never reads or writes a real one. */
-export const withScratchIndex = Effect.fn("GitCapture.withScratchIndex")(function* <A, E, R>(
-  scratch: string,
-  use: (environment: { readonly GIT_INDEX_FILE: string }) => Effect.Effect<A, E, R>,
-) {
-  const index = path.join(scratch, `${yield* Store.newWorkspaceId}.index`);
-  return yield* use({ GIT_INDEX_FILE: index }).pipe(Effect.ensuring(Process.workspaceIO("index", () => fs.rm(index, { force: true })).pipe(Effect.ignore)));
-});
+export const withScratchIndex = <A, R>(scratch: string, use: (environment: { readonly GIT_INDEX_FILE: string }) => Effect.Effect<A, WorkspaceError, R>) =>
+  Process.withWorkspaceScratch(scratch, "index", (index) => use({ GIT_INDEX_FILE: index }));
 
 // Git trusts an entry's cached stat data only when the file's mtime is older than the index
 // file's, so a copy keeps the original's mtime, a second earlier: a file rewritten with the same
@@ -56,7 +50,8 @@ export const withScratchIndex = Effect.fn("GitCapture.withScratchIndex")(functio
 const copyIndex = Effect.fn("GitCapture.copyIndex")(function* (real: string, copy: string) {
   const stat = yield* Process.workspaceIOIfPresent("snapshot", () => fs.stat(real));
   if (!stat) return;
-  yield* Process.workspaceIO("snapshot", () => fs.copyFile(real, copy));
+  // A late copy must not recreate a file during scratch cleanup.
+  yield* Process.workspaceIO("snapshot", () => fs.copyFile(real, copy)).pipe(Effect.uninterruptible);
   yield* Process.workspaceIO("snapshot", () => fs.utimes(copy, stat.atimeMs / 1000, (stat.mtimeMs - 1000) / 1000));
 });
 
@@ -124,7 +119,7 @@ export const treeEntries = Effect.fn("GitCapture.treeEntries")(function* (reposi
   const lines = yield* Process.repositoryGitFields(repository, ["ls-tree", "-r", "-z", "--full-tree", tree]);
   return new Map(
     Arr.map(lines, (line) => {
-      const tab = indexOfFrom(line, "\t", 0);
+      const tab = line.indexOf("\t", 0);
       const [mode] = Str.split(Fn.pipe(line, Str.slice(0, tab)), " ");
       return [Fn.pipe(line, Str.slice(tab + 1)), mode] as const;
     }),
@@ -243,22 +238,17 @@ export const diffStat = Effect.fn("GitCapture.diffStat")(function* (repository: 
  * Git's stdout reaches us decoded as UTF-8, which would silently replace the bytes of a text file that isn't UTF-8, so a patch goes through a private file,
  * bounded like a revision's. Plumbing with explicit prefixes keeps the user's diff settings out of a patch `git apply` reads back.
  */
-export const patchBytes = Effect.fn("GitWorktreePatch.patchBytes")(function* (
-  registry: string,
-  record: WorkspaceRecord,
-  commit: string,
-  operation: "freeze" | "rebase",
-) {
-  const output = path.join(record.handle.artifactRoot, `${yield* Store.newWorkspaceId}.diff`);
-  return yield* Effect.gen(function* () {
-    yield* Process.repositoryGit(record.repository, ["diff-tree", "-r", "-p", ...PATCH_FORMAT, `--output=${output}`, record.baseline, commit]);
-    const size = (yield* Process.workspaceIO(operation, () => fs.lstat(output))).size;
-    if (size > Store.MAX_REVISION_DIFF_BYTES) return yield* Process.workspaceFailure(operation, "The proposal's patch is too large.");
-    const bytes = yield* Process.workspaceIO(operation, () => fs.readFile(output));
-    if (operation === "freeze") yield* Store.commitRevisionDiff(registry, record.handle.workspaceId, output);
-    return bytes;
-  }).pipe(Effect.ensuring(Process.workspaceIO(operation, () => fs.rm(output, { force: true })).pipe(Effect.ignore)));
-});
+export const patchBytes = (registry: string, record: WorkspaceRecord, commit: string, operation: "freeze" | "rebase") =>
+  Process.withWorkspaceScratch(record.handle.artifactRoot, "patch.diff", (output) =>
+    Effect.gen(function* () {
+      yield* Process.repositoryGit(record.repository, ["diff-tree", "-r", "-p", ...PATCH_FORMAT, `--output=${output}`, record.baseline, commit]);
+      const size = (yield* Process.workspaceIO(operation, () => fs.lstat(output))).size;
+      if (size > Store.MAX_REVISION_DIFF_BYTES) return yield* Process.workspaceFailure(operation, "The proposal's patch is too large.");
+      const bytes = yield* Process.workspaceIO(operation, () => fs.readFile(output));
+      if (operation === "freeze") yield* Store.commitRevisionDiff(registry, record.handle.workspaceId, output);
+      return bytes;
+    }),
+  );
 
 /**
  * Review pages are text. Bytes that aren't UTF-8, as in a changed Latin-1 file, show as replacement characters there; preparation applies the stored patch's

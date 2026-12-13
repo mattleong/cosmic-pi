@@ -14,7 +14,6 @@ import {
   type CompactSummaryProvider,
   type ToolCallCollapsedStyle,
 } from "pi-tool-presentation";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { failureMessage, restatesText } from "pi-cosmic-core/message-text";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { CodexImageDetailsSchema, IMAGE_ACTIONS, isImageStage, GENERATION_FAILED, type CodexImageDetails, type ToolParams } from "./types.ts";
@@ -70,8 +69,7 @@ export function imageRecordSummary(record: CodexImageDetails, options: ImageSumm
 
 const SIGN_IN = /\/login openai-codex\b|\bopenai-codex OAuth credentials\b|\bcredentials are malformed\b/iu;
 
-export const isSignInFailure = (text: string): boolean =>
-  SIGN_IN.test(findOrUndefined(Str.split(text, /\r?\n/u), (line) => Str.isNonEmpty(Str.trim(line))) ?? "");
+export const isSignInFailure = (text: string): boolean => SIGN_IN.test(Str.split(text, /\r?\n/u).find((line) => Str.isNonEmpty(Str.trim(line))) ?? "");
 
 // Collapsed, a cause stays one short line; the full text shows expanded.
 const CAUSE_LIMIT = 90;

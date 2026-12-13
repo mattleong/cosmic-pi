@@ -11,13 +11,13 @@ import { errorText, failureFields, guidedText, type GuidedText, type SubagentErr
 import {
   runLock,
   beginCleanup,
-  clearRunActivity,
-  commitRunPauseLocked,
+  type BackendActivity,
   isInactiveRunRecord,
   isStopClaimedRunRecord,
   recordLatestAssistantText,
   snapshotRun,
-  type RunContext,
+  type RunAccess,
+  type RunOwner,
   type RunRecord,
   type StoredRunView,
 } from "./internal.ts";
@@ -30,13 +30,12 @@ import { addUsage, captureOutputText, sanitizeGuidedDiagnostic } from "./state.t
 import { observeAssignmentStart, type AssignmentActivation } from "./assignment.ts";
 import { settledAssignmentLocked, settledFailureMessage, settlementBlocked, type SettlementState } from "./settlement-outcome.ts";
 import { isScopeClosed } from "./session-owned.ts";
-import { accrueRunUsageLocked } from "./session-usage.ts";
+import { accrueRunUsageLocked, type SessionUsageLedger } from "./session-usage.ts";
 import { foldRunWarnings, foldUserRunWarnings } from "./warnings.ts";
 
-interface RunSettlementDependencies extends Pick<
-  RunContext,
-  "ownerScope" | "withLock" | "afterReport" | "commitView" | "publish" | "sendPeerNotices" | "sessionUsage"
-> {
+interface RunSettlementDependencies extends RunOwner, Pick<RunAccess, "withLock" | "afterReport" | "commitView" | "publish"> {
+  readonly sendPeerNotices: Effect.Effect<void>;
+  readonly sessionUsage: SessionUsageLedger;
   readonly delivery: RunNotificationDelivery;
   readonly isClosed?: () => boolean;
   readonly closeRecordScope: RunRecordCleanup["closeRecordScope"];
@@ -61,37 +60,29 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
   const locked = runLock(withLock);
   const { afterReport } = dependencies;
 
-  const mergeUsageLocked = (record: RunRecord, usage: SubagentUsage) => {
-    const merged = addUsage(record.view.usage, usage);
-    if (merged === record.view.usage) return Effect.void;
-    record.view = { ...record.view, usage: merged };
-    accrueRunUsageLocked(dependencies.sessionUsage, record, usage);
-    return publish;
-  };
-
-  const mutateEventView = (record: RunRecord, assignmentEpoch: number | undefined, update: (view: StoredRunView) => StoredRunView | undefined) =>
+  const mutateEventView = (record: RunRecord, assignmentEpoch: number | undefined, update: (view: StoredRunView) => BackendActivity | undefined) =>
     dependencies.commitView(record, () => {
       if (record.reportPending || isInactiveRunRecord(record)) return undefined;
       if (assignmentEpoch !== undefined && (record.assignment.epoch !== assignmentEpoch || record.assignment.phase === "reported")) return undefined;
       const next = update(record.view);
       if (!next) return undefined;
-      record.view = next;
+      record.activityLocked(next);
       return snapshotRun(record);
     });
   const mergeProcessUsage = (record: RunRecord, source: BackendHandle | undefined, usage: SubagentUsage) =>
-    withLock(
-      Effect.suspend(() =>
-        !source || record.process !== source || isStopClaimedRunRecord(record) || record.view.state === "failed"
-          ? Effect.void
-          : mergeUsageLocked(record, usage),
-      ),
-    );
+    dependencies.commitView(record, () => {
+      if (!source || record.process !== source || isStopClaimedRunRecord(record) || record.view.state === "failed") return;
+      const merged = addUsage(record.view.usage, usage);
+      if (merged === record.view.usage) return;
+      record.recordUsageLocked(merged);
+      accrueRunUsageLocked(dependencies.sessionUsage, record, usage);
+    });
 
   const pauseFromEvent = (record: RunRecord, now: number, assignmentEpoch: number) =>
     afterReport(record).gen(function* () {
       if (!record.pauseRequested || isInactiveRunRecord(record) || record.assignment.epoch !== assignmentEpoch || record.assignment.phase !== "running")
         return undefined;
-      const view = commitRunPauseLocked(record, now);
+      const view = record.pauseLocked(now);
       delivery.handOnTakenByLocked(record.view.id);
       const outcome = record.pauseOutcome;
       record.pauseOutcome = undefined;
@@ -140,7 +131,8 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     error?: string | GuidedText,
     assignmentEpoch?: number,
   ) {
-    if (settlementBlocked(record, state) || (assignmentEpoch !== undefined && record.assignment.epoch !== assignmentEpoch)) {
+    if (assignmentEpoch !== undefined && record.assignment.epoch !== assignmentEpoch) return { notifyPeers: false, view: snapshotRun(record) };
+    if (settlementBlocked(record, state)) {
       // This settlement never reports, so its full text is never archived.
       record.latestAssistantFullText = undefined;
       return { notifyPeers: false, view: snapshotRun(record) };
@@ -176,13 +168,8 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
       const completedScope = state === "completed" && record.process !== undefined ? record.scope : undefined;
       const { pauseOutcome } = record;
       if (generation !== undefined) record.completionGeneration = generation;
-      yield* Effect.sync(() => {
-        if (completedScope) beginCleanup(record);
-        record.pauseOutcome = undefined;
-        record.pauseRequested = false;
-        clearRunActivity(record);
-        record.latestAssistantFullText = undefined;
-        if (generation === undefined || state === "stopped") return;
+      if (completedScope) beginCleanup(record);
+      if (generation !== undefined && state !== "stopped") {
         const warning = foldRunWarnings(record.warningSlots);
         const userWarning = foldUserRunWarnings(record.warningSlots);
         delivery.insertCompletionLocked(record, {
@@ -197,23 +184,10 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
           usage,
         });
         queued = true;
-      });
-      record.notificationGeneration += 1;
+      }
       delivery.discardQuestionLocked(id);
       delivery.handOnTakenByLocked(id, state === "completed");
-      record.replyPendingRequestId = undefined;
-      if (state === "completed") record.assignment.phase = "reported";
-      record.view = {
-        ...record.view,
-        state,
-        endedAt: now,
-        lastActivityAt: now,
-        currentTool: undefined,
-        question: undefined,
-        ...(state === "completed" && { reportGeneration: record.completionGeneration }),
-        ...report,
-        ...errors,
-      };
+      record.settleLocked(state, now, { ...report, ...errors });
       yield* publish;
       const view = snapshotRun(record);
       if (pauseOutcome) Deferred.doneUnsafe(pauseOutcome, Effect.succeed(view));
@@ -291,7 +265,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
   const replayAssignmentActivation = (record: RunRecord, replay: AssignmentActivation) =>
     replay.view
       ? Effect.succeed(replay.view)
-      : runSettledFromBackend(record, replay.assignmentEpoch, replay.terminal).pipe(Effect.map(() => snapshotRun(record)));
+      : runSettledFromBackend(record, replay.assignmentEpoch, replay.terminal, replay.isCurrent).pipe(Effect.map(() => snapshotRun(record)));
 
   const runStartedFromBackend = Effect.fn("SubagentSettlement.runStartedFromBackend")(function* (record: RunRecord, assignmentEpoch: number) {
     const now = yield* Clock.currentTimeMillis;
@@ -305,7 +279,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     terminal?: BackendAssistantTerminal,
     isCurrent: () => boolean = () => true,
   ): Effect.fn.Return<void> {
-    const phase = yield* afterReport(record).sync(() => settledAssignmentLocked(record, assignmentEpoch, terminal));
+    const phase = yield* afterReport(record).sync(() => settledAssignmentLocked(record, assignmentEpoch, terminal, isCurrent));
     if (phase !== "running") return;
     const finalText =
       terminal?.stopReason === "stop" && terminal.text ? captureOutputText({ text: terminal.text, originalSize: terminal.originalSize }) : undefined;

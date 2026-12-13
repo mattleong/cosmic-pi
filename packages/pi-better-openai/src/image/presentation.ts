@@ -6,7 +6,6 @@ import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 import * as Preview from "pi-tool-presentation";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { formatBytes } from "pi-cosmic-core/display";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
@@ -30,7 +29,7 @@ export const base64ByteLength = (data: string): number => {
 };
 
 const imageViewOf = <Details>(result: AgentToolResult<Details>, cwd: string): ImageView => {
-  const image = findOrUndefined(result.content, (part) => part.type === "image");
+  const image = result.content.find((part) => part.type === "image");
   return {
     record: imageRecord(result.details),
     text: Preview.getTextContent(result.content),

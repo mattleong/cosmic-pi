@@ -5,14 +5,14 @@ import * as Effect from "effect/Effect";
 import * as Latch from "effect/Latch";
 import type { SubagentNotification, SubagentNotificationDelivery } from "./protocol.ts";
 import { acknowledgeCompletionSelections, collectCompletionDeliveryBatch, deliveredCompletionKeys, hasEligibleCompletion } from "./claims.ts";
-import { runLock, type CompletionGenerationRecord, type RunContext, type RunRecord, type WithRunLock } from "../run/internal.ts";
+import { runLock, type CompletionGenerationRecord, type RunOwner, type RunTree, type RunRecord, type WithRunLock } from "../run/internal.ts";
 import { COMPLETION_RETRY_INITIAL_MILLIS, COMPLETION_RETRY_MAX_MILLIS } from "../run/limits.ts";
 import type { NotificationHandoff } from "./handoff.ts";
 import { keepsTakingNotifications } from "./routing.ts";
 
 type SubagentQuestionNotification = Extract<SubagentNotification, { readonly type: "question" }>;
 
-interface RunNotificationDeliveryDependencies extends Pick<RunContext, "ownerScope" | "records" | "withLock"> {
+interface RunNotificationDeliveryDependencies extends RunOwner, RunTree {
   readonly withCompletionGate: WithRunLock;
   readonly handoff: NotificationHandoff;
   readonly notify: (notification: SubagentNotification) => Effect.Effect<SubagentNotificationDelivery | undefined>;

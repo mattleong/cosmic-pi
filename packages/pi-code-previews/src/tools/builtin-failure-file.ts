@@ -1,4 +1,3 @@
-import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type { BuiltinCompactTool } from "./builtin-subject";
@@ -54,8 +53,7 @@ export function fileFailure(tool: BuiltinCompactTool, details: string, lines: st
   const first = lines[0] ?? details;
   const editErrno = tool === "edit" ? EDIT_ACCESS.exec(first)?.[1] : undefined;
   const filesystem =
-    errnoMessage(editErrno === undefined ? first : `${editErrno}: `) ??
-    findOrUndefined(filesystemFailures, ([prefix]) => Fn.pipe(first, Str.startsWith(prefix)))?.[1];
+    errnoMessage(editErrno === undefined ? first : `${editErrno}: `) ?? filesystemFailures.find(([prefix]) => Fn.pipe(first, Str.startsWith(prefix)))?.[1];
   const issue = filesystem
     ? errorIssue("filesystem", filesystem)
     : ((tool === "edit" ? editFailure(details) : undefined) ?? errorIssue("failure", firstLineMessage(details, `${tool} failed`)));

@@ -1,7 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { type DiffWordEmphasis, codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { renderSyntaxHighlightedDiff } from "../src/diff/render";
 import { wordEmphasisTelemetry } from "../tests/support/word-emphasis-telemetry";
@@ -164,7 +163,7 @@ function findResult(
   layer: string,
   mode: string,
 ): { meanMs: number } | undefined {
-  return findOrUndefined(results, (result) => result.caseName === caseName && result.layer === layer && result.mode === mode);
+  return results.find((result) => result.caseName === caseName && result.layer === layer && result.mode === mode);
 }
 
 function pairingDiff(count: number, before: (index: number) => string, after: (index: number) => string) {

@@ -81,19 +81,23 @@ export function createShikiHighlighter(
   const initializationFailure = () => ShikiBoundaryError.make({ operation: "initialize", message: "Unable to initialize syntax highlighting." });
   // Import and creation are not cancellable. A retired owner must not begin creation after
   // import, and a highlighter already being created is disposed on late settlement.
-  return Effect.tryPromise({
-    try: (signal) =>
-      load().then((create) =>
-        signal.aborted
-          ? // Discarded: the interrupted waiter is gone.
-            Promise.reject(initializationFailure())
-          : create({ themes: [theme], langs: [...languages] }).then((highlighter) => {
-              if (signal.aborted) disposeShikiHighlighterSafely(highlighter);
-              return highlighter;
-            }),
-      ),
-    catch: initializationFailure,
-  });
+  return Effect.tryPromise({ try: load, catch: initializationFailure }).pipe(
+    Effect.flatMap((create) =>
+      Effect.callback<ShikiHighlighter, ShikiBoundaryError>((resume, signal) => {
+        const fail = () => resume(Effect.fail(initializationFailure()));
+        try {
+          // Hand the resource to the fiber in the settlement callback itself: another
+          // Promise hop between the abort check and resume would strand it on interruption.
+          void create({ themes: [theme], langs: [...languages] }).then((highlighter) => {
+            if (signal.aborted) return disposeShikiHighlighterSafely(highlighter);
+            return resume(Effect.succeed(highlighter));
+          }, fail);
+        } catch {
+          fail();
+        }
+      }),
+    ),
+  );
 }
 
 function loadShikiLanguage(highlighter: ShikiHighlighter, language: string): Effect.Effect<void, ShikiBoundaryError> {

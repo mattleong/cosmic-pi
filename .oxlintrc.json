@@ -32,7 +32,6 @@
     }
   ],
   "rules": {
-    "anti-slop/no-array-filter-map": "error",
     "anti-slop/no-eager-effect-finalizer-condition": "error",
     "anti-slop/no-escaping-render-context": "error",
     "anti-slop/no-known-value-widening": "error",
@@ -43,7 +42,6 @@
     "anti-slop/no-raw-host-notify": "error",
     "anti-slop/no-reduce-accumulator-copy": "error",
     "anti-slop/no-runtime-type-only-tests": "error",
-    "anti-slop/no-runtime-typeof": "error",
     "anti-slop/no-unknown-parameters": "error",
     "anti-slop/no-unknown-returns": "error",
     "anti-slop/no-unknown-type-aliases": "error",
@@ -182,12 +180,7 @@
     {
       "files": ["packages/**", "scripts/**"],
       "rules": {
-        "anti-slop-effect/no-boolean-filter": "error",
-        "anti-slop-effect/no-curried-string-call": "error",
-        "anti-slop-effect/no-manual-tag-comparison": "error",
-        "anti-slop-effect/no-manual-tagged-construction": "error",
-        "anti-slop-effect/no-service-constructor-imports": "error",
-        "anti-slop-effect/prefer-effect-match": "error"
+        "anti-slop-effect/no-boolean-filter": "error"
       }
     },
     {
@@ -195,7 +188,6 @@
       "rules": {
         "typescript/no-non-null-assertion": "error",
         "anti-slop/no-callable-type-predicate": "error",
-        "anti-slop-effect/prefer-effect-fn": "error",
         "anti-slop-effect/no-effect-runner-imports": "error",
         "eslint/no-restricted-properties": [
           "error",

@@ -7,10 +7,9 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import type { BackendDriver, BackendEvent, BackendHandle, BackendLaunchRequest } from "../../../src/backend/model.ts";
 import type { ReportArchive, ReportArchiveEntry } from "../../../src/completions/archive.ts";
-import { WriterLeaseService } from "../../../src/boundary/writer-lease.ts";
-import { SubagentNotFoundError } from "../../../src/run/errors.ts";
-import { commitViewWith } from "../../../src/run/registry.ts";
-import { reportBarrier, type RunContext, type RunRecord } from "../../../src/run/internal.ts";
+import { WriterLeaseService, type WriterLeaseContract } from "../../../src/boundary/writer-lease.ts";
+import { registryAccess } from "../../../src/run/registry.ts";
+import { reportBarrier, type RunAccess, type RunOwner, RunRecord } from "../../../src/run/internal.ts";
 import type { SubagentRunView } from "../../../src/run/model.ts";
 import type { RunNotificationDelivery } from "../../../src/completions/delivery.ts";
 import { WriterPools } from "../../../src/run/writer-pool.ts";
@@ -19,31 +18,32 @@ import { view } from "../../fixtures/run-view.ts";
 import { fakeWriterLeaseLayer } from "./service-harness.ts";
 import { emptySessionUsageLedger } from "../../../src/run/session-usage.ts";
 
-export const makeRunContext = (overrides: Partial<RunContext> = {}) =>
+type ContextOverrides = Partial<
+  RunOwner &
+    Pick<RunAccess, "withLock" | "publish"> & { writerLeases: WriterLeaseContract; sendPeerNotices: Effect.Effect<void>; records: Map<string, RunRecord> }
+>;
+
+export const makeRunContext = (overrides: ContextOverrides = {}) =>
   Effect.gen(function* () {
-    const lock = yield* Semaphore.make(1);
     const records = overrides.records ?? new Map<string, RunRecord>();
-    let attempts = 0;
-    const context: RunContext = {
-      ownerScope: yield* Scope.Scope,
-      withLock: lock.withPermits(1),
-      publish: Effect.void,
-      afterReport: reportBarrier(overrides.withLock ?? lock.withPermits(1), records),
-      commitView: commitViewWith(overrides.withLock ?? lock.withPermits(1), overrides.publish ?? Effect.void, () => true),
-      records,
+    const withLock = overrides.withLock ?? (yield* Semaphore.make(1)).withPermits(1);
+    return {
+      ...registryAccess(withLock, records, overrides.publish ?? Effect.void),
+      ownerScope: overrides.ownerScope ?? (yield* Scope.Scope),
       writerPools: new WriterPools(),
-      writerLeases: yield* WriterLeaseService,
-      requireRecord: (id) => {
-        const record = records.get(id);
-        return record ? Effect.succeed(record) : Effect.fail(SubagentNotFoundError.make({ id, message: `Subagent run not found: ${id}` }));
-      },
-      sendPeerNotices: Effect.void,
-      allocateAssignmentAttemptToken: () => `assignment-test-${++attempts}`,
+      writerLeases: overrides.writerLeases ?? (yield* WriterLeaseService),
       sessionUsage: emptySessionUsageLedger(),
-      ...overrides,
+      sendPeerNotices: overrides.sendPeerNotices ?? Effect.void,
+      newRecord: (options?: Parameters<typeof runRecordFixture>[0]) =>
+        runRecordFixture(options).pipe(
+          Effect.map((record) => {
+            records.set(record.view.id, record);
+            return record;
+          }),
+        ),
     };
-    return context;
   }).pipe(Effect.provide(fakeWriterLeaseLayer()));
+export type TestRunContext = Effect.Success<ReturnType<typeof makeRunContext>>;
 
 const unexpectedDelivery = (): never => {
   throw new Error("Unexpected run notification delivery in this fixture.");
@@ -75,17 +75,15 @@ export const quietDelivery: RunNotificationDelivery = {
 };
 
 /** A settlement over `context` that closes no scope and finds turn input already drained. Its delivery refuses every call unless `dependencies` replaces it. */
-export const testSettlement = (context: RunContext, dependencies: Partial<Parameters<typeof settlementOperations>[0]> = {}) =>
+export const testSettlement = (context: TestRunContext, dependencies: Partial<Parameters<typeof settlementOperations>[0]> = {}) =>
   settlementOperations({
     ...context,
-    afterReport: reportBarrier(dependencies.withLock ?? context.withLock, context.records),
+    afterReport: dependencies.withLock ? reportBarrier(dependencies.withLock, context.records) : context.afterReport,
     delivery: inertDelivery,
     closeRecordScope: () => Effect.void,
     claimTurnInputDrain: (_record, drained) => Deferred.doneUnsafe(drained, Effect.void),
     ...dependencies,
   });
-
-export const makeTestSettlement = (overrides: Partial<RunContext> = {}) => makeRunContext(overrides).pipe(Effect.map((context) => testSettlement(context)));
 
 export const inertDriver: BackendDriver = { preflight: () => Effect.void, spawn: () => Effect.die("unused") };
 
@@ -130,36 +128,28 @@ export const backendHandleFixture = (overrides: Partial<BackendHandle> = {}) =>
 export const runRecordFixture = (overrides: Partial<Omit<RunRecord, "view">> & { readonly view?: SubagentRunView } = {}) =>
   Effect.gen(function* () {
     const { view: shown = view(), ...rest } = overrides;
-    const { name, assignmentEpoch, warning: _warning, warningSource, childWarning, systemWarning, ...stored } = shown;
-    const record: RunRecord = {
+    const {
+      name,
+      assignmentEpoch,
+      warning: _warning,
+      warningSource,
+      childWarning,
+      systemWarning,
+      userSystemWarning,
+      writerCleanupQuarantined: _pool,
+      ...stored
+    } = shown;
+    const record = new RunRecord({
       scriptOrigin: false,
       view: stored,
-      scope: yield* Scope.make(),
-      driver: inertDriver,
+      scope: rest.scope ?? (yield* Scope.make()),
+      driver: rest.driver ?? inertDriver,
       launch: { ...launchFixture, name },
-      activeTools: new Map(),
-      cleanupSettlement: yield* Deferred.make<"confirmed" | "quarantined">(),
-      cleanupState: { phase: "idle", disposition: "none" },
-      pauseRequested: false,
-      stoppedByParent: false,
-      runStateReclaimState: "pending",
-      notificationGeneration: 0,
-      completionGeneration: 0,
-      warningSlots: { child: childWarning, system: systemWarning, latest: warningSource },
-      completionGenerations: new Map(),
-      completionClaims: new Map(),
-      assignment: {
-        epoch: assignmentEpoch,
-        phase: "preparing",
-        attemptToken: "fixture",
-        startedObserved: false,
-        outcomeUncertain: false,
-        pendingRunSettled: false,
-      },
-      nextAssignmentEpoch: assignmentEpoch + 1,
-      ...rest,
-    };
-    return record;
+      attemptToken: "fixture",
+    });
+    record.assignment = { ...record.assignment, epoch: assignmentEpoch };
+    record.warningSlots = { child: childWarning, system: systemWarning, systemUser: userSystemWarning, latest: warningSource };
+    return Object.assign(record, rest);
   });
 
 export const runningAssignment = (epoch: number): RunRecord["assignment"] => ({

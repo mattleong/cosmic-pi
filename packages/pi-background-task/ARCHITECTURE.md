@@ -120,9 +120,9 @@ life of the retained registry.
   preserves the receipt of an applied action, without replay or rollback. A terminal state alone
   does not prove success or process-tree cleanup.
 - An exit notice is sent at most once, from the registry transition that settles the task or the
-  return of the last read in progress on it. A finished state that a tool read reports, the agent's
-  own stop, including one that finds the task already finished, or a start that reported its spawn
-  failure claims the notice first, so the agent never learns the same finish twice.
+  return of the last read or start in progress. Starts and reads claim a finish they report,
+  including spawn failures; an interrupted start leaves the notice available. An agent stop also
+  claims the notice, including when it finds the task already finished.
 
 The focused [process lifecycle note](docs/process-lifecycle.md) explains cancellation handoff and
 platform cleanup limits. [Task-service tests](tests/task-service.test.ts),

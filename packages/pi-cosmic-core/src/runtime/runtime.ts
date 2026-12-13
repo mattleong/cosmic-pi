@@ -131,14 +131,25 @@ export type PiManagedRuntime<R, RuntimeError = unknown> = ManagedEffectRuntime<P
 /** Gives a host boundary an idempotent close and forwards its callers' cancellation. */
 export function manageEffectRuntime<R, E>(runtime: ManagedRuntime.ManagedRuntime<R, E>, log?: PiHostLogTarget): ManagedEffectRuntime<R, E> {
   let disposal: Promise<void> | undefined;
+  // Effect evaluates the synchronous prefix before inspecting its RunOptions signal.
+  // Reject here, before even a lazy Layer build; forwarding itself can re-enter disposal.
+  const admit = (signal?: AbortSignal) => {
+    if (disposal) return false;
+    const owned = signal ? forwardAbortSignal(signal) : undefined;
+    if (!disposal && !owned?.signal.aborted) return owned;
+    owned?.release();
+    return false;
+  };
   return {
     run: (effect, signal) => {
-      const owned = signal ? forwardAbortSignal(signal) : undefined;
+      const owned = admit(signal);
+      if (owned === false) return Effect.runPromise(Effect.interrupt);
       const result = runtime.runPromise(effect, owned ? { signal: owned.signal } : undefined);
       return owned ? result.finally(owned.release) : result;
     },
     fork: (effect, signal) => {
-      const owned = signal ? forwardAbortSignal(signal) : undefined;
+      const owned = admit(signal);
+      if (owned === false) return Effect.runFork(Effect.interrupt);
       const fiber = runtime.runFork(effect, owned ? { signal: owned.signal } : undefined);
       if (owned) fiber.addObserver(owned.release);
       return fiber;

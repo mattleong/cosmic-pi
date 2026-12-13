@@ -24,7 +24,6 @@ import {
 } from "./fixtures/service-harness.ts";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Exit from "effect/Exit";
 
 const questions = (items: ReadonlyArray<SubagentNotification>) => Arr.filter(items, (item) => item.type === "question");
@@ -105,7 +104,7 @@ describe("question notification ownership", () => {
       // A block previews the question on one line.
       const waiting = yield* runView(service, run.id);
       const block = formatRunBlock(runViewBlock(waiting, runViewOutcome(waiting, false)));
-      expect(findOrUndefined(Str.split(block, "\n"), (line) => Fn.pipe(line, Str.includes("Which option?")))).toContain("Keep the schema");
+      expect(Str.split(block, "\n").find((line) => Fn.pipe(line, Str.includes("Which option?")))).toContain("Keep the schema");
 
       // A working Pi parent receives its child's question as a nested notice.
       const parent = yield* service.start(request({ name: "coordinator" }));

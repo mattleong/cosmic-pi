@@ -102,10 +102,7 @@ export function integrationTarget(context: Binding.WorkspaceControlContext) {
             }),
           ),
         );
-        if (releaseFailed)
-          yield* Effect.logWarning("Integration lease release is unconfirmed. Further writer admission is blocked pending manual recovery.").pipe(
-            Effect.annotateLogs("workspaceId", workspaceId),
-          );
+        if (releaseFailed) yield* Effect.logWarning("Integration lease release is unconfirmed. Further writer admission is blocked pending manual recovery.");
         return { value, leaseReleaseUnconfirmed: releaseFailed };
       }),
     );

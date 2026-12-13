@@ -35,7 +35,6 @@ import {
 } from "../run/fixtures/service-harness.ts";
 import { decodeStartDetails, issueStyle, noticedRuns, profileServiceFor, provideToolServices, settledSummary } from "./fixtures/tool-harness.ts";
 import { inertDriver } from "../run/fixtures/run-context.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 // The fake Pi child always reports this model, so a route candidate naming another one fails
 // its startup with a model mismatch before the task is issued.
@@ -54,7 +53,7 @@ const registryModels = Arr.map([REPORTED, LUNA, NOVA, TERRA, SOL], (selector) =>
 const ctx = extensionContextFixture({
   cwd: "/project",
   modelRegistry: {
-    find: (provider, id) => findOrUndefined(registryModels, (model) => model.provider === provider && model.id === id),
+    find: (provider, id) => registryModels.find((model) => model.provider === provider && model.id === id),
     hasConfiguredAuth: () => true,
     getProviderAuthStatus: () => ({ configured: true, source: "stored" }),
     getRegisteredProviderIds: () => [],

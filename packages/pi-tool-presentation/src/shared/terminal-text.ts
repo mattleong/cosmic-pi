@@ -2,14 +2,8 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
-import { codeUnitAt, indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { clipToWidth, wrapWords } from "pi-cosmic-ui/manager";
-
-// Bound once: Pi's loader routes each imported-helper call through an interop proxy.
-const codeAt = codeUnitAt;
-const indexFrom = indexOfFrom;
-const lastIndexFrom = lastIndexOfFrom;
 
 const ESCAPE_CODE = 0x1b;
 
@@ -36,9 +30,9 @@ export function wrapIndentedLine(line: string, width: number): string[] {
 const PRINTABLE_ASCII_RE = /^[ -~]*$/;
 
 export function matchSgrSequence(text: string, index: number): string | undefined {
-  if (codeAt(text, index) !== ESCAPE_CODE || text[index + 1] !== "[") return undefined;
+  if (text.charCodeAt(index) !== ESCAPE_CODE || text[index + 1] !== "[") return undefined;
   for (let end = index + 2; end < text.length; end++) {
-    const code = codeAt(text, end);
+    const code = text.charCodeAt(end);
     if ((code >= 0x30 && code <= 0x39) || code === 0x3b) continue;
     return text[end] === "m" ? Fn.pipe(text, Str.slice(index, end + 1)) : undefined;
   }
@@ -62,7 +56,7 @@ export function replaceSgrSequences(text: string, replace: (sequence: string, pa
 
 function isTruncationSafe(row: string): boolean {
   for (let index = 0; index < row.length; ) {
-    const code = codeAt(row, index);
+    const code = row.charCodeAt(index);
     if ((code >= 0x20 && code <= 0x7e) || code === 0x09) {
       index++;
       continue;
@@ -141,7 +135,7 @@ export function wrapAnsiToWidth(
 
   /** Records the last space in `plain`, about to be appended, as a wrap point once a word precedes it. */
   function noteWordBreak(plain: string): void {
-    const space = lastIndexFrom(plain, " ", plain.length);
+    const space = plain.lastIndexOf(" ", plain.length);
     if (space >= 0 && (rowHasWord || NON_SPACE_RE.test(Fn.pipe(plain, Str.slice(0, space)))))
       wordBreak = { index: row.length + space + 1, width: rowWidth + space + 1, state: state };
     rowHasWord ||= NON_SPACE_RE.test(plain);
@@ -198,7 +192,7 @@ export function wrapAnsiToWidth(
       index += ansi.length;
       continue;
     }
-    const next = indexFrom(text, "\x1b", index + 1);
+    const next = text.indexOf("\x1b", index + 1);
     const end = next < 0 ? text.length : next;
     const plain = escapeControlChars(Fn.pipe(text, Str.slice(index, end)));
     if (plain.length <= width - rowWidth && PRINTABLE_ASCII_RE.test(plain)) append(plain, plain.length);

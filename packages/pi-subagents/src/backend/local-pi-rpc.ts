@@ -53,7 +53,11 @@ interface RpcHeader {
 export const localPiRpc = (child: Pick<ChildProcessHandle, "send" | "sendContactControl">) => {
   const responses = requestRegistry<RpcResponse, RpcHeader>();
   const ipcAcks = requestRegistry<void>();
+  // A control queued behind another turn can reach the wire after stop has cancelled all waiters.
+  let closed: SubagentError | undefined;
+  const sendWhileOpen = (send: () => Effect.Effect<void, SubagentError>) => Effect.suspend(() => (closed ? Effect.fail(closed) : send()));
   const cancel = (error: SubagentError) => {
+    closed ??= error;
     responses.cancel(error);
     ipcAcks.cancel(error);
   };
@@ -68,7 +72,7 @@ export const localPiRpc = (child: Pick<ChildProcessHandle, "send" | "sendContact
       .request(
         "backend-rpc",
         { command: command.type, onResponse },
-        (id) => child.send({ ...command, id }).pipe(Effect.mapError((error) => mapTransportUncertainty(command, error))),
+        (id) => sendWhileOpen(() => child.send({ ...command, id }).pipe(Effect.mapError((error) => mapTransportUncertainty(command, error)))),
         () => rpcTimeout(command),
         timeout,
       )
@@ -90,7 +94,7 @@ export const localPiRpc = (child: Pick<ChildProcessHandle, "send" | "sendContact
     ipcAcks.request(
       idPrefix,
       undefined,
-      (id) => child.sendContactControl(makeControl(id)).pipe(Effect.catchIf(isOutcomeUncertain, () => Effect.void)),
+      (id) => sendWhileOpen(() => child.sendContactControl(makeControl(id)).pipe(Effect.catchIf(isOutcomeUncertain, () => Effect.void))),
       timeoutError,
       RPC_TIMEOUT,
     );
@@ -102,7 +106,7 @@ export const localPiRpc = (child: Pick<ChildProcessHandle, "send" | "sendContact
 
   const settleResponse = (message: RpcResponse | (RpcResponseHeader & { failure: SubagentError })): RpcResponseResolution => {
     const pending = message.id ? responses.get(message.id) : undefined;
-    if (!pending) return "unmatched";
+    if (!pending || Deferred.isDoneUnsafe(pending.deferred)) return "unmatched";
     const { header, deferred } = pending;
     if (header.command !== message.command) {
       const mismatch = protocolError(`Subagent RPC response command did not match ${header.command}.`);
@@ -119,5 +123,5 @@ export const localPiRpc = (child: Pick<ChildProcessHandle, "send" | "sendContact
   /** A reply too large to read fails only the request it answers. */
   const rejectResponse = (header: RpcResponseHeader, failure: SubagentError) => settleResponse({ ...header, failure });
 
-  return { rpc, ipcAck, resolveIpcAck, resolveResponse: (value: RpcResponse) => settleResponse(value), rejectResponse, cancel };
+  return { rpc, ipcAck, sendWhileOpen, resolveIpcAck, resolveResponse: (value: RpcResponse) => settleResponse(value), rejectResponse, cancel };
 };

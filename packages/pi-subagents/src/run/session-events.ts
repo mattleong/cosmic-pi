@@ -136,7 +136,7 @@ export function appendNoticeSessionEvent(
 export const userNotice = (view: StoredRunView, kind: "Reply" | "Guidance" | "Resume", text: string, now: number) =>
   withUserGuidance(
     {
-      ...view,
+      userGuidance: view.userGuidance,
       lastActivityAt: kind === "Resume" ? view.lastActivityAt : now,
       sessionEvents: appendNoticeSessionEvent(view.sessionEvents, "parent", `${kind}: ${text}`, now),
     },

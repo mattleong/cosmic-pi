@@ -63,14 +63,15 @@ export const saveWorkspaceRecord = Effect.fn("GitWorktreeStore.saveWorkspaceReco
 ) {
   const directory = workspaceDirectory(root, record.handle.workspaceId);
   yield* Process.checkDirectory(directory);
-  const id = yield* newWorkspaceId;
-  const temporary = path.join(directory, `${id}.tmp`);
   const lastChangedAt = yield* Clock.currentTimeMillis;
   const data = yield* encodeRecord({ ...record, lastChangedAt }).pipe(Effect.mapError(() => Process.workspaceFailure("registry", "Invalid workspace record.")));
   if (Buffer.byteLength(data, "utf8") > MAX_RECORD_BYTES)
     return yield* Process.workspaceFailure("registry", "Encoded workspace record exceeds recovery size limit.");
-  yield* Process.writeWorkspaceFile(temporary, new TextEncoder().encode(data), 0o600);
-  return yield* commitRename("registry", temporary, path.join(directory, "record.json"), onCommitted);
+  return yield* Process.withWorkspaceScratch(directory, "record.tmp", (temporary) =>
+    Process.writeWorkspaceFile(temporary, new TextEncoder().encode(data), 0o600).pipe(
+      Effect.andThen(commitRename("registry", temporary, path.join(directory, "record.json"), onCommitted)),
+    ),
+  );
 });
 
 // Git's own stdout bound for workspace commands.
@@ -152,7 +153,7 @@ const lockTimeout = (sourceRoot: string, directory: string) => {
 
 const releaseLease = (lease: CrossProcessLease) =>
   Effect.try({ try: () => lease.release(), catch: () => Process.workspaceFailure("lock", "The workspace lock couldn't be released.") }).pipe(
-    Effect.catch((error) => Effect.logWarning(`${error.message} It is reclaimed once this process exits.`)),
+    Effect.catch((error) => Process.workspaceWarning("A workspace lease could not be released. It is reclaimed once this process exits.", error)),
   );
 
 /** Runs `effect` under a lease on `namespace` when it is free, without waiting. */
@@ -181,11 +182,7 @@ export const workspaceSession = Effect.fn("GitWorktreeStore.session")(function* 
   // Held from this engine's first workspace until its scope closes, so another session can
   // prove this one ended before discarding a workspace it left behind.
   let presence: { readonly token: string; readonly lease: CrossProcessLease } | undefined;
-  yield* Effect.addFinalizer(() =>
-    Effect.try({ try: () => presence?.lease.release(), catch: () => Process.workspaceFailure("lock", "The workspace owner lease couldn't be released.") }).pipe(
-      Effect.ignore,
-    ),
-  );
+  yield* Effect.addFinalizer(() => (presence ? releaseLease(presence.lease) : Effect.void));
   // Uninterruptible so a lease acquired while an interrupt waits is recorded for the finalizer.
   const ownerPresence = Effect.gen(function* () {
     if (presence) return presence.token;

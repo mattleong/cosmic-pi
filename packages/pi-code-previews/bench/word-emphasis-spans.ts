@@ -7,7 +7,6 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { plainTheme } from "pi-cosmic-core/testing";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { renderSyntaxHighlightedDiff } from "../src/diff/render";
 import { codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { renderedWordEmphasisSpans } from "../tests/support/rendered-word-emphasis";
@@ -17,7 +16,7 @@ import { benchLog } from "./helpers";
 const readInput = Effect.gen(function* () {
   const stdio = yield* Stdio.Stdio;
   const args = yield* stdio.args;
-  const file = findOrUndefined(args, (arg) => !Fn.pipe(arg, Str.startsWith("--")));
+  const file = args.find((arg) => !Fn.pipe(arg, Str.startsWith("--")));
   const text =
     file === undefined
       ? yield* stdio.stdin.pipe(Stream.decodeText, Stream.mkString)

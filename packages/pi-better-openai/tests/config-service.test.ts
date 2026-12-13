@@ -59,6 +59,25 @@ it.effect("serializes fast and settings commits without losing unknown fields", 
   }).pipe(provideBuiltLayer(h.layer));
 });
 
+it.effect("a concurrent opt-out keeps the fast transition session-only", () => {
+  const h = fixture();
+  return Effect.gen(function* () {
+    const config = yield* OpenAIConfigService;
+    const disabled = { persistState: false, desiredActive: false };
+    h.documents.injectBeforeNextUpdate(() => {
+      h.documents.documents.set(globalPath, disabled);
+      return disabled;
+    });
+    const applied: boolean[] = [];
+    yield* config.persistFast(
+      true,
+      Effect.sync(() => void applied.push(true)),
+    );
+    expect(applied).toEqual([true]);
+    expect(h.documents.documents.get(globalPath)).toEqual(disabled);
+  }).pipe(provideBuiltLayer(h.layer));
+});
+
 it.effect("observer registration cannot miss a concurrent configuration commit", () => {
   const h = fixture();
   return Effect.gen(function* () {

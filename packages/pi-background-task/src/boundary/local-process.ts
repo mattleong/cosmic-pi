@@ -1,6 +1,5 @@
 import { StringDecoder } from "node:string_decoder";
 import { getAgentDir, getShellConfig } from "@earendil-works/pi-coding-agent";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { awaitProcessGroupExit, signalProcessGroup } from "pi-cosmic-core/platform/process-tree";
 import { guardProcessGroupAtHostExit, type ProcessGroupExitGuard } from "pi-cosmic-core/platform/process-group-exit-guard";
 import { nodeFilePlatformLayer } from "pi-cosmic-core/platform/node-file";
@@ -84,7 +83,7 @@ export function makeBackgroundProcessEnvironment(source: NodeJS.ProcessEnv, binD
   const environment = Rec.fromEntries(Arr.filter(Rec.toEntries(source), ([key, value]) => value !== undefined && !BLOCKED_ENVIRONMENT_KEYS.has(key)));
   if (binDirectory) {
     // Matches Pi's own lookup, which takes the first key that names PATH in any case.
-    const pathKey = findOrUndefined(Rec.keys(environment), (key) => Str.toLowerCase(key) === "path") ?? "PATH";
+    const pathKey = Rec.keys(environment).find((key) => Str.toLowerCase(key) === "path") ?? "PATH";
     const current = environment[pathKey] ?? "";
     if (!Arr.contains(Str.split(current, nodePath.delimiter), binDirectory))
       environment[pathKey] = current ? `${binDirectory}${nodePath.delimiter}${current}` : binDirectory;

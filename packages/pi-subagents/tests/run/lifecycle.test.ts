@@ -217,9 +217,7 @@ describe("SubagentService", () => {
         const id = projections.at(-1)?.runs[0]?.id;
         expect(id).toBeDefined();
         const stopping = yield* service.stop(id!).pipe(Effect.forkScoped);
-        yield* Effect.yieldNow;
-        expect(projections.at(-1)?.runs[0]?.state).toBe("stopping");
-        yield* Deferred.succeed(spawnGate, undefined);
+        yield* yieldUntil(() => projections.at(-1)?.runs[0]?.state === "stopping").pipe(Effect.ensuring(Deferred.succeed(spawnGate, undefined)));
         expect((yield* Fiber.join(stopping)).state).toBe("stopped");
         yield* Fiber.await(starting);
         expect((yield* runView(service, id!)).state).toBe("stopped");

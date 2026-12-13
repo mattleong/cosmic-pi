@@ -8,7 +8,6 @@ import * as Schema from "effect/Schema";
 import * as SchemaRepresentation from "effect/SchemaRepresentation";
 import * as Str from "effect/String";
 import { captureRegistrations, issueMessageStyleProblems } from "pi-tool-presentation/testing";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { extensionContextFixture, toolSchemaPortabilityProblems } from "pi-cosmic-core/testing";
 import { checkToolArguments } from "pi-cosmic-core/tool-arguments";
 import type { AsyncQuestionnaireSnapshot } from "../src/questionnaire/async-model.ts";
@@ -88,7 +87,7 @@ describe("registered questionnaire parameters", () => {
 });
 
 const preparer = (name: string) => {
-  const prepareArguments = findOrUndefined(registered(), (tool) => tool.name === name)?.prepareArguments;
+  const prepareArguments = registered().find((tool) => tool.name === name)?.prepareArguments;
   if (prepareArguments === undefined) throw new Error(`${name} has no argument preparation`);
   return prepareArguments;
 };

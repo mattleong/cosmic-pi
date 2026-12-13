@@ -19,7 +19,6 @@ import { profileLayerFor, request, runViews } from "./run/fixtures/service-harne
 import { issueStyle, settledSummary } from "./tools/fixtures/tool-harness.ts";
 import { createSubagentCompactSummary } from "../src/tools/compact-summary.ts";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const rootModel = modelFixture({ provider: "openai", id: "root-model", api: "openai-responses", reasoning: true, contextWindow: 10_000 });
 const childModel = modelFixture({
@@ -32,7 +31,7 @@ const changedChildModel = modelFixture({ ...childModel, id: "changed-child-model
 const models = [rootModel, childModel, changedChildModel];
 const modelRegistry = {
   getAvailable: () => models,
-  find: (provider: string, id: string) => findOrUndefined(models, (model) => model.provider === provider && model.id === id),
+  find: (provider: string, id: string) => models.find((model) => model.provider === provider && model.id === id),
   hasConfiguredAuth: () => true,
   getProviderAuthStatus: () => ({ configured: true, source: "stored" as const }),
 };
@@ -145,7 +144,7 @@ describe("authenticated immediate-parent context", () => {
         expect(inherited).toContain("CHILD-FINDINGS");
         expect(inherited).toContain("CHILD-VERIFICATION");
         expect(inherited).not.toContain("ROOT-ONLY-HISTORY");
-        expect(findOrUndefined(yield* runViews(service), (run) => run.id === oracle.runId)?.parentRunId).toBe(parent.id);
+        expect((yield* runViews(service)).find((run) => run.id === oracle.runId)?.parentRunId).toBe(parent.id);
 
         selectedModel = changedChildModel;
         effort = "minimal";

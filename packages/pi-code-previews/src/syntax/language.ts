@@ -8,8 +8,6 @@ import { getLanguageFromPath } from "@earendil-works/pi-coding-agent";
 import { bundledLanguages, type BundledLanguage } from "shiki/langs";
 import type { SpecialLanguage } from "shiki/types";
 import { nodePath } from "pi-cosmic-core/platform/node-builtins";
-import { indexOfFrom } from "pi-cosmic-core/text-scan";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { codePreviewPerformanceConfig } from "pi-tool-presentation/settings";
 
 const SPECIAL_LANGUAGES = ["text", "plaintext", "txt", "plain", "ansi"] as const satisfies readonly SpecialLanguage[];
@@ -89,12 +87,12 @@ function languageFromPath(path: string | undefined): string | undefined {
 
 function languageFromShebang(content: string | undefined): string | undefined {
   if (content === undefined) return undefined;
-  const newline = indexOfFrom(content, "\n", 0);
+  const newline = content.indexOf("\n", 0);
   const firstLine = Str.trim(newline < 0 ? content : Fn.pipe(content, Str.slice(0, newline)));
   if (!Fn.pipe(firstLine, Str.startsWith("#!"))) return undefined;
   const parts = Arr.filter(Str.split(Fn.pipe(firstLine, Str.replace(/^#!\s*/, "")), /\s+/), Str.isNonEmpty);
   const envIndex = Arr.findFirstIndex(parts, (part) => nodePath.basename(part) === "env");
-  const command = Option.isSome(envIndex) ? findOrUndefined(parts.slice(envIndex.value + 1), (part) => !Fn.pipe(part, Str.startsWith("-"))) : parts[0];
+  const command = Option.isSome(envIndex) ? parts.slice(envIndex.value + 1).find((part) => !Fn.pipe(part, Str.startsWith("-"))) : parts[0];
   if (!command) return undefined;
   return SHEBANG_ALIASES.get(Fn.pipe(nodePath.basename(command), Str.toLowerCase, Str.replace(/\d+(\.\d+)?$/, "")));
 }

@@ -6,7 +6,6 @@ import { invalidRequest as invalid, type SubagentError } from "./errors.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";
 import { mapWorkspaceError, workspaceErrorText, UNREVIEWED, type WorkspaceBinding, type WorkspaceControlContext } from "./workspace-binding.ts";
 import { integrationTarget } from "./workspace-integration.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const ORPHAN_UNAVAILABLE = "This session can only adopt or discard an orphaned workspace of its own checkout whose session has ended.";
 
@@ -78,7 +77,14 @@ export function workspaceOrphanOperations(
                     ),
               ),
             ),
-          (lease) => writerLeases.release(lease).pipe(Effect.catch((error) => Effect.logWarning(`Orphan workspace writer lease release: ${error.message}`))),
+          (lease) =>
+            writerLeases
+              .release(lease)
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Orphan workspace writer lease release unconfirmed.").pipe(Effect.annotateLogs("failure", error._tag)),
+                ),
+              ),
         );
   /** Finds the orphan among this checkout's records. */
   const orphanRecord = Effect.fn("SubagentWorkspace.orphanRecord")(function* (
@@ -86,7 +92,7 @@ export function workspaceOrphanOperations(
     workspaceId: string,
   ): Effect.fn.Return<Model.WorkspaceRecord, SubagentError> {
     const listing = yield* service.listAll.pipe(Effect.mapError(mapWorkspaceError), Effect.flatMap(visibleRecords));
-    const record = findOrUndefined(listing.records, (entry) => entry.handle.workspaceId === workspaceId);
+    const record = listing.records.find((entry) => entry.handle.workspaceId === workspaceId);
     if (!record) return yield* invalid("workspace_owner_unavailable", ORPHAN_UNAVAILABLE);
     return record;
   });
@@ -151,11 +157,7 @@ export function workspaceOrphanOperations(
       const { workspaceId } = record.handle;
       const outcome = yield* phase(
         withStoppedWriter(workspaceId, record.handle, service.sweepOrphan({ workspaceId, minimumAgeMillis }).pipe(Effect.mapError(orphanError))),
-      ).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning(`Orphaned workspace was kept: ${error.message}`).pipe(Effect.annotateLogs("workspaceId", workspaceId), Effect.as(undefined)),
-        ),
-      );
+      ).pipe(Effect.catch((error) => Effect.logWarning("Orphaned workspace was kept.").pipe(Effect.annotateLogs("failure", error._tag), Effect.as(undefined))));
       if (outcome) swept.push(outcome);
     }
     return swept;

@@ -7,7 +7,7 @@ import { ForeignCallable } from "pi-cosmic-core/schema/foreign-callable";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
 import { detachActivityItem } from "./detach.ts";
 import { ACTIVITY_LIMITS } from "./limits.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
+
 export { ACTIVITY_LIMITS } from "./limits.ts";
 
 const ACTIVITY_VERSION = 1 as const;
@@ -236,7 +236,7 @@ export function registerRevisionedActivityProvider(events: ActivityEvents, optio
   const current = () => live && options.isCurrent();
   const lookup = (id: string, revision: string, signal: AbortSignal) => {
     if (!current() || signal.aborted) throw new Error("Activity provider is unavailable.");
-    const item = findOrUndefined(options.items(), (candidate) => candidate.id === id && candidate.revision === revision);
+    const item = options.items().find((candidate) => candidate.id === id && candidate.revision === revision);
     if (!item) throw new Error("Activity item changed.");
     return item;
   };

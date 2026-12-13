@@ -1,23 +1,12 @@
 import * as Predicate from "effect/Predicate";
 import { writeResultDetail } from "./builtin-result-detail";
-import { codePreviewPerformanceConfig, codePreviewSettings } from "pi-tool-presentation/settings";
 import { hostContainer, hostObject, ownField } from "pi-tool-presentation/rendering";
 import { getCodePreviewBeforeWrite, isKnownNewWrite } from "../write/preview-execution";
 import type { CompactSummary, CompactSummaryProvider } from "pi-tool-presentation";
-import { projectBuiltinCompactSummary, type BuiltinCompactPolicy, type BuiltinBeforeWrite } from "./builtin-projection";
+import { captureBuiltinCompactPolicy, projectBuiltinCompactSummary, type BuiltinBeforeWrite } from "./builtin-projection";
 import { builtinSubjectIsPath, describeBuiltinCompactSubject, type BuiltinCompactTool } from "./builtin-subject";
 import { OUTPUT_TRUNCATED } from "./builtin-issues";
 import { isTruncated } from "./data/results";
-
-export function captureBuiltinCompactPolicy(): BuiltinCompactPolicy {
-  return {
-    secretWarnings: codePreviewSettings.secretWarnings,
-    bashWarnings: codePreviewSettings.bashWarnings,
-    secretScanChars: codePreviewPerformanceConfig.secretScanChars,
-    maxWriteDiffBytes: codePreviewPerformanceConfig.maxWriteDiffBytes,
-    maxWriteDiffChangedLineCells: codePreviewPerformanceConfig.maxWriteDiffChangedLineCells,
-  };
-}
 
 export function createBuiltinCompactSummary<TArgs, TDetails, TState>(
   tool: BuiltinCompactTool,

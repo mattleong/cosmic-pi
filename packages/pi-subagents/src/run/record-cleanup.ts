@@ -7,7 +7,7 @@ import * as Fiber from "effect/Fiber";
 import { requestCleanup, settleCleanup, type CleanupRequest, type CleanupAttempt } from "./cleanup-state.ts";
 import * as Scope from "effect/Scope";
 import { processError } from "./errors.ts";
-import { beginCleanup, runLock, type RunContext, type RunRecord } from "./internal.ts";
+import { runLock, type RunOwner, type RunAccess, type RunRecord } from "./internal.ts";
 import type { WriterPools } from "./writer-pool.ts";
 import type { BackendDriver, BackendHandle } from "../backend/model.ts";
 import type { SubagentCleanupDiagnostic } from "./model.ts";
@@ -36,7 +36,7 @@ const reclaimWithinBound = (record: RunRecord, reclaim: NonNullable<BackendDrive
   );
 
 export function recordCleanup(
-  dependencies: Pick<RunContext, "withLock" | "commitView" | "ownerScope"> & { readonly writerPools: Pick<WriterPools, "completeReleaseLocked"> },
+  dependencies: RunOwner & Pick<RunAccess, "withLock" | "commitView"> & { readonly writerPools: Pick<WriterPools, "completeReleaseLocked"> },
 ) {
   const { withLock, commitView, ownerScope, writerPools } = dependencies;
   const locked = runLock(withLock);
@@ -66,26 +66,21 @@ export function recordCleanup(
       yield* work.pipe(
         Effect.tapError((error) =>
           resetReclaim(record).pipe(
-            Effect.andThen(Effect.logWarning(`Could not reclaim private subagent run state: ${failureDiagnostic("backend-scope", Cause.fail(error)).message}`)),
+            Effect.andThen(Effect.logWarning("Could not reclaim private subagent run state.").pipe(Effect.annotateLogs("failure", error._tag))),
           ),
         ),
         Effect.annotateLogs("runId", record.view.id),
       );
     }
     yield* commitView(record, () => {
-      record.runStateReclaimState = "reclaimed";
-      if (record.view.sessionFile === undefined) return;
-      const { sessionFile: _reclaimed, ...view } = record.view;
-      record.view = view;
+      record.reclaimedLocked();
     });
   });
 
   const markCleanupPending = (record: RunRecord, scope = record.scope) =>
     commitView(record, () => {
       if (record.scope !== scope) return;
-      beginCleanup(record);
-      if (record.cleanupState.disposition !== "pending" || record.view.cleanup?.disposition === "pending") return;
-      record.view = { ...record.view, cleanup: { ...record.view.cleanup, disposition: "pending" } };
+      record.markCleanupPendingLocked();
     });
 
   // Candidate success can be committed without detaching only while no stop has withdrawn handover.
@@ -94,12 +89,7 @@ export function recordCleanup(
       if (!current(record, claim)) return false;
       if (handover && record.cleanupState.phase !== "candidate") return false;
       record.cleanupState = settleCleanup(record.cleanupState, claim.attempt.token, "success");
-      record.cleanupWorker = undefined;
-      record.process = undefined;
-      record.cleanupRecovery = undefined;
-      const { pid: _pid, ...view } = record.view;
-      record.view = handover ? view : { ...view, cleanup: { disposition: "confirmed" } };
-      if (!handover) Deferred.doneUnsafe(record.cleanupSettlement, Effect.succeed("confirmed"));
+      record.processClearedLocked(handover);
       return true;
     });
 
@@ -110,18 +100,13 @@ export function recordCleanup(
       record.cleanupState = claim
         ? settleCleanup(record.cleanupState, claim.attempt.token, recoverableProcess ? "retryable" : "manual")
         : { phase: "quarantined", disposition: "quarantined", recoverable: false };
-      record.cleanupWorker = undefined;
-      record.cleanupRecovery = recoverableProcess;
       const evidence = boundedCleanupDiagnostic(diagnostic);
-      record.view = { ...record.view, cleanup: { disposition: "quarantined", recovery: recoverableProcess ? "stop" : "manual", diagnostic: evidence } };
-      Deferred.doneUnsafe(record.cleanupSettlement, Effect.succeed("quarantined"));
+      record.quarantineLocked(evidence, recoverableProcess);
       return evidence;
     }).pipe(
       Effect.flatMap((evidence) =>
         evidence
-          ? Effect.logWarning("Subagent cleanup remains quarantined.").pipe(
-              Effect.annotateLogs({ runId: record.view.id, cleanupPhase: evidence.phase, cleanupCode: evidence.code, cleanupReason: evidence.message }),
-            )
+          ? Effect.logWarning("Subagent cleanup remains quarantined.").pipe(Effect.annotateLogs({ runId: record.view.id, cleanupPhase: evidence.phase }))
           : Effect.void,
       ),
     );

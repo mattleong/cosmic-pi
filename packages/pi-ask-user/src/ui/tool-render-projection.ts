@@ -5,7 +5,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { headingValue, type CompactSummary } from "pi-tool-presentation";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { countLabel } from "pi-cosmic-core/display";
 import { joinInline } from "pi-cosmic-ui/manager";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
@@ -61,7 +60,7 @@ export function headingAnswer(
   const [label] = answer.labels;
   if (label === undefined || answer.labels.length !== 1) return undefined;
   if (offered) {
-    const options = findOrUndefined(offered, (question) => question.key === answer.key)?.choices;
+    const options = offered.find((question) => question.key === answer.key)?.choices;
     if (!options || !Arr.some(options, (choice) => choice.label === label)) return undefined;
   }
   return headingValue(label);

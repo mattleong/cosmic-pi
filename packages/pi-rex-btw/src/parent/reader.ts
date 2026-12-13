@@ -1,7 +1,6 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { nodeErrorCode } from "pi-cosmic-core/platform/errors";
 import { nodeFsConstants, nodeFsPromises } from "pi-cosmic-core/platform/node-builtins";
 import { ParentReadFailureReason, READ_WINDOW_BYTES, scanParentConversation } from "./transcript.ts";
 import type { ParentReference } from "../launch.ts";
@@ -12,10 +11,8 @@ export class ParentTranscriptError extends Schema.TaggedError<ParentTranscriptEr
   reason: ParentReadFailureReason,
 }) {}
 
-const isMissing = Schema.is(Schema.Struct({ code: Schema.Literal("ENOENT") }));
-
 const attempt = <A>(evaluate: () => PromiseLike<A>) =>
-  Effect.tryPromise({ try: evaluate, catch: (cause) => ParentTranscriptError.make({ reason: isMissing(cause) ? "missing" : "unreadable" }) });
+  Effect.tryPromise({ try: evaluate, catch: (cause) => ParentTranscriptError.make({ reason: nodeErrorCode(cause) === "ENOENT" ? "missing" : "unreadable" }) });
 
 type OpenedFile = Awaited<ReturnType<typeof nodeFsPromises.open>>;
 
@@ -45,18 +42,11 @@ const readWindow = Effect.fnUntraced(function* (handle: OpenedFile, parentId: st
 });
 
 /** Read the parent's current branch without following a final link. */
-const read = Effect.fn("ParentTranscript.read")(function* (parent: ParentReference, messages: number) {
+export const readParentConversation = Effect.fn("ParentTranscript.read")(function* (parent: ParentReference, messages: number) {
   const { O_RDONLY, O_NONBLOCK, O_NOFOLLOW } = nodeFsConstants;
   return yield* Effect.acquireUseRelease(
     attempt(() => nodeFsPromises.open(parent.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)),
     (handle) => readWindow(handle, parent.id, messages),
-    (handle) => attempt(() => handle.close()).pipe(Effect.ignore),
+    (handle) => attempt(() => handle.close()).pipe(Effect.catch(() => Effect.logWarning("Couldn't close the parent transcript."))),
   );
 });
-export interface ParentTranscriptContract {
-  readonly read: typeof read;
-}
-
-export class ParentTranscript extends Context.Service<ParentTranscript, ParentTranscriptContract>()("pi-rex-btw/parent/reader/ParentTranscript") {
-  static readonly layer = Layer.succeed(this, { read });
-}

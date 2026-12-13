@@ -429,6 +429,29 @@ const forkPausedAwait = (awaitResult: AwaitResult, budget: number) =>
     return { paused, fiber };
   });
 
+it.effect("an interruption while a failed delivery's retry falls due cannot consume the retry", () =>
+  Effect.gen(function* () {
+    for (let checkpoint = 0; checkpoint < 20; checkpoint++) {
+      const f = yield* fixture;
+      yield* Deferred.succeed(f.mount, undefined);
+      const service = yield* acquireService(f.host, yield* priorDelivery(f, "failed"));
+      const { requestId } = yield* service.startAsync(request);
+      yield* Deferred.succeed(f.answer, outcome);
+      yield* Effect.yieldNow;
+      const waiter = yield* forkPausedAwait(service.controlAsync({ action: "await", requestId }), 8);
+      stepTimes(waiter.paused, checkpoint);
+      yield* TestClock.adjust("1 second");
+      waiter.fiber.interruptUnsafe();
+      stepTimes(waiter.paused, 100);
+      yield* Fiber.await(waiter.fiber);
+      yield* Effect.yieldNow;
+      const status = yield* control(service, "status", requestId);
+      expect(["waiter", "sent"]).toContain(status?.delivery);
+      expect(yield* Ref.get(f.messages)).toHaveLength(status?.delivery === "sent" ? 1 : 0);
+    }
+  }),
+);
+
 const secondAcknowledgement = (awaitResult: AwaitResult, status: RequestStatus, scenario: AcknowledgementScenario, checkpoint: number) =>
   Effect.gen(function* () {
     if (!scenario.interruptSuccessor) {

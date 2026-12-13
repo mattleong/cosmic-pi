@@ -4,7 +4,6 @@ import * as Fn from "effect/Function";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { isProjectTrusted } from "pi-cosmic-core/host-session";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
@@ -69,7 +68,7 @@ const sessionValueSentence = (setting: BackgroundTaskSetting, value: string) =>
     : // A no-break space keeps a value such as `1 MB` on one line when the description wraps.
       `This session uses ${Fn.pipe(value, Str.replaceAll(" ", "\u00a0"))}.`;
 
-const settingDescriptor = (id: string) => findOrUndefined(BACKGROUND_TASK_SETTINGS, (entry) => entry.id === id);
+const settingDescriptor = (id: string) => BACKGROUND_TASK_SETTINGS.find((entry) => entry.id === id);
 
 export function taskSettingsSubcommand(actions: TaskSettingsActions): ExtensionSubcommand {
   return withInvocationAuthority(actions.captureAuthority, (isCurrent, owner) => createTaskSettingsSubcommand(actions, isCurrent, owner));

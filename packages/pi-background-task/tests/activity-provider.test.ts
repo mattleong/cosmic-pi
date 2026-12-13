@@ -8,7 +8,6 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 import { exitStatusMeaning } from "pi-tool-presentation";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { formatBytes } from "pi-cosmic-core/display";
 import { ACTIVITY_HOST, ACTIVITY_LIMITS, ActivitySnapshotSchema, type ActivityDetail } from "pi-cosmic-ui/activity";
 import { fakeActivityHost } from "pi-cosmic-ui/activity/testing";
@@ -16,7 +15,7 @@ import { backgroundTaskActivityDetail, backgroundTaskActivityItems, registerBack
 import { taskProjectionBridge } from "../src/boundary/host-ui.ts";
 import { LogBuffer } from "../src/task/log-buffer.ts";
 import type { BackgroundTaskView } from "../src/task/model.ts";
-import { enforceRetainedLogBudget, logFields, registryProjection, taskRecord } from "../src/task/registry.ts";
+import { enforceRetainedLogBudget, logFields, registryProjection, TaskRecord } from "../src/task/registry.ts";
 import { TerminalTextNormalizer } from "../src/task/terminal-text.ts";
 import { taskStatus } from "./support/task-service-double.ts";
 
@@ -82,8 +81,8 @@ describe("background task activity provider", () => {
   });
 
   it("refreshes followed output as another task evicts it without advancing its cursor", () => {
-    const quiet = taskRecord(taskStatus({ id: "quiet", state: "running" }));
-    const writer = taskRecord(taskStatus({ id: "writer", state: "running" }));
+    const quiet = new TaskRecord(taskStatus({ id: "quiet", state: "running" }));
+    const writer = new TaskRecord(taskStatus({ id: "writer", state: "running" }));
     const tasks = new Map([
       [quiet.snapshot.id, quiet],
       [writer.snapshot.id, writer],
@@ -91,7 +90,7 @@ describe("background task activity provider", () => {
     quiet.logs.append("stdout", "one\n", 1, 16_000).append("stdout", "two\n", 2, 16_000);
     quiet.snapshot = { ...quiet.snapshot, ...logFields(quiet.logs) };
     const budget = quiet.logs.chargedBytes;
-    const revision = () => findOrUndefined(backgroundTaskActivityItems(registryProjection(tasks)), (item) => item.id === quiet.snapshot.id)!.revision;
+    const revision = () => backgroundTaskActivityItems(registryProjection(tasks)).find((item) => item.id === quiet.snapshot.id)!.revision;
     for (const time of [3, 4]) {
       const before = revision();
       writer.logs.append("stdout", "log\n", time, budget);
@@ -128,7 +127,7 @@ describe("background task activity provider", () => {
 
   it("offers clearing finished tasks as an action on the whole Tasks section", () => {
     const [finished] = backgroundTaskActivityItems({ tasks: [{ ...task, state: "exited", exitCode: 0, endedAt: 2 }] });
-    const clear = findOrUndefined(finished?.actions ?? [], (action) => action.id === "clear");
+    const clear = (finished?.actions ?? []).find((action) => action.id === "clear");
     expect(clear?.scope).toBe("section");
     const [running] = backgroundTaskActivityItems({ tasks: [task] });
     expect(Arr.every(running?.actions ?? [], (action) => action.scope === undefined)).toBe(true);

@@ -10,17 +10,17 @@ import {
   withGuidance,
   withGuidanceClause,
 } from "./errors.ts";
-import { isCleanupOwed, type RunContext, type RunRecord } from "./internal.ts";
+import { isCleanupOwed, type RunAccess, type RunRecord } from "./internal.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";
 import type { WriterPoolLookup, WriterPools } from "./writer-pool.ts";
 import type { RunNotificationDelivery } from "../completions/delivery.ts";
 import type { RunProcessInitializer } from "./process-lifecycle.ts";
 
 /** Capabilities shared by a new launch and a resuming assignment. */
-export interface RunStartup extends Pick<
-  RunContext,
-  "writerLeases" | "afterReport" | "withLock" | "publish" | "commitView" | "allocateAssignmentAttemptToken" | "sendPeerNotices"
-> {
+export interface RunStartup extends Omit<RunAccess, "requireRecord"> {
+  readonly sendPeerNotices: Effect.Effect<void>;
+  readonly allocateAssignmentAttemptToken: () => string;
+  readonly writerLeases: WriterLeaseContract;
   readonly writerPools: WriterPoolLookup & Pick<WriterPools, "joinLocked">;
   readonly delivery: RunNotificationDelivery;
   readonly initializeProcess: RunProcessInitializer;

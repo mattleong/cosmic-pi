@@ -16,7 +16,7 @@ import { localPiBackendDriver } from "../src/backend/local-pi.ts";
 import type { BackendCleanupVerifier } from "../src/backend/model.ts";
 import { ChildProcess } from "../src/boundary/child-process.ts";
 import { SubagentProcessError } from "../src/run/errors.ts";
-import { MAX_PROCESS_LINE_BYTES, type ProcessTransportRuntime } from "../src/boundary/process-transport.ts";
+import { acquireProcessTransport, MAX_PROCESS_LINE_BYTES, type ProcessTransportRuntime } from "../src/boundary/process-transport.ts";
 import { backendLaunch } from "./fixtures/backend-launch.ts";
 import { acquireJsonlTransport } from "./support/jsonl-transport.ts";
 import { scriptedChildProcess } from "./fixtures/scripted-child-process.ts";
@@ -24,7 +24,6 @@ import { stringMatching } from "./support/matchers.ts";
 import { processAlive } from "./support/process-liveness.ts";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const boundary = {
   spawn: vi.fn<ProcessTransportRuntime["spawn"]>(),
@@ -86,7 +85,7 @@ const releaseCause = (scope: Scope.Closeable) => finishTimed(Scope.close(scope, 
 const releaseFailure = (scope: Scope.Closeable) => releaseCause(scope).pipe(Effect.map(Cause.squash));
 /** The cleanup evidence the transport attached to a release failure. */
 const diagnosticIn = (cause: Cause.Cause<unknown>, verifier: BackendCleanupVerifier) =>
-  findOrUndefined(Arr.map(cause.reasons, verifier.diagnostic), (diagnostic) => diagnostic !== undefined);
+  Arr.map(cause.reasons, verifier.diagnostic).find((diagnostic) => diagnostic !== undefined);
 const piChildren = Effect.gen(function* () {
   const agentDirectory = yield* temporaryDirectory("pi-transport-test-");
   return yield* Effect.service(ChildProcess).pipe(Effect.provide(ChildProcess.layer({ agentDirectory, transportRuntime: boundary })));
@@ -106,6 +105,32 @@ beforeEach(() => {
 });
 
 describe("shared process transport", () => {
+  it.effect("still terminates the child when a cooperative shutdown hook throws", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const scope = yield* Scope.make();
+      const acquire = acquireProcessTransport(
+        {
+          spawn: () => f.child,
+          label: "Fixture",
+          error: (operation) => SubagentProcessError.make({ operation, message: "transport error" }),
+          message: (value) => ({ value }),
+          confirmDetachedDescendants: false,
+          requestAbort: () => {
+            throw new Error("abort failed");
+          },
+          attach: () => ({ detach: Fn.constVoid }),
+        },
+        boundary,
+      );
+      const handle = yield* start(f.child, acquire.pipe(Scope.provide(scope)));
+      const cause = yield* releaseCause(scope);
+      expect(f.child.exitCode).toBe(0);
+      expect(f.stdin.destroyed).toBe(true);
+      expect(diagnosticIn(cause, handle.cleanupVerifier)).toMatchObject({ phase: "backend-scope" });
+    }),
+  );
+
   it.effect("detaches exactly its listeners after asynchronous spawn failure", () =>
     Effect.gen(function* () {
       const f = fixture();

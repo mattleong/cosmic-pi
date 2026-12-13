@@ -4,7 +4,6 @@ import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { renderExpansionAffordance } from "pi-cosmic-ui/tool";
 import { expandPreviewTabs, lazyPreview } from "pi-tool-presentation/rendering";
@@ -26,7 +25,7 @@ const COLLAPSED_PROGRAM_ROWS = 8;
 function programHead(source: string) {
   let end = -1;
   for (let line = 0; line < COLLAPSED_PROGRAM_ROWS; line++) {
-    end = indexOfFrom(source, "\n", end + 1);
+    end = source.indexOf("\n", end + 1);
     if (end < 0) return { text: source, more: false };
   }
   return { text: Fn.pipe(source, Str.slice(0, end + 1)), more: true };

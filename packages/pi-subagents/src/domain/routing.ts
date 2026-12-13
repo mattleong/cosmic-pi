@@ -4,7 +4,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 export const SUBAGENT_CONTEXT_MODES = ["fresh", "fork"] as const;
 export type SubagentContextMode = (typeof SUBAGENT_CONTEXT_MODES)[number];
@@ -31,5 +30,5 @@ export const clampSubagentEffort = (effort: SubagentEffort, supported: ReadonlyA
 export const decodeSubagentEffort = Fn.flow(decodeUnknownOrUndefined(Schema.String), (text): SubagentEffort | undefined => {
   if (text === undefined) return undefined;
   const normalized = Fn.pipe(text, Str.trim, Str.toLowerCase);
-  return findOrUndefined(SUBAGENT_EFFORTS, (effort) => effort === normalized);
+  return SUBAGENT_EFFORTS.find((effort) => effort === normalized);
 });

@@ -3,7 +3,6 @@ import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { expect } from "vitest";
 import { MAIN_AGENT_ID } from "../../src/messaging/policy.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
@@ -106,7 +105,7 @@ it.live("summarizes a question that arrived beside a message as the reason the w
         const args = { runIds: [target.id], until: "all_finished" };
         const result = yield* step(() => executeTool(tool, args));
         const summary = settledSummary(createSubagentCompactSummary(SUBAGENT_TOOL_NAME.await), args, { details: result.details });
-        const note = findOrUndefined(summary?.issues ?? [], (issue) => issue.code === "await-agent-message");
+        const note = (summary?.issues ?? []).find((issue) => issue.code === "await-agent-message");
         return { result, summary, note };
       });
 

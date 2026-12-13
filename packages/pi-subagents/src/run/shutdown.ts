@@ -1,10 +1,10 @@
 import * as Effect from "effect/Effect";
-import { afterPendingReport, beginCleanup, isCleanupOwed, type RunContext } from "./internal.ts";
+import { afterPendingReport, beginCleanup, isCleanupOwed, type RunTree } from "./internal.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
 import { sessionClosed } from "./session-owned.ts";
 import { leafFirst } from "./tree.ts";
 
-interface RunShutdownDependencies extends Pick<RunContext, "records" | "withLock"> {
+interface RunShutdownDependencies extends RunTree {
   readonly cleanup: RunRecordCleanup;
 }
 

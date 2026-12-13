@@ -1,16 +1,15 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import { loadCodePreviewSettings, registerCodePreviewReplay, type CodePreviewSettings } from "pi-tool-presentation";
 import { captureSessionHost, invokeBestEffort, invokeHostCallback, isProjectTrusted } from "pi-cosmic-core/host-session";
 import { makePiManagedRuntime } from "pi-cosmic-core/runtime";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
 import { makePiSessionRuntimeSlot } from "pi-cosmic-core/runtime/session-runtime";
-import { BTW_COMMAND, type ParentReference } from "../launch.ts";
+import { BTW_COMMAND, PARENT_TOOL, type ParentReference } from "../launch.ts";
 import { isBtwChild, launchedParent } from "../parent-reference.ts";
-import { PARENT_TOOL } from "./contract.ts";
-import { ParentTranscript } from "./reader.ts";
-import { registerParentConversationTool } from "./tool.ts";
 
 /** One line telling the user what the side pane is, short enough for a phone-width pane. */
 export const ORIENTATION = {
@@ -45,10 +44,15 @@ const orient = (ctx: ExtensionContext, message: string): void => {
 export function registerParentConversation(pi: ExtensionAPI, { loadSettings }: ParentConversationBoundaries = { loadSettings: loadCodePreviewSettings }): void {
   const replay = registerCodePreviewReplay(pi, { command: BTW_COMMAND, tools: [PARENT_TOOL] });
 
-  const slot = makePiSessionRuntimeSlot<ParentRuntimeInput, ParentTranscript>({
-    makeRuntime: () => makePiManagedRuntime(pi, ParentTranscript.layer, { agentDirectory: getAgentDir, packageName: "pi-rex-btw" }),
-    startup: (input) => bestEffortHostBootstrap("pi-rex-btw.preview-settings", (signal) => loadSettings(input.cwd, input.projectTrusted, signal)),
-    onActivated: (input, session) => {
+  // Replay must register at factory time. Load the reader, schemas and renderers only
+  // for sessions with a parent, under the same authority that publishes the tool.
+  const slot = makePiSessionRuntimeSlot({
+    makeRuntime: () => makePiManagedRuntime(pi, Layer.empty, { agentDirectory: getAgentDir, packageName: "pi-rex-btw" }),
+    startup: (input: ParentRuntimeInput) =>
+      bestEffortHostBootstrap("pi-rex-btw.preview-settings", (signal) => loadSettings(input.cwd, input.projectTrusted, signal)).pipe(
+        Effect.andThen(Effect.tryPromise(() => import("./tool.ts"))),
+      ),
+    onActivated: (input, session, { registerParentConversationTool }) => {
       registerParentConversationTool(pi, input.parent, session.run, replay.shell);
       session.publish(replay.publish);
     },

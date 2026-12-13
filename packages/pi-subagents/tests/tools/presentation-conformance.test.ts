@@ -20,7 +20,6 @@ import { CONTACT_PARENT_LABEL, contactParentCompactSummary, contactParentExpande
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }));
 function registered(panel = false, runtime: Partial<SubagentToolRuntime> = {}) {
@@ -35,7 +34,7 @@ function registered(panel = false, runtime: Partial<SubagentToolRuntime> = {}) {
   ).tools;
 }
 
-const named = (name: string) => findOrUndefined(registered(), (entry) => entry.name === name)!;
+const named = (name: string) => registered().find((entry) => entry.name === name)!;
 
 it.each(["compact", "preview"] as const)("preserves complete launch tasks in %s expansion", (style) => {
   const tool = withPresentationSettings({ toolCallCollapsedStyle: style }, () => named("agent_start"));

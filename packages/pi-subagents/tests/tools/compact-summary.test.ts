@@ -12,7 +12,6 @@ import { settledSummary, view } from "./fixtures/tool-harness.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 type SummarizedDetails = CompactSubagentToolDetails | SubagentAwaitDetails | SubagentStartDetails | WorkspaceToolDetails | Schema.Json | undefined;
 
@@ -199,7 +198,7 @@ describe("waiting and held runs", () => {
       question: { requestId: "q-4", message: "The 0007 migration renames sessions.token.\n\nShould I add a compatibility view first?" },
     });
     const cut = awaitOf(long);
-    const quote = findOrUndefined(cut?.issues ?? [], (issue) => issue.severity === "attention");
+    const quote = (cut?.issues ?? []).find((issue) => issue.severity === "attention");
     expect(quote?.message).toMatch(/…$/u);
     expect(cut?.expandLabel).toBe("question");
     const whole = awaitOf(asking);

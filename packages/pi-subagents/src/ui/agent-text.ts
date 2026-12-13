@@ -5,7 +5,6 @@ import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { authoredTextLines, expandedBody, expandedDetails, expandedSection } from "pi-tool-presentation";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
-import { indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
 import { clipToWidth, wrapFacts, type ManagerStatusColor } from "pi-cosmic-ui/manager";
 import { composeToolComponent, paintFacts } from "pi-cosmic-ui/tool";
 
@@ -179,11 +178,11 @@ const trailingCut = (text: string, room: number): TrailingCut => {
   const slice = (start: number, end: number) => Fn.pipe(text, Str.slice(start, end));
   let fit = Math.min(text.length, room - 1);
   while (fit > 0 && visibleWidth(slice(0, fit)) > room - 1) fit--;
-  const separator = lastIndexOfFrom(text, FACT_SEPARATOR, fit - FACT_SEPARATOR.length);
+  const separator = text.lastIndexOf(FACT_SEPARATOR, fit - FACT_SEPARATOR.length);
   const factStart = separator === -1 ? 0 : separator + FACT_SEPARATOR.length;
   if (separator > 0 && visibleWidth(slice(factStart, fit)) < MIN_TRAILING_COLUMNS) return { end: separator, facts: true };
   const wholeWord = fit === text.length || slice(fit, fit + 1) === " ";
-  const space = wholeWord ? fit : lastIndexOfFrom(text, " ", fit - 1);
+  const space = wholeWord ? fit : text.lastIndexOf(" ", fit - 1);
   let end = space > factStart && space - factStart >= WORD_CUT_SHARE * (fit - factStart) ? space : fit;
   while (end > 1 && slice(end - 1, end) === " ") end--;
   return { end, facts: false };
@@ -203,9 +202,9 @@ const clippedFactRow = (spans: ReadonlyArray<FactSpan>, width: number, theme: Fa
   let kept = -1;
   if (wholeFacts && visibleWidth(text) > room)
     for (
-      let at = indexOfFrom(text, FACT_SEPARATOR, 1);
+      let at = text.indexOf(FACT_SEPARATOR, 1);
       at !== -1 && visibleWidth(`${Fn.pipe(text, Str.slice(0, at))}${CLIPPED_FACTS}`) <= room;
-      at = indexOfFrom(text, FACT_SEPARATOR, at + FACT_SEPARATOR.length)
+      at = text.indexOf(FACT_SEPARATOR, at + FACT_SEPARATOR.length)
     )
       kept = at;
   if (kept === -1 && visibleWidth(text) > room && room > 1) {

@@ -1,12 +1,12 @@
 import * as Arr from "effect/Array";
 import type * as Effect from "effect/Effect";
 import { callerNotRegistered, runNotFound, type InvalidSubagentRequestError, type SubagentNotFoundError } from "./errors.ts";
-import { runLock, type RunContext } from "./internal.ts";
+import { runLock, type RunTree, type RunSnapshotSource } from "./internal.ts";
 import type { SubagentRunView } from "./model.ts";
 import { sortRuns } from "./projection.ts";
 import { isRunInSubtree, projectRunTree } from "./tree.ts";
 
-export function visibilityOperations(dependencies: Pick<RunContext, "records" | "withLock">) {
+export function visibilityOperations(dependencies: RunTree<RunSnapshotSource>) {
   const { records, withLock } = dependencies;
   const locked = runLock(withLock);
   const visibleList = (callerRunId: string): Effect.Effect<ReadonlyArray<SubagentRunView>> =>

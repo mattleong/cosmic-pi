@@ -7,7 +7,6 @@ import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { nodeFilePlatformLayer, registerExtensionCommand } from "pi-cosmic-core";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { fauxCodemodeSession } from "pi-cosmic-core/testing/sdk";
 import { registerOpenAIImage } from "../src/image/register.ts";
 import { imageResultText } from "../src/image/result-text.ts";
@@ -34,7 +33,7 @@ const literal = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const serialize = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const print = (expression: string) => `text('IMAGE_RESULT ' + JSON.stringify(${expression}));`;
 const output = (text: string) => {
-  const line = findOrUndefined(Str.split(text, "\n"), (candidate) => Fn.pipe(candidate, Str.startsWith("IMAGE_RESULT ")));
+  const line = Str.split(text, "\n").find((candidate) => Fn.pipe(candidate, Str.startsWith("IMAGE_RESULT ")));
   expect(line, text).toBeDefined();
   return decodeOutput(Fn.pipe(line!, Str.slice("IMAGE_RESULT ".length)));
 };

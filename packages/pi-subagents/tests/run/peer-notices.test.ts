@@ -99,7 +99,7 @@ describe("workspace coordination notices", () => {
       expect(noticesOf("reader")).toHaveLength(1);
 
       // A peer that only changes state leaves the notice as it was.
-      second.view = { ...second.view, state: "waiting_for_parent" };
+      second.activityLocked({ state: "waiting_for_parent" });
       yield* notify;
       expect(noticesOf("writer-1")).toHaveLength(1);
       expect(noticesOf("reader")).toHaveLength(1);
@@ -114,7 +114,7 @@ describe("workspace coordination notices", () => {
       yield* notify;
       expect(noticesOf("reader")).toHaveLength(1);
 
-      writer.view = { ...writer.view, state: "completed" };
+      writer.settleLocked("completed", writer.view.lastActivityAt, {});
       yield* notify;
       yield* notify;
       expect(noticesOf("reader")).toHaveLength(2);

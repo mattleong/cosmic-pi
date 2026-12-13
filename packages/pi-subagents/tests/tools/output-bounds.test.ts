@@ -48,7 +48,6 @@ import { subagentServiceDouble } from "./fixtures/subagent-service-double.ts";
 import { captureSubagentTools, executeTool, receiptFor, resultText, view } from "./fixtures/tool-harness.ts";
 import * as Str from "effect/String";
 import * as Option from "effect/Option";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { decodeAgentReadContract } from "../fixtures/agent-read-contract.ts";
 
 const blocksNeeded = (count: number): number => MAX_RESULT_HEADER_CHARS + count * (MAX_RUN_BLOCK_CHARS + RUN_BLOCK_SEPARATOR.length);
@@ -286,7 +285,7 @@ describe("worst-case model-facing output", () => {
         stop: (id) =>
           Fn.pipe(id, Str.endsWith("1"))
             ? Effect.fail(InvalidSubagentRequestError.make({ code: "stop_failed", message: longText("stop failed", MAX_ERROR_CHARS) }))
-            : Effect.succeed(findOrUndefined(runs, (run) => run.id === id)!),
+            : Effect.succeed(runs.find((run) => run.id === id)!),
       }),
     ).get("agent_lifecycle")!;
 

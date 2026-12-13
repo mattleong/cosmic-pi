@@ -33,10 +33,11 @@ export const settledAssignmentLocked = (
   record: RunRecord,
   assignmentEpoch: number,
   terminal: BackendAssistantTerminal | undefined,
+  isCurrent: () => boolean,
 ): "ignored" | "buffered" | "running" => {
-  if (!acceptsAssignmentEvent(record, assignmentEpoch) || record.pausedAssignmentEpoch === assignmentEpoch) return "ignored";
+  if (!acceptsAssignmentEvent(record, assignmentEpoch) || record.pausedAssignmentEpoch === assignmentEpoch || !isCurrent()) return "ignored";
   if (record.assignment.phase === "issuing") {
-    record.assignment.pendingRunSettled = { terminal };
+    record.assignment.pendingRunSettled = { terminal, isCurrent };
     return "buffered";
   }
   return "running";

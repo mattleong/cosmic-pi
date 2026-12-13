@@ -216,9 +216,27 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (options: 
     settle,
     logBufferBytes: () => config.logBufferBytesPerTask,
     enforceBudget: () => Registry.enforceRetainedLogBudget(tasks, config.totalLogBufferBytes),
-    timeout: (id) => Effect.ignore(requestStop(id, false, "internal", "timed_out")),
+    // A task can finish and be evicted before the timer acquires the lock. A failed
+    // termination, unlike that benign miss, leaves an active process without a caller.
+    timeout: (id) =>
+      requestStop(id, false, "internal", "timed_out").pipe(
+        Effect.catchTags({
+          BackgroundTaskNotFoundError: () => Effect.void,
+          BackgroundTerminationError: () => Effect.logWarning("Background task timeout couldn't confirm process exit."),
+        }),
+        Effect.asVoid,
+      ),
   });
-  const start = taskStarter({ path, tasks, withLock, publish, monitorScope, monitor, settings: () => ({ config, hostShell, admissionsClosed }) });
+  const start = taskStarter({
+    path,
+    tasks,
+    withLock,
+    publish,
+    deliverDueNotice,
+    monitorScope,
+    monitor,
+    settings: () => ({ config, hostShell, admissionsClosed }),
+  });
 
   const stopAll = Effect.fn("BackgroundTaskService.stopAll")(function* (force: boolean, request: StopRequest) {
     const ids = yield* update(() => Arr.map(Registry.activeRecords(tasks), (record) => record.snapshot.id));

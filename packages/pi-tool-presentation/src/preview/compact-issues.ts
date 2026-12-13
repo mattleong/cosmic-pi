@@ -1,7 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { clipToWidth, managerNoticeGlyph, wrapFacts } from "pi-cosmic-ui/manager";
@@ -68,7 +67,7 @@ export function wrapHanging(
 /** The issue a compact row names in its counter's place, as plain text and its notice color. */
 export function compactIssueText(issues: readonly CompactIssue[]): { readonly text: string; readonly color: ReturnType<typeof toolStatusColor> } | undefined {
   const severity = compactIssueSeverity(issues);
-  const primary = findOrUndefined(issues, (issue) => issue.severity === severity);
+  const primary = issues.find((issue) => issue.severity === severity);
   if (!primary) return undefined;
   const others = Arr.filter(issues, (issue) => issue.severity !== "info").length - 1;
   return { text: `${compactSingleLine(primary.message)}${others > 0 ? ` (+${others})` : ""}`, color: toolStatusColor(primary.severity) };

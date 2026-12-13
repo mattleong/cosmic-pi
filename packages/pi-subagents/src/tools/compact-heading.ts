@@ -11,7 +11,6 @@ import { decodeOutcomeDetails } from "./details-decode.ts";
 import { decodeWorkspaceToolDetails } from "./compact-workspace-summary.ts";
 import { codedActionFailureIssue, rejectedCallIssue } from "./compact-action-failures.ts";
 import { rejectedFailure } from "./failure-details.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 export interface SummaryArguments {
   action?: unknown;
@@ -67,7 +66,7 @@ export function projectedSubject(details: OutcomeDetails, input: SummaryArgument
   if (!requested || !("cards" in details)) return subject;
   const names = Arr.map(requested, (id) =>
     displayName(
-      findOrUndefined(details.cards, (entry) => entry.id === id),
+      details.cards.find((entry) => entry.id === id),
       requested,
     ),
   );

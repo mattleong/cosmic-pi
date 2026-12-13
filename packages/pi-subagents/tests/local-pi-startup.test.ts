@@ -10,7 +10,7 @@ import { yieldUntil } from "pi-cosmic-core/testing";
 import type { ChildWireEvent } from "../src/boundary/child-process.ts";
 import type { ProcessExit } from "../src/boundary/process-transport.ts";
 import { SubagentProcessError, type SubagentError } from "../src/run/errors.ts";
-import { piChild, spawnPi } from "./fixtures/backend-launch.ts";
+import { piChild, spawnPi, takeBackendEvent } from "./fixtures/backend-launch.ts";
 
 const fakePiChild = Effect.gen(function* () {
   const events = yield* Queue.unbounded<ChildWireEvent, Cause.Done>();
@@ -33,6 +33,60 @@ const fakePiChild = Effect.gen(function* () {
 });
 
 describe("local Pi startup transport closure", () => {
+  it.effect("reports a failed event pump and rejects in-flight and later controls without exposing the defect", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<ChildWireEvent, Cause.Done>();
+      const sent: string[] = [];
+      const backend = yield* spawnPi(
+        Effect.succeed(
+          piChild(events, {
+            acknowledge: () => {
+              throw new Error("private wire data");
+            },
+            send: (frame) =>
+              Effect.sync(() => {
+                sent.push(frame.type);
+              }),
+          }),
+        ),
+      );
+      const initializing = yield* backend.controls.initialize.pipe(Effect.flip, Effect.forkScoped);
+      yield* yieldUntil(() => sent.length > 0);
+      Queue.offerUnsafe(events, { type: "rpc_message", value: { type: "turn_end" } });
+      const failure = yield* Fiber.join(initializing);
+      expect(failure.message).not.toContain("private wire data");
+      expect(yield* takeBackendEvent(backend)).toMatchObject({ type: "protocol_error", message: failure.message });
+      expect(yield* backend.controls.steer("late").pipe(Effect.flip)).toEqual(failure);
+      expect(sent).toEqual(["get_state"]);
+    }),
+  );
+
+  it.effect("does not reinstall a transcript listener when its initial reply arrives after scope closure", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<ChildWireEvent, Cause.Done>();
+      const sent = yield* Deferred.make<string>();
+      const backend = yield* spawnPi(
+        Effect.succeed(
+          piChild(events, { send: (frame) => (frame.type === "get_entries" && frame.id ? Deferred.succeed(sent, frame.id).pipe(Effect.asVoid) : Effect.void) }),
+        ),
+      );
+      if (!backend.transcript) return yield* Effect.die("Missing transcript");
+      const scope = yield* Scope.make();
+      let published = false;
+      const watching = yield* backend.transcript
+        .watch(undefined, () => {
+          published = true;
+        })
+        .pipe(Scope.provide(scope), Effect.forkScoped);
+      const id = yield* Deferred.await(sent);
+      yield* Scope.close(scope, Exit.void);
+      Queue.offerUnsafe(events, { type: "rpc_message", value: { type: "response", command: "get_entries", id, success: true, data: [] } });
+      yield* Fiber.join(watching);
+      expect(published).toBe(false);
+      return undefined;
+    }),
+  );
+
   for (const ending of ["exit", "shutdown"] as const) {
     it.effect(`keeps diagnostic receipt waiting interruptible on ${ending}`, () =>
       Effect.gen(function* () {

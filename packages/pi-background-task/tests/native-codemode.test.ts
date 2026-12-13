@@ -8,7 +8,6 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { DEFAULT_BACKGROUND_TASK_CONFIG } from "../src/config/schema.ts";
 import { BackgroundTaskService } from "../src/task/service.ts";
 import { nativeCodemodeSession } from "./support/native-codemode-session.ts";
@@ -18,7 +17,7 @@ import { taskServiceDouble, taskStatus, taskWait } from "./support/task-service-
 const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const literal = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const output = (text: string) => {
-  const line = findOrUndefined(Str.split(text, "\n"), (candidate) => Fn.pipe(candidate, Str.startsWith("WORKFLOW_RESULT ")));
+  const line = Str.split(text, "\n").find((candidate) => Fn.pipe(candidate, Str.startsWith("WORKFLOW_RESULT ")));
   expect(line, text).toBeDefined();
   return decodeOutput(Fn.pipe(line!, Str.slice("WORKFLOW_RESULT ".length)));
 };

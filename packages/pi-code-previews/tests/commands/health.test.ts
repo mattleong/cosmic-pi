@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { extensionContextFixture } from "pi-cosmic-core/testing";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { healthSubcommand } from "../../src/commands/health";
 import { defaultCodePreviewSettings, codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { resetCodePreviewToolStatuses, setCodePreviewToolStatus } from "../../src/tools/status";
@@ -23,7 +22,7 @@ const healthReport = Effect.fnUntraced(function* () {
   return Str.split(Arr.join(notices, "\n"), "\n");
 });
 
-const toolRow = (lines: readonly string[], tool: string) => findOrUndefined(lines, (line) => Fn.pipe(Str.trim(line), Str.startsWith(`${tool}:`)));
+const toolRow = (lines: readonly string[], tool: string) => lines.find((line) => Fn.pipe(Str.trim(line), Str.startsWith(`${tool}:`)));
 
 it.effect("health gives each tool its own row and says which changes wait for a reload", () =>
   Effect.gen(function* () {

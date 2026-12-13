@@ -6,10 +6,11 @@ import * as Str from "effect/String";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
 import { skippedCandidateRoute, type SkippedProfileCandidate } from "../profiles/model.ts";
 import { SubagentProcessError, subagentErrorCode, type SubagentError } from "./errors.ts";
-import { clearRunActivity, installRecordScope, type RunRecord } from "./internal.ts";
+import type { RunRecord } from "./internal.ts";
 import { backendLaunchRequest, type LaunchPlan } from "./launch-records.ts";
 import { nextRouteCandidate, type StartSubagentRequest, type SubagentNextCandidate } from "./model.ts";
 import { MAX_ERROR_CHARS, sanitizeDiagnosticText } from "./state.ts";
+import { closeOpenToolSessionEvents } from "./session-events.ts";
 import { recordRunWarning } from "./warnings.ts";
 
 /**
@@ -99,33 +100,28 @@ export const retargetRunLocked = (record: RunRecord, plan: LaunchPlan, failed: R
   if (previous) Deferred.doneUnsafe(previous.settled, Effect.void);
   // Its processes are confirmed gone, and its writer-pool membership passes to the next candidate.
   Deferred.doneUnsafe(record.cleanupSettlement, Effect.succeed("confirmed"));
-  installRecordScope(record);
-  record.launch = backendLaunchRequest(plan, { id: record.view.id, name: record.launch.name });
-  record.backendFailure = undefined;
-  clearRunActivity(record);
-  const { pid: _pid, sessionId: _sessionId, sessionFile: _sessionFile, cleanup: _cleanup, ...view } = record.view;
+  const { view } = record;
   const label = candidateLabel(next);
   const latest = Option.getOrUndefined(Arr.last(failed));
   const warning = fallbackWarning(failed, label);
   const notice = latest ? fallbackWarning([latest], label) : warning;
-  record.view = {
-    ...view,
+  record.retargetLocked(backendLaunchRequest(plan, { id: view.id, name: record.launch.name }), {
     model: next.model,
     effort: next.effort,
     context: next.context,
     openaiFastMode: next.openaiFastMode,
-    ...(next.selection && { selection: next.selection }),
-    ...(next.routeContinuation && { nextCandidate: nextRouteCandidate(next.routeContinuation) }),
+    selection: next.selection ?? view.selection,
+    nextCandidate: next.routeContinuation ? nextRouteCandidate(next.routeContinuation) : view.nextCandidate,
     lastActivityAt: now,
     ...recordRunWarning(
       record,
-      view.sessionEvents,
+      closeOpenToolSessionEvents(view.sessionEvents),
       "system",
       sanitizeDiagnosticText(warning, MAX_ERROR_CHARS),
       now,
       sanitizeDiagnosticText(notice, MAX_ERROR_CHARS),
     ),
-  };
+  });
 };
 
 /** The candidates passed over, without the run's own. */
@@ -139,7 +135,7 @@ const passedOver = (record: RunRecord, skippedCandidates: ReadonlyArray<SkippedP
  * candidate.
  */
 export const exhaustRouteLocked = (record: RunRecord, skippedCandidates: ReadonlyArray<SkippedProfileCandidate>): void => {
-  record.view = { ...record.view, selection: { ...record.view.selection, skippedCandidates: passedOver(record, skippedCandidates) }, nextCandidate: "none" };
+  record.routeHintLocked({ ...record.view.selection, skippedCandidates: passedOver(record, skippedCandidates) }, "none");
 };
 
 interface FallbackStopRecord {
@@ -163,13 +159,10 @@ export const stopFallbackLocked = (record: RunRecord, stopped: FallbackStopRecor
     `Stopped falling back after ${failedLabels(failed)} failed to start: [${stop.code}] ${firstLineMessage(stop.reason, "no reason given")}`,
     MAX_ERROR_CHARS,
   );
-  const { nextCandidate: previous, ...view } = record.view;
-  const hint = nextCandidate === "keep" ? previous : nextCandidate;
-  record.view = {
-    ...view,
-    ...(skippedCandidates && { selection: { ...view.selection, skippedCandidates: passedOver(record, skippedCandidates) } }),
-    ...(hint && { nextCandidate: hint }),
-    lastActivityAt: now,
-    ...recordRunWarning(record, view.sessionEvents, "system", warning, now),
-  };
+  const { view } = record;
+  record.routeHintLocked(
+    skippedCandidates ? { ...view.selection, skippedCandidates: passedOver(record, skippedCandidates) } : view.selection,
+    nextCandidate === "keep" ? view.nextCandidate : nextCandidate,
+  );
+  record.activityLocked({ lastActivityAt: now, ...recordRunWarning(record, view.sessionEvents, "system", warning, now) });
 };

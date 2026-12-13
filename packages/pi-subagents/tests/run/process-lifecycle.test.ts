@@ -8,12 +8,12 @@ import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 import { interruptingScheduler, yieldUntil } from "pi-cosmic-core/testing";
 import { WriterLeaseService } from "../../src/boundary/writer-lease.ts";
-import { snapshotRun, type RunContext } from "../../src/run/internal.ts";
+import { snapshotRun } from "../../src/run/internal.ts";
 import { processInitializer } from "../../src/run/process-lifecycle.ts";
 import { recordCleanup } from "../../src/run/record-cleanup.ts";
 import { writerSpawnPreparation } from "../../src/run/writer-preparation.ts";
 import { view } from "../fixtures/run-view.ts";
-import { backendHandleFixture, inertDriver, makeRunContext, runRecordFixture } from "./fixtures/run-context.ts";
+import { backendHandleFixture, inertDriver, makeRunContext, type TestRunContext } from "./fixtures/run-context.ts";
 import { fakeWriterLeaseLayer, leaseCounts } from "./fixtures/service-harness.ts";
 
 const processFixture = () =>
@@ -32,7 +32,7 @@ const processFixture = () =>
     };
     const newRecord = (id: string) =>
       Effect.gen(function* () {
-        return yield* runRecordFixture({
+        return yield* context.newRecord({
           view: view({ id, name: id, state: "starting", writeIntent: "writer" }),
           scope: yield* Scope.fork(owner),
           driver,
@@ -43,7 +43,7 @@ const processFixture = () =>
     return { context, owner, counts, newRecord };
   });
 
-const initializer = (context: RunContext, prepareBackendSpawn = writerSpawnPreparation(context)) => {
+const initializer = (context: TestRunContext, prepareBackendSpawn = writerSpawnPreparation(context)) => {
   const cleanup = recordCleanup(context);
   return processInitializer({
     ...context,
@@ -55,12 +55,12 @@ const initializer = (context: RunContext, prepareBackendSpawn = writerSpawnPrepa
   });
 };
 
-const pauseOnceAfterLock = (context: RunContext, reached: () => boolean) =>
+const pauseOnceAfterLock = (context: TestRunContext, reached: () => boolean) =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     let pending = true;
-    const paused: RunContext = {
+    const paused: TestRunContext = {
       ...context,
       withLock: (effect) =>
         context.withLock(effect).pipe(
@@ -86,8 +86,7 @@ it.effect("settles an interrupted spawn claim before stop, compensation and sess
       const starting = yield* initializer(context)(record).pipe(Effect.forkScoped);
       yield* Deferred.await(claim.entered);
       const spawnSettlement = record.backendSpawnAttempt!.settled;
-      record.stoppedByParent = true;
-      record.view = { ...record.view, state: "stopping" };
+      record.stopLocked();
       const stopping = yield* cleanup.closeRecordScope(record).pipe(Effect.forkScoped);
       yield* yieldUntil(() => record.cleanupState.phase === "closing");
       expect(stopping.pollUnsafe()).toBeUndefined();
@@ -130,7 +129,7 @@ it.effect("cancels spawn admission while the registry permit remains held", () =
       const holding = yield* fixture.context.withLock(Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release)))).pipe(Effect.forkScoped);
       yield* Deferred.await(held);
       let admissionWaiting = false;
-      const context: RunContext = {
+      const context: TestRunContext = {
         ...fixture.context,
         withLock: (effect) => Effect.sync(() => void (admissionWaiting = true)).pipe(Effect.andThen(fixture.context.withLock(effect))),
       };

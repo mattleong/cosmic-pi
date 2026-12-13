@@ -13,7 +13,6 @@ import type { ProcessExit } from "../src/boundary/process-transport.ts";
 import { SubagentProcessError } from "../src/run/errors.ts";
 import { piChild, spawnPi } from "./fixtures/backend-launch.ts";
 import { describe, expect, it } from "@effect/vitest";
-import { indexOfFrom } from "pi-cosmic-core";
 import { temporaryDirectory } from "pi-cosmic-core/testing";
 import { nodePath as path, nodeSpawn } from "./support/node-builtins.ts";
 import * as Str from "effect/String";
@@ -94,7 +93,7 @@ const rpcFixture = (extension: string, extraArgs: ReadonlyArray<string> = []) =>
         return;
       }
       let newline: number;
-      while ((newline = indexOfFrom(buffer, "\n", 0)) >= 0) {
+      while ((newline = buffer.indexOf("\n")) >= 0) {
         const line = Fn.pipe(buffer, Str.slice(0, newline));
         buffer = Fn.pipe(buffer, Str.slice(newline + 1));
         try {

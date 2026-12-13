@@ -1,4 +1,6 @@
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Cause from "effect/Cause";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
@@ -12,6 +14,10 @@ import { nodeErrorCode } from "pi-cosmic-core/platform/errors";
 import { homeDisplayPath } from "../ui/display-path.ts";
 
 export const workspaceFailure = (operation: string, message: string) => WorkspaceError.make({ operation, message });
+
+/** Logs never include filesystem paths, Git diagnostics or hook commands/output. */
+export const workspaceWarning = (message: string, error: WorkspaceError) =>
+  Effect.logWarning(message).pipe(Effect.annotateLogs({ code: error.code ?? "workspace_error", cleanupUnconfirmed: error.cleanupUnconfirmed === true }));
 
 interface WorkspaceRefusalReason {
   /** Relative to the tree being captured, when one file caused the refusal. */
@@ -117,8 +123,12 @@ export const gitRunFailure = (error: BoundedProcessError) =>
 /** Runs Git and returns its result whatever its exit status; fails only when Git can't run. */
 export const gitResult = (cwd: string, args: ReadonlyArray<string>, options?: GitOptions) =>
   gitInstallation.pipe(
-    Effect.flatMap((installation) =>
-      gitProcess({
+    Effect.flatMap((installation) => {
+      let uncertain = false;
+      return gitProcess({
+        onCleanup: (confirmed) => {
+          uncertain = !confirmed;
+        },
         executable: installation.executable,
         args: ["--no-pager", ...Arr.flatMap(HARDENED_CONFIG, (setting) => ["-c", setting]), ...args],
         cwd,
@@ -126,8 +136,19 @@ export const gitResult = (cwd: string, args: ReadonlyArray<string>, options?: Gi
         ...(options?.stdin && { stdin: options.stdin }),
         stdoutLimitBytes: 48 * 1024 * 1024,
         timeoutMillis: options?.timeoutMillis ?? 120_000,
-      }).pipe(Effect.mapError(gitRunFailure)),
-    ),
+      }).pipe(
+        Effect.mapError(gitRunFailure),
+        // Interruption skips the Git result. Add the runner's final cleanup evidence to
+        // the interrupt cause so every enclosing rollback sees it before removing files.
+        Effect.onInterrupt(() =>
+          uncertain
+            ? Effect.fail(
+                WorkspaceError.make({ operation: "git", message: "Git cleanup could not be confirmed after cancellation.", cleanupUnconfirmed: true }),
+              )
+            : Effect.void,
+        ),
+      );
+    }),
   );
 
 export const gitSucceeded = (result: GitResult) => result.code === 0 && !result.timedOut && !result.overflowed && !result.cleanupUnconfirmed;
@@ -230,6 +251,29 @@ export const repositoryGitFields = inRepository(gitFields);
 export const isSharedOrForeign = (stat: { readonly mode: number; readonly uid: number }) =>
   (stat.mode & 0o077) !== 0 || (process.getuid !== undefined && stat.uid !== process.getuid());
 
+export const cleanupUnconfirmed = <A>(exit: Exit.Exit<A, WorkspaceError>) =>
+  Exit.isFailure(exit) && exit.cause.reasons.some((reason) => Cause.isFailReason(reason) && reason.error.cleanupUnconfirmed);
+
+/**
+ * Git needs an absent index path and can also leave an adjacent lockfile. Claim a private directory rather than guessing which files we own from their names.
+ * Keep the directory if a process may still be using it.
+ */
+export const withWorkspaceScratch = <A, R>(
+  root: string,
+  name: "index" | "saved.index" | "patch.diff" | "record.tmp",
+  use: (file: string) => Effect.Effect<A, WorkspaceError, R>,
+) =>
+  Effect.acquireUseRelease(
+    workspaceIO("scratch", () => fs.mkdtemp(path.join(root, ".scratch-"))),
+    (directory) => use(path.join(directory, name)),
+    (directory, exit) =>
+      cleanupUnconfirmed(exit)
+        ? Effect.void
+        : workspaceIO("scratch", () => fs.rm(directory, { recursive: true, force: true })).pipe(
+            Effect.catch((error) => workspaceWarning("Workspace scratch files could not be removed.", error)),
+          ),
+  );
+
 export const writeWorkspaceFile = (target: string, bytes: Uint8Array, mode: number) =>
   Effect.acquireUseRelease(
     workspaceIO("write", () => fs.open(target, "wx", mode)),
@@ -239,7 +283,7 @@ export const writeWorkspaceFile = (target: string, bytes: Uint8Array, mode: numb
         yield* workspaceIO("write", () => file.chmod(mode));
         yield* workspaceIO("write", () => file.sync());
       }),
-    (file) => workspaceIO("close", () => file.close()).pipe(Effect.ignore),
+    (file) => workspaceIO("close", () => file.close()).pipe(Effect.catch((error) => workspaceWarning("A workspace file could not be closed.", error))),
   );
 
 export const oid = (text: string) =>
@@ -251,7 +295,8 @@ export const syncWorkspaceDirectory = (directory: string) =>
   Effect.acquireUseRelease(
     workspaceIO("registry", () => fs.open(directory, "r")),
     (handle) => workspaceIO("registry", () => handle.sync()),
-    (handle) => workspaceIO("registry", () => handle.close()).pipe(Effect.ignore),
+    (handle) =>
+      workspaceIO("registry", () => handle.close()).pipe(Effect.catch((error) => workspaceWarning("A workspace directory could not be closed.", error))),
   );
 
 export const checkDirectory = Effect.fn("GitWorktreeProcess.checkDirectory")(function* (directory: string, mode: boolean | "initialize" = false) {

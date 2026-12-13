@@ -6,14 +6,15 @@ import type { CompletionGenerationRecord } from "../../src/run/internal.ts";
 import { MAX_UNRESOLVED_REPORT_GENERATIONS } from "../../src/run/limits.ts";
 import { boundOutputText, MAX_FINAL_TEXT_CHARS } from "../../src/run/state.ts";
 import { view } from "../fixtures/run-view.ts";
-import { findings, makeRunContext, makeTestSettlement, runningAssignment, runRecordFixture, quietDelivery, testSettlement } from "./fixtures/run-context.ts";
+import { findings, makeRunContext, runningAssignment, quietDelivery, testSettlement } from "./fixtures/run-context.ts";
 import * as Arr from "effect/Array";
 
 describe("report capture", () => {
   it.effect("keeps no full copy of a late message that arrives after a pause", () =>
     Effect.gen(function* () {
-      const settlement = yield* makeTestSettlement();
-      const record = yield* runRecordFixture({ view: view({ state: "paused" }), assignment: runningAssignment(1), pausedAssignmentEpoch: 1 });
+      const context = yield* makeRunContext();
+      const settlement = testSettlement(context);
+      const record = yield* context.newRecord({ view: view({ state: "paused" }), assignment: runningAssignment(1), pausedAssignmentEpoch: 1 });
       const handleEvent = backendEventHandler({
         settlement,
         allocateQuestionId: () => "question-test",
@@ -47,7 +48,7 @@ describe("report capture", () => {
       });
       const settle = (completionGenerations: Map<number, CompletionGenerationRecord>) =>
         Effect.gen(function* () {
-          const record = yield* runRecordFixture({
+          const record = yield* context.newRecord({
             view: view({ state: "running" }),
             assignment: runningAssignment(1),
             completionGenerations,

@@ -1,6 +1,5 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { managerActivityGlyph, managerNoticeColor, managerNoticeGlyph, clipToWidth, spinnerFrameAt, type ManagerStatusColor } from "../manager/chrome.ts";
 import { paintFacts } from "../tool/presentation.ts";
 import { activityAttentionLabels, needsYou } from "./attention.ts";
@@ -43,7 +42,7 @@ const widgetGroupLine = (summary: GroupSummary, width: number, hidden: number): 
     [],
   ];
   const line = (facts: readonly string[]) => (facts.length ? `${lead}${hidden ? " · " : " "}${Arr.join(facts, " · ")}` : lead);
-  const first = findOrUndefined(Arr.map(tiers, line), (candidate) => visibleWidth(candidate) <= width);
+  const first = Arr.map(tiers, line).find((candidate) => visibleWidth(candidate) <= width);
   return clipToWidth(first ?? line(attention), width);
 };
 

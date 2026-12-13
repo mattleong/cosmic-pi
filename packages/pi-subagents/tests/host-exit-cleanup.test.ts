@@ -11,7 +11,6 @@ import { pollUntil, spawnIpcChild, temporaryDirectory } from "pi-cosmic-core/tes
 import { acquireJsonlTransport } from "./support/jsonl-transport.ts";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -49,7 +48,7 @@ describe("host exit cleanup", () => {
         // loaded machine.
         const host = yield* spawnIpcChild(hostScript, [agentDirectory], { timeout: "100 seconds" });
         yield* host.wait("ready");
-        const announced = findOrUndefined(Arr.filter(host.messages, Predicate.isString), (message) => Fn.pipe(message, Str.startsWith("group:")));
+        const announced = Arr.filter(host.messages, Predicate.isString).find((message) => Fn.pipe(message, Str.startsWith("group:")));
         assert(announced !== undefined);
         const pid = Number(Fn.pipe(announced, Str.slice("group:".length)));
         expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);

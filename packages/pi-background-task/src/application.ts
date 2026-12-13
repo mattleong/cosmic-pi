@@ -20,7 +20,7 @@ import { readHostShellSettings } from "./boundary/host-shell.ts";
 import { discoverActivityView } from "pi-cosmic-ui/activity/view";
 import { taskProjectionBridge } from "./boundary/host-ui.ts";
 import type { HostShellSettings } from "./boundary/local-process.ts";
-import { parkTaskOwner, takeTaskOwner, taskOwner, taskSessionKey, type TaskOwner, type TaskSessionKey } from "./boundary/task-owner.ts";
+import { backgroundTaskLog, parkTaskOwner, takeTaskOwner, taskOwner, taskSessionKey, type TaskOwner, type TaskSessionKey } from "./boundary/task-owner.ts";
 import { BackgroundTaskConfigStore, BackgroundTaskSettingsFiles } from "./config/store.ts";
 import type { BackgroundTaskConfig } from "./config/schema.ts";
 import { isActiveTaskState } from "./task/model.ts";
@@ -101,7 +101,7 @@ export function registerBackgroundTaskApplication(
     { readonly config: BackgroundTaskConfig; readonly scheduler: CodePreviewSchedulerServiceContract }
   >({
     makeRuntime: (input) => {
-      const runtime = makePiManagedRuntime(pi, backgroundTaskHostLayer(input));
+      const runtime = makePiManagedRuntime(pi, backgroundTaskHostLayer(input), backgroundTaskLog);
       return {
         ...runtime,
         dispose: () =>

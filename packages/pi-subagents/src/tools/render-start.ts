@@ -17,7 +17,6 @@ import type { SubagentStartEntry } from "./details-schema.ts";
 import type { SubagentStartFailure } from "./model.ts";
 import { previewHeading } from "./render-preview.ts";
 import { joinFacts } from "./text-fragments.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 // Raw call arguments reach the renderer before Pi validates them, and models send null for absent
 // fields; a malformed field or entry renders as absent instead of failing the row.
@@ -149,7 +148,7 @@ export const renderStartReceiptComponent = (
   const facts = Arr.flatMap(entries, (entry) =>
     entryFacts(
       entry,
-      findOrUndefined(receipt.startFailures ?? [], (candidate) => candidate.index === entry.index),
+      (receipt.startFailures ?? []).find((candidate) => candidate.index === entry.index),
     ),
   );
   return expandedRowsBody(theme, rows, facts);

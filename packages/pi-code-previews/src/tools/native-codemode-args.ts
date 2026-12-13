@@ -6,7 +6,6 @@ import * as Str from "effect/String";
 import * as Rec from "effect/Record";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { isSensitiveDiagnosticKey, sanitizeDiagnosticContent, sanitizeTerminalLine } from "pi-cosmic-core/security";
-import { codeUnitAt } from "pi-cosmic-core/text-scan";
 
 const decodeString = decodeUnknownOrUndefined(Schema.fromJsonString(Schema.String));
 const Args = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
@@ -109,7 +108,7 @@ class ArgumentParser {
     let scalar = decodeString(complete ? raw : raw + '"');
     if (scalar === undefined) return undefined;
     if (!complete) {
-      const last = codeUnitAt(scalar, scalar.length - 1);
+      const last = scalar.charCodeAt(scalar.length - 1);
       if (last >= 0xd800 && last <= 0xdbff) scalar = Fn.pipe(scalar, Str.slice(0, -1));
     }
     if (!isKey && credentialStart(scalar, !complete) !== undefined) this.redactions.push({ start, end: this.cursor });

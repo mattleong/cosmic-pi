@@ -16,7 +16,6 @@ import { modelDetails } from "./details.ts";
 import type { ProfileCandidateDiscovery, SubagentAgentView, SubagentInvalidAgentView, SubagentProfileView } from "./model.ts";
 import type { SubagentModelsInput } from "./schema.ts";
 import { joinFacts } from "./text-fragments.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const candidateLines = (candidates: ReadonlyArray<ProfileCandidateDiscovery>) =>
   candidates.length > 0
@@ -72,8 +71,8 @@ const formatProfileDiscovery = (
 const candidateDiscovery = (candidates: ReadonlyArray<ProfileCandidate>, resolution: ProfileResolution): ReadonlyArray<ProfileCandidateDiscovery> => {
   const attempts = resolution.kind === "resolved" ? resolution.attempts : [];
   return Arr.map(candidates, (candidate, index) => {
-    const attempt = findOrUndefined(attempts, (value) => value.candidateIndex === index);
-    const omitted = findOrUndefined(resolution.skippedCandidates, (value) => value.candidateIndex === index);
+    const attempt = attempts.find((value) => value.candidateIndex === index);
+    const omitted = resolution.skippedCandidates.find((value) => value.candidateIndex === index);
     return Object.assign({}, candidate, {
       status: attempt ? ("eligible" as const) : ("skipped" as const),
       reason: attempt

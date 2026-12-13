@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Result from "effect/Result";
 import * as Filter from "effect/Filter";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
@@ -106,20 +107,11 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
       lastChangedAt: yield* Clock.currentTimeMillis,
       ...(input.launch && { launch: input.launch }),
     };
-    yield* Effect.gen(function* () {
-      yield* Process.workspaceIO("create", () => fs.mkdir(dir, { mode: 0o700 }));
+    // Acquire the directory before installing any record. Only a successful mkdir grants cleanup authority.
+    let handedOver = false;
+    const build = Effect.gen(function* () {
       yield* Process.syncWorkspaceDirectory(registry);
       yield* saveWorkspaceRecord(registry, record);
-    }).pipe(Effect.uninterruptible);
-    // A create that fails or is interrupted before it is acquired removes what it made,
-    // including its worktree entry and refs in the user's repository, unless a Git process's
-    // cleanup is uncertain. A crash leaves the creating record for collection.
-    let handedOver = false;
-    const removeCreated = Effect.gen(function* () {
-      yield* removeWorkspaceTrees(registry, record);
-      yield* Process.workspaceIO("create-cleanup", () => fs.rm(dir, { recursive: true, force: true }));
-    }).pipe(Effect.uninterruptible);
-    return yield* Effect.gen(function* () {
       const { sourceRoot, repository } = source;
       const baseline = yield* Capture.snapshotBaseline(record, "create");
       // Matched before checkout, so too many matches refuse before it.
@@ -140,21 +132,26 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
         input.onAcquired?.(ready);
       });
       return ready;
-    }).pipe(
-      Effect.catchIf(
-        (error) => !error.cleanupUnconfirmed,
-        (error) =>
-          Effect.isSuccess(removeCreated).pipe(
-            Effect.flatMap((removed) =>
-              Trees.withOutcome(error, removed ? "The partial workspace was removed." : `The partial workspace remains at ${homeDisplayPath(dir)}.`),
-            ),
-          ),
-      ),
-      Effect.onInterrupt(() =>
-        handedOver
-          ? Effect.void
-          : removeCreated.pipe(Effect.catch((error) => Effect.logWarning(`Interrupted workspace creation left ${dir}: ${error.message}`))),
-      ),
+    });
+    const removeCreated = Effect.gen(function* () {
+      yield* removeWorkspaceTrees(registry, record);
+      yield* Process.workspaceIO("create-cleanup", () => fs.rm(dir, { recursive: true, force: true }));
+    });
+    // A failed or interrupted create releases its own artifacts exactly once, unless Git may
+    // still be using them. After the active record commits, the owner handles cleanup.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        yield* Process.workspaceIO("create", () => fs.mkdir(dir, { mode: 0o700 }));
+        const exit = yield* Effect.exit(restore(build));
+        if (Exit.isSuccess(exit) || handedOver || Process.cleanupUnconfirmed(exit)) return yield* exit;
+        const removed = yield* Effect.result(removeCreated);
+        if (Result.isFailure(removed)) {
+          yield* Process.workspaceWarning("A partial workspace could not be removed.", removed.failure);
+          const outcome = `The partial workspace remains at ${homeDisplayPath(dir)}.`;
+          return yield* Exit.mapError(exit, (error) => Trees.withOutcome(removed.failure.cleanupUnconfirmed ? removed.failure : error, outcome));
+        }
+        return yield* Exit.mapError(exit, (error) => Trees.withOutcome(error, "The partial workspace was removed."));
+      }),
     );
   });
 
@@ -208,7 +205,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
     let committed = false;
     // Only trees a workspace handed out run WorktreeRemove; create and prepare roll back
     // their own half-made trees silently.
-    const removeUnhanded = Trees.removePreparation(registry, record, preparationId).pipe(Effect.asVoid);
+    const removeUnhanded = Trees.removePreparation(registry, record, preparationId);
     return yield* Effect.gen(function* () {
       yield* Trees.addWorkspaceTree(record, preparedRoot, preparedCommit);
       const result = { preparationId, revisionId: target.revisionId, cwd: path.join(preparedRoot, Store.workspaceSubdirectory(record)) };
@@ -226,13 +223,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
         committed = true;
       });
       return result;
-    }).pipe(
-      Effect.catchIf(
-        (error) => !error.cleanupUnconfirmed,
-        (error) => removeUnhanded.pipe(Effect.andThen(Effect.fail(error))),
-      ),
-      Effect.onInterrupt(() => (committed ? Effect.void : removeUnhanded)),
-    );
+    }).pipe(Effect.onExit((exit) => (committed || Exit.isSuccess(exit) || Process.cleanupUnconfirmed(exit) ? Effect.void : removeUnhanded)));
   }, locked);
 
   const integrate = Effect.fn("GitWorkspaceEngine.integrate")(function* (target: Model.WorkspaceIntegrationTarget) {
@@ -282,7 +273,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
       ? false
       : yield* removeWorkspaceTrees(registry, integrated, beforeRemove).pipe(
           Effect.tapError((error) =>
-            Effect.logWarning(`Integrated workspace trees remain on disk: ${error.message}`).pipe(Effect.annotateLogs("workspaceId", target.workspaceId)),
+            Process.workspaceWarning("Integrated workspace trees remain on disk.", error).pipe(Effect.annotateLogs("workspaceId", target.workspaceId)),
           ),
           Effect.isFailure,
         );
@@ -340,7 +331,7 @@ export const gitWorkspaceEngine = Effect.fn("GitWorkspaceEngine.make")(function*
         if (Exit.isFailure(exit) && preparationId !== undefined)
           yield* gate(withdrawPreparation(target, preparationId)).pipe(
             Effect.catch((error) =>
-              Effect.logWarning(`A preparation whose hooks failed remains: ${error.message}`).pipe(Effect.annotateLogs("workspaceId", target.workspaceId)),
+              Process.workspaceWarning("A preparation whose hooks failed remains.", error).pipe(Effect.annotateLogs("workspaceId", target.workspaceId)),
             ),
           );
         return yield* exit;

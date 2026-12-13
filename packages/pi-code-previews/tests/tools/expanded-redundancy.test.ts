@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, test } from "vitest";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { applyPresentationSettings, createToolPresentationHarness } from "../../testing";
 import { codemodeRenderers, nativeCall, scriptResult, settledSummary } from "../support/native-codemode";
 import { builtinRenderers, occurrences, previewBodiesDisabled, stripAnsi, textResult } from "../support/render";
@@ -77,7 +76,7 @@ describe("codemode expansion states each fact once", () => {
       { isError: true },
     );
     const issues = Arr.flatMap(summary?.children?.entries ?? [], (entry) => entry.issues ?? []);
-    const failure = findOrUndefined(issues, (issue) => issue.severity === "error");
+    const failure = issues.find((issue) => issue.severity === "error");
     expect(failure?.message).not.toContain("ENOENT");
     expect(issueMessageStyleProblems(failure?.message ?? "")).toEqual([]);
     expect(failure?.detail).toContain(raw);
@@ -180,7 +179,7 @@ describe("builtin expansion states each fact once", () => {
       const rows = Arr.map(harness.render(100), (row) => Str.trim(stripAnsi(row)));
       // A label is a row of its own, above the row it names, that shows none of the command.
       const labeled = (text: string) => {
-        const above = findOrUndefined(rows, (_row, index) => rows[index + 1] === text) ?? "";
+        const above = rows.find((_row, index) => rows[index + 1] === text) ?? "";
         return Str.isNonEmpty(above) && !Arr.some(lines, (line) => Fn.pipe(above, Str.includes(line)));
       };
       // The preview heading draws the exact command; a compact heading flattens it onto one

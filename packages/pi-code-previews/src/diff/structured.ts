@@ -2,12 +2,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { codeUnitAt, indexOfFrom } from "pi-cosmic-core/text-scan";
 import { diffLines } from "diff";
-
-// Bound once: Pi's loader routes each imported-helper call through an interop proxy.
-const codeAt = codeUnitAt;
-const indexFrom = indexOfFrom;
 
 type DiffLine = { readonly text: string; readonly ending: "" | "\n" | "\r\n" };
 
@@ -57,19 +52,19 @@ export function createSimpleDiff(before: string, after: string): string {
 
 export function createSnippetDiff(before: string, after: string): string {
   const diff = createSimpleDiff(before, after);
-  return Fn.pipe(diff, Str.slice(indexFrom(diff, "\n", 0) + 1));
+  return Fn.pipe(diff, Str.slice(diff.indexOf("\n", 0) + 1));
 }
 
 function splitDiffLines(value: string): DiffLine[] {
   const lines: DiffLine[] = [];
   let start = 0;
   while (start < value.length) {
-    const newline = indexFrom(value, "\n", start);
+    const newline = value.indexOf("\n", start);
     if (newline < 0) {
       lines.push({ text: Fn.pipe(value, Str.slice(start)), ending: "" });
       break;
     }
-    const crlf = newline > start && codeAt(value, newline - 1) === 13;
+    const crlf = newline > start && value.charCodeAt(newline - 1) === 13;
     lines.push({ text: Fn.pipe(value, Str.slice(start, crlf ? newline - 1 : newline)), ending: crlf ? "\r\n" : "\n" });
     start = newline + 1;
   }

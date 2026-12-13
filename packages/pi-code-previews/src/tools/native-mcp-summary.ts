@@ -5,7 +5,6 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { countLabel } from "pi-cosmic-core/display";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { failureMessage, isAgentGuidance } from "pi-cosmic-core/message-text";
@@ -129,7 +128,7 @@ function contentCounters(result: AgentToolResult<unknown>): string[] {
 }
 
 export function nativeMcpProgress(result: AgentToolResult<unknown> | undefined): string {
-  const part = result && findOrUndefined(result.content, (entry) => entry.type === "text");
+  const part = result?.content.find((entry) => entry.type === "text");
   const text = part?.type === "text" ? Fn.pipe(part.text, Str.slice(0, 1024)) : "";
   for (const line of Str.split(text, "\n")) {
     const visible = visibleDiagnosticLine(line, 80);

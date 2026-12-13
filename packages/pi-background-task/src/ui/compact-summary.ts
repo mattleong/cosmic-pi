@@ -1,7 +1,6 @@
 import { exitIssueMessage, exitStatusMeaning } from "pi-tool-presentation";
 import type { CompactIssue, CompactOutcome, CompactPhase, CompactSummary, CompactSummaryProvider } from "pi-tool-presentation";
 import { clipText, countLabel, formatBytes, formatDuration } from "pi-cosmic-core/display";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { firstLineMessage, quoteText } from "pi-cosmic-core/message-text";
 import { sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
 import * as Arr from "effect/Array";
@@ -291,7 +290,7 @@ function aggregateSummary(details: DetailsFor<"list" | "stop_all">, args: Partia
   const listing = details.action === "list";
   const { tasks } = details;
   const outcomes = Arr.map(tasks, (task) => (listing ? taskOutcome(task) : stopOutcome(taskOutcome(task))));
-  const outcome = findOrUndefined(AGGREGATE_PRECEDENCE, (value) => Arr.contains(outcomes, value)) ?? "success";
+  const outcome = AGGREGATE_PRECEDENCE.find((value) => Arr.contains(outcomes, value)) ?? "success";
   const heading = { action, subject, counters: aggregateCounters(tasks), expandLabel: "tasks" };
   // A listing shows issues under the tasks themselves on expansion, never as call problems.
   if (listing) return { ...heading, issues: [], outcome: outcome === "success" || outcome === "cancelled" ? outcome : "returned" };

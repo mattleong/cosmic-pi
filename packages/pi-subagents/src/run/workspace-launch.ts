@@ -175,11 +175,7 @@ export function workspaceLaunchOperations(context: Binding.WorkspaceControlConte
       yield* locked.sync(() => {
         if (state.bindings.get(workspaceId) === binding) state.bindings.delete(workspaceId);
       });
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning(`Could not discard an unadmitted writer workspace: ${error.message}`).pipe(Effect.annotateLogs("workspaceId", workspaceId)),
-      ),
-    );
+    }).pipe(Effect.catch((error) => Effect.logWarning("Could not discard an unadmitted writer workspace.").pipe(Effect.annotateLogs("failure", error._tag))));
   };
   const launchWriter = (request: StartSubagentRequest, start: WorkspaceStart, succession?: Succession): Effect.Effect<SubagentRunView, SubagentError> =>
     Effect.uninterruptibleMask((restore) => {

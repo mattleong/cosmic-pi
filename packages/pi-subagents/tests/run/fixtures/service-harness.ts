@@ -34,7 +34,6 @@ import { type JsonObject } from "pi-cosmic-core";
 import { yieldUntil, provideBuiltLayer } from "pi-cosmic-core/testing";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 export const withService = <Eff extends Effect.Effect<unknown, unknown, unknown>, A, ROut, LE, LR>(
   layer: Layer.Layer<ROut, LE, LR>,
@@ -63,7 +62,7 @@ export const runViews = (service: SubagentServiceContract) => service.projection
 export const runView = (service: SubagentServiceContract, id: string) =>
   runViews(service).pipe(
     Effect.flatMap((runs) => {
-      const run = findOrUndefined(runs, (candidate) => candidate.id === id);
+      const run = runs.find((candidate) => candidate.id === id);
       return run ? Effect.succeed(run) : Effect.fail(runNotFound(id));
     }),
   );

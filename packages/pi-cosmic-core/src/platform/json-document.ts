@@ -53,11 +53,12 @@ export interface JsonDocumentStoreContract {
   readonly exists: (path: string) => Effect.Effect<boolean, JsonDocumentError>;
   readonly readObject: (path: string) => Effect.Effect<JsonObject | undefined, JsonDocumentError>;
   readonly writeObject: (path: string, document: JsonObject) => Effect.Effect<void, JsonDocumentError>;
-  /** Under the writer lock, remove only an owned, unlinked regular file matching this JSON. */
-  readonly removeObjectIfUnchanged: (path: string, expected: JsonObject) => Effect.Effect<boolean, JsonDocumentError>;
+  /** Under the writer lock, remove only an owned, unlinked regular file matching this JSON. Only a successful unlink runs the non-failing commit hook. */
+  readonly removeObjectIfUnchanged: (path: string, expected: JsonObject, afterCommit?: Effect.Effect<void>) => Effect.Effect<boolean, JsonDocumentError>;
+  /** The locked read supplies {} for a missing document and distinguishes it from an existing empty object. */
   readonly modifyObject: <A, E, R, AfterCommitR = never>(
     path: string,
-    modify: (document: JsonObject) => Effect.Effect<JsonDocumentModification<A, AfterCommitR>, E, R>,
+    modify: (document: JsonObject, exists: boolean) => Effect.Effect<JsonDocumentModification<A, AfterCommitR>, E, R>,
   ) => Effect.Effect<A, JsonDocumentError | E, R | AfterCommitR>;
 }
 
@@ -135,7 +136,11 @@ const makeJsonDocumentStore = Effect.gen(function* () {
       ),
     );
 
-  const removeObjectIfUnchanged = Effect.fn("JsonDocumentStore.removeObjectIfUnchanged")(function* (path: string, expected: JsonObject) {
+  const removeObjectIfUnchanged = Effect.fn("JsonDocumentStore.removeObjectIfUnchanged")(function* (
+    path: string,
+    expected: JsonObject,
+    afterCommit: Effect.Effect<void> = Effect.void,
+  ) {
     // Unlike replacement, removal never follows a document or containing-directory link.
     const parent = pathService.dirname(path);
     const failed = () => documentError("remove", path, "Unable to safely remove JSON document.");
@@ -172,7 +177,10 @@ const makeJsonDocumentStore = Effect.gen(function* () {
               return true;
             },
             catch: failed,
-          });
+          }).pipe(
+            Effect.tap((removed) => (removed ? afterCommit : Effect.void)),
+            Effect.uninterruptible,
+          );
         }),
       ),
     );
@@ -206,8 +214,8 @@ const makeJsonDocumentStore = Effect.gen(function* () {
   const modifyObject: JsonDocumentStoreContract["modifyObject"] = Effect.fn("JsonDocumentStore.modifyObject")((path, modify) =>
     withDocumentLock(path, (target) =>
       Effect.gen(function* () {
-        const current = (yield* readDocument(target, path)) ?? {};
-        const modification = yield* modify(current);
+        const current = yield* readDocument(target, path);
+        const modification = yield* modify(current ?? {}, current !== undefined);
         if (modification.write !== false) yield* writeObjectUnlocked(target, path, modification.document, modification.afterCommit);
         return modification.value;
       }),

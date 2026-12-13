@@ -202,14 +202,31 @@ effectTest("saving a global change does not copy project defaults into other pro
   assert.equal(second?.shikiTheme, "github-dark");
 });
 
+effectTest("returning to an untrusted project supersedes a concurrent trusted load", function* () {
+  const { root, project, join } = yield* settingsRoots("pi-code-previews-trust-order-");
+  yield* writeJson(join(project, ".pi", "settings.json"), { codePreview: { readCollapsedLines: 101 } });
+  const results = yield* step(() =>
+    Promise.all([
+      loadCodePreviewSettings(join(root, "first"), false),
+      loadCodePreviewSettings(project, true),
+      loadCodePreviewSettings(join(root, "last"), false),
+    ]),
+  );
+  const global = defaultCodePreviewSettings.readCollapsedLines;
+  assert.deepEqual(
+    results.map((settings) => settings.readCollapsedLines),
+    [global, 101, global],
+  );
+  assert.equal(codePreviewSettings.readCollapsedLines, global);
+});
+
 effectTest("an older live fallback cannot replace a newer successful publication", function* () {
   const { agentDir, project, join } = yield* settingsRoots("pi-code-previews-stale-fallback-");
   yield* writeJson(join(agentDir, "code-previews.json"), { readCollapsedLines: 11 });
 
   const liveFailure = deferredPromise<never>();
   installRunOnlyCapability(() => liveFailure.promise);
-  const oldSignal = new AbortController().signal;
-  const older = loadCodePreviewSettings(project, true, oldSignal);
+  const older = loadCodePreviewSettings(project, true);
   clearCodePreviewSessionCapability();
 
   yield* writeJson(join(agentDir, "code-previews.json"), { readCollapsedLines: 22 });

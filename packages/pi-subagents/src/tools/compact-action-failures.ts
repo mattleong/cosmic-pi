@@ -8,7 +8,6 @@ import type { AgentMessageRefusalCode } from "../run/errors.ts";
 import type { CompactToolActionFailure, SubagentRunCard } from "./details-schema.ts";
 import { CODED_FAILURE, type RejectedFailure } from "./failure-details.ts";
 import { actionFailureDisposition, isUncertainToolFailure } from "./outcome.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 type Phrase = (subject: string) => string;
 
@@ -68,7 +67,7 @@ function failedActionMessage(
   oneOfMany = false,
 ): string {
   const code = failure.code === undefined ? "" : Str.toLowerCase(failure.code);
-  const phrase = findOrUndefined(FAILURE_PHRASES, ([codes]) => Arr.some(codes, (needle) => Fn.pipe(code, Str.includes(needle))));
+  const phrase = FAILURE_PHRASES.find(([codes]) => Arr.some(codes, (needle) => Fn.pipe(code, Str.includes(needle))));
   if (phrase) return phrase[1](name ?? (oneOfMany ? "A subagent" : "The subagent"));
   const readable = readableFailure(failure.message, [failure.id]);
   if (readable) return name ? `${name}: ${readable}` : readable;
@@ -83,7 +82,7 @@ export function actionFailureIssues(
   issues: CompactIssue[],
 ): void {
   for (const failure of failures) {
-    const card = findOrUndefined(cards, (entry) => entry.id === failure.id);
+    const card = cards.find((entry) => entry.id === failure.id);
     const name = card && Fn.pipe(card.name, Str.slice(0, 60));
     const disposition = actionFailureDisposition(failure);
     if (disposition !== "failed") summary.outcome = "uncertain";

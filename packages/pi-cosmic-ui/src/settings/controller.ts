@@ -9,7 +9,6 @@ import { CosmicUiService } from "../protocol/service.ts";
 import { AUTO_SETTING_VALUE, ON_OFF_SETTING_VALUES, settingOnOff, settingsItemsFromDescriptors } from "../manager/settings-surface.ts";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { registerExtensionCommand } from "pi-cosmic-core/host-command";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const BooleanSettingSchema = Schema.Literals(ON_OFF_SETTING_VALUES);
 const UsageSettingSchema = Schema.Literals([AUTO_SETTING_VALUE, "off"]);
@@ -94,7 +93,7 @@ export function registerSettingsCommand(
       config: () => options.config(),
       onInvoke: options.updateContext,
       apply: (_ctx, id, value, signal) => {
-        const update = findOrUndefined(settingDescriptors, (descriptor) => descriptor.id === id)?.change(value);
+        const update = settingDescriptors.find((descriptor) => descriptor.id === id)?.change(value);
         if (!update) return Promise.resolve(Result.fail({ message: `Unknown setting: ${id}` }));
         return options.run(update, signal).then(
           () => Result.succeed(undefined),

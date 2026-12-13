@@ -6,8 +6,6 @@ import * as Str from "effect/String";
 import { clipText } from "../display.ts";
 import { isJsonObject, type JsonObject } from "../platform/json-document.ts";
 import { safeTextPrefix } from "../text.ts";
-import { lastIndexOfFrom } from "../text-scan.ts";
-import { findOrUndefined } from "../array.ts";
 
 /** Completions describe each id with the short label, never the full description. */
 type SettingsCompletionDescriptor = Pick<SettingsOptionDescriptor, "id" | "label" | "values">;
@@ -25,7 +23,7 @@ const COMPLETION_DESCRIPTION_LIMIT = 20;
 const completionDescription = (text: string): string => {
   if (text.length <= COMPLETION_DESCRIPTION_LIMIT) return text;
   const head = safeTextPrefix(text, COMPLETION_DESCRIPTION_LIMIT);
-  const space = lastIndexOfFrom(head, " ", COMPLETION_DESCRIPTION_LIMIT - 1);
+  const space = head.lastIndexOf(" ", COMPLETION_DESCRIPTION_LIMIT - 1);
   return space > 0 ? `${Str.trimEnd(Fn.pipe(head, Str.slice(0, space)))}…` : clipText(text, COMPLETION_DESCRIPTION_LIMIT);
 };
 
@@ -48,7 +46,7 @@ export const completeSettingsArguments = (
   scopes: ReadonlyArray<SettingsCompletionChoice> = [],
 ): SettingsCompletionChoice[] | null => {
   const tokens = Str.split(Str.trimStart(prefix), /\s+/);
-  const scope = tokens.length > 1 && findOrUndefined(scopes, (choice) => choice.value === tokens[0]);
+  const scope = tokens.length > 1 && scopes.find((choice) => choice.value === tokens[0]);
   const prepend = scope ? `${scope.value} ` : "";
   const [head = "", query] = scope ? tokens.slice(1) : tokens;
   if (query === undefined) {
@@ -56,7 +54,7 @@ export const completeSettingsArguments = (
     return matching(head, scope ? ids : [...ids, ...scopes, ...extras], prepend);
   }
   const key = Str.toLowerCase(head);
-  const entry = findOrUndefined(descriptors, ({ id }) => Str.toLowerCase(id) === key);
+  const entry = descriptors.find(({ id }) => Str.toLowerCase(id) === key);
   if (!entry) return null;
   return matching(
     query,
@@ -116,7 +114,7 @@ export const oneOfRule = (values: ReadonlyArray<string>): string => {
 
 export const decodeSettingUpdate = <Config>(descriptors: ReadonlyArray<Pick<SettingsOptionDescriptor<Config>, "id" | "decoder" | "rule">>) =>
   Effect.fn("Settings.decodeSettingUpdate")(function* (id: string, rawValue: string) {
-    const descriptor = findOrUndefined(descriptors, (entry) => entry.id === id);
+    const descriptor = descriptors.find((entry) => entry.id === id);
     if (!descriptor) return yield* InvalidSettingError.make({ id, message: `Unknown setting: ${id}` });
     // Leads with the id so the settings shell can name the setting: `Label (id) <rule>`.
     const rule = Str.trim(descriptor.rule ?? "") || `can't be set to ${clipText(Str.trim(rawValue), REJECTED_VALUE_COLUMNS)}`;

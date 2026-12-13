@@ -1,6 +1,5 @@
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import type { CodePreviewSettings, CodePreviewToolName } from "pi-tool-presentation/settings";
 
 const PREVIEW_SETTINGS = [
@@ -34,6 +33,6 @@ export function getEffectiveCodePreviewToolSet(configuredTools: Iterable<CodePre
 export function shouldHideShellResultByCommand(shellCommand: string | undefined, settings: PreviewSettings): boolean {
   if (!settings.bashResultPreview) return true;
   if (!shellCommand) return false;
-  const policy = findOrUndefined(PREVIEW_SETTINGS, (entry) => "commands" in entry && Arr.some(entry.commands, (command) => command === shellCommand));
+  const policy = PREVIEW_SETTINGS.find((entry) => "commands" in entry && Arr.some(entry.commands, (command) => command === shellCommand));
   return policy ? !settings[policy.setting] : false;
 }

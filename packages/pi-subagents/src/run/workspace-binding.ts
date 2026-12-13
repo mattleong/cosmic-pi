@@ -4,11 +4,12 @@ import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Semaphore from "effect/Semaphore";
 import * as Str from "effect/String";
+import type { WriterLeaseContract } from "../boundary/writer-lease.ts";
 import type { WorktreeCreateSetup, WriterWorkspaceMode } from "../config/schema.ts";
 import type { WorkspaceHandle, WorkspaceLaunch } from "../workspace/model.ts";
 import type { WorkspaceServiceContract } from "../workspace/service.ts";
 import { guidedText, type GuidedText, invalidRequest as invalid, type SubagentError, withGuidance } from "./errors.ts";
-import { runLock, isCleanupOwed, type RunContext, type RunRecord } from "./internal.ts";
+import { runLock, isCleanupOwed, type RunOwner, type RunTree, type RunRecord } from "./internal.ts";
 import { isActiveRunState, type StartSubagentRequest, type SubagentWorkspaceOutcome } from "./model.ts";
 import { runInSessionScope } from "./session-owned.ts";
 
@@ -159,15 +160,16 @@ export const clearBindingSlot = (binding: WorkspaceBinding) => {
   if (state.phase === "creating" || state.phase === "revising") binding.state = { ...state, slot: undefined };
 };
 
-export type WorkspaceControlDependencies = Pick<RunContext, "ownerScope" | "records" | "withLock" | "writerLeases"> & {
-  readonly engine: WorkspaceServiceContract | undefined;
-  readonly initialMode: WriterWorkspaceMode;
-  /** Global then trusted-project WorktreeCreate hooks, run in every new worker and prepared tree. */
-  readonly worktreeCreate: WorktreeCreateSetup;
-  readonly ownerId: string;
-  readonly sourceCwd?: string;
-  readonly isClosed: () => boolean;
-};
+export type WorkspaceControlDependencies = { readonly writerLeases: WriterLeaseContract } & RunOwner &
+  RunTree & {
+    readonly engine: WorkspaceServiceContract | undefined;
+    readonly initialMode: WriterWorkspaceMode;
+    /** Global then trusted-project WorktreeCreate hooks, run in every new worker and prepared tree. */
+    readonly worktreeCreate: WorktreeCreateSetup;
+    readonly ownerId: string;
+    readonly sourceCwd?: string;
+    readonly isClosed: () => boolean;
+  };
 
 interface WorkspaceControlState {
   mode: WriterWorkspaceMode;
@@ -229,14 +231,14 @@ export const workspaceFinishedError = (binding?: WorkspaceBinding) =>
 /** Admission or resume makes the reviewed revision, its tested preparation, and the writer's settled workspace outcome stale. */
 export const reopenBindingLocked = (binding: WorkspaceBinding) => {
   const record = binding.record;
-  if (record?.view.workspaceOutcome) record.view = { ...record.view, workspaceOutcome: undefined };
+  if (record?.view.workspaceOutcome) record.workspaceOutcomeLocked(undefined);
   binding.state = { phase: "idle", knowledge: { kind: "reopened" } };
 };
 
 /** Records how the workspace was resolved on its writer's view; callers publish under the run lock. */
 export const recordWorkspaceOutcomeLocked = (binding: WorkspaceBinding, workspaceOutcome: SubagentWorkspaceOutcome) => {
   const record = binding.record;
-  if (record) record.view = { ...record.view, workspaceOutcome };
+  record?.workspaceOutcomeLocked(workspaceOutcome);
 };
 
 export const workspaceBusyError = () =>

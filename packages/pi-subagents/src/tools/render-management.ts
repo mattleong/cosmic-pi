@@ -19,7 +19,6 @@ import type {
 } from "./details-schema.ts";
 import { expandedRowsBody, factRowLines } from "../ui/agent-text.ts";
 import { cardFactLines, stateGroupLines } from "./render-run-cards.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { listingRows } from "./render-preview.ts";
 
 /** A parent model and the profile's default effort. */
@@ -76,7 +75,7 @@ const routeView = (item: AgentRouteCard | SubagentProfileRouteCard, details: Mod
   const first = candidates[0];
   const context = profile ? item.defaultContext : (item.context ?? first?.context);
   const intent = profile ? item.defaultWriteIntent : (item.writeIntent ?? first?.writeIntent);
-  const effort = profile ? item.defaultEffort : (item.effort ?? findOrUndefined(details.profiles, (p) => p.id === item.profile)?.defaultEffort);
+  const effort = profile ? item.defaultEffort : (item.effort ?? details.profiles.find((p) => p.id === item.profile)?.defaultEffort);
   const render = (candidate: SubagentProfileCandidateCard) => candidateRoute(candidate, { model: details.parentModel, effort });
   const route = invalid ? "invalid settings" : selected ? render(selected) : candidates.length === 0 ? "disabled" : "unavailable";
   const row: RouteRow = {

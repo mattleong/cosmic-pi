@@ -10,7 +10,6 @@ import { CodePreviewPresentationOwner, createCodePreviewRendererResolver } from 
 import { step } from "../support/effect-test";
 import { offlineModels, scopedSession } from "../support/sdk-session";
 import { quietLoader, quietSettings } from "pi-cosmic-core/testing/sdk";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { resultText } from "../support/render";
 import { setPlainPreviewSettings } from "../support/renderer-host";
 import { drawToolRow, hostToolRow } from "../../testing";
@@ -88,7 +87,7 @@ it.live(
       assert.ok(Fn.pipe(Arr.join(retained.render(160), "\n"), Str.includes("OWNED_SUMMARY")));
       const active = session.getActiveToolNames();
       const callable = session.getCallableToolNames();
-      const originalSource = findOrUndefined(session.getAllTools(), (entry) => entry.name === tool.name)?.sourceInfo;
+      const originalSource = session.getAllTools().find((entry) => entry.name === tool.name)?.sourceInfo;
       yield* step(() =>
         session.reload({
           beforeSessionStart: () => {

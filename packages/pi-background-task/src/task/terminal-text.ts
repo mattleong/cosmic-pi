@@ -1,7 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { codeUnitAt } from "pi-cosmic-core/text-scan";
 
 const ESCAPE = 0x1b;
 const BELL = 0x07;
@@ -23,10 +22,6 @@ const CONTROL = String.raw`[\u0000-\u0008\u000b-\u001f\u007f-\u009f]`;
 const NEEDS_PARSING = new RegExp(CONTROL, "u");
 // Searches from its `lastIndex`, which every use sets first.
 const NEXT_CONTROL = new RegExp(CONTROL, "gu");
-
-// Bound once: Pi's loader routes each call through an imported binding via an interop proxy,
-// which dominates the per-character sequence parsing below.
-const codeAt = codeUnitAt;
 
 type ParserMode = "text" | "escape" | "escape-intermediate" | "csi" | "string" | "string-escape";
 // Where the stored text ends: at a line start, at a line start a carriage return made, or mid-line.
@@ -50,7 +45,7 @@ export class TerminalTextNormalizer {
     let index = 0;
     while (index < text.length) {
       if (this.mode !== "text") {
-        if (!this.consume(codeAt(text, index))) index += 1;
+        if (!this.consume(text.charCodeAt(index))) index += 1;
         continue;
       }
       // Kept text runs to the next control, so it is copied without visiting each character.
@@ -58,7 +53,7 @@ export class TerminalTextNormalizer {
       const control = NEXT_CONTROL.exec(text)?.index ?? text.length;
       if (control > index) parts.push(this.kept(Fn.pipe(text, Str.slice(index, control))));
       if (control < text.length) {
-        const code = codeAt(text, control);
+        const code = text.charCodeAt(control);
         if (code !== CARRIAGE_RETURN) this.introduce(code);
         else if (this.line === "middle") {
           parts.push("\n");
@@ -72,10 +67,10 @@ export class TerminalTextNormalizer {
 
   /** Text as stored: a line feed that completes a carriage return's break is already written. */
   private kept(text: string): string {
-    const completesBreak = this.line === "carriage" && codeAt(text, 0) === NEWLINE;
+    const completesBreak = this.line === "carriage" && text.charCodeAt(0) === NEWLINE;
     if (completesBreak) this.line = "start";
     const kept = completesBreak ? Fn.pipe(text, Str.slice(1)) : text;
-    if (kept) this.line = codeAt(kept, kept.length - 1) === NEWLINE ? "start" : "middle";
+    if (kept) this.line = kept.charCodeAt(kept.length - 1) === NEWLINE ? "start" : "middle";
     return kept;
   }
 

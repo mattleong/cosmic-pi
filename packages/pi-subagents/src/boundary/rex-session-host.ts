@@ -233,10 +233,14 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
     if (park) return park;
     const directory = nodeFs.mkdtempSync(nodePath.join(nodeTemporaryRoot(), "pisa-"));
     const socketPath = nodePath.join(directory, "park");
+    // server.close() stops admission but does not close peers still waiting to authenticate.
+    const peers = new Set<Socket>();
     const server = nodeCreateServer((socket) => {
+      peers.add(socket);
       // A parked session only ever says a line of the user's; anything larger isn't one.
       listenRexFrames(socket, (kind, body) => receiveParked(socket, kind, body), MAX_FRAME_BUFFER_CHARS);
       socket.on("close", () => {
+        peers.delete(socket);
         for (const [runId, entry] of entries) {
           if (entry.parked !== socket) continue;
           entry.parked = undefined;
@@ -244,15 +248,25 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
         }
       });
     });
-    server.listen(socketPath);
-    park = {
+    const owner = {
       socket: socketPath,
       close: () => {
-        server.close();
-        nodeFs.rmSync(directory, { recursive: true, force: true });
+        if (park !== owner) return;
+        park = undefined;
+        if (server.listening) server.close();
+        for (const peer of peers) peer.destroy();
+        invokeBestEffort(() => nodeFs.rmSync(directory, { recursive: true, force: true }));
       },
     };
-    return park;
+    park = owner;
+    server.once("error", owner.close);
+    try {
+      server.listen(socketPath);
+    } catch (error) {
+      owner.close();
+      throw error;
+    }
+    return owner;
   };
 
   const isAvailable = (): boolean => Boolean(session && anchor);
@@ -451,13 +465,9 @@ export function rexSessionHost(options: RexSessionHostOptions): RexSessionHost {
       closed = true;
       closeViews();
       for (const ask of asks.values()) ask.settled(undefined);
-      for (const entry of entries.values())
-        if (entry.parked) {
-          entry.parked.destroy();
-          closeBlock(entry);
-        }
+      for (const entry of entries.values()) if (entry.parked) closeBlock(entry);
       entries.clear();
-      invokeBestEffort(() => park?.close());
+      park?.close();
       listeners.clear();
     },
   };

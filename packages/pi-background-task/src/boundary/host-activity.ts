@@ -2,7 +2,6 @@ import { ACTIVITY_LIMITS, registerRevisionedActivityProvider, type ActivityDetai
 import { formatBytes, formatClockTime } from "pi-cosmic-core/display";
 import { joinInline } from "pi-cosmic-ui/manager";
 import { exitStatusMeaning } from "pi-tool-presentation";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { safeTextSuffix } from "pi-cosmic-core/text";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { sanitizeDiagnosticContent, sanitizeTerminalLine } from "pi-cosmic-core/security";
@@ -137,7 +136,7 @@ export function backgroundTaskActivityDetail(
   id: string,
   now: number = DateTime.toEpochMillis(DateTime.nowUnsafe()),
 ): ActivityDetail | undefined {
-  const task = findOrUndefined(projection.tasks, (candidate) => candidate.id === id);
+  const task = projection.tasks.find((candidate) => candidate.id === id);
   if (!task) return undefined;
   const failure = failureSummary(task);
   const output = logTail(task);

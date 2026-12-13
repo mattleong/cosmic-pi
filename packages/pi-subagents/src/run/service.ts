@@ -129,15 +129,34 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   const workspaceEngine = yield* Effect.serviceOption(WorkspaceService);
   const initialProfiles = yield* profileService.capture;
   // Register operation ownership before shutdown, so retirement revokes publication before joins.
-  const ownerScope = yield* Scope.fork(yield* Effect.scope, "sequential");
+  // A writer's interrupted cleanup can await another writer's preparation. Interrupt both
+  // before joining either; the separate backend cleanup pass remains leaf-first.
+  const ownerScope = yield* Scope.fork(yield* Effect.scope, "parallel");
   const proxyRuns = yield* FiberMap.make<string, void, never>();
   const cleanupScope = yield* Scope.fork(yield* Effect.scope, "sequential");
-  const { context, runtimeNamespace, projection, currentProjection, waitForRevision, withCompletionGate, isClosed } = registry;
-  const { records, withLock, allocateQuestionId } = context;
-  const runContext = { ...context, ownerScope };
+  const {
+    access,
+    identities,
+    writerPools,
+    writerLeases,
+    sendPeerNotices,
+    sessionUsage,
+    runtimeNamespace,
+    projection,
+    currentProjection,
+    waitForRevision,
+    withCompletionGate,
+    isClosed,
+  } = registry;
+  const { records, withLock, requireRecord, commitView, afterReport, publish } = access;
+  const { allocateQuestionId, allocateClaimToken, allocateRunIdentity, allocateAssignmentAttemptToken, allocateMessageId } = identities;
+  const tree = { records, withLock };
   const turnInput = turnInputGates(withLock);
   const workspaces = yield* workspaceControl({
-    ...runContext,
+    ...tree,
+    ownerScope,
+    writerLeases,
+    publish,
     engine: Option.getOrUndefined(workspaceEngine),
     initialMode: options.writerWorkspaceMode ?? initialProfiles.effectiveConfig.writerWorkspaceMode,
     worktreeCreate: options.worktreeCreate ?? [],
@@ -147,26 +166,42 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   });
 
   const handoff = notificationHandoff(records);
-  const notify = notificationRouter({ ...runContext, handoff, ...turnInput, notifyHost: (notification) => options.notify?.(notification) });
-  const delivery = yield* notificationDelivery({ ...runContext, withCompletionGate, handoff, notify });
-  const messaging = { ...runContext, waitForRevision, messageWatches: agentMessageWatches() };
-  const observations = completionObservationOperations({ ...messaging, withCompletionGate, currentProjection, delivery });
+  const notify = notificationRouter({ ...tree, afterReport, handoff, ...turnInput, notifyHost: (notification) => options.notify?.(notification) });
+  const delivery = yield* notificationDelivery({ ...tree, ownerScope, withCompletionGate, handoff, notify });
+  const messaging = { ...tree, waitForRevision, messageWatches: agentMessageWatches() };
+  const observations = completionObservationOperations({ ...messaging, allocateClaimToken, withCompletionGate, currentProjection, delivery });
 
-  const cleanup = recordCleanup({ ...runContext, ownerScope: cleanupScope });
-  const lifecycle = { ...runContext, ...cleanup, ...turnInput };
+  const cleanup = recordCleanup({ withLock, commitView, writerPools, ownerScope: cleanupScope });
+  const lifecycle = { ownerScope, withLock, afterReport, commitView, publish, sendPeerNotices, closeRecordScope: cleanup.closeRecordScope };
   const { settleCompletedWorkspace } = workspaces;
-  const settlement = settlementOperations({ ...lifecycle, isClosed, delivery, settleCompletedWorkspace, archiveReport: options.archiveReport });
+  const settlement = settlementOperations({
+    ...lifecycle,
+    sessionUsage,
+    claimTurnInputDrain: turnInput.claimTurnInputDrain,
+    isClosed,
+    delivery,
+    settleCompletedWorkspace,
+    archiveReport: options.archiveReport,
+  });
   const processControls = processControlOperations(withLock);
-  const assignment = assignmentOperations({ ...runContext, ...processControls, ...settlement });
+  const assignment = assignmentOperations({
+    commitView,
+    afterReport,
+    startPrompt: processControls.startPrompt,
+    replayAssignmentActivation: settlement.replayAssignmentActivation,
+  });
   const { handOnTakenByLocked } = delivery;
   const controls = controlOperations({
     ...lifecycle,
+    ...turnInput,
+    requireRecord,
+    verifyCleanup: cleanup.verifyCleanup,
     processControls,
     settle: settlement.settle,
     handOnTakenByLocked,
     recordQuestionAnswer: options.recordQuestionAnswer,
   });
-  const stop = subtreeStopper({ ...runContext, stopRun: controls.stop });
+  const stop = subtreeStopper({ ...tree, ownerScope, requireRecord, stopRun: controls.stop });
 
   const { proxyHandler } = options;
   const handleProxyEvent = proxyExecutionHandler({
@@ -190,16 +225,21 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   });
 
   const initializeProcess = processInitializer({
-    ...lifecycle,
-    ...processControls,
+    ownerScope,
+    withLock,
+    commitView,
+    initialize: processControls.initialize,
+    markCleanupPending: cleanup.markCleanupPending,
+    closeExitedScope: cleanup.closeExitedScope,
     handleBackendEvent: handleWireEvent,
-    prepareBackendSpawn: writerSpawnPreparation(runContext),
+    prepareBackendSpawn: writerSpawnPreparation({ withLock, writerLeases }),
     failRun: settlement.failRun,
   });
 
-  const startup = { ...runContext, delivery, initializeProcess, workspaces };
+  const startup = { ...access, writerPools, writerLeases, sendPeerNotices, allocateAssignmentAttemptToken, delivery, initializeProcess, workspaces };
   const launch = launchOperations({
     ...startup,
+    allocateRunIdentity,
     admitLocked: registry.admitLocked,
     driver,
     isClosed,
@@ -209,6 +249,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   });
   const { resume } = resumeOperations({
     ...startup,
+    ownerScope,
     assignment,
     settlement,
     closeRecordScope: cleanup.closeRecordScope,
@@ -219,6 +260,10 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
 
   const agentMessages = agentMessageOperations({
     ...messaging,
+    ownerScope,
+    afterReport,
+    publish,
+    allocateMessageId,
     main: options.agentMain,
     deliverToRun: controls.deliver,
     resume: (id, agentMessage) => resume(id, undefined, undefined, agentMessage),
@@ -226,7 +271,9 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   });
 
   const { heldStarts, start, captureLaunchParent } = sessionStartOperations({
-    ...runContext,
+    ownerScope,
+    withLock,
+    requireRecord,
     launch,
     workspaces,
     redactCompletionReport: observations.redactCompletionReport,
@@ -248,18 +295,21 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     sweepOrphanedWorkspaces: workspaces.sweepOrphanedWorkspaces,
     setWriterWorkspaceMode: workspaces.setWriterWorkspaceMode,
     captureLaunchParent,
-    capacityUse: (parentRunId, nesting) => Effect.sync(() => capacityUse(records, parentRunId, nesting)),
-    ...visibilityOperations(runContext),
+    capacityUse: (parentRunId, nesting) => withLock(Effect.sync(() => capacityUse(records, parentRunId, nesting))),
+    ...visibilityOperations(tree),
     send: Effect.fn("SubagentService.send")(agentMessages.sendFromUser),
     interrupt: Effect.fn("SubagentService.interrupt")(controls.interrupt),
-    resume: Effect.fn("SubagentService.resume")(resume),
+    resume: Effect.fn("SubagentService.resume")(
+      resume,
+      Effect.map(({ view }) => view),
+    ),
     rename: Effect.fn("SubagentService.rename")(controls.rename),
     stop: Effect.fn("SubagentService.stop")(stop),
     agentList: Effect.fn("SubagentService.agentList")(agentMessages.list),
     agentSend: Effect.fn("SubagentService.agentSend")(agentMessages.send),
     agentRead: Effect.fn("SubagentService.agentRead")(agentMessages.read),
     projection,
-    ...transcriptOperations(runContext),
+    ...transcriptOperations({ withLock, requireRecord }),
     retireDelivery: delivery.retireDelivery,
     awaitParentDrain: parentDrainAwaiter({ records, withLock, revision, waitForRevision, outboxChangedLocked: delivery.outboxChangedLocked }),
   };

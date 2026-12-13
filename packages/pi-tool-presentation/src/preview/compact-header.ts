@@ -1,7 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import * as Fn from "effect/Function";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 
@@ -166,7 +165,7 @@ export function layoutCompactHeader(
     const counterBudget = remaining - subjectMinimum;
     const timingToken = timing && Str.trim(timing) ? `${separator}${timing}` : "";
     const lay = (facts: readonly string[]) => {
-      const counter = findOrUndefined(facts, (value) => visibleWidth(`${separator}${value}`) <= counterBudget);
+      const counter = facts.find((value) => visibleWidth(`${separator}${value}`) <= counterBudget);
       const counterText = counter === undefined ? "" : `${separator}${counter}`;
       const counterWidth = visibleWidth(counterText);
       const timingText = (!counters.length || counterText.length > 0) && counterWidth + visibleWidth(timingToken) <= counterBudget ? timingToken : "";
@@ -204,4 +203,4 @@ export function layoutCompactHeader(
 
 /** The first non-blank optional fact, which takes a counter's place on a row without counters. */
 export const promotedFact = (counters: readonly string[], optional: readonly (string | undefined)[]): string | undefined =>
-  counters.length > 0 ? undefined : findOrUndefined(optional, (value) => value !== undefined && Str.isNonEmpty(Str.trim(value)));
+  counters.length > 0 ? undefined : optional.find((value) => value !== undefined && Str.isNonEmpty(Str.trim(value)));

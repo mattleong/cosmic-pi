@@ -10,7 +10,6 @@ import { unconfirmedShellCleanup } from "../support/unconfirmed-hook-cleanup.ts"
 import { exists, failureOf, io, prepareIntegration, readText, workspaceTarget, workspaceTests, writeFile } from "./fixtures/repository.ts";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 // Hooks are fixed when the engine starts, so they log to one directory for the whole file.
 // Logs name workspaces by their unique IDs, so another run's leftovers can't match.
@@ -88,7 +87,7 @@ describe("WorktreeRemove hooks", () => {
     yield* service.discard(workspaceTarget(handle));
     expect(Arr.map(yield* removals(handle.workspaceId), (input) => input.kind)).toEqual(["worker"]);
     expect(yield* exists(handle.cwd)).toBe(false);
-    const record = findOrUndefined((yield* service.listAll).records, (entry) => entry.handle.workspaceId === handle.workspaceId);
+    const record = (yield* service.listAll).records.find((entry) => entry.handle.workspaceId === handle.workspaceId);
     expect(record?.status).toBe("discarded");
   });
 

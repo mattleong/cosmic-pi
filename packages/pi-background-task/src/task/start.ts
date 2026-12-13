@@ -2,6 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import type * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import type * as Semaphore from "effect/Semaphore";
@@ -33,11 +34,12 @@ interface AdmissionOwner {
   readonly withLock: Semaphore.Semaphore["withPermit"];
   readonly settings: () => { config: BackgroundTaskConfig; hostShell: HostShellSettings | undefined; admissionsClosed: boolean };
   readonly publish: () => void;
+  readonly deliverDueNotice: (record: Registry.TaskRecord) => void;
   readonly monitorScope: Scope.Scope;
   readonly monitor: (record: Registry.TaskRecord, launch: LocalProcessRequest, timeoutSeconds: number | undefined) => Effect.Effect<void>;
 }
 
-export function taskStarter({ path, tasks, withLock, settings, publish, monitorScope, monitor }: AdmissionOwner) {
+export function taskStarter({ path, tasks, withLock, settings, publish, deliverDueNotice, monitorScope, monitor }: AdmissionOwner) {
   return Effect.fn("BackgroundTaskService.start")(function* (request: Tasks.StartBackgroundTask) {
     const prepared = yield* normalizeStartRequest(request, path);
     const { command, cwd, notify, ...displayFields } = prepared;
@@ -62,10 +64,13 @@ export function taskStarter({ path, tasks, withLock, settings, publish, monitorS
             }
             const id = freshTaskId(tasks);
             // The record keeps a display copy; the monitor runs the full prepared command.
-            const created = Registry.taskRecord(
+            const created = new Registry.TaskRecord(
               { id, command: displayCommand(command), cwd, state: "starting", startedAt, logCursor: 0, droppedLogBytes: 0, ...displayFields },
               notify,
             );
+            // A start can itself report a fast exit or a spawn failure. Delay delivery until
+            // the caller reports it or abandons its handle wait.
+            created.readers++;
             tasks.set(id, created);
             publish();
             const launchSettings: LocalProcessRequest = {
@@ -86,8 +91,17 @@ export function taskStarter({ path, tasks, withLock, settings, publish, monitorS
           Effect.provideService(TaskCallerSignal, undefined),
           Effect.forkIn(monitorScope, { startImmediately: true }),
         );
-        return yield* restore(Deferred.await(record.handleReady)).pipe(
-          Effect.andThen(Effect.sync(() => record.snapshot)),
+        const ready = yield* Effect.exit(restore(Deferred.await(record.handleReady)));
+        const snapshot = yield* withLock(
+          Effect.sync(() => {
+            record.readers--;
+            if (!Exit.hasInterrupts(ready) && !signal?.aborted) Registry.claimFinishedNotice(record);
+            deliverDueNotice(record);
+            return record.snapshot;
+          }),
+        );
+        return yield* ready.pipe(
+          Effect.as(snapshot),
           Effect.catchTag("LocalProcessError", (error) =>
             Effect.fail(
               error.reason === "cwd"

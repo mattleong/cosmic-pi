@@ -1,7 +1,6 @@
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { codePreviewPerformanceConfig, codePreviewSettings, type CodePreviewSettings } from "pi-tool-presentation/settings";
@@ -121,7 +120,7 @@ function deriveDiffBg(kind: DiffLineKind, theme: Theme | undefined, intensity: n
 const RGB_CHANNELS_RE = /^(?:38|48);2;(\d+);(\d+);(\d+)m/;
 
 function parseAnsiRgb(ansi: string): { r: number; g: number; b: number } | undefined {
-  for (let index = indexOfFrom(ansi, "\x1b[", 0); index >= 0; index = indexOfFrom(ansi, "\x1b[", index + 1)) {
+  for (let index = ansi.indexOf("\x1b[", 0); index >= 0; index = ansi.indexOf("\x1b[", index + 1)) {
     const channels = RGB_CHANNELS_RE.exec(Fn.pipe(ansi, Str.slice(index + 2)));
     if (channels) return { r: Number(channels[1]), g: Number(channels[2]), b: Number(channels[3]) };
   }

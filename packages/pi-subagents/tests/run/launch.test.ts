@@ -19,7 +19,6 @@ import {
 } from "./fixtures/service-harness.ts";
 import { SubagentNotFoundError, SubagentCapacityError, SubagentProcessError } from "../../src/run/errors.ts";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const completeHistory = (service: SubagentServiceContract, fake: ReturnType<typeof fakeChildLayer>, count: number, prefix: string, offset = 0) =>
   Effect.gen(function* () {
@@ -125,7 +124,7 @@ describe("SubagentService", () => {
       const secondId = afterFailure[1]?.id ?? "";
       const thirdId = afterFailure[2]?.id ?? "";
       expect(afterFailure).toHaveLength(50);
-      expect(findOrUndefined(afterFailure, (run) => run.id === firstId)?.cleanup).toMatchObject({
+      expect(afterFailure.find((run) => run.id === firstId)?.cleanup).toMatchObject({
         disposition: "quarantined",
         recovery: "manual",
         diagnostic: { phase: "backend-scope", code: "fixture_reclaim_failed" },

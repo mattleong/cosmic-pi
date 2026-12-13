@@ -6,22 +6,30 @@ Vendored from [`dmmulroy/anti-slop`](https://github.com/dmmulroy/anti-slop) at c
 `anti-slop-effect` plugin, enabled for `packages/**` and `scripts/**` (the lint plugin itself does
 not use Effect). Files are formatted with the workspace oxfmt settings.
 
-The vendored production files retain upstream behavior except the documented local hardening.
-`no-module-mocking` additionally resolves namespace imports, `@effect/vitest`, and immutable aliases
-through lexical import identity; unrelated and shadowed APIs remain valid. Local type-only
-adjustments let the plugin pass its own rules (`no-runtime-typeof`, `no-param-reassign`,
-`prefer-optional-chain`, `no-underscore-dangle`).
-`no-manual-tagged-construction` also allows the object passed as the first argument to Effect's
-`PlatformError.systemError(...)` and `new PlatformError.SystemError(...)`, whose public API takes the
-system error tag as an argument field.
+## Selection policy
 
-Local policy changes to vendored rules:
+Keep checks for concrete failure modes, not a preferred spelling. In particular:
 
-- `no-array-filter-map` recommends one `effect/Array` pass (`Array.filterMap`, `Array.partition`,
-  `Array.getSomes`) instead of iterator helpers, which the workspace `ES2023` library lacks.
-- `no-runtime-typeof` recommends Effect `Predicate` guards or Schema decoding.
-- `no-manual-tag-comparison` also reports optional chains such as `value?._tag === "A"`, and no
-  longer exempts broad `Effect.catch` handlers.
+- Do not vendor `no-service-constructor-imports`: a `make<Name>` import is not evidence of
+  bypassing a Layer. Review service ownership at the composition boundary.
+- Omit `no-manual-tagged-construction`, `no-manual-tag-comparison`, `prefer-effect-match` and
+  `no-runtime-typeof`. Internal discriminated unions can use object literals, comparisons,
+  switches and native narrowing. This does not validate external data or create class instances.
+  Keep Schema decoding at boundaries, the callable predicate guard, exhaustive switches and
+  Effect's Schema class diagnostics.
+- Omit `no-array-filter-map`: combining passes can change callback order and indices. Keep the
+  quadratic reducer-copy check and the guard against unintentionally filtering falsy data.
+- Retire local `prefer-effect-fn` and `no-curried-string-call`. Tracing and call form depend on
+  the operation. In `tsconfig.effect.json`, leave pipe style, zero-argument factories and
+  equivalent combinators to the author. In particular, do not require ignoring failures,
+  hoisting error handling across a generator or switching to unsafe constructors.
+  Keep checks for redundant wrappers, floating work, missing errors and requirements, runner
+  boundaries, scope and Layer lifetimes, and typed decoding.
+
+## Local adaptations
+
+- `no-module-mocking` additionally resolves namespace imports, `@effect/vitest`, and immutable
+  aliases through lexical import identity; unrelated and shadowed APIs remain valid.
 - `no-unknown-parameters` allows an `unknown` parameter whose first read passes it straight to
   `Schema.decodeUnknown*(schema)` or `Schema.is(schema)`, directly or through a `const` alias.
 
@@ -37,8 +45,7 @@ Upstream rules with a native Oxlint equivalent were removed in favor of the nati
 Oxlint's `typescript/consistent-type-assertions` with `assertionStyle: "never"` bans every type
 assertion except `as const`. That ban made `no-chained-type-assertions`, `no-widen-then-assert`,
 and `require-safety-comment-for-type-assertion` unreachable, so they were removed too.
-`no-manual-effect-error-tag` was replaced by the type-aware `@effect/tsgo` diagnostics
-`catchAllTagDispatchToCatchTag`, `catchIfTagToCatchTag`, and `catchTagToCatchReason`.
+`no-manual-effect-error-tag` is omitted: choose a handler based on the recovery policy.
 `no-conditional-empty-object-spread` was removed because it only exchanged one conditional-spread
 spelling for another.
 
@@ -128,26 +135,11 @@ use Oxlint's AST and lexical scopes. They report without fixes because each find
   and conservative, not flow-sensitive.
   Code Previews' write hook in `src/tools/renderers/registration.ts` and files under `tests/` are
   exempt.
-- **`anti-slop-effect/prefer-effect-fn`** (package `src/` only) reports a named function whose
-  body is exactly `Effect.gen(function* ...)`, optionally followed by `.pipe(...)` calls: a
-  function declaration, or a function bound to a variable, object-literal member, or class field.
-  `gen` resolves through its `effect/Effect` import, including renamed namespace and named
-  imports. Define it with `Effect.fn("Owner.name")`, or `Effect.fnUntraced` on hot paths, passing
-  pipe steps as further arguments; `Effect.fn` preserves generic signatures. Inline callbacks
-  passed positionally, async and generator functions, bodies with eager statements before
-  `Effect.gen`, overloaded declarations (including inside namespaces and `export default`),
-  accessors and class methods, and `Effect.gen({ self: this }, ...)` remain valid.
 - **`anti-slop-effect/no-effect-runner-imports`** (package `src/` only) rejects named imports and
   re-exports of `run*` runners from `effect/Effect`, closing the gap in the `run*` property ban.
   `eslint/no-restricted-imports` cannot express it: with `importNames` or `importNamePattern` it
   also rejects every `import * as Effect` namespace import. Type-only imports remain valid, and
   the property ban's boundary files are exempt.
-- **`anti-slop-effect/no-curried-string-call`** reports a call whose callee is itself a call of an
-  `effect/String` operation, such as `Str.slice(1)(text)`. Call the operation data-first when its
-  API offers that form, and otherwise as `Fn.pipe(text, Str.op(args))`. The operation resolves
-  through its import, including renamed namespaces, `const` aliases, and named imports. A
-  data-last step passed as an argument, such as to `Fn.pipe`, `Fn.flow`, or `Arr.map`, remains
-  valid.
 - **`anti-slop-effect/no-boolean-filter`** reports `filter` from `effect/Array`, data-first or
   data-last, whose predicate is the global `Boolean` or `isTruthy` from `effect/Predicate`. Use
   `Predicate.isString` for optional string parts, `Str.isNonEmpty` for string arrays, or an

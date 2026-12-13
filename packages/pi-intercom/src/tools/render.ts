@@ -129,7 +129,11 @@ const listBody = ({ sessions, omitted }: SessionListContract, theme: Theme, expa
 };
 
 /** How a recipient reads a message, worth saying only when it waits; a woken one reads it now. */
-const DELIVERY_STATUS = { woken: undefined, queued: "Queued until its current turn ends", held: "Held until its user's next prompt" } as const;
+const DELIVERY_STATUS = {
+  woken: undefined,
+  queued: "Queued until its current turn ends",
+  held: "Held until the dialog closes or the next user prompt",
+} as const;
 
 /** A compact heading already states a read's state and whether it found a reply. */
 function content(details: SessionToolDetails, args: SessionToolArgs, theme: Theme, expanded: boolean, compact = false): Component {

@@ -2,7 +2,6 @@ import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { countLabel } from "pi-cosmic-core/display";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
@@ -43,7 +42,7 @@ export const nativeToolSearchSummary: CompactSummaryProvider = ({ phase, args, r
   if (phase !== "settled") return heading;
   if (!result) return undefined;
   if (context.isError) {
-    const first = findOrUndefined(result.content, (part) => part.type === "text");
+    const first = result.content.find((part) => part.type === "text");
     const text = first?.type === "text" ? Fn.pipe(first.text, Str.slice(0, 8192)) : "";
     return { ...heading, outcome: "error", issues: [nativeFailureIssue(text, "tool-search-error", "Tool search failed")] };
   }

@@ -2,7 +2,6 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { countLabel } from "pi-cosmic-core/display";
-import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import type { WorkspaceRevision } from "./model.ts";
 
 /** One changed file of a proposal with Git's line counts; binary files count no lines. */
@@ -27,7 +26,7 @@ const SECTION = "diff --git ";
 
 const patchSections = (patch: string) => {
   const starts: number[] = [];
-  for (let at = indexOfFrom(patch, SECTION, 0); at !== -1; at = indexOfFrom(patch, SECTION, at + 1)) if (at === 0 || patch[at - 1] === "\n") starts.push(at);
+  for (let at = patch.indexOf(SECTION, 0); at !== -1; at = patch.indexOf(SECTION, at + 1)) if (at === 0 || patch[at - 1] === "\n") starts.push(at);
   return Arr.map(starts, (start, index) => Fn.pipe(patch, Str.slice(start, starts[index + 1] ?? patch.length)));
 };
 

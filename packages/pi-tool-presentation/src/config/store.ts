@@ -11,7 +11,7 @@ import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import { runOneShotSettingsEffect } from "../boundary/settings-one-shot";
-import { nextSettingsAdmission, type SettingsAdmission } from "./coordinator";
+import { nextSettingsAdmission } from "./coordinator";
 import type { CodePreviewSettings } from "./schema";
 import { CodePreviewSettingsService, CodePreviewSettingsSuperseded, type LoadSettingsOptions, type SettingsLoadProblem } from "./service";
 import { cloneCodePreviewSettings } from "./state";
@@ -36,31 +36,17 @@ function runSettingsEffect<A, E>(effect: Effect.Effect<A, E, CodePreviewSettings
   return (sessionRunner ?? runOneShotSettingsEffect)(effect);
 }
 
-const inFlightLoads = new Map<string, Promise<CodePreviewSettings>>();
-
-export function loadCodePreviewSettings(projectCwd?: string, projectTrusted = false, signal?: AbortSignal): Promise<CodePreviewSettings> {
-  const options: LoadSettingsOptions = projectTrusted ? { projectCwd: projectCwd ?? process.cwd(), projectTrusted } : {};
-  const execute = (admission: SettingsAdmission): Promise<CodePreviewSettings> => {
-    const effect = CodePreviewSettingsService.use((service) => service.load(admission, options));
-    if (!sessionRunner) return runOneShotSettingsEffect(effect, signal);
-    return sessionRunner(effect, signal).catch((cause: unknown) => {
-      if (signal?.aborted) throw cause;
-      return runOneShotSettingsEffect(effect, signal);
-    });
-  };
-
-  if (signal) return execute(nextSettingsAdmission());
-
-  const key = JSON.stringify([projectCwd ?? null, projectTrusted]);
-  const inFlight = inFlightLoads.get(key);
-  if (inFlight) return inFlight.then(cloneCodePreviewSettings);
-  const load = execute(nextSettingsAdmission());
-  inFlightLoads.set(key, load);
-  const settle = () => {
-    if (inFlightLoads.get(key) === load) inFlightLoads.delete(key);
-  };
-  void load.then(settle, settle);
-  return load.then(cloneCodePreviewSettings);
+export function loadCodePreviewSettings(projectCwd?: string, projectTrusted?: boolean, signal?: AbortSignal): Promise<CodePreviewSettings> {
+  const options: LoadSettingsOptions = projectTrusted === true ? { projectCwd: projectCwd ?? process.cwd(), projectTrusted } : {};
+  // Each invocation owns its place in publication order, even when an earlier
+  // in-flight load used the same project or trust context.
+  const admission = nextSettingsAdmission();
+  const effect = CodePreviewSettingsService.use((service) => service.load(admission, options));
+  if (!sessionRunner) return runOneShotSettingsEffect(effect, signal);
+  return sessionRunner(effect, signal).catch((cause: unknown) => {
+    if (signal?.aborted) throw cause;
+    return runOneShotSettingsEffect(effect, signal);
+  });
 }
 
 export function getSettingsPath(): string {

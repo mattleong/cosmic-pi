@@ -7,7 +7,6 @@ import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { formatDuration } from "pi-cosmic-core";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { deferredPromise } from "pi-cosmic-core/testing";
 import { beforeAll, describe, vi } from "vitest";
 import { makeResolvedConfig, waitUntil } from "./helpers.ts";
@@ -18,7 +17,7 @@ const settingsHarness = (options?: SettingsHarnessOptions) => settingsHarnessWit
 beforeAll(() => initTheme(undefined, false));
 
 function renderedRow(component: Component, label: string): string | undefined {
-  return findOrUndefined(component.render(100), (line) => Fn.pipe(line, Str.includes(label)));
+  return component.render(100).find((line) => Fn.pipe(line, Str.includes(label)));
 }
 
 const beginRefreshWrite = Effect.gen(function* () {

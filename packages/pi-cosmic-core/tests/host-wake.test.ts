@@ -10,9 +10,11 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import { vi } from "vitest";
 import { registerSessionWake, type SessionWakeOptions } from "../src/host/wake.ts";
+import { deferredPromise } from "../src/testing/deferred.ts";
 import { extensionContextFixture } from "../src/testing/host.ts";
 import { agentBeforeSettleEventFixture, type DefaultedEventName } from "../src/testing/extension-events.ts";
 import { recordingExtensionHost } from "../src/testing/extension-host.ts";
@@ -377,6 +379,31 @@ describe("session wake", () => {
         expect(test.wake.closing()).toBe(false);
         expect(test.deliver()).toBe("woken");
         expect(test.turns).toEqual([false, false, true]);
+      }),
+    );
+  }
+
+  for (const event of ["session_start", "session_tree"] as const) {
+    it.effect(`a late settle after ${event} cannot consume a new notice or continue the old run`, () =>
+      Effect.gen(function* () {
+        const gate = deferredPromise();
+        const observed: boolean[] = [];
+        const test = harness({
+          beforeSettle: (_, __, settle) =>
+            gate.promise.then(() => {
+              observed.push(settle.held(), settle.takeOwed());
+              return { continue: true };
+            }),
+        });
+        const pending = yield* test.settle(settleEvent([reply()])).pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* test.emit(event);
+        test.setIdle(false);
+        expect(test.deliver()).toBe("queued");
+        gate.resolve();
+        expect(yield* Fiber.join(pending)).toBeUndefined();
+        expect(observed).toEqual([true, false]);
+        yield* test.emit("agent_settled");
+        expect(test.wakes()).toHaveLength(1);
       }),
     );
   }

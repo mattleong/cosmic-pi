@@ -3,7 +3,6 @@ import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui
 import * as Arr from "effect/Array";
 import * as Match from "effect/Match";
 import * as Equal from "effect/Equal";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Str from "effect/String";
 import { LIST_CURSOR, focusedField } from "../manager/style.ts";
 import { clipToWidth, joinInline, managerNoticeColor, managerNoticeGlyph, wrapFacts } from "../manager/chrome.ts";
@@ -35,7 +34,7 @@ function rowLines(entry: GroupedActivityRow, width: number, options: ActivityCom
   const fold = entry.children ? (entry.expanded ? "▾ " : "▸ ") : "  ";
   const fits = (summary: string) => visibleWidth(`${fold}${entry.title}${summary ? ` · ${summary}` : ""}`) <= width;
   const tiers = Arr.map(["full", "live", "attention", "urgent"] as const, (detail) => joinInline(groupSummaryLabels(entry.summary, detail)));
-  const summary = findOrUndefined(tiers, fits) ?? tiers.at(-1) ?? "";
+  const summary = tiers.find(fits) ?? tiers.at(-1) ?? "";
   const marker = theme.fg("dim", fold);
   const title = focusedStyle ? focusedStyle(entry.title) : theme.fg("accent", entry.title);
   return [clipToWidth(marker + title + (summary ? paintFacts(theme, ` · ${summary}`, "muted") : ""), width)];
@@ -296,7 +295,7 @@ function activityTitle({ options: { theme }, rows, state }: GroupedBodyContext, 
     ...(following ? [accent("following")] : []),
   ];
   const fits = (candidate: ReturnType<typeof parts>) => visibleWidth(" " + joinInline(Arr.map(candidate, (part) => part.label)) + suffix) <= width;
-  const chosen = findOrUndefined([parts(true, true), parts(false, true)], fits) ?? parts(false, false);
+  const chosen = [parts(true, true), parts(false, true)].find(fits) ?? parts(false, false);
   const labels = Arr.map(chosen, (part) => theme.fg(part.tone, part.label));
   return theme.fg("accent", " ") + Arr.join(labels, theme.fg("accent", " · ")) + theme.fg("accent", suffix);
 }

@@ -12,10 +12,11 @@ import { createToolPresentationHarness } from "pi-tool-presentation/testing";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { extensionContextFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { describe, expect, vi } from "vitest";
+import { PARENT_TOOL } from "../src/launch.ts";
 import { registerParentConversation } from "../src/parent/application.ts";
-import { conversationText, countedMessages, PARENT_TOOL, type ParentReadFailure } from "../src/parent/contract.ts";
+import { conversationText, countedMessages, type ParentReadFailure } from "../src/parent/contract.ts";
 import { failureIssue } from "../src/parent/presentation.ts";
-import { ParentTranscript } from "../src/parent/reader.ts";
+import { readParentConversation } from "../src/parent/reader.ts";
 import { MAX_PARENT_MESSAGES, parentMessageCount, scanParentConversation } from "../src/parent/transcript.ts";
 import { registerParentReference } from "../src/parent-reference.ts";
 
@@ -206,8 +207,7 @@ const parentFile = Effect.gen(function* () {
 });
 
 describe("parent transcript file", () => {
-  const read = (path: string) =>
-    ParentTranscript.use((transcript) => transcript.read({ id: PARENT_ID, path }, 15)).pipe(Effect.provide(ParentTranscript.layer));
+  const read = (path: string) => readParentConversation({ id: PARENT_ID, path }, 15);
 
   it.effect("follows long records across blocks but never beyond the last 16 MiB", () =>
     Effect.gen(function* () {

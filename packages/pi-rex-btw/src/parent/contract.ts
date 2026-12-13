@@ -8,8 +8,6 @@ import { countLabel, formatBytes, formatClockTime } from "pi-cosmic-core/display
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import * as Transcript from "./transcript.ts";
 
-export const PARENT_TOOL = "parent_conversation";
-
 const ParentReadFailureSchema = Schema.Struct({ failure: Transcript.ParentReadFailureReason, requested: Schema.Int });
 export type ParentReadFailure = typeof ParentReadFailureSchema.Type;
 

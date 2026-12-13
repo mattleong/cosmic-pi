@@ -69,9 +69,9 @@ evidence from core's non-blocking `probeProcessLiveness`: the PID is gone, or a 
 time. Unknown liveness, including a record without a comparable start identity, keeps the record. A dead record is claimed by renaming it to a
 tombstone, so one concurrent sweeper retires it; the tombstone is read back and removed only when
 it is still the record judged dead, together with its socket in the shared socket directory.
-Otherwise it goes back unless its owner already wrote a new one. Each claim runs with its check
-and its restore or removal uninterruptibly, so an interrupted sweep never leaves a claimed record
-parked as a tombstone. A tombstone left behind is
+Otherwise it goes back unless its owner already wrote a new one. Each record claim runs with its
+check and restore or removal uninterruptibly. If socket cleanup fails, the tombstone remains
+as evidence for retry. A tombstone left behind is
 removed only when it decodes to a dead owner or holds an abandoned undecodable record. A record
 file that doesn't decode is retired the same way, by a claim checked to have moved the same
 unchanged file. When the file still names a `pid` and `started`, only positive evidence that
@@ -93,8 +93,10 @@ directory is refused, so another user can at most deny the fallback.
 Sweeps look only inside this user's namespace, never at other names in `/tmp`. A directory there
 is reclaimed only when it is a real directory of this user named for an instance and either its
 owner record, read without following links and bounded in size, names that instance and a dead
-owner, or it has no owner record and nothing in it changed for a day. A claim renames it to a
-tombstone and checks that the tombstone is the same directory with the same evidence; clearing
+owner, or it has no owner record and nothing in it changed for a day. The sweep rechecks the
+same directory and owner evidence after the liveness probe and after renaming the directory
+to a tombstone. This keeps process probes interruptible and within budget. A later sweep can
+resume interrupted cleanup from the tombstone. Clearing
 removes only the socket, the owner record (last), and its temporary writes, and leaves the
 directory when anything else is in it. The runtime reserves only the path: a generated socket
 name is not ownership of a file.

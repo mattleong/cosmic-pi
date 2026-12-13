@@ -11,7 +11,6 @@ import type { Static, TSchema } from "typebox";
 import { formats } from "@earendil-works/pi-schema/formats";
 import { clipText } from "../display.ts";
 import { isJsonObject, type JsonObject, type JsonValue } from "../platform/json-document.ts";
-import { findOrUndefined } from "../array.ts";
 
 const validators = new WeakMap<object, Validator>();
 
@@ -141,9 +140,8 @@ export type ToolFieldAliases = Readonly<Record<string, string>>;
  */
 export const replacementField = (key: string, accepted: ReadonlyArray<string>, aliases: ToolFieldAliases = {}): string | undefined => {
   const camel = key.replace(/_([a-z])/gu, (_match, letter: string) => Str.toUpperCase(letter));
-  const alias = findOrUndefined([key, camel], (name) => Rec.has(aliases, name));
-  return findOrUndefined(
-    [alias === undefined ? undefined : aliases[alias], camel, `${camel}s`, Fn.pipe(camel, Str.replace(/s$/u, ""))],
+  const alias = [key, camel].find((name) => Rec.has(aliases, name));
+  return [alias === undefined ? undefined : aliases[alias], camel, `${camel}s`, Fn.pipe(camel, Str.replace(/s$/u, ""))].find(
     (candidate) => candidate !== undefined && candidate !== key && accepted.includes(candidate),
   );
 };

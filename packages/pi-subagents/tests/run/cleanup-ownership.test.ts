@@ -4,16 +4,16 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
-import { installRecordScope } from "../../src/run/internal.ts";
+
 import { recordCleanup } from "../../src/run/record-cleanup.ts";
-import { backendHandleFixture, makeRunContext, runRecordFixture } from "./fixtures/run-context.ts";
+import { backendHandleFixture, makeRunContext } from "./fixtures/run-context.ts";
 
 it.effect("a cancelled stop still withdraws handover and finishes cleanup after every caller leaves", () =>
   Effect.gen(function* () {
     const context = yield* makeRunContext();
     const cleanup = recordCleanup(context);
     const cwd = yield* context.writerLeases.canonicalize("/project");
-    const record = yield* runRecordFixture();
+    const record = yield* context.newRecord();
     record.writerPool = yield* context.writerPools.joinLocked(cwd, record.view.id);
     const closing = yield* Deferred.make<void>();
     yield* Scope.addFinalizer(record.scope, Deferred.succeed(closing, undefined).pipe(Effect.andThen(Effect.sleep("1 second"))));
@@ -48,7 +48,7 @@ it.effect("stale verification cannot release a newer writer, and cancelling its 
     const context = yield* makeRunContext();
     const cleanup = recordCleanup(context);
     const old = yield* uncertainBackend;
-    const record = yield* runRecordFixture({ process: old.process });
+    const record = yield* context.newRecord({ process: old.process });
     const cwd = yield* context.writerLeases.canonicalize("/project");
     record.writerPool = yield* context.writerPools.joinLocked(cwd, record.view.id);
     yield* Scope.addFinalizer(record.scope, Effect.die("unconfirmed"));
@@ -58,7 +58,7 @@ it.effect("stale verification cannot release a newer writer, and cancelling its 
 
     // Supersede the backend while the old verifier is outside the registry lock.
     const next = yield* uncertainBackend;
-    installRecordScope(record);
+    record.installScopeLocked();
     record.process = next.process;
     yield* Scope.addFinalizer(record.scope, Effect.die("unconfirmed"));
     yield* cleanup.closeRecordScope(record);

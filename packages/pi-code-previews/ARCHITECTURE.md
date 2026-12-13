@@ -104,6 +104,9 @@ Syntax and write services own resources and authoritative state; renderers consu
 projections. Theme/language admission uses Shiki's metadata-only public entrypoints. The asynchronous
 highlighter acquisition boundary imports the full implementation on demand, retaining its Oniguruma
 engine. Cancellation during import prevents creation; cancellation during creation disposes late results.
+The syntax ingress serializes grammar requests and discards pending invalidations on shutdown. A theme switch interrupts the previous generation’s wait and skips its queued requests so a slow grammar cannot block the new theme.
+Theme replacement needn't wait on an old grammar load: the adapter defers disposal of that
+highlighter until the load settles, and its result can't update the new generation.
 Speculative initialization runs only in TUI sessions. Historical/export rendering in every mode retains
 the same owned demand-driven ingress and synchronous plain-text fallback while acquisition is pending.
 Bounded, scoped syntax requests remember failed grammars/themes for the session rather

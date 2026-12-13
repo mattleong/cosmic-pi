@@ -3,7 +3,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import * as Semaphore from "effect/Semaphore";
 import { acquireProjectionOwnership } from "../shared/projection-ownership";
 import { disposeShikiHighlighter, ShikiAdapter, type ShikiHighlighter } from "../boundary/shiki";
 import { acquireSyntaxIngress } from "./ingress";
@@ -81,7 +80,6 @@ export class CodePreviewSyntaxService extends Context.Service<CodePreviewSyntaxS
         closed: false,
       };
       const state = yield* Ref.make(initial);
-      const highlighterLifecycle = yield* Semaphore.make(1);
 
       const publish = (current: SyntaxState) => publishSyntaxProjection(owner, syntaxSnapshot(current));
       publish(initial);
@@ -98,30 +96,31 @@ export class CodePreviewSyntaxService extends Context.Service<CodePreviewSyntaxS
         });
 
       const replace = (replacement?: { flight: InitializationFlight; next: ShikiHighlighter }) =>
-        highlighterLifecycle.withPermit(
-          modify((current) => {
-            const generation = current.generation + 1;
-            if (!replacement) return [current.highlighter, { ...initial, generation, closed: true, statusVersion: current.statusVersion + 1 }];
-            const { flight, next } = replacement;
-            if (current.initialization !== flight) return [next];
-            return [
-              current.highlighter,
-              {
-                highlighter: next,
-                theme: flight.theme,
-                generation,
-                initialization: undefined,
-                loadedLanguages: new Set(PRELOADED_SHIKI_LANGUAGES),
-                pendingLanguages: new Set(),
-                failedThemes: withoutEntry(current.failedThemes, flight.theme),
-              },
-            ];
-          }).pipe(Effect.flatMap(releaseHighlighter)),
-        );
+        // The ingress serializes language requests. The adapter defers disposal until any
+        // outstanding Shiki Promise settles, so replacement never waits for a stuck load.
+        modify((current) => {
+          const generation = current.generation + 1;
+          if (!replacement) return [current.highlighter, { ...initial, generation, closed: true, statusVersion: current.statusVersion + 1 }];
+          const { flight, next } = replacement;
+          if (current.initialization !== flight) return [next];
+          ingress.retireGeneration();
+          return [
+            current.highlighter,
+            {
+              highlighter: next,
+              theme: flight.theme,
+              generation,
+              initialization: undefined,
+              loadedLanguages: new Set(PRELOADED_SHIKI_LANGUAGES),
+              pendingLanguages: new Set(),
+              failedThemes: withoutEntry(current.failedThemes, flight.theme),
+            },
+          ];
+        }).pipe(Effect.flatMap(releaseHighlighter));
 
       // Masked so a flight registered in state always reaches the handlers that settle its waiters,
       // and a created highlighter is always committed or released. Waiting on another flight and
-      // creation stay interruptible; the commit is not, so it waits out a language load in flight.
+      // creation stay interruptible.
       const initialize: (theme: string) => Effect.Effect<void> = Effect.fn("CodePreviewShiki.initialize")((theme: string) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
@@ -186,7 +185,6 @@ export class CodePreviewSyntaxService extends Context.Service<CodePreviewSyntaxS
           Effect.flatMap((current) =>
             current.generation === generation && current.highlighter ? adapter.loadLanguage(current.highlighter, language) : Effect.void,
           ),
-          highlighterLifecycle.withPermits(1),
           Effect.isSuccess,
         );
         const key = succeeded ? "loadedLanguages" : "failedLanguages";

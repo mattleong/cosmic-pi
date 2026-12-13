@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { makeSynchronousIngress } from "pi-cosmic-core/coordination/synchronous-ingress";
@@ -9,12 +10,14 @@ const CALLBACK_CAPACITY = 128;
 
 type Operation = "initialize" | "language";
 type SyntaxIngressHandlers = Record<Operation, (value: string) => Effect.Effect<void>>;
-type SyntaxRequest = { operation: Operation; value: string; key: string };
+type SyntaxRequest = { operation: Operation; value: string; key: string; retired: Deferred.Deferred<void> };
 
 const invokeHostInvalidation = (callback: (() => void) | undefined): void => invokeHostCallback(() => callback?.(), undefined);
 
 export const acquireSyntaxIngress = Effect.fn("CodePreviewSyntax.acquireIngress")(function* (owner: ProjectionOwnership, handlers: SyntaxIngressHandlers) {
   const pendingRequests = new Map<string, (() => void)[]>();
+  let generation = 0;
+  let retired = yield* Deferred.make<void>();
   let retainedCallbacks = 0;
   let acceptingRequests = true;
 
@@ -23,16 +26,19 @@ export const acquireSyntaxIngress = Effect.fn("CodePreviewSyntax.acquireIngress"
     if (!callbacks) return;
     pendingRequests.delete(key);
     retainedCallbacks -= callbacks.length;
-    for (const callback of callbacks) invokeHostInvalidation(callback);
+    for (const callback of callbacks) {
+      if (!isCurrent()) break;
+      invokeHostInvalidation(callback);
+    }
   };
-  const flushPendingCallbacks = Effect.sync(() => {
-    for (const key of pendingRequests.keys()) invalidateRequest(key);
-  });
 
   const ingress = yield* makeSynchronousIngress<SyntaxRequest, never>({
     capacity: INGRESS_CAPACITY,
     overflow: "drop",
-    handle: ({ operation, value, key }) => handlers[operation](value).pipe(Effect.ensuring(Effect.sync(() => invalidateRequest(key)))),
+    handle: ({ operation, value, key, retired: signal }) =>
+      (signal === retired ? Effect.raceFirst(handlers[operation](value), Deferred.await(signal)) : Effect.void).pipe(
+        Effect.ensuring(Effect.sync(() => invalidateRequest(key))),
+      ),
   });
 
   let overflowing = false;
@@ -45,7 +51,7 @@ export const acquireSyntaxIngress = Effect.fn("CodePreviewSyntax.acquireIngress"
 
   const request = (operation: Operation) => (value: string, invalidate?: () => void) => {
     if (!acceptingRequests) return;
-    const key = `${operation}:${value}`;
+    const key = `${generation}:${operation}:${value}`;
     const pending = pendingRequests.get(key);
     if (!pending && pendingRequests.size >= INGRESS_CAPACITY) return invalidateOverflow(invalidate);
     const callbacks = pending ?? [];
@@ -57,14 +63,23 @@ export const acquireSyntaxIngress = Effect.fn("CodePreviewSyntax.acquireIngress"
         retainedCallbacks++;
       }
     }
-    if (!pending && ingress.offer({ operation, value, key }) !== "accepted") invalidateRequest(key);
+    if (!pending && ingress.offer({ operation, value, key, retired }) !== "accepted") invalidateRequest(key);
   };
 
-  installSyntaxRequests(owner, { initialize: request("initialize"), language: request("language") });
+  const isCurrent = installSyntaxRequests(owner, { initialize: request("initialize"), language: request("language") });
 
   return {
+    // The adapter, not this worker, owns any uncancellable grammar Promise.
+    // Rotate before waking the worker so redraws can request the same language again.
+    retireGeneration() {
+      const previous = retired;
+      generation++;
+      retired = Deferred.makeUnsafe<void>();
+      Deferred.doneUnsafe(previous, Effect.void);
+    },
     shutdown: Effect.sync(() => {
       acceptingRequests = false;
-    }).pipe(Effect.andThen(ingress.shutdown), Effect.andThen(flushPendingCallbacks)),
+      pendingRequests.clear();
+    }).pipe(Effect.andThen(ingress.shutdown)),
   };
 });

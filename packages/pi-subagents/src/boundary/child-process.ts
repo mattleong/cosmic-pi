@@ -15,7 +15,6 @@ import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
-import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import type * as Scope from "effect/Scope";
 import { childCoordinationToolNames, isWithheldPiChildTool, PI_CHILD_EXCLUDED_TOOL_ARGUMENT, PI_FILE_MUTATION_TOOL_NAMES } from "../run/tool-policy.ts";
 import { NESTING_LEVELS_ENV } from "./host-child-pi.ts";
@@ -113,7 +112,7 @@ export function childProcessEnvironment(source: NodeJS.ProcessEnv, request: Chil
     [NESTING_LEVELS_ENV]: String(request.nestingLevels),
     ...(request.runtimeApiKey && {
       [RUNTIME_API_KEY_ENV]: Redacted.value(request.runtimeApiKey),
-      [RUNTIME_API_PROVIDER_ENV]: Fn.pipe(request.model, Str.slice(0, indexOfFrom(request.model, "/", 0))),
+      [RUNTIME_API_PROVIDER_ENV]: Fn.pipe(request.model, Str.slice(0, request.model.indexOf("/", 0))),
     }),
   };
 }
@@ -239,11 +238,16 @@ const acquireChild = Effect.fn("ChildProcess.acquire")(function* (
   // proves a writer can no longer change files when its lease is released.
   // Pi exposes its built-in llama.cpp provider only through the CLI, not its public SDK.
   const hosted =
-    request.writeIntent === "writer" || Fn.pipe(request.model, Str.startsWith("llama.cpp/"))
+    !rexHost || request.writeIntent === "writer" || Fn.pipe(request.model, Str.startsWith("llama.cpp/"))
       ? undefined
-      : rexHost?.launch(request, [process.execPath, rexPiHostPath, ...sessionArgs]);
+      : yield* Effect.acquireRelease(
+          Effect.try({
+            try: () => rexHost.launch(request, [process.execPath, rexPiHostPath, ...sessionArgs]),
+            catch: (cause) => processError("prepare Rex session", cause),
+          }),
+          (launch) => (launch ? Effect.sync(() => rexHost.released(request.runId)) : Effect.void),
+        );
   const args = hosted ? [...hosted.args] : [cliEntry, "--mode", "rpc", ...sessionArgs];
-  if (hosted && rexHost) yield* Effect.addFinalizer(() => Effect.sync(() => rexHost.released(request.runId)));
   const { attachment: ipc, ...transport } = yield* acquireProcessTransport(
     {
       spawn: (spawn) =>

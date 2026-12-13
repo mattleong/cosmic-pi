@@ -15,7 +15,6 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AskUserAsyncError, AskUserHostError, AskUserRuntimeClosedError, AskUserValidationError, asyncBusy } from "./errors.ts";
 import { cancelQuestionnaire } from "./reducer.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { MAX_RETAINED_REQUESTS, PendingPresentationSchema, type AsyncQuestionnaireSnapshot, type PendingPresentation } from "./async-model.ts";
 import { MAX_WORK_DESCRIPTION_LENGTH, type AskUserAsyncControl, type AskUserAsyncRequest, type AskUserRequest } from "./schema.ts";
 import type { QuestionnaireQueue, QuestionnaireTicket } from "./queue.ts";
@@ -41,7 +40,7 @@ const isPendingPresentation = Schema.is(PendingPresentationSchema);
 const pendingPresentationOf = (snapshot: AsyncQuestionnaireSnapshot | undefined) =>
   snapshot?.status === "pending" && isPendingPresentation(snapshot.presentation) ? snapshot.presentation : undefined;
 
-const findEntry = (entries: ReadonlyArray<Entry>, id: string): Entry | undefined => findOrUndefined(entries, (item) => item.snapshot.requestId === id);
+const findEntry = (entries: ReadonlyArray<Entry>, id: string): Entry | undefined => entries.find((item) => item.snapshot.requestId === id);
 
 const evictable = ({ waiter, snapshot }: Entry) => !waiter && snapshot.status !== "pending" && ["sent", "waiter"].includes(snapshot.delivery);
 
@@ -118,7 +117,9 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
     if (Exit.isFailure(result) && claimed.deliveryAttempts < 3 && !(yield* Ref.get(closed))) {
       yield* Effect.forkIn(
         Effect.sleep("1 second").pipe(
-          Effect.andThen(patch(id, { delivery: "pending" }, (entry) => entry.snapshot.delivery === "failed" && !entry.waiter)),
+          // Mark the retry due even if a waiter owns the claim. Delivery still waits for
+          // that waiter to acknowledge or release it on interruption.
+          Effect.andThen(patch(id, { delivery: "pending" }, (entry) => entry.snapshot.delivery === "failed")),
           Effect.andThen(deliver(id)),
         ),
         scope,
@@ -200,7 +201,7 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
           };
           const admitted = yield* SubscriptionRef.modify(state, (entries) => {
             const full = entries.length >= MAX_RETAINED_REQUESTS;
-            const evict = full ? findOrUndefined(entries, evictable) : undefined;
+            const evict = full ? entries.find(evictable) : undefined;
             if (full && !evict) return [undefined, entries] as const;
             const kept = evict ? Arr.filter(entries, (item) => item !== evict) : entries;
             return [{ evicted: evict?.snapshot.requestId }, [...kept, entry]] as const;

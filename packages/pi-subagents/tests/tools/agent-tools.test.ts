@@ -16,7 +16,6 @@ import { readoutOf } from "../fixtures/run-view.ts";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { decodeAgentListContract, decodeAgentReadContract } from "../fixtures/agent-read-contract.ts";
 
 beforeEach(() => applyPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }));
@@ -100,8 +99,7 @@ const agentService = () =>
   });
 
 const namespaceOf = (nested: boolean) =>
-  findOrUndefined(
-    captureRegistrations((pi) => registerAgentTools(pi, { execute: () => Promise.reject(new Error("render-only fixture")), nested })).tools,
+  captureRegistrations((pi) => registerAgentTools(pi, { execute: () => Promise.reject(new Error("render-only fixture")), nested })).tools.find(
     (tool) => tool.name === "agent_read",
   )?.namespace;
 

@@ -8,7 +8,6 @@ import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { isStrictlyInsidePathWith } from "pi-cosmic-core/platform/paths";
 import type { SharpAdapterContract } from "../boundary/sharp.ts";
 import { IMAGE_OUTPUT_FORMATS, type ImageOutputFormat } from "../config/schema.ts";
@@ -49,7 +48,7 @@ export const imageOutput = (dependencies: { readonly fs: FileSystem.FileSystem; 
         ),
       );
     const actual = metadata.format === "jpg" ? "jpeg" : metadata.format;
-    const actualFormat = findOrUndefined(IMAGE_OUTPUT_FORMATS, (format) => format === actual);
+    const actualFormat = IMAGE_OUTPUT_FORMATS.find((format) => format === actual);
     if (actualFormat === undefined) return yield* fail("response", `Codex returned ${actual ?? "unknown"} image data when ${outputFormat} was requested.`);
     // A valid image in another supported format is kept as returned rather than discarded.
     return {
@@ -98,7 +97,7 @@ export const imageOutput = (dependencies: { readonly fs: FileSystem.FileSystem; 
     const removeOwnedTemporary = Effect.gen(function* () {
       if (!ownedIdentity) return;
       if (isOwned(yield* fs.stat(temporary))) yield* fs.remove(temporary);
-    }).pipe(Effect.ignoreCause);
+    }).pipe(Effect.catchCause(() => Effect.logWarning("OpenAI image temporary file cleanup failed.")));
     const verifyPublicationSource = Effect.fn("OpenAIImage.verifyPublicationSource")(function* () {
       if (!ownedIdentity) return yield* missingIdentity();
       const actualTemporary = yield* saving(fs.realPath(temporary), "verify image temporary path");
@@ -107,18 +106,24 @@ export const imageOutput = (dependencies: { readonly fs: FileSystem.FileSystem; 
         return yield* fail("save", "Image temporary file escaped its protected root.");
       return undefined;
     });
-    const writeTemporary = Effect.gen(function* () {
+    // Once exclusive creation starts, cancellation must wait for the descriptor's
+    // identity: cleanup cannot safely unlink a file by its generated name alone.
+    const acquireTemporary = Effect.gen(function* () {
       const file = yield* saving(fs.open(temporary, { flag: "wx" }), "create image temporary file");
       const opened = yield* file.stat.pipe(Effect.mapError(missingIdentity));
       const ino = Option.getOrUndefined(opened.ino);
       if (opened.type !== "File" || ino === undefined) return yield* missingIdentity();
       ownedIdentity = { dev: opened.dev, ino };
+      return file;
+    }).pipe(Effect.uninterruptible);
+    const writeTemporary = Effect.gen(function* () {
+      const file = yield* acquireTemporary;
       yield* verifyPublicationSource();
       yield* saving(file.writeAll(bytes), "save generated image");
       return yield* saving(file.sync, "sync generated image");
     });
-    // Preparation can be interrupted. Close before linking; from the end of a successful
-    // write through verification and cleanup the publication owns the file without a gap.
+    // Close before linking. Writes and source checks remain interruptible; the
+    // exclusive link and post-commit verification settle before cleanup.
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const scope = yield* Scope.make();
@@ -126,9 +131,7 @@ export const imageOutput = (dependencies: { readonly fs: FileSystem.FileSystem; 
         const close = yield* Effect.exit(Scope.close(scope, write));
         if (Exit.isFailure(write)) return yield* Effect.failCause(write.cause);
         if (Exit.isFailure(close)) return yield* fail("save", "Unable to close image temporary file.");
-        // Honor an interruption that arrived while the file was closing, before committing.
-        yield* restore(Effect.void);
-        yield* verifyPublicationSource();
+        yield* restore(verifyPublicationSource());
         yield* saving(fs.link(temporary, destination), "publish generated image without clobbering");
         const published = yield* fs.stat(destination).pipe(Effect.catchCause(() => Effect.as(Effect.logWarning(imageVerificationLostMessage), undefined)));
         if (published && !isOwned(published)) return yield* fail("save", "Published image did not match the owned temporary file.");

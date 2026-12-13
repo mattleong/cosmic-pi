@@ -13,17 +13,15 @@ export const sessionClosed = () => SubagentRuntimeClosedError.make({ message: "P
 type Restore = <X, Y, Z>(effect: Effect.Effect<X, Y, Z>) => Effect.Effect<X, Y, Z>;
 
 // Check retirement at the fork, under the caller's mask. Each caller owns its wait policy.
-const forkInSession = <A, E, R>(owner: Scope.Scope, work: Effect.Effect<A, E, R>, wait: (fiber: Fiber.Fiber<A, E>) => Effect.Effect<A, E>) =>
-  Effect.suspend<A, E | SubagentRuntimeClosedError, R>(() =>
-    isScopeClosed(owner) ? Effect.fail(sessionClosed()) : Effect.forkIn(work, owner, { startImmediately: true }).pipe(Effect.flatMap(wait)),
-  );
+export const forkInSession = <A, E, R>(owner: Scope.Scope, work: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => (isScopeClosed(owner) ? Effect.fail(sessionClosed()) : Effect.forkIn(work, owner, { startImmediately: true })));
 
 /**
  * Hands claimed work to the session scope and waits for it under `restore`, so a cancelled caller stops only its wait. Once the session is closing, the commit
  * never starts and the caller learns so; shutdown's leaf-first traversal reclaims whatever the claim left on its runs.
  */
 export const commitSessionOwned = <A, E, R>(ownerScope: Scope.Scope, commit: Effect.Effect<A, E, R>, restore: Restore) =>
-  forkInSession(ownerScope, commit, (fiber) => restore(Fiber.join(fiber)));
+  Effect.flatMap(forkInSession(ownerScope, commit), (fiber) => restore(Fiber.join(fiber)));
 
 /**
  * Runs `work` in the session scope on its caller's behalf, so shutdown interrupts and joins it like other session-owned work, and its interruption reaches the
@@ -32,7 +30,7 @@ export const commitSessionOwned = <A, E, R>(ownerScope: Scope.Scope, commit: Eff
  */
 export const runInSessionScope = <A, E, R>(ownerScope: Scope.Scope, work: Effect.Effect<A, E, R>): Effect.Effect<A, E | SubagentRuntimeClosedError, R> =>
   Effect.uninterruptibleMask((restore) =>
-    forkInSession(ownerScope, work, (fiber) => restore(Fiber.join(fiber)).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)))),
+    Effect.flatMap(forkInSession(ownerScope, work), (fiber) => restore(Fiber.join(fiber)).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)))),
   ).pipe(
     Effect.catchCauseIf(
       (cause) => isScopeClosed(ownerScope) && Cause.hasInterruptsOnly(cause),

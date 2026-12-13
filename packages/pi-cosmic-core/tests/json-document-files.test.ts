@@ -3,7 +3,9 @@ import { expect, it } from "@effect/vitest";
 import { vi } from "vitest";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { JsonDocumentStore } from "../src/platform/json-document.ts";
 import { JsonDocumentLock } from "../src/platform/json-document-lock.ts";
@@ -75,6 +77,31 @@ it.live("conditionally removes only the reviewed unlinked document", () =>
     expect(yield* forget(real)).toBe(true);
     expect(yield* forget(real)).toBe(false);
     expect(yield* readJson(real)).toBeUndefined();
+  }).pipe(Effect.provide(fileLayer), Effect.scoped),
+);
+
+it.live("finishes the commit hook only for a successful unlink even under cancellation", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryDirectory("cosmic-json-remove-");
+    const store = yield* JsonDocumentStore;
+    const file = path.join(root, "config.json");
+    yield* store.writeObject(file, { saved: true });
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let committed = false;
+    const publish = Effect.sync(() => {
+      committed = true;
+    });
+    expect(yield* store.removeObjectIfUnchanged(file, {}, publish)).toBe(false);
+    expect(committed).toBe(false);
+    const hook = Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(publish));
+    const removal = yield* store.removeObjectIfUnchanged(file, { saved: true }, hook).pipe(Effect.forkScoped);
+    yield* Deferred.await(started);
+    const interruption = yield* Fiber.interrupt(removal).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(interruption);
+    expect(yield* readJson(file)).toBeUndefined();
+    expect(committed).toBe(true);
   }).pipe(Effect.provide(fileLayer), Effect.scoped),
 );
 

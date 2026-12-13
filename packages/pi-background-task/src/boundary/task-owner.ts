@@ -11,6 +11,8 @@ import { backgroundTaskOwnerLayer } from "../layer.ts";
 import type { BackgroundTaskNotice, BackgroundTaskProjection } from "../task/model.ts";
 import { type BackgroundTaskService, TaskCallerSignal } from "../task/service.ts";
 
+export const backgroundTaskLog = { agentDirectory: getAgentDir, packageName: "pi-background-task" };
+
 type TaskHost = { readonly publish: (projection: BackgroundTaskProjection) => void; readonly notify: (notice: BackgroundTaskNotice) => void };
 
 /** This scope owns task monitors, not Pi's API, UI, or the lifetime of any caller. */
@@ -31,8 +33,9 @@ export function taskOwner() {
           if (host) host.notify(notice);
           else pending.push(notice);
         },
-      }).pipe(Layer.provide(piHostFileLoggerLayer({ agentDirectory: getAgentDir, packageName: "pi-background-task" }))),
+      }).pipe(Layer.provide(piHostFileLoggerLayer(backgroundTaskLog))),
     ),
+    backgroundTaskLog,
   );
   return {
     run: <A, E>(effect: Effect.Effect<A, E, BackgroundTaskService | Path.Path>, signal: AbortSignal) =>
@@ -40,8 +43,11 @@ export function taskOwner() {
     attach: (next: TaskHost) => {
       host = next;
       next.publish(latest);
-      for (const notice of pending.splice(0)) {
+      // Publishing or sending can synchronously detach this activation. Leave unread notices for its successor.
+      while (true) {
         if (host !== next) break;
+        const notice = pending.shift();
+        if (!notice) break;
         next.notify({ ...notice, retained: Arr.some(latest.tasks, (task) => task.id === notice.task.id) });
       }
     },

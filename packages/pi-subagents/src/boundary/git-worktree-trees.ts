@@ -10,7 +10,6 @@ import * as Process from "./git-worktree-process.ts";
 import { prepared, workspaceDirectory } from "./git-worktree-store.ts";
 import type { WorktreeHook } from "../config/schema.ts";
 import { runWorktreeHook, type WorktreeHookInput } from "./worktree-hook.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 /** Runs before the engine removes one of a workspace's trees; a failure keeps the tree. */
 export type BeforeTreeRemoval = (record: WorkspaceRecord, tree: string) => Effect.Effect<void, WorkspaceError, SafeFile>;
@@ -29,7 +28,9 @@ export const runHooks = (
       const run = runWorktreeHook(hook, { event, workspaceId, sourceCwd, worktreePath: tree, kind, runId });
       return event === "WorktreeCreate"
         ? run.pipe(Effect.mapError((error) => Process.workspaceFailure("hook", error.message)))
-        : run.pipe(Effect.catch((error) => Effect.logWarning(`${error.message} The tree is removed anyway.`).pipe(Effect.annotateLogs({ workspaceId, tree }))));
+        : run.pipe(
+            Effect.catch(() => Effect.logWarning("WorktreeRemove hook failed. The tree is removed anyway.").pipe(Effect.annotateLogs({ workspaceId, kind }))),
+          );
     },
     { discard: true },
   );
@@ -70,7 +71,7 @@ export const listedWorkspaceTrees = Effect.fn("GitWorktreeTrees.listedWorkspaceT
   const trees = new Map<string, boolean>();
   for (const block of Str.split(output, "\n\n")) {
     const lines = Str.split(block, "\n");
-    const entry = findOrUndefined(lines, Str.startsWith("worktree "));
+    const entry = lines.find(Str.startsWith("worktree "));
     if (!entry) continue;
     const tree = Fn.pipe(entry, Str.slice("worktree ".length));
     if (!Fn.pipe(tree, Str.startsWith(`${artifact}${path.sep}`)) || trees.has(tree)) continue;
@@ -114,8 +115,8 @@ export const removePreparation = (
     Effect.andThen(removeWorkspaceTree(registry, record, tree)),
     Effect.as(undefined),
     Effect.catchTag("WorkspaceError", (error) =>
-      Effect.logWarning(`Failed preparation tree remains on disk: ${error.message}`).pipe(
-        Effect.annotateLogs({ workspaceId: record.handle.workspaceId, tree }),
+      Process.workspaceWarning("Failed preparation tree remains on disk.", error).pipe(
+        Effect.annotateLogs("workspaceId", record.handle.workspaceId),
         Effect.as(error),
       ),
     ),

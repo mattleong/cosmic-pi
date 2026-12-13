@@ -25,6 +25,7 @@ import { countLabel } from "pi-cosmic-core/display";
 import { countContentLines } from "../preview/line-counts";
 import { getBoundedTextContent, getEditDiff, isTruncated } from "./data/results";
 import { builtinSubjectIsPath, describeBuiltinCompactSubject, type BuiltinCompactTool } from "./builtin-subject";
+import { codePreviewPerformanceConfig, codePreviewSettings } from "pi-tool-presentation/settings";
 
 export interface BuiltinCompactPolicy {
   secretWarnings: boolean;
@@ -32,6 +33,16 @@ export interface BuiltinCompactPolicy {
   secretScanChars: number;
   maxWriteDiffBytes: number;
   maxWriteDiffChangedLineCells: number;
+}
+
+export function captureBuiltinCompactPolicy(): BuiltinCompactPolicy {
+  return {
+    secretWarnings: codePreviewSettings.secretWarnings,
+    bashWarnings: codePreviewSettings.bashWarnings,
+    secretScanChars: codePreviewPerformanceConfig.secretScanChars,
+    maxWriteDiffBytes: codePreviewPerformanceConfig.maxWriteDiffBytes,
+    maxWriteDiffChangedLineCells: codePreviewPerformanceConfig.maxWriteDiffChangedLineCells,
+  };
 }
 
 export type BuiltinBeforeWrite = { kind: "unknown" } | { kind: "new" } | { kind: "snapshot"; value: unknown; counts?: { detail: string | undefined } };

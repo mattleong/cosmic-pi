@@ -1,7 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { renderToolHeader } from "pi-cosmic-ui/tool";
@@ -69,8 +68,7 @@ export function layoutPreviewHeadingRow(
   });
   const fits = (shown: string, shownFacts: readonly string[], count: number) => visibleWidth(shown) + visibleWidth(factTail(shownFacts, count)) <= room;
   const kind = summary.pathSubject ? "path" : "prose";
-  const counter = findOrUndefined(
-    counters.length > 0 ? counters : Arr.take(metadata, 1),
+  const counter = (counters.length > 0 ? counters : Arr.take(metadata, 1)).find(
     (value) => room - visibleWidth(factTail([value], 1)) >= Math.min(subjectMinimum, subjectWidth),
   );
   const factSets = counters.length > 0 ? Arr.map(counters, (shownCounter) => [shownCounter, ...metadata]) : [metadata];
@@ -100,7 +98,7 @@ export function layoutPreviewHeadingRow(
       if (choice) return choice;
     }
     // A row that keeps no fact shows a narrower whole form before it cuts the subject.
-    const alone = !kept.length && findOrUndefined(alternatives, (form) => fits(form, [], 0));
+    const alone = !kept.length && alternatives.find((form) => fits(form, [], 0));
     if (alone) return draw(alone, [], 0);
   }
   return draw(shown, kept, kept.length);

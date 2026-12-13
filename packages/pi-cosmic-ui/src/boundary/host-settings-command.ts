@@ -15,7 +15,6 @@ import type { HostKeybindingSource } from "../manager/key-labels.ts";
 import type { FullScreenKeymapOptions } from "../manager/keymap.ts";
 import * as Surface from "../manager/settings-surface.ts";
 import { hasCustomSurface, openOwnedSurfacePromise, type OwnedSurfaceHost, type OwnedSurfaceOutcome } from "./host-surface.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 type SettingsCommandScope = Readonly<{ name: string; description: string }>;
 
@@ -234,7 +233,7 @@ export function settingsSubcommand<Config>(options: SettingsCommandOptions<Confi
   const command = `${options.root} settings`;
   const scopeNames = Arr.map(scopes, (scope) => scope.name);
   const unavailable = `${title} settings aren't available right now`;
-  const descriptorFor = (id: string) => findOrUndefined(descriptors, (entry) => entry.id === id);
+  const descriptorFor = (id: string) => descriptors.find((entry) => entry.id === id);
   // `Label (id) <rule>`: how an invalid value reads, whether the shell or the owner rejected it.
   const invalidValue = (id: string, rule: string) => `${settingsStatusLine({ id, label: descriptorFor(id)?.label })} ${rule}`;
   // The warning for an owner's rejected value, or undefined for a failure to save.
@@ -325,7 +324,7 @@ export function settingsSubcommand<Config>(options: SettingsCommandOptions<Confi
         ({ tui, theme, finish }) => {
           // Saves a row and shows the value that persisted, ignoring superseded changes.
           const change = (row: string, value: string, show: (shown: string) => void) => {
-            const scope = findOrUndefined(scopeNames, (name) => Fn.pipe(row, Str.startsWith(`${name}:`)));
+            const scope = scopeNames.find((name) => Fn.pipe(row, Str.startsWith(`${name}:`)));
             const id = scope === undefined ? row : Fn.pipe(row, Str.slice(scope.length + 1));
             const token = {};
             latest.set(row, token);

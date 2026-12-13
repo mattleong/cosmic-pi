@@ -14,7 +14,6 @@ import type { SubagentProjectionBridge } from "./host-ui.ts";
 import { MAX_TASK_CHARS } from "../run/state.ts";
 import { MAX_AGENT_MESSAGE_CHARS, MAX_RESUME_MESSAGE_CHARS } from "../messaging/policy.ts";
 import { runActions, SUBAGENT_ACTIVITY_PROVIDER, subagentActivityDetail, subagentActivityItems } from "../ui/run-activity.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 /** A hosted run's Rex pane, as Activity offers it: shown beside the root's, or hidden again. */
 export interface SubagentPanes {
@@ -135,7 +134,7 @@ export function registerSubagentActivity(options: {
     starting: () => Arr.reduce(options.bridge.getActivityPresentation().starts, 0, (total, lease) => total + lease.requestedCount),
     detail: (item) => subagentActivityDetail(options.bridge.get(), item.id) ?? item.title,
     act: (item, action, signal, invocationCurrent) => {
-      const before = findOrUndefined(options.bridge.get().runs, (run) => run.id === item.id);
+      const before = options.bridge.get().runs.find((run) => run.id === item.id);
       if (!before) throw new Error("Subagent action is unavailable");
       const expected = captureSubagentControlExpectation(before);
       if (action === "stop" || action === "interrupt") return options.act(item.id, { action }, signal, expected);
@@ -152,7 +151,7 @@ export function registerSubagentActivity(options: {
       if (!options.input) throw new Error("Subagent input isn't available");
       return options.input(before, action, signal).then((input) => {
         if (input === undefined) return undefined;
-        const after = findOrUndefined(options.bridge.get().runs, (run) => run.id === item.id);
+        const after = options.bridge.get().runs.find((run) => run.id === item.id);
         if (
           disposed ||
           !invocationCurrent() ||

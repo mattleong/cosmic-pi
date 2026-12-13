@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import { type JsonDocumentModification, type JsonObject, JsonDocumentStore } from "../platform/json-document.ts";
 import { configDocumentErrorFactory, type ConfigDocumentErrorClass } from "./document-ops.ts";
 
@@ -64,11 +65,17 @@ export const makeScopedConfigStore = <File, Resolved extends ScopedConfigMetadat
   );
 
   const modifyConfig = Effect.fn(`${spanPrefix}.modifyConfig`)(
-    <A, AfterCommitR = never>(path: string, modify: (document: JsonObject) => JsonDocumentModification<A, AfterCommitR>) =>
+    <A, AfterCommitR = never>(
+      path: string,
+      modify: (document: JsonObject, fallback: JsonObject | undefined) => JsonDocumentModification<A, AfterCommitR>,
+      fallback: Effect.Effect<JsonObject | undefined, E, JsonDocumentStore> = Effect.undefined,
+    ) =>
       JsonDocumentStore.use((documents) =>
         documents
-          .modifyObject(path, (document) => Effect.try({ try: () => modify(document), catch: errorFactory("write", path) }))
-          .pipe(Effect.mapError(errorFactory("write", path))),
+          .modifyObject(path, (document) =>
+            fallback.pipe(Effect.flatMap((global) => Effect.try({ try: () => modify(document, global), catch: errorFactory("write", path) }))),
+          )
+          .pipe(Effect.mapError((error) => (Predicate.isTagged(error, "JsonDocumentError") ? errorFactory("write", path)() : error))),
       ),
   );
 
@@ -88,15 +95,13 @@ export const makeScopedConfigStore = <File, Resolved extends ScopedConfigMetadat
     if (!projectExists && !globalExists && defaultDocument !== undefined) {
       globalReadable = yield* JsonDocumentStore.use((documents) =>
         documents
-          .modifyObject(paths.global, (document) =>
-            documents.exists(paths.global).pipe(Effect.map((present) => ({ value: true, document: present ? document : defaultDocument(), write: !present }))),
-          )
+          .modifyObject(paths.global, (document, present) => Effect.succeed({ value: true, document: present ? document : defaultDocument(), write: !present }))
           .pipe(
             Effect.catchIf(
               (error) => error.operation === "read" || error.operation === "decode",
               () => Effect.logWarning(warning).pipe(Effect.as(false)),
             ),
-            Effect.mapError((error) => errorFactory(error.operation === "exists" ? "inspect" : "write", paths.global)()),
+            Effect.mapError(errorFactory("write", paths.global)),
           ),
       );
       globalExists = globalReadable || (yield* exists(paths.global));
@@ -106,40 +111,45 @@ export const makeScopedConfigStore = <File, Resolved extends ScopedConfigMetadat
   });
 
   const resolveCommittedConfig = (current: Resolved, committed: JsonObject, fallback: JsonObject | undefined): Resolved => {
-    const project = current.configPath === current.projectConfigPath;
-    const metadata = scopeMetadata(
-      current.projectConfigPath,
-      current.globalConfigPath,
-      project || current.projectConfigExists,
-      !project || current.globalConfigExists,
-    );
+    const project = current.projectConfigExists;
+    const metadata = scopeMetadata(current.projectConfigPath, current.globalConfigPath, project, !project || fallback !== undefined);
     const committedFile = decode(committed);
     const fallbackFile = fallback === undefined ? undefined : decode(fallback);
     return project ? resolve(metadata, committedFile, fallbackFile) : resolve(metadata, fallbackFile, committedFile);
   };
 
-  return { errorFactory, configPaths, readRawConfig, readConfig, modifyConfig, resolveConfig, resolveCommittedConfig } as const;
+  return { errorFactory, configPaths, readObject, readRawConfig, readConfig, modifyConfig, resolveConfig, resolveCommittedConfig } as const;
 };
 
 export type PreferredScopeStore<Resolved extends ScopedConfigMetadata, E> = Pick<
   ScopedConfigStore<unknown, Resolved, E>,
-  "readRawConfig" | "modifyConfig" | "resolveCommittedConfig"
+  "readObject" | "modifyConfig" | "resolveCommittedConfig"
 >;
 
 export const commitPreferredScope = Effect.fn("ScopedConfig.commitPreferredScope")(function* <Resolved extends ScopedConfigMetadata, E, R = never>(
   store: PreferredScopeStore<Resolved, E>,
   current: Resolved,
-  change: (document: JsonObject) => JsonObject,
+  change: (document: JsonObject, fallback: JsonObject | undefined) => JsonObject,
   afterCommit: (next: Resolved) => Effect.Effect<void, never, R>,
-  options: { readonly fallbackWarning?: string } = {},
+  options: { readonly fallbackWarning?: string; readonly shouldWrite?: (latest: Resolved) => boolean } = {},
 ): Effect.fn.Return<Resolved, E, JsonDocumentStore | R> {
   const { fallbackWarning } = options;
-  const read: Effect.Effect<JsonObject | undefined, E, JsonDocumentStore> =
-    current.configPath === current.projectConfigPath && current.globalConfigExists ? store.readRawConfig(current.globalConfigPath) : Effect.undefined;
-  const fallback = yield* fallbackWarning === undefined ? read : read.pipe(Effect.catch(() => Effect.logWarning(fallbackWarning).pipe(Effect.as(undefined))));
-  return yield* store.modifyConfig(current.configPath, (document) => {
-    const committed = change(document);
-    const next = store.resolveCommittedConfig(current, committed, fallback);
-    return { value: next, document: committed, afterCommit: afterCommit(next) };
-  });
+  // Sample inheritance after acquiring the target lock. A global file may have appeared
+  // while waiting; use the same snapshot for the edit and its published resolution.
+  const read = current.projectConfigExists ? store.readObject(current.globalConfigPath) : Effect.undefined;
+  return yield* store.modifyConfig(
+    current.configPath,
+    (document, fallback) => {
+      if (options.shouldWrite) {
+        const latest = store.resolveCommittedConfig(current, document, fallback);
+        if (!options.shouldWrite(latest)) return { value: latest, document, write: false };
+      }
+      const committed = change(document, fallback);
+      const next = store.resolveCommittedConfig(current, committed, fallback);
+      return { value: next, document: committed, afterCommit: afterCommit(next) };
+    },
+    fallbackWarning === undefined
+      ? read
+      : read.pipe(Effect.catch(() => Effect.logWarning(fallbackWarning).pipe(Effect.as(current.globalConfigExists ? {} : undefined)))),
+  );
 });

@@ -24,15 +24,19 @@ export const parentCorrelations = <A>() => {
           waiters.set(requestId, waiter);
           return waiter;
         }),
-        (waiter) =>
-          send.pipe(
+        (waiter) => {
+          // A reply or disconnect is authoritative even if Node's send callback is still pending.
+          const answer = Deferred.await(waiter);
+          const sent = send.pipe(
             Effect.tapError((error) =>
               Effect.sync(() => {
                 if (!cancelUnsent && error.code === "transport_not_sent") deleteExact(requestId, waiter);
               }),
             ),
-            Effect.andThen(Deferred.await(waiter)),
-          ),
+            Effect.andThen(answer),
+          );
+          return Effect.raceFirst(sent, answer);
+        },
         (waiter, exit) =>
           Effect.sync(() => {
             if (deleteExact(requestId, waiter) && Exit.isFailure(exit)) cancel();

@@ -20,7 +20,6 @@ import { MAX_NAME_CHARS, MAX_TASK_CHARS } from "../run/state.ts";
 import { MAIN_AGENT_ID, MAX_AGENT_TARGETS, MAX_RESUME_MESSAGE_CHARS } from "../messaging/policy.ts";
 import { AGENT_TOOL_NAME, SUBAGENT_TOOL_NAME, type AgentToolName, type SubagentToolName } from "../run/tool-policy.ts";
 import { formatCount } from "pi-cosmic-core/display";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 // Parents trained on other harnesses send these field names; name the replacement instead of
 // only rejecting the key.
@@ -223,10 +222,10 @@ const isPlaceholder = (value: SubagentWorkspaceInput[WorkspaceField]): boolean =
  */
 export const workspaceOperationError = (operation: SubagentWorkspaceInput): string | undefined => {
   const fields = WORKSPACE_ACTION_FIELDS[operation.action];
-  const missing = findOrUndefined(fields.required, (field) => isPlaceholder(operation[field]));
+  const missing = fields.required.find((field) => isPlaceholder(operation[field]));
   if (missing) return `Worktree ${operation.action} requires ${missing}.`;
   const allowed = new Set<WorkspaceField>([...fields.required, ...fields.optional]);
-  const unexpected = findOrUndefined(WORKSPACE_FIELDS, (field) => !allowed.has(field) && !isPlaceholder(operation[field]));
+  const unexpected = WORKSPACE_FIELDS.find((field) => !allowed.has(field) && !isPlaceholder(operation[field]));
   if (unexpected) return `Worktree ${operation.action} does not accept ${unexpected}.`;
   return undefined;
 };

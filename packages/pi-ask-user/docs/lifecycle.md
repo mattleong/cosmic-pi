@@ -37,8 +37,9 @@ offers automatic delivery; cancellation afterward cannot revoke the acknowledgem
 successor's claim. Failed openings become evictable only after acknowledgement. Undelivered
 answers and unacknowledged failures are retained, so a full registry rejects new admission.
 
-Automatic delivery uses session-scoped bounded retries. An await suppresses pending retries;
-closure revokes delivery before interrupting its children. A successful public `sendMessage`
+Automatic delivery uses session-scoped bounded retries. A retry due while an await owns the claim
+stays pending until the await acknowledges the result or releases it on interruption.
+Closure revokes delivery before interrupting its children. A successful public `sendMessage`
 returns no acceptance receipt, so `sent` means only that the call returned. Results survive
 delivery attempts, and repeated delivery IDs identify the same result.
 

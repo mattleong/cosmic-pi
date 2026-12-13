@@ -42,8 +42,8 @@ Status reads the saved and live selections without restoring, seeding or repairi
 takes its snapshot under the same semaphore and releases it for Pi's confirmation dialog.
 A retired session cannot use a late answer. After approval the service re-enters the semaphore;
 core checks the entire reviewed JSON under the writer lock and removes only an owned, unlinked
-file. As with a clamped restore, late events for the unchanged live selection cannot undo a
-successful forget.
+file. At unlink, a commit hook suppresses late events for the unchanged live selection, even
+if the command is cancelled while the writer lock is being released.
 
 Only successful directory identity lookups are cached; failures remain retryable. Directory
 identity uses the native realpath so symlink and letter-case aliases resolve to one canonical cwd.

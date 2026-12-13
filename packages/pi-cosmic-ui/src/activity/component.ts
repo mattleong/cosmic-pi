@@ -17,7 +17,6 @@ import { activitySectionId, fullActivityTree, groupedActivitySource as source, g
 import { renderGroupedActivity, type ActivityFilterView } from "./grouped-render.ts";
 import type { ActivitySection } from "./view-protocol.ts";
 import type { ActivityDetail } from "./protocol.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 export interface ActivityPresentation {
   readonly shell: ListDetailShell;
@@ -139,7 +138,7 @@ export class ActivityComponent {
   private reveal(id: string): void {
     this.presentation.focus = undefined;
     const matches = this.matches;
-    const row = findOrUndefined(this.options.snapshot(), (candidate) => candidate.key === id);
+    const row = this.options.snapshot().find((candidate) => candidate.key === id);
     // A filter that hides the item gives way to it.
     if (matches && row && !matches(row)) this.resetFilter();
     for (const entry of this.tree.path(id)) {
@@ -162,12 +161,12 @@ export class ActivityComponent {
     const section = this.options.initialSection;
     const waiting = new Set(Arr.map(needsYou(this.options.snapshot()), (row) => row.key));
     const needsInput = (entry: Entry) => waiting.has(entry.id);
-    if (!section) return findOrUndefined(members, needsInput) ?? (this.shell.state.selectedId ? undefined : members[0]);
+    if (!section) return members.find(needsInput) ?? (this.shell.state.selectedId ? undefined : members[0]);
     const matching = (entry: Entry) => source(entry)?.kind === (section === "tasks" ? "command" : "agent");
     return (
-      findOrUndefined(members, (entry) => entry.section === section && needsInput(entry)) ??
-      findOrUndefined(members, (entry) => entry.section === section && matching(entry)) ??
-      findOrUndefined(members, matching) ??
+      members.find((entry) => entry.section === section && needsInput(entry)) ??
+      members.find((entry) => entry.section === section && matching(entry)) ??
+      members.find(matching) ??
       byId.get(activitySectionId(section))
     );
   }
@@ -211,7 +210,7 @@ export class ActivityComponent {
     this.options.close(request);
   }
   private dispatch(displayed: ActivityActionRequest, action: ActivityAction): void {
-    const row = findOrUndefined(this.options.snapshot(), (candidate) => candidate.key === displayed.key);
+    const row = this.options.snapshot().find((candidate) => candidate.key === displayed.key);
     const stillOffered = row && !row.retained && forRow(displayed, row) && Arr.some(row.actions ?? [], (offered) => sameAction(offered, action));
     const request = stillOffered ? { ...displayed, revision: row.revision } : displayed;
     const invoke = this.options.invoke;
@@ -306,7 +305,7 @@ export class ActivityComponent {
     this.filterFolded.clear();
     const entries = this.entries();
     if (hasId(entries, this.shell.state.selectedId)) return;
-    const first = findOrUndefined(entries, (entry) => entry.type === "member" && (matches === undefined || matches(entry.row))) ?? entries[0];
+    const first = entries.find((entry) => entry.type === "member" && (matches === undefined || matches(entry.row))) ?? entries[0];
     if (first) this.selectId(entries, first.id);
   }
   /** Clears the filter, keeping the selected item in view. */
@@ -421,8 +420,8 @@ export class ActivityComponent {
   private invokeShortcutAction(key: string): void {
     const shown = this.displayed;
     if (!shown || shown.identity !== this.selectedIdentity) return;
-    const action = findOrUndefined(shown.actions.shown, (entry) => entry.key === key)?.action;
-    const offer = findOrUndefined(shown.offers, (candidate) => candidate.action === action);
+    const action = shown.actions.shown.find((entry) => entry.key === key)?.action;
+    const offer = shown.offers.find((candidate) => candidate.action === action);
     if (!action || !offer) return;
     const request = { ...detailRequest(offer.row), actionId: action.id };
     if (handsOff(action) || !this.options.invoke) this.cancelDetails();

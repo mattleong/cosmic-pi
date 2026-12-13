@@ -10,7 +10,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import { yieldUntil } from "pi-cosmic-core/testing";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import type { RpcCommand } from "../../src/backend/local-pi-protocol.ts";
 import { TRANSCRIPT_REPLY_OVERSIZED } from "../../src/backend/model.ts";
 import * as sessionTranscript from "../../src/boundary/session-transcript.ts";
@@ -220,7 +219,7 @@ describe("a conversation too large for one reply", () => {
       yield* yieldUntil(() => child.sent("get_entries"));
       yield* Fiber.interrupt(watching);
       const late = (id: string) => oversizedLine({ type: "response", id, command: "get_entries", success: true, data: { entries: [large], leafId: "e3" } });
-      const canceled = findOrUndefined(child.commands, (command) => command.type === "get_entries");
+      const canceled = child.commands.find((command) => command.type === "get_entries");
       child.offerOversizedLine(late(canceled?.id ?? "backend-rpc-missing"));
       child.offerOversizedLine(late("backend-rpc-unknown"));
 

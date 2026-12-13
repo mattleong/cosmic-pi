@@ -22,7 +22,6 @@ import { drawToolRow } from "../../testing";
 import { codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { step } from "../support/effect-test";
 import { fauxAssistantMessage, fauxToolCall, QUIET_RESOURCES, quietSettings } from "pi-cosmic-core/testing/sdk";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { offlineModels } from "../support/sdk-session";
 import { resultText } from "../support/render";
 import { setPlainPreviewSettings } from "../support/renderer-host";
@@ -60,11 +59,11 @@ const setStyle = (style: "preview" | "compact") => setPlainPreviewSettings({ too
 const draw = (row: ToolExecutionComponent, expanded = false) => drawToolRow(row, expanded, 180);
 
 function historicalRows(session: AgentSession) {
-  const assistant = findOrUndefined(session.messages, (message) => message.role === "assistant");
+  const assistant = session.messages.find((message) => message.role === "assistant");
   assert.ok(assistant?.role === "assistant");
-  const call = findOrUndefined(assistant.content, (part) => part.type === "toolCall");
+  const call = assistant.content.find((part) => part.type === "toolCall");
   assert.ok(call?.type === "toolCall");
-  const restored = findOrUndefined(session.messages, (message) => message.role === "toolResult" && message.toolCallId === call.id);
+  const restored = session.messages.find((message) => message.role === "toolResult" && message.toolCallId === call.id);
   assert.ok(restored?.role === "toolResult");
   assert.deepEqual(call.arguments, args);
   assert.deepEqual(restored, result);
@@ -87,7 +86,7 @@ function historicalRows(session: AgentSession) {
   const row = makeRow(cold);
   const undrawn = makeRow(cold);
   const lazy = resolve();
-  const image = findOrUndefined(row.children, (child) => child instanceof Image);
+  const image = row.children.find((child) => child instanceof Image);
   assert.ok(image, "Pi keeps the native image child outside the renderer shell");
   return { row, undrawn, lateRow: () => makeRow(lazy), restored, image };
 }

@@ -20,14 +20,13 @@ import {
 } from "./fixtures/workspace-engine.ts";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const nesting = (limits: { readonly maxDirectChildren?: number; readonly maxActiveRuns?: number }) => ({
   nestingPolicy: { maxDirectChildren: 12, maxDepth: 3, ...limits },
 });
 
 const listed = (service: SubagentServiceContract, workspaceId: string) =>
-  service.workspaceList().pipe(Effect.map((listing) => findOrUndefined(listing.records, (entry) => entry.handle.workspaceId === workspaceId)));
+  service.workspaceList().pipe(Effect.map((listing) => listing.records.find((entry) => entry.handle.workspaceId === workspaceId)));
 
 describe("writer workspace lifecycle", () => {
   it.effect("keeps a failed writer's workspace an ordinary proposal for its parent", () => {

@@ -1,6 +1,5 @@
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { codeUnitAt, indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
 import { isHighSurrogate, isLowSurrogate, utf8ByteLength, utf8Suffix } from "pi-cosmic-core/text";
 import { BACKGROUND_LOG_BOUNDS as LOG_BOUNDS } from "./bounds.ts";
 import type { BackgroundLogEvent, BackgroundLogSlice, BackgroundLogStream, BackgroundOutputSkip, BackgroundTaskState } from "./model.ts";
@@ -14,10 +13,7 @@ const LEDGER_INITIAL_CURSORS = 64;
 const LEDGER_MAX_CURSORS = 4_096;
 const LEDGER_FINISHED_CURSORS = 256;
 
-// Bound once: Pi's loader routes each call through an imported binding via an interop proxy,
-// which dominates the per-character and per-line scans below.
-const codeAt = codeUnitAt;
-const lastIndexAt = lastIndexOfFrom;
+// Bind surrogate checks locally to avoid a Jiti proxy lookup per character.
 const highSurrogate = isHighSurrogate;
 const lowSurrogate = isLowSurrogate;
 
@@ -40,8 +36,8 @@ const eventEnd = (text: string, start: number): number => {
   let lineBreak = -1;
   let index = start;
   while (index < text.length) {
-    const code = codeAt(text, index);
-    const pair = highSurrogate(code) && lowSurrogate(codeAt(text, index + 1));
+    const code = text.charCodeAt(index);
+    const pair = highSurrogate(code) && lowSurrogate(text.charCodeAt(index + 1));
     const size = code < 0x80 ? 1 : code < 0x800 ? 2 : pair ? 4 : 3;
     if (bytes + size > LOG_BOUNDS.maxEventBytes && index > start) break;
     bytes += size;
@@ -281,7 +277,7 @@ export class LogBuffer {
       // A final newline ends the last line rather than starting an empty one.
       let end = index === newest && Fn.pipe(text, Str.endsWith("\n")) ? text.length - 1 : text.length;
       while (end > 0) {
-        const newline = lastIndexAt(text, "\n", end - 1);
+        const newline = text.lastIndexOf("\n", end - 1);
         if (newline < 0) break;
         end = newline;
         linesLeft -= 1;
@@ -302,7 +298,7 @@ export class LogBuffer {
       if (!event) continue;
       if (!seen[event.stream] && event.cursor > 1 && !event.startsLine) return false;
       seen[event.stream] = true;
-      if (indexOfFrom(event.text, "\n", 0) >= 0) return true;
+      if (event.text.includes("\n")) return true;
     }
     return true;
   }

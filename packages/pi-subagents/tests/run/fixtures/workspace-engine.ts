@@ -22,7 +22,6 @@ import type { SubagentServiceContract, SubagentServiceOptions } from "../../../s
 import { fakeChildLayer, fakeWriterLeaseLayer, request, serviceLayer, completeLocalRun, runViews } from "./service-harness.ts";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 export const repoWriter = (overrides: Partial<StartSubagentRequest> = {}) => request({ cwd: "/repo", writeIntent: "writer", ...overrides });
 
@@ -406,7 +405,7 @@ export const failedWriter = (service: SubagentServiceContract, f: ReturnType<typ
   });
 
 export const outcomeOf = (service: SubagentServiceContract, id: string) =>
-  runViews(service).pipe(Effect.map((runs) => findOrUndefined(runs, (run) => run.id === id)?.workspaceOutcome));
+  runViews(service).pipe(Effect.map((runs) => runs.find((run) => run.id === id)?.workspaceOutcome));
 
 export const settledOutcome = (service: SubagentServiceContract, id: string) =>
   Effect.gen(function* () {

@@ -86,6 +86,21 @@ effectIt.effect("the host message uses stable correlation, strips controls, and 
   }),
 );
 
+effectIt.effect("does not send into a replacement if the receipt write retires the session", () =>
+  Effect.gen(function* () {
+    let active = true;
+    const sendMessage = vi.fn<ExtensionAPI["sendMessage"]>();
+    const pi = extensionApiFixture({
+      sendMessage,
+      appendEntry: () => {
+        active = false;
+      },
+    });
+    expect(yield* Effect.flip(hostAsyncDelivery(pi, "generation", () => active)(snapshot))).toBeInstanceOf(AskUserHostError);
+    expect(sendMessage).not.toHaveBeenCalled();
+  }),
+);
+
 effectIt.effect.each(["appendEntry", "sendMessage"] as const)("a throwing %s produces a redacted typed failure", (failing) =>
   Effect.gen(function* () {
     const sendMessage = vi.fn<ExtensionAPI["sendMessage"]>();

@@ -21,7 +21,6 @@ import { answerCapabilityQueries, pickQuestionnaire } from "./support/questionna
 const encodeRequest = Schema.encodeSync(QuestionnaireRequestSchema);
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 type CapturedTool = ToolDefinition;
 type CapturedToolInput = Parameters<CapturedTool["execute"]>[1];
@@ -33,6 +32,7 @@ interface ListenerRecord {
 
 interface HarnessOptions {
   readonly loadSettings?: SubagentChildBridgeBoundaries["loadSettings"] | undefined;
+  readonly stallSend?: boolean;
   readonly failSend?: (contact: LocalPiContact) => ParentContactError | undefined;
   readonly throwAtRegistration?: number;
   /** A Rex-hosted child's pane, where the root shows the user its questionnaires. */
@@ -66,6 +66,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
     sendContact: (contact: LocalPiContact) =>
       Effect.suspend(() => {
         contacts.push(contact);
+        if (options.stallSend) return Effect.never;
         const failure = options.failSend?.(contact);
         return failure ? Effect.fail(failure) : Effect.void;
       }),
@@ -452,7 +453,8 @@ describe("local Pi child bridge", () => {
 
   effectTest("rejects correlated waits on disconnect and shutdown", function* () {
     for (const end of ["disconnect", "shutdown"] as const) {
-      const harness = makeHarness();
+      // A disconnect can arrive before Node settles either send callback.
+      const harness = makeHarness({ stallSend: end === "disconnect" });
       yield* settle(harness.start);
       const questionOutcome = rejection(harness.ask());
       const proxyOutcome = rejection(execute(harness.latestTool(SUBAGENT_TOOL_NAME.models), {}, undefined));
@@ -552,7 +554,7 @@ describe("local Pi child bridge", () => {
     yield* settle(harness.start);
     yield* step(() => vi.waitFor(() => expect(harness.listeners[0]?.detached).toBe(true)));
     expect(harness.activeTools()).toEqual(["read"]);
-    const partial = findOrUndefined(harness.tools, (tool) => tool.name === SUBAGENT_TOOL_NAME.models);
+    const partial = harness.tools.find((tool) => tool.name === SUBAGENT_TOOL_NAME.models);
     expect(partial).toBeDefined();
     yield* step(() => expect(execute(partial!, {}, undefined)).rejects.toThrow("Subagent proxy is unavailable for this session."));
     yield* settle(harness.shutdown);

@@ -223,6 +223,26 @@ describe("activity service", () => {
       yield* Effect.flip(owned.service.invoke(owned.request));
     }),
   );
+  it.effect("a failed final publication cannot keep provider capabilities live", () =>
+    Effect.gen(function* () {
+      let request: ActivityActionRequest | undefined;
+      const service = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const activity = yield* ActivityService.make({
+            publish: ([row]) => {
+              if (row) request = action(row);
+              else if (request) throw new Error("Host already detached");
+            },
+          });
+          yield* activity.receive(registration());
+          return activity;
+        }),
+      );
+      assert.ok(request);
+      expect(yield* Effect.flip(service.invoke(request))).toMatchObject({ reason: "stale" });
+      expect(yield* Effect.flip(service.detail(request))).toMatchObject({ reason: "stale" });
+    }),
+  );
   it.effect("loads bounded redacted details lazily and rejects late stale results", () =>
     Effect.gen(function* () {
       const { service, rows } = yield* recordingService();

@@ -80,6 +80,8 @@ activate its startup result. The runtime factory and startup receive a generatio
 Only activation exposes a handle bound to that runtime. At host event admission, `slot.current()` captures
 that handle; retained callbacks use its `run`, `fork`, and synchronous `publish` rather than reading the slot
 again. Revocation rejects new runs, skips forks and publications, and cannot be undone by a successor.
+The managed runtime refuses already-aborted work and closes admission synchronously at disposal,
+before a command's synchronous prefix or a lazy Layer build can run.
 Work already admitted must check publication at the final host call, including after an uncancellable wait.
 Commands invoked during startup keep their invocation authority through activation;
 replacement, shutdown, or runtime removal permanently revoke it. A failed startup effect logs only a
@@ -130,7 +132,8 @@ of starting another, both at their own settle and for notices delivered before i
 polls for idleness: a turn that fails before it begins emits neither `agent_start` nor
 `agent_settled`, so an idle session means it never started. All notices for one owner share a single
 pending idle check. Closing or changing sessions or branches retires that check along with the
-notices, even when the host still has its callback queued.
+notices, even when the host still has its callback queued. A retained settle callback cannot consume
+a successor's notice or request continuation once its run, session or branch has retired.
 
 `deliver` reports `woken`, `queued` for a busy session, `held` after an interrupt or behind a
 dialog, `closing` while the session is being replaced or shut down, or `refused`. Pi reveals an
@@ -189,10 +192,13 @@ agree. Default seeding rechecks existence inside the modification, and trust gat
 project paths before any read. Atomic file replacement prepares and validates before its rename commit.
 Conditional removal uses the same writer lock, checks the complete expected JSON and file identity,
 and refuses links at the file or its containing directory, multiple hard links, and other users' files.
+A successful unlink and its optional non-failing publication hook commit together before lock release.
 
 Process and safe-file capabilities are explicit dependencies; file or network Layers do not silently
 supply process execution. Platform support is limited to macOS and Linux. Scoped process cleanup
-reports confirmed exit separately from a successful kill request. Process-tree sweeps wait for
+reports confirmed exit separately from a successful kill request. One release owns cleanup across
+success, failure and cancellation, independent of the optional observer. Its
+`pi-cosmic-core.process.cleanup` span records only the confirmation outcome. Process-tree sweeps wait for
 observed process-group absence; inspection failures and deadlines remain uncertain. The
 [host-exit guard](src/platform/process-group-exit-guard.ts) covers a detached group from
 acquisition until its owner confirms settlement or closes the scope. The bounded process runner guards

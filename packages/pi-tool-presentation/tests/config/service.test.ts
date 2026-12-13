@@ -372,8 +372,8 @@ it.effect("failed persistence leaves the published settings unchanged", () => {
   const documents = JsonDocumentStore.of({
     ...fake.service,
     modifyObject: (path, modify) =>
-      fake.service.modifyObject(path, (document) =>
-        modify(document).pipe(
+      fake.service.modifyObject(path, (document, exists) =>
+        modify(document, exists).pipe(
           Effect.andThen(Effect.fail(JsonDocumentError.make({ operation: "write", path: "/secret/settings.json", message: "expected failure" }))),
         ),
       ),

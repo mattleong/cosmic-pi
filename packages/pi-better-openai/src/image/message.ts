@@ -2,7 +2,6 @@ import { Container, Image } from "@earendil-works/pi-tui";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { getTextContent, planCompactPresentation, type CodePreviewMessagePresenter, type CompactSummary } from "pi-tool-presentation";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { imageHeadingsShowPrompt, imagePromptSubject, imageRecord, imageRecordSummary } from "./compact-summary.ts";
 import { base64ByteLength, imageMessageRevealsMore, renderImageBody, renderImageRequest, type ImageView } from "./presentation.ts";
 
@@ -23,7 +22,7 @@ export const presentImageMessage =
     const compact = options.collapsedStyle === "compact";
     const record = imageRecord(message.details);
     const content = message.content;
-    const image = Predicate.isString(content) ? undefined : findOrUndefined(content, isImagePart);
+    const image = Predicate.isString(content) ? undefined : content.find(isImagePart);
     const summary = record && imageRecordSummary(record, { hasImage: image !== undefined });
     const { collapsedSummary } = planCompactPresentation({
       summary: summary && withoutAction(summary),

@@ -5,7 +5,6 @@ import * as Str from "effect/String";
 import { countLabel, clipText, formatCount } from "pi-cosmic-core/display";
 import { safeTextPrefix, safeTextSuffix, utf8ByteLength, utf8Prefix } from "pi-cosmic-core/text";
 import { sanitizeDiagnosticError, sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
-import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import { guidedText, type GuidedText } from "./errors.ts";
 import type { SubagentReportArchive, SubagentReportTruncation, SubagentUsage } from "./model.ts";
 
@@ -75,13 +74,10 @@ export interface CapturedOutputText {
   readonly fullText?: string | undefined;
 }
 
-// Bound once: under Pi's loader each call through the import pays an interop proxy lookup.
-const nextIndexOf = indexOfFrom;
-
 /** The number of lines in `value`, without splitting it. */
 export const lineCount = (value: string): number => {
   let lines = 1;
-  for (let index = nextIndexOf(value, "\n", 0); index !== -1; index = nextIndexOf(value, "\n", index + 1)) lines += 1;
+  for (let index = value.indexOf("\n", 0); index !== -1; index = value.indexOf("\n", index + 1)) lines += 1;
   return lines;
 };
 

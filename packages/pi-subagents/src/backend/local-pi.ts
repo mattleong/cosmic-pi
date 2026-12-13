@@ -15,7 +15,6 @@ import {
   SubagentProcessError,
   withGuidance,
   withGuidanceClause,
-  type SubagentError,
 } from "../run/errors.ts";
 import { localPiUsage } from "./local-pi-usage.ts";
 import { requireNodeExecutable } from "../boundary/node-executable.ts";
@@ -62,17 +61,17 @@ const decodeLocalPiResumeToken = Schema.decodeUnknownEffect(LocalPiResumeToken);
 
 const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (child: ChildProcessHandle) {
   const withTurnControl = (yield* Semaphore.make(1)).withPermits(1);
-  const { rpc, ipcAck, resolveIpcAck, resolveResponse, rejectResponse, cancel: cancelPending } = localPiRpc(child);
+  const { rpc, ipcAck, sendWhileOpen, resolveIpcAck, resolveResponse, rejectResponse, cancel: cancelPending } = localPiRpc(child);
   let assignmentEpoch = 0;
   let latestTerminal: BackendAssistantTerminal | undefined;
-  let transportFailure: SubagentError | undefined;
 
   const { events, offer, release, acknowledge } = yield* localCliEventIngress(child.acknowledge);
 
-  const failTransport = (error: SubagentError) => {
-    transportFailure = error;
-    cancelPending(error);
-  };
+  const streamDefect = (message: string) =>
+    Effect.suspend(() => {
+      cancelPending(protocolError(message));
+      return offer({ type: "protocol_error", message });
+    });
   const awaitExit = child.awaitExit.pipe(
     Effect.map((exit) => {
       const stderr = Str.trim(exit.stderr);
@@ -85,7 +84,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
       const diagnostic = `${summary}\n${sanitizeStreamDiagnostic(stderr, MAX_ERROR_CHARS - summary.length - 1)}`;
       return { ...toBackendExit(exit), diagnostic, failure: processError("run", "pi_model_not_found", diagnostic) };
     }),
-    Effect.tapError((error) => Effect.sync(() => failTransport(error))),
+    Effect.tapError((error) => Effect.sync(() => cancelPending(error))),
   );
 
   const usageRequests = yield* Queue.dropping<void>(1);
@@ -103,7 +102,6 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
     offeredSettlement = undefined;
   };
   const reconcileUsage = Effect.gen(function* () {
-    if (transportFailure) return yield* transportFailure;
     const response = yield* rpc({ type: "get_session_stats" });
     const usage = accountUsage.account(response.data);
     if (usage) yield* offer({ type: "usage", usage });
@@ -135,6 +133,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
   };
   yield* Stream.fromQueue(usageRequests).pipe(
     Stream.runForEach(() => withUsageControl(drainUsage)),
+    Effect.catchDefect(() => streamDefect("Subagent usage processing failed.")),
     Effect.forkScoped,
   );
 
@@ -164,9 +163,15 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
   };
   const transcript: BackendTranscript = {
     watch: Effect.fnUntraced(function* (since, listener) {
-      yield* Effect.addFinalizer(() => Effect.sync(() => transcriptListeners.delete(listener)));
+      let active = true;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          active = false;
+          transcriptListeners.delete(listener);
+        }),
+      );
       yield* rpc({ type: "get_entries", ...(since !== undefined && { since }) }, RPC_TIMEOUT, (response) => {
-        if (!response.success) return;
+        if (!active || !response.success) return;
         transcriptListeners.add(listener);
         invokeHostCallback(() => listener({ type: "entries", data: response.data }), undefined);
       });
@@ -213,12 +218,17 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
   yield* Stream.fromQueue(child.events).pipe(
     Stream.runForEach(consumeChildEvent),
     Effect.andThen(awaitExit),
-    Effect.tap((exit) => Effect.sync(() => failTransport(exit.failure ?? SubagentProcessError.make({ operation: "run", message: exit.diagnostic })))),
-    Effect.ignoreCause,
+    Effect.match({
+      onFailure: cancelPending,
+      onSuccess: (exit) => cancelPending(exit.failure ?? SubagentProcessError.make({ operation: "run", message: exit.diagnostic })),
+    }),
+    // A normal exit drains outstanding settlement. Shutdown must not wait for a full event queue.
+    Effect.andThen(withUsageControl(drainUsage)),
+    Effect.catchDefect(() => streamDefect("Subagent event processing failed.")),
     Effect.ensuring(
-      Effect.gen(function* () {
-        failTransport(transportFailure ?? SubagentProcessError.make({ operation: "run", message: "Subagent backend transport closed." }));
-        yield* withUsageControl(drainUsage).pipe(Effect.interruptible, Effect.ensuring(Effect.sync(() => Queue.endUnsafe(events))));
+      Effect.sync(() => {
+        cancelPending(SubagentProcessError.make({ operation: "run", message: "Subagent backend transport closed." }));
+        Queue.endUnsafe(events);
       }),
     ),
     Effect.forkScoped,
@@ -336,7 +346,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
         })),
       ),
     notifyPeers: (message: string, details?: Schema.Json) =>
-      child.sendContactControl({ channel: "pi-subagents", type: "peer_notice", message, ...(details !== undefined && { details }) }),
+      sendWhileOpen(() => child.sendContactControl({ channel: "pi-subagents", type: "peer_notice", message, ...(details !== undefined && { details }) })),
     isSettlementCurrent: (event: BackendEvent) => event === offeredSettlement?.deref(),
     deliverNotification: (message: string, key: string, details?: Schema.Json) =>
       withTurnControl(

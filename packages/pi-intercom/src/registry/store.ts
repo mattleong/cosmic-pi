@@ -157,27 +157,34 @@ export class IntercomRegistry extends Context.Service<IntercomRegistry>()("pi-in
       return { records, skipped };
     });
 
-    /** Removes a socket in the shared socket directory, which is named for its instance. */
-    const removeSharedSocket = (record: SessionRecord) =>
-      record.socket === preferredSocketPath(record.instance) ? Effect.ignore(Files.removeOwnEntry(record.socket)) : Effect.void;
+    // A failed socket removal must leave the tombstone as evidence for the next sweep.
+    const removeClaim = (path: string, record?: SessionRecord) => {
+      const socket = record && record.socket === preferredSocketPath(record.instance) ? Files.removeOwnEntry(record.socket) : Effect.void;
+      return socket.pipe(
+        Effect.andThen(Files.removeOwnEntry(path)),
+        Effect.catch(() => Effect.logWarning("Couldn't clear an intercom tombstone.")),
+      );
+    };
 
     /**
      * Moves a record file aside, so exactly one concurrent sweeper retires it and listings never see a half-removed record, and then checks that the claimed
-     * file is the one judged before running `retire` and removing it. A file its owner rewrote in between goes back. The claim, check, and restore run
-     * uninterruptibly, so an interrupted sweep never leaves a claimed record parked as a tombstone.
+     * file is the one judged before removing it. A file its owner rewrote in between goes back. The claim, check, and restore run uninterruptibly, so an
+     * interrupted sweep never leaves a claimed record parked as a tombstone.
      */
     const claimRecordFile = Effect.fnUntraced(
-      function* (instance: string, judged: (file: string) => Effect.Effect<boolean>, retire: Effect.Effect<void> = Effect.void) {
+      function* (instance: string, judged: (file: string) => Effect.Effect<boolean>, record?: SessionRecord) {
         const path = recordPath(instance);
         const tombstone = paths.join(sessions, `.${instance}.json.${yield* temporarySuffix}${TOMBSTONE_SUFFIX}`);
         if (!(yield* Effect.isSuccess(Files.renameEntry(path, tombstone)))) return false;
         if (!(yield* judged(tombstone))) {
           // Restores it unless its owner has already written a new one.
-          yield* Files.linkEntry(tombstone, path).pipe(Effect.andThen(Files.removeOwnEntry(tombstone)), Effect.ignore);
+          yield* Files.linkEntry(tombstone, path).pipe(
+            Effect.andThen(removeClaim(tombstone)),
+            Effect.catch(({ reason }) => (reason === "exists" ? Effect.void : Effect.logWarning("Couldn't restore an intercom record."))),
+          );
           return false;
         }
-        yield* retire;
-        yield* Effect.ignore(Files.removeOwnEntry(tombstone));
+        yield* removeClaim(tombstone, record);
         return true;
       },
       (effect) => Effect.uninterruptible(effect),
@@ -192,7 +199,7 @@ export class IntercomRegistry extends Context.Service<IntercomRegistry>()("pi-in
             Effect.map(Option.exists((read) => sameRecord(read, record))),
             Effect.orElseSucceed(() => false),
           ),
-        removeSharedSocket(record),
+        record,
       );
 
     /** Removes only the entries a socket directory may hold, then the emptied directory. */
@@ -253,35 +260,26 @@ export class IntercomRegistry extends Context.Service<IntercomRegistry>()("pi-in
           const instance = pattern.exec(file)?.[1];
           if (!instance) return false;
           const path = paths.join(sessions, file);
-          if (claimed) {
-            const read = yield* readRecordAt(path).pipe(Effect.orElseSucceed(() => Option.none<SessionRecord>()));
-            if (Option.isSome(read) && read.value.instance === instance) {
-              if (!(yield* ownerDead(read.value))) return false;
-              yield* removeSharedSocket(read.value);
-              yield* Effect.ignore(Files.removeOwnEntry(path));
-              return true;
-            }
-          }
           const judged = yield* Effect.option(evidence(path));
           if (Option.isNone(judged)) return false;
           const [identity, source] = judged.value;
-          const record = decodeRecord(source);
-          if (Option.isSome(record) && record.value.instance === instance) return false;
+          const decoded = decodeRecord(source);
+          const record = Option.isSome(decoded) && decoded.value.instance === instance ? decoded.value : undefined;
+          if (record && (!claimed || answered.has(instance))) return false;
           const owner = decodeRecordOwner(source);
           const abandoned = Option.isSome(owner)
             ? yield* ownerDead(owner.value)
             : (yield* Clock.currentTimeMillis) - identity.modifiedMillis > ABANDONED_RETENTION_MILLIS;
           if (!abandoned) return false;
-          if (claimed) {
-            yield* Effect.ignore(Files.removeOwnEntry(path));
-            return true;
-          }
-          return yield* claimRecordFile(instance, (tombstone) =>
+          const unchanged = (tombstone: string) =>
             evidence(tombstone).pipe(
               Effect.map(([moved, text]) => Files.sameEntry(identity, moved) && identity.modifiedMillis === moved.modifiedMillis && text === source),
               Effect.orElseSucceed(() => false),
-            ),
-          );
+            );
+          if (!claimed) return yield* claimRecordFile(instance, unchanged);
+          if (!(yield* unchanged(path))) return false;
+          yield* removeClaim(path, record);
+          return true;
         });
       const invalid = Arr.flatMap(skipped, ({ file, reason }) => (reason === "invalid" ? [file] : []));
       const abandoned = yield* visit(invalid, sweepFile(RECORD_FILE, false));
@@ -297,38 +295,41 @@ export class IntercomRegistry extends Context.Service<IntercomRegistry>()("pi-in
       if (namespace === undefined || !(yield* Effect.isSuccess(Files.ownDirectory(namespace)))) return { records: total, socketDirectories: 0 };
 
       /** A missing owner needs a day of inactivity. An unreadable or malformed one proves nothing. */
-      const reclaimable = Effect.fnUntraced(function* (directory: string, instance: string, dead: typeof ownerDead) {
+      const socketEvidence = Effect.fnUntraced(function* (directory: string) {
         const identity = yield* Effect.option(Files.ownDirectory(directory));
         if (Option.isNone(identity)) return undefined;
         const source = yield* Effect.result(Files.readPrivateFile(paths.join(directory, SOCKET_OWNER_FILE), MAX_OWNER_BYTES));
-        if (Result.isFailure(source))
-          return source.failure.reason === "missing" && (yield* Clock.currentTimeMillis) - identity.value.modifiedMillis > ABANDONED_RETENTION_MILLIS
-            ? identity.value
-            : undefined;
-        const owner = decodeOwner(source.success);
-        if (Option.isSome(owner) && owner.value.instance === instance && !answered.has(instance) && (yield* dead(owner.value))) return identity.value;
-        return undefined;
+        if (Result.isSuccess(source)) return { identity: identity.value, source: source.success };
+        if (source.failure.reason !== "missing" || (yield* Clock.currentTimeMillis) - identity.value.modifiedMillis <= ABANDONED_RETENTION_MILLIS)
+          return undefined;
+        return { identity: identity.value, source: undefined };
       });
 
-      const clear = (directory: string) => clearSocketDirectory(directory).pipe(Effect.orElseSucceed(() => false));
       const removeSocket = Effect.fnUntraced(function* (entry: string) {
         const match = SOCKET_DIRECTORY.exec(entry);
         const instance = match?.[1];
-        if (!instance) return false;
+        if (!instance || answered.has(instance)) return false;
         const directory = paths.join(namespace, entry);
-        const judged = yield* reclaimable(directory, instance, ownerDead);
+        const judged = yield* socketEvidence(directory);
         if (!judged) return false;
-        // A tombstone was already claimed by a sweeper that died before clearing it.
-        if (match?.[2]) return yield* clear(directory);
-        // Never interrupt between claim and check; re-probe even if the sweep budget ran out.
-        return yield* Effect.uninterruptible(
-          Effect.gen(function* () {
-            const tombstone = `${directory}.${yield* temporarySuffix}${TOMBSTONE_SUFFIX}`;
-            if (!(yield* Effect.isSuccess(Files.renameEntry(directory, tombstone)))) return false;
-            const moved = yield* reclaimable(tombstone, instance, ownerIsDead);
-            return moved !== undefined && Files.sameEntry(moved, judged) && (yield* clear(tombstone));
-          }),
-        );
+        if (judged.source !== undefined) {
+          const owner = decodeOwner(judged.source);
+          if (Option.isNone(owner) || owner.value.instance !== instance || !(yield* ownerDead(owner.value))) return false;
+        }
+
+        // Don't move a directory whose owner changed during the probe. Recheck the
+        // claimed entry too; a later sweep can resume any interrupted tombstone cleanup.
+        const unchanged = Effect.fnUntraced(function* (path: string) {
+          const latest = yield* socketEvidence(path);
+          return latest !== undefined && Files.sameEntry(latest.identity, judged.identity) && latest.source === judged.source;
+        });
+        if (!(yield* unchanged(directory))) return false;
+        let tombstone = directory;
+        if (!match?.[2]) {
+          tombstone = `${directory}.${yield* temporarySuffix}${TOMBSTONE_SUFFIX}`;
+          if (!(yield* Effect.isSuccess(Files.renameEntry(directory, tombstone))) || !(yield* unchanged(tombstone))) return false;
+        }
+        return yield* clearSocketDirectory(tombstone).pipe(Effect.orElseSucceed(() => false));
       });
       return { records: total, socketDirectories: yield* visit(yield* entriesOf(namespace), removeSocket) };
     });

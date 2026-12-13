@@ -13,7 +13,6 @@ import { compactStatus, type CompactSummary } from "pi-code-previews";
 import { nativeMcpSummary } from "../../src/tools/native-mcp-summary";
 import { nativeMcpIdentity } from "../../src/tools/native-mcp-identity";
 import { stripAnsi } from "pi-cosmic-core";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { styleNativeMcp } from "../support/native-mcp";
 import { applyRowStyle, textResult } from "../support/render";
 import * as Str from "effect/String";
@@ -100,7 +99,7 @@ test("errors are short human issues while expansion keeps full native text and r
   ]) {
     const summary = summarize(dynamicTool(), textResult(text, docs), {}, true);
     assert.equal(status(summary), "error");
-    const error = findOrUndefined(summary?.issues ?? [], (issue) => issue.severity === "error");
+    const error = (summary?.issues ?? []).find((issue) => issue.severity === "error");
     assert.ok(error);
     assert.deepEqual(issueMessageStyleProblems(error.message, { forbidden: ["mcp__docs__lookup", "Run /mcp"] }), []);
   }

@@ -63,8 +63,8 @@ export const runWorktreeHook = (hook: WorktreeHook, input: WorktreeHookInput, op
   const step = input.event === "WorktreeCreate" ? "Workspace setup" : "Workspace cleanup";
   if (executable === undefined) return failed(`${input.event} hook has no command.`);
   const timeoutSeconds = hook.timeout ?? DEFAULT_WORKTREE_HOOK_TIMEOUT_SECONDS[input.event];
-  const cleanupWarning = Effect.logWarning(`${label}'s process group couldn't be confirmed stopped.`).pipe(
-    Effect.annotateLogs({ workspaceId: input.workspaceId, tree: input.worktreePath, ...(input.runId !== undefined && { runId: input.runId }) }),
+  const cleanupWarning = Effect.logWarning("Worktree hook process group cleanup is unconfirmed.").pipe(
+    Effect.annotateLogs({ workspaceId: input.workspaceId, event: input.event, kind: input.kind }),
   );
   return runBoundedProcessNode({
     executable,

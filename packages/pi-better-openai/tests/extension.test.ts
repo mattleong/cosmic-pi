@@ -32,8 +32,8 @@ const gateConfigCommits = Effect.gen(function* () {
         ...documents,
         exists: (path) => (failLoads ? Effect.fail(JsonDocumentError.make({ operation: "exists", path, message: "unavailable" })) : documents.exists(path)),
         modifyObject: (path, update) =>
-          documents.modifyObject(path, (raw) =>
-            update(raw).pipe(
+          documents.modifyObject(path, (raw, exists) =>
+            update(raw, exists).pipe(
               Effect.map((modification) =>
                 !armed
                   ? modification

@@ -7,7 +7,6 @@ import * as FiberHandle from "effect/FiberHandle";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import { lookupToolRenderers } from "pi-tool-presentation";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { hasCustomSurface, openOwnedSurface } from "pi-cosmic-ui/boundary/host-surface";
 import { subagentErrorCode, userFailureText, type SubagentError } from "../run/errors.ts";
@@ -43,7 +42,7 @@ export const openSubagentSessionView = Effect.fn("SubagentSessionView.open")(fun
   const { ctx, runId } = options;
   if (!options.terminal && !hasCustomSurface(ctx)) return;
   const service = yield* SubagentService;
-  const currentRun = () => findOrUndefined(options.projection().runs, (run) => run.id === runId);
+  const currentRun = () => options.projection().runs.find((run) => run.id === runId);
   const rendererCache = new Map<string, ToolRenderers>();
   const toolRenderers = (name: string): ToolRenderers | undefined => {
     const cached = rendererCache.get(name) ?? options.childToolRenderers(name) ?? lookupToolRenderers(options.events, name);

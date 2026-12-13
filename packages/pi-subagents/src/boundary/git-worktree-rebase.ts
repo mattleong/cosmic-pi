@@ -1,9 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
+import * as Result from "effect/Result";
 import * as Order from "effect/Order";
 import { OPEN_WORKSPACE_STATUSES, reopenedWorkspaceRecord } from "../workspace/model.ts";
 import type { WorkspaceRebase, WorkspaceRecord, WorkspaceError } from "../workspace/model.ts";
-import { nodeFsPromises as fs, nodePath as path } from "pi-cosmic-core/platform/node-builtins";
+import { nodeFsPromises as fs } from "pi-cosmic-core/platform/node-builtins";
 import * as Process from "./git-worktree-process.ts";
 import * as Store from "./git-worktree-store.ts";
 import * as Capture from "./git-capture.ts";
@@ -79,7 +80,8 @@ export const rebaseWorkspace = Effect.fn("GitWorktreeRebase.rebaseWorkspace")(fu
     const capturedAt = `${Capture.workspaceRef(record.handle.workspaceId, "rebase-worker")} (${captured}) in ${record.repository}`;
     let named = yield* savedBaseline;
     if (named !== record.baseline) {
-      yield* Store.saveWorkspaceRecord(registry, record).pipe(Effect.ignore);
+      // Even a failed sync may have committed the rename. Only the read-back is authoritative.
+      yield* Store.saveWorkspaceRecord(registry, record).pipe(Effect.result);
       named = yield* savedBaseline;
     }
     if (named !== record.baseline)
@@ -89,34 +91,38 @@ export const rebaseWorkspace = Effect.fn("GitWorktreeRebase.rebaseWorkspace")(fu
           ? `The workspace record already names the rebuilt worker tree and couldn't be put back, so the rebuilt tree was kept and is active; the previous captured files are at ${capturedAt}.`
           : `The workspace record couldn't be read back, so the worker tree was left as rebuilt; the previous captured files are at ${capturedAt}. Discard the workspace if it can't be inspected.`,
       );
-    const restored = yield* resetCaptured.pipe(Effect.andThen(reset(record.baseline)), Effect.andThen(setBaseline(record.baseline)), Effect.isSuccess);
-    return yield* withOutcome(
-      error,
-      restored ? "The worker tree was restored from its captured files." : `Restoring the worker tree failed; its captured files are at ${capturedAt}.`,
-    );
+    const restored = yield* resetCaptured.pipe(Effect.andThen(reset(record.baseline)), Effect.andThen(setBaseline(record.baseline)), Effect.result);
+    if (Result.isFailure(restored))
+      return yield* withOutcome(
+        restored.failure.cleanupUnconfirmed ? restored.failure : error,
+        `Restoring the worker tree failed; its captured files are at ${capturedAt}.`,
+      );
+    return yield* withOutcome(error, "The worker tree was restored from its captured files.");
   });
 
   // A refused merge puts the worker's files back; its index, staged entries included, is
   // restored from this copy.
   const index = yield* gitPath(worker, "index");
-  const savedIndex = path.join(scratch, `${yield* Store.newWorkspaceId}.index`);
-  yield* Process.workspaceIO("rebase", () => fs.copyFile(index, savedIndex));
-  const conflictedPaths = yield* Effect.gen(function* () {
-    const conflicted = yield* rebuildWorker.pipe(
-      Effect.tapError((error) =>
-        error.code === "workspace_rebase_refused" ? Process.workspaceIO("rebase", () => fs.copyFile(savedIndex, index)) : Effect.void,
-      ),
-    );
-    // Like a fresh worker's, the index holds the baseline and the changes stay unstaged.
-    yield* reset(parent);
-    yield* setBaseline(parent);
-    const provisioned = yield* capture;
-    yield* Store.saveWorkspaceRecord(registry, { ...rebuilt, rebasedTree: provisioned.tree });
-    return conflicted;
-  }).pipe(
+  const rebuild = Effect.fn("GitWorktreeRebase.rebuild")(
+    function* (savedIndex: string) {
+      const conflicted = yield* rebuildWorker.pipe(
+        Effect.tapError((error) =>
+          error.code === "workspace_rebase_refused" ? Process.workspaceIO("rebase", () => fs.copyFile(savedIndex, index)) : Effect.void,
+        ),
+      );
+      // Like a fresh worker's, the index holds the baseline and the changes stay unstaged.
+      yield* reset(parent);
+      yield* setBaseline(parent);
+      const provisioned = yield* capture;
+      yield* Store.saveWorkspaceRecord(registry, { ...rebuilt, rebasedTree: provisioned.tree });
+      return conflicted;
+    },
     Effect.catchIf((error) => !error.cleanupUnconfirmed && error.code !== "workspace_rebase_refused", recoverWorker),
-    Effect.ensuring(Process.workspaceIO("rebase", () => fs.rm(savedIndex, { force: true })).pipe(Effect.ignore)),
     Effect.uninterruptible,
+  );
+  // Wait for the copy before cleanup, but honor cancellation before starting the indivisible rebuild and recovery.
+  const conflictedPaths = yield* Process.withWorkspaceScratch(scratch, "saved.index", (savedIndex) =>
+    Process.workspaceIO("rebase", () => fs.copyFile(index, savedIndex)).pipe(Effect.uninterruptible, Effect.andThen(rebuild(savedIndex))),
   );
   // The rebuilt record has no preparation, so an earlier test tree is only clutter now; a Git
   // process whose cleanup is unconfirmed keeps it.

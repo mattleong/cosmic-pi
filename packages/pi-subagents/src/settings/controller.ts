@@ -21,7 +21,6 @@ import type {
 } from "../profiles/session-overrides.ts";
 import type { ProfileSettingsInspection } from "./profile-route-editor.ts";
 import { SUBAGENT_SETTINGS_COMMAND } from "./subagent-settings-options.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 interface SessionProfileSetSnapshotWrite extends Omit<Config.SubagentCreateProfileSetFromSnapshotPatch, "profiles"> {
   readonly expectedRevision: number;
@@ -88,7 +87,7 @@ export function registerSubagentManagerCommand(pi: ExtensionAPI, actions: Subage
         },
         handler: command.handler((args, invocation, isCurrent) => {
           const parts = Fn.pipe(args, Str.trim, Str.split(/\s+/u), Arr.filter(Str.isNonEmpty));
-          const profile = findOrUndefined(PROFILE_IDS, (id) => id === parts[0]);
+          const profile = PROFILE_IDS.find((id) => id === parts[0]);
           if (parts.length > 1 || (parts.length === 1 && !profile)) {
             notifyAtHostBoundary(invocation, `Usage: /subagents profiles [${Arr.join(PROFILE_IDS, "|")}]`, "warning");
             return Promise.resolve();

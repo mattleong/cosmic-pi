@@ -54,7 +54,7 @@ const startFailureMessage = (cause: Cause.Cause<Errors.SubagentError>): string =
     },
   });
 
-interface RunLaunchDependencies extends RunStartup, Pick<State.RunContext, "records"> {
+interface RunLaunchDependencies extends RunStartup {
   readonly driver: BackendDriver;
   readonly admitLocked: (record: State.RunRecord, evicted: State.RunRecord | undefined) => Effect.Effect<void>;
   readonly isClosed: () => boolean;
@@ -140,26 +140,15 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           const attemptToken = dependencies.allocateAssignmentAttemptToken();
           const writerPool = canonicalWriterCwd ? yield* writerPools.joinLocked(canonicalWriterCwd, id) : undefined;
           const plan: Records.LaunchPlan = { request, parentRunId, cwd, depth: Records.childDepth(parent) };
-          const record: State.RunRecord = {
+          const record = new State.RunRecord({
             scriptOrigin: Records.scriptOriginForStart(records, request, scriptedRoot),
             view: Records.initialRunView(plan, id, now),
-            ...State.freshScope(),
             driver,
             launch: Records.backendLaunchRequest(plan, { id, name }),
-            activeTools: new Map(),
-            pauseRequested: false,
-            stoppedByParent: false,
-            runStateReclaimState: "pending",
             ...(canonicalWriterCwd && { canonicalWriterCwd, writerPool }),
-            initialization: { settled: Deferred.makeUnsafe<void>() },
-            notificationGeneration: 0,
-            completionGeneration: 0,
-            warningSlots: {},
-            completionGenerations: new Map(),
-            completionClaims: new Map(),
-            assignment: { epoch: 1, phase: "preparing", attemptToken, startedObserved: false, outcomeUncertain: false, pendingRunSettled: false },
-            nextAssignmentEpoch: 2,
-          };
+            attemptToken,
+          });
+          record.initialization = { settled: Deferred.makeUnsafe<void>() };
           if (evicted) {
             evicted.evictionClaim = undefined;
             delivery.discardQuestionLocked(evicted.view.id);
@@ -222,6 +211,12 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
             ),
           ));
         const peerNotice = peerNoticeText(records, reserved.view.id);
+        // A child may pause and resume before its first prompt RPC returns. Only startup
+        // fallback can transfer this launch's cleanup authority to another backend scope.
+        const initialAssignment = reserved.assignment;
+        let launchScope = reserved.scope;
+        const ownsLaunchLocked = () =>
+          reserved.assignment === initialAssignment && reserved.scope === launchScope && records.get(reserved.view.id) === reserved;
         const startCancelled = () => Errors.invalidRequest("start_cancelled", `Subagent ${reserved.view.id} was stopped during startup.`);
         const initialize = Effect.fn("SubagentLaunch.initialize")(function* (candidate: Runs.StartSubagentRequest) {
           const state = yield* dependencies.initializeProcess(reserved);
@@ -235,9 +230,8 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
             );
           const startedAt = yield* Clock.currentTimeMillis;
           const pending = yield* locked.gen(function* () {
-            if (State.isStopClaimedRunRecord(reserved)) return yield* startCancelled();
-            const pendingSettlement = State.commitRunInitialization(reserved, state);
-            reserved.view = { ...reserved.view, lastActivityAt: startedAt };
+            if (!ownsLaunchLocked() || State.isStopClaimedRunRecord(reserved)) return yield* startCancelled();
+            const pendingSettlement = reserved.initializeLocked(state, startedAt);
             yield* publish;
             return pendingSettlement;
           });
@@ -247,7 +241,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
             return yield* settle(reserved, pending.state, pending.error);
           }
           const attemptToken = yield* locked.gen(function* () {
-            if (reserved.assignment.phase !== "preparing" || reserved.view.state !== "starting")
+            if (!ownsLaunchLocked() || reserved.assignment.phase !== "preparing" || reserved.view.state !== "starting")
               return yield* Errors.invalidRequest("start_cancelled", `Subagent ${reserved.view.id} changed state before its task could be issued.`);
             // The task is issued from here on, so no other candidate may take the run.
             reserved.assignment.phase = "issuing";
@@ -267,7 +261,8 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         // A stop, runtime shutdown, or issued task ends the chain before each step.
         const preparingLocked = Effect.fn("SubagentLaunch.preparingLocked")(function* () {
           if (isClosed()) return yield* runtimeClosedError();
-          if (reserved.stoppedByParent || reserved.view.state !== "starting" || reserved.assignment.phase !== "preparing") return yield* startCancelled();
+          if (!ownsLaunchLocked() || reserved.stoppedByParent || reserved.view.state !== "starting" || reserved.assignment.phase !== "preparing")
+            return yield* startCancelled();
           return undefined;
         });
         const stillPreparing = withLock(preparingLocked()).pipe(Effect.catch((error) => failedStart(error, false)));
@@ -281,10 +276,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           },
         ) {
           const stoppedAt = yield* Clock.currentTimeMillis;
-          yield* locked.gen(function* () {
-            Routing.stopFallbackLocked(reserved, { stop, failed: tried, ...hint, now: stoppedAt });
-            yield* publish;
-          });
+          yield* dependencies.commitView(reserved, () => Routing.stopFallbackLocked(reserved, { stop, failed: tried, ...hint, now: stoppedAt }));
           return yield* failedStart(lastError, true, stop);
         });
         const stopWithCause = (lastError: Errors.SubagentError, failure: Errors.SubagentError) =>
@@ -292,7 +284,9 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         const startOn = (candidate: Runs.StartSubagentRequest): Effect.Effect<Runs.SubagentRunView, Errors.SubagentError> =>
           restore(initialize(candidate)).pipe(Effect.catch((error) => fallBackFrom(candidate, error)));
         const fallBackFrom = Effect.fn("SubagentLaunch.fallBackFrom")(function* (candidate: Runs.StartSubagentRequest, error: Errors.SubagentError) {
-          const { failure, fallBack } = yield* locked.sync(() => Routing.candidateStartupFailureLocked(reserved, candidate, error));
+          const startupFailure = yield* locked.sync(() => (ownsLaunchLocked() ? Routing.candidateStartupFailureLocked(reserved, candidate, error) : undefined));
+          if (!startupFailure) return yield* error;
+          const { failure, fallBack } = startupFailure;
           tried.push(failure);
           const routeFallback = candidate.routeFallback;
           if (!fallBack || !routeFallback) return yield* failedStart(error, true);
@@ -317,10 +311,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           if (Result.isFailure(step)) return yield* stopWithCause(lastError, step.failure);
           const { skippedCandidates, next: candidate } = step.success;
           if (!candidate) {
-            yield* locked.gen(function* () {
-              Routing.exhaustRouteLocked(reserved, skippedCandidates);
-              yield* publish;
-            });
+            yield* dependencies.commitView(reserved, () => Routing.exhaustRouteLocked(reserved, skippedCandidates));
             return yield* failedStart(lastError, true);
           }
           const next = Runs.onStartCandidate(from, candidate);
@@ -355,6 +346,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
               if (reserved.cleanupState.phase !== "handover") return yield* startCancelled();
               const parent = yield* checkAdmissionLocked(reserved);
               Routing.retargetRunLocked(reserved, { request: next, parentRunId, cwd, depth: Records.childDepth(parent) }, tried, retargetedAt);
+              launchScope = reserved.scope;
               yield* publish;
               return undefined;
             })
@@ -368,25 +360,29 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
               const interruptedOnly = Cause.hasInterruptsOnly(cause);
               // The caller gets this failure as its start result, so a hold keeps its outcome
               // from also reaching a notice or an await.
-              const heldGeneration = yield* locked.sync(() => {
+              const claim = yield* dependencies.commitView(reserved, () => {
+                if (!ownsLaunchLocked()) return undefined;
                 State.completeRunInitialization(reserved);
-                return hold && !interruptedOnly ? holdStartFailureLocked(hold, reserved) : undefined;
+                reserved.markCleanupPendingLocked();
+                return { heldGeneration: hold && !interruptedOnly ? holdStartFailureLocked(hold, reserved) : undefined };
               });
-              yield* cleanup.markCleanupPending(reserved);
+              if (!claim) return;
+              const { heldGeneration } = claim;
               if (!reserved.stoppedByParent) {
-                if (interruptedOnly) yield* settle(reserved, "stopped");
-                else yield* settle(reserved, "failed", sanitizeDiagnosticText(startFailureMessage(cause), MAX_ERROR_CHARS));
+                if (interruptedOnly) yield* settle(reserved, "stopped", undefined, initialAssignment.epoch);
+                else yield* settle(reserved, "failed", sanitizeDiagnosticText(startFailureMessage(cause), MAX_ERROR_CHARS), initialAssignment.epoch);
               }
               if (hold && heldGeneration !== undefined)
                 yield* locked.sync(() => {
                   if (releaseUnlessStartFailedLocked(hold, reserved, heldGeneration)) delivery.wakeCompletionLocked();
                 });
-              yield* cleanup.closeRecordScope(reserved);
+              yield* cleanup.closeRecordScope(reserved, launchScope);
             }),
           ),
           // The start result carries what the run's notice would, since its hold may replace it.
           Effect.tapError((error) =>
             locked.sync(() => {
+              if (!ownsLaunchLocked()) return;
               const nextCandidate = Runs.failedRunNextCandidate(reserved.view);
               const failureFile = reserved.view.errorArchive;
               const warning = foldRunWarnings(reserved.warningSlots);

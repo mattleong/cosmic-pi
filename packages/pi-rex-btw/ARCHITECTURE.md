@@ -37,10 +37,10 @@ holds the caller pane, using its block ID so the command follows the caller if i
 Shutdown disposes the runtime and forgets the pane IDs; panes and their Pi processes stay with
 the user.
 
-In a child, session start also loads trusted preview settings and starts the parent-conversation
-runtime when the parent flags decode, then registers the tool and publishes its replay renderer,
-anchored to `/btw`. Other sessions register no tool. Shutdown retires replay and disposes that
-runtime.
+Replay registers at factory time, anchored to `/btw`. Only when the parent flags decode does
+session start create a parent-conversation runtime, load trusted preview settings and import
+the tool, reader and renderers. Activation registers the tool and publishes its replay renderer.
+Shutdown retires replay and disposes that runtime.
 
 ## Critical invariants
 

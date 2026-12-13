@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { isTerminalRunState, type SubagentRunView, type SubagentControlExpectation, type SubagentSendDelivery, type SubagentSendOutcome } from "./model.ts";
-import { runLock, beginCleanup, isCleanupOwed, clearRunActivity, commitRunPauseLocked, snapshotRun, type RunContext, type RunRecord } from "./internal.ts";
+import { runLock, isCleanupOwed, snapshotRun, type RunOwner, type RunAccess, type RunRecord } from "./internal.ts";
 import * as Errors from "./errors.ts";
 import type { RunProcessControls } from "./process-lifecycle.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
@@ -12,12 +12,12 @@ import type { RunNotificationDelivery } from "../completions/delivery.ts";
 import type { RunSettlement } from "./settlement.ts";
 import { commitSessionOwned, runSessionOwned } from "./session-owned.ts";
 import { sanitizeGuidedDiagnostic, sanitizeName } from "./state.ts";
-import { recordRunWarning } from "./warnings.ts";
+
 import type { TurnInputGates } from "./turn-input.ts";
 import { requireControlExpectation } from "./control-admission.ts";
 
-interface RunControlDependencies
-  extends Pick<RunContext, "ownerScope" | "withLock" | "requireRecord" | "afterReport" | "publish" | "sendPeerNotices">, TurnInputGates {
+interface RunControlDependencies extends RunOwner, Pick<RunAccess, "withLock" | "requireRecord" | "afterReport" | "publish" | "commitView">, TurnInputGates {
+  readonly sendPeerNotices: Effect.Effect<void>;
   readonly processControls: RunProcessControls;
   readonly closeRecordScope: RunRecordCleanup["closeRecordScope"];
   readonly verifyCleanup: RunRecordCleanup["verifyCleanup"];
@@ -33,7 +33,7 @@ export interface RunControlMessage {
   /** Steers the turn, including a turn waiting on a question when `answer` is unset. */
   readonly guidance: string;
   /** Records the applied delivery in the run's session events. */
-  readonly recordNoticeLocked: (record: RunRecord, delivery: SubagentSendDelivery, now: number) => void;
+  readonly recordNoticeLocked: (record: Pick<RunRecord, "messageLocked" | "userNoticeLocked">, delivery: SubagentSendDelivery, now: number) => void;
 }
 
 export function controlOperations(dependencies: RunControlDependencies) {
@@ -44,10 +44,9 @@ export function controlOperations(dependencies: RunControlDependencies) {
   const retainControlWarning = Effect.fn("SubagentControl.retainControlWarning")(function* (record: RunRecord, warning: Errors.GuidedText) {
     const now = yield* Clock.currentTimeMillis;
     const diagnostic = sanitizeGuidedDiagnostic(warning);
-    yield* locked.gen(function* () {
+    yield* dependencies.commitView(record, () => {
       if (isTerminalRunState(record.view.state) || record.view.state === "stopping") return;
-      record.view = { ...record.view, ...recordRunWarning(record, record.view.sessionEvents, "system", diagnostic, now) };
-      yield* publish;
+      record.warningLocked(diagnostic, now);
     });
   });
 
@@ -116,7 +115,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
       if (!process) return yield* Errors.SubagentProcessError.make({ operation: "reply to", message: `Subagent ${id} has no active process.` });
       admitTurnInput(record);
       record.replyPendingRequestId = question.requestId;
-      record.view = { ...record.view, state: "running", question: undefined };
+      record.activityLocked({ state: "running", question: undefined });
       yield* publish;
       return { delivery: "answered" as const, record, process, question, reply: answer };
     });
@@ -168,7 +167,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
           if (record.replyPendingRequestId !== requestId) return;
           record.replyPendingRequestId = undefined;
           if (!questionClosed && record.view.state === "running" && record.view.question === undefined) {
-            record.view = { ...record.view, state: "waiting_for_parent", question };
+            record.activityLocked({ state: "waiting_for_parent", question });
             yield* publish;
           }
         });
@@ -240,7 +239,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
             if (record.view.state !== "running" && record.view.state !== "waiting_for_parent")
               return yield* Errors.invalidRequest("interrupt_outcome_uncertain", `Subagent ${id} stopped before interruption completed.`);
             if (record.pauseOutcome === pauseOutcome) record.pauseOutcome = undefined;
-            const view = commitRunPauseLocked(record, now);
+            const view = record.pauseLocked(now);
             handOnTakenByLocked(record.view.id);
             yield* publish;
             return view;
@@ -281,11 +280,8 @@ export function controlOperations(dependencies: RunControlDependencies) {
             recoverCleanup: selected.cleanupState.phase === "quarantined" || selected.cleanupState.phase === "verifying",
           };
         if (selected.view.state === "stopping") return { record: selected, cleanupRequired: true as const };
-        selected.stoppedByParent = true;
+        selected.stopLocked();
         handOnTakenByLocked(selected.view.id);
-        beginCleanup(selected);
-        clearRunActivity(selected);
-        selected.view = { ...selected.view, state: "stopping", question: undefined, currentTool: undefined };
         selected.process?.cancelPending(Errors.SubagentProcessError.make({ operation: "stop", message: `Subagent ${id} was stopped.` }));
         yield* publish;
         return { record: selected, cleanupRequired: true as const };

@@ -64,11 +64,7 @@ function settingsDocument(
   latestGlobalDocument: JsonObject,
   editedKeys: readonly SettingKey[],
 ): JsonObject {
-  const document = withoutKnownSettings(latestGlobalDocument);
-  for (const key of CODE_PREVIEW_SETTING_KEYS) {
-    const value = latestGlobalDocument[key];
-    if (value !== undefined) document[key] = value;
-  }
+  const document = { ...latestGlobalDocument };
   for (const key of editedKeys) {
     const value = settings[key];
     if (Equal.equals(value, context.baseline[key]) && Equal.equals(value, context.globalBaseline[key])) delete document[key];
@@ -112,7 +108,7 @@ export class CodePreviewSettingsService extends Context.Service<CodePreviewSetti
         const files = yield* Effect.all(
           {
             global: readFile(path.join(agentDir, "settings.json")),
-            project: options.projectTrusted ? readFile(path.join(options.projectCwd, ".pi", "settings.json")) : Effect.void,
+            project: options.projectTrusted === true ? readFile(path.join(options.projectCwd, ".pi", "settings.json")) : Effect.void,
             flat: readFile(flatSettingsPath),
           },
           { concurrency: "unbounded" },

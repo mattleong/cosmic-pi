@@ -104,8 +104,6 @@ export function taskMonitor({ processes, withLock, logBufferBytes, enforceBudget
           withLock(
             Effect.gen(function* () {
               Deferred.doneUnsafe(record.handleReady, Effect.fail(spawnError));
-              // The start that is waiting for this task reports the failure.
-              record.claimNotice();
               const endedAt = yield* Clock.currentTimeMillis;
               settle(record, { ...record.snapshot, state: "failed", endedAt, error: spawnError.message });
             }),

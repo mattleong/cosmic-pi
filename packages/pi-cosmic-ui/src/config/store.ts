@@ -65,14 +65,14 @@ const noAfterCommit: CosmicUiConfigAfterCommit = () => Effect.void;
 
 const modifyFooterConfig = Effect.fn("pi-cosmic-ui.config.modify-footer")(function* (
   fresh: ResolvedCosmicUiConfig,
-  update: (footer: JsonObject) => JsonObject,
+  update: (footer: JsonObject, fallback: JsonObject | undefined) => JsonObject,
   afterCommit: CosmicUiConfigAfterCommit,
 ) {
   return yield* commitPreferredScope(
     store,
     fresh,
-    (raw) => {
-      const footer = update(isJsonObject(raw.footer) ? raw.footer : {});
+    (raw, fallback) => {
+      const footer = update(isJsonObject(raw.footer) ? raw.footer : {}, fallback);
       return Rec.isEmptyRecord(footer) ? Rec.filter(raw, (_value, key) => key !== "footer") : { ...raw, footer };
     },
     afterCommit,
@@ -107,14 +107,11 @@ export const setFooterVisibility = Effect.fn("pi-cosmic-ui.config.set-visibility
   projectTrusted: boolean = false,
   afterCommit: CosmicUiConfigAfterCommit = noAfterCommit,
 ) {
-  const fresh = yield* resolveConfig(cwd, agentDir, projectTrusted);
-  // A project document's list replaces the global one, so an empty list there still matters
-  // while the global document hides something.
-  const inherited = fresh.configPath === fresh.projectConfigPath ? (yield* resolveConfig(cwd, agentDir, false)).footer.hidden : DEFAULT_CONFIG.footer.hidden;
   return yield* modifyFooterConfig(
-    fresh,
-    (footer) => {
-      const hidden = new Set(decodeStrings(footer.hidden) ?? fresh.footer.hidden);
+    yield* resolveConfig(cwd, agentDir, projectTrusted),
+    (footer, fallback) => {
+      const inherited = decodeConfig(fallback ?? {}).footer?.hidden ?? DEFAULT_CONFIG.footer.hidden;
+      const hidden = new Set(decodeStrings(footer.hidden) ?? inherited);
       if (visible) hidden.delete(id);
       else hidden.add(id);
       // Nothing hidden and nothing to override: leave the key out rather than save `[]`.

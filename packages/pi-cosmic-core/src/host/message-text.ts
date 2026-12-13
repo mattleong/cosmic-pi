@@ -3,11 +3,9 @@ import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { findOrUndefined } from "../array.ts";
 import { clipProse } from "../display.ts";
 import { decodeUnknownOrUndefined } from "../schema/decode.ts";
 import { sanitizeTerminalLine } from "../security.ts";
-import { codeUnitAt, indexOfFrom } from "../text-scan.ts";
 
 export const MESSAGE_TEXT_LIMIT = 240;
 
@@ -50,8 +48,8 @@ function tidy(line: string): string {
 const firstSanitizedLine = (text: string): string | undefined => {
   let start = 0;
   for (;;) {
-    const newline = indexOfFrom(text, "\n", start);
-    const end = newline === -1 ? text.length : newline > start && codeUnitAt(text, newline - 1) === 0x0d ? newline - 1 : newline;
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 ? text.length : newline > start && text.charCodeAt(newline - 1) === 0x0d ? newline - 1 : newline;
     const line = sanitizeTerminalLine(Fn.pipe(text, Str.slice(start, end)));
     if (line !== "") return line;
     if (newline === -1) return undefined;
@@ -142,8 +140,7 @@ function failureFromFirstLine(message: string, fallback: string, limit = MESSAGE
   const status = STATUS.exec(line)?.[1];
   const code = status === undefined ? undefined : Number(status);
   const phrase =
-    findOrUndefined(PHRASE_FAILURES, ([pattern]) => pattern.test(line))?.[1] ??
-    (code === undefined ? undefined : findOrUndefined(STATUS_FAILURES, ([matches]) => matches(code))?.[1]);
+    PHRASE_FAILURES.find(([pattern]) => pattern.test(line))?.[1] ?? (code === undefined ? undefined : STATUS_FAILURES.find(([matches]) => matches(code))?.[1]);
   if (phrase === undefined) return clippedMessage(message, fallback, limit);
   const shownCode = code !== undefined && phrase !== "Too long for the model's context";
   return clipProse(`${phrase}${shownCode ? ` (${code})` : ""}`, limit);

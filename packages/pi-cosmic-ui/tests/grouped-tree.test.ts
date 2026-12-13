@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { activitySectionId, groupedActivitySource, groupedActivityTree, type GroupedActivityRow } from "../src/activity/grouped-tree.ts";
 import type { ActivityRow } from "../src/activity/model.ts";
 import { activityRow, memberRow, withStatus } from "./support/activity.ts";
 
 const checklist = { hideHistory: true } as const;
-const entryOf = (tree: readonly GroupedActivityRow[], row: ActivityRow) => findOrUndefined(tree, (entry) => entry.id === row.key);
+const entryOf = (tree: readonly GroupedActivityRow[], row: ActivityRow) => tree.find((entry) => entry.id === row.key);
 const sources = (tree: readonly GroupedActivityRow[]) =>
   Arr.flatMap(tree, (entry) => {
     const source = groupedActivitySource(entry);
@@ -64,7 +63,7 @@ describe("grouped activity projection", () => {
     expect(entryOf(tree, answered)).toBeUndefined();
     expect(entryOf(tree, cancelled)).toBeUndefined();
     expect(entryOf(tree, failed)).toMatchObject({ section: "attention", history: true });
-    expect(findOrUndefined(tree, (entry) => entry.id === activitySectionId("attention"))?.summary).toMatchObject({ items: 2, attention: { failed: 1 } });
+    expect(tree.find((entry) => entry.id === activitySectionId("attention"))?.summary).toMatchObject({ items: 2, attention: { failed: 1 } });
     expect(entryOf(tree, waiting)).toBeDefined();
     expect(entryOf(tree, owned)).toBeDefined();
     expect(Arr.some(tree, (entry) => entry.id === activitySectionId("tasks"))).toBe(false);

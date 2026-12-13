@@ -1,7 +1,6 @@
 import { expect, layer } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -13,8 +12,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
+import * as TestClock from "effect/testing/TestClock";
 import { AgentDirectory, currentProcessIdentity, nodeFilePlatformLayer, runBoundedProcessNode } from "pi-cosmic-core";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { reusedProcessIdentity } from "pi-cosmic-core/testing";
 import { sessionRecord, SessionRecordFromJson, SocketOwnerFromJson, socketOwner, type SessionRecord, type SessionRecordInput } from "../src/registry/schema.ts";
 import { FALLBACK_NAMESPACE_PREFIX, IntercomRegistry, MAX_SOCKET_PATH_BYTES, OwnerLiveness } from "../src/registry/store.ts";
@@ -76,41 +75,6 @@ const registryHarness = (options: { readonly longAgentDirectory?: boolean } = {}
 
 const encodeOwner = (instance: string, pid: number, started: string | undefined) =>
   Schema.encodeEffect(SocketOwnerFromJson)(socketOwner(instance, pid, started));
-
-/**
- * A clock that stands still until told to move. A sleep, such as a probe's timeout, ends only once the clock is moved past its end, so no real delay can expire
- * one early.
- */
-const manualClock = (live: Clock.Clock) => {
-  let now = live.currentTimeMillisUnsafe();
-  const sleepers = new Set<{ readonly until: number; readonly wake: () => void }>();
-  const nanos = () => BigInt(now) * 1_000_000n;
-  const clock: Clock.Clock = {
-    currentTimeMillisUnsafe: () => now,
-    currentTimeMillis: Effect.sync(() => now),
-    currentTimeNanosUnsafe: nanos,
-    currentTimeNanos: Effect.sync(nanos),
-    monotonicTimeNanosUnsafe: nanos,
-    monotonicTimeNanos: Effect.sync(nanos),
-    sleep: (duration) =>
-      Effect.callback<void>((resume) => {
-        const sleeper = { until: now + Duration.toMillis(duration), wake: () => resume(Effect.void) };
-        sleepers.add(sleeper);
-        return Effect.sync(() => void sleepers.delete(sleeper));
-      }),
-  };
-  return {
-    clock,
-    advance: (millis: number) => {
-      now += millis;
-      for (const sleeper of sleepers)
-        if (sleeper.until <= now) {
-          sleepers.delete(sleeper);
-          sleeper.wake();
-        }
-    },
-  };
-};
 
 /** Makes a path look untouched since 1970. */
 const ancient = (fs: FileSystem.FileSystem, path: string) => fs.utimes(path, 1, 1);
@@ -269,6 +233,25 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
     }),
   );
 
+  it.effect("retains a dead registration's tombstone until socket cleanup succeeds", () =>
+    Effect.gen(function* () {
+      const h = yield* registryHarness();
+      const record = h.record("1");
+      yield* h.registry.write(record);
+      // A directory must never be unlinked as a socket.
+      yield* h.fs.makeDirectory(record.socket, { recursive: true });
+      const sweep = h.registry.sweep().pipe(Effect.provideService(OwnerLiveness, () => Effect.succeed("dead")));
+      yield* sweep;
+      expect(yield* h.fs.exists(record.socket)).toBe(true);
+      expect((yield* h.registry.list()).records).toEqual([]);
+      yield* h.fs.remove(record.socket, { recursive: true });
+      yield* h.fs.writeFileString(record.socket, "stale socket");
+      yield* sweep;
+      expect(yield* h.fs.exists(record.socket)).toBe(false);
+      expect(yield* h.fs.readDirectory(h.sessions)).toEqual([]);
+    }),
+  );
+
   it.effect("removes undecodable records only on evidence they are abandoned", () =>
     Effect.gen(function* () {
       const h = yield* registryHarness();
@@ -359,7 +342,10 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       yield* h.fs.makeDirectory(h.sockets, { recursive: true });
       const records = Arr.map(["1", "2", "3"], (seed) => h.record(seed));
       const listeners = yield* Effect.forEach(records, (record) => Effect.andThen(h.registry.write(record), hangingListener(record.socket)));
-      const time = manualClock(yield* Clock.Clock);
+      // Simulate a wall-clock jump while the connections are blocked, before any deadline timer fires.
+      let now = 0;
+      const timers = yield* TestClock.make();
+      const clock: Clock.Clock = { ...timers, currentTimeMillis: Effect.sync(() => now) };
       let asked = 0;
       const sweep = yield* h.registry.sweep().pipe(
         Effect.provideService(OwnerLiveness, () =>
@@ -368,13 +354,14 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
             return "dead";
           }),
         ),
-        Effect.provideService(Clock.Clock, time.clock),
+        Effect.provideService(Clock.Clock, clock),
         Effect.forkScoped,
       );
       yield* Effect.forEach(listeners, (listener) => listener.arrived(1));
 
       // Every probe is in flight when the budget runs out; then each fails at once.
-      time.advance(2_000);
+      now = 2_000;
+      yield* timers.adjust(2_000);
       for (const listener of listeners) listener.drop();
       const swept = yield* Fiber.join(sweep);
 
@@ -429,9 +416,27 @@ layer(nodeFilePlatformLayer, { excludeTestServices: true })("intercom registry",
       expect(yield* h.fs.readDirectory(target)).toEqual(["owner.json"]);
       expect(yield* h.fs.exists(unrelated)).toBe(true);
       const remaining = yield* h.fs.readDirectory(h.namespace);
-      const claimed = findOrUndefined(remaining, (name) => Fn.pipe(name, Str.startsWith(`${h.paths.basename(cluttered)}.`)));
+      const claimed = remaining.find((name) => Fn.pipe(name, Str.startsWith(`${h.paths.basename(cluttered)}.`)));
       expect(claimed).toBeDefined();
       expect(Arr.sort(yield* h.fs.readDirectory(h.paths.join(h.namespace, claimed ?? "")), Order.String)).toEqual(["intercom.sock", "notes.txt", "owner.json"]);
+    }),
+  );
+
+  it.effect.each(["claimed", "unclaimed"] as const)("keeps a %s socket directory whose owner changed during the liveness probe", (state) =>
+    Effect.gen(function* () {
+      const h = yield* registryHarness();
+      const instance = hex("1", 16);
+      const directory = h.paths.join(h.namespace, state === "claimed" ? `${instance}.${hex("0", 8)}.tombstone` : instance);
+      const path = h.paths.join(directory, "owner.json");
+      yield* h.fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+      yield* h.fs.writeFileString(path, yield* encodeOwner(instance, 123, "old"));
+      yield* h.fs.chmod(path, 0o600);
+      const current = yield* encodeOwner(instance, 456, "new");
+      const swept = yield* h.registry
+        .sweep()
+        .pipe(Effect.provideService(OwnerLiveness, () => h.fs.writeFileString(path, current).pipe(Effect.orDie, Effect.as("dead" as const))));
+      expect(swept.socketDirectories).toBe(0);
+      expect(yield* h.fs.readFileString(path)).toBe(current);
     }),
   );
 

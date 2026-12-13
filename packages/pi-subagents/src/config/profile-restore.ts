@@ -1,9 +1,6 @@
 import type { JsonObject } from "pi-cosmic-core";
 import * as Arr from "effect/Array";
-import * as Fn from "effect/Function";
-import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
-import * as Rec from "effect/Record";
 import { type DeclaredProfileRoute, type ProfileCandidate } from "../profiles/model.ts";
 import { decodeDeclaredProfileRoute } from "./schema.ts";
 
@@ -30,19 +27,11 @@ export const routeJson = (route: DeclaredProfileRoute): JsonObject[string] => {
 
 export const isRecord = (value: JsonObject[string] | undefined): value is JsonObject => Predicate.isObject(value);
 
-export const stableJson = (value: JsonObject[string] | undefined): string => {
-  if (Arr.isArray(value))
-    return `[${Fn.pipe(
-      value,
-      Arr.map((item) => stableJson(item)),
-      Arr.join(","),
-    )}]`;
-  if (isRecord(value))
-    return `{${Fn.pipe(
-      Rec.toEntries(value),
-      Arr.sortWith(([key]) => key, Order.String),
-      Arr.map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`),
-      Arr.join(","),
-    )}}`;
-  return JSON.stringify(value);
+// Compare editable JSON without sorting or hashing mutable drafts. Object order is not a change; route order is.
+export const sameJson = (left: JsonObject[string] | undefined, right: JsonObject[string] | undefined): boolean => {
+  if (left === right) return true;
+  if (Array.isArray(left)) return Array.isArray(right) && left.length === right.length && left.every((value, index) => sameJson(value, right[index]));
+  if (!isRecord(left) || !isRecord(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]));
 };

@@ -101,7 +101,6 @@ export function createToolPresentationHarness<TArgs, TDetails, TState = EmptyRec
   let args: TArgs | undefined;
   let call: Component | undefined;
   let result: Component | undefined;
-  let callMounted = false;
   let resultValue: AgentToolResult<TDetails> | undefined;
   const contextFor = (current: TArgs, lastComponent: Component | undefined): ToolRenderContext<TState | EmptyRecord, TArgs> => ({
     ...fields,
@@ -123,7 +122,7 @@ export function createToolPresentationHarness<TArgs, TDetails, TState = EmptyRec
   };
   const update = () => {
     if (args === undefined) return;
-    if (callMounted) renderCall(args);
+    renderCall(args);
     renderResult(args);
   };
   function invalidate() {
@@ -141,7 +140,6 @@ export function createToolPresentationHarness<TArgs, TDetails, TState = EmptyRec
       merge(overrides);
       args = nextArgs;
       fields = { ...fields, lastComponent: call };
-      callMounted = true;
       update();
       return call;
     },

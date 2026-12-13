@@ -6,7 +6,6 @@ import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import type { AskUserOutcome } from "../src/questionnaire/model.ts";
 import { SCRIPTED_AWAIT_REFUSAL } from "../src/tools/ask-user-async.ts";
 import { withoutRelayMarker } from "./support/extension.ts";
@@ -20,7 +19,7 @@ const decodeScripted = Schema.decodeUnknownSync(Schema.Struct({ requestId: Schem
 const decodeInstalled = Schema.decodeUnknownSync(Schema.Struct({ reached: Schema.Boolean, refusal: Schema.String, status: Schema.String }));
 const literal = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const output = (text: string) => {
-  const line = findOrUndefined(Str.split(text, "\n"), Str.startsWith("WORKFLOW_RESULT "));
+  const line = Str.split(text, "\n").find(Str.startsWith("WORKFLOW_RESULT "));
   expect(line, text).toBeDefined();
   return decodeOutput(Fn.pipe(line!, Str.slice("WORKFLOW_RESULT ".length)));
 };

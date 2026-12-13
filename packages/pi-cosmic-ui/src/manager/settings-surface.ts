@@ -16,7 +16,6 @@ import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Filter from "effect/Filter";
 import * as Predicate from "effect/Predicate";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Str from "effect/String";
 import type { SettingsOptionDescriptor } from "pi-cosmic-core";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
@@ -104,7 +103,7 @@ const withClippedValueMarker = (theme: SettingsListTheme, items: ReadonlyArray<S
     // pi-tui closes a clipped value with a style reset, which never belongs to the value itself.
     const shown = Fn.pipe(text, Str.endsWith(STYLE_RESET)) ? Fn.pipe(text, Str.slice(0, -STYLE_RESET.length)) : text;
     if (shown.length <= 1 || Arr.some(items, (item) => item.currentValue === shown)) return theme.value(text, selected);
-    const full = findOrUndefined(items, (item) => Fn.pipe(item.currentValue, Str.startsWith(shown)));
+    const full = items.find((item) => Fn.pipe(item.currentValue, Str.startsWith(shown)));
     if (!full) return theme.value(text, selected);
     const clipped = clipAtFact(full.currentValue, visibleWidth(shown)) ?? `${Fn.pipe(shown, Str.slice(0, -1))}…`;
     return theme.value(clipped, selected);
@@ -354,7 +353,7 @@ export const createSettingsGroupSubmenu = (options: SettingsGroupSubmenuOptions)
     if (!fresh) return;
     const focus = Adapter.settingsListFocus(list);
     const next = Arr.map(fresh, (row) => {
-      const shown = findOrUndefined(rows, (candidate) => candidate.id === row.id);
+      const shown = rows.find((candidate) => candidate.id === row.id);
       return shown ? refreshRow(shown, row, pending.has(row.id), listTheme) : withChoiceList({ ...row }, listTheme);
     });
     rows.splice(0, rows.length, ...next);

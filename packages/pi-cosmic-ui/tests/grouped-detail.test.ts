@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { activityActionKeys } from "../src/activity/action-keys.ts";
 import { groupedDetail, type ActivityDetailBlock } from "../src/activity/grouped-detail.ts";
 import { groupedActivityTree } from "../src/activity/grouped-tree.ts";
@@ -17,7 +16,7 @@ const blockText = (block: ActivityDetailBlock): string =>
 
 const detailText = (row: ReturnType<typeof activityRow>, technical: boolean, focused: boolean, loaded?: Parameters<typeof groupedDetail>[0]["loaded"]) => {
   const blocks = groupedDetail({
-    selected: findOrUndefined(groupedActivityTree([row]), (entry) => entry.type === "member"),
+    selected: groupedActivityTree([row]).find((entry) => entry.type === "member"),
     theme: plainTheme,
     focused,
     now: undefined,

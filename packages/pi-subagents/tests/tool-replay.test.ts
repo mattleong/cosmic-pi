@@ -14,7 +14,6 @@ import { nodePath } from "./support/node-builtins.ts";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const output: AgentToolResult<unknown> = { content: [{ type: "text", text: "COMPLETE_OUTPUT recovery /tmp/evidence.txt" }], details: undefined };
 const ARCHIVE_PATH = "/agent/subagents/reports/session-1/agent-1-1-replay.md";
@@ -121,7 +120,7 @@ describe("subagent tool history replay", () => {
     for (const { sample, row } of drawn) expect(frames(row, sample)).toEqual(first.get(sample));
     for (const { sample, row } of retired) {
       const raw = frames(row, sample);
-      expect(raw).toEqual(findOrUndefined(drawn, (entry) => entry.sample === sample)?.cold);
+      expect(raw).toEqual(drawn.find((entry) => entry.sample === sample)?.cold);
       expectEvidence(raw, sample);
     }
   });

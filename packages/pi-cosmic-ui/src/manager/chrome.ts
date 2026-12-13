@@ -3,7 +3,6 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import { lastIndexOfFrom } from "pi-cosmic-core/text-scan";
 
 const BRAILLE_SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
 const STARTING_SPINNER_FRAMES = ["◌", "◔", "◑", "◕"] as const;
@@ -169,7 +168,7 @@ const STRANDED_SEPARATORS = [" ·", " →"] as const;
 
 // A cut at a word boundary leaves no space before the ellipsis: `Approve…`, not `Approve …`.
 const closeUpMarker = (clipped: string, marker: string): string => {
-  const at = lastIndexOfFrom(clipped, marker, clipped.length);
+  const at = clipped.lastIndexOf(marker, clipped.length);
   if (at <= 0) return clipped;
   let head = Fn.pipe(clipped, Str.slice(0, at));
   let reset = false;

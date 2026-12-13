@@ -26,8 +26,8 @@ Every assignment has a monotonic, never-reused epoch and a `preparing`/`issuing`
 
 - A settlement received while `controls.start` is in flight is held in one slot and replayed only after start confirmation, or correlated `run_started` evidence after an uncertain result. A start request that fails after that evidence already completed the assignment returns the completed run, since the report proves its task was issued.
 - A definite resume-start failure fails the resumed assignment with its error and closes the run's backend; earlier reports stay with their completion generations. Outcome uncertainty keeps the new assignment with a system warning.
-- Confirmation, uncertainty, and reconciliation share one predicate under the run lock: the attempt token matches, the assignment is still issuing, and the run is active. Late prompt replies cannot revive a stopped or failed run or create another report generation.
-- Activation drains `pendingRunSettled` under the run lock and replays it once the lock is released. `settlement.ts` owns this drain.
+- Confirmation, uncertainty, and reconciliation share one predicate under the run lock: the attempt token matches, the assignment is still issuing, and the run is active. Confirmation only promotes a still-starting run: a question or a pause observed before the reply stands. Failure cleanup checks the original assignment and backend scope, so a late failure cannot close a resumed assignment.
+- Activation takes the buffered settlement under the run lock and replays it outside the lock. The buffer includes the backend’s freshness check: a new turn started by guidance invalidates the old report even before the first prompt response arrives.
 
 ## Close-on-report lifetime and root shutdown
 
@@ -35,7 +35,7 @@ Every assignment has a monotonic, never-reused epoch and a `preparing`/`issuing`
 - Completion payloads and exclusive await claims survive process cleanup.
 - `agent_send` answers or steers active assignments, and from an ancestor may [resume](#resume-by-ancestors) a paused or finished local Pi run, as does the user's Activity resume action. Local Pi supports paused in-place resume and respawn of completed, failed, and stopped sessions. Each resume is a new epoch with session-owned admission.
 - Natural completion or failure closes only that run's backend scope; descendants stay attached to their original run nodes. Cleanup interrupts the run's proxy waits and joins finalizers that release their completion claims, so descendant reports reach a surviving ancestor or the root.
-- Explicit stop marks the subtree against new admission and closes it leaf-first. Root shutdown, replacement, tree navigation, and reload close all children leaf-first, detach confirmed pool members, then release each safely releasable final lease.
+- Explicit stop claims the subtree, including terminal members, against new starts and resumes. It closes the tree leaf-first and releases its claim only when the traversal exits. Overlapping stops each hold their own claim. Root shutdown, replacement, tree navigation, and reload close all children leaf-first, detach confirmed pool members, then release each safely releasable final lease.
 - Local Pi run directories, transcripts included, stay until eviction or runtime end, so a stopped run's `Session:` link keeps working. A paused, completed, failed, or stopped run can resume until its state is reclaimed ([resume admission](routing.md#resume-admission)).
 - Graceful shutdown is not crash recovery: parent death after `spawn-started` leaves a manual-recovery lock.
 
@@ -43,7 +43,7 @@ Every assignment has a monotonic, never-reused epoch and a `preparing`/`issuing`
 
 ### Projection
 
-The service stores every committed run mutation as one immutable `{ revision, runs }` snapshot in a `SubscriptionRef` while holding the run lock, then invokes the best-effort host publisher. List and rendering read the snapshot without the lock. Await captures its revision in the same locked check, then waits for a strictly newer revision; every wake rechecks authoritative state.
+The registry publishes a visible change as one immutable `{ revision, runs, sessionUsage }` snapshot in a `SubscriptionRef` while holding the run lock, then invokes the best-effort host publisher. A delivered agent message records the recipient’s history, the sender’s history and any arrival watches together. Rendering reads the published projection without the lock; agent listing and reading use the same frozen snapshots under the lock. Await captures its revision in the same locked check, then waits for a strictly newer revision; every wake rechecks authoritative state.
 
 The root TUI installs one read-only widget above the editor from the same projection.
 

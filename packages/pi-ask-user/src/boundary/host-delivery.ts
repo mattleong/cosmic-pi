@@ -66,6 +66,8 @@ export const hostAsyncDelivery =
       try: () => {
         if (!isCurrent()) return false;
         pi.appendEntry(ASYNC_RECEIPT_TYPE, { version: 1, generation, deliveryId: snapshot.deliveryId });
+        // Writing a receipt can synchronously retire the host.
+        if (!isCurrent()) return false;
         pi.sendMessage(
           {
             customType: ASYNC_MESSAGE_TYPE,

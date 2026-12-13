@@ -9,12 +9,12 @@ import { AskUserService } from "../../src/questionnaire/service.ts";
 
 export const acquireService = (...args: Parameters<typeof AskUserService.layer>) =>
   Effect.gen(function* () {
-    const context = yield* Layer.buildWithScope(AskUserService.layer(...args), yield* Effect.scope);
+    const context = yield* Layer.build(AskUserService.layer(...args));
     return Context.get(context, AskUserService);
   });
 
 /** Forks `effect` and runs it to its first suspension before returning the fiber. */
-export const forkNow = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.forkChild(effect, { startImmediately: true });
+export const forkNow = Effect.forkChild({ startImmediately: true });
 
 export const defaultQuestion: AskUserChoiceQuestion = {
   key: "choice",

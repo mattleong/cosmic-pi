@@ -19,47 +19,38 @@ export interface CodePreviewReplay {
 
 export function registerCodePreviewReplay(pi: ExtensionAPI, options: CodePreviewReplayOptions): CodePreviewReplay {
   const names = new Set(options.tools);
-  const staged = new Map<string, ToolRenderers>();
-  const selected = new Map<string, ToolRenderers>();
-  // The live rows' renderers, which a surface drawing another conversation's calls looks up.
-  const stagedLive = new Map<string, ToolRenderers>();
-  const live = new Map<string, ToolRenderers>();
+  // Keep the live and retained renderers together: publication admits both against one source.
+  const rows = new Map<string, { retained: ToolRenderers; live: ToolRenderers }>();
   const gate = new RetainedRendererGate();
-  answerToolRendererLookups(pi.events, (name) => (gate.live && gate.ready ? live.get(name) : undefined));
+  answerToolRendererLookups(pi.events, (name) => (gate.live && gate.ready ? rows.get(name)?.live : undefined));
   pi.registerToolRenderer((name, next) => {
     const downstream = rendererFields(next());
     if (!gate.live || gate.ready || !names.has(name) || downstream) return downstream;
-    return retainedCodePreviewRenderers(name, undefined, gate, () => selected.get(name));
+    return retainedCodePreviewRenderers(name, undefined, gate, () => rows.get(name)?.retained);
   });
 
   const shell: typeof withCodePreviewShell = (tool, shellOptions) => {
     const wrapped = withCodePreviewShell(tool, shellOptions);
     if (gate.live && !gate.ready && names.has(tool.name)) {
       const replay = withCodePreviewShell(tool, { ...shellOptions, selfShell: true });
-      const renderers = rendererFields(defineTool(replay));
-      if (renderers) staged.set(tool.name, renderers);
-      const liveRenderers = rendererFields(defineTool(wrapped));
-      if (liveRenderers) stagedLive.set(tool.name, liveRenderers);
+      const retained = rendererFields(defineTool(replay));
+      const live = rendererFields(defineTool(wrapped));
+      if (retained && live) rows.set(tool.name, { retained, live });
     }
     return wrapped;
   };
   const retire = () => {
     gate.retire();
-    staged.clear();
-    selected.clear();
-    stagedLive.clear();
-    live.clear();
+    rows.clear();
   };
   return {
     shell,
     publish: () => {
       if (!gate.live || gate.ready) return;
       const host = invokeHostCallback(() => capturePreviewHostTools(pi, options.command), undefined);
-      const owns = (name: string) => host !== undefined && isSameExtensionSource(host.tools.get(name), host.previewSource);
-      for (const [name, renderers] of staged) if (owns(name)) selected.set(name, renderers);
-      for (const [name, renderers] of stagedLive) if (owns(name)) live.set(name, renderers);
-      staged.clear();
-      stagedLive.clear();
+      for (const name of rows.keys()) {
+        if (!host || !isSameExtensionSource(host.tools.get(name), host.previewSource)) rows.delete(name);
+      }
       gate.markReady();
     },
     finishStartup: () => {

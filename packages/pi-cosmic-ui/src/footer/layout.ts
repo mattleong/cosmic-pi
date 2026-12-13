@@ -5,7 +5,6 @@ import { clampPercent, formatTokens } from "pi-cosmic-core/display";
 import type { CosmicFooterTextContribution, CosmicFooterTheme } from "../protocol/protocol.ts";
 import { alignSides, ranked, contributionLine, renderContributionLine } from "./contributions.ts";
 import { contextConsumptionTone, progressBar } from "./meter.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 function contextUsageCandidates(
   usage: { contextWindow?: number; tokens?: number | null; percent?: number | null } | undefined,
@@ -49,7 +48,7 @@ export function renderModelContextLine(
   const contextBudget = leftRaw ? Math.max(1, width - leftWidth - 2) : width;
   const candidates = contextUsageCandidates(usage, theme, compact);
   const shortest = candidates.at(-1) ?? "";
-  const context = findOrUndefined(candidates, (candidate) => visibleWidth(candidate) <= contextBudget) ?? (visibleWidth(shortest) <= width ? shortest : "");
+  const context = candidates.find((candidate) => visibleWidth(candidate) <= contextBudget) ?? (visibleWidth(shortest) <= width ? shortest : "");
   const contextWidth = visibleWidth(context);
   const leftBudget = Math.max(0, width - contextWidth - (leftRaw ? 2 : 0));
   const left = modelIdentity.length ? renderContributionLine(modelIdentity, leftBudget, theme, compact) : "";

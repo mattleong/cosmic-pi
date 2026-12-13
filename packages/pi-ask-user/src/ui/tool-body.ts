@@ -2,7 +2,6 @@ import type { Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import * as Preview from "pi-tool-presentation";
@@ -40,7 +39,7 @@ export function stateLine(theme: Theme, states: readonly QuestionnaireState[], l
   const alternatives = list ? stateCounts(counted, counted.length < states.length) : stateWords(waiting ? "waiting" : "queued");
   return composeToolComponent((width) => {
     const room = width - (waiting || queued ? 2 : 0);
-    const text = findOrUndefined(alternatives, (entry) => visibleWidth(entry) <= room) ?? alternatives.at(-1);
+    const text = alternatives.find((entry) => visibleWidth(entry) <= room) ?? alternatives.at(-1);
     if (!text) return [];
     const label = Str.capitalize(text);
     const line = waiting ? toolStatusLine(theme, "waiting", label) : theme.fg("muted", queued ? `${SUITE_STATUS_GLYPHS.queued} ${label}` : label);

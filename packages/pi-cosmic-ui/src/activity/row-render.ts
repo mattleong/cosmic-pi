@@ -2,12 +2,10 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Str from "effect/String";
 import { clipToWidth } from "../manager/chrome.ts";
 import { managerTone } from "../manager/style.ts";
 import { paintFacts } from "../tool/presentation.ts";
-
 import type { GroupedActivityRow } from "./grouped-tree.ts";
 
 type Tone = Parameters<Theme["fg"]>[0];
@@ -136,7 +134,7 @@ const fitName = (row: ActivityRowVisual, omitted: string, suffixes: readonly str
       return { title: title, suffix, activity: clipToWidth(row.activity, activityRoom(used)) };
     }
   }
-  const whole = findOrUndefined(suffixes, fits);
+  const whole = suffixes.find(fits);
   if (whole !== undefined) return { title: title, suffix: whole };
   const titleRoom = room - nameWidth("", omitted, narrowest);
   const floor = Math.min(TITLE_FLOOR, visibleWidth(title));
@@ -207,7 +205,7 @@ export function renderActivityRowLines(
   // Beneath the row its own children's branch continues from the glyph column.
   const below = padTo(`${continuationGuide(continuations, levels)}${children && expanded ? "│" : ""}`, prefixWidth);
   const identityRoom = Math.max(1, width - prefixWidth);
-  const identity = findOrUndefined(suffixes, (suffix) => visibleWidth(suffix) <= identityRoom) ?? clipToWidth(narrowest, identityRoom);
+  const identity = suffixes.find((suffix) => visibleWidth(suffix) <= identityRoom) ?? clipToWidth(narrowest, identityRoom);
   const quiet = focusedStyle ? focusedStyle(identity) : facts(identity);
   return [withStatus(title), `${paint("dim", below)}${quiet}`];
 }

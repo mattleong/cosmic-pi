@@ -18,7 +18,6 @@ import { retainActivity, type ActivityAction, type ActivityRow } from "./model.t
 import { detachActivityItem } from "./detach.ts";
 import { ACTIVITY_LIMITS } from "./limits.ts";
 import { SPINNER_FRAME_MS } from "../manager/chrome.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 export class ActivityError extends Schema.TaggedError<ActivityError, { readonly brand: unique symbol }>()("ActivityError", {
   reason: Schema.Literals(["invalid", "stale", "failed"]),
@@ -54,7 +53,7 @@ export interface ActivityServiceContract {
   readonly invoke: (request: ActivityActionRequest) => Effect.Effect<void, ActivityError>;
   readonly detail: (request: ActivityDetailRequest) => Effect.Effect<ActivityDetail, ActivityError>;
 }
-type ActivityViewSnapshot = Readonly<{ rows: readonly ActivityRow[]; starting: number }>;
+type ActivityViewSnapshot = Readonly<{ rows: readonly ActivityRow[]; starting: number; closed: boolean }>;
 export interface ActivityServiceOptions {
   readonly publish: (rows: readonly ActivityRow[], starting: number) => void;
   readonly changed?: () => void;
@@ -150,16 +149,21 @@ const admit = Effect.fnUntraced(function* (old: State, event: ActivityEnvelope) 
 });
 const startingWork = (item: ActivityItem) => item.kind === "agent" && item.status === "pending";
 const currentRow = (rows: readonly ActivityRow[], request: ActivityDetailRequest) =>
-  findOrUndefined(rows, (row) => row.key === request.key && !row.retained && row.generation === request.generation && row.revision === request.revision);
+  rows.find((row) => row.key === request.key && !row.retained && row.generation === request.generation && row.revision === request.revision);
 export class ActivityService extends Context.Service<ActivityService, ActivityServiceContract>()("pi-cosmic-ui/activity/service/ActivityService") {
   static make = Effect.fn("ActivityService.make")(function* (options: ActivityServiceOptions) {
     const state = yield* frozenProjection<State, ActivityViewSnapshot>(
       { closed: false, serial: 0, providers: new Map(), retired: new Set(), rows: [] },
       (value) => ({
         rows: value.rows,
+        closed: value.closed,
         starting: Arr.reduce([...value.providers.values()], 0, (count, provider) => count + (provider.starting || Arr.countBy(provider.items, startingWork))),
       }),
-      (view) => options.publish(view.rows, view.starting),
+      (view) => {
+        // A detached host cannot veto revocation by failing its final repaint.
+        if (view.closed) invokeBestEffort(() => options.publish(view.rows, view.starting));
+        else options.publish(view.rows, view.starting);
+      },
     ).pipe(Effect.mapError(failed));
     const changed = bestEffort(() => options.changed?.());
     const withdraw = (event: ActivityEnvelope) =>
@@ -237,7 +241,7 @@ export class ActivityService extends Context.Service<ActivityService, ActivitySe
             return [undefined, { ...old, closed: true, providers: new Map(), retired: new Set(), rows: [] }] as const;
           }),
         )
-        .pipe(Effect.ignore),
+        .pipe(Effect.orDie),
     );
     const service = { receive, invoke, detail } satisfies ActivityServiceContract;
     const connect = options.connect;

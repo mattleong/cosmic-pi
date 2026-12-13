@@ -1010,6 +1010,21 @@ describe("BackgroundTaskService", () => {
     });
   });
 
+  it.effect("records an unconfirmed timeout without logging the task's command", () => {
+    const captured = makeCapturedLogger();
+    const harness = serviceHarness({}, undefined, { failTermination: true });
+    return harness
+      .run(function* (service) {
+        const { id } = yield* service.start(taskInput({ command: "private-command", timeoutSeconds: 1 }));
+        yield* TestClock.adjust("1 second");
+        expect((yield* service.status(id)).state).toBe("stopping");
+        expect(captured.entries).not.toHaveLength(0);
+        expect(captured.entries.join(" ")).not.toContain("private-command");
+        harness.control().complete();
+      })
+      .pipe(Effect.provide(captured.layer));
+  });
+
   it.effect("logs a warning when shutdown cannot confirm a task exited", () => {
     const captured = makeCapturedLogger();
     const harness = serviceHarness({}, () => {}, { failTermination: true });
@@ -1175,6 +1190,21 @@ describe("BackgroundTaskService exit notices", () => {
       expect((yield* service.stop(started.id)).snapshot.state).toBe("stopped");
       yield* watcher.finished(started.id);
       expect(harness.notices).toEqual([]);
+    });
+  });
+
+  it.effect("notifies when an admitted start was interrupted before its spawn failure", () => {
+    const spawnGate = Deferred.makeUnsafe<void>();
+    const watcher = finishWatcher();
+    const harness = serviceHarness({}, watcher.publish, { spawnGate, failSpawn: true });
+    return harness.run(function* (service) {
+      const starting = yield* service.start(taskInput({ notify: "failure" })).pipe(forkNow);
+      const [admitted] = yield* service.list("active");
+      if (!admitted) throw new Error("Start was not admitted");
+      yield* Fiber.interrupt(starting);
+      yield* Deferred.succeed(spawnGate, undefined);
+      yield* watcher.finished(admitted.id);
+      expect(noticeStates(harness.notices)).toEqual([[admitted.id, "failed"]]);
     });
   });
 

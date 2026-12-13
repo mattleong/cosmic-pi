@@ -52,13 +52,13 @@ describe("captured fleet control authority", () => {
   it.effect("rejects a reply when another question replaces it while admission waits", () =>
     Effect.gen(function* () {
       const { context, controls, deliveries, record, waiting } = yield* fixture;
-      record.view = { ...record.view, state: "waiting_for_parent", question: { requestId: "old-question", message: "Change directory A?" } };
+      record.activityLocked({ state: "waiting_for_parent", question: { requestId: "old-question", message: "Change directory A?" } });
       const expected = captureSubagentControlExpectation(snapshotRun(record));
       const pending = yield* context.withLock(
         Effect.gen(function* () {
           const replying = yield* controls.deliver(record.view.id, userMessage("Yes"), expected).pipe(Effect.flip, Effect.forkScoped);
           yield* Deferred.await(waiting);
-          record.view = { ...record.view, question: { requestId: "new-question", message: "Delete directory B?" } };
+          record.activityLocked({ question: { requestId: "new-question", message: "Delete directory B?" } });
           return replying;
         }),
       );

@@ -3,8 +3,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
-import * as Fn from "effect/Function";
-import * as Str from "effect/String";
 import * as Order from "effect/Order";
 import type { SafeFile } from "pi-cosmic-core";
 import * as Model from "../workspace/model.ts";
@@ -124,7 +122,12 @@ const collectRecord = Effect.fn("GitWorktreeRecovery.collectRecord")(function* (
   const names = yield* Process.workspaceIO("collect", () => fs.readdir(directory));
   if (Arr.some(names, editableTreeName)) return false;
   // Discard already deleted them; a repository that is gone has none left to delete.
-  yield* deleteWorkspaceRefs(record.repository, workspaceId).pipe(Effect.ignore);
+  yield* deleteWorkspaceRefs(record.repository, workspaceId).pipe(
+    Effect.catchIf(
+      (error) => !error.cleanupUnconfirmed,
+      (error) => Process.workspaceWarning("Workspace ref removal could not be verified.", error),
+    ),
+  );
   // Renaming first keeps a half-removed directory out of every listing.
   const retired = path.join(registry, `${COLLECTED_PREFIX}${workspaceId}`);
   yield* Store.commitRename("collect", directory, retired);
@@ -176,7 +179,7 @@ const collectWorkspaceRecords = Effect.fn("GitWorktreeRecovery.collectWorkspaceR
     trySource(record)(effect).pipe(
       Effect.map(Option.getOrElse(() => false)),
       Effect.catchTag("WorkspaceError", (error) =>
-        Effect.logWarning(`${failure}: ${error.message}`).pipe(Effect.annotateLogs("workspaceId", record.handle.workspaceId), Effect.as(false)),
+        Process.workspaceWarning(failure, error).pipe(Effect.annotateLogs("workspaceId", record.handle.workspaceId), Effect.as(false)),
       ),
     );
   for (const record of records) {
@@ -185,13 +188,15 @@ const collectWorkspaceRecords = Effect.fn("GitWorktreeRecovery.collectWorkspaceR
     if ((!creating && !Model.isFinishedWorkspace(record)) || owned.has(workspaceId)) continue;
     if (creating || (yield* hasEditableTree(registry, workspaceId).pipe(Effect.orElseSucceed(() => false)))) {
       const failure = creating ? "Abandoned workspace was not removed" : "Retained workspace trees were not removed";
-      yield* attempt(record, failure, collectTrees(session, record, beforeRemove));
+      if (!(yield* attempt(record, failure, collectTrees(session, record, beforeRemove)))) continue;
     }
     if (creating) continue;
     if (yield* attempt(record, "Workspace record was not collected", collectRecord(registry, workspaceId, now))) collected.push(workspaceId);
   }
   const names = yield* Process.workspaceIOIfPresent("collect", () => fs.readdir(registry));
-  for (const name of names ?? []) if (Fn.pipe(name, Str.startsWith(COLLECTED_PREFIX))) yield* removeCollected(path.join(registry, name));
+  for (const name of names ?? []) {
+    if (name.startsWith(COLLECTED_PREFIX) && Store.validWorkspaceId(name.slice(COLLECTED_PREFIX.length))) yield* removeCollected(path.join(registry, name));
+  }
   return collected;
 });
 

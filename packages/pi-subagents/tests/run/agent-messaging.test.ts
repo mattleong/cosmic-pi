@@ -29,7 +29,6 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const steerMessages = (control: FakeChildControl | undefined): ReadonlyArray<string> =>
   Arr.flatMap(control?.commands ?? [], (command) => (command.type === "prompt" && command.streamingBehavior === "steer" ? [command.message] : []));
@@ -55,6 +54,10 @@ describe("agent messaging", () => {
 
       const toSibling = yield* service.agentSend(asRun(alpha), beta.id, "Check the schema.");
       expect(toSibling).toMatchObject({ to: beta.id, disposition: "guided" });
+      for (const projection of projections) {
+        const count = (id: string) => projection.runs.find((run) => run.id === id)?.messageCount ?? 0;
+        expect(count(alpha.id)).toBe(count(beta.id));
+      }
       expect(steerMessages(fake.controls[1])).toEqual([stringContaining(alpha.id)]);
       expect(steerMessages(fake.controls[1])[0]).toContain("Check the schema.");
 
@@ -76,7 +79,7 @@ describe("agent messaging", () => {
 
       const listing = yield* service.agentList(asRun(child));
       expect(Arr.map(listing.agents, (agent) => agent.id)).toEqual(expect.arrayContaining([MAIN_AGENT_ID, alpha.id, beta.id, child.id]));
-      expect(findOrUndefined(listing.agents, (agent) => agent.self)?.id).toBe(child.id);
+      expect(listing.agents.find((agent) => agent.self)?.id).toBe(child.id);
     });
   });
 
@@ -119,10 +122,42 @@ describe("agent messaging", () => {
       yield* askParent(childControl, projections, "question-routed", undefined, child.id);
       yield* TestClock.adjust("200 millis");
       yield* yieldUntil(() => Arr.some(notifications, (notice) => notice.type === "question"));
-      expect(findOrUndefined(notifications, (notice) => notice.type === "question")).toMatchObject({ id: child.id });
+      expect(notifications.find((notice) => notice.type === "question")).toMatchObject({ id: child.id });
 
       expect(yield* service.agentSend(MAIN, child.id, "Use v2.")).toMatchObject({ disposition: "answered", run: { state: "running" } });
       expect(childControl.sentIpc("parent_reply", (reply) => reply.message === "Use v2.")).toBe(true);
+    });
+  });
+
+  it.effect("records a confirmed message resume even when the next assignment has already started", () => {
+    const { fake, projections, layer } = localServiceFixture();
+    return withService(layer, function* (service) {
+      const parent = yield* service.start(request({ nestingPolicy: nesting }));
+      const child = yield* service.startSessionOwnedFrom(parent.id, request({ nestingPolicy: nesting }));
+      const awaited = yield* service.startSessionOwnedFrom(child.id, request({ nestingPolicy: nesting }));
+      const control = fake.controls[1]!;
+      yield* service.interrupt(child.id);
+      const gate = yield* Deferred.make<void>();
+      control.gateNextSend("prompt", gate);
+      const text = "Check the lexer.";
+      const sending = yield* service.agentSend(asRun(parent), child.id, text).pipe(Effect.forkScoped);
+      yield* yieldUntil(() => promptMessages(control).some((message) => message.includes(text)));
+      control.offer({ type: "agent_start" });
+      yield* yieldUntil(() => latest(projections, child.id)?.state === "running");
+      yield* service.interrupt(child.id);
+      const next = yield* service.resume(child.id, "Now check the parser.");
+      const waiting = yield* service
+        .withAwaitTerminalObservations([awaited.id], "all_finished", undefined, (_runs, _questions, messages) => Effect.succeed(messages), child.id)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.succeed(gate, undefined);
+      const sent = yield* Fiber.join(sending);
+      expect(sent.disposition).toBe("resumed");
+      expect(sent.run).toBeUndefined();
+      expect(messageNotices(latest(projections, parent.id))).toEqual([{ direction: "out", peer: child.id, text }]);
+      expect(messageNotices(latest(projections, child.id))).toEqual([{ direction: "in", peer: parent.id, text }]);
+      expect(latest(projections, child.id)).toMatchObject({ state: "running", assignmentEpoch: next.assignmentEpoch, userGuidance: next.userGuidance });
+      yield* yieldUntil(() => waiting.pollUnsafe() !== undefined);
+      expect(yield* Fiber.join(waiting)).toMatchObject({ count: 1, arrivals: [{ from: parent.id, text }] });
     });
   });
 

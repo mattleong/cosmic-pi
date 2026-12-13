@@ -154,6 +154,15 @@ testLayer(Path.layer)("scoped config store", (test) => {
     }).pipe(Effect.provide(memory.layer));
   });
 
+  test.effect("a global commit stays global when the agent and untrusted project paths coincide", () => {
+    const memory = makeInMemoryDocuments(scopedDocuments);
+    return Effect.gen(function* () {
+      const current = yield* testStore.resolveConfig("/project", "/project/.pi", false);
+      const next = yield* commitPreferredScope(testStore, current, changed, () => Effect.void);
+      expect(next).toMatchObject({ projectConfigExists: false, project: {}, global: { fromProject: true, changed: true } });
+    }).pipe(Effect.provide(memory.layer));
+  });
+
   test.effect("a preferred-scope project commit overlays a readable global document", () => {
     const memory = makeInMemoryDocuments(scopedDocuments);
     return Effect.gen(function* () {

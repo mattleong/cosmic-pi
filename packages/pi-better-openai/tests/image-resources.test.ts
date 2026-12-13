@@ -76,28 +76,39 @@ describe("OpenAI image resources", () => {
     }).pipe(provideBuiltLayer(nodePlatformLayer)),
   );
 
-  it.effect("cancellation while closing a written image prevents publication", () =>
-    Effect.gen(function* () {
-      const { fs, path, root, directory } = yield* tempImages;
-      const closing = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const delayed = {
-        ...fs,
-        open: (...args: Parameters<typeof fs.open>) =>
-          fs
-            .open(...args)
-            .pipe(Effect.tap(() => Effect.addFinalizer(() => Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(release)))))),
-      } satisfies FileSystem.FileSystem;
-      const output = imageOutput({ fs: delayed, path, sharp: pngSharp });
-      const fiber = yield* output.persistImage(directory, root, bytes("image"), "png", "id").pipe(Effect.forkScoped);
-      yield* Deferred.await(closing);
-      const interruption = yield* Fiber.interrupt(fiber).pipe(Effect.forkScoped);
-      yield* Effect.yieldNow;
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(interruption);
-      expect(yield* fs.readDirectory(directory)).toEqual([]);
-    }).pipe(provideBuiltLayer(nodePlatformLayer)),
-  );
+  for (const phase of ["opening", "closing", "checking the closed file"]) {
+    it.effect(`cancellation while ${phase} cleans up without publishing`, () =>
+      Effect.gen(function* () {
+        const { fs, path, root, directory } = yield* tempImages;
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const pause = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)));
+        let closing = false;
+        const delayed = {
+          ...fs,
+          open: (...args: Parameters<typeof fs.open>) =>
+            fs.open(...args).pipe(
+              Effect.tap(() =>
+                phase === "opening"
+                  ? pause
+                  : Effect.addFinalizer(() => {
+                      closing = true;
+                      return phase === "closing" ? pause : Effect.void;
+                    }),
+              ),
+            ),
+          realPath: (name: string) => (closing ? pause.pipe(Effect.andThen(fs.realPath(name))) : fs.realPath(name)),
+        } satisfies FileSystem.FileSystem;
+        const output = imageOutput({ fs: delayed, path, sharp: pngSharp });
+        const fiber = yield* output.persistImage(directory, root, bytes("image"), "png", "id").pipe(Effect.forkScoped);
+        yield* Deferred.await(entered);
+        const interruption = yield* Fiber.interrupt(fiber).pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(interruption);
+        expect(yield* fs.readDirectory(directory)).toEqual([]);
+      }).pipe(provideBuiltLayer(nodePlatformLayer)),
+    );
+  }
 
   it.effect("removes its temporary file when image writing is interrupted", () =>
     Effect.gen(function* () {

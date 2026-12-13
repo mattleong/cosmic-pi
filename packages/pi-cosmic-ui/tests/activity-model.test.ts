@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { activityPath, retainActivity, type ActivityRow } from "../src/activity/model.ts";
 import { groupedActivityTree, type GroupedActivityRow } from "../src/activity/grouped-tree.ts";
 import { needsYou } from "../src/activity/attention.ts";
@@ -33,9 +32,9 @@ describe("activity ownership", () => {
     const retained = retainActivity([root, ...finished], [root, ...live]);
     expect(Arr.filter(retained, (value) => value.status === "done")).toHaveLength(128);
     expect(Arr.filter(retained, (value) => value.status === "running")).toHaveLength(201);
-    expect(findOrUndefined(retained, (value) => value.id === "root")?.omittedChildren).toBe(172);
+    expect(retained.find((value) => value.id === "root")?.omittedChildren).toBe(172);
     const repeated = retainActivity(retained, [root, ...finished, ...live]);
-    expect(findOrUndefined(repeated, (value) => value.id === "root")?.omittedChildren).toBe(172);
+    expect(repeated.find((value) => value.id === "root")?.omittedChildren).toBe(172);
     const owner = row("finished-owner", "done", "root");
     const running = row("running-child", "running", owner.id);
     expect(Arr.some(retainActivity([...retained, owner], [root, running]), (value) => value.id === owner.id)).toBe(true);
@@ -47,7 +46,7 @@ describe("activity ownership", () => {
     const history = Array.from({ length: 100 }, (_, index) => row(`history-${index}`, "done"));
     const retained = retainActivity([...history, ...cycle], [live, descendant]);
     expect(Arr.some(retained, (entry) => entry.id === "a" || entry.id === "b")).toBe(false);
-    expect(activityPath(retained, live.key)).toEqual([findOrUndefined(retained, (entry) => entry.key === live.key)]);
+    expect(activityPath(retained, live.key)).toEqual([retained.find((entry) => entry.key === live.key)]);
     expect(activityPath([...cycle, live, descendant], descendant.key)).toEqual([descendant]);
     expect(
       Arr.map(

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { plainTheme } from "pi-cosmic-core/testing";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { stripAnsi } from "pi-cosmic-core/security";
 import { activityElapsed } from "../src/activity/row-line.ts";
 import { renderActivityWidget } from "../src/activity/widget.ts";
@@ -37,7 +36,7 @@ describe("grouped activity widget", () => {
       expect(renderActivityWidget(rows, 80, budget).length).toBeLessThanOrEqual(budget);
     }
     const full = activityWidgetSections(rows, 20)[0]!;
-    expect(findOrUndefined(full.entries, (entry) => entry.id === loose.key)?.parentId).toBe(parent.key);
+    expect(full.entries.find((entry) => entry.id === loose.key)?.parentId).toBe(parent.key);
   });
 
   it("keeps a recent failure visible after the live checklist drops it", () => {

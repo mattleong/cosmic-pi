@@ -15,7 +15,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { deferredPromise, extensionContextFixture, modelFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { afterEach, vi } from "vitest";
 import { registerDirectoryModelsApplication } from "../src/application.ts";
@@ -157,7 +156,7 @@ const harness = (
       },
       modelRegistry: {
         find(provider: string, id: string) {
-          return findOrUndefined(available, (item) => item.provider === provider && item.id === id);
+          return available.find((item) => item.provider === provider && item.id === id);
         },
       },
       sessionManager: { getEntries, getLeafId, buildSessionProjection: () => buildSessionProjection(getEntries(), getLeafId()) },

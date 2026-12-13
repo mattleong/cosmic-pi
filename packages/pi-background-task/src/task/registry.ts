@@ -28,7 +28,7 @@ export class TaskRecord {
   awaiters = 0;
   /** Which finish should notify the agent. Cleared when claimed, whether by a read, a stop, or delivery. */
   #notify: Tasks.BackgroundTaskNotifyFilter | undefined;
-  /** Waits and log reads in progress, which may report the finish themselves. */
+  /** Starts, waits and log reads in progress, which may report the finish themselves. */
   readers = 0;
 
   constructor(snapshot: Tasks.BackgroundTaskStatus, notify?: Tasks.BackgroundTaskNotifyFilter) {
@@ -51,8 +51,6 @@ export class TaskRecord {
 }
 
 export type TaskRegistry = Map<string, TaskRecord>;
-
-export const taskRecord = (snapshot: Tasks.BackgroundTaskStatus, notify?: Tasks.BackgroundTaskNotifyFilter) => new TaskRecord(snapshot, notify);
 
 /** A finished state that a tool result reports answers the agent, so it claims the notice. */
 export const claimFinishedNotice = (record: TaskRecord) => {

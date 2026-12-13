@@ -19,6 +19,7 @@
   "type": "module",
   "scripts": {
     "architecture:check": "node scripts/check-architecture.ts",
+    "bench": "node scripts/bench-runtime.ts && pnpm --filter pi-subagents --filter pi-background-task --workspace-concurrency=1 exec vitest bench --run --reporter=verbose --experimental.viteModuleRunner=false && pnpm --filter pi-tool-presentation exec vitest bench --run --reporter=verbose",
     "check": "pnpm architecture:check && pnpm typecheck && pnpm effect:diagnostics && pnpm lint && pnpm format:check",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",

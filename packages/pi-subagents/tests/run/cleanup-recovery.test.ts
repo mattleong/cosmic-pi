@@ -19,7 +19,6 @@ import {
 } from "./fixtures/service-harness.ts";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const originalFailure: SubagentCleanupDiagnostic = {
   phase: "process-group",
@@ -121,7 +120,7 @@ describe("explicit cleanup verification", () => {
       child(fake, 0).cleanup.fail({
         phase: "process-group",
         code: `Bearer private-token ${Fn.pipe("c", Str.repeat(120))}`,
-        message: `Authorization: Bearer private-token\napi_key=private-key\n${Fn.pipe("detail ", Str.repeat(300))}`,
+        message: `/private/checkout/source\nAuthorization: Bearer private-token\napi_key=private-key\n${Fn.pipe("detail ", Str.repeat(300))}`,
       });
       const failed = yield* service.stop(run.id);
       const diagnostic = failed.cleanup?.diagnostic;
@@ -130,8 +129,9 @@ describe("explicit cleanup verification", () => {
       expect(JSON.stringify(diagnostic)).not.toContain("private-token");
       expect(JSON.stringify(diagnostic)).not.toContain("private-key");
       expect(failed.cleanup?.diagnostic?.phase).toBe("process-group");
-      const cleanupLog = findOrUndefined(logs, (entry) => entry.annotations.cleanupPhase === "process-group");
-      expect(cleanupLog?.annotations.cleanupReason).toBe(diagnostic?.message);
+      const cleanupLog = logs.find((entry) => entry.annotations.cleanupPhase === "process-group");
+      expect(cleanupLog).toBeDefined();
+      expect(JSON.stringify(logs)).not.toContain("/private/checkout/source");
       expect(JSON.stringify(logs)).not.toContain("private-token");
       expect(JSON.stringify(logs)).not.toContain("private-key");
     }).pipe(Effect.provide(Logger.layer([logger])), Effect.provideService(References.MinimumLogLevel, "All"));

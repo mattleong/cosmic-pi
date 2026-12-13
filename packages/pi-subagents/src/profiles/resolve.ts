@@ -21,7 +21,6 @@ import {
 } from "./model.ts";
 import type { ResolvedSubagentConfig } from "../config/options.ts";
 import { homeDisplayPath } from "../ui/display-path.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { formatCount } from "pi-cosmic-core/display";
 
 export interface ProfileResolutionEnvironment {
@@ -102,7 +101,7 @@ const FORK_FAILURES = {
 
 /** The fork failure every skipped candidate shares, if they share one. */
 const sharedForkFailure = (skipped: ReadonlyArray<SkippedProfileCandidate>): ForkFailureCode | undefined =>
-  skipped.length === 0 ? undefined : findOrUndefined(FORK_FAILURE_CODES, (code) => Arr.every(skipped, (candidate) => candidate.code === code));
+  skipped.length === 0 ? undefined : FORK_FAILURE_CODES.find((code) => Arr.every(skipped, (candidate) => candidate.code === code));
 
 type UnscopedProfileCandidateAttempt = Omit<ProfileCandidateAttempt, "routeSource" | "reason" | "skippedBefore">;
 

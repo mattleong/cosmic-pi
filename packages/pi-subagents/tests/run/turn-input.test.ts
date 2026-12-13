@@ -36,7 +36,7 @@ describe("turn-input admission", () => {
     Effect.gen(function* () {
       const context = yield* makeRunContext();
       const gates = turnInputGates(context.withLock);
-      const record = yield* runRecordFixture({ view: view({ state: "running" }), assignment: runningAssignment(1) });
+      const record = yield* context.newRecord({ view: view({ state: "running" }), assignment: runningAssignment(1) });
       let claims = 0;
       const settlement = testSettlement(context, {
         delivery: quietDelivery,

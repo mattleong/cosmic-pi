@@ -1,6 +1,5 @@
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { piArgumentRejection } from "pi-cosmic-core/testing/sdk";
 import { beforeEach, describe, expect, test } from "vitest";
 import { applyPresentationSettings, createToolPresentationHarness, issueMessageStyleProblems, renderContextFixture } from "../../testing";
@@ -80,7 +79,7 @@ describe("Pi argument rejections", () => {
     const nested = settledSummary(
       scriptResult("completed", { calls: [nativeCall({ status: "error", error: mismatched("read") })] }, { type: "text", text: "done" }),
     );
-    const child = findOrUndefined(nested?.children?.entries[0]?.issues ?? [], ({ severity }) => severity === "error");
+    const child = (nested?.children?.entries[0]?.issues ?? []).find(({ severity }) => severity === "error");
     expect(child?.message).toBe(rejected("read", mismatched("read"))?.issues?.[0]?.message);
   });
 
@@ -104,7 +103,7 @@ describe("Pi argument rejections", () => {
         parameters: { type: "object", properties: {} },
         execute: () => Promise.resolve(textResult("unused", {})),
         renderCall: () => new Text("owned call", 0, 0),
-        renderResult: (result, { expanded }) => new Text(expanded ? (findOrUndefined(result.content, (part) => part.type === "text")?.text ?? "") : "", 0, 0),
+        renderResult: (result, { expanded }) => new Text(expanded ? (result.content.find((part) => part.type === "text")?.text ?? "") : "", 0, 0),
       },
       { compactSummary: () => ({ subject: "owned", outcome: "success" }) },
     );

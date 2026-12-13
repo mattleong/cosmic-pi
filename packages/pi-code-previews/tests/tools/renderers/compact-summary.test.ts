@@ -13,7 +13,6 @@ import type { BuiltinCompactTool } from "../../../src/tools/builtin-subject";
 import type { CompactPhase, CompactSummary } from "pi-tool-presentation";
 import type { RendererState, ToolRenderContext } from "../../../src/tools/renderers/shared/types";
 import { previewBodiesDisabled, textResult as result } from "../../support/render";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Match from "effect/Match";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
@@ -72,7 +71,7 @@ function codes(value: CompactSummary | undefined): string[] {
 }
 
 function issueFor(value: CompactSummary | undefined, code: string) {
-  return findOrUndefined(value?.issues ?? [], (entry) => entry.code === code);
+  return (value?.issues ?? []).find((entry) => entry.code === code);
 }
 
 describe("builtin compact lifecycle", () => {

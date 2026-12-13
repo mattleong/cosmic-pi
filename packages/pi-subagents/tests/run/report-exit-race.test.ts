@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import type { BackendEvent } from "../../src/backend/model.ts";
-import { commitViewWith } from "../../src/run/registry.ts";
+
 import { assignmentOperations } from "../../src/run/assignment.ts";
 import { SubagentProcessError } from "../../src/run/errors.ts";
 import { backendEventHandler } from "../../src/run/events.ts";
@@ -14,7 +14,7 @@ import type { ReportArchive } from "../../src/completions/archive.ts";
 import type { WithRunLock } from "../../src/run/internal.ts";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import { view } from "../fixtures/run-view.ts";
-import { backendHandleFixture, gatedReportArchive, makeRunContext, runRecordFixture, runningAssignment, testSettlement } from "./fixtures/run-context.ts";
+import { backendHandleFixture, gatedReportArchive, makeRunContext, runningAssignment, testSettlement } from "./fixtures/run-context.ts";
 import { yieldTurns } from "./fixtures/service-harness.ts";
 
 const REPORT = "Accepted supervisor report.";
@@ -26,7 +26,7 @@ const lateEvents: ReadonlyArray<BackendEvent> = [
 const settlementFixture = (phase: "issuing" | "running", archiveReport?: ReportArchive, overrides?: Parameters<typeof makeRunContext>[0]) =>
   Effect.gen(function* () {
     const context = yield* makeRunContext(overrides);
-    const record = yield* runRecordFixture({
+    const record = yield* context.newRecord({
       view: view({ state: phase === "issuing" ? "starting" : "running" }),
       process: yield* backendHandleFixture(),
       assignment: { ...runningAssignment(1), phase },
@@ -190,18 +190,14 @@ describe("report ownership at assignment activation", () => {
         ...context,
         // The child's start event arrives once the start is marked uncertain, activating the
         // assignment and replaying its settlement before the failed start is answered.
-        commitView: commitViewWith(
-          (effect) =>
-            context.withLock(effect).pipe(
-              Effect.tap(() => {
-                if (started) return Effect.void;
-                started = true;
-                return settlement.runStartedFromBackend(record, 1).pipe(Effect.forkIn(context.ownerScope), Effect.andThen(Deferred.await(gate.entered)));
-              }),
-            ),
-          Effect.void,
-          (candidate) => candidate === record,
-        ),
+        commitView: (target, change) =>
+          context.commitView(target, change).pipe(
+            Effect.tap(() => {
+              if (started) return Effect.void;
+              started = true;
+              return settlement.runStartedFromBackend(record, 1).pipe(Effect.forkIn(context.ownerScope), Effect.andThen(Deferred.await(gate.entered)));
+            }),
+          ),
         startPrompt: () => Effect.fail(SubagentProcessError.make({ operation: "start", code: "prompt_outcome_uncertain", message: "Prompt response lost." })),
         replayAssignmentActivation: settlement.replayAssignmentActivation,
       });

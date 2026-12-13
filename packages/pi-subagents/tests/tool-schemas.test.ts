@@ -20,7 +20,6 @@ import { replacementField } from "pi-cosmic-core/tool-arguments";
 import { registerSubagentTools } from "../src/tools/subagent.ts";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const registeredTools = (nested: boolean) =>
   captureRegistrations((pi) =>
@@ -122,7 +121,7 @@ describe("subagent argument preparation", () => {
       ]);
       yield* Effect.promise(() => session.prompt("start an explorer"));
       expect(fake.getPendingResponseCount()).toBe(0);
-      const result = findOrUndefined(session.messages, (message) => message.role === "toolResult");
+      const result = session.messages.find((message) => message.role === "toolResult");
       expect(result).toMatchObject({ toolName: "agent_start", isError: true });
       const shown = getTextContent(result?.content);
       expect(shown).toMatch(/\[invalid_arguments\][\s\S]*\bagents is required/u);

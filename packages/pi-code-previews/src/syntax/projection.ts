@@ -22,8 +22,9 @@ export function publishSyntaxProjection(owner: ProjectionOwnership, snapshot: Co
   slot.write(owner, { snapshot });
 }
 
-export function installSyntaxRequests(owner: ProjectionOwnership, requests: SyntaxRequests): void {
+export function installSyntaxRequests(owner: ProjectionOwnership, requests: SyntaxRequests): () => boolean {
   slot.write(owner, { requests });
+  return () => slot.read().requests === requests;
 }
 
 export const clearSyntaxProjection = slot.clear;

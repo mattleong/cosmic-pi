@@ -26,11 +26,10 @@ import { signalAwaitEntry, subagentServiceDouble } from "./fixtures/subagent-ser
 import { startCapturingService, view } from "./fixtures/tool-harness.ts";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const output = (text: string) => {
-  const line = findOrUndefined(Str.split(text, "\n"), (entry) => Fn.pipe(entry, Str.startsWith("WORKFLOW_RESULT ")));
+  const line = Str.split(text, "\n").find((entry) => Fn.pipe(entry, Str.startsWith("WORKFLOW_RESULT ")));
   expect(line).toBeDefined();
   return decodeOutput(Fn.pipe(line!, Str.slice("WORKFLOW_RESULT ".length)));
 };

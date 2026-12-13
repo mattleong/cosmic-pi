@@ -12,13 +12,13 @@ import { ReportArchiveError, type ReportArchive } from "../../src/completions/ar
 import { REPORT_SAVE_DEADLINE_MILLIS } from "../../src/run/limits.ts";
 import type { RunNotificationDelivery } from "../../src/completions/delivery.ts";
 import { view } from "../fixtures/run-view.ts";
-import { gatedReportArchive, makeRunContext, runningAssignment, runRecordFixture, quietDelivery, testSettlement } from "./fixtures/run-context.ts";
+import { gatedReportArchive, makeRunContext, runningAssignment, quietDelivery, testSettlement } from "./fixtures/run-context.ts";
 
 const fixture = (archive: ReportArchive, delivery: RunNotificationDelivery = quietDelivery, overrides: Parameters<typeof makeRunContext>[0] = {}) =>
   Effect.gen(function* () {
     const context = yield* makeRunContext(overrides);
     const settlement = testSettlement(context, { delivery, archiveReport: archive });
-    const record = yield* runRecordFixture({ view: view({ state: "running" }), assignment: runningAssignment(1) });
+    const record = yield* context.newRecord({ view: view({ state: "running" }), assignment: runningAssignment(1) });
     const settle = (text: string) => settlement.runSettledFromBackend(record, 1, { stopReason: "stop", text });
     return { context, record, settle, settlement };
   });
@@ -31,7 +31,7 @@ describe("report files saved during settlement", () => {
 
       const settling = yield* Effect.forkChild(settle("Final report."));
       yield* Deferred.await(gate.entered);
-      const other = yield* runRecordFixture({ view: view({ id: "other", state: "running" }), assignment: runningAssignment(1) });
+      const other = yield* context.newRecord({ view: view({ id: "other", state: "running" }), assignment: runningAssignment(1) });
       const independent = testSettlement(context, { delivery: quietDelivery });
       yield* independent.runSettledFromBackend(other, 1, { stopReason: "stop", text: "Second report." });
       expect(other.view).toMatchObject({ state: "completed", finalText: "Second report." });

@@ -1,19 +1,18 @@
-import { closeOpenToolSessionEvents } from "./session-events.ts";
+import { appendMessageSessionEvent, closeOpenToolSessionEvents, userNotice } from "./session-events.ts";
 import { initialCleanup, oweCleanup, type CleanupState } from "./cleanup-state.ts";
-import type { SessionUsageLedger } from "./session-usage.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import type * as Fiber from "effect/Fiber";
 import type { BackendAssistantTerminal, BackendDriver, BackendHandle, BackendLaunchRequest, BackendStartupState } from "../backend/model.ts";
-import type { CanonicalWriterCwd, WriterLeaseContract } from "../boundary/writer-lease.ts";
+import type { CanonicalWriterCwd } from "../boundary/writer-lease.ts";
 import type { GuidedText, SubagentError, SubagentNotFoundError } from "./errors.ts";
 import * as Runs from "./model.ts";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
 import type { CapturedOutputText } from "./state.ts";
-import { runWarningFields, type RunWarningSlots } from "./warnings.ts";
-import type { WriterPoolEntry, WriterPools } from "./writer-pool.ts";
+import { recordRunWarning, runWarningFields, type RunWarningSlots } from "./warnings.ts";
+import type { WriterPoolEntry } from "./writer-pool.ts";
 
 export type CommitView = <A>(record: RunRecord, change: () => A) => Effect.Effect<A | undefined>;
 export type WithRunLock = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -47,20 +46,20 @@ export const reportBarrier = (withLock: WithRunLock, records: ReadonlyMap<string
   return { ...runLock(use), use };
 };
 
-export interface RunContext {
+export interface RunOwner {
+  readonly ownerScope: Scope.Scope;
+}
+
+export interface RunTree<Node = RunRecord> {
+  readonly records: ReadonlyMap<string, Node>;
+  readonly withLock: WithRunLock;
+}
+
+export interface RunAccess extends RunTree {
   readonly afterReport: ReturnType<typeof reportBarrier>;
   readonly commitView: CommitView;
-  readonly ownerScope: Scope.Scope;
-  readonly withLock: WithRunLock;
   readonly publish: Effect.Effect<void>;
-  readonly records: ReadonlyMap<string, RunRecord>;
-  readonly writerPools: WriterPools;
-  readonly writerLeases: WriterLeaseContract;
   readonly requireRecord: (id: string) => Effect.Effect<RunRecord, SubagentNotFoundError>;
-  /** Tells every active run who shares its working directory now. */
-  readonly sendPeerNotices: Effect.Effect<void>;
-  readonly allocateAssignmentAttemptToken: () => string;
-  readonly sessionUsage: SessionUsageLedger;
 }
 
 export type PendingInitializationSettlement = Readonly<{ state: "completed" | "failed" | "stopped"; error?: string | GuidedText | undefined }>;
@@ -86,18 +85,29 @@ interface AssignmentState {
   readonly attemptToken: string;
   startedObserved: boolean;
   outcomeUncertain: boolean;
-  pendingRunSettled: false | { readonly terminal?: BackendAssistantTerminal | undefined };
+  pendingRunSettled: false | { readonly terminal: BackendAssistantTerminal | undefined; readonly isCurrent: () => boolean };
 }
 
 /** A snapshot adds these fields from the record, so each is written once. */
-type DerivedViewField = "name" | "assignmentEpoch" | keyof ReturnType<typeof runWarningFields>;
+type DerivedViewField = "writerCleanupQuarantined" | "name" | "assignmentEpoch" | keyof ReturnType<typeof runWarningFields>;
 
 /** The view a record stores; `snapshotRun` adds the derived fields. */
 export type StoredRunView = Omit<Runs.SubagentRunView, DerivedViewField>;
 
-export interface RunRecord {
+export type BackendActivity = Partial<
+  Pick<StoredRunView, "model" | "progress" | "lastActivityAt" | "sessionEvents" | "currentTool" | "toolUses" | "userGuidance" | "question">
+> & { readonly state?: "running" | "waiting_for_parent" };
+
+type OutcomeFields = Pick<StoredRunView, "finalText" | "finalTextTruncation" | "reportArchive" | "error" | "userError" | "errorArchive">;
+
+/** A record has one replace-only view. Its transitions are synchronous; callers hold the registry lock through publication. */
+export class RunRecord {
+  #view: StoredRunView;
+  get view(): StoredRunView {
+    return this.#view;
+  }
+
   readonly scriptOrigin: boolean;
-  view: StoredRunView;
   scope: Scope.Closeable;
   /** The session backend registry, shared by all candidates. */
   readonly driver: BackendDriver;
@@ -107,9 +117,9 @@ export interface RunRecord {
   parentContext?: Runs.SubagentParentContext | undefined;
   process?: BackendHandle | undefined;
   backendSpawnAttempt?: { readonly scope: Scope.Closeable; readonly settled: Deferred.Deferred<void> } | undefined;
-  readonly activeTools: Map<string, string>;
-  cleanupSettlement: Deferred.Deferred<"confirmed" | "quarantined">;
-  cleanupState: CleanupState;
+  readonly activeTools = new Map<string, string>();
+  cleanupSettlement = Deferred.makeUnsafe<"confirmed" | "quarantined">();
+  cleanupState: CleanupState = initialCleanup;
   cleanupRecovery?: BackendHandle | undefined;
   cleanupWorker?: Fiber.Fiber<void> | undefined;
   pauseOutcome?: Deferred.Deferred<Runs.SubagentRunView, SubagentError> | undefined;
@@ -119,26 +129,234 @@ export interface RunRecord {
   latestAssistantFullText?: string | undefined;
   /** Competing controls and outcomes await this reservation outside the registry lock. */
   reportPending?: Deferred.Deferred<void> | undefined;
-  pauseRequested: boolean;
+  pauseRequested = false;
   pausedAssignmentEpoch?: number | undefined;
-  stoppedByParent: boolean;
-  runStateReclaimState: "pending" | "running" | "reclaimed";
+  stoppedByParent = false;
+  /** Overlapping leaf-first stops keep even terminal members closed to resume until every traversal exits. */
+  subtreeStopClaims = 0;
+  runStateReclaimState: "pending" | "running" | "reclaimed" = "pending";
   evictionClaim?: { readonly parentRunId?: string | undefined } | undefined;
   readonly canonicalWriterCwd?: CanonicalWriterCwd | undefined;
   writerPool?: WriterPoolEntry | undefined;
   initialization?: RunInitialization | undefined;
   replyPendingRequestId?: string | undefined;
-  notificationGeneration: number;
+  notificationGeneration = 0;
   /** The workspace-coordination notice the run last received, in its task or as a peer notice. */
   peerNotice?: string | undefined;
   /** Counts failures too; view.reportGeneration is the latest accepted report's generation. */
-  completionGeneration: number;
-  warningSlots: RunWarningSlots;
-  readonly completionGenerations: Map<number, Runs.CompletionGenerationRecord>;
-  readonly completionClaims: Map<number, string>;
+  completionGeneration = 0;
+  warningSlots: RunWarningSlots = {};
+  readonly completionGenerations = new Map<number, Runs.CompletionGenerationRecord>();
+  readonly completionClaims = new Map<number, string>();
   assignment: AssignmentState;
-  nextAssignmentEpoch: number;
   backendFailure?: SubagentError | undefined;
+
+  constructor(input: {
+    readonly view: StoredRunView;
+    readonly launch: BackendLaunchRequest;
+    readonly scriptOrigin: boolean;
+    readonly driver: BackendDriver;
+    readonly canonicalWriterCwd?: CanonicalWriterCwd;
+    readonly writerPool?: WriterPoolEntry | undefined;
+    readonly attemptToken: string;
+    readonly scope?: Scope.Closeable;
+  }) {
+    this.#view = input.view;
+    this.launch = input.launch;
+    this.driver = input.driver;
+    this.scriptOrigin = input.scriptOrigin;
+    this.canonicalWriterCwd = input.canonicalWriterCwd;
+    this.writerPool = input.writerPool;
+    this.scope = input.scope ?? Scope.makeUnsafe();
+    this.assignment = {
+      epoch: 1,
+      phase: "preparing",
+      attemptToken: input.attemptToken,
+      startedObserved: false,
+      outcomeUncertain: false,
+      pendingRunSettled: false,
+    };
+  }
+
+  installScopeLocked() {
+    this.scope = Scope.makeUnsafe();
+    this.cleanupSettlement = Deferred.makeUnsafe<"confirmed" | "quarantined">();
+    this.cleanupState = initialCleanup;
+    this.cleanupRecovery = undefined;
+    this.cleanupWorker = undefined;
+    this.#view = { ...this.view, cleanup: undefined };
+  }
+
+  attachProcessLocked(process: BackendHandle) {
+    this.process = process;
+    if (process.pid !== undefined) this.#view = { ...this.view, pid: process.pid };
+  }
+
+  initializeLocked(state: BackendStartupState, lastActivityAt = this.view.lastActivityAt) {
+    const pending = completeRunInitialization(this);
+    this.launch = { ...this.launch, resumeToken: state.resumeToken };
+    this.#view = {
+      ...this.view,
+      model: state.model ?? this.view.model,
+      effort: state.effort,
+      sessionId: state.sessionId,
+      ...(state.sessionFile && { sessionFile: state.sessionFile }),
+      lastActivityAt,
+    };
+    return pending;
+  }
+
+  retargetLocked(
+    launch: BackendLaunchRequest,
+    candidate: Pick<StoredRunView, "model" | "effort" | "context" | "openaiFastMode" | "selection" | "nextCandidate" | "lastActivityAt" | "sessionEvents">,
+  ) {
+    this.installScopeLocked();
+    this.launch = launch;
+    this.backendFailure = undefined;
+    this.activeTools.clear();
+    const { pid: _pid, sessionId: _sessionId, sessionFile: _sessionFile, ...view } = this.view;
+    this.#view = { ...view, ...candidate };
+  }
+
+  routeHintLocked(selection: StoredRunView["selection"], nextCandidate: StoredRunView["nextCandidate"]) {
+    this.#view = { ...this.view, selection, nextCandidate };
+  }
+
+  beginAssignmentLocked(attemptToken: string, now: number, respawn: boolean) {
+    this.stoppedByParent = false;
+    this.backendFailure = undefined;
+    this.pauseRequested = false;
+    this.pauseOutcome = undefined;
+    this.notificationGeneration++;
+    this.replyPendingRequestId = undefined;
+    this.initialization = respawn ? { settled: Deferred.makeUnsafe<void>() } : undefined;
+    this.pausedAssignmentEpoch = undefined;
+    recordLatestAssistantText(this, undefined);
+    this.warningSlots = {};
+    this.assignment = {
+      epoch: this.assignment.epoch + 1,
+      phase: "issuing",
+      attemptToken,
+      startedObserved: false,
+      outcomeUncertain: false,
+      pendingRunSettled: false,
+    };
+    // Older outcomes remain owned by their completion generations.
+    this.#view = {
+      ...this.view,
+      ...this.#endActivity(),
+      state: "starting",
+      userGuidance: undefined,
+      finalText: undefined,
+      finalTextTruncation: undefined,
+      reportArchive: undefined,
+      endedAt: undefined,
+      error: undefined,
+      userError: undefined,
+      errorArchive: undefined,
+      lastActivityAt: now,
+    };
+  }
+
+  runningLocked(now: number) {
+    this.#view = { ...this.view, state: "running", endedAt: undefined, error: undefined, userError: undefined, finalText: undefined, lastActivityAt: now };
+  }
+
+  activityLocked(change: BackendActivity) {
+    this.#view = { ...this.view, ...change };
+  }
+
+  warningLocked(warning: string | GuidedText, now: number) {
+    this.activityLocked(recordRunWarning(this, this.view.sessionEvents, "system", warning, now));
+  }
+
+  messageLocked(direction: "in" | "out", peer: string, text: string, now: number) {
+    this.#view = {
+      ...this.view,
+      lastActivityAt: now,
+      sessionEvents: appendMessageSessionEvent(this.view.sessionEvents, direction, peer, text, now),
+      messageCount: Math.min(Number.MAX_SAFE_INTEGER, (this.view.messageCount ?? 0) + 1),
+    };
+  }
+
+  userNoticeLocked(kind: "Reply" | "Guidance" | "Resume", text: string, now: number) {
+    this.activityLocked(userNotice(this.view, kind, text, now));
+  }
+
+  #endActivity() {
+    // Never retain a buffered terminal or its backend freshness callback past the turn.
+    this.assignment.pendingRunSettled = false;
+    this.activeTools.clear();
+    return { currentTool: undefined, question: undefined, sessionEvents: closeOpenToolSessionEvents(this.view.sessionEvents) };
+  }
+
+  pauseLocked(now: number) {
+    this.pauseRequested = false;
+    this.pausedAssignmentEpoch = this.assignment.epoch;
+    this.#view = { ...this.view, ...this.#endActivity(), state: "paused", lastActivityAt: now };
+    return snapshotRun(this);
+  }
+
+  stopLocked() {
+    this.stoppedByParent = true;
+    beginCleanup(this);
+    this.#view = { ...this.view, ...this.#endActivity(), state: "stopping" };
+  }
+
+  settleLocked(state: PendingInitializationSettlement["state"], now: number, outcome: OutcomeFields) {
+    this.pauseOutcome = undefined;
+    this.pauseRequested = false;
+    this.latestAssistantFullText = undefined;
+    this.notificationGeneration++;
+    this.replyPendingRequestId = undefined;
+    if (state === "completed") this.assignment.phase = "reported";
+    this.#view = {
+      ...this.view,
+      ...this.#endActivity(),
+      state,
+      endedAt: now,
+      lastActivityAt: now,
+      ...(state === "completed" && { reportGeneration: this.completionGeneration }),
+      ...outcome,
+    };
+  }
+
+  recordUsageLocked(usage: Runs.SubagentUsage) {
+    this.#view = { ...this.view, usage };
+  }
+
+  workspaceOutcomeLocked(workspaceOutcome: StoredRunView["workspaceOutcome"]) {
+    this.#view = { ...this.view, workspaceOutcome };
+  }
+
+  reclaimedLocked() {
+    this.runStateReclaimState = "reclaimed";
+    if (this.view.sessionFile === undefined) return;
+    const { sessionFile: _reclaimed, ...view } = this.view;
+    this.#view = view;
+  }
+
+  markCleanupPendingLocked() {
+    beginCleanup(this);
+    if (this.cleanupState.disposition === "pending" && this.view.cleanup?.disposition !== "pending")
+      this.#view = { ...this.view, cleanup: { ...this.view.cleanup, disposition: "pending" } };
+  }
+
+  processClearedLocked(handover: boolean) {
+    this.cleanupWorker = undefined;
+    this.process = undefined;
+    this.cleanupRecovery = undefined;
+    const { pid: _pid, ...view } = this.view;
+    this.#view = handover ? view : { ...view, cleanup: { disposition: "confirmed" } };
+    if (!handover) Deferred.doneUnsafe(this.cleanupSettlement, Effect.succeed("confirmed"));
+  }
+
+  quarantineLocked(diagnostic: Runs.SubagentCleanupDiagnostic, recovery?: BackendHandle) {
+    this.cleanupWorker = undefined;
+    this.cleanupRecovery = recovery;
+    this.#view = { ...this.view, cleanup: { disposition: "quarantined", recovery: recovery ? "stop" : "manual", diagnostic } };
+    Deferred.doneUnsafe(this.cleanupSettlement, Effect.succeed("quarantined"));
+  }
 }
 
 /** Replaces the run's latest assistant text, releasing a superseded message's full copy. */
@@ -146,12 +364,6 @@ export const recordLatestAssistantText = (record: RunRecord, captured: CapturedO
   record.latestAssistantText = captured?.text;
   record.latestAssistantTruncation = captured?.truncation;
   record.latestAssistantFullText = captured?.fullText;
-};
-
-export const clearRunActivity = (record: RunRecord): void => {
-  record.activeTools.clear();
-  const sessionEvents = closeOpenToolSessionEvents(record.view.sessionEvents);
-  if (sessionEvents !== record.view.sessionEvents) record.view = { ...record.view, sessionEvents };
 };
 
 /** Cleanup has begun and isn't confirmed: it is running, being reverified, or quarantined. */
@@ -162,40 +374,41 @@ export const beginCleanup = (record: RunRecord): void => {
   record.cleanupState = oweCleanup(record.cleanupState);
 };
 
-/** Allocate only after admission succeeds, under the lock that transfers ownership to the run. */
-export const freshScope = () => ({
-  scope: Scope.makeUnsafe(),
-  cleanupSettlement: Deferred.makeUnsafe<"confirmed" | "quarantined">(),
-  cleanupState: initialCleanup,
-});
-
-export const installRecordScope = (record: RunRecord): void => {
-  Object.assign(record, freshScope());
-  record.cleanupRecovery = undefined;
-  record.cleanupWorker = undefined;
-};
+/** Only these immutable inputs may influence a cached run snapshot. */
+export interface RunSnapshotSource {
+  readonly view: StoredRunView;
+  readonly launch: Pick<BackendLaunchRequest, "name">;
+  readonly assignment: Pick<AssignmentState, "epoch">;
+  readonly writerPool?: Pick<WriterPoolEntry, "cleanupQuarantined"> | undefined;
+  readonly warningSlots: RunWarningSlots;
+}
 
 const runSnapshots = new WeakMap<StoredRunView, { readonly warnings: RunWarningSlots; readonly view: Runs.SubagentRunView }>();
 
 /**
- * The run's frozen public view: its stored view plus the name from its launch, the epoch from its assignment, and its retained warnings. Each stored view
- * freezes once per change of those sources.
+ * The run's frozen public view: its stored view plus the name from its launch, the epoch from its assignment, writer quarantine and its retained warnings. Each
+ * stored view freezes once per change of those sources.
  */
-export const snapshotRun = (record: RunRecord): Runs.SubagentRunView => {
+export const snapshotRun = (record: RunSnapshotSource): Runs.SubagentRunView => {
   const { view, launch, assignment, warningSlots } = record;
+  const writerCleanupQuarantined = record.writerPool?.cleanupQuarantined ? true : undefined;
   const cached = runSnapshots.get(view);
-  if (cached?.view.name === launch.name && cached.view.assignmentEpoch === assignment.epoch && cached.warnings === warningSlots) return cached.view;
-  const snapshot = freezeSnapshot({ ...view, name: launch.name, assignmentEpoch: assignment.epoch, ...runWarningFields(warningSlots) });
+  if (
+    cached?.view.name === launch.name &&
+    cached.view.assignmentEpoch === assignment.epoch &&
+    cached.warnings === warningSlots &&
+    cached.view.writerCleanupQuarantined === writerCleanupQuarantined
+  )
+    return cached.view;
+  const snapshot = freezeSnapshot({
+    ...view,
+    writerCleanupQuarantined,
+    name: launch.name,
+    assignmentEpoch: assignment.epoch,
+    ...runWarningFields(warningSlots),
+  });
   runSnapshots.set(view, { warnings: warningSlots, view: snapshot });
   return snapshot;
-};
-
-export const commitRunPauseLocked = (record: RunRecord, now: number): Runs.SubagentRunView => {
-  record.pauseRequested = false;
-  record.pausedAssignmentEpoch = record.assignment.epoch;
-  clearRunActivity(record);
-  record.view = { ...record.view, state: "paused", question: undefined, currentTool: undefined, lastActivityAt: now };
-  return snapshotRun(record);
 };
 
 export const completeRunInitialization = (record: RunRecord): PendingInitializationSettlement | undefined => {
@@ -204,17 +417,4 @@ export const completeRunInitialization = (record: RunRecord): PendingInitializat
   if (!initialization) return undefined;
   Deferred.doneUnsafe(initialization.settled, Effect.void);
   return initialization.pendingSettlement;
-};
-
-export const commitRunInitialization = (record: RunRecord, state: BackendStartupState) => {
-  const pending = completeRunInitialization(record);
-  record.launch = { ...record.launch, resumeToken: state.resumeToken };
-  record.view = {
-    ...record.view,
-    model: state.model ?? record.view.model,
-    effort: state.effort,
-    sessionId: state.sessionId,
-    ...(state.sessionFile && { sessionFile: state.sessionFile }),
-  };
-  return pending;
 };

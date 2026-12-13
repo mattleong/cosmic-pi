@@ -31,7 +31,6 @@ import { readoutOf } from "../fixtures/run-view.ts";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const decodeModelsDetails = Schema.decodeUnknownSync(SubagentModelsDetailsSchema);
 const decodeStartSchema = Schema.decodeUnknownSync(
@@ -130,7 +129,7 @@ describe("custom agent launches", () => {
         ],
       },
     );
-    const toolsFor = (agent: string) => findOrUndefined(requests, (request) => request.agent === agent)?.activeTools;
+    const toolsFor = (agent: string) => requests.find((request) => request.agent === agent)?.activeTools;
     expect(toolsFor("denied")).toEqual(["read", "grep"]);
     expect(toolsFor("allowed")).toEqual(["read"]);
     // The child launch always enables parent contact and agent coordination, and never
@@ -159,7 +158,7 @@ describe("custom agent launches", () => {
       ],
     };
     const result = yield* invokeOptionalTool(startToolFor(requests, { profiles, activeTools: [...allow, "grep"] }), args);
-    const requestFor = (agent: string) => findOrUndefined(requests, (request) => request.agent === agent);
+    const requestFor = (agent: string) => requests.find((request) => request.agent === agent);
     expect(requestFor("reader")).toMatchObject({ writeIntent: "read-only", activeTools: ["read", "bash"] });
     // Read-only intent wins over the allow list, and the start entry says so.
     expect(requestFor("reader")?.selection?.warning).toBeDefined();

@@ -11,7 +11,6 @@ import { registerWritePreviewTool } from "../../src/tools/renderers/registration
 import { step } from "../support/effect-test";
 import { codePreviewsUnderTest, offlineModels, scopedSession } from "../support/sdk-session";
 import { quietLoader, quietSettings } from "pi-cosmic-core/testing/sdk";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
@@ -60,12 +59,12 @@ it.live("renderer routing retains native definitions/images and inactive write s
     for (const [name, definition] of before) {
       assert.ok(definition);
       assert.equal(session.getToolDefinition(name), definition);
-      assert.equal(findOrUndefined(session.getAllTools(), (tool) => tool.name === name)?.sourceInfo.path, `builtin:${name}`);
+      assert.equal(session.getAllTools().find((tool) => tool.name === name)?.sourceInfo.path, `builtin:${name}`);
     }
-    const read = findOrUndefined(session.agent.state.tools, (tool) => tool.name === "read");
+    const read = session.agent.state.tools.find((tool) => tool.name === "read");
     assert.ok(read);
     const image = yield* step(() => read.execute("native-image", { path: "image.png" }, undefined));
-    const nativeImage = findOrUndefined(image.content, (part) => part.type === "image");
+    const nativeImage = image.content.find((part) => part.type === "image");
     assert.ok(nativeImage?.type === "image");
     assert.equal(nativeImage.data, imageData);
     const original = structuredClone(image);
@@ -75,7 +74,7 @@ it.live("renderer routing retains native definitions/images and inactive write s
     for (const { text } of harness.cycle({ path: "image.png" }, image)) assert.equal(Fn.pipe(text, Str.includes(imageData)), false);
     assert.deepEqual(image, original);
     assert.equal(
-      findOrUndefined(image.content, (part) => part.type === "image"),
+      image.content.find((part) => part.type === "image"),
       nativeImage,
     );
     const write = registrations[0];

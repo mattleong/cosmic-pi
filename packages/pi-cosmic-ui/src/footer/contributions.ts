@@ -4,7 +4,6 @@ import * as Fn from "effect/Function";
 import * as Filter from "effect/Filter";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import type { CosmicFooterColor, CosmicFooterTextContribution as Entry, CosmicFooterTheme } from "../protocol/protocol.ts";
 import { clipToWidth, INLINE_SEPARATOR } from "../manager/chrome.ts";
@@ -120,7 +119,7 @@ export function renderContributionLine(contributions: Entry[], width: number, th
     ranked(contributions),
     Filter.fromPredicate((entry) => entry.align === "right"),
   );
-  const identity = findOrUndefined(left, (entry) => entry.id === "branch" || entry.id === "model");
+  const identity = left.find((entry) => entry.id === "branch" || entry.id === "model");
   const fit = (dense: boolean) => {
     // Give the branch or model first claim on space, but keep room for status on long names.
     const reserved = identity ? Math.min(Math.ceil(width / 2), visibleWidth(contributionText(identity, dense)) + 2) : 0;

@@ -101,6 +101,8 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
   let dialogs = 0;
   // A notice was appended without a turn since the last turn began or settle boundary showed it.
   let owed = false;
+  // An async settle can outlive its run or branch. Never let it consume a successor's notice.
+  let settleGeneration = 0;
   // From a run's start until this owner's agent_settled handler. Pi marks the session idle before
   // it awaits each extension's handler, and a turn started then would follow an interrupt.
   let running = false;
@@ -140,6 +142,7 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
     options.later(check);
   };
   const forgetNotices = (): void => {
+    settleGeneration++;
     owed = false;
     pendingCheck = undefined;
   };
@@ -167,6 +170,7 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
   });
 
   pi.on("agent_settled", (event, ctx) => {
+    settleGeneration++;
     running = false;
     const coming = turnComing;
     turnComing = false;
@@ -221,23 +225,27 @@ export function registerSessionWake(pi: ExtensionAPI, options: SessionWakeOption
   }
 
   pi.on("agent_before_settle", (event, ctx): SessionWakeSettleResult => {
+    const generation = ++settleGeneration;
     if (event.outcome !== "completed") return undefined;
     const unanswered = hasUnansweredNotice(event.context, options.noticeTypes) && !holding();
     // An open dialog defers the turn; the notice stays owed until it closes.
     owed = unanswered && dialogs > 0;
     const landed = unanswered && !owed;
+    if (!options.beforeSettle) return landed ? { entries: event.entries, continue: true } : undefined;
     const settle: SessionWakeSettle = {
       landed,
-      held: holding,
+      held: () => generation !== settleGeneration || holding(),
       takeOwed: () => {
+        if (generation !== settleGeneration) return false;
         if (holding()) owed = false;
         if (!owed || dialogs > 0) return false;
         owed = false;
         return true;
       },
     };
-    if (options.beforeSettle) return options.beforeSettle(event, ctx, settle);
-    return landed ? { entries: event.entries, continue: true } : undefined;
+    const result = options.beforeSettle(event, ctx, settle);
+    const currentResult = (value: AgentBeforeSettleEventResult | undefined) => (generation === settleGeneration ? value : undefined);
+    return result && "then" in result ? result.then(currentResult) : currentResult(result);
   });
 
   return {

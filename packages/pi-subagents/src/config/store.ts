@@ -12,7 +12,7 @@ import { JsonDocumentStore, type JsonObject } from "pi-cosmic-core/platform/json
 import { configDocumentErrorFactory } from "pi-cosmic-core/config/document-ops";
 import { isProfileId, PROFILE_IDS, type DeclaredProfileRoute, type ProfileId, type ProfileRoute } from "../profiles/model.ts";
 import { resolveSubagentConfig, type ResolvedSubagentConfig } from "./options.ts";
-import { candidateJson, captureRestoreDeclaration, isRecord, routeJson, stableJson } from "./profile-restore.ts";
+import { candidateJson, captureRestoreDeclaration, isRecord, routeJson, sameJson } from "./profile-restore.ts";
 import * as Config from "./schema.ts";
 
 export class SubagentConfigStoreError extends Schema.TaggedError<SubagentConfigStoreError, { readonly brand: unique symbol }>()("SubagentConfigStoreError", {
@@ -252,17 +252,16 @@ export const subagentConfigStoreLayer = Layer.effect(
         const target = patch.scope === "global" ? locations.global : locations.project;
         if (patch.scope === "project" && !patch.projectTrusted) return yield* trustError(target);
         return yield* documents
-          .modifyObject(target, (current) =>
+          .modifyObject(target, (current, currentExists) =>
             Effect.gen(function* () {
-              const currentExists = yield* documents.exists(target);
               const currentIsEmpty = Rec.isEmptyReadonlyRecord(current);
-              if (currentExists !== patch.expectedExists || (patch.expectedExists && stableJson(current) !== stableJson(patch.expectedDocument ?? {})))
+              if (currentExists !== patch.expectedExists || (patch.expectedExists && !sameJson(current, patch.expectedDocument ?? {})))
                 return yield* conflictError(target);
               if (!currentIsEmpty && !Config.isSupportedConfigVersion(current.version)) return yield* unsupportedVersionError(target);
               const base = currentIsEmpty ? { version: Config.SUBAGENT_CONFIG_VERSION } : current;
               const next = apply(base, patch);
               if (Predicate.isString(next)) return yield* mutationError(target, next);
-              return stableJson(next) === stableJson(currentExists ? current : base)
+              return sameJson(next, currentExists ? current : base)
                 ? { value: structuredClone(current), document: current, write: false }
                 : { value: structuredClone(next), document: next };
             }),

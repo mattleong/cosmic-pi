@@ -28,7 +28,6 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 type ProxyResponse = Extract<LocalPiParentControl, { readonly type: "proxy_response" }>;
 
@@ -43,10 +42,7 @@ const offerProxyCancel = (control: FakeChildControl, requestId: string) => {
 };
 
 const responseFor = (control: FakeChildControl, requestId: string): ProxyResponse | undefined =>
-  findOrUndefined(
-    Arr.filter(control.ipc, (message) => message.type === "proxy_response"),
-    (message) => message.requestId === requestId,
-  );
+  Arr.filter(control.ipc, (message) => message.type === "proxy_response").find((message) => message.requestId === requestId);
 
 const proxyLayer = (fake: ReturnType<typeof fakeChildLayer>, started: string[], respond: (requestId: string) => Effect.Effect<BackendProxyResult>) =>
   serviceLayer({

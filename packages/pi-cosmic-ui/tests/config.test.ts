@@ -111,6 +111,21 @@ describe("Cosmic UI config", () => {
     }).pipe(provideBuiltLayer(Layer.merge(memory.layer, Path.layer)));
   });
 
+  it.effect("a concurrent reset inherits the global list present when the project edit acquires its lock", () => {
+    const memory = makeInMemoryDocuments();
+    return Effect.gen(function* () {
+      const paths = yield* configPaths("/project", "/agent");
+      memory.documents.set(paths.project, { footer: { hidden: ["extensions"] } });
+      memory.injectBeforeNextUpdate(() => {
+        memory.documents.set(paths.global, { footer: { hidden: ["metrics"], enabled: false } });
+        return { footer: { density: "compact" } };
+      });
+      const next = yield* setFooterVisibility("/project", "/agent", "usage", false, true);
+      expect(memory.documents.get(paths.project)).toEqual({ footer: { density: "compact", hidden: ["metrics", "usage"] } });
+      expect(next).toMatchObject({ globalConfigExists: true, footer: { enabled: false, hidden: ["metrics", "usage"] } });
+    }).pipe(provideBuiltLayer(Layer.merge(memory.layer, Path.layer)));
+  });
+
   it.effect("a project document keeps an empty list that overrides globally hidden items", () => {
     const memory = makeInMemoryDocuments();
     return Effect.gen(function* () {

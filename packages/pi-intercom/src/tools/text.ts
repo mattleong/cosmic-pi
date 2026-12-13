@@ -42,7 +42,7 @@ export const listText = (result: SessionListContract): string => {
       `${countLabel(total, "other live session")}:`,
       ...Arr.map(result.sessions, listedLine),
       ...(result.omitted > 0 ? [`- and ${result.omitted} more`] : []),
-      Arr.join(["Message one with session_send using its sessionId.", ...Arr.map(shown, ([, text]) => text)], " "),
+      Arr.join(["Use the sessionId as `to` in session_send or session_read.", ...Arr.map(shown, ([, text]) => text)], " "),
     ],
     "\n",
   );

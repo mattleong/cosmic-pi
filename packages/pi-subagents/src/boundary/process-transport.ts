@@ -328,7 +328,8 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
       };
       const release = Effect.gen(function* () {
         yield* Effect.exit(recordDetachedGroups);
-        yield* attest("backend-scope", options.requestAbort?.(send) ?? Effect.void);
+        // A broken cooperative shutdown hook must not prevent signalling the owned process.
+        const abort = yield* Effect.exit(Effect.suspend(() => options.requestAbort?.(send) ?? Effect.void));
         yield* Effect.sleep("100 millis");
         yield* Effect.exit(terminate("graceful"));
         if (yield* waitForExit) {
@@ -339,6 +340,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
           if (!(yield* waitForExit))
             return yield* detachedSnapshotFailure ? failAttested(detachedSnapshotFailure) : attest("process-exit", cleanupUnconfirmed());
         }
+        if (Exit.isFailure(abort)) return yield* failAttested(cleanupFailureDiagnostic("backend-scope", abort.cause));
         return yield* confirmTreeGone(
           undefined,
           (remaining) => `Detached descendant process groups ${Arr.join(Arr.map(remaining, String), ", ")} were still running after the subagent exited.`,

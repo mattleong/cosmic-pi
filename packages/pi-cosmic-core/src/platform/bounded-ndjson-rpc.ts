@@ -3,12 +3,11 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
-import { codeUnitAt, indexOfFrom } from "../text-scan.ts";
 import { isHighSurrogate, isLowSurrogate, utf8ByteLength } from "../text.ts";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
-const endsInHigh = (text: string) => text.length > 0 && isHighSurrogate(codeUnitAt(text, text.length - 1));
+const endsInHigh = (text: string) => text.length > 0 && isHighSurrogate(text.charCodeAt(text.length - 1));
 
 /**
  * Newline-delimited JSON RPC framing that bounds every frame, complete or still buffered, to `maxBufferSize` UTF-8 bytes. An oversized or malformed frame
@@ -41,9 +40,9 @@ export const boundedNdjsonRpcSerialization = (maxBufferSize: number): RpcSeriali
           const piece = Predicate.isString(data) ? data : (decoder ??= new TextDecoder()).decode(data, { stream: true });
           const scanFrom = counted ? buffer.length : 0;
           buffer += piece;
-          if (counted && indexOfFrom(piece, "\n", 0) === -1) {
+          if (counted && !piece.includes("\n")) {
             // A surrogate pair split across chunks encodes as 4 bytes, not two lone halves of 3.
-            const joinsPair = endsInHighSurrogate && piece.length > 0 && isLowSurrogate(codeUnitAt(piece, 0));
+            const joinsPair = endsInHighSurrogate && piece.length > 0 && isLowSurrogate(piece.charCodeAt(0));
             bufferBytes += utf8ByteLength(piece) - (joinsPair ? 2 : 0);
             if (piece.length > 0) endsInHighSurrogate = endsInHigh(piece);
             checkSize(bufferBytes);
@@ -53,13 +52,13 @@ export const boundedNdjsonRpcSerialization = (maxBufferSize: number): RpcSeriali
           counted = false;
           const messages: Array<unknown> = [];
           let position = 0;
-          let newline = indexOfFrom(buffer, "\n", scanFrom);
+          let newline = buffer.indexOf("\n", scanFrom);
           while (newline !== -1) {
             const line = Fn.pipe(buffer, Str.slice(position, newline));
             checkSize(utf8ByteLength(line));
             if (line.length > 0) messages.push(decodeJson(line));
             position = newline + 1;
-            newline = indexOfFrom(buffer, "\n", position);
+            newline = buffer.indexOf("\n", position);
           }
           buffer = Fn.pipe(buffer, Str.slice(position));
           bufferBytes = utf8ByteLength(buffer);

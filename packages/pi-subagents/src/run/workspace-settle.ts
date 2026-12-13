@@ -83,13 +83,9 @@ export function workspaceSettleOperations(
         }),
       );
     },
-    (effect, record) =>
+    (effect) =>
       effect.pipe(
-        Effect.catch((error: SubagentError) =>
-          Effect.logWarning(`Kept a completed writer's workspace: ${error.message}`).pipe(
-            Effect.annotateLogs({ runId: record.view.id, workspaceId: record.view.workspaceId }),
-          ),
-        ),
+        Effect.catch((error: SubagentError) => Effect.logWarning("Kept a completed writer's workspace.").pipe(Effect.annotateLogs("failure", error._tag))),
       ),
   );
   return settle;

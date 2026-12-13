@@ -122,9 +122,15 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
         gate.withPermit(
           Effect.gen(function* () {
             const live = yield* currentPreference(identified.canonicalCwd).pipe(Effect.orElseSucceed(() => undefined));
-            const removed = yield* store.forget(identified, document);
-            if (removed) ignoredSelection = live;
-            return removed;
+            // Suppress delayed selection events at unlink, even if the command is cancelled
+            // while the document lock is being released.
+            return yield* store.forget(
+              identified,
+              document,
+              Effect.sync(() => {
+                ignoredSelection = live;
+              }),
+            );
           }),
         );
 

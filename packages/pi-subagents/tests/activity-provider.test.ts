@@ -18,7 +18,6 @@ import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const question = { requestId: "q", message: "Question" };
 const envelope = (text: string) => [{ type: "text", text }];
@@ -61,7 +60,7 @@ const promptedProvider = (runs: ReadonlyArray<SubagentRunView>, isCurrent = () =
     },
     act,
   });
-  const item = findOrUndefined(subagentActivityItems(bridge.get(), bridge.getActivityPresentation()), (candidate) => candidate.id === "selected")!;
+  const item = subagentActivityItems(bridge.get(), bridge.getActivityPresentation()).find((candidate) => candidate.id === "selected")!;
   // Discovered callbacks are foreign, so their results settle as untrusted values.
   const invoke = (action: string, signal: AbortSignal) => Promise.resolve<unknown>(transport.capability()!.invoke!(item.id, action, item.revision, signal));
   return { transport, bridge, pending, admitted, act, dispose, invoke };
@@ -72,7 +71,7 @@ const childRun = (id: string, state: SubagentRunView["state"]) => Object.freeze(
 
 /** The first item's stop confirmation, as Activity shows it. */
 const stopConfirmation = (runs: ReadonlyArray<SubagentRunView>) =>
-  findOrUndefined(subagentActivityItems({ revision: 1, runs })[0]?.actions ?? [], (action) => action.id === "stop")?.confirmation;
+  (subagentActivityItems({ revision: 1, runs })[0]?.actions ?? []).find((action) => action.id === "stop")?.confirmation;
 
 describe("subagent activity provider", () => {
   effectTest("offers stop verification for terminal recoverable cleanup without changing completed work", function* () {
@@ -165,7 +164,7 @@ describe("subagent activity provider", () => {
         view({ id: "paused", state: "paused" }),
       ],
     });
-    const status = (id: string) => findOrUndefined(items, (item) => item.id === id);
+    const status = (id: string) => items.find((item) => item.id === id);
     expect(status("asking")).toMatchObject({ status: "needs-input", inputTarget: "parent" });
     expect(status("waiting")).toMatchObject({ status: "needs-input", inputTarget: "parent" });
     expect(status("paused")?.status).toBe("paused");
@@ -229,10 +228,7 @@ describe("subagent activity provider", () => {
     const started = startToolSessionEvent([], { toolCallId: "t", toolName: "read", args: { path: "src/thing.ts" }, startedAt: 1 });
     const finished = childToolEvent(started, "t", "read", { content: [{ type: "text", text: "import thing;\nexport thing;\n" }] });
     const run = view({ id: "run", state: "running", sessionEvents: finished });
-    const recent = findOrUndefined(
-      subagentActivityDetail({ revision: 1, runs: [run] }, "run")?.sections ?? [],
-      (section) => section.title === "Recent activity",
-    );
+    const recent = (subagentActivityDetail({ revision: 1, runs: [run] }, "run")?.sections ?? []).find((section) => section.title === "Recent activity");
     const preview = Str.split(recent?.body ?? "", "\n");
     expect(preview).toHaveLength(1);
     expect(preview[0]).toContain("src/thing.ts");
@@ -384,7 +380,7 @@ describe("subagent activity provider", () => {
     const dispose = registerSubagentActivity({ events: transport.events, sessionId: "session", bridge, isCurrent: () => true, act, open });
     announceHost(transport, true);
     const items = subagentActivityItems(bridge.get(), bridge.getActivityPresentation());
-    const item = (id: string) => findOrUndefined(items, (candidate) => candidate.id === id)!;
+    const item = (id: string) => items.find((candidate) => candidate.id === id)!;
     const offered = (id: string) => Arr.map(item(id).actions ?? [], (action) => action.id);
     expect(offered("live")).toContain("open");
     expect(offered("unstarted")).not.toContain("open");
@@ -428,7 +424,7 @@ describe("subagent activity provider", () => {
     const published = Schema.decodeUnknownSync(
       Schema.Array(Schema.Struct({ id: Schema.String, revision: Schema.String, actions: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String }))) })),
     );
-    const item = (id: string) => findOrUndefined(published(transport.get()?.items), (row) => row.id === id)!;
+    const item = (id: string) => published(transport.get()?.items).find((row) => row.id === id)!;
     const offered = (id: string) => Arr.map(item(id).actions ?? [], (action) => action.id);
     expect(offered("hosted")).toContain("pane");
     expect(offered("headless")).not.toContain("pane");

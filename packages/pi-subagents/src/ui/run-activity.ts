@@ -14,7 +14,7 @@ import { projectRunModel } from "./run-presentation.ts";
 import { isWaitingOnRuns, runLiveActivity, runNameLookup, type RunNameLookup } from "./run-live-activity.ts";
 import { canInterruptRun, canOpenRunSession, canRenameRun, canResumeRun, canStopRun, runMessageMode, type RunMessageMode } from "./run-state.ts";
 import { projectFleetTree } from "./run-tree-rows.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
+
 export const SUBAGENT_ACTIVITY_PROVIDER = "pi-subagents";
 
 type UnrevisionedItem<Item extends ActivityItem = ActivityItem> = Item extends ActivityItem ? Omit<Item, "revision"> : never;
@@ -161,7 +161,7 @@ export function subagentActivityItems(
 }
 
 export function subagentActivityDetail(projection: SubagentProjection, id: string): ActivityDetail | undefined {
-  const run = findOrUndefined(projectFleetTree(projection.runs, "root").rows, (row) => row.run.id === id)?.run;
+  const run = projectFleetTree(projection.runs, "root").rows.find((row) => row.run.id === id)?.run;
   if (!run) return undefined;
   return runActivityDetail(run, runNameLookup(projection.runs));
 }

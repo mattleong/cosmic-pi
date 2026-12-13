@@ -5,7 +5,7 @@ import * as Str from "effect/String";
 import { sanitizeDiagnosticContent, sanitizeDiagnosticError } from "pi-cosmic-core/security";
 import type { BackendEvent, BackendHandle } from "../backend/model.ts";
 import { type SubagentError, SubagentProcessError, SubagentProtocolError } from "./errors.ts";
-import { isInactiveRunRecord, recordLatestAssistantText, type RunRecord, type StoredRunView } from "./internal.ts";
+import { isInactiveRunRecord, recordLatestAssistantText, type RunRecord, type StoredRunView, type BackendActivity } from "./internal.ts";
 import type { SubagentRunView } from "./model.ts";
 import type { RunNotificationDelivery } from "../completions/delivery.ts";
 import type { RunProxyExecution } from "./proxy-execution.ts";
@@ -46,7 +46,7 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
           Effect.catchDefect(() => Effect.logWarning("A subagent warning wasn't recorded.")),
         );
 
-  const mutateAt = (record: RunRecord, assignmentEpoch: number | undefined, update: (view: StoredRunView, now: number) => StoredRunView | undefined) =>
+  const mutateAt = (record: RunRecord, assignmentEpoch: number | undefined, update: (view: StoredRunView, now: number) => BackendActivity | undefined) =>
     Clock.currentTimeMillis.pipe(Effect.flatMap((now) => settlement.mutateEventView(record, assignmentEpoch, (view) => update(view, now))));
 
   const handleContact = (record: RunRecord, envelope: Extract<BackendEvent, { readonly type: "supervisor_contact" }>) => {
@@ -59,15 +59,14 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
     const delivered = mutateAt(record, envelope.assignmentEpoch, (current, now) => {
       if (envelope.kind !== "question" && current.state === "paused") return undefined;
       if (envelope.kind === "progress")
-        return { ...current, progress: message, lastActivityAt: now, sessionEvents: appendNoticeSessionEvent(current.sessionEvents, "progress", message, now) };
-      if (envelope.kind === "warning") return { ...current, ...recordRunWarning(record, current.sessionEvents, "child", message, now), lastActivityAt: now };
+        return { progress: message, lastActivityAt: now, sessionEvents: appendNoticeSessionEvent(current.sessionEvents, "progress", message, now) };
+      if (envelope.kind === "warning") return { ...recordRunWarning(record, current.sessionEvents, "child", message, now), lastActivityAt: now };
       if (current.state !== "running") return undefined;
       if (record.replyPendingRequestId === envelope.requestId) return undefined;
       record.replyPendingRequestId = undefined;
       const question = { questionId: allocateQuestionId(), requestId: envelope.requestId, message };
       queueQuestionLocked(record, { type: "question", id: current.id, name: record.launch.name, ...question });
       return {
-        ...current,
         state: "waiting_for_parent",
         lastActivityAt: now,
         question,
@@ -89,7 +88,6 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
     return mutateAt(record, event.assignmentEpoch, (current, now) => {
       recordLatestAssistantText(record, retained);
       return {
-        ...current,
         ...(replyModel && !samePiModel(replyModel, current.model) && { model: replyModel }),
         lastActivityAt: now,
         ...(latestAssistantText && { sessionEvents: appendAssistantSessionEvent(current.sessionEvents, latestAssistantText, now) }),
@@ -140,7 +138,7 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
         return handleExit(record, event);
       case "activity":
         return mutateAt(record, event.assignmentEpoch, (current, now) =>
-          now - current.lastActivityAt < ACTIVITY_PUBLISH_INTERVAL_MILLIS ? undefined : { ...current, lastActivityAt: now },
+          now - current.lastActivityAt < ACTIVITY_PUBLISH_INTERVAL_MILLIS ? undefined : { lastActivityAt: now },
         );
       case "tool_started":
       case "tool_finished":
@@ -150,7 +148,6 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
           if (started) record.activeTools.set(event.toolCallId, event.toolName);
           else record.activeTools.delete(event.toolCallId);
           return {
-            ...current,
             currentTool: [...record.activeTools.values()].at(-1),
             lastActivityAt: now,
             ...(started && { toolUses: Math.min(Number.MAX_SAFE_INTEGER, (current.toolUses ?? 0) + 1) }),
@@ -165,7 +162,7 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
           const replyingToQuestion = record.replyPendingRequestId === event.requestId;
           if (!waitingForQuestion && !replyingToQuestion) return undefined;
           record.replyPendingRequestId = undefined;
-          return waitingForQuestion ? { ...current, state: "running", question: undefined } : { ...current };
+          return waitingForQuestion ? { state: "running", question: undefined } : {};
         });
       // The user typed into the run's own session: its parent is told with the outcome, as for
       // a message sent from the root.
@@ -176,7 +173,6 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
       case "warning": {
         const message = sanitizeDiagnosticText(event.message, MAX_ERROR_CHARS);
         return mutateAt(record, undefined, (current, now) => ({
-          ...current,
           ...recordRunWarning(record, current.sessionEvents, "system", message, now, `Extension error: ${message}`),
           lastActivityAt: now,
         }));

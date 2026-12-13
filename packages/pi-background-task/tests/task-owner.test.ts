@@ -1,4 +1,7 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { BackgroundTaskService } from "../src/task/service.ts";
 import { describe, expect, it, vi } from "vitest";
 import { parkTaskOwner, takeTaskOwner, taskOwner } from "../src/boundary/task-owner.ts";
 
@@ -33,6 +36,43 @@ describe("task owner reload lease", () => {
     expect(close).not.toHaveBeenCalled();
     return owner.dispose();
   });
+
+  effectIt.live("keeps undelivered notices if the host detaches during reattachment", () =>
+    Effect.gen(function* () {
+      const owner = yield* Effect.acquireRelease(Effect.sync(taskOwner), (current) => Effect.tryPromise(current.dispose).pipe(Effect.orDie));
+      const ids = yield* Effect.tryPromise((signal) =>
+        owner.run(
+          BackgroundTaskService.use((service) =>
+            Effect.gen(function* () {
+              const start = service.start({ command: "cat >/dev/null", cwd: process.cwd(), notify: "exit" });
+              const first = yield* start;
+              const second = yield* start;
+              yield* service.stopAll(true);
+              return [first.id, second.id];
+            }),
+          ),
+          signal,
+        ),
+      );
+      const received: string[] = [];
+      owner.attach({
+        publish: owner.detach,
+        notify: () => {
+          throw new Error("Retired host received a notice");
+        },
+      });
+      owner.attach({
+        publish: () => {},
+        notify: ({ task }) => {
+          received.push(task.id);
+          owner.detach();
+        },
+      });
+      expect(received).toHaveLength(1);
+      owner.attach({ publish: () => {}, notify: ({ task }) => received.push(task.id) });
+      expect(received.toSorted()).toEqual(ids.toSorted());
+    }),
+  );
 
   it("closes an unclaimed owner when the lease expires", () => {
     const key = sessionKey();

@@ -5,7 +5,6 @@ import * as Str from "effect/String";
 import type { CompactAnimationScheduler } from "pi-tool-presentation";
 import { animationSchedulerProbe, applyPresentationSettings, createToolPresentationHarness, probeAnimationOwnership } from "pi-tool-presentation/testing";
 import { Image } from "@earendil-works/pi-tui";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { stripTerminalControls } from "pi-cosmic-core/security";
 import { keybindingHintsFixture, plainTheme as theme } from "pi-cosmic-core/testing";
 import { afterEach, describe, expect, it } from "vitest";
@@ -57,7 +56,7 @@ describe("registered image presentation", () => {
           expect(rendered).toContain("saved image.png");
         }
         expect(rendered).not.toContain(image.data);
-        expect(findOrUndefined(result.content, (part) => part.type === "image")).toBe(image);
+        expect(result.content.find((part) => part.type === "image")).toBe(image);
       }
       expect(result).toEqual(before);
     }

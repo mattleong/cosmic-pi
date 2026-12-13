@@ -10,7 +10,6 @@ import type { LocalPiContact, LocalPiParentControl } from "../src/backend/local-
 import type { NodeChildProcess } from "./support/node-builtins.ts";
 import { attachLocalPiParentIpc, localPiParentIpcChannel, type LocalPiIpcPort } from "../src/boundary/local-pi-ipc.ts";
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 type IpcMessage = Parameters<NodeChildProcess["send"]>[0];
 const childFixture = fileURLToPath(new URL("./fixtures/local-pi-ipc-child.ts", import.meta.url));
@@ -165,7 +164,7 @@ describe("Local Pi IPC boundary", () => {
         });
 
       const initial = yield* takeUntil(hasMessage("child-ready"), isQuestion);
-      const question = findOrUndefined(initial, isQuestion);
+      const question = initial.find(isQuestion);
       if (question?.type !== "contact_request") return yield* Effect.die(new Error("The real IPC child did not ask its question."));
 
       yield* ipc.sendControl({ channel: "pi-subagents", type: "peer_notice", message: "peer-live" });

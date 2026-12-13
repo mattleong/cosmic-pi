@@ -51,21 +51,17 @@ export class DirectoryModelStore extends Context.Service<DirectoryModelStore>()(
         const document = yield* Schema.encodeEffect(DirectoryModelPreferenceSchema)(preference);
         const path = identity.preferencePath;
         if (!condition) return yield* documents.writeObject(path, document);
-        return yield* documents.modifyObject(path, (current) =>
-          Effect.gen(function* () {
-            // modifyObject supplies {} for a missing file, so check existence under its lock.
-            const unchanged = condition.ifUnchanged === undefined ? !(yield* documents.exists(path)) : Equal.equals(current, condition.ifUnchanged);
-            return { document, write: unchanged, value: undefined };
-          }),
+        return yield* documents.modifyObject(path, (current, exists) =>
+          Effect.succeed({ document, write: Equal.equals(exists ? current : undefined, condition.ifUnchanged), value: undefined }),
         );
       },
       Effect.mapError(storeError("unwritable")),
     );
 
-    const forget = (identity: DirectoryIdentity, document: JsonObject) =>
+    const forget = (identity: DirectoryIdentity, document: JsonObject, afterCommit?: Effect.Effect<void>) =>
       document["cwd"] !== identity.canonicalCwd
         ? Effect.fail(storeError("foreign")())
-        : documents.removeObjectIfUnchanged(identity.preferencePath, document).pipe(Effect.mapError(storeError("unwritable")));
+        : documents.removeObjectIfUnchanged(identity.preferencePath, document, afterCommit).pipe(Effect.mapError(storeError("unwritable")));
 
     return { identify, read, write, forget };
   }),

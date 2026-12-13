@@ -1,5 +1,4 @@
 import * as Arr from "effect/Array";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Rec from "effect/Record";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
@@ -227,8 +226,7 @@ const previewLines = (state: ProfileSetPickerRenderState, theme: Theme, width: n
         ];
       });
     });
-  const rows =
-    findOrUndefined(Arr.map(PREVIEW_FITS, rowsAt), (candidate) => managerTableNaturalWidth(candidate, PREVIEW_CELL_WIDTHS) <= width) ?? rowsAt("unlabelled");
+  const rows = Arr.map(PREVIEW_FITS, rowsAt).find((candidate) => managerTableNaturalWidth(candidate, PREVIEW_CELL_WIDTHS) <= width) ?? rowsAt("unlabelled");
   const table = managerTable(rows, PREVIEW_COLUMNS, width);
   return [...Arr.map(wrapFacts(note, width), (line) => theme.fg("muted", line)), ...Arr.map(rows, table.row)];
 };

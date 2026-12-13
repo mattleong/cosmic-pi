@@ -1,7 +1,11 @@
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import { snapshotRun, type RunRecord } from "./internal.ts";
-import { isTerminalRunState, SUBAGENT_ROOT_RUN_ID, type SubagentRunView } from "./model.ts";
+import { snapshotRun, type RunSnapshotSource } from "./internal.ts";
+import { SUBAGENT_ROOT_RUN_ID, type SubagentRunView } from "./model.ts";
+
+interface TreeNode {
+  readonly view: Pick<SubagentRunView, "id" | "parentRunId" | "depth" | "state">;
+}
 
 const parentIdOf = (view: Pick<SubagentRunView, "parentRunId">): string => view.parentRunId ?? SUBAGENT_ROOT_RUN_ID;
 
@@ -10,7 +14,11 @@ const runDepth = (view: Pick<SubagentRunView, "depth">): number => {
   return depth !== undefined && Number.isSafeInteger(depth) && depth >= 1 ? depth : 1;
 };
 
-const someSelfOrAncestor = (records: ReadonlyMap<string, RunRecord>, start: RunRecord | undefined, predicate: (record: RunRecord) => boolean): boolean => {
+const someSelfOrAncestor = <Node extends TreeNode>(
+  records: ReadonlyMap<string, Node>,
+  start: Node | undefined,
+  predicate: (record: Node) => boolean,
+): boolean => {
   let current = start;
   while (current) {
     if (predicate(current)) return true;
@@ -21,20 +29,16 @@ const someSelfOrAncestor = (records: ReadonlyMap<string, RunRecord>, start: RunR
   return false;
 };
 
-export const isRunInSubtree = (records: ReadonlyMap<string, RunRecord>, rootRunId: string, candidateRunId: string): boolean =>
+export const isRunInSubtree = (records: ReadonlyMap<string, TreeNode>, rootRunId: string, candidateRunId: string): boolean =>
   someSelfOrAncestor(records, records.get(candidateRunId), (record) => record.view.id === rootRunId);
 
-/** Whether an explicit stop of the run or one of its ancestors is still closing it. */
-export const isStopInProgress = (records: ReadonlyMap<string, RunRecord>, record: RunRecord): boolean =>
-  someSelfOrAncestor(records, record, (current) => current.stoppedByParent && !isTerminalRunState(current.view.state));
-
-export const leafFirst = (records: Iterable<RunRecord>): ReadonlyArray<RunRecord> =>
+export const leafFirst = <Node extends TreeNode>(records: Iterable<Node>): ReadonlyArray<Node> =>
   Arr.sort(
     records,
-    Order.mapInput(Order.flip(Order.Number), (record: RunRecord) => runDepth(record.view)),
+    Order.mapInput(Order.flip(Order.Number), (record: Node) => runDepth(record.view)),
   );
 
-export const descendantRunIds = (records: ReadonlyMap<string, RunRecord>, rootRunId: string): ReadonlyArray<string> =>
+export const descendantRunIds = (records: ReadonlyMap<string, TreeNode>, rootRunId: string): ReadonlyArray<string> =>
   Arr.map(
     leafFirst(
       Arr.filter(
@@ -59,7 +63,7 @@ export const runTreeView = (snapshot: SubagentRunView, directChildCount: number,
   return view;
 };
 
-export const projectRunTree = (records: ReadonlyMap<string, RunRecord>): ReadonlyArray<SubagentRunView> => {
+export const projectRunTree = (records: ReadonlyMap<string, RunSnapshotSource>): ReadonlyArray<SubagentRunView> => {
   const directCounts = new Map<string, number>();
   const descendantCounts = new Map<string, number>();
   for (const record of records.values()) {

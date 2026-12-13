@@ -4,7 +4,6 @@ import * as Str from "effect/String";
 import { describe, expect, it } from "vitest";
 import type { CompactIssue } from "pi-tool-presentation";
 import { issueMessageStyleProblems } from "pi-tool-presentation/testing";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { BACKGROUND_TASK_FIELD_BOUNDS } from "../src/task/bounds.ts";
 import { projectBackgroundTaskCompactSummary, taskNoticeSummary } from "../src/ui/compact-summary.ts";
 import type { BackgroundTaskToolInput } from "../src/tools/schema.ts";
@@ -33,7 +32,7 @@ const wait = (
   appliedWaitSeconds = 30,
 ) => ({ action: "wait" as const, wait: { id: snapshot.id, snapshot: waitSnapshot, outcome, ...cursors, ...fields }, appliedWaitSeconds });
 type Summary = ReturnType<typeof project>;
-const find = (summary: Summary, code: string): CompactIssue | undefined => findOrUndefined(summary?.issues ?? [], (issue) => issue.code === code);
+const find = (summary: Summary, code: string): CompactIssue | undefined => (summary?.issues ?? []).find((issue) => issue.code === code);
 
 describe("background task compact semantics", () => {
   it("bounds the call subject of a maximum-size command to the display limit", () => {

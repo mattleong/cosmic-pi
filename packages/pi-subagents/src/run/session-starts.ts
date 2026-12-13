@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { runLock, isInactiveRunRecord, type RunContext } from "./internal.ts";
+import { runLock, isInactiveRunRecord, type RunOwner, type RunAccess } from "./internal.ts";
 import type { launchOperations } from "./launch.ts";
 import type { StartSubagentRequest, SubagentLaunchParent, SubagentParentContext, SubagentRunView } from "./model.ts";
 import type { SubagentHeldStarts } from "./service.ts";
@@ -8,7 +8,7 @@ import { invalidRequest } from "./errors.ts";
 import { runSessionOwned } from "./session-owned.ts";
 import type { RunWorkspaceControl } from "./workspace-control.ts";
 
-interface RunSessionStartDependencies extends Pick<RunContext, "ownerScope" | "withLock" | "requireRecord"> {
+interface RunSessionStartDependencies extends RunOwner, Pick<RunAccess, "withLock" | "requireRecord"> {
   readonly launch: ReturnType<typeof launchOperations>;
   readonly workspaces: Pick<RunWorkspaceControl, "withLaunch" | "revise">;
   readonly redactCompletionReport: (view: SubagentRunView) => SubagentRunView;

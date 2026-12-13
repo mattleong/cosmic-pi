@@ -5,7 +5,7 @@ import * as Str from "effect/String";
 import type { WriterWorkspaceMode } from "../config/schema.ts";
 import * as Model from "../workspace/model.ts";
 import { invalidRequest as invalid, type SubagentError } from "./errors.ts";
-import type { RunContext } from "./internal.ts";
+import type { RunAccess } from "./internal.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";
 import * as Binding from "./workspace-binding.ts";
 import { workspaceApplyOperations } from "./workspace-apply.ts";
@@ -45,10 +45,10 @@ export interface WorkspaceCoordinatorContract {
   readonly setWriterWorkspaceMode: <A, E, R>(mode: WriterWorkspaceMode, persist: Effect.Effect<A, E, R>) => Effect.Effect<void, SubagentError | E, R>;
 }
 
-export const workspaceControl = (dependencies: Binding.WorkspaceControlDependencies & Pick<RunContext, "publish">) =>
+export const workspaceControl = (dependencies: Binding.WorkspaceControlDependencies & Pick<RunAccess, "publish">) =>
   Binding.workspaceControlContext(dependencies).pipe(Effect.map((context) => workspaceControlOperations(context, dependencies.publish)));
 
-function workspaceControlOperations(context: Binding.WorkspaceControlContext, publish: RunContext["publish"]) {
+function workspaceControlOperations(context: Binding.WorkspaceControlContext, publish: Effect.Effect<void>) {
   const { engine, ownerId, locked, isClosed, state, ownerFor } = context;
   const { requireEngine, sourceCwd, writerLeases } = context;
   const sourceRecords = Effect.fn("SubagentWorkspace.sourceRecords")(function* (listing: Model.WorkspaceListing) {

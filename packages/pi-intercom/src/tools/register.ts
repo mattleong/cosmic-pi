@@ -81,7 +81,7 @@ export function registerSessionTools(pi: ExtensionAPI, runner: SessionToolRunner
     name: Contract.SESSION_TOOL.list,
     label: "Session List",
     description:
-      "List the other live Pi sessions of this user on this machine, in any directory: sessionId, name, working directory, and whether each is idle, busy, unavailable, unresponsive, or unreachable. Address one with session_send or session_read by its sessionId; duplicate ids can't be addressed.",
+      "List the other live Pi sessions of this user on this machine, in any directory: sessionId, name, working directory, and whether each is idle, busy, unavailable, unresponsive, or unreachable. Pass the sessionId as `to` in session_send or session_read; duplicate ids can't be addressed.",
     promptSnippet: "List the user's other live Pi sessions on this machine",
     parameters: SessionListParameters,
     outputSchema: toPiToolOutputSchema(Contract.SessionListContractSchema),
@@ -90,7 +90,7 @@ export function registerSessionTools(pi: ExtensionAPI, runner: SessionToolRunner
   register({
     name: Contract.SESSION_TOOL.send,
     label: "Session Send",
-    description: `Send a message of at most ${formatCount(MAX_MESSAGE_CHARS)} characters to the main agent of another live Pi session, by sessionId from session_list. An idle session starts a turn to read it, a busy one reads it after its current turn, and one that holds messages reads it after its user's next prompt. Nothing is stored for later: an unreachable session gets nothing. A timeout or lost connection is uncertain: the message may have arrived, so don't resend.`,
+    description: `Send a message of at most ${formatCount(MAX_MESSAGE_CHARS)} characters to the main agent of another live Pi session, using the sessionId from session_list as \`to\`. An idle session starts a turn, a busy one reads the message after its turn, and a held one waits for its dialog to close or, after an interrupt, for its user's next prompt. Nothing is stored for later: an unreachable session gets nothing. A timeout or lost connection is uncertain: the message may have arrived, so don't resend.`,
     promptSnippet: "Message the main agent of another live Pi session",
     parameters: SessionSendParameters,
     exposure: "model-only",
@@ -100,7 +100,7 @@ export function registerSessionTools(pi: ExtensionAPI, runner: SessionToolRunner
     name: Contract.SESSION_TOOL.read,
     label: "Session Read",
     description:
-      "Read the latest assistant message of another live Pi session, by sessionId from session_list, and whether it is idle or busy. Text past 32 KB is cut and marked truncated. Reading doesn't disturb the session.",
+      "Read the latest assistant message of another live Pi session, and whether it is idle or busy. Pass the sessionId from session_list as `to`. Text past 32 KB is cut and marked truncated. Reading doesn't disturb the session.",
     promptSnippet: "Read another live Pi session's latest reply",
     parameters: SessionReadParameters,
     outputSchema: toPiToolOutputSchema(Contract.SessionReadContractSchema),

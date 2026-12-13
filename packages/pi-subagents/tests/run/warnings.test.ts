@@ -17,7 +17,6 @@ import {
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { decodeAgentReadContract } from "../fixtures/agent-read-contract.ts";
 
 const latest = (projections: ReadonlyArray<SubagentProjection>) => projections.at(-1)?.runs[0];
@@ -73,7 +72,7 @@ describe("run warnings", () => {
       yield* yieldUntil(() => latest(projections)?.state === "completed");
       yield* TestClock.adjust("100 millis");
       yield* yieldUntil(() => Arr.some(notifications, (notice) => notice.type === "completed"));
-      const completed = findOrUndefined(notifications, (notice) => notice.type === "completed");
+      const completed = notifications.find((notice) => notice.type === "completed");
       const folded = completed?.type === "completed" ? completed.runs[0]?.warning : undefined;
       expect(folded).toContain("Tests are flaky.");
       expect(folded).toContain("Extension reloaded.");

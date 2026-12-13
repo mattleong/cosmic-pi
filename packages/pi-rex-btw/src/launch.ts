@@ -5,6 +5,7 @@ import * as Str from "effect/String";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 
 export const BTW_COMMAND = "btw";
+export const PARENT_TOOL = "parent_conversation";
 /** Marks every BTW side session, including one that can't see its parent. */
 export const REX_BTW_CHILD_FLAG = "rex-btw";
 export const REX_BTW_PARENT_FLAG = "rex-btw-parent";

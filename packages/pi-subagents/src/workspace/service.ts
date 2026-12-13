@@ -109,7 +109,7 @@ export class WorkspaceService extends Context.Service<WorkspaceService, Workspac
         yield* lock.take(1);
         yield* engine.collectGarbage.pipe(
           Effect.provideService(SafeFile, safe),
-          Effect.catch((error) => Effect.logWarning(`Workspace records were not collected: ${error.message}`)),
+          Effect.catch(() => Effect.logWarning("Workspace records were not collected.")),
           Effect.ensuring(lock.release(1)),
           Effect.forkScoped,
         );

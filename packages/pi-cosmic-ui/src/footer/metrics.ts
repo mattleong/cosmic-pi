@@ -4,7 +4,6 @@ import * as Arr from "effect/Array";
 import type { CosmicFooterTextContribution, CosmicFooterTheme } from "../protocol/protocol.ts";
 import { alignSides, contributionText, ranked, contributionLine, tone } from "./contributions.ts";
 import { INLINE_SEPARATOR } from "../manager/chrome.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const CACHE_IDS: readonly string[] = ["metrics.cacheRead", "metrics.cacheWrite"];
 
@@ -34,7 +33,7 @@ export function renderMetricsLines(
       if (cacheAdded) continue;
       cacheAdded = true;
       const values = Arr.flatMap(CACHE_IDS, (id) => {
-        const cache = findOrUndefined(regular, (candidate) => candidate.id === id);
+        const cache = regular.find((candidate) => candidate.id === id);
         return cache ? [tone(theme, cache, contributionText(cache, compact))] : [];
       });
       text = theme.fg("dim", "cache") + " " + Arr.join(values, " ");

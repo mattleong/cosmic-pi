@@ -1,6 +1,5 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
@@ -124,7 +123,7 @@ const profileTable = (state: ProfileWorkspaceRenderState, theme: Theme) => {
     },
     list(width: number, height: number) {
       const fitted = Arr.map(LAYOUTS, (entry) => layout(entry));
-      const { data, columns } = findOrUndefined(fitted, (entry) => entry.natural <= width) ?? layout(LAYOUTS[4]);
+      const { data, columns } = fitted.find((entry) => entry.natural <= width) ?? layout(LAYOUTS[4]);
       const table = managerTable(data, columns, width - CURSOR_WIDTH);
       const header = height >= 3 && table.header !== undefined ? [theme.fg("muted", `  ${table.header}`)] : [];
       const window = state.shell.visibleWindow(rows.length, Math.max(1, height - 1 - header.length));

@@ -7,7 +7,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
-import { capturedTelemetrySnapshot, makeCapturedLogger, makeCapturedTracer, provideBuiltLayer } from "pi-cosmic-core/testing";
+import { capturedTelemetrySnapshot, deferredPromise, makeCapturedLogger, makeCapturedTracer, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { ShikiAdapter, ShikiBoundaryError, type ShikiAdapterContract, type ShikiHighlighter } from "../../src/boundary/shiki";
 import { shikiHighlighterFixture } from "../support/shiki";
 import { defaultCodePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
@@ -282,6 +282,66 @@ describe("session syntax service", () => {
     });
   });
 
+  it.effect("replaces a theme during a pending language load and releases the old highlighter only after settlement", () =>
+    Effect.gen(function* () {
+      const started = deferredPromise();
+      const release = deferredPromise();
+      const disposed = yield* Deferred.make<void>();
+      const old = shikiHighlighterFixture({
+        loadLanguage: () => {
+          started.resolve();
+          return release.promise;
+        },
+        dispose: () => Deferred.doneUnsafe(disposed, Effect.void),
+      });
+      const layer = syntaxLayer((theme) => Effect.succeed(theme === "old" ? old : highlighter()), ShikiAdapter.live.loadLanguage);
+      yield* CodePreviewSyntaxService.use((service) =>
+        Effect.gen(function* () {
+          yield* service.initialize("old");
+          const refreshed = deferredPromise();
+          requestSyntaxLanguage("rust", () => refreshed.resolve());
+          yield* Effect.promise(() => started.promise);
+          const replacement = yield* service.initialize("new").pipe(Effect.forkScoped);
+          for (let i = 0; i < 20 && !replacement.pollUnsafe(); i++) yield* Effect.yieldNow;
+          const themeDuringLoad = syntaxProjection()?.theme;
+          const disposedDuringLoad = yield* Deferred.isDone(disposed);
+          release.resolve();
+          yield* Fiber.join(replacement);
+          yield* Effect.promise(() => refreshed.promise);
+          assert.equal(themeDuringLoad, "new");
+          assert.equal(disposedDuringLoad, false);
+          yield* Deferred.await(disposed);
+          assert.equal(syntaxProjection()?.loadedLanguages.includes("rust"), false);
+        }),
+      ).pipe(provideBuiltLayer(layer));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a theme switch frees the syntax worker without replaying an obsolete queued theme", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const loaded = yield* Deferred.make<void>();
+      const layer = syntaxLayer(
+        () => Effect.succeed(highlighter()),
+        (_, language) => (language === "rust" ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)) : Effect.void),
+      );
+      yield* CodePreviewSyntaxService.use((service) =>
+        Effect.gen(function* () {
+          yield* service.initialize("old");
+          requestSyntaxLanguage("rust");
+          yield* Deferred.await(started);
+          requestSyntaxInitialize("middle");
+          yield* service.initialize("middle");
+          yield* service.initialize("latest");
+          requestSyntaxLanguage("python", () => Deferred.doneUnsafe(loaded, Effect.void));
+          yield* Deferred.await(loaded);
+          assert.equal(syntaxProjection()?.theme, "latest");
+          assert.ok(syntaxProjection()?.loadedLanguages.includes("python"));
+        }),
+      ).pipe(provideBuiltLayer(layer));
+    }),
+  );
+
   it.effect("interrupts a non-settling language load before disposing and completing shutdown", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
@@ -300,7 +360,7 @@ describe("session syntax service", () => {
       const session = yield* CodePreviewSyntaxService.use((service) =>
         Effect.gen(function* () {
           yield* service.initialize("dark-plus");
-          requestSyntaxLanguage("rust");
+          requestSyntaxLanguage("rust", () => events.push("retired-invalidation"));
           yield* Deferred.await(started);
         }),
       ).pipe(provideBuiltLayer(layer), Effect.forkScoped);

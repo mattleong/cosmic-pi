@@ -9,7 +9,6 @@ import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { vi } from "vitest";
 import { signalProcessGroup } from "pi-cosmic-core";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import { pollUntil, spawnIpcChild, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { BackgroundTaskService } from "../src/task/service.ts";
 import { realServiceLayer } from "./support/real-service.ts";
@@ -35,7 +34,7 @@ describe("real process cleanup", () => {
       // loaded CI runners.
       const host = yield* spawnIpcChild(hostScript, [], { timeout: "40 seconds" });
       yield* host.wait("ready");
-      const announced = findOrUndefined(Arr.filter(host.messages, Predicate.isString), (message) => Fn.pipe(message, Str.startsWith("group:")));
+      const announced = Arr.filter(host.messages, Predicate.isString).find((message) => Fn.pipe(message, Str.startsWith("group:")));
       const pid = Number(announced && Fn.pipe(announced, Str.slice("group:".length)));
       expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
       yield* killGroupsAfterward([pid]);

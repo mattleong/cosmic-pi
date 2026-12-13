@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
@@ -14,13 +14,13 @@ describe("Shiki adapter lifecycle", () => {
   it.effect("cancels pending implementation loading without creating an unowned highlighter", () =>
     Effect.gen(function* () {
       const implementation = deferredPromise<typeof createHighlighter>();
-      const entered = yield* Deferred.make<void>();
+      const entered = deferredPromise();
       let created = false;
       const loading = yield* createShikiHighlighter("dark-plus", [], () => {
-        Deferred.doneUnsafe(entered, Effect.void);
+        entered.resolve();
         return implementation.promise;
       }).pipe(Effect.forkScoped);
-      yield* Deferred.await(entered);
+      yield* Effect.promise(() => entered.promise);
       yield* Fiber.interrupt(loading);
       implementation.resolve(() => {
         created = true;
@@ -32,32 +32,29 @@ describe("Shiki adapter lifecycle", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("disposes creation that settles after cancellation without delaying shutdown", () =>
-    Effect.gen(function* () {
-      const creation = deferredPromise<ShikiHighlighter>();
-      const entered = yield* Deferred.make<void>();
-      const disposed = yield* Deferred.make<void>();
-      let disposals = 0;
-      const loading = yield* createShikiHighlighter("dark-plus", [], () =>
-        Promise.resolve(() => {
-          Deferred.doneUnsafe(entered, Effect.void);
-          return creation.promise;
-        }),
-      ).pipe(Effect.forkScoped);
-      yield* Deferred.await(entered);
-      yield* Fiber.interrupt(loading);
-      creation.resolve(
-        shikiHighlighterFixture({
-          dispose: () => {
-            disposals++;
-            Deferred.doneUnsafe(disposed, Effect.void);
-          },
-        }),
-      );
-      yield* Deferred.await(disposed);
-      assert.equal(disposals, 1);
-    }).pipe(Effect.scoped),
-  );
+  for (const timing of ["before", "during"] as const) {
+    it.effect(`disposes exactly once when cancelled ${timing} creation settlement`, () =>
+      Effect.gen(function* () {
+        const creation = deferredPromise<ShikiHighlighter>();
+        const entered = deferredPromise();
+        let disposals = 0;
+        const loading = yield* createShikiHighlighter("dark-plus", [], () =>
+          Promise.resolve(() => {
+            entered.resolve();
+            return creation.promise;
+          }),
+        ).pipe(Effect.forkScoped);
+        yield* Effect.promise(() => entered.promise);
+        if (timing === "before") yield* Fiber.interrupt(loading);
+        creation.resolve(shikiHighlighterFixture({ dispose: () => disposals++ }));
+        yield* Effect.promise(() => creation.promise);
+        if (timing === "during") yield* Fiber.interrupt(loading);
+        const exit = yield* Fiber.await(loading);
+        if (Exit.isSuccess(exit)) yield* disposeShikiHighlighter(exit.value);
+        assert.equal(disposals, 1);
+      }).pipe(Effect.scoped),
+    );
+  }
 
   it.effect("translates a failed implementation load and allows later acquisition", () =>
     Effect.gen(function* () {

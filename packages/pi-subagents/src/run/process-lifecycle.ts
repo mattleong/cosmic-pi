@@ -4,7 +4,17 @@ import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { BackendHandle } from "../backend/model.ts";
-import { runLock, isCleanupOwed, isInactiveRunRecord, isStopClaimedRunRecord, type RunContext, type RunRecord, type WithRunLock } from "./internal.ts";
+import {
+  runLock,
+  isCleanupOwed,
+  isInactiveRunRecord,
+  isStopClaimedRunRecord,
+  type RunOwner,
+  type RunAccess,
+  type CommitView,
+  type RunRecord,
+  type WithRunLock,
+} from "./internal.ts";
 import type { SubagentError } from "./errors.ts";
 import { invalidRequest, SubagentProcessError } from "./errors.ts";
 import type { RunEventHandler } from "./events.ts";
@@ -41,7 +51,7 @@ export function processControlOperations(withLock: WithRunLock) {
 
 export type RunProcessControls = ReturnType<typeof processControlOperations>;
 
-interface RunProcessInitializerDependencies extends Pick<RunContext, "ownerScope" | "withLock" | "commitView"> {
+interface RunProcessInitializerDependencies extends RunOwner, Pick<RunAccess, "withLock" | "commitView"> {
   readonly initialize: RunProcessControls["initialize"];
   readonly handleBackendEvent: RunEventHandler;
   readonly prepareBackendSpawn: WriterPreparation;
@@ -52,7 +62,7 @@ interface RunProcessInitializerDependencies extends Pick<RunContext, "ownerScope
 
 // Keep the spawn claim until attachment is published. A concurrent close waits on
 // this claim, but the driver's spawn runs outside the registry lock.
-const spawnProcess = (record: RunRecord, scope: Scope.Closeable, withLock: WithRunLock, commitView: RunContext["commitView"]) =>
+const spawnProcess = (record: RunRecord, scope: Scope.Closeable, withLock: WithRunLock, commitView: CommitView) =>
   Effect.suspend(() => {
     const locked = runLock(withLock);
     const attempt = { scope, settled: Deferred.makeUnsafe<void>() };
@@ -69,8 +79,7 @@ const spawnProcess = (record: RunRecord, scope: Scope.Closeable, withLock: WithR
       const attached = yield* commitView(record, () => {
         if (record.scope !== scope || record.backendSpawnAttempt !== attempt || record.cleanupState.phase !== "idle" || isStopClaimedRunRecord(record))
           return false;
-        record.process = process;
-        record.view = { ...record.view, ...(process.pid !== undefined && { pid: process.pid }) };
+        record.attachProcessLocked(process);
         return true;
       });
       if (!attached) return yield* invalidRequest("start_cancelled", `Subagent ${record.view.id} was stopped during startup.`);

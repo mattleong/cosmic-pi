@@ -6,7 +6,7 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { TRANSCRIPT_REPLY_OVERSIZED } from "../backend/model.ts";
 import { readSessionEntries, sessionEntriesReply, transcriptMessages, type TranscriptMessage } from "../boundary/session-transcript.ts";
 import type { SubagentError } from "./errors.ts";
-import type { RunContext } from "./internal.ts";
+import type { RunAccess } from "./internal.ts";
 
 /**
  * What a transcript view receives: the conversation so far, then each event of the run's process as the child emitted it. `live` is false for a run without a
@@ -26,7 +26,7 @@ const MAX_RESNAPSHOTS = 2;
 const isTranscriptReplyOversized = (error: SubagentError): boolean =>
   Predicate.isTagged(error, "SubagentProcessError") && error.code === TRANSCRIPT_REPLY_OVERSIZED;
 
-export function transcriptOperations(dependencies: Pick<RunContext, "requireRecord" | "withLock">) {
+export function transcriptOperations(dependencies: Pick<RunAccess, "requireRecord" | "withLock">) {
   const { requireRecord, withLock } = dependencies;
   /**
    * Shows `listener` the run's conversation until the scope closes. It reads the session file for the history, then asks the live process only for what the

@@ -2,7 +2,6 @@ import * as Rec from "effect/Record";
 import type { WriterWorkspaceMode, DecodedSubagentConfig } from "../config/schema.ts";
 import type { SubagentContextMode, SubagentEffort, SubagentWriteIntent } from "../domain/routing.ts";
 import { isProfileId, type ProfileCandidate, type ProfileId } from "./model.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 export const MAX_CUSTOM_AGENTS = 32;
 export const MAX_CUSTOM_AGENT_NAME_CHARS = 48;
@@ -92,11 +91,10 @@ type CustomAgentLookup =
   | { readonly kind: "unknown" };
 
 export const lookupCustomAgent = (resolved: ResolvedCustomAgents, name: string): CustomAgentLookup => {
-  const agent = findOrUndefined(resolved.agents, (candidate) => candidate.name === name);
+  const agent = resolved.agents.find((candidate) => candidate.name === name);
   if (agent) return { kind: "found", agent };
   // An invalid entry, or an invalid `agents` object that may have declared it, fails it closed.
-  const invalid =
-    findOrUndefined(resolved.invalidAgents, (entry) => entry.name === name) ?? findOrUndefined(resolved.invalidAgents, (entry) => entry.name === undefined);
+  const invalid = resolved.invalidAgents.find((entry) => entry.name === name) ?? resolved.invalidAgents.find((entry) => entry.name === undefined);
   return invalid ? { kind: "invalid", scope: invalid.scope } : { kind: "unknown" };
 };
 

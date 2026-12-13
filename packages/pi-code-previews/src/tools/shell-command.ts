@@ -1,10 +1,9 @@
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 export function getFirstShellCommandName(command: string): string | undefined {
   const words = getLeadingShellWords(command);
-  const commandWord = findOrUndefined(words, (word) => !isShellAssignment(word));
+  const commandWord = words.find((word) => !isShellAssignment(word));
   return commandWord === undefined ? undefined : Str.split(commandWord, "/").pop();
 }
 

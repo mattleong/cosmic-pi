@@ -19,7 +19,6 @@ import { processAlive } from "./support/process-liveness.ts";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import * as Order from "effect/Order";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 const reexport = (target: string) => `export { default } from ${JSON.stringify(target)};\n`;
@@ -92,9 +91,7 @@ describe("installed Pi child through the local launch path", () => {
           const [completed] = yield* awaitRuns(service, [started.id]);
           expect(completed).toMatchObject({ state: "completed", model: SCRIPTED_MODEL, effort: "high", finalText: SCRIPT.report });
           expect(completed?.sessionEvents).toContainEqual(expect.objectContaining({ type: "notice", kind: "progress", text: SCRIPT.progressMessage }));
-          const assignment = findOrUndefined(yield* readObservations(agentDirectory), (observation) =>
-            Fn.pipe(observation.prompt, Str.includes(SCRIPT.progressTask)),
-          );
+          const assignment = (yield* readObservations(agentDirectory)).find((observation) => Fn.pipe(observation.prompt, Str.includes(SCRIPT.progressTask)));
           expect(assignment?.systemPrompt).toContain(childSystemPrompt(first, 2));
           assert(assignment !== undefined);
           // agent_profiles is registered but, as in the root, declared only once tool search loads it.
@@ -117,7 +114,7 @@ describe("installed Pi child through the local launch path", () => {
           const [resumed] = yield* awaitRuns(service, [started.id]);
           expect(resumed).toMatchObject({ state: "completed", finalText: SCRIPT.resumedWithHistory, sessionFile });
           // A respawned resume keeps its read-only tool policy.
-          const resumedTools = findOrUndefined(yield* readObservations(agentDirectory), (observation) =>
+          const resumedTools = (yield* readObservations(agentDirectory)).find((observation) =>
             Fn.pipe(observation.prompt, Str.includes(SCRIPT.resumeTask)),
           )?.tools;
           expect(resumedTools).toEqual(expect.arrayContaining(["read", "bash"]));

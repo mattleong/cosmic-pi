@@ -109,16 +109,28 @@ const confirmEffectProcessClose = Effect.fn("BoundedProcess.confirmClose")(
   Effect.catchCause(() => Effect.succeed(false)),
 );
 
+const collectOutput = Effect.fnUntraced(function* (request: BoundedProcessRequest, handle: ChildProcessSpawner.ChildProcessHandle) {
+  const total = { maximumBytes: Math.max(0, request.totalOutputLimitBytes ?? request.stdoutLimitBytes + request.stderrLimitBytes), size: 0 };
+  const stdout = boundedOutput(handle.stdout, "stdout", request.stdoutLimitBytes, total);
+  const stderr = boundedOutput(handle.stderr, "stderr", request.stderrLimitBytes, total);
+  const outcome = yield* Effect.all([stdout.drain, stderr.drain, Effect.exit(handle.exitCode)], { concurrency: 3 }).pipe(
+    Effect.map(([, , exit]) => exit),
+    Effect.catchTag("BoundedProcessOverflow", () => Effect.succeed("overflow" as const)),
+    Effect.mapError(() => BoundedProcessError.make({ operation: "stream", message: "Unable to read process output." })),
+    Effect.timeoutOrElse({ duration: Math.max(1, request.timeoutMillis), orElse: () => Effect.succeed("timeout" as const) }),
+  );
+  return {
+    ...(Predicate.isString(outcome) ? { code: null, signal: null } : effectProcessExit(outcome)),
+    stdout: stdout.text(),
+    stderr: stderr.text(),
+    overflowed: outcome === "overflow",
+    timedOut: outcome === "timeout",
+  };
+});
+
 /** Runs one bounded process with the caller's spawner. */
 export const runBoundedProcessScoped = Effect.fn("BoundedProcess.run")(function* (request: BoundedProcessRequest) {
   const cleanupTimeoutMillis = Math.max(1, request.cleanupTimeoutMillis ?? 2_000);
-  // Only a closed leader's group can be swept, and only when the request asks for it.
-  const cleanup = (handle: ChildProcessSpawner.ChildProcessHandle, exited = false) =>
-    Effect.filterOrElse(
-      exited ? Effect.succeed(true) : confirmEffectProcessClose(handle, cleanupTimeoutMillis),
-      (closed) => !closed || request.sweepProcessTreeOnExit !== true,
-      () => sweepExitedProcessTree(handle, cleanupTimeoutMillis),
-    );
   const command = ChildProcess.make(request.executable, [...request.args], {
     cwd: request.cwd,
     env: request.environment ? { ...request.environment } : undefined,
@@ -130,9 +142,11 @@ export const runBoundedProcessScoped = Effect.fn("BoundedProcess.run")(function*
     killSignal: "SIGTERM",
     forceKillAfter: Math.max(1, cleanupTimeoutMillis / 2),
   });
-  const { handle, exitGuard } = yield* Effect.uninterruptible(
+  let confirmed = false;
+  // Install cleanup with acquisition. Every exit, including interruption without an observer,
+  // gets one bounded sweep when requested; repeating it could signal a reused group ID.
+  const result = yield* Effect.acquireUseRelease(
     Effect.gen(function* () {
-      let confirmed = false;
       // A detached group escapes the host's own child cleanup. Its guard closes after the
       // handle's finalizer, so the group stays covered while that cleanup runs.
       const guardScope = request.detached ? yield* Scope.make() : undefined;
@@ -140,36 +154,20 @@ export const runBoundedProcessScoped = Effect.fn("BoundedProcess.run")(function*
       const onCleanup = request.onCleanup;
       if (onCleanup) yield* Effect.addFinalizer(() => Effect.sync(() => onCleanup(confirmed)));
       const acquired = yield* command.pipe(Effect.mapError(() => BoundedProcessError.make({ operation: "spawn", message: "Unable to start process." })));
-      if (onCleanup)
-        yield* Effect.addFinalizer(() =>
-          Effect.map(cleanup(acquired), (closed) => {
-            confirmed = closed;
-          }),
-        );
-      return { handle: acquired, exitGuard: guardScope ? yield* guardProcessGroupAtHostExit(Number(acquired.pid)).pipe(Scope.provide(guardScope)) : undefined };
+      const exitGuard = guardScope ? yield* guardProcessGroupAtHostExit(Number(acquired.pid)).pipe(Scope.provide(guardScope)) : undefined;
+      return { handle: acquired, exitGuard };
     }),
+    ({ handle }) => collectOutput(request, handle),
+    ({ handle, exitGuard }, exit) =>
+      Effect.gen(function* () {
+        const exited = Exit.isSuccess(exit) && !exit.value.overflowed && !exit.value.timedOut;
+        const closed = exited || (yield* confirmEffectProcessClose(handle, cleanupTimeoutMillis));
+        confirmed = closed && (!request.sweepProcessTreeOnExit || (yield* sweepExitedProcessTree(handle, cleanupTimeoutMillis)));
+        if (confirmed && request.sweepProcessTreeOnExit && exitGuard) yield* exitGuard.release;
+        yield* Effect.annotateCurrentSpan("cleanup.outcome", confirmed ? "confirmed" : closed ? "group-unconfirmed" : "leader-unconfirmed");
+      }).pipe(Effect.withSpan("pi-cosmic-core.process.cleanup")),
   );
-  const total = { maximumBytes: Math.max(0, request.totalOutputLimitBytes ?? request.stdoutLimitBytes + request.stderrLimitBytes), size: 0 };
-  const stdout = boundedOutput(handle.stdout, "stdout", request.stdoutLimitBytes, total);
-  const stderr = boundedOutput(handle.stderr, "stderr", request.stderrLimitBytes, total);
-  const outcome = yield* Effect.all([stdout.drain, stderr.drain, Effect.exit(handle.exitCode)], { concurrency: 3 }).pipe(
-    Effect.map(([, , exit]) => exit),
-    Effect.catchTag("BoundedProcessOverflow", () => Effect.succeed("overflow" as const)),
-    Effect.mapError(() => BoundedProcessError.make({ operation: "stream", message: "Unable to read process output." })),
-    Effect.timeoutOrElse({ duration: Math.max(1, request.timeoutMillis), orElse: () => Effect.succeed("timeout" as const) }),
-  );
-  const cleanupConfirmed = yield* cleanup(handle, !Predicate.isString(outcome));
-  // Only a swept group is confirmed gone; any other group stays guarded until the scope closes.
-  if (exitGuard && cleanupConfirmed && request.sweepProcessTreeOnExit) yield* exitGuard.release;
-  const result: BoundedProcessResult = {
-    ...(Predicate.isString(outcome) ? { code: null, signal: null } : effectProcessExit(outcome)),
-    stdout: stdout.text(),
-    stderr: stderr.text(),
-    overflowed: outcome === "overflow",
-    timedOut: outcome === "timeout",
-    cleanupUnconfirmed: !cleanupConfirmed,
-  };
-  return result;
+  return { ...result, cleanupUnconfirmed: !confirmed } satisfies BoundedProcessResult;
 }, Effect.scoped);
 
 export type BoundedProcessRunner = (request: BoundedProcessRequest) => Effect.Effect<BoundedProcessResult, BoundedProcessError>;

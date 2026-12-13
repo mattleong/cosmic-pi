@@ -11,14 +11,14 @@ import { formatRunBlock, withInlineReports } from "../tools/run-block.ts";
 import { ancestorCompletionKey, completionNotificationKey, deliveredCompletionKeys } from "./claims.ts";
 import { isOutcomeUncertain } from "../run/errors.ts";
 import type { TurnInputGates } from "../run/turn-input.ts";
-import { runLock, type RunContext, type RunRecord } from "../run/internal.ts";
+import { runLock, type RunAccess, type RunRecord } from "../run/internal.ts";
 import { MAX_PARENT_MESSAGE_CHARS } from "../run/limits.ts";
 import type { NotificationHandoff } from "./handoff.ts";
 import { isActiveRunState, SUBAGENT_ROOT_RUN_ID } from "../run/model.ts";
 import { sanitizeOutputText } from "../run/state.ts";
 
 interface RunNotificationRoutingDependencies
-  extends Pick<RunContext, "records" | "withLock" | "afterReport">, Pick<TurnInputGates, "admitTurnInput" | "releaseTurnInput"> {
+  extends Pick<RunAccess, "records" | "withLock" | "afterReport">, Pick<TurnInputGates, "admitTurnInput" | "releaseTurnInput"> {
   readonly handoff: NotificationHandoff;
   readonly notifyHost: (notification: Notifier.SubagentNotification) => Notifier.SubagentNotificationDelivery | undefined | void;
 }

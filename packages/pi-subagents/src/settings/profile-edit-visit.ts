@@ -1,7 +1,7 @@
 import * as Rec from "effect/Record";
 import { isJsonObject, type JsonObject } from "pi-cosmic-core/platform/json-document";
 import { subagentConfigDecoder } from "../config/schema.ts";
-import { captureRestoreDeclaration, stableJson } from "../config/profile-restore.ts";
+import { captureRestoreDeclaration, sameJson } from "../config/profile-restore.ts";
 import { sameSessionBaseline, type SessionProfileSnapshot } from "../profiles/session-overrides.ts";
 import { PROFILE_IDS, mapProfileIds, sameProfileRoute, type ProfileId } from "../profiles/model.ts";
 import {
@@ -37,7 +37,7 @@ const sameDeclaration = (a: ProfileRouteDraft, b: ProfileRouteDraft) => (inherit
 // A saved edit owns the exact declaration, not merely an equivalent resolved candidate list.
 const unchanged = (a: ProfileEditUndoPlan, b: ProfileEditUndoPlan) =>
   a.restore && b.restore
-    ? inherited(a.draft) === inherited(b.draft) && stableJson(a.restore.declaration) === stableJson(b.restore.declaration)
+    ? inherited(a.draft) === inherited(b.draft) && sameJson(a.restore.declaration, b.restore.declaration)
     : sameDeclaration(a.draft, b.draft);
 
 const exists = (target: ProfileWorkspaceTarget, inspection: ProfileSettingsInspection) =>

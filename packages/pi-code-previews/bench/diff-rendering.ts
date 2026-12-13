@@ -2,7 +2,6 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import type { DiffWordEmphasis } from "pi-tool-presentation/settings";
 import {
   benchLog,
@@ -132,7 +131,7 @@ function printSummary(results: BenchResult[], benchCases: BenchCase[]): void {
 
 function printLargeDiffEstimates(results: BenchResult[], benchCases: BenchCase[], scenarios: LargeScenario[]): void {
   const rows = Arr.map(scenarios, (scenario) => {
-    const sourceCase = findOrUndefined(benchCases, (benchCase) => benchCase.name === scenario.baseCase);
+    const sourceCase = benchCases.find((benchCase) => benchCase.name === scenario.baseCase);
     const smartRanges = findResult(results, scenario.baseCase, "word-ranges", "smart");
     const msPerPair = smartRanges && sourceCase ? smartRanges.meanMs / Math.max(1, sourceCase.rangePairs.length) : 0;
     const estimates = Rec.fromEntries(Arr.map(scenario.pairCounts, (pairCount) => [`${pairCount} pairs`, formatDuration(msPerPair * pairCount)]));
@@ -181,7 +180,7 @@ function printActualLargeDiffTimings(scenarios: LargeScenario[]): void {
 }
 
 function findResult(results: BenchResult[], caseName: string, layer: BenchResult["layer"], mode: string): BenchResult | undefined {
-  return findOrUndefined(results, (result) => result.caseName === caseName && result.layer === layer && result.mode === mode);
+  return results.find((result) => result.caseName === caseName && result.layer === layer && result.mode === mode);
 }
 
 function maxPairChars(pairs: Array<{ before: string; after: string }>): number {

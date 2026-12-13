@@ -11,7 +11,6 @@ import { initializeShiki } from "../../src/syntax/shiki";
 import { plainTheme } from "./render";
 import { parseRenderedWordEmphasis } from "./rendered-word-emphasis";
 import * as Str from "effect/String";
-import { indexOfFrom } from "pi-cosmic-core";
 
 type AccuracyCounts = { truePositive: number; falsePositive: number; falseNegative: number };
 
@@ -127,7 +126,7 @@ function rangesForExpectedSpans(content: string, spans: readonly string[], caseN
   let cursor = 0;
   for (const span of spans) {
     if (span.length === 0) throw new Error(`${caseName}: expected spans cannot be empty strings`);
-    const start = indexOfFrom(content, span, cursor);
+    const start = content.indexOf(span, cursor);
     if (start < 0) throw new Error(`${caseName}: expected span ${JSON.stringify(span)} is missing from the line`);
     ranges.push([start, start + span.length]);
     cursor = start + span.length;

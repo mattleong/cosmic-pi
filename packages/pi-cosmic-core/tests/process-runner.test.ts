@@ -11,6 +11,7 @@ import { vi } from "vitest";
 import { provideNodeProcess, type BoundedProcessRequest } from "../index.ts";
 import { runBoundedProcessScoped } from "../src/platform/process.ts";
 import { pollUntil } from "../src/testing/polling.ts";
+import { capturedTelemetrySnapshot, makeCapturedTracer } from "../testing.ts";
 import { scopedSpy } from "./support/spies.ts";
 
 const runNode = (script: string, overrides: Partial<BoundedProcessRequest> = {}) =>
@@ -97,6 +98,68 @@ const runFake = (spawn: Parameters<typeof ChildProcessSpawner.make>[0], override
   );
   return { reports, run };
 };
+
+it.effect("traces cleanup uncertainty without retaining the command, output, or cause", () =>
+  Effect.gen(function* () {
+    const trace = makeCapturedTracer();
+    const secret = "private-process-data";
+    const handle = fakeHandle({ stdout: Stream.make(new TextEncoder().encode(secret)), stderr: Stream.empty, isRunning: Effect.die(new Error(secret)) });
+    const fake = runFake(() => Effect.succeed(handle), { executable: secret, args: [secret], stdoutLimitBytes: 1 });
+    const result = yield* fake.run.pipe(Effect.provide(trace.layer));
+    expect(result.cleanupUnconfirmed).toBe(true);
+    const telemetry = capturedTelemetrySnapshot(trace);
+    expect(telemetry).toContain("pi-cosmic-core.process.cleanup");
+    expect(telemetry).toContain("leader-unconfirmed");
+    expect(telemetry).not.toContain(secret);
+  }),
+);
+
+it.effect("never signals a reused group after observing the original group's absence", () =>
+  Effect.gen(function* () {
+    let absent = false;
+    let signalledSuccessor = false;
+    yield* scopedSpy(() =>
+      vi.spyOn(process, "kill").mockImplementation((_, signal) => {
+        if (absent && signal !== 0) signalledSuccessor = true;
+        absent = true;
+        throw Object.assign(new Error(), { code: "ESRCH" });
+      }),
+    );
+    const handle = fakeHandle({
+      exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+      stdout: Stream.empty,
+      stderr: Stream.empty,
+      isRunning: Effect.succeed(false),
+    });
+    const fake = runFake(() => Effect.succeed(handle), { sweepProcessTreeOnExit: true });
+    expect((yield* fake.run).cleanupUnconfirmed).toBe(false);
+    expect(fake.reports).toEqual([true]);
+    expect(absent).toBe(true);
+    expect(signalledSuccessor).toBe(false);
+  }),
+);
+
+it.effect("cancellation still sweeps a closed leader's group without a cleanup observer", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const groups: number[] = [];
+    yield* scopedSpy(() =>
+      vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+        if (signal === "SIGKILL") groups.push(pid);
+        throw Object.assign(new Error(), { code: "ESRCH" });
+      }),
+    );
+    const handle = fakeHandle({ isRunning: Effect.succeed(false) });
+    const spawner = ChildProcessSpawner.make(() => Deferred.succeed(started, undefined).pipe(Effect.as(handle)));
+    const pending = yield* runBoundedProcessScoped({ ...fakeRequest, sweepProcessTreeOnExit: true }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(started);
+    yield* Fiber.interrupt(pending);
+    expect(groups).toEqual([-123]);
+  }),
+);
 
 for (const outcome of ["completed", "timeout"] as const) {
   it.effect(`retains uncertain cleanup when the ${outcome} leader leaves a live process group`, () =>

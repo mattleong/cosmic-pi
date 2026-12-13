@@ -5,7 +5,6 @@ import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { clipText } from "../display.ts";
 import { notifyAtHostBoundary } from "./session.ts";
-import { findOrUndefined } from "../array.ts";
 
 type CommandCompletion = Readonly<{ value: string; label: string; description?: string }>;
 
@@ -53,7 +52,7 @@ const completeExtensionCommand = (
     return matches.length > 0 ? matches : null;
   }
   const [, head = "", rest = ""] = split;
-  const subcommand = findOrUndefined(subcommands, (entry) => entry.name === head);
+  const subcommand = subcommands.find((entry) => entry.name === head);
   const inner = subcommand?.complete?.(Str.trimStart(rest));
   if (!inner || inner.length === 0) return null;
   return Arr.map(inner, (choice) => Object.assign({}, choice, { value: `${head} ${choice.value}` }));

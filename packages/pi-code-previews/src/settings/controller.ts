@@ -6,7 +6,6 @@ import { captureHostSignal, isProjectTrusted, notifyAtHostBoundary } from "pi-co
 import { clipText } from "pi-cosmic-core/display";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { type ExtensionSubcommand } from "pi-cosmic-core/host-command";
-import { findOrUndefined } from "pi-cosmic-core/array";
 import {
   openSettingsList,
   settingsStatusText,
@@ -89,7 +88,7 @@ function codePreviewSettingsCommand(isCurrent: () => boolean, owner: SettingsCom
     apply: (ctx, id, value, signal) => {
       operationSignal = signal;
       if (!operationIsCurrent() || !config()) return rejectInactiveCodePreviewSession("settings");
-      const setting = findOrUndefined(SCRIPTED_SETTINGS, (entry) => entry.id === id);
+      const setting = SCRIPTED_SETTINGS.find((entry) => entry.id === id);
       const previous = codePreviewSettings;
       const updated = updateSetting(previous, id, value);
       if (!setting || formatSettingValue(updated, setting.id) !== value)

@@ -118,15 +118,17 @@ export class OpenAIConfigService extends Context.Service<OpenAIConfigService>()(
         if (reason === "fast" && !fresh.persistState) return yield* Effect.uninterruptible(afterCommit);
         const previous = yield* Ref.get(state);
         const listeners = consumers;
-        const config = yield* commitPreferredScope(store, fresh, update, (next) => {
+        const install = (next: Config.ResolvedConfig) => {
           const change = { previous, config: freezeSnapshot(next), reason };
           return Effect.forEach(listeners, (consumer) => consumer.commit(change), { discard: true }).pipe(
             Effect.andThen(Ref.set(state, change.config)),
             Effect.andThen(Effect.sync(() => publish(change.config))),
-            Effect.uninterruptible,
             Effect.andThen(afterCommit),
           );
-        });
+        };
+        // Another session can disable persistence while this command waits for the writer lock.
+        const config = yield* commitPreferredScope(store, fresh, update, install, reason === "fast" ? { shouldWrite: (latest) => latest.persistState } : {});
+        if (reason === "fast" && !config.persistState) return yield* Effect.uninterruptible(afterCommit);
         return { change: { previous, config, reason }, listeners };
       },
       (effect) => changes.withPermit(effect),

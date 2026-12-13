@@ -9,16 +9,15 @@ import { freezeSnapshot } from "pi-cosmic-core/projection";
 import { claimCompletion, completionClaimOwner, currentOrNextGeneration, releaseCompletionClaim, type StartFailureHold } from "./claims.ts";
 import { MAIN_AGENT_ID } from "../messaging/policy.ts";
 import { invalidRequest, type SubagentError, type SubagentRuntimeClosedError, withGuidance, withGuidanceClause } from "../run/errors.ts";
-import { runLock, snapshotRun, type RunContext, type RunRecord, type WithRunLock } from "../run/internal.ts";
+import { runLock, snapshotRun, type RunTree, type RunRecord, type WithRunLock } from "../run/internal.ts";
 import { isTerminalRunState, isParentActionRequiredRun, type SubagentProjection, type SubagentRunView } from "../run/model.ts";
 import type { AgentMessageArrivals, AgentMessageWatches } from "../messaging/watches.ts";
 import type { RunNotificationDelivery } from "./delivery.ts";
 import { questionRecipientRunId } from "./routing.ts";
 import type { SubagentAwaitUntil, SubagentRunObservation } from "../run/service.ts";
 import { runTreeView } from "../run/tree.ts";
-import { findOrUndefined } from "pi-cosmic-core/array";
 
-interface RunCompletionObservationDependencies extends Pick<RunContext, "records" | "withLock"> {
+interface RunCompletionObservationDependencies extends RunTree {
   readonly withCompletionGate: WithRunLock;
   readonly currentProjection: () => SubagentProjection;
   readonly waitForRevision: (after: number) => Effect.Effect<void, SubagentRuntimeClosedError>;
@@ -164,7 +163,7 @@ export function completionObservationOperations(dependencies: RunCompletionObser
               const generation = currentOrNextGeneration(record);
               return !isTerminalRunState(record.view.state) || record.completionGenerations.has(generation) ? [{ record, generation }] : [];
             });
-            const conflict = findOrUndefined(desired, ({ record, generation }) => completionClaimOwner(record, generation) !== undefined);
+            const conflict = desired.find(({ record, generation }) => completionClaimOwner(record, generation) !== undefined);
             if (conflict)
               return yield* invalidRequest(
                 "completion_claim_conflict",

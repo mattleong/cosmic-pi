@@ -2,7 +2,6 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { sanitizeDiagnosticContent, sanitizeDiagnosticError, sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
-import { indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
 import { BACKGROUND_TASK_FIELD_BOUNDS } from "./bounds.ts";
 import { logOutput } from "./log-text.ts";
 import type { BackgroundLogEvent, BackgroundLogStream, BackgroundTaskSnapshot, BackgroundTaskStatus } from "./model.ts";
@@ -55,13 +54,13 @@ export function redactedLogOutput(events: readonly BackgroundLogEvent[], stderrL
     if (partial[stream]) {
       if (!omitted.has(stream)) output.push({ stream, text: "…\n" });
       omitted.add(stream);
-      const newline = indexOfFrom(text, "\n", 0);
+      const newline = text.indexOf("\n", 0);
       if (newline < 0) continue;
       start = newline + 1;
       partial[stream] = false;
     }
     // A block of complete lines can be redacted together. Only the unfinished tail waits.
-    const end = lastIndexOfFrom(text, "\n", text.length - 1) + 1;
+    const end = text.lastIndexOf("\n", text.length - 1) + 1;
     if (end > start) {
       const fragment = { stream, text: Fn.pipe(text, Str.slice(start, end)) };
       output.push(fragment);

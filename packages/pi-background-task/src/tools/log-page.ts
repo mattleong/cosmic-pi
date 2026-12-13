@@ -1,7 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { codeUnitAt, indexOfFrom } from "pi-cosmic-core/text-scan";
 import { utf8ByteLength, utf8Prefix, utf8Suffix } from "pi-cosmic-core/text";
 import { BACKGROUND_LOG_BOUNDS as LOG_BOUNDS } from "../task/bounds.ts";
 import { skippedWithin } from "../task/log-buffer.ts";
@@ -13,13 +12,9 @@ import type { BackgroundLogEvent, BackgroundLogSlice, BackgroundOutputSkip } fro
 export const STDERR_LABEL = "[stderr] ";
 const NEWLINE = 0x0a;
 
-// Bound once: Pi's loader routes each call through an imported binding via an interop proxy,
-// which dominates the per-line scans below.
-const indexAt = indexOfFrom;
-
 const newlineCount = (text: string): number => {
   let count = 0;
-  for (let index = indexAt(text, "\n", 0); index >= 0; index = indexAt(text, "\n", index + 1)) count += 1;
+  for (let index = text.indexOf("\n", 0); index >= 0; index = text.indexOf("\n", index + 1)) count += 1;
   return count;
 };
 
@@ -38,7 +33,7 @@ const renderedCost = (event: BackgroundLogEvent) => {
 const firstLines = (text: string, lines: number): string => {
   let end = -1;
   for (let count = 0; count < lines; count += 1) {
-    end = indexAt(text, "\n", end + 1);
+    end = text.indexOf("\n", end + 1);
     if (end < 0) return text;
   }
   return Fn.pipe(text, Str.slice(0, end + 1));
@@ -49,8 +44,8 @@ const lineAlignedSuffix = (text: string, maxBytes: number): string => {
   if (utf8ByteLength(text) <= maxBytes) return text;
   const suffix = utf8Suffix(text, maxBytes);
   const cut = text.length - suffix.length;
-  if (cut === 0 || codeUnitAt(text, cut - 1) === NEWLINE) return suffix;
-  const newline = indexAt(suffix, "\n", 0);
+  if (cut === 0 || text.charCodeAt(cut - 1) === NEWLINE) return suffix;
+  const newline = suffix.indexOf("\n", 0);
   return newline < 0 || newline === suffix.length - 1 ? suffix : Fn.pipe(suffix, Str.slice(newline + 1));
 };
 

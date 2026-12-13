@@ -2,7 +2,6 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
-import { codeUnitAt, indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
 import { BACKGROUND_TASK_FIELD_BOUNDS as BOUNDS } from "./bounds.ts";
 import { skippedWithin } from "./log-buffer.ts";
 import type { BackgroundLogSlice, BackgroundLogStream, BackgroundOutputSkip } from "./model.ts";
@@ -25,7 +24,7 @@ type Found = Readonly<{ index: number; text: string }>;
 const earliest = (text: string, alternatives: ReadonlyArray<string>): Found | undefined => {
   let best: Found | undefined;
   for (const alternative of alternatives) {
-    const index = indexOfFrom(text, alternative, 0);
+    const index = text.indexOf(alternative, 0);
     if (index >= 0 && (!best || index < best.index)) best = { index, text: alternative };
   }
   return best;
@@ -37,10 +36,10 @@ const earliest = (text: string, alternatives: ReadonlyArray<string>): Found | un
  */
 const matchedLine = (text: string, found: Found, clipped: boolean): string => {
   const end = found.index + found.text.length;
-  const lineBreak = found.index === 0 ? -1 : lastIndexOfFrom(text, "\n", found.index - 1);
+  const lineBreak = found.index === 0 ? -1 : text.lastIndexOf("\n", found.index - 1);
   const lineStart = lineBreak + 1;
   const startCut = clipped && lineBreak < 0;
-  const nextBreak = indexOfFrom(text, "\n", end);
+  const nextBreak = text.indexOf("\n", end);
   const lineEnd = nextBreak < 0 ? text.length : nextBreak;
   const limit = BOUNDS.maxMatchedLineChars;
   if (lineEnd - lineStart <= limit - Number(startCut)) {
@@ -121,7 +120,7 @@ export class OutputMatcher {
       if (found) return { cursor: event.cursor, text: found.text, line: matchedLine(candidate, found, this.clipped[event.stream]) };
       const cut = candidate.length - this.kept;
       if (cut > 0) {
-        this.clipped[event.stream] = codeUnitAt(candidate, cut - 1) !== NEWLINE;
+        this.clipped[event.stream] = candidate.charCodeAt(cut - 1) !== NEWLINE;
         this.recent[event.stream] = Fn.pipe(candidate, Str.slice(cut));
       } else this.recent[event.stream] = candidate;
     }

@@ -4,7 +4,6 @@ import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { safeTextPrefix } from "./text.ts";
-import { codeUnitAt, lastIndexOfFrom } from "./text-scan.ts";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -130,7 +129,7 @@ export const clipProse = (text: string, limit: number): string => {
   if (text.length <= budget || budget <= 1) return clipText(text, budget);
   const head = safeTextPrefix(text, budget - 1);
   // A word that ends exactly at the edge is whole.
-  const space = codeUnitAt(text, head.length) === 0x20 ? head.length : lastIndexOfFrom(head, " ", head.length - 1);
+  const space = text.charCodeAt(head.length) === 0x20 ? head.length : head.lastIndexOf(" ", head.length - 1);
   const kept = space > 0 ? Fn.pipe(head, Str.slice(0, space), Str.replace(TRAILING_BREAK, "")) : "";
   return kept.length >= (budget - 1) * (1 - PROSE_CUT_SLACK) ? `${kept}…` : clipText(text, budget);
 };

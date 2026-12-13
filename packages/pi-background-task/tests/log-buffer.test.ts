@@ -10,7 +10,7 @@ import * as Str from "effect/String";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_LOG_BOUNDS } from "../src/task/bounds.ts";
 import { LogBuffer, readLogBuffer, skippedWithin, splitLogText } from "../src/task/log-buffer.ts";
-import { enforceRetainedLogBudget, logFields, taskRecord, type TaskRecord, type TaskRegistry } from "../src/task/registry.ts";
+import { enforceRetainedLogBudget, logFields, TaskRecord, type TaskRegistry } from "../src/task/registry.ts";
 import { combinedLogOutput } from "../src/tools/log-page.ts";
 import { taskStatus } from "./support/task-service-double.ts";
 
@@ -402,7 +402,7 @@ describe("total retained log budget", () => {
       const stored: StoredEvent[] = [];
       const taskCount = 1 + random(5);
       for (let task = 0; task < taskCount; task++) {
-        const record = taskRecord(taskStatus({ id: `task-${task}`, state: "running" }));
+        const record = new TaskRecord(taskStatus({ id: `task-${task}`, state: "running" }));
         tasks.set(record.snapshot.id, record);
         let timestamp = random(4);
         const eventCount = random(12);

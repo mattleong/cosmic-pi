@@ -78,7 +78,7 @@ export function makeInMemoryDocuments(initial: Readonly<Record<string, JsonObjec
         const injected = beforeNextUpdate;
         beforeNextUpdate = undefined;
         const atomicCurrent = injected ? injected(isolated) : isolated;
-        const { value, document, write, afterCommit } = yield* modify(atomicCurrent);
+        const { value, document, write, afterCommit } = yield* modify(atomicCurrent, current !== undefined || injected !== undefined);
         if (write === false) return value;
         const stored = yield* cloneDocument("update", path, document);
         const gate = nextUpdateGate;
@@ -112,9 +112,13 @@ export function makeInMemoryDocuments(initial: Readonly<Record<string, JsonObjec
           semaphoreFor(path).withPermit(cloneDocument("write", path, document).pipe(Effect.map((stored) => void storedDocuments.set(path, stored)))),
         ),
       ),
-    removeObjectIfUnchanged: (path, expected) =>
+    removeObjectIfUnchanged: (path, expected, afterCommit = Effect.void) =>
       semaphoreFor(path).withPermit(
-        record("remove", path).pipe(Effect.map(() => Equal.equals(storedDocuments.get(path), expected) && storedDocuments.delete(path))),
+        record("remove", path).pipe(
+          Effect.map(() => Equal.equals(storedDocuments.get(path), expected) && storedDocuments.delete(path)),
+          Effect.tap((removed) => (removed ? afterCommit : Effect.void)),
+          Effect.uninterruptible,
+        ),
       ),
     modifyObject: (path, modify) => record("modify", path).pipe(Effect.andThen(modifyObject(path, modify))),
   };

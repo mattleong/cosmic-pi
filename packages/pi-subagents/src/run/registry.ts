@@ -5,7 +5,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { WriterLeaseService } from "../boundary/writer-lease.ts";
 import { runNotFound, type SubagentNotFoundError, type SubagentRuntimeClosedError } from "./errors.ts";
 import { peerNotifier } from "./coordination.ts";
-import { reportBarrier, type CommitView, type RunRecord, type WithRunLock } from "./internal.ts";
+import { reportBarrier, snapshotRun, type CommitView, type RunAccess, type RunRecord, type WithRunLock } from "./internal.ts";
 import { sortRuns } from "./projection.ts";
 import { projectRunTree } from "./tree.ts";
 import { allocateRuntimeNamespace, identityAllocators } from "./identity.ts";
@@ -19,26 +19,27 @@ import * as Semaphore from "effect/Semaphore";
 import type * as Runs from "./model.ts";
 
 /** A single-record change is synchronous; a changed view and its publication cannot be separated by cancellation. */
-export const commitViewWith =
-  (withLock: WithRunLock, publish: Effect.Effect<void>, isRegistered: (record: RunRecord) => boolean): CommitView =>
-  (record, change) =>
+export function registryAccess(withLock: WithRunLock, records: ReadonlyMap<string, RunRecord>, publish: Effect.Effect<void>): RunAccess {
+  const commitView: CommitView = (record, change) =>
     withLock(
       Effect.uninterruptible(
         Effect.gen(function* () {
-          if (!isRegistered(record)) return undefined;
-          const { view, launch, assignment, warningSlots } = record;
+          if (records.get(record.view.id) !== record) return undefined;
+          const before = snapshotRun(record);
           const result = change();
-          if (
-            record.view !== view ||
-            record.launch.name !== launch.name ||
-            record.assignment.epoch !== assignment.epoch ||
-            record.warningSlots !== warningSlots
-          )
-            yield* publish;
+          if (snapshotRun(record) !== before) yield* publish;
           return result;
         }),
       ),
     );
+
+  const requireRecord = (id: string): Effect.Effect<RunRecord, SubagentNotFoundError> =>
+    Effect.suspend(() => {
+      const record = records.get(id);
+      return record ? Effect.succeed(record) : Effect.fail(runNotFound(id));
+    });
+  return { withLock, records, commitView, requireRecord, afterReport: reportBarrier(withLock, records), publish };
+}
 
 export interface RegistryOptions {
   readonly publish?: (projection: Runs.SubagentProjection) => void;
@@ -67,10 +68,6 @@ const makeRunRegistry = Effect.fn("RunRegistry.make")(function* (options: Regist
   const identities = identityAllocators(runtimeNamespace);
   const publish = Effect.uninterruptible(
     Effect.gen(function* () {
-      for (const record of records.values()) {
-        const quarantined = record.writerPool?.cleanupQuarantined ? true : undefined;
-        if (record.view.writerCleanupQuarantined !== quarantined) record.view = { ...record.view, writerCleanupQuarantined: quarantined };
-      }
       if (closed) return;
       const projection = yield* SubscriptionRef.updateAndGet(projectionRef, (current) => frozenProjection(current.revision + 1));
       invokeHostCallback(() => options.publish?.(projection), undefined);
@@ -91,13 +88,9 @@ const makeRunRegistry = Effect.fn("RunRegistry.make")(function* (options: Regist
         () => Effect.fail(sessionClosed()),
       ),
     );
-  const requireRecord = (id: string): Effect.Effect<RunRecord, SubagentNotFoundError> =>
-    Effect.suspend(() => {
-      const record = records.get(id);
-      return record ? Effect.succeed(record) : Effect.fail(runNotFound(id));
-    });
+
   yield* Effect.addFinalizer(() => PubSub.shutdown(projectionRef.pubsub));
-  const registered: ReadonlyMap<string, RunRecord> = records;
+
   return {
     admitLocked: (record: RunRecord, evicted: RunRecord | undefined) =>
       Effect.uninterruptible(
@@ -110,19 +103,12 @@ const makeRunRegistry = Effect.fn("RunRegistry.make")(function* (options: Regist
           yield* publish;
         }),
       ),
-    context: {
-      withLock,
-      publish,
-      afterReport: reportBarrier(withLock, records),
-      commitView: commitViewWith(withLock, publish, (record) => records.get(record.view.id) === record),
-      records: registered,
-      writerPools: new WriterPools(),
-      writerLeases,
-      requireRecord,
-      sendPeerNotices: peerNotifier(records),
-      ...identities,
-      sessionUsage,
-    },
+    access: registryAccess(withLock, records, publish),
+    writerPools: new WriterPools(),
+    writerLeases,
+    sendPeerNotices: peerNotifier(records),
+    identities,
+    sessionUsage,
     runtimeNamespace,
     withCompletionGate,
     waitForRevision,
