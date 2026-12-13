@@ -1,19 +1,22 @@
 import * as Arr from "effect/Array";
 import type { ExtensionAPI, ToolRenderers, ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import { codePreviewSettings } from "../config/state";
-import { capturePreviewHostTools, type PreviewHostTools } from "../boundary/host-tool-renderers";
-import { ALL_CODE_PREVIEW_TOOLS, isCodePreviewToolName, type CodePreviewToolName } from "../tools/names";
+import { codePreviewSettings, ALL_CODE_PREVIEW_TOOLS, isCodePreviewToolName, type CodePreviewToolName } from "pi-tool-presentation/settings";
+import {
+  capturePreviewHostTools,
+  type PreviewHostTools,
+  rendererFields,
+  RetainedRendererGate,
+  retainedCodePreviewRenderers,
+} from "pi-tool-presentation/rendering";
 import { admitsPreviewSource, isBuiltinTool, isCorePreviewName, isPreviewName } from "../tools/preview-admission";
 import { createBuiltinPreviewRenderers } from "../tools/renderers/registration";
 import { createNativeCodemodeRenderers } from "../tools/native-codemode-render";
 import { createNativeMcpRenderers } from "../tools/native-mcp-render";
 import { createNativeToolSearchRenderers } from "../tools/native-tool-search-render";
 import { resetCodePreviewToolStatuses, setCodePreviewToolStatus, setNativeMcpRendererAvailable } from "../tools/status";
-import type { CompactAnimationScheduler } from "../tools/compact-summary";
-import type { CodePreviewSchedulerServiceContract } from "./scheduler";
+import type { CompactAnimationScheduler, CodePreviewSchedulerServiceContract } from "pi-tool-presentation";
 import type { CodePreviewRendererSession } from "./renderer-contract";
-import { rendererFields, RetainedRendererGate, retainedCodePreviewRenderers } from "./renderer-row";
 import { isThirdPartyPreviewName, thirdPartyAdapter } from "../third-party/registry";
 
 export class CodePreviewPresentationOwner extends RetainedRendererGate {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { snapshotRun } from "../../src/run/internal.ts";
+import { reportBarrier, snapshotRun } from "../../src/run/internal.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
@@ -37,6 +37,7 @@ const fixture = Effect.gen(function* () {
   const controls = controlOperations({
     ...context,
     withLock,
+    afterReport: reportBarrier(withLock, context.records),
     ...turnInputGates(withLock),
     processControls: processControlOperations(withLock),
     closeRecordScope: () => Effect.sync(() => void deliveries.push("stop")),
@@ -97,7 +98,7 @@ describe("captured fleet control authority", () => {
         expect(record.launch.name).toBe("auth-review");
         expect(record.pauseRequested).toBe(false);
         expect(record.stoppedByParent).toBe(false);
-        expect(record.cleanupDisposition).toBe("none");
+        expect(record.cleanupState.disposition).toBe("none");
       }),
     );
 

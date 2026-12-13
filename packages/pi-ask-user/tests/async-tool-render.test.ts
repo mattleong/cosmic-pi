@@ -3,7 +3,7 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { describe, expect, it } from "vitest";
 import { keybindingHintsFixture, plainTheme as theme } from "pi-cosmic-core/testing";
-import { withPresentationSettings } from "pi-code-previews/testing";
+import { withPresentationSettings } from "pi-tool-presentation/testing";
 import { ASYNC_MESSAGE_TYPE } from "../src/boundary/host-delivery.ts";
 import type { AskUserQuestion } from "../src/questionnaire/schema.ts";
 import { presentAsyncMessage, renderAsyncCall, renderAsyncMessage, renderAsyncResult } from "../src/ui/async-tool-render.ts";

@@ -7,10 +7,16 @@ import { makePiManagedRuntime, type PiManagedRuntime } from "pi-cosmic-core/runt
 import { makePiSessionRuntimeSlot } from "pi-cosmic-core/runtime/session-runtime";
 import { codePreviewApplicationLayer, type CodePreviewApplication, type CodePreviewRuntimeError } from "../layer";
 import { registerCodePreviewsCommand } from "../commands/register";
-import { nextSettingsAdmission, type SettingsAdmission } from "../config/coordinator";
-import type { CodePreviewSettings } from "../config/schema";
-import { CodePreviewSettingsService, describeSettingsProblem } from "../config/store";
-import { codePreviewSettings, codePreviewSettingsProblems } from "../config/state";
+import {
+  nextSettingsAdmission,
+  type SettingsAdmission,
+  type CodePreviewSettings,
+  CodePreviewSettingsService,
+  describeSettingsProblem,
+  codePreviewSettings,
+  codePreviewSettingsProblems,
+  type CodePreviewToolName,
+} from "pi-tool-presentation/settings";
 import { CodePreviewSyntaxService } from "../syntax/service";
 import {
   clearCodePreviewSessionCapability,
@@ -18,12 +24,10 @@ import {
   rejectInactiveCodePreviewSession,
   type CodePreviewSessionCapability,
 } from "./capability";
-import { CodePreviewSchedulerService, type CodePreviewSchedulerServiceContract } from "./scheduler";
-import type { CodePreviewToolName } from "../tools/names";
+import { CodePreviewSchedulerService, type CodePreviewSchedulerServiceContract } from "pi-tool-presentation";
 import { registerWritePreviewTool } from "../tools/renderers/registration";
 import { getEnabledCodePreviewTools } from "../tools/selection";
-import { capturePreviewHostTools } from "../boundary/host-tool-renderers";
-import { answerToolRendererLookups } from "./renderer-lookup";
+import { capturePreviewHostTools, answerToolRendererLookups } from "pi-tool-presentation/rendering";
 import { CodePreviewPresentationOwner, createCodePreviewRendererLookup, createCodePreviewRendererResolver, publishPreviewToolStatuses } from "./tool-renderers";
 
 type CodePreviewRuntime = PiManagedRuntime<CodePreviewApplication, CodePreviewRuntimeError>;
@@ -103,9 +107,9 @@ export function codePreviewsWithDependencies(pi: ExtensionAPI, dependencies: Cod
   >({
     makeRuntime: () => dependencies.makeRuntime(pi),
     startup,
-    onActivated: (input, token, scheduler) => {
+    onActivated: (input, session, scheduler) => {
       const capability: CodePreviewSessionCapability = {
-        run: (effect, signal) => (slot.isCurrent(token) ? slot.run(effect, signal) : rejectInactiveCodePreviewSession("run")),
+        run: (effect, signal) => (session.isCurrent() ? session.run(effect, signal) : rejectInactiveCodePreviewSession("run")),
         defer: (task) =>
           input.presentation.live
             ? scheduler.defer(() => {
@@ -119,7 +123,8 @@ export function codePreviewsWithDependencies(pi: ExtensionAPI, dependencies: Cod
       input.presentation.publish(input.cwd, getEnabledCodePreviewTools(), scheduler);
       for (const problem of codePreviewSettingsProblems) input.warn(describeSettingsProblem(problem, input.cwd));
       // Headless history/export still initializes on demand through the same scoped ingress.
-      if (input.prewarmSyntax && codePreviewSettings.syntaxHighlighting) slot.fork(dependencies.initializeSyntax(codePreviewSettings.shikiTheme), input.signal);
+      if (input.prewarmSyntax && codePreviewSettings.syntaxHighlighting)
+        session.fork(dependencies.initializeSyntax(codePreviewSettings.shikiTheme), input.signal);
     },
     onDeactivated: retirePresentation,
     onStartFailure: (input) => {

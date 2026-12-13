@@ -3,7 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
-import { outputFailureLine } from "pi-code-previews";
+import { outputFailureLine } from "pi-tool-presentation";
 import type { LocalProcessError, LocalProcessExit, LocalProcessHandle } from "../boundary/local-process.ts";
 import type { BackgroundRuntimeClosedError } from "./errors.ts";
 import { LogBuffer, ownedText, readLogBuffer } from "./log-buffer.ts";
@@ -27,13 +27,26 @@ export class TaskRecord {
   ingressDroppedObserved = 0;
   awaiters = 0;
   /** Which finish should notify the agent. Cleared when claimed, whether by a read, a stop, or delivery. */
-  notify: Tasks.BackgroundTaskNotifyFilter | undefined;
+  #notify: Tasks.BackgroundTaskNotifyFilter | undefined;
   /** Waits and log reads in progress, which may report the finish themselves. */
   readers = 0;
 
   constructor(snapshot: Tasks.BackgroundTaskStatus, notify?: Tasks.BackgroundTaskNotifyFilter) {
     this.snapshot = snapshot;
-    this.notify = notify;
+    this.#notify = notify;
+  }
+
+  /** A tool response already covers this outcome, even if the process has not finished yet. */
+  claimNotice(): void {
+    this.#notify = undefined;
+  }
+
+  /** Only settlement or the last reader may claim delivery. Consume the claim before calling the host. */
+  takeDueNotice(): boolean {
+    if (!this.#notify || this.readers > 0 || !Deferred.isDoneUnsafe(this.completion)) return false;
+    const due = Tasks.notifiesOn(this.#notify, this.snapshot);
+    this.claimNotice();
+    return due;
   }
 }
 
@@ -43,7 +56,7 @@ export const taskRecord = (snapshot: Tasks.BackgroundTaskStatus, notify?: Tasks.
 
 /** A finished state that a tool result reports answers the agent, so it claims the notice. */
 export const claimFinishedNotice = (record: TaskRecord) => {
-  if (!Tasks.isActiveTaskState(record.snapshot.state)) record.notify = undefined;
+  if (!Tasks.isActiveTaskState(record.snapshot.state)) record.claimNotice();
   return record.snapshot;
 };
 

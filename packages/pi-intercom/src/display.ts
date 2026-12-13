@@ -2,7 +2,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import { authoredTextLines, expandedDetails } from "pi-code-previews";
+import { authoredTextLines, expandedDetails } from "pi-tool-presentation";
 import { sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
 import { cachedComponent } from "pi-cosmic-ui/tool";
 import { displayDirectory, overlongSessionName } from "./identity.ts";

@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { renderPlainDiff, renderSyntaxHighlightedDiff } from "../../../diff/render";
 import { previewFooter, showingFooter } from "../../../preview/format";
-import type { CodePreviewSettings } from "../../../config/schema";
+import type { CodePreviewSettings } from "pi-tool-presentation/settings";
 import { shouldSkipHighlight } from "../../../syntax/render";
 import { paintFacts } from "pi-cosmic-ui/tool";
 import { diffCountLabel } from "../../builtin-result-detail";

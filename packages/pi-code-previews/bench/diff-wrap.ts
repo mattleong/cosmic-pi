@@ -2,7 +2,7 @@ import * as Arr from "effect/Array";
 import { FullWidthDiffText } from "../src/diff/full-width-text";
 import { renderSyntaxHighlightedDiff } from "../src/diff/render";
 import { startBenchmarkShikiSession } from "./shiki-session";
-import { codePreviewSettings, setCodePreviewSettings } from "../src/config/state";
+import { codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { benchLog, benchTheme, numberedLines, printBenchHeader, printLayerSummary, printResults, runBench } from "./helpers";
 
 const WIDTHS = [80, 140];

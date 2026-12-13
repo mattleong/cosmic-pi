@@ -6,8 +6,8 @@ import * as Str from "effect/String";
 import { canonicalizeWriterCwd, capacityError, matchesWriterCwd, type RunStartup, writerConflictError } from "./admission.ts";
 import type { SubagentNestingPolicy } from "../config/schema.ts";
 import { beginNextAssignmentLocked, type RunAssignment } from "./assignment.ts";
-import { hasCompletionGenerationCapacity } from "./completion.ts";
-import { validateMessageText } from "./agent-messaging.ts";
+import { hasCompletionGenerationCapacity } from "../completions/claims.ts";
+import { validateMessageText } from "../messaging/policy.ts";
 import {
   agentMessageRefusal,
   errorText,
@@ -35,7 +35,7 @@ const resumeStateError = (record: State.RunRecord): InvalidSubagentRequestError 
     return invalidRequest("resume_state_reclaimed", `Subagent ${id} cannot resume because its private continuation state was already reclaimed.`);
   if (!isResumableRunState(state)) return invalidRequest("resume_state_invalid", `Subagent ${id} cannot resume while ${state}.`);
   // A finished run respawns from its session file only after its last process is gone.
-  if (isTerminalRunState(state) && (record.process !== undefined || record.cleanupDisposition !== "confirmed"))
+  if (isTerminalRunState(state) && (record.process !== undefined || record.cleanupState.disposition !== "confirmed"))
     return invalidRequest(
       "resume_cleanup_unsettled",
       withGuidanceClause(`Subagent ${id} cleanup is not confirmed`, "inspect it with agent_read before resuming."),
@@ -72,9 +72,9 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
 
   const waitForRunCleanup = Effect.fn("SubagentResume.waitForRunCleanup")(
     function* (id: string) {
-      const cleanupSettlement = yield* withLock(
-        Effect.map(requireRecord(id), (record) => (State.isCleanupOwed(record) ? record.cleanupSettlement : undefined)),
-      );
+      const cleanupSettlement = yield* dependencies
+        .afterReport(id)
+        .use(Effect.map(requireRecord(id), (record) => (State.isCleanupOwed(record) ? record.cleanupSettlement : undefined)));
       if (cleanupSettlement && (yield* Deferred.await(cleanupSettlement)) !== "confirmed")
         return yield* processError("resume", "cleanup_unconfirmed", `Subagent ${id} cleanup could not be confirmed; resume remains blocked for this session.`);
       return undefined;
@@ -117,11 +117,9 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
           return undefined;
         });
         const state = yield* dependencies.initializeProcess(record);
-        const committed = yield* locked.gen(function* () {
-          if (record.view.state !== "starting") return undefined;
-          const pendingSettlement = State.commitRunInitialization(record, state);
-          yield* publish;
-          return pendingSettlement;
+        const committed = yield* dependencies.commitView(record, () => {
+          if (record.view.state !== "starting" || record.assignment.attemptToken !== claimed.attemptToken || record.stoppedByParent) return undefined;
+          return State.commitRunInitialization(record, state);
         });
         if (committed)
           return yield* settlePendingInitialization(record, committed).pipe(
@@ -129,13 +127,13 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
           );
       }
       const issued = yield* assignment.submitPrompt(record, prompt, "resume", claimed.attemptToken);
-      const view = yield* locked.gen(function* () {
-        if (issued.state !== "running") return State.snapshotRun(record);
+      const view = yield* dependencies.commitView(record, () => {
+        if (record.assignment.attemptToken !== claimed.attemptToken || issued.state !== "running") return State.snapshotRun(record);
         if (agentMessage) agentMessage.recordNoticeLocked(record, now);
         else record.view = userNotice(record.view, "Resume", prompt, now);
-        yield* publish;
         return State.snapshotRun(record);
       });
+      if (!view) return yield* invalidRequest("resume_cancelled", `Subagent ${id} was evicted during resume.`);
       if (view.state !== "running" && !isTerminalRunState(view.state))
         return yield* SubagentProcessError.make({ operation: "resume", message: view.error ?? `Subagent ${id} stopped before resume completed.` });
       yield* dependencies.sendPeerNotices;
@@ -144,11 +142,17 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
     (effect, _id, claimed) =>
       Effect.tapError(effect, (error) =>
         locked
-          .sync(() => State.completeRunInitialization(claimed.record))
+          .sync(() => {
+            const { record } = claimed;
+            if (record.assignment.attemptToken !== claimed.attemptToken) return undefined;
+            return { pending: State.completeRunInitialization(record), epoch: record.assignment.epoch, scope: record.scope };
+          })
           .pipe(
-            Effect.flatMap((pending) => {
+            Effect.flatMap((current) => {
+              if (!current) return Effect.void;
+              const { pending, epoch, scope } = current;
               if (!Predicate.isTagged(error, "SubagentProcessError") || error.code !== "resume_outcome_uncertain")
-                return settlement.failRun(claimed.record, errorText(error)).pipe(Effect.andThen(closeRecordScope(claimed.record)));
+                return settlement.failRun(claimed.record, errorText(error), undefined, epoch).pipe(Effect.andThen(closeRecordScope(claimed.record, scope)));
               return pending
                 ? settlePendingInitialization(claimed.record, pending)
                 : assignment.retainUncertainAssignment(claimed.record, claimed.attemptToken, errorText(error));

@@ -1,10 +1,10 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Effect from "effect/Effect";
-import { loadCodePreviewSettings, registerCodePreviewReplay, type CodePreviewSettings } from "pi-code-previews";
+import { loadCodePreviewSettings, registerCodePreviewReplay, type CodePreviewSettings } from "pi-tool-presentation";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
 import { invokeHostCallback, isProjectTrusted, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { makePiManagedRuntime } from "pi-cosmic-core/runtime";
-import { makePiSessionRuntimeSlot, PiSessionRuntimeError } from "pi-cosmic-core/runtime/session-runtime";
+import { makePiSessionRuntimeSlot } from "pi-cosmic-core/runtime/session-runtime";
 import { hostIntercomInbound } from "./boundary/host-inbound.ts";
 import { captureIntercomSession } from "./boundary/host-session.ts";
 import { INTERCOM_COMMAND, registerIntercomCommand } from "./command.ts";
@@ -45,15 +45,14 @@ export function registerIntercomApplication(pi: ExtensionAPI, boundaries: Partia
   const delivery = registerIntercomDelivery(pi, {
     isIdle: () => invokeHostCallback(() => receiver?.isIdle() ?? false, false),
     later: (check) => {
-      slot.fork(Effect.sleep(IDLE_CHECK_INTERVAL).pipe(Effect.andThen(Effect.sync(check))));
+      const session = slot.current();
+      session?.fork(Effect.sleep(IDLE_CHECK_INTERVAL).pipe(Effect.andThen(Effect.sync(() => session.publish(check)))));
     },
   });
 
   const slot = makePiSessionRuntimeSlot<IntercomRuntimeInput, IntercomSession | IntercomRegistry>({
-    makeRuntime: (input) => {
-      receiver = input.ctx;
-      // Captured as the runtime is made: any later start, abort, or shutdown retires it.
-      const inbound = hostIntercomInbound(input.ctx, slot.captureAuthority(), delivery);
+    makeRuntime: (input, isCurrent) => {
+      const inbound = hostIntercomInbound(input.ctx, () => isCurrent() && receiver === input.ctx, delivery);
       return makePiManagedRuntime(pi, intercomLayer(input.session, inbound, { fallbackRoot: fallbackSocketRoot }), {
         agentDirectory: getAgentDir,
         packageName: "pi-intercom",
@@ -63,18 +62,10 @@ export function registerIntercomApplication(pi: ExtensionAPI, boundaries: Partia
       bestEffortHostBootstrap("pi-intercom.preview-settings", (signal) => loadSettings(input.session.cwd, input.projectTrusted, signal)).pipe(
         Effect.andThen(IntercomSession.use(() => Effect.void)),
       ),
-    onActivated: (_input, token) => {
-      registerSessionTools(
-        pi,
-        {
-          run: (effect, signal) =>
-            slot.isCurrent(token)
-              ? slot.run(effect, signal)
-              : Promise.reject(PiSessionRuntimeError.make({ operation: "run", message: "Intercom isn't running in this session" })),
-        },
-        replay.shell,
-      );
-      replay.publish();
+    onActivated: (input, session) => {
+      receiver = input.ctx;
+      registerSessionTools(pi, { run: session.run }, replay.shell);
+      session.publish(replay.publish);
     },
     onDeactivated: (input) => {
       if (receiver === input.ctx) receiver = undefined;
@@ -108,9 +99,10 @@ export function registerIntercomApplication(pi: ExtensionAPI, boundaries: Partia
   });
 
   pi.on("session_info_changed", (event) => {
-    if (!slot.isActive()) return undefined;
+    const current = slot.current();
+    if (!current) return undefined;
     // A failed rewrite leaves the previous name listed; the record stays valid.
-    return slot
+    return current
       .run(IntercomSession.use((session) => session.rename(event.name)).pipe(Effect.catch(() => Effect.logWarning("Couldn't rewrite the intercom record."))))
       .catch(() => undefined);
   });

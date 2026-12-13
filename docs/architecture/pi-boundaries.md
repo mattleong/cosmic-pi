@@ -6,7 +6,7 @@ The [Effect guide](effect-v4.md) owns lifecycle and commit rules. The [tool pres
 
 ## Registration and session authority
 
-Extension factories register callbacks without acquiring background resources. Resource-owning extensions create one runtime at `session_start` through core's session slot; callbacks delegate to that session rather than constructing runtimes per event. The slot owns generation checks, abort-listener removal, replacement, and idempotent disposal. Application polling and domain state stay inside the runtime.
+Extension factories register callbacks without acquiring background resources. Resource-owning extensions create one runtime at `session_start` through core's session slot; callbacks delegate to that session rather than constructing runtimes per event. The slot owns generation checks, abort-listener removal, replacement, and idempotent disposal. Capture the activation’s `PiSessionHandle` in retained callbacks. Its `run`, `fork`, and synchronous `publish` operations are bound to that generation. A slot lookup is for admitting a new invocation, never for routing a delayed continuation. Application polling and domain state stay inside the runtime.
 
 Capture host context and cancellation capabilities before admitting work. To forward an abort signal without a race, install the listener before inspecting its initial aborted state. Pi's current agent-run signal is turn-dependent and may be absent at session start: capture it again at each operation's admission and retain that exact signal. Release listeners on settlement, failed startup, replacement, and shutdown.
 
@@ -44,7 +44,7 @@ A Pi child has no questionnaire tools; the main agent decides what the user is a
 
 ## Model-visible extension messages
 
-Pi sends a custom message (`pi.sendMessage`, or a `custom_message` settle entry) to the model as ordinary user text. An extension that keeps custom messages in model context registers them once, at factory time, with core's [`registerMessageOrigins`](../../packages/pi-cosmic-core/src/host-message-origin.ts), naming each type and who writes its content. Its `context` handler wraps each matching message, for that request only, in a marker; `source` names the extension:
+Pi sends a custom message (`pi.sendMessage`, or a `custom_message` settle entry) to the model as ordinary user text. An extension that keeps custom messages in model context registers them once, at factory time, with core's [`registerMessageOrigins`](../../packages/pi-cosmic-core/src/host/message-origin.ts), naming each type and who writes its content. Its `context` handler wraps each matching message, for that request only, in a marker; `source` names the extension:
 
 ```text
 <pi_extension_message source="pi-subagents" type="pi-subagents-completed" origin="automated extension message relaying reports and outcomes from subagent agent-k3m9x2q7ra; not typed by the user">
@@ -74,17 +74,18 @@ Core supplies synchronous entropy/UUID and text-identity helpers where an asynch
 
 Detailed integration constraints live with their owners:
 
-| Package                                                                | Owned boundary                                                                                                              |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| [Cosmic Core](../../packages/pi-cosmic-core/ARCHITECTURE.md)           | Session runtimes, safe files, typed HTTP, shared process/locking primitives, projections, host callbacks, and test adapters |
-| [Cosmic UI](../../packages/pi-cosmic-ui/ARCHITECTURE.md)               | Footer and activity protocols, owned surfaces, settings commands, viewport and repaint adapters                             |
-| [Code Previews](../../packages/pi-code-previews/ARCHITECTURE.md)       | Renderer resolution/replay, settings publication, syntax resources, and before-write evidence                               |
-| [Ask User](../../packages/pi-ask-user/ARCHITECTURE.md)                 | Questionnaire admission, TUI/RPC dialogs, answer delivery, and external-editor cleanup                                      |
-| [Background Tasks](../../packages/pi-background-task/ARCHITECTURE.md)  | Task process lifecycle, bounded logs, and manager projection                                                                |
-| [Subagents](../../packages/pi-subagents/ARCHITECTURE.md)               | Run coordination, in-session agent messaging, child/native transports, and workspace ownership                              |
-| [Better OpenAI](../../packages/pi-better-openai/ARCHITECTURE.md)       | Provider schemas/configuration, usage refresh, request policy, and image decoding/output                                    |
-| [Directory Models](../../packages/pi-directory-models/ARCHITECTURE.md) | Directory preferences and host model selection                                                                              |
-| [Intercom](../../packages/pi-intercom/ARCHITECTURE.md)                 | Cross-session registry records, session sockets, inbound message delivery, and the sweep of dead owners                     |
-| [Rex BTW](../../packages/pi-rex-btw/ARCHITECTURE.md)                   | Fixed Rex CLI interaction, BTW pane placement, and the child's parent-transcript reference                                  |
+| Package                                                                  | Owned boundary                                                                                                              |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| [Cosmic Core](../../packages/pi-cosmic-core/ARCHITECTURE.md)             | Session runtimes, safe files, typed HTTP, shared process/locking primitives, projections, host callbacks, and test adapters |
+| [Cosmic UI](../../packages/pi-cosmic-ui/ARCHITECTURE.md)                 | Footer and activity protocols, owned surfaces, settings commands, viewport and repaint adapters                             |
+| [Code Previews](../../packages/pi-code-previews/ARCHITECTURE.md)         | Native renderer resolution, settings UI, syntax resources, and before-write evidence                                        |
+| [Tool Presentation](../../packages/pi-tool-presentation/ARCHITECTURE.md) | Shared shells, retained replay, scheduling, appearance settings and testing                                                 |
+| [Ask User](../../packages/pi-ask-user/ARCHITECTURE.md)                   | Questionnaire admission, TUI/RPC dialogs, answer delivery, and external-editor cleanup                                      |
+| [Background Tasks](../../packages/pi-background-task/ARCHITECTURE.md)    | Task process lifecycle, bounded logs, and manager projection                                                                |
+| [Subagents](../../packages/pi-subagents/ARCHITECTURE.md)                 | Run coordination, in-session agent messaging, child/native transports, and workspace ownership                              |
+| [Better OpenAI](../../packages/pi-better-openai/ARCHITECTURE.md)         | Provider schemas/configuration, usage refresh, request policy, and image decoding/output                                    |
+| [Directory Models](../../packages/pi-directory-models/ARCHITECTURE.md)   | Directory preferences and host model selection                                                                              |
+| [Intercom](../../packages/pi-intercom/ARCHITECTURE.md)                   | Cross-session registry records, session sockets, inbound message delivery, and the sweep of dead owners                     |
+| [Rex BTW](../../packages/pi-rex-btw/ARCHITECTURE.md)                     | Fixed Rex CLI interaction, BTW pane placement, and the child's parent-transcript reference                                  |
 
 Change these boundaries when it removes coupling or clarifies authority. Preserve cancellation and security guarantees, and update the owning document alongside the change.

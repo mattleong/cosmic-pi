@@ -11,7 +11,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import { registerSessionWake, type SessionWakeDelivery } from "../src/host-wake.ts";
+import { registerSessionWake, type SessionWakeDelivery } from "../src/host/wake.ts";
 import { temporaryDirectory } from "../src/testing/ipc-child.ts";
 import { fauxModels, fauxPrintSession, QUIET_RESOURCES, quietSettings } from "../src/testing/sdk-session.ts";
 import { eventLoopTurn, macrotask, step } from "../src/testing/steps.ts";

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 import { stripAnsi } from "pi-cosmic-core";
 import { plainTheme } from "pi-cosmic-core/testing";
-import { applyPresentationSettings, createToolPresentationHarness } from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness } from "pi-tool-presentation/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import { SubagentService } from "../../src/run/service.ts";
 import { decodeOutcomeDetails } from "../../src/tools/details-decode.ts";

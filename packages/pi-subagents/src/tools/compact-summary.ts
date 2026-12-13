@@ -1,4 +1,4 @@
-import { compactIssueSeverity } from "pi-code-previews";
+import { compactIssueSeverity } from "pi-tool-presentation";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
@@ -6,7 +6,7 @@ import * as Str from "effect/String";
 import { countLabel } from "pi-cosmic-core/display";
 import { runCleanupAttention } from "../run/attention.ts";
 import { runStateLabel } from "../ui/run-state.ts";
-import type { CompactIssue, CompactPhase, CompactSummary, CompactSummaryProvider } from "pi-code-previews";
+import type { CompactIssue, CompactPhase, CompactSummary, CompactSummaryProvider } from "pi-tool-presentation";
 import type * as Details from "./details-schema.ts";
 import type { SubagentToolName } from "../run/tool-policy.ts";
 import { TOOL_ACTIONS } from "./schema.ts";

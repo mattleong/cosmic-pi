@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { issueMessageStyleProblems, renderContextFixture } from "../../testing";
-import { compactStatus, type CompactSummary } from "../../src/tools/compact-summary";
+import { compactStatus, type CompactSummary } from "pi-tool-presentation";
 import { nativeMcpIdentity } from "../../src/tools/native-mcp-identity";
 import { nativeMcpSummary } from "../../src/tools/native-mcp-summary";
 import { scriptResult, settledSummary } from "../support/native-codemode";

@@ -1,7 +1,7 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
-import { applyPresentationSettings } from "pi-code-previews/testing";
+import { applyPresentationSettings } from "pi-tool-presentation/testing";
 import { keybindingHintsFixture, plainTheme } from "pi-cosmic-core/testing";
 import { frameMessage, INTERCOM_MESSAGE_TYPE, type IntercomMessageDetails } from "../src/delivery.ts";
 import { renderIntercomMessage } from "../src/message.ts";

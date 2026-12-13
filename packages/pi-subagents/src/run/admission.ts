@@ -13,11 +13,14 @@ import {
 import { isCleanupOwed, type RunContext, type RunRecord } from "./internal.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";
 import type { WriterPoolLookup, WriterPools } from "./writer-pool.ts";
-import type { RunNotificationDelivery } from "./notification-delivery.ts";
+import type { RunNotificationDelivery } from "../completions/delivery.ts";
 import type { RunProcessInitializer } from "./process-lifecycle.ts";
 
 /** Capabilities shared by a new launch and a resuming assignment. */
-export interface RunStartup extends Pick<RunContext, "writerLeases" | "withLock" | "publish" | "allocateAssignmentAttemptToken" | "sendPeerNotices"> {
+export interface RunStartup extends Pick<
+  RunContext,
+  "writerLeases" | "afterReport" | "withLock" | "publish" | "commitView" | "allocateAssignmentAttemptToken" | "sendPeerNotices"
+> {
   readonly writerPools: WriterPoolLookup & Pick<WriterPools, "joinLocked">;
   readonly delivery: RunNotificationDelivery;
   readonly initializeProcess: RunProcessInitializer;
@@ -123,7 +126,7 @@ export const writerConflictError = (
     if (record === excluded || record.canonicalWriterCwd?.digest !== canonicalCwd.digest || !isCleanupOwed(record) || record.view.writeIntent !== "writer")
       continue;
     const writer = `Writer ${record.launch.name} (${record.view.id})`;
-    return record.cleanupDisposition === "quarantined"
+    return record.cleanupState.disposition === "quarantined"
       ? conflict(record, `${writer} remains quarantined because cleanup could not be confirmed.`)
       : retry(record, `${writer} is still cleaning up`);
   }

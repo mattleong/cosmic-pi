@@ -6,9 +6,8 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { isNativeMcpName, isNativeMcpNamespaced } from "./native-mcp-identity";
-import type { HostContainer } from "../shared/untrusted-value";
+import { type HostContainer, lastDraw } from "pi-tool-presentation/rendering";
 import { ownDataReader } from "./native-safe-content";
-import { lastDraw } from "../preview/last-draw";
 import { syntaxChildren } from "./native-codemode-syntax";
 
 const MAX_SOURCE_CHARS = 32768;

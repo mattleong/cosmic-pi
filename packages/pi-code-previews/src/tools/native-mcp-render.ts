@@ -11,21 +11,21 @@ import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { renderExpansionAffordance, renderToolHeader } from "pi-cosmic-ui/tool";
 import type { CodePreviewRendererAppearance } from "../application/renderer-contract";
-import { compactPlainText } from "../preview/compact-row";
-import { expandedLines, expandedSection } from "../preview/expanded-section";
-import { expandedText } from "../preview/expanded-body";
-import { repeatsIssueMessage } from "../preview/compact-issues";
-import { previewHeadingText } from "../preview/heading-wrap";
-import { previewIssuesSlot } from "../preview/preview-issues";
-import { lastDraw } from "../preview/last-draw";
-import { hostContainer, hostObject, type HostContainer } from "../shared/untrusted-value";
-import { escapeControlChars } from "../shared/terminal-text";
-import { toolTitle } from "./presentation";
+import {
+  compactPlainText,
+  expandedSection,
+  expandedText,
+  repeatsIssueMessage,
+  previewHeadingText,
+  previewIssuesSlot,
+  escapeControlChars,
+  toolTitle,
+  receivedArguments,
+} from "pi-tool-presentation";
+import { expandedLines, lastDraw, hostContainer, hostObject, type HostContainer, stack } from "pi-tool-presentation/rendering";
 import { structuredOutput } from "./structured-output";
 import { nativeRenderers } from "./native-renderers";
-import { stack } from "./renderers/shared/components";
 import { getFallbackResultText } from "./data/results";
-import { receivedArguments } from "./argument-failure";
 import type { PreviewContext, RendererState } from "./renderers/shared/types";
 import { nativeMcpEvidence, nativeMcpProgress, nativeMcpErrorIssue, nativeMcpReceipt, nativeMcpSummary, type NativeMcpEvidence } from "./native-mcp-summary";
 import { nativeMcpHeading } from "./native-mcp-subject";

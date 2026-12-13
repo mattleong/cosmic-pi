@@ -2,7 +2,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { captureRegistrations } from "pi-code-previews/testing";
+import { captureRegistrations } from "pi-tool-presentation/testing";
 import { utf8ByteLength } from "pi-cosmic-core";
 import type {
   BackgroundLogEvent,

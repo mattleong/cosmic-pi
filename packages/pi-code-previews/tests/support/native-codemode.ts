@@ -1,7 +1,7 @@
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type * as Schema from "effect/Schema";
 import { renderContextFixture } from "../../testing";
-import type { CompactAnimationScheduler } from "../../src/tools/compact-summary";
+import type { CompactAnimationScheduler } from "pi-tool-presentation";
 import { nativeArgumentPreview } from "../../src/tools/native-codemode-args";
 import type { NativeCodemodeCall } from "../../src/tools/native-codemode-evidence";
 import { createNativeCodemodeRenderers } from "../../src/tools/native-codemode-render";

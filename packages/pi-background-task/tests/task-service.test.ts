@@ -15,14 +15,14 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
-import { issueMessageStyleProblems } from "pi-code-previews/testing";
+import { issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import { makeCapturedLogger, provideBuiltLayer, yieldUntil } from "pi-cosmic-core/testing";
 import { LocalProcess, LocalProcessError, type LocalProcessOutput, type LocalProcessExit, type LocalProcessHandle } from "../src/boundary/local-process.ts";
 import { normalizeConfig } from "../src/config/options.ts";
 import { BackgroundTaskConfigStore } from "../src/config/store.ts";
 import type { BackgroundTaskConfig } from "../src/config/schema.ts";
 import { BACKGROUND_TASK_FIELD_BOUNDS } from "../src/task/bounds.ts";
-import { OUTPUT_FAILURE_LINE_LIMIT } from "pi-code-previews";
+import { OUTPUT_FAILURE_LINE_LIMIT } from "pi-tool-presentation";
 import {
   isActiveTaskState,
   type BackgroundTaskNotice,
@@ -45,7 +45,7 @@ import {
   InvalidBackgroundCwdError,
 } from "../src/task/errors.ts";
 import { skippedWithin } from "../src/task/log-buffer.ts";
-import { BackgroundTaskService, type BackgroundTaskServiceContract } from "../src/task/service.ts";
+import { BackgroundTaskService, TaskCallerSignal, type BackgroundTaskServiceContract } from "../src/task/service.ts";
 import { combinedLogOutput } from "../src/tools/log-page.ts";
 import { realServiceLayer } from "./support/real-service.ts";
 
@@ -776,6 +776,24 @@ describe("BackgroundTaskService", () => {
     ),
   );
 
+  it.effect("holds the last slot while its start caller retires and the monitor awaits a handle", () => {
+    const spawnGate = Deferred.makeUnsafe<void>();
+    const harness = serviceHarness({ maxRunning: 1 }, undefined, { spawnGate });
+    const caller = new AbortController();
+    return harness.run(function* (service) {
+      const starting = yield* service.start(taskInput({ timeoutSeconds: 2 })).pipe(Effect.provideService(TaskCallerSignal, caller.signal), forkNow);
+      const [admitted] = yield* service.list();
+      expect(admitted?.state).toBe("starting");
+      caller.abort();
+      yield* Fiber.interrupt(starting);
+      expect(yield* service.start(taskInput()).pipe(Effect.flip)).toBeInstanceOf(BackgroundTaskCapacityError);
+      yield* Deferred.succeed(spawnGate, undefined);
+      yield* Deferred.await(harness.spawned);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* service.list()).toMatchObject([{ id: admitted?.id, state: "timed_out" }]);
+    });
+  });
+
   it.effect("keeps an interrupted start owned by session shutdown", () => {
     const spawnGate = Deferred.makeUnsafe<void>();
     const harness = serviceHarness({}, () => {}, { spawnGate });
@@ -1129,6 +1147,23 @@ describe("BackgroundTaskService exit notices", () => {
       expect(Exit.hasInterrupts(exit)).toBe(true);
       expect(noticeStates(harness.notices)).toEqual([[started.id, "failed"]]);
       expect(harness.notices[0]?.retained).toBe(true);
+    });
+  });
+
+  it.effect.each([true, false])("releases a shared notice only if no reader reports the finish (surviving waiter: %s)", (survives) => {
+    const caller = new AbortController();
+    const harness = serviceHarness({}, (projection) => {
+      if (Arr.some(projection.tasks, (task) => task.state === "failed")) caller.abort();
+    });
+    return harness.run(function* (service) {
+      const { id } = yield* service.start(taskInput({ notify: "exit" }));
+      const reading = yield* service.logs({ id, waitSeconds: 30 }).pipe(Effect.provideService(TaskCallerSignal, caller.signal), forkNow);
+      const waiting = yield* service.wait(exitWait(id)).pipe(Effect.provideService(TaskCallerSignal, survives ? undefined : caller.signal), forkNow);
+      harness.control().complete({ exitCode: 1 });
+      expect(Exit.hasInterrupts(yield* Fiber.await(reading))).toBe(true);
+      if (survives) expect(yield* Fiber.join(waiting)).toMatchObject({ snapshot: { state: "failed" } });
+      else expect(Exit.hasInterrupts(yield* Fiber.await(waiting))).toBe(true);
+      expect(noticeStates(harness.notices)).toEqual(survives ? [] : [[id, "failed"]]);
     });
   });
 

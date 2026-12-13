@@ -3,7 +3,7 @@ import { test } from "vitest";
 import { issueMessageStyleProblems } from "../../testing";
 import { nativeCodemodeEvidence } from "../../src/tools/native-codemode-evidence";
 import { nativeCall, scriptResult, settledSummary } from "../support/native-codemode";
-import type { HostValue } from "../../src/shared/untrusted-value";
+import type { HostValue } from "pi-tool-presentation/rendering";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";

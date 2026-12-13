@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { vi } from "vitest";
-import { makePiManagedRuntime, makePiSessionRuntimeSlot, PiApi, type PiManagedRuntime } from "../index.ts";
+import { makePiManagedRuntime, makePiSessionRuntimeSlot, PiApi, type PiManagedRuntime, type PiSessionHandle } from "../index.ts";
 import { capturedTelemetrySnapshot, extensionApiFixture, makeCapturedLogger, makeLifecycleProbe } from "../testing.ts";
 
 const fakeRuntime = (run: PiManagedRuntime<never, never>["run"], dispose: () => Promise<void>): PiManagedRuntime<never, never> => ({
@@ -19,6 +19,124 @@ const fakeRuntime = (run: PiManagedRuntime<never, never>["run"], dispose: () => 
 const hostRuntime = <R, E>(layer: Layer.Layer<R, E>) => makePiManagedRuntime(extensionApiFixture(), layer);
 
 const runStartup: PiManagedRuntime<never, never>["run"] = (effect) => Effect.runPromise(Effect.provideService(effect, PiApi, extensionApiFixture()));
+
+it.effect("exposes runtime execution only after activation and revokes retained handles before disposal", () =>
+  Effect.gen(function* () {
+    const handles: PiSessionHandle<never, never>[] = [];
+    const startup = yield* Deferred.make<void>();
+    const ready = yield* Deferred.make<void>();
+    const disposing = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const effects: string[] = [];
+    const record = (event: string) => Effect.sync(() => effects.push(event));
+    const slot = makePiSessionRuntimeSlot<number, never, never, never>({
+      makeRuntime: (input) =>
+        hostRuntime(
+          input === 1
+            ? Layer.effectDiscard(Effect.addFinalizer(() => Deferred.succeed(disposing, undefined).pipe(Effect.andThen(Deferred.await(release)))))
+            : Layer.empty,
+        ),
+      startup: () => Deferred.succeed(startup, undefined).pipe(Effect.andThen(Deferred.await(ready))),
+      onActivated: (_, session) => handles.push(session),
+    });
+
+    const starting = slot.start(1);
+    yield* Deferred.await(startup);
+    expect(slot.current()).toBeUndefined();
+    expect(slot.fork(record("premature fork"))).toBeUndefined();
+    yield* Effect.promise(() => expect(slot.run(record("premature run"))).rejects.toMatchObject({ operation: "run" }));
+    yield* Deferred.succeed(ready, undefined);
+    yield* Effect.promise(() => starting);
+    const first = handles[0];
+    if (!first) throw new Error("Expected activation");
+    const late = yield* Deferred.make<void>();
+    const publication = Effect.runPromise(Deferred.await(late)).then(() => first.publish(() => effects.push("late")));
+    yield* Effect.promise(() => first.run(record("first")));
+    expect(first.publish(() => effects.push("current"))).toBe(true);
+    const replacing = slot.start(2);
+    expect(first.isCurrent()).toBe(false);
+    expect(first.publish(() => effects.push("retiring"))).toBe(false);
+    yield* Deferred.await(disposing);
+    expect(first.fork(record("disposing"))).toBeUndefined();
+    yield* Deferred.succeed(release, undefined);
+    yield* Effect.promise(() => replacing);
+    yield* Deferred.succeed(late, undefined);
+    expect(yield* Effect.promise(() => publication)).toBe(false);
+    expect(first.fork(record("stale fork"))).toBeUndefined();
+    yield* Effect.promise(() => expect(first.run(record("stale run"))).rejects.toMatchObject({ operation: "run" }));
+    yield* Effect.promise(() => slot.run(record("second")));
+    yield* Effect.promise(() => slot.shutdown());
+    expect(effects).toEqual(["first", "current", "second"]);
+  }),
+);
+
+it.effect("a start triggered by deactivation still waits for disposal", () =>
+  Effect.gen(function* () {
+    const events: string[] = [];
+    const release = yield* Deferred.make<void>();
+    const disposing = yield* Deferred.make<void>();
+    let successor: Promise<number | undefined> | undefined;
+    const slot = makePiSessionRuntimeSlot<number, never>({
+      makeRuntime: (input) => {
+        events.push(`start:${input}`);
+        return fakeRuntime(runStartup, () =>
+          Effect.runPromise(Deferred.succeed(disposing, undefined).pipe(Effect.andThen(Deferred.await(release)))).then(() => {
+            return void events.push(`disposed:${input}`);
+          }),
+        );
+      },
+      startup: () => Effect.void,
+      onDeactivated: (input) => {
+        if (input === 1) successor = slot.start(2);
+      },
+    });
+    yield* Effect.promise(() => slot.start(1));
+    const shutdown = slot.shutdown();
+    yield* Deferred.await(disposing);
+    yield* Deferred.succeed(release, undefined);
+    yield* Effect.promise(() => Promise.all([shutdown, successor]));
+    expect(events).toEqual(["start:1", "disposed:1", "start:2"]);
+    yield* Effect.promise(() => slot.shutdown());
+  }),
+);
+
+it.effect("revokes callbacks captured by a failed runtime factory", () =>
+  Effect.gen(function* () {
+    let owns: (() => boolean) | undefined;
+    const slot = makePiSessionRuntimeSlot<void, never>({
+      makeRuntime: (_, isCurrent) => {
+        owns = isCurrent;
+        throw new Error("construction failed");
+      },
+      startup: () => Effect.void,
+    });
+    expect(yield* Effect.promise(() => slot.start(undefined))).toBeUndefined();
+    expect(owns?.()).toBe(false);
+  }),
+);
+
+it.effect("reports only the disposal failure class once, without breaking replacement or shutdown", () =>
+  Effect.gen(function* () {
+    const diagnostics: string[] = [];
+    const slot = makePiSessionRuntimeSlot<boolean, never>({
+      makeRuntime: (reject) =>
+        fakeRuntime(runStartup, () => {
+          if (reject) return Promise.reject(new Error("private details"));
+          throw new Error("more private details");
+        }),
+      startup: () => Effect.void,
+      onDisposeFailure: (failure) => {
+        diagnostics.push(failure);
+        throw new Error("broken reporter");
+      },
+    });
+    yield* Effect.promise(() => slot.start(true));
+    yield* Effect.promise(() => slot.start(false));
+    expect(slot.isActive()).toBe(true);
+    yield* Effect.promise(() => Promise.all([slot.shutdown(), slot.shutdown()]));
+    expect(diagnostics).toEqual(["rejection", "throw"]);
+  }),
+);
 
 function abortStalledStart() {
   const events: string[] = [];

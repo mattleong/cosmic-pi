@@ -1,7 +1,6 @@
 import type { Component } from "@earendil-works/pi-tui";
 import type { CodePreviewRendererAppearance } from "../application/renderer-contract";
-import type { CompactSummaryProvider } from "./compact-summary";
-import { withCodePreviewRenderers } from "./cooperative-tools";
+import { type CompactSummaryProvider, withCodePreviewRenderers } from "pi-tool-presentation";
 import type { PreviewRenderers, RendererState } from "./renderers/shared/types";
 
 // Native bodies can be drawn alone, as a collapsed probe for an expanded heading, or inside

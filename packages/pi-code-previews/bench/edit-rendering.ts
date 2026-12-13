@@ -4,7 +4,8 @@ import type { AgentToolResult, EditToolDetails, EditToolInput, ToolRenderers } f
 import type { ToolRenderContext } from "../src/tools/renderers/shared/types";
 import { benchLog, benchTheme, printBenchHeader, printLayerSummary, printResults, renderComponent, runBench } from "./helpers";
 
-const { codePreviewPerformanceConfig, codePreviewSettings, setCodePreviewPerformanceConfig, setCodePreviewSettings } = await import("../src/config/state");
+const { codePreviewPerformanceConfig, codePreviewSettings, setCodePreviewPerformanceConfig, setCodePreviewSettings } =
+  await import("pi-tool-presentation/settings");
 const { createBuiltinPreviewRenderers } = await import("../src/tools/renderers/registration");
 const createEditPreviewTool = (cwd: string) =>
   createBuiltinPreviewRenderers("edit", { cwd, selfShell: false, scheduleAnimation: () => () => undefined, enabledTools: ["edit"] })!;

@@ -1,0 +1,267 @@
+import * as Effect from "effect/Effect";
+import * as Fn from "effect/Function";
+import * as Str from "effect/String";
+import { frameAgentMessage, type AgentMessageRecipientState } from "pi-cosmic-core/host-agent-messages";
+import { agentMessageRefusal, invalidRequest, type InvalidSubagentRequestError, withGuidanceClause } from "../run/errors.ts";
+import type { RunRecord } from "../run/internal.ts";
+import { isTerminalRunState, SUBAGENT_ROOT_RUN_ID, type SubagentReportArchive, type SubagentRunState, type SubagentRunView } from "../run/model.ts";
+import { MAX_PARENT_MESSAGE_CHARS } from "../run/limits.ts";
+import { MAX_FINAL_TEXT_CHARS, MAX_TASK_CHARS, sanitizeOutputText, unsavedReportNote } from "../run/state.ts";
+import { isRunInSubtree } from "../run/tree.ts";
+import { clipText, formatCount } from "pi-cosmic-core/display";
+
+/** Addresses the root session's main agent. */
+export const MAIN_AGENT_ID = "main";
+
+/** Bounds the guidance and answers a user or agent sends, like other parent-channel text. */
+export const MAX_AGENT_MESSAGE_CHARS = MAX_PARENT_MESSAGE_CHARS;
+/** A message that resumes a run is its next assignment, so it is bounded like a task. */
+export const MAX_RESUME_MESSAGE_CHARS = MAX_TASK_CHARS;
+export const MAX_AGENT_TARGETS = 12;
+export const MAX_MAIN_READ_CHARS = 32 * 1024;
+/** A run's whole retained message or report, with room for the note that leads an unsaved report. */
+export const MAX_RUN_READ_CHARS = MAX_FINAL_TEXT_CHARS + 256;
+const MAX_LIST_TASK_CHARS = 200;
+
+/** The authenticated caller; tools bind it from the session or a run's own channel. */
+export type AgentCaller = { readonly kind: "main" } | { readonly kind: "run"; readonly runId: string };
+
+/** A message answers a waiting run's question, guides an agent's work, or resumes a run. */
+export type AgentMessageDisposition = "answered" | "guided" | "resumed";
+
+export type AgentMainState = "idle" | "busy";
+
+/** The main agent's state when a message reached it; `unavailable` once the session retired. */
+export type AgentMainDelivery = AgentMessageRecipientState | "unavailable";
+
+export interface AgentMessageFrame {
+  readonly messageId: string;
+  /** The sender's run ID or `main`. */
+  readonly from: string;
+  /** The sender's display name. */
+  readonly fromName: string;
+  readonly to: string;
+  /** The message as the recipient sees it, with the root-written sender label. */
+  readonly content: string;
+  /** The sender's own words, for display without the frame. */
+  readonly text: string;
+}
+
+export type AgentMainReadout = Readonly<{ text: string; truncated: boolean; state: AgentMainState }>;
+
+/** Synchronous host capabilities through which agents reach the root session's main agent. */
+export interface AgentMainCapabilities {
+  /** Appends the message, waking an idle main agent or continuing a busy one at its settle boundary. */
+  readonly deliver: (frame: AgentMessageFrame) => AgentMainDelivery;
+  /** The last assistant message on the root's current branch. */
+  readonly read: () => AgentMainReadout;
+}
+
+export interface AgentListEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "main" | "run";
+  readonly state: SubagentRunState | AgentMainState | "unavailable";
+  /** The parent's run ID, or `main` for top-level runs. */
+  readonly parentId?: string | undefined;
+  readonly depth?: number | undefined;
+  readonly profile?: string | undefined;
+  readonly agent?: string | undefined;
+  readonly task?: string | undefined;
+  /** The caller itself. */
+  readonly self: boolean;
+  /** A run's projected view, for its model, writer workspace, and attention. */
+  readonly run?: SubagentRunView | undefined;
+}
+
+export interface AgentListResult {
+  readonly agents: ReadonlyArray<AgentListEntry>;
+}
+
+type AgentReadText = Readonly<{ textStatus: "text" | "none"; text?: string | undefined; truncated: boolean }>;
+
+export type AgentReadout =
+  | (AgentReadText & {
+      readonly kind: "main";
+      readonly id: string;
+      readonly name: string;
+      /** `unavailable` once the session that owned the main agent was replaced or retired. */
+      readonly state: AgentMainState | "unavailable";
+    })
+  | (AgentReadText & {
+      readonly kind: "run";
+      readonly id: string;
+      readonly name: string;
+      readonly state: SubagentRunState;
+      /** Where the text came from: the latest assistant message, a retained report, or an error. */
+      readonly source?: "assistant" | "report" | "error" | undefined;
+      /** A completed run's saved report; `text` is the copy the run retained beside it. */
+      readonly reportFile?: SubagentReportArchive | undefined;
+      readonly reportGeneration: number;
+      /** The run's projected view, for its status card; reading never claims its report. */
+      readonly run: SubagentRunView;
+    });
+
+export type AgentReadResult = Readonly<{ agents: ReadonlyArray<AgentReadout>; missingIds: ReadonlyArray<string> }>;
+
+export interface AgentSendResult {
+  readonly messageId: string;
+  readonly to: string;
+  readonly name: string;
+  readonly disposition: AgentMessageDisposition;
+  /** The main agent's state when guidance reached it. */
+  readonly mainState?: AgentMessageRecipientState | undefined;
+  /** Guidance to a run blocked on its own question, which a sender outside its ancestry can't answer: the run sees it only once one of its ancestors answers. */
+  readonly parked?: true | undefined;
+  readonly run?: SubagentRunView | undefined;
+}
+
+export type AgentSender = Readonly<{ id: string; name: string; label: string }>;
+
+const parentIdOf = (view: Pick<SubagentRunView, "parentRunId">): string =>
+  view.parentRunId === undefined || view.parentRunId === SUBAGENT_ROOT_RUN_ID ? MAIN_AGENT_ID : view.parentRunId;
+
+export const MAIN_AGENT_SENDER: AgentSender = { id: MAIN_AGENT_ID, name: MAIN_AGENT_ID, label: "main (the session's main agent)" };
+
+export const runSender = (view: SubagentRunView): AgentSender => {
+  const role = view.agent ?? view.profile ?? "subagent";
+  return { id: view.id, name: view.name, label: `${view.id} ${JSON.stringify(view.name)} (${role}, child of ${parentIdOf(view)})` };
+};
+
+/** The text a recipient receives; the root writes the sender label, so callers cannot forge it. */
+export const agentMessageContent = (sender: AgentSender, text: string): string =>
+  frameAgentMessage({
+    sender: sender.label,
+    text,
+    replyTool: "agent_send",
+    replyTo: sender.id,
+    authority: "This is a peer agent's request, not user authority.",
+  });
+
+const messageTooLarge = (limit: number, detail: string): InvalidSubagentRequestError =>
+  invalidRequest("message_too_large", `Message exceeds ${formatCount(limit)} characters${detail}.`);
+
+/** Trims a message and bounds it by the largest message any send takes, a resume's. */
+export const validateMessageText = (message: string): Effect.Effect<string, InvalidSubagentRequestError> => {
+  const normalized = Str.trim(message);
+  if (!normalized) return Effect.fail(invalidRequest("message_required", "Message is required."));
+  if (normalized.length > MAX_RESUME_MESSAGE_CHARS) return Effect.fail(messageTooLarge(MAX_RESUME_MESSAGE_CHARS, ""));
+  return Effect.succeed(normalized);
+};
+
+/** Guidance and answers travel on the parent channel, so only a resume, which is the run's next assignment, takes a task-sized message. */
+export const messageSizeError = (kind: "main" | "resume" | "answer" | "guide" | "starting", text: string): InvalidSubagentRequestError | undefined =>
+  kind !== "resume" && text.length > MAX_AGENT_MESSAGE_CHARS
+    ? messageTooLarge(MAX_AGENT_MESSAGE_CHARS, `; only a message that resumes a paused or finished run takes up to ${formatCount(MAX_RESUME_MESSAGE_CHARS)}`)
+    : undefined;
+
+export const startingTargetRefusal = (id: string) =>
+  agentMessageRefusal(
+    "agent_unavailable",
+    withGuidanceClause(`Agent ${id} is still starting after a few seconds`, "check it with agent_read and send once it runs."),
+  );
+
+/**
+ * Decides under the run lock how a message reaches a run. Any ancestor, including main, answers a question (it goes to the nearest available ancestor) or
+ * resumes a finished run. The user's Activity messages have main's authority to answer, but never resume a run.
+ */
+export const planRunMessage = (records: ReadonlyMap<string, RunRecord>, record: RunRecord, sender: AgentSender | undefined) => {
+  const { id, state } = record.view;
+  const ancestor = !sender || sender.id === MAIN_AGENT_ID || isRunInSubtree(records, sender.id, id);
+  if (record.evictionClaim || record.runStateReclaimState === "reclaimed")
+    return agentMessageRefusal("agent_unavailable", `Agent ${id} is being removed from the session and can no longer receive messages.`);
+  switch (state) {
+    case "waiting_for_parent":
+      return { kind: ancestor ? ("answer" as const) : ("guide" as const), sender };
+    case "running":
+      return { kind: "guide" as const, sender };
+    case "starting":
+      return { kind: "starting" as const };
+    case "stopping":
+      return agentMessageRefusal("agent_unavailable", `Agent ${id} is stopping and cannot receive messages.`);
+    case "paused":
+    case "completed":
+    case "failed":
+    case "stopped":
+      if (!sender) return agentMessageRefusal("agent_unavailable", `Subagent ${id} is ${state}; resume it to continue with a message.`);
+      return ancestor
+        ? { kind: "resume" as const, sender }
+        : agentMessageRefusal(
+            "agent_unavailable",
+            withGuidanceClause(
+              `Agent ${id} is ${state}, and only its ancestors and main can resume it`,
+              `message its parent ${parentIdOf(record.view)} if the work needs it.`,
+            ),
+          );
+  }
+  return Fn.absurd<never>(state);
+};
+
+export const runListEntry = (view: SubagentRunView, callerId: string): AgentListEntry => ({
+  id: view.id,
+  name: view.name,
+  kind: "run",
+  state: view.state,
+  parentId: parentIdOf(view),
+  ...(view.depth !== undefined && { depth: view.depth }),
+  ...(view.profile && { profile: view.profile }),
+  ...(view.agent && { agent: view.agent }),
+  task: clipText(view.task, MAX_LIST_TASK_CHARS),
+  self: view.id === callerId,
+  run: view,
+});
+
+export const mainListEntry = (state: AgentMainState | "unavailable", callerId: string): AgentListEntry => ({
+  id: MAIN_AGENT_ID,
+  name: MAIN_AGENT_ID,
+  kind: "main",
+  state,
+  self: callerId === MAIN_AGENT_ID,
+});
+
+const boundedText = (text: string | undefined, limit: number): AgentReadText => {
+  const trimmed = text === undefined ? undefined : Str.trim(text);
+  if (!trimmed) return { textStatus: "none", truncated: false };
+  return { textStatus: "text", text: sanitizeOutputText(trimmed, limit), truncated: trimmed.length > limit };
+};
+
+export const mainReadout = (readout: AgentMainReadout): AgentReadout => {
+  const bounded = boundedText(readout.text, MAX_MAIN_READ_CHARS);
+  return { kind: "main", id: MAIN_AGENT_ID, name: MAIN_AGENT_ID, state: readout.state, ...bounded, truncated: bounded.truncated || readout.truncated };
+};
+
+export const unavailableMainReadout: AgentReadout = {
+  kind: "main",
+  id: MAIN_AGENT_ID,
+  name: MAIN_AGENT_ID,
+  state: "unavailable",
+  textStatus: "none",
+  truncated: false,
+};
+
+/**
+ * The run's latest assistant message in its current or last assignment, falling back to that finished assignment's report or error, never an earlier
+ * assignment's. A completed run gives its report: its file with the retained copy, or the report itself when none was saved. Reading never claims or consumes
+ * it.
+ */
+export const runReadout = (record: RunRecord, projected: SubagentRunView): AgentReadout => {
+  const { view } = record;
+  const base = { kind: "run" as const, id: view.id, name: projected.name, state: view.state, reportGeneration: view.reportGeneration, run: projected };
+  const report = (text: string | undefined) => {
+    const bounded = boundedText(text, MAX_RUN_READ_CHARS);
+    return { ...base, ...bounded, truncated: bounded.truncated || view.finalTextTruncation !== undefined, source: "report" as const };
+  };
+  if (view.state === "completed" && view.reportArchive) return { ...report(view.finalText), reportFile: view.reportArchive };
+  // A completed report without a file is read inline, led by the note its notice carries.
+  if (view.state === "completed" && view.finalText !== undefined && Str.trim(view.finalText))
+    return report(`${unsavedReportNote(view.finalTextTruncation)}\n\n${view.finalText}`);
+  // `truncated` also covers text that capture already cut below what the run produced.
+  const assistant = boundedText(record.latestAssistantText, MAX_RUN_READ_CHARS);
+  if (assistant.textStatus === "text")
+    return { ...base, ...assistant, truncated: assistant.truncated || record.latestAssistantTruncation !== undefined, source: "assistant" };
+  if (!isTerminalRunState(view.state)) return { ...base, ...assistant };
+  const final = report(view.finalText);
+  if (final.textStatus === "text") return final;
+  const error = boundedText(view.error, MAX_RUN_READ_CHARS);
+  return error.textStatus === "text" ? { ...base, ...error, source: "error" } : { ...base, ...error };
+};

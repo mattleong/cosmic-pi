@@ -8,7 +8,7 @@ import * as Str from "effect/String";
 import { agentMessageDeliveryText } from "pi-cosmic-core/host-agent-messages";
 import { clipText } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
-import * as Messages from "../run/agent-messaging.ts";
+import * as Messages from "../messaging/policy.ts";
 import { userRunText } from "../run/warnings.ts";
 import { codedFailure, codedRefusal, invalidRequest, type InvalidSubagentRequestError, type SubagentError, withGuidance } from "../run/errors.ts";
 import { isTerminalRunState, SUBAGENT_ROOT_RUN_ID, type SubagentRunView, type SubagentWorkspaceOutcome } from "../run/model.ts";

@@ -11,6 +11,11 @@ registering its shutdown finalizer. Shutdown closes admission and attempts to se
 processes before that scope interrupts monitors. This ordering prevents monitor interruption from
 abandoning process ownership and avoids accumulating session finalizers for historical tasks.
 
+[Start](../src/task/start.ts) masks the handoff from capacity reservation to a scoped
+[monitor](../src/task/monitor.ts). The monitor runs without the caller's signal: the original
+caller can abandon its handle wait, and the original activation can even retire on reload,
+without cancelling process observation or the task's runtime timeout.
+
 Cwd inspection remains interruptible before process acquisition. Acquisition itself is masked
 on purpose: an interrupted monitor waits for Node to report the spawn or its failure, so a started
 child always reaches its host-exit guard and group terminator, and scope release then terminates

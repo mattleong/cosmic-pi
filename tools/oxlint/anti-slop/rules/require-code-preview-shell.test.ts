@@ -4,7 +4,7 @@ import { requireCodePreviewShellRule } from "./require-code-preview-shell.ts";
 
 const tester = new RuleTester({ languageOptions: { parserOptions: { lang: "ts" } } });
 const source = "/repo/packages/pi-owner/src/tools/owned.ts";
-const imports = `import { withCodePreviewShell, registerCodePreviewReplay } from 'pi-code-previews';`;
+const imports = `import { withCodePreviewShell, registerCodePreviewReplay } from 'pi-tool-presentation';`;
 const error = { messageId: "unwrappedTool" };
 
 const valid = (code: string) => ({ filename: source, code: `${imports} ${code}` });

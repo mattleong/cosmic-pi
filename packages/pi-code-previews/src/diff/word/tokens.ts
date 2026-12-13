@@ -24,7 +24,6 @@ export function wordEmphasisTokens(text: string): WordEmphasisToken[] {
 }
 
 function matchedTokens(text: string, pattern: RegExp, offset: number): WordEmphasisToken[] {
-  // @effect-diagnostics-next-line preferEffectString:off -- Str.matchAll types matches as RegExpMatchArray, dropping the guaranteed index.
   return Array.from(text.matchAll(pattern), ({ 0: value, index }) => ({ value, start: offset + index, end: offset + index + value.length }));
 }
 

@@ -13,7 +13,7 @@ import { quietLoader, quietSettings } from "pi-cosmic-core/testing/sdk";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { drawToolRow, hostToolRow } from "../../testing";
 import { executeDescriptor } from "../support/tool-identity";
-import { hostContainer } from "../../src/shared/untrusted-value";
+import { hostContainer } from "pi-tool-presentation/rendering";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 

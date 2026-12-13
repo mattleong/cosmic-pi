@@ -17,6 +17,7 @@ import { noUnknownParametersRule } from "./rules/no-unknown-parameters.ts";
 import { noUnknownReturnsRule } from "./rules/no-unknown-returns.ts";
 import { noUnknownTypeAliasesRule } from "./rules/no-unknown-type-aliases.ts";
 import { noUnsafeDictionaryTypeRule } from "./rules/no-unsafe-dictionary-type.ts";
+import { packageBoundariesRule } from "./rules/package-boundaries.ts";
 import { requireCodePreviewShellRule } from "./rules/require-code-preview-shell.ts";
 
 const antiSlopPlugin = eslintCompatPlugin({
@@ -39,6 +40,7 @@ const antiSlopPlugin = eslintCompatPlugin({
     "no-unknown-parameters": noUnknownParametersRule,
     "no-unknown-returns": noUnknownReturnsRule,
     "no-unknown-type-aliases": noUnknownTypeAliasesRule,
+    "package-boundaries": packageBoundariesRule,
     "require-code-preview-shell": requireCodePreviewShellRule,
   },
 });

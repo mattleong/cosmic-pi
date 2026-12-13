@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vitest";
-import { hostNotifier } from "../src/boundary/host-notifier.ts";
+import { hostNotifier } from "../src/completions/host.ts";
 import { registerParentWake, WAKE_MESSAGE_TYPE } from "../src/boundary/host-parent-wake.ts";
 import type { SubagentProjection } from "../src/run/model.ts";
 import { settleEvent } from "./fixtures/pi-host.ts";

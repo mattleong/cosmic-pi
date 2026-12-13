@@ -5,7 +5,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { expect } from "vitest";
-import { MAIN_AGENT_ID } from "../../src/run/agent-messaging.ts";
+import { MAIN_AGENT_ID } from "../../src/messaging/policy.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import { SUBAGENT_TOOL_NAME } from "../../src/run/tool-policy.ts";
 import { createSubagentCompactSummary } from "../../src/tools/compact-summary.ts";

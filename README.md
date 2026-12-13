@@ -7,7 +7,8 @@ A pnpm workspace for Pi extensions.
 - [`pi-ask-user`](packages/pi-ask-user) — structured, responsive questionnaires for decisions the agent should not guess.
 - [`pi-better-openai`](packages/pi-better-openai) — fast mode, Sol 6.2 ultrafast, usage visibility, reusable OpenAI UI primitives, footer polish, and OpenAI image generation.
 - [`pi-background-task`](packages/pi-background-task) — session-scoped background tasks with an agent tool; `/tasks` opens them in the shared Activity view.
-- [`pi-code-previews`](packages/pi-code-previews) — syntax-highlighted builtin previews, native codemode/MCP presentation, and a reusable tool shell.
+- [`pi-code-previews`](packages/pi-code-previews) — syntax-highlighted builtin previews and native codemode/MCP presentation.
+- [`pi-tool-presentation`](packages/pi-tool-presentation) — tool and message shells, replay, and renderer testing. A shared library, not a standalone extension.
 - [`pi-cosmic-core`](packages/pi-cosmic-core) — shared Effect-first runtime foundations for the extension packages.
 - [`pi-directory-models`](packages/pi-directory-models) — per-directory model and thinking-level preferences for fresh Pi sessions.
 - [`pi-intercom`](packages/pi-intercom) — discovery of, and messaging between, your live Pi sessions on this machine.
@@ -64,6 +65,7 @@ Run a command for one package with a filter:
 pnpm --filter pi-ask-user test
 pnpm --filter pi-better-openai test
 pnpm --filter pi-code-previews test
+pnpm --filter pi-tool-presentation test
 pnpm --filter pi-cosmic-ui test
 pnpm --filter pi-directory-models test
 pnpm --filter pi-intercom test
@@ -71,7 +73,7 @@ pnpm --filter pi-rex-btw test
 pnpm --filter pi-subagents test
 ```
 
-`pnpm pack:smoke` checks packed TypeScript source and dependency resolution in a clean consumer, including Code Previews beside independently builtin-owned native MCP/codemode, real local MCP tool/resource execution, unchanged images, and confirmed fixture cleanup with isolated agent state and no provider authentication.
+`pnpm pack:smoke` checks packed TypeScript source and dependency resolution in a clean consumer, including Ask User without Code Previews, and Code Previews beside independently builtin-owned native MCP/codemode, real local MCP tool/resource execution, unchanged images, and confirmed fixture cleanup with isolated agent state and no provider authentication.
 
 ## Try the local packages with pi
 

@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import { clearCodePreviewSessionCapability, installCodePreviewSessionCapability, type CodePreviewSessionCapability } from "../src/application/capability";
-import { previewScheduleEffect } from "../src/application/scheduler";
+import { previewScheduleEffect } from "pi-tool-presentation/rendering";
 import { codePreviewApplicationLayer } from "../src/layer";
 import { CodePreviewSyntaxService } from "../src/syntax/service";
 

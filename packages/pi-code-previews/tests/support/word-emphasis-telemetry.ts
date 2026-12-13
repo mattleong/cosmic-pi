@@ -1,4 +1,4 @@
-import type { DiffWordEmphasis } from "../../src/config/schema";
+import type { DiffWordEmphasis } from "pi-tool-presentation/settings";
 import { splitLinesLimited } from "../../src/shared/text-lines";
 import { changedDiffBlocks, parseDiffLine, type ParsedDiffLine } from "../../src/diff/parse";
 import { analyzeChangedLineBlock } from "../../src/diff/word/change-block";

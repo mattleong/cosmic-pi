@@ -13,7 +13,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Types from "effect/Types";
-import { invokeHostCallback } from "../host-session.ts";
+import { invokeHostCallback } from "../host/session.ts";
 import { PiApi } from "./pi-api.ts";
 
 export const piHostLoggerLayer = Logger.layer([Logger.tracerLogger]);
@@ -37,16 +37,21 @@ const rotateHostLog = Effect.fn("PiHostLogger.rotate")(
   (effect) => Effect.ignoreCause(effect),
 );
 
+const prepareHostLog = Effect.fn("PiHostLogger.prepare")(function* (target: PiHostLogTarget) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const agentDirectory = yield* Effect.try(target.agentDirectory);
+  const directory = path.join(agentDirectory, "logs");
+  yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+  const logPath = path.join(directory, `${target.packageName}.jsonl`);
+  yield* rotateHostLog(fs, logPath);
+  return { fs, logPath };
+});
+
 const writeHostLogs = Effect.fn("PiHostLogger.write")(
   function* (target: PiHostLogTarget, lines: Queue.Dequeue<string, Cause.Done>) {
     yield* Queue.peek(lines);
-    const path = yield* Path.Path;
-    const fs = yield* FileSystem.FileSystem;
-    const agentDirectory = yield* Effect.try(target.agentDirectory);
-    const directory = path.join(agentDirectory, "logs");
-    yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
-    const logPath = path.join(directory, `${target.packageName}.jsonl`);
-    yield* rotateHostLog(fs, logPath);
+    const { fs, logPath } = yield* prepareHostLog(target);
     const file = yield* fs.open(logPath, { flag: "a+", mode: 0o600 });
     const encoder = new TextEncoder();
     while (true) {
@@ -124,7 +129,7 @@ export interface ManagedEffectRuntime<R, RuntimeError = unknown> {
 export type PiManagedRuntime<R, RuntimeError = unknown> = ManagedEffectRuntime<PiApi | R, RuntimeError>;
 
 /** Gives a host boundary an idempotent close and forwards its callers' cancellation. */
-export function manageEffectRuntime<R, E>(runtime: ManagedRuntime.ManagedRuntime<R, E>): ManagedEffectRuntime<R, E> {
+export function manageEffectRuntime<R, E>(runtime: ManagedRuntime.ManagedRuntime<R, E>, log?: PiHostLogTarget): ManagedEffectRuntime<R, E> {
   let disposal: Promise<void> | undefined;
   return {
     run: (effect, signal) => {
@@ -139,12 +144,25 @@ export function manageEffectRuntime<R, E>(runtime: ManagedRuntime.ManagedRuntime
       return fiber;
     },
     dispose: () => {
-      disposal ??= Promise.resolve().then(() => runtime.dispose());
+      if (!disposal) {
+        const closing = Promise.resolve().then(() => runtime.dispose());
+        disposal = log ? closing.catch(() => reportDisposalFailure(log).then(() => closing)) : closing;
+      }
       return disposal;
     },
   };
 }
 
+// The scoped writer already closed. Append one fixed record without waiting on another queue's finalizer.
+const reportDisposalFailure = (log: PiHostLogTarget) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const context = yield* Layer.build(Layer.merge(NodeFileSystem.layer, NodePath.layer));
+      const { fs, logPath } = yield* prepareHostLog(log).pipe(Effect.provide(context));
+      yield* fs.writeFileString(logPath, '{"level":"WARN","message":"pi-cosmic-core.runtime.dispose failed: rejection."}\n', { flag: "a", mode: 0o600 });
+    }).pipe(Effect.scoped, Effect.timeoutOption("1 second"), Effect.ignoreCause),
+  );
+
 export function makePiManagedRuntime<R, E>(pi: ExtensionAPI, applicationLayer: Layer.Layer<R, E, PiApi>, log?: PiHostLogTarget): PiManagedRuntime<R, E> {
-  return manageEffectRuntime(makePiRuntime(pi, applicationLayer, log));
+  return manageEffectRuntime(makePiRuntime(pi, applicationLayer, log), log);
 }

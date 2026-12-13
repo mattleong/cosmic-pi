@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import { applyPresentationSettings, createToolPresentationHarness, issueMessageStyleProblems } from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness, issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import { stripAnsi } from "pi-cosmic-core";
 import { beforeEach, expect } from "vitest";
 import { callerNotRegistered, codedFailure, runNotFound } from "../../src/run/errors.ts";

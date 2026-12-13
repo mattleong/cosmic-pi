@@ -55,7 +55,8 @@ not during runtime startup or RPC dialogs. Dialog acquisition and prompt admissi
 remain inside the questionnaire scope, including the post-import admission check.
 
 Replacement, shutdown, and successful tree navigation revoke admission, delivery, and child
-capabilities before disposal. Old tool callbacks cannot use the replacement runtime. Pi's
+capabilities before disposal. Activity, delivery, tool calls, and animation ticks use the activation's
+bound handle; none can borrow the replacement runtime. Pi's
 turn-dynamic `ctx.signal` is not a session lifetime; individual tool calls carry their own signals.
 Pending questionnaires are never restored from history, and replay never executes a tool.
 

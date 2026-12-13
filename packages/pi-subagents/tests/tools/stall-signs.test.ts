@@ -4,7 +4,7 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
-import { MAIN_AGENT_ID, mainListEntry, runListEntry } from "../../src/run/agent-messaging.ts";
+import { MAIN_AGENT_ID, mainListEntry, runListEntry } from "../../src/messaging/policy.ts";
 import type { SubagentRunView, SubagentSessionEvent } from "../../src/run/model.ts";
 import { decodeSubagentContract } from "../../src/tools/contract-schema.ts";
 import { eventLoopTurn, step } from "../support/effect-test.ts";

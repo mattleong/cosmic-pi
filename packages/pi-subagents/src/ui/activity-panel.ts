@@ -7,7 +7,7 @@ import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
-import { MAIN_AGENT_ID } from "../run/agent-messaging.ts";
+import { MAIN_AGENT_ID } from "../messaging/policy.ts";
 import { runStall, runStallLabel } from "../run/stall.ts";
 import { managerDensity, type ManagerDensity, type ManagerStatusColor, clipToWidth, SPINNER_FRAME_MS, spinnerFrameAt } from "pi-cosmic-ui/manager";
 import { paintFacts } from "pi-cosmic-ui/tool";

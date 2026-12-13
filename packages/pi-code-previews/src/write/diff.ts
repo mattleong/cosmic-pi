@@ -4,8 +4,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { codePreviewPerformanceConfig } from "../config/state";
-import type { HostObject } from "../shared/untrusted-value";
+import { codePreviewPerformanceConfig } from "pi-tool-presentation/settings";
+import type { HostObject } from "pi-tool-presentation/rendering";
 import { formatBytes } from "pi-cosmic-core/display";
 
 const PreviewByteLength = Schema.Natural;

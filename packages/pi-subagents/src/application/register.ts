@@ -6,7 +6,7 @@ import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { CodePreviewSchedulerService, type CodePreviewSettings, loadCodePreviewSettings, registerCodePreviewReplay } from "pi-code-previews";
+import { CodePreviewSchedulerService, type CodePreviewSettings, loadCodePreviewSettings, registerCodePreviewReplay } from "pi-tool-presentation";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
 import { captureSessionHost, invokeHostCallback, isProjectTrusted, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { makePiManagedRuntime } from "pi-cosmic-core/runtime";
@@ -16,10 +16,10 @@ import { publishQuestionnaireAskers } from "../boundary/host-ask-user.ts";
 import { registerActiveRunsPrompt } from "../boundary/host-active-runs-prompt.ts";
 import { registerDelegationPrompt } from "../boundary/host-delegation-prompt.ts";
 import { questionAnswerReceipts } from "../boundary/host-question-rows.ts";
-import { hostNotifier } from "../boundary/host-notifier.ts";
+import { hostNotifier } from "../completions/host.ts";
 import { notifyStoppedRuns, reportStoppedRuns, type RuntimeRetirement, runsStoppedByReplacement } from "../boundary/host-stopped-runs.ts";
 import { registerParentWake } from "../boundary/host-parent-wake.ts";
-import { agentMainCapabilities } from "../boundary/host-agent-messages.ts";
+import { agentMainCapabilities } from "../messaging/host.ts";
 import { subagentSessionFooter } from "../boundary/host-session-footer.ts";
 import { restoreSessionUsage, sessionUsageRecorder } from "../boundary/host-session-usage.ts";
 import { discoverActivityView } from "pi-cosmic-ui/activity/view";
@@ -118,15 +118,17 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
   // One per root Pi: hosted sessions and their panes outlive a runtime replaced by /tree.
   const rexHost = rexSessionHost({
     onResume: (runId, text) => {
-      slot
+      const session = slot.current();
+      if (!session) return;
+      session
         .run(
           SubagentService.use((service) => service.resume(runId, text)).pipe(
             Effect.asVoid,
             // The words were typed into the session's own pane, so the reason is shown there.
-            Effect.catch((error) => Effect.sync(() => rexHost.notify(runId, userFailureText(error)))),
+            Effect.catch((error) => Effect.sync(() => session.publish(() => rexHost.notify(runId, userFailureText(error))))),
           ),
         )
-        .catch(() => rexHost.notify(runId, "This subagent can't be resumed right now"));
+        .catch(() => session.publish(() => rexHost.notify(runId, "This subagent can't be resumed right now")));
     },
   });
   const profileOverrideHandoff = createProfileOverrideHandoff();
@@ -138,23 +140,12 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
     drain: () => (currentActivation ? slot.run(SubagentService.use((service) => service.awaitParentDrain)).catch(() => undefined) : undefined),
     isIdle: () => currentActivation?.ctx.isIdle() ?? false,
     later: (check) => {
-      slot.fork(Effect.sleep(PARENT_IDLE_CHECK_INTERVAL).pipe(Effect.andThen(Effect.sync(check))));
+      const session = slot.current();
+      session?.fork(Effect.sleep(PARENT_IDLE_CHECK_INTERVAL).pipe(Effect.andThen(Effect.sync(() => session.publish(check)))));
     },
   });
   const notify = hostNotifier(pi, { delivery: wake });
-  const retireAskers = publishQuestionnaireAskers(pi.events, {
-    sessionId: () => currentActivation?.ctx.sessionManager.getSessionId(),
-    runs: () => (currentActivation ? bridge.get().runs : []),
-    present: (runId, request, shown, signal) =>
-      slot.run(
-        Effect.callback<Schema.Json | undefined>((resume) => {
-          const withdraw = rexHost.ask(runId, request, { shown, settled: (outcome) => resume(Effect.succeed(outcome)) });
-          // The parent's call ended first: the pane stops showing what no one waits on.
-          return Effect.suspend(withdraw);
-        }),
-        signal,
-      ),
-  });
+  let retireAskers: (() => void) | undefined;
   let startupFailureTools: ReadonlyArray<string> = [];
   let hasRegisteredTools = false;
   // A reload handoff no runtime has applied yet, and resets no activation has announced: a failed
@@ -177,6 +168,8 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
     receipts.deactivate();
     releaseActivity?.();
     releaseActivity = undefined;
+    if (retireAskers) invokeHostCallback(retireAskers, undefined);
+    retireAskers = undefined;
     if (!keepTools) disableTools();
     currentActivation = undefined;
     sessionFooter.clear();
@@ -209,8 +202,7 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
     SubagentRuntimeError,
     Effect.Success<ReturnType<typeof startup>>
   >({
-    makeRuntime: (activation) => {
-      const ownsActivation = slot.captureAuthority();
+    makeRuntime: (activation, ownsActivation) => {
       const isLive = () => ownsActivation() && currentActivation === activation;
       if (activation.trigger !== "tree") profileOverrideHandoff.clear();
       const owner = profileOverrideHandoff.open();
@@ -237,13 +229,14 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
           if (ownsActivation()) unannouncedStartupIssue = issue;
         },
         publishSession: (snapshot) => {
+          if (!ownsActivation()) return;
           // The service's first snapshot applies the restore, failing closed, as this session's.
           if (profileOverrideHandoff.publishSnapshot(owner, snapshot) && pendingRestore === restore) pendingRestore = undefined;
           // The footer is presentation; its failure must not fail the committed change.
           if (isLive()) invokeHostCallback(showSessionFooter, undefined);
         },
         publish: (projection) => {
-          if (!ownsActivation()) return;
+          if (!isLive()) return;
           bridge.publish(projection);
           // Once per runtime, so a user who disables the tool afterwards keeps it disabled.
           if (!worktreeSeen && Arr.some(projection.runs, (run) => run.workspaceId !== undefined)) {
@@ -284,10 +277,8 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
       return makePiManagedRuntime(pi, layer, { agentDirectory: () => agentDirectory, packageName: "pi-subagents" });
     },
     startup,
-    onActivated: (activation, token, prepared) => {
-      if (!slot.isCurrent(token)) return;
-      const owns = () => slot.isCurrent(token);
-      const run: typeof slot.run = (effect, signal) => (owns() ? slot.run(effect, signal) : Promise.reject(new Error("Subagents session was replaced.")));
+    onActivated: (activation, session, prepared) => {
+      const { run, isCurrent, publish } = session;
       const { ctx, cwd, projectTrusted } = activation;
       try {
         const { agents, toolPresentation, scheduler } = prepared;
@@ -298,7 +289,7 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
             environment: { cwd, projectTrusted },
             agents,
             toolPresentation,
-            scheduleAnimation: (interval, tick) => (owns() ? scheduler.schedule(interval, tick) : undefined),
+            scheduleAnimation: (interval, tick) => (isCurrent() ? scheduler.schedule(interval, () => publish(tick)) : undefined),
             run,
             userInput,
           },
@@ -309,12 +300,12 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
         hasRegisteredTools = true;
       } catch {
         disableTools();
-        if (!owns()) return;
+        if (!isCurrent()) return;
         notifyActivationWarning(ctx, "Subagents couldn't register their tools");
-        if (owns()) slot.shutdown().catch(Fn.constVoid);
+        if (isCurrent()) slot.shutdown().catch(Fn.constVoid);
         return;
       }
-      if (!owns()) {
+      if (!isCurrent()) {
         disableTools();
         return;
       }
@@ -339,13 +330,26 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
         activation.trigger === "start" ? Arr.filter(startupFailureTools, (name) => name !== SUBAGENT_TOOL_NAME.workspace) : startupFailureTools,
       );
       startupFailureTools = [];
-      const isCurrent = () => owns() && currentActivation === activation;
       rexHost.setParking(true);
+      retireAskers = publishQuestionnaireAskers(pi.events, {
+        sessionId: () => (isCurrent() ? ctx.sessionManager.getSessionId() : undefined),
+        runs: () => (isCurrent() ? bridge.get().runs : []),
+        present: (runId, request, shown, signal) =>
+          run(
+            Effect.callback<Schema.Json | undefined>((resume) => {
+              if (!isCurrent()) return resume(Effect.interrupt);
+              const withdraw = rexHost.ask(runId, request, { shown: () => publish(shown), settled: (outcome) => resume(Effect.succeed(outcome)) });
+              // The parent's call ended first: the pane stops showing what no one waits on.
+              return Effect.suspend(withdraw);
+            }),
+            signal,
+          ),
+      });
       // A new or reloaded session takes the saved choice; /tree keeps the session's own.
       if (activation.trigger !== "tree")
         run(SubagentProfileService.use((profiles) => profiles.capture))
           .then(({ baseConfig }) => {
-            if (isCurrent()) rexHost.setEnabled(baseConfig.sessionHost === "rex");
+            publish(() => rexHost.setEnabled(baseConfig.sessionHost === "rex"));
             return undefined;
           })
           .catch(Fn.constVoid);
@@ -354,18 +358,21 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
       if (activation.trigger === "start")
         run(SubagentService.use((service) => service.sweepOrphanedWorkspaces))
           .then((swept) => {
-            if (swept.length > 0 && isCurrent() && invokeHostCallback(() => ctx.hasUI, false)) notifyAtHostBoundary(ctx, orphanSweepNotice(swept), "info");
+            if (swept.length > 0)
+              publish(() => {
+                if (invokeHostCallback(() => ctx.hasUI, false)) notifyAtHostBoundary(ctx, orphanSweepNotice(swept), "info");
+              });
             return undefined;
           })
           .catch(Fn.constVoid)
           .then(() => run(SubagentService.use((service) => service.workspaceList())))
           .then((listing) => {
-            if ((listing.orphans?.size ?? 0) > 0 && isCurrent()) activateSubagentTools(pi);
+            if ((listing.orphans?.size ?? 0) > 0) publish(() => activateSubagentTools(pi));
             return undefined;
           })
           .catch(Fn.constVoid);
       const openView = (runId: string, signal: AbortSignal, terminal?: Terminal) =>
-        slot.run(
+        run(
           openSubagentSessionView({
             ctx,
             events: pi.events,
@@ -383,15 +390,15 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
         rexHost.isEnabled() && rexHost.isAvailable()
           ? findOrUndefined(bridge.get().runs, (candidate) => candidate.id === runId && candidate.writeIntent === "writer")
           : undefined;
-      if (activation.sessionKey && owns())
+      if (activation.sessionKey && isCurrent())
         releaseActivity = registerSubagentActivity({
           events: pi.events,
           sessionId: activation.sessionKey,
           bridge,
           isCurrent,
-          input: (selected, action, signal) => slot.run(promptSubagentActivityInput(ctx, selected, action), signal),
+          input: (selected, action, signal) => run(promptSubagentActivityInput(ctx, selected, action), signal),
           act: (id, request, signal, expected) =>
-            slot.run(
+            run(
               SubagentService.use((service) => runSubagentActivityAction(service, id, request, expected)),
               signal,
             ),
@@ -411,7 +418,7 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
               return undefined;
             }),
         });
-      if (!owns()) detachActivation(false);
+      if (!isCurrent()) detachActivation(false);
     },
     onDeactivated: () => detachActivation(retainingTools),
     onStartFailure: (activation) => {
@@ -479,18 +486,24 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
   // Reloading or leaving the session stops every run, so first append pending reports without a
   // turn, then tell the model and the user which runs stop.
   const retireActivation = (ctx: ExtensionContext, cause: RuntimeRetirement): Promise<void> => {
-    if (!currentActivation) return Promise.resolve();
-    return slot
+    const session = slot.current();
+    if (!session) return Promise.resolve();
+    return session
       .run(SubagentService.use((service) => service.retireDelivery.pipe(Effect.timeoutOption("2 seconds"))))
       .catch(() => undefined)
-      .then(() => (currentActivation ? reportStoppedRuns(pi, ctx, runsStoppedByReplacement(bridge.get().runs), cause) : undefined));
+      .then(() => {
+        session.publish(() => reportStoppedRuns(pi, ctx, runsStoppedByReplacement(bridge.get().runs), cause));
+        return undefined;
+      });
   };
 
   // Pi switches the branch before this event. The runs belong to the branch the user left, so they
   // stop without appending their reports or a notice to the new one; only the user is told.
   pi.on("session_tree", (_event, ctx) => {
     const stopped = currentActivation ? runsStoppedByReplacement(bridge.get().runs) : [];
-    return prepareActivation(ctx, "tree").then(() => notifyStoppedRuns(ctx, stopped));
+    const replacement = prepareActivation(ctx, "tree");
+    const ownsBranch = slot.captureAuthority();
+    return replacement.then(() => (ownsBranch() ? notifyStoppedRuns(ctx, stopped) : undefined));
   });
 
   const shutdownSession = (event: SessionShutdownEvent, ctx: ExtensionContext) => {
@@ -511,11 +524,14 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
 
   pi.on("session_shutdown", (event, ctx) => {
     wake.hold();
-    return retireActivation(ctx, event.reason === "reload" ? "reload" : "session")
-      .then(() => shutdownSession(event, ctx))
-      .finally(() => {
-        invokeHostCallback(retireAskers, undefined);
-        rexHost.close();
+    const ownsRetirement = slot.captureAuthority();
+    return retireActivation(ctx, event.reason === "reload" ? "reload" : "session").then(() => {
+      if (!ownsRetirement()) return undefined;
+      const shutdown = shutdownSession(event, ctx);
+      const ownsShutdown = slot.captureAuthority();
+      return shutdown.finally(() => {
+        if (ownsShutdown()) rexHost.close();
       });
+    });
   });
 }

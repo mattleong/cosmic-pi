@@ -3,7 +3,7 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
-import { authoredTextLines, expandedBody, expandedDetails, expandedSection } from "pi-code-previews";
+import { authoredTextLines, expandedBody, expandedDetails, expandedSection } from "pi-tool-presentation";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { indexOfFrom, lastIndexOfFrom } from "pi-cosmic-core/text-scan";
 import { clipToWidth, wrapFacts, type ManagerStatusColor } from "pi-cosmic-ui/manager";
@@ -13,7 +13,7 @@ import { composeToolComponent, paintFacts } from "pi-cosmic-ui/tool";
  * Words an agent wrote, laid out by Code Previews' authored text: wrapped to the width with their line breaks and indented, a collapsed view keeping about ten
  * rows before its expansion affordance.
  */
-export { authoredTextLines as agentTextLines, COLLAPSED_AUTHORED_TEXT_ROWS as COLLAPSED_AGENT_TEXT_ROWS } from "pi-code-previews";
+export { authoredTextLines as agentTextLines, COLLAPSED_AUTHORED_TEXT_ROWS as COLLAPSED_AGENT_TEXT_ROWS } from "pi-tool-presentation";
 
 /** `width` columns of spaces. */
 export const pad = (width: number): string => Fn.pipe(" ", Str.repeat(width));

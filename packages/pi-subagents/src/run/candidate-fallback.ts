@@ -99,7 +99,6 @@ export const retargetRunLocked = (record: RunRecord, plan: LaunchPlan, failed: R
   if (previous) Deferred.doneUnsafe(previous.settled, Effect.void);
   // Its processes are confirmed gone, and its writer-pool membership passes to the next candidate.
   Deferred.doneUnsafe(record.cleanupSettlement, Effect.succeed("confirmed"));
-  record.writerPoolHandover = undefined;
   installRecordScope(record);
   record.launch = backendLaunchRequest(plan, { id: record.view.id, name: record.launch.name });
   record.backendFailure = undefined;

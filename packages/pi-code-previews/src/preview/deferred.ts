@@ -1,8 +1,8 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
 import { captureCodePreviewSessionCapability, type CodePreviewSessionCapability } from "../application/capability";
-import { codePreviewPerformanceConfig } from "../config/state";
-import { escapeControlChars } from "../shared/terminal-text";
+import { codePreviewPerformanceConfig } from "pi-tool-presentation/settings";
+import { escapeControlChars } from "pi-tool-presentation";
 
 export function shouldRenderDeferred(characters: number): boolean {
   return characters > codePreviewPerformanceConfig.asyncRenderChars;

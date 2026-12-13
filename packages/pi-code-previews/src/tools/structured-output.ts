@@ -6,7 +6,7 @@ import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
-import { escapeControlChars } from "../shared/terminal-text";
+import { escapeControlChars } from "pi-tool-presentation";
 import { visibleWidth } from "@earendil-works/pi-tui";
 
 // Larger values stay as written: restructuring them would cost more than it helps.

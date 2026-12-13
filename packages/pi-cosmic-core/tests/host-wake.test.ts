@@ -12,7 +12,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import { vi } from "vitest";
-import { registerSessionWake, type SessionWakeOptions } from "../src/host-wake.ts";
+import { registerSessionWake, type SessionWakeOptions } from "../src/host/wake.ts";
 import { extensionContextFixture } from "../src/testing/host.ts";
 import { agentBeforeSettleEventFixture, type DefaultedEventName } from "../src/testing/extension-events.ts";
 import { recordingExtensionHost } from "../src/testing/extension-host.ts";

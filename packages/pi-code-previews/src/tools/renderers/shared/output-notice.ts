@@ -2,12 +2,10 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { stack } from "./components";
+import { stack, type HostObject } from "pi-tool-presentation/rendering";
 import type { Component } from "@earendil-works/pi-tui";
 import { outputLimitProjection } from "../../builtin-issues";
-import { hiddenPreviewExpandHintForShell } from "../../../preview/bordered-tool-call";
-import { expandedText } from "../../../preview/expanded-body";
-import type { HostObject } from "../../../shared/untrusted-value";
+import { hiddenPreviewExpandHintForShell, expandedText } from "pi-tool-presentation";
 import { numericArg } from "../../data/args";
 
 type SplitOutput = { readonly lines: string[]; readonly notice: string | undefined };

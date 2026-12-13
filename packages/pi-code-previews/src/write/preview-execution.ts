@@ -5,7 +5,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import { captureCodePreviewSessionCapability, rejectInactiveCodePreviewSession } from "../application/capability";
 import { executeNativeWrite } from "../boundary/host-write";
-import { ownObject, type HostContainer, type HostObject } from "../shared/untrusted-value";
+import { ownObject, type HostContainer, type HostObject } from "pi-tool-presentation/rendering";
 import { readExistingFileForPreviewEffect, type ExistingFilePreview } from "./diff";
 import { lookupBeforeWrite, type CodePreviewBeforeWrite } from "./projection";
 import { CodePreviewWriteService } from "./service";

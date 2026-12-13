@@ -2,7 +2,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { applyPresentationSettings, createToolPresentationHarness } from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness } from "pi-tool-presentation/testing";
 import { stripAnsi } from "pi-cosmic-core";
 import { plainTheme } from "pi-cosmic-core/testing";
 import { describe, expect, it } from "vitest";

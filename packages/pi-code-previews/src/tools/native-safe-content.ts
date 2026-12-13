@@ -10,14 +10,9 @@ import { sanitizeDiagnosticError, stripTerminalControls } from "pi-cosmic-core/s
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { composeToolComponent, toolRunningLine, toolStatusLine } from "pi-cosmic-ui/tool";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { renderHiddenPreviewExpandHint } from "../preview/bordered-tool-call";
-import { getCodePreviewAnimationFrame } from "../preview/tool-timing";
-import { HostContainerSchema, type HostContainer } from "../shared/untrusted-value";
-import { escapeControlChars } from "../shared/terminal-text";
+import { renderHiddenPreviewExpandHint, escapeControlChars, argumentFailureIssue, type CompactIssue } from "pi-tool-presentation";
+import { getCodePreviewAnimationFrame, HostContainerSchema, type HostContainer, lazyPreview } from "pi-tool-presentation/rendering";
 import { splitLinesLimited } from "../shared/text-lines";
-import { argumentFailureIssue } from "./argument-failure";
-import type { CompactIssue } from "./compact-issues";
-import { lazyPreview } from "./renderers/shared/components";
 import type { RendererState } from "./renderers/shared/types";
 
 const ARRAY_SLOT = /^(?:length|\d+)$/u;

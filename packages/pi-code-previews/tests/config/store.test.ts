@@ -15,14 +15,21 @@ import { effectTest, step } from "../support/effect-test";
 import { inertCapability } from "../support/renderer-host";
 import { plainSettingsList } from "../support/settings-list";
 import { clearCodePreviewSessionCapability, installCodePreviewSessionCapability, type CodePreviewSessionCapability } from "../../src/application/capability";
-import { nextSettingsAdmission, withSettingsCoordinator } from "../../src/config/coordinator";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import { codePreviewSettings, setCodePreviewSettings } from "../../src/config/state";
+import {
+  nextSettingsAdmission,
+  withSettingsCoordinator,
+  defaultCodePreviewSettings,
+  codePreviewSettings,
+  setCodePreviewSettings,
+  runOneShotSettingsEffect,
+  CodePreviewSettingsService,
+  queueSettingsReset,
+  queueSettingsSave,
+  type LoadSettingsOptions,
+  type CodePreviewSettings,
+} from "pi-tool-presentation/settings";
 import { loadCodePreviewSettings } from "../../index";
 import { codePreviewApplicationLayer } from "../../src/layer";
-import { runOneShotSettingsEffect } from "../../src/boundary/settings-one-shot";
-import { CodePreviewSettingsService, queueSettingsReset, queueSettingsSave, type LoadSettingsOptions } from "../../src/config/store";
-import type { CodePreviewSettings } from "../../src/config/schema";
 import { createCodePreviewSettingsModel } from "../../src/settings/panel";
 import * as Rec from "effect/Record";
 

@@ -8,13 +8,15 @@ task's start opted in with `notify`; otherwise completion sends nothing.
 ## Ownership and boundaries
 
 - [Application](src/application.ts) owns the managed session-runtime slot and binds tools,
-  commands, preview replay, and UI publication to an activation. The [task owner](src/boundary/task-owner.ts)
+  commands, preview replay, and UI publication to the current activation handle. The [task owner](src/boundary/task-owner.ts)
   holds a separate Effect runtime for the task service, with no Pi API or UI in its context.
   [Layer composition](src/layer.ts) separates these two lifetimes.
-- [Task service](src/task/service.ts) owns the registry, admission, stop/wait coordination, and
-  scoped process monitors. Registry transitions and each task's mutable log buffer share a
-  semaphore. [Registry policy](src/task/registry.ts), [admission](src/task/admission.ts), and
-  [output matching](src/task/output-match.ts) keep deterministic work separate from orchestration.
+- [Task service](src/task/service.ts) owns the registry, stop coordination, and monitor scope.
+  [Start](src/task/start.ts) reserves capacity and hands the record to a [monitor](src/task/monitor.ts)
+  that owns spawn, output, timeout and exit independently of the caller. [Reads](src/task/reads.ts)
+  register under the same registry semaphore that protects log buffers and settlement, and arbitrate
+  exit notices with settlement. [Registry policy](src/task/registry.ts), [request validation](src/task/admission.ts),
+  and [output matching](src/task/output-match.ts) keep deterministic work separate from orchestration.
 - [Local-process boundary](src/boundary/local-process.ts) owns shell spawning, the task's stdin
   pipe, output streams, bounded ingress, process-group termination, and release. It runs commands
   in Pi's shell with Pi's command prefix, as the bash tool does, unless the package's `shellPath`
@@ -68,7 +70,7 @@ handlers without freezing other host getters, and recheck authority before openi
 settings, or reporting failures.
 
 Tree navigation joins process-tree cleanup before activating a fresh registry. Tool callbacks
-retain their activation token; `/tasks` captures authority for each invocation. Retained settings
+retain their activation handle; `/tasks` captures authority for each invocation. Retained settings
 pickers and Activity actions cannot target a later registry, even if a task ID repeats.
 Shutdown closes admission and attempts to settle active processes before interrupting their monitors.
 If Pi exits without shutdown, core's host-exit guard kills every task group that has not settled.

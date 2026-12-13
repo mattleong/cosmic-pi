@@ -16,7 +16,7 @@ import {
   previewIssuesSlot,
   withCodePreviewShell,
   type CompactAnimationScheduler,
-} from "pi-code-previews";
+} from "pi-tool-presentation";
 import { sanitizeTerminalLine, stripTerminalControls as sanitizeTerminalText } from "pi-cosmic-core/security";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { toPiToolOutputSchema } from "pi-cosmic-core/schema/tool-output";

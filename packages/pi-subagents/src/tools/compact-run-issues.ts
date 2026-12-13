@@ -1,7 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { type CompactIssue } from "pi-code-previews";
+import { type CompactIssue } from "pi-tool-presentation";
 import { skippedCandidateLabel } from "../profiles/model.ts";
 import { runAttention, runCleanupAttention } from "../run/attention.ts";
 import { reportTruncationText } from "../run/state.ts";

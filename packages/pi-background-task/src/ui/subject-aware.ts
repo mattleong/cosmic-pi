@@ -1,5 +1,5 @@
 import type { Component } from "@earendil-works/pi-tui";
-import { headingShowedSubject } from "pi-code-previews";
+import { headingShowedSubject } from "pi-tool-presentation";
 
 /**
  * A body chosen as it draws, after the heading keyed by `headingState` reports whether it showed its subject whole. It is built on first draw, again when that

@@ -1,9 +1,9 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import { applyPresentationSettings, createToolPresentationHarness } from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness } from "pi-tool-presentation/testing";
 import { stripAnsi } from "pi-cosmic-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAIN_AGENT_ID, runListEntry, type AgentReadout } from "../../src/run/agent-messaging.ts";
+import { MAIN_AGENT_ID, runListEntry, type AgentReadout } from "../../src/messaging/policy.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import { listDetails, readDetails } from "../../src/tools/agent-details.ts";
 import { awaitDetails, startDetails } from "../../src/tools/details.ts";

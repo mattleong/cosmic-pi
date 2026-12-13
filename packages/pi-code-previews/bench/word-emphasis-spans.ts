@@ -9,7 +9,7 @@ import * as Str from "effect/String";
 import { plainTheme } from "pi-cosmic-core/testing";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { renderSyntaxHighlightedDiff } from "../src/diff/render";
-import { codePreviewSettings, setCodePreviewSettings } from "../src/config/state";
+import { codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { renderedWordEmphasisSpans } from "../tests/support/rendered-word-emphasis";
 import { wordEmphasisTelemetry } from "../tests/support/word-emphasis-telemetry";
 import { benchLog } from "./helpers";

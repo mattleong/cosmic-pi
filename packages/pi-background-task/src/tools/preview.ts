@@ -4,7 +4,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { exitStatusMeaning, expandedBody, expandedDetails, expandedFields, expandedSection } from "pi-code-previews";
+import { exitStatusMeaning, expandedBody, expandedDetails, expandedFields, expandedSection } from "pi-tool-presentation";
 import { countLabel, formatDuration } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import * as Chrome from "pi-cosmic-ui/manager";

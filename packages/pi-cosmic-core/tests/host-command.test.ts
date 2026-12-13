@@ -5,7 +5,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { vi } from "vitest";
-import { extensionCommandOverview, registerExtensionCommand, type ExtensionSubcommand } from "../src/host-command.ts";
+import { extensionCommandOverview, registerExtensionCommand, type ExtensionSubcommand } from "../src/host/command.ts";
 import { extensionApiFixture, extensionContextFixture } from "../src/testing/host.ts";
 
 type Command = Parameters<ExtensionAPI["registerCommand"]>[1];

@@ -1,16 +1,16 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
 import * as Predicate from "effect/Predicate";
-import { loadCodePreviewSettings, registerCodePreviewReplay, type CodePreviewSettings } from "pi-code-previews";
+import { loadCodePreviewSettings, registerCodePreviewReplay, type CodePreviewSettings } from "pi-tool-presentation";
 import { captureSessionHost, invokeBestEffort, invokeHostCallback, isProjectTrusted } from "pi-cosmic-core/host-session";
 import { makePiManagedRuntime } from "pi-cosmic-core/runtime";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
-import { makePiSessionRuntimeSlot, PiSessionRuntimeError } from "pi-cosmic-core/runtime/session-runtime";
+import { makePiSessionRuntimeSlot } from "pi-cosmic-core/runtime/session-runtime";
 import { BTW_COMMAND, type ParentReference } from "../launch.ts";
 import { isBtwChild, launchedParent } from "../parent-reference.ts";
 import { PARENT_TOOL } from "./contract.ts";
 import { ParentTranscript } from "./reader.ts";
-import { registerParentConversationTool, type ParentToolRunner } from "./tool.ts";
+import { registerParentConversationTool } from "./tool.ts";
 
 /** One line telling the user what the side pane is, short enough for a phone-width pane. */
 export const ORIENTATION = {
@@ -48,13 +48,9 @@ export function registerParentConversation(pi: ExtensionAPI, { loadSettings }: P
   const slot = makePiSessionRuntimeSlot<ParentRuntimeInput, ParentTranscript>({
     makeRuntime: () => makePiManagedRuntime(pi, ParentTranscript.layer, { agentDirectory: getAgentDir, packageName: "pi-rex-btw" }),
     startup: (input) => bestEffortHostBootstrap("pi-rex-btw.preview-settings", (signal) => loadSettings(input.cwd, input.projectTrusted, signal)),
-    onActivated: (input, token) => {
-      const run: ParentToolRunner = (effect, signal) =>
-        slot.isCurrent(token)
-          ? slot.run(effect, signal)
-          : Promise.reject(PiSessionRuntimeError.make({ operation: "run", message: "This side session can no longer read its parent" }));
-      registerParentConversationTool(pi, input.parent, run, replay.shell);
-      replay.publish();
+    onActivated: (input, session) => {
+      registerParentConversationTool(pi, input.parent, session.run, replay.shell);
+      session.publish(replay.publish);
     },
   });
 

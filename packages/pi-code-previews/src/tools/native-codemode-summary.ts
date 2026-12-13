@@ -1,6 +1,15 @@
 import * as Arr from "effect/Array";
-import { TIMING_VISIBLE_MS } from "../preview/tool-timing";
-import { toolTitle } from "./presentation";
+import { TIMING_VISIBLE_MS, errorIssue, warningIssue, infoIssue, hostContainer, errnoMessage } from "pi-tool-presentation/rendering";
+import {
+  toolTitle,
+  type CompactChild,
+  type CompactDetail,
+  type CompactPhase,
+  type CompactSummary,
+  type CompactSummaryProvider,
+  type CompactIssue,
+  argumentFailureIssue,
+} from "pi-tool-presentation";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Predicate from "effect/Predicate";
@@ -10,11 +19,8 @@ import { nodePath } from "pi-cosmic-core/platform/node-builtins";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { failureMessage } from "pi-cosmic-core/message-text";
 import { sanitizeDiagnosticContent, sanitizeDiagnosticError } from "pi-cosmic-core/security";
-import type { CompactChild, CompactDetail, CompactPhase, CompactSummary, CompactSummaryProvider } from "./compact-summary";
 import type { RendererState } from "./renderers/shared/types";
 import { nativeCodemodeEvidence, nativeEvidenceComplete, type NativeCallEvidence, type NativeCodemodeCall } from "./native-codemode-evidence";
-import { errorIssue, warningIssue, infoIssue, type CompactIssue } from "./compact-issues";
-import { argumentFailureIssue } from "./argument-failure";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { nativeArgumentPreview, safeNativeArgumentText, type NativeArgumentPreview } from "./native-codemode-args";
 import { nativeCodemodeCallSubject, nativeMcpCall } from "./native-codemode-subject";
@@ -23,9 +29,7 @@ import { visibleDiagnosticLine } from "./native-safe-content";
 import { nativeTruncationIssues, parseNativeTruncatedOutput } from "./native-truncation";
 import { splitScriptError } from "./native-codemode-output";
 import { createNativeDiscoveryProjector, nativeDiscoveryLabel, type NativeDiscoveryIntent, type NativeDiscoveryProjector } from "./native-codemode-discovery";
-import { hostContainer } from "../shared/untrusted-value";
 import { normalizeShellCommandWhitespace } from "./shell-command";
-import { errnoMessage } from "./system-diagnostics";
 import { shellFailure } from "./builtin-failure-shell";
 
 const nativeModelCalls: ReadonlySet<string> = new Set(["models.classify", "models.generateImages"]);

@@ -9,7 +9,7 @@ import * as Path from "effect/Path";
 import { runBoundedProcessNode } from "pi-cosmic-core";
 import { provideBuiltLayer } from "pi-cosmic-core/testing";
 import { test } from "vitest";
-import { defaultCodePreviewPerformanceConfig } from "../../src/config/defaults";
+import { defaultCodePreviewPerformanceConfig } from "pi-tool-presentation/settings";
 import { getWriteDiffSkipReason, hasWriteDiffSizeEvidence, readExistingFileForPreviewEffect, shouldSkipWriteDiffComplexity } from "../../src/write/diff";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";

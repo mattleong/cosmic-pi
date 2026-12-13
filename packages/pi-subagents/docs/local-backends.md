@@ -52,7 +52,7 @@ Guidance is an RPC `prompt` with `streamingBehavior: "steer"`, because a bare `s
 - `handled` fails with `guidance_not_delivered`, or `prompt_not_delivered` for assignment-start and resume prompts, restoring prior assignment evidence.
 - An unreadable response keeps the attempted epoch as outcome-uncertain. Nothing replays the task automatically.
 
-Natural settlement first waits for admitted guidance, parent replies, and descendant notifications to drain, then drops a settlement that guidance made stale. It commits the report in the same lock hold that finds no input still admitted, and waits again otherwise.
+Natural settlement first waits for admitted guidance, parent replies, and descendant notifications to drain, then drops a settlement that guidance made stale. In the lock hold that finds no input still admitted it reserves the report (or commits immediately without a file), and waits again otherwise. The archive write runs outside the lock.
 
 Pi's `abort` leaves the steering and follow-up queues in place, so resumable interruption:
 

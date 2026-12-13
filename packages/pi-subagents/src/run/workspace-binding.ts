@@ -275,12 +275,12 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
     if (current.phase === "creating" || current.phase === "revising")
       return yield* invalid("workspace_process_unsettled", "A writer is still launching in this workspace. Await it first.");
     const writer = binding.record;
-    if (writer?.cleanupDisposition === "quarantined")
+    if (writer?.cleanupState.disposition === "quarantined")
       return yield* invalid(
         "workspace_process_unsettled",
         withGuidance("The workspace writer's process cleanup is quarantined.", "Inspect it with agent_read and recover it first."),
       );
-    if (writer && (writer.process !== undefined || writer.cleanupDisposition !== "confirmed" || isActiveRunState(writer.view.state)))
+    if (writer && (writer.process !== undefined || writer.cleanupState.disposition !== "confirmed" || isActiveRunState(writer.view.state)))
       return yield* invalid("workspace_process_unsettled", "The workspace writer is still running. Await or stop it first.");
     // A shared-checkout writer its writer started may still be editing the worker tree; readers
     // there are fine, because integration keeps the trees they use.
@@ -298,7 +298,7 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
       const record = state.bindings.get(workspaceId)?.record;
       return record &&
         !isActiveRunState(record.view.state) &&
-        (record.cleanupDisposition === "pending" || (record.cleanupDisposition === "none" && record.process !== undefined))
+        (record.cleanupState.disposition === "pending" || (record.cleanupState.disposition === "none" && record.process !== undefined))
         ? record.cleanupSettlement
         : undefined;
     });

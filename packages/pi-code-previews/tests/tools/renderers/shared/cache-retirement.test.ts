@@ -8,13 +8,12 @@ import {
   captureCodePreviewSessionCapability,
   installCodePreviewSessionCapability,
 } from "../../../../src/application/capability";
-import { CodePreviewSchedulerService } from "../../../../src/application/scheduler";
+import { CodePreviewSchedulerService } from "pi-tool-presentation";
 import { cachedDeferredPreview } from "../../../../src/tools/renderers/shared/cache";
 import { builtinRenderers, plainTheme, textResult } from "../../../support/render";
 import { inertCapability } from "../../../support/renderer-host";
 import { createToolPresentationHarness, renderContextFixture } from "../../../../testing";
-import { defaultCodePreviewSettings } from "../../../../src/config/defaults";
-import { setCodePreviewSettings } from "../../../../src/config/state";
+import { defaultCodePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { createSimpleDiff } from "../../../../src/diff/structured";
 import { acquireProjectionOwnership } from "../../../../src/shared/projection-ownership";
 import { clearSyntaxProjection, installSyntaxRequests } from "../../../../src/syntax/projection";

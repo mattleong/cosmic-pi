@@ -1,0 +1,112 @@
+import * as Predicate from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as Str from "effect/String";
+import { clipText } from "pi-cosmic-core/display";
+import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
+import { MAX_NOTIFICATION_CHARS } from "../run/limits.ts";
+import type { SubagentCompletionNotification, SubagentNotification } from "./protocol.ts";
+import { indentQuestionLines, proposalGuidance, runResourceFacts } from "../tools/format.ts";
+import { completionNoticeRuns, reportPartlySaved } from "../ui/notice-facts.ts";
+import { displayName, noticeName, noticeText, type NoticeDetails } from "../ui/notice-details.ts";
+import * as Block from "../tools/run-block.ts";
+
+const sanitizeNotificationContent = (value: string, maximumLength = Number.POSITIVE_INFINITY): string =>
+  Str.trim(sanitizeDiagnosticContent(value, { maximumLength }));
+
+const clip = (value: string): string => clipText(sanitizeNotificationContent(value, MAX_NOTIFICATION_CHARS + 2), MAX_NOTIFICATION_CHARS);
+
+const workspaceAction = ({ workspaceId, workspaceOutcome, outcome }: SubagentCompletionNotification): string | undefined => {
+  if (workspaceId === undefined) return undefined;
+  return outcome === "failed" ? `Workspace: ${workspaceId} is kept.` : `Workspace: ${proposalGuidance(workspaceId, workspaceOutcome)}`;
+};
+
+/** A finished run's block, the same bounded block an await shows. */
+export const completionBlock = (run: SubagentCompletionNotification): Block.RunBlock => {
+  const warning = Str.trim(run.warning ?? "");
+  const error = Str.trim(run.error ?? "");
+  return {
+    id: run.id,
+    name: run.name,
+    facts: [
+      ...runResourceFacts(run.outcome, run.duration, run.usage),
+      run.profile,
+      run.generation > 1 ? `${run.outcome === "failed" ? "outcome" : "report"} ${run.generation}` : undefined,
+    ],
+    outcome:
+      run.outcome === "failed"
+        ? { kind: "failure", text: error || "Run failed without an error report.", archive: run.errorArchive }
+        : { kind: "report", text: run.finalText, archive: run.reportArchive, truncation: run.finalTextTruncation },
+    actions: {
+      candidate: Block.nextCandidateAction(run.nextCandidate),
+      workspace: workspaceAction(run),
+      warning: warning && warning !== error ? warning : undefined,
+      user: Block.userGuidanceAction(run.userGuidance),
+    },
+  };
+};
+
+/** A completed run's whole retained report, which a notice repeats when it fits. */
+export const inlineCompletionReport = (run: SubagentCompletionNotification): Block.InlineReport | undefined =>
+  run.outcome === "completed" ? Block.wholeSavedReport(run) : undefined;
+
+/** One notice for the whole batch: every run's block fits, so nothing is chunked or cut, and the whole reports that fit what remains follow. */
+export const completionContent = (runs: ReadonlyArray<SubagentCompletionNotification>): string => {
+  const failed = Arr.filter(runs, (run) => run.outcome === "failed").length;
+  const completed = runs.length - failed;
+  const [single] = runs;
+  const heading =
+    runs.length === 1 && single !== undefined
+      ? `Background subagent ${single.outcome}.`
+      : `${runs.length} background subagents finished · ${Arr.join(
+          Arr.filter([completed > 0 ? `${completed} completed` : undefined, failed > 0 ? `${failed} failed` : undefined], Predicate.isNotUndefined),
+          " · ",
+        )}.`;
+  return clip(
+    Block.withInlineReports(Block.formatRunBlocks([heading], Arr.map(runs, completionBlock)), Arr.map(runs, inlineCompletionReport), MAX_NOTIFICATION_CHARS),
+  );
+};
+
+export const ASK_USER_TOOL_NAME = "ask_user";
+
+/**
+ * What the parent does with a question only the user can decide: the questionnaire names the subagent by its ID, so it shows whose question it is, and opens in
+ * the subagent's own pane when the user has that open. The parent passes the answer on.
+ */
+export const userDecisionStep = (askUser: boolean, askerId?: string): string => {
+  const id = askUser && askerId !== undefined ? JSON.stringify(askerId) : "the subagent's ID";
+  const ask = askUser ? `ask them with ${ASK_USER_TOOL_NAME}, setting askedBy to ${id}` : "ask the user";
+  return `If only the user can decide it, don't decide for them: ${ask}, then send their answer on with agent_send.`;
+};
+
+export const questionContent = (notification: Extract<SubagentNotification, { readonly type: "question" }>, askUser: boolean): string => {
+  const reply = `agent_send({ to: "${notification.id}", message: "..." })`;
+  return clip(
+    `Subagent ${notification.name} (${notification.id}) is waiting for a parent reply.\n\nQuestion:\n${indentQuestionLines(notification.message, "  ")}\n\nIf it isn't answered yet, reply with ${reply}, then call agent_await again. ${userDecisionStep(askUser, notification.id)}`,
+  );
+};
+
+/** A completion notice's display receipt: counts for its heading, and each run's words. */
+export const completionNoticeDetails = (runs: ReadonlyArray<SubagentCompletionNotification>): NoticeDetails => ({
+  version: 1,
+  kind: "completed",
+  ids: Arr.map(runs, (run) => run.id),
+  total: runs.length,
+  failed: Arr.filter(runs, (run) => run.outcome === "failed").length,
+  warnings: Arr.filter(runs, (run) => Boolean(Str.trim(run.warning ?? "")) || reportPartlySaved(run)).length,
+  ...(runs.length === 1 && runs[0] !== undefined && { name: displayName(runs[0].name) }),
+  runs: completionNoticeRuns(runs),
+});
+
+/** A question notice's display receipt: who asks, and a bounded copy of the question. */
+export const questionNoticeDetails = (notification: Extract<SubagentNotification, { readonly type: "question" }>): NoticeDetails => {
+  const question = noticeText(sanitizeNotificationContent(notification.message));
+  return {
+    version: 1,
+    kind: "question",
+    id: notification.id,
+    ...(notification.questionId && { questionId: notification.questionId }),
+    name: noticeName(notification.name),
+    ...(question && { question: question.text }),
+    ...(question?.cut && { questionCut: true }),
+  };
+};

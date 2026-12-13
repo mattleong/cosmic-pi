@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Effect from "effect/Effect";
 import { decodeSubagentContract, type SubagentContract } from "../../src/tools/contract-schema.ts";
-import { MAIN_AGENT_ID, mainListEntry, runListEntry } from "../../src/run/agent-messaging.ts";
+import { MAIN_AGENT_ID, mainListEntry, runListEntry } from "../../src/messaging/policy.ts";
 import { modelsContract } from "../../src/tools/discovery-contract.ts";
 import { view } from "../fixtures/run-view.ts";
 import { effectTest, step } from "../support/effect-test.ts";

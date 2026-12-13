@@ -1,9 +1,9 @@
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import type { HostObject } from "../shared/untrusted-value";
-import { escapeControlChars } from "../shared/terminal-text";
+import type { HostObject } from "pi-tool-presentation/rendering";
+import { escapeControlChars } from "pi-tool-presentation";
 import { getPathArg, getReadLineRange, stringArg } from "./data/args";
-import type { CORE_CODE_PREVIEW_TOOLS } from "./names";
+import type { CORE_CODE_PREVIEW_TOOLS } from "pi-tool-presentation/settings";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 
 export type BuiltinCompactTool = (typeof CORE_CODE_PREVIEW_TOOLS)[number];

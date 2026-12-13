@@ -1,4 +1,4 @@
-import { applyPresentationSettings, createToolPresentationHarness, withPresentationSettings } from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness, withPresentationSettings } from "pi-tool-presentation/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import { MAX_FINAL_TEXT_CHARS } from "../../src/run/state.ts";

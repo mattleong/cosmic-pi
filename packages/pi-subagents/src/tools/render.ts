@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
-import * as Preview from "pi-code-previews";
+import * as Preview from "pi-tool-presentation";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { sanitizeTerminalLine, stripTerminalControls as sanitizeTerminalText } from "pi-cosmic-core/security";
 import type { SubagentAwaitUntil } from "../run/service.ts";

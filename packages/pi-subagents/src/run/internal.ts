@@ -1,8 +1,11 @@
 import { closeOpenToolSessionEvents } from "./session-events.ts";
+import { initialCleanup, oweCleanup, type CleanupState } from "./cleanup-state.ts";
 import type { SessionUsageLedger } from "./session-usage.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
+import type * as Fiber from "effect/Fiber";
 import type { BackendAssistantTerminal, BackendDriver, BackendHandle, BackendLaunchRequest, BackendStartupState } from "../backend/model.ts";
 import type { CanonicalWriterCwd, WriterLeaseContract } from "../boundary/writer-lease.ts";
 import type { GuidedText, SubagentError, SubagentNotFoundError } from "./errors.ts";
@@ -12,6 +15,7 @@ import type { CapturedOutputText } from "./state.ts";
 import { runWarningFields, type RunWarningSlots } from "./warnings.ts";
 import type { WriterPoolEntry, WriterPools } from "./writer-pool.ts";
 
+export type CommitView = <A>(record: RunRecord, change: () => A) => Effect.Effect<A | undefined>;
 export type WithRunLock = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
 /** Runs the entire transition, including the first read and any publication, under the run lock. */
@@ -20,7 +24,32 @@ export const runLock = (withLock: WithRunLock) => ({
   gen: <Eff extends Effect.Effect<unknown, unknown, unknown>, A>(body: () => Generator<Eff, A, never>) => withLock(Effect.gen(body)),
 });
 
+/** Wait outside the tree lock, then recheck in the same hold as the dependent operation. */
+export const afterPendingReport =
+  (withLock: WithRunLock, pendingLocked: () => Deferred.Deferred<void> | undefined): WithRunLock =>
+  (effect) =>
+    Effect.gen(function* () {
+      while (true) {
+        const result = yield* withLock(
+          Effect.gen(function* () {
+            const pending = pendingLocked();
+            if (pending) return { pending };
+            return { value: yield* effect };
+          }),
+        );
+        if (!result.pending) return result.value;
+        yield* Deferred.await(result.pending);
+      }
+    });
+
+export const reportBarrier = (withLock: WithRunLock, records: ReadonlyMap<string, RunRecord>) => (target: string | RunRecord) => {
+  const use = afterPendingReport(withLock, () => (Predicate.isString(target) ? records.get(target)?.reportPending : target.reportPending));
+  return { ...runLock(use), use };
+};
+
 export interface RunContext {
+  readonly afterReport: ReturnType<typeof reportBarrier>;
+  readonly commitView: CommitView;
   readonly ownerScope: Scope.Scope;
   readonly withLock: WithRunLock;
   readonly publish: Effect.Effect<void>;
@@ -66,12 +95,6 @@ type DerivedViewField = "name" | "assignmentEpoch" | keyof ReturnType<typeof run
 /** The view a record stores; `snapshotRun` adds the derived fields. */
 export type StoredRunView = Omit<Runs.SubagentRunView, DerivedViewField>;
 
-/**
- * Whether the run's cleanup has begun: `none` until a stop, settlement, failure, or shutdown starts it, then `pending` while it runs or is reverified, and
- * finally confirmed or quarantined.
- */
-type RunCleanupDisposition = "none" | "pending" | "confirmed" | "quarantined";
-
 export interface RunRecord {
   readonly scriptOrigin: boolean;
   view: StoredRunView;
@@ -86,15 +109,16 @@ export interface RunRecord {
   backendSpawnAttempt?: { readonly scope: Scope.Closeable; readonly settled: Deferred.Deferred<void> } | undefined;
   readonly activeTools: Map<string, string>;
   cleanupSettlement: Deferred.Deferred<"confirmed" | "quarantined">;
-  /** The view's `cleanup` publishes this, with its evidence, once closing starts. */
-  cleanupDisposition: RunCleanupDisposition;
-  cleanupRecovery?: { readonly scope: Scope.Closeable; readonly process: BackendHandle } | undefined;
-  cleanupVerification?: { readonly scope: Scope.Closeable; readonly process: BackendHandle; readonly settled: Deferred.Deferred<void> } | undefined;
+  cleanupState: CleanupState;
+  cleanupRecovery?: BackendHandle | undefined;
+  cleanupWorker?: Fiber.Fiber<void> | undefined;
   pauseOutcome?: Deferred.Deferred<Runs.SubagentRunView, SubagentError> | undefined;
   latestAssistantText?: string | undefined;
   latestAssistantTruncation?: Runs.SubagentReportTruncation | undefined;
   /** The latest assistant text up to the archive cap while the retained text is cut; released at settlement. */
   latestAssistantFullText?: string | undefined;
+  /** Competing controls and outcomes await this reservation outside the registry lock. */
+  reportPending?: Deferred.Deferred<void> | undefined;
   pauseRequested: boolean;
   pausedAssignmentEpoch?: number | undefined;
   stoppedByParent: boolean;
@@ -102,13 +126,6 @@ export interface RunRecord {
   evictionClaim?: { readonly parentRunId?: string | undefined } | undefined;
   readonly canonicalWriterCwd?: CanonicalWriterCwd | undefined;
   writerPool?: WriterPoolEntry | undefined;
-  /**
-   * A failed startup candidate's closed scope whose processes are gone but whose writer-pool membership, and so the cross-process lease, waits for the next
-   * candidate. Its cleanup stays pending until that candidate takes the run or a later close of the scope detaches the pool.
-   */
-  writerPoolHandover?: Scope.Closeable | undefined;
-  closingScope?: Scope.Closeable | undefined;
-  closingScopeSettled?: Deferred.Deferred<void> | undefined;
   initialization?: RunInitialization | undefined;
   replyPendingRequestId?: string | undefined;
   notificationGeneration: number;
@@ -138,26 +155,24 @@ export const clearRunActivity = (record: RunRecord): void => {
 };
 
 /** Cleanup has begun and isn't confirmed: it is running, being reverified, or quarantined. */
-export const isCleanupOwed = (record: RunRecord): boolean => record.cleanupDisposition === "pending" || record.cleanupDisposition === "quarantined";
+export const isCleanupOwed = (record: RunRecord): boolean => record.cleanupState.disposition === "pending" || record.cleanupState.disposition === "quarantined";
 
 /** Marks a run whose cleanup hasn't begun as owing it; later dispositions stand. */
 export const beginCleanup = (record: RunRecord): void => {
-  if (record.cleanupDisposition === "none") record.cleanupDisposition = "pending";
+  record.cleanupState = oweCleanup(record.cleanupState);
 };
 
 /** Allocate only after admission succeeds, under the lock that transfers ownership to the run. */
 export const freshScope = () => ({
   scope: Scope.makeUnsafe(),
   cleanupSettlement: Deferred.makeUnsafe<"confirmed" | "quarantined">(),
-  cleanupDisposition: "none" as const,
+  cleanupState: initialCleanup,
 });
 
 export const installRecordScope = (record: RunRecord): void => {
   Object.assign(record, freshScope());
   record.cleanupRecovery = undefined;
-  record.cleanupVerification = undefined;
-  record.closingScope = undefined;
-  record.closingScopeSettled = undefined;
+  record.cleanupWorker = undefined;
 };
 
 const runSnapshots = new WeakMap<StoredRunView, { readonly warnings: RunWarningSlots; readonly view: Runs.SubagentRunView }>();

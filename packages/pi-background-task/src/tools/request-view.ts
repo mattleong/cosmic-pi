@@ -7,7 +7,7 @@ import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { expandedArguments, expandedBody, expandedDetails, expandedFields, type ExpandedField } from "pi-code-previews";
+import { expandedArguments, expandedBody, expandedDetails, expandedFields, type ExpandedField } from "pi-tool-presentation";
 import { formatDuration } from "pi-cosmic-core/display";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";

@@ -14,7 +14,7 @@ import { aggregateUsage } from "../ui/metrics.ts";
 import { runStateColor, runStateGlyph, runStateLabel } from "../ui/run-state.ts";
 import { factRowLines } from "../ui/agent-text.ts";
 import { projectRunCardTree, runTreeBranch } from "../ui/run-tree-rows.ts";
-import type { CompactChild, CompactStatus, CompactSummary } from "pi-code-previews";
+import type { CompactChild, CompactStatus, CompactSummary } from "pi-tool-presentation";
 import type { SubagentRunCard, SubagentStartAwaitCardDetails } from "./details-schema.ts";
 import { composeToolComponent as renderComponent } from "pi-cosmic-ui/tool";
 import { runTiming } from "./render-run-rows.ts";

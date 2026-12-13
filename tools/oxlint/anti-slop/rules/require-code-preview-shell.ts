@@ -24,8 +24,8 @@ import { isWorkspaceFile } from "../shared/workspace-path.ts";
 
 type Mutations = ReadonlySet<NonNullable<ReturnType<typeof definitionOrigin>>>;
 
-const PREVIEWS = "pi-code-previews";
-const WRITE_HOOK = `packages/${PREVIEWS}/src/tools/renderers/registration.ts`;
+const PREVIEWS = "pi-tool-presentation";
+const WRITE_HOOK = "packages/pi-code-previews/src/tools/renderers/registration.ts";
 const MAX_DEPTH = 8;
 
 function exempt(filename: string): boolean {

@@ -1,6 +1,6 @@
 import type { Theme, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component } from "@earendil-works/pi-tui";
-import { escapeControlChars } from "../../../shared/terminal-text";
+import { escapeControlChars } from "pi-tool-presentation";
 import { toolStatusLine } from "pi-cosmic-ui/tool";
 
 export function renderResultPrelude(theme: Theme, { isPartial, expanded }: ToolRenderResultOptions, loading: string, error?: string): Component | undefined {

@@ -37,10 +37,10 @@ If another extension already owns a builtin tool, Code Previews leaves that tool
 
 ### In your own extension
 
-Wrap your extension's own tools with the shell after loading trusted settings, and list `pi-code-previews` as a runtime dependency:
+Wrap your extension's own tools with the shell after loading trusted settings, and list `pi-tool-presentation` as a runtime dependency:
 
 ```ts
-import { loadCodePreviewSettings, withCodePreviewShell } from "pi-code-previews";
+import { loadCodePreviewSettings, withCodePreviewShell } from "pi-tool-presentation";
 
 pi.on("session_start", async (_event, ctx) => {
   await loadCodePreviewSettings(ctx.cwd, ctx.isProjectTrusted());

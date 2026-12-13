@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaRepresentation from "effect/SchemaRepresentation";
 import * as Str from "effect/String";
-import { captureRegistrations, issueMessageStyleProblems } from "pi-code-previews/testing";
+import { captureRegistrations, issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { extensionContextFixture, toolSchemaPortabilityProblems } from "pi-cosmic-core/testing";
 import { checkToolArguments } from "pi-cosmic-core/tool-arguments";

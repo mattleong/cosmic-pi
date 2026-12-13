@@ -3,7 +3,7 @@ import type { Component } from "@earendil-works/pi-tui";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { expandedAuthoredText, expandedBody, expandedText, withCodePreviewMessageShell, type CodePreviewMessagePresenter } from "pi-code-previews";
+import { expandedAuthoredText, expandedBody, expandedText, withCodePreviewMessageShell, type CodePreviewMessagePresenter } from "pi-tool-presentation";
 import { contentText } from "pi-cosmic-core/message-text";
 import { INTERCOM_MESSAGE_TYPE } from "./delivery.ts";
 import { PREVIEW_BODY_INDENT, sessionDetails, sessionText, textBody } from "./display.ts";

@@ -3,27 +3,31 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
-import { receivedArguments } from "../../argument-failure";
+import { receivedArguments, escapeControlChars, expandedSection, expandedFields, headingCounter, headingShowedSubject } from "pi-tool-presentation";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
 import { shellCommandSubject, type BuiltinCompactTool } from "../../builtin-subject";
-import { hostObject, ownField, type HostObject } from "../../../shared/untrusted-value";
-import { escapeControlChars } from "../../../shared/terminal-text";
+import {
+  hostObject,
+  ownField,
+  type HostObject,
+  lastDraw,
+  expandedLines,
+  headingIsOwnCall,
+  headingWrapped,
+  hiddenWhen,
+  stack,
+} from "pi-tool-presentation/rendering";
 import { editOperationInputs, getEditOperations, getPathArg, numericArg, stringArg } from "../../data/args";
 import { getEditDiff, getTextContent } from "../../data/results";
-import { codePreviewSettings } from "../../../config/state";
+import { codePreviewSettings } from "pi-tool-presentation/settings";
 import { renderHighlightedText, shouldSkipHighlight } from "../../../syntax/render";
 import { limitReachedLine, splitListingNotice, splitShellNotice, withAgentNotes } from "./output-notice";
 import { renderGrepOutputLines } from "../../grep-render";
 import { createPathListRenderer } from "../../path-list-render";
-import { lastDraw } from "../../../preview/last-draw";
-import { expandedLines, expandedSection } from "../../../preview/expanded-section";
-import { expandedFields } from "../../../preview/expanded-body";
-import { headingCounter, headingIsOwnCall, headingShowedSubject, headingWrapped } from "../../../preview/heading-coverage";
 import { resultDiffPreview } from "./result-diff";
 import { argumentsStreaming, pathPreviewLanguage, renderContentPreview } from "./preview-text";
 import { readBody } from "../read";
-import { hiddenWhen, stack } from "./components";
 import { cachedDeferredPreview } from "./cache";
 import { captureCodePreviewSessionCapability } from "../../../application/capability";
 import type { PreviewRenderers, RendererState } from "./types";

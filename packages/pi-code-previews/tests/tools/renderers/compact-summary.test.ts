@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { applyPresentationSettings, issueMessageStyleProblems, renderContextFixture } from "../../../testing";
 import type { AgentToolResult, ReadToolInput, BashToolInput, WriteToolInput, EditToolInput, GrepToolInput } from "@earendil-works/pi-coding-agent";
-import { defaultCodePreviewSettings } from "../../../src/config/defaults";
-import { codePreviewPerformanceConfig, codePreviewSettings, setCodePreviewSettings } from "../../../src/config/state";
+import {
+  defaultCodePreviewSettings,
+  codePreviewPerformanceConfig,
+  codePreviewSettings,
+  setCodePreviewSettings,
+  CORE_CODE_PREVIEW_TOOLS as tools,
+} from "pi-tool-presentation/settings";
 import { createBuiltinCompactSummary } from "../../../src/tools/builtin-compact-summary";
-import { CORE_CODE_PREVIEW_TOOLS as tools } from "../../../src/tools/names";
 import type { BuiltinCompactTool } from "../../../src/tools/builtin-subject";
-import type { CompactPhase, CompactSummary } from "../../../src/tools/compact-summary";
+import type { CompactPhase, CompactSummary } from "pi-tool-presentation";
 import type { RendererState, ToolRenderContext } from "../../../src/tools/renderers/shared/types";
 import { previewBodiesDisabled, textResult as result } from "../../support/render";
 import { findOrUndefined } from "pi-cosmic-core/array";

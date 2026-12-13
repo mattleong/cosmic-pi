@@ -1,6 +1,6 @@
 import { nodeTemporaryRoot } from "pi-cosmic-core/platform/node-builtins";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { applyPresentationSettings, createToolPresentationHarness, type ToolPresentationHarness } from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness, type ToolPresentationHarness } from "pi-tool-presentation/testing";
 import * as Effect from "effect/Effect";
 import { deferredPromise, recordingExtensionHost, type DefaultedEventName, type ExtensionEventNamed } from "pi-cosmic-core/testing";
 import { describe, expect, vi } from "vitest";

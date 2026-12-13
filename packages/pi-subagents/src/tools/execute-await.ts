@@ -13,7 +13,7 @@ import { nonBlankIds } from "./text-fragments.ts";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { MAX_TARGET_RUNS, MAX_TOOL_OUTPUT_CHARS } from "../run/limits.ts";
 import { isTerminalRunState, isParentActionRequiredRun, type SubagentRunView } from "../run/model.ts";
-import { NO_AGENT_MESSAGE_ARRIVALS, type AgentMessageArrivals } from "../run/message-watches.ts";
+import { NO_AGENT_MESSAGE_ARRIVALS, type AgentMessageArrivals } from "../messaging/watches.ts";
 import type { SubagentAwaitUntil, SubagentRunObservation } from "../run/service.ts";
 import { projectRunCardTree } from "../ui/run-tree-rows.ts";
 import { awaitDetails } from "./details.ts";

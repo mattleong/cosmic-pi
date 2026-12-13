@@ -4,7 +4,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as DateTime from "effect/DateTime";
 import * as Str from "effect/String";
-import * as Preview from "pi-code-previews";
+import * as Preview from "pi-tool-presentation";
 import { formatBytes } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { SUITE_STATUS_GLYPHS } from "pi-cosmic-ui/manager";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { yieldUntil } from "pi-cosmic-core/testing";
-import type { SubagentNotification } from "../../src/boundary/host-notifier.ts";
+import type { SubagentNotification } from "../../src/completions/protocol.ts";
 import { WorkspaceError } from "../../src/workspace/model.ts";
 import { acknowledgeCompletions, awaitRuns, completeLocalRun, request, withService, yieldTurns } from "./fixtures/service-harness.ts";
 import { failedWriter, pauseAt, repoWriter, stoppedWriter, workspaceFixture, completedWriter, outcomeOf, settledOutcome } from "./fixtures/workspace-engine.ts";

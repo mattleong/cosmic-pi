@@ -1,8 +1,8 @@
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { expect, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import type { CodePreviewSettings } from "pi-code-previews";
-import { applyPresentationSettings, drawToolRow, hostToolRow, toolRowFrames } from "pi-code-previews/testing";
+import type { CodePreviewSettings } from "pi-tool-presentation";
+import { applyPresentationSettings, drawToolRow, hostToolRow, toolRowFrames } from "pi-tool-presentation/testing";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { deferredPromise } from "pi-cosmic-core/testing";
 import { afterEach, beforeAll, vi } from "vitest";

@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
-import { planCompactPresentation } from "../../src/tools/compact-presentation";
-import { compactStatus, type CompactSummary } from "../../src/tools/compact-summary";
-import { isSafeCompactSummary } from "../../src/tools/compact-summary-schema";
+import { planCompactPresentation, compactStatus, type CompactSummary } from "pi-tool-presentation";
+import { isSafeCompactSummary } from "pi-tool-presentation/rendering";
 import * as Str from "effect/String";
 
 const heading = { subject: "full/target.ts", compactSubject: "target.ts", action: "scan" };

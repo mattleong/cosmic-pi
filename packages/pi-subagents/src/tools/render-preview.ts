@@ -5,7 +5,7 @@ import * as Str from "effect/String";
 import type { Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
-import * as Preview from "pi-code-previews";
+import * as Preview from "pi-tool-presentation";
 import { composeToolComponent, renderExpansionAffordance, renderToolHeader, toolRunningLine, type ToolHeader } from "pi-cosmic-ui/tool";
 import { countLabel } from "pi-cosmic-core/display";
 import { COLLAPSED_AGENT_TEXT_ROWS, agentTextLines, expandedFactDetails, indentedBody } from "../ui/agent-text.ts";

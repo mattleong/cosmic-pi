@@ -15,10 +15,10 @@ implementation; the ownership and lifecycle guarantees are what refactors must p
 | [Coordination](src/coordination/) and [projection](src/projection.ts)              | Refresh admission, cancellation, atomic state/snapshot publication            | Eligibility, transition policy, renderer behavior              |
 | [Platform](src/platform/)                                                          | Typed documents, HTTP, safe files, processes, and opt-in cross-process locks  | Domain validation, retry policy, resource-specific recovery    |
 | [Configuration](src/config/)                                                       | Scoped document access, tolerant decoding, atomic settings commits            | Schemas, defaults, trust decisions, effective-value resolution |
-| [Host commands](src/host-command.ts) and [capabilities](src/session-capability.ts) | Command routing and checked synchronous capability exchange                   | Command actions, protocol identity and admission policy        |
-| [Session wake](src/host-wake.ts)                                                   | When notices start, continue, or wait for a turn                              | Notice content, reminders, extra settle work                   |
-| [Agent messages](src/host-agent-messages.ts)                                       | Message frame, delivery through the wake, latest-reply reads, delivery text   | Sender labels, reply tools, notice types, refusals             |
-| [Message origins](src/host-message-origin.ts)                                      | Request-only origin marker for custom messages, marker neutralization         | Message types, who authored each, origin wording from details  |
+| [Commands](src/host/command.ts) and [capabilities](src/host/session-capability.ts) | Command routing and checked synchronous capability exchange                   | Command actions, protocol identity and admission policy        |
+| [Session wake](src/host/wake.ts)                                                   | When notices start, continue, or wait for a turn                              | Notice content, reminders, extra settle work                   |
+| [Agent messages](src/host/agent-messages.ts)                                       | Message frame, delivery through the wake, latest-reply reads, delivery text   | Sender labels, reply tools, notice types, refusals             |
+| [Message origins](src/host/message-origin.ts)                                      | Request-only origin marker for custom messages, marker neutralization         | Message types, who authored each, origin wording from details  |
 | [Tool arguments](src/schema/tool-arguments.ts)                                     | Pi `prepareArguments` hooks: blank optionals, Pi-equivalent coercion, errors  | Parameter schemas, field aliases, tool-specific shape checks   |
 | [Test kit](src/testing/)                                                           | Shared deterministic Layers, host fixtures, and scoped process/SDK harnesses  | Feature-specific fakes and behavioral assertions               |
 
@@ -35,7 +35,10 @@ process-identity checks; the asynchronous macOS liveness probe loads the bounded
 when invoked. Importing file helpers therefore does not load the unrelated Effect HTTP, process, or
 RPC graphs. None of these imports acquires resources; consumer scopes still own acquisition.
 
-The dependency-free [`host-environment`](src/host-environment.ts) entrypoint exposes
+[Host adapters](src/host/) translate Pi callbacks, commands, and messages. Runtime and coordination
+use their guarded callbacks; the adapters in turn use core's schema, text, and document helpers.
+Keeping them in core avoids a package dependency cycle without requiring a shared host barrel.
+The dependency-free [`host-environment`](src/host/environment.ts) entrypoint exposes
 `isSubagentChildProcess` so an extension can reject child sessions before loading its application.
 The [isolated source-loader test](tests/public-entrypoints.test.ts) exercises narrow host, runtime,
 and file behavior with unrelated platform imports forbidden, and verifies shared document ownership
@@ -73,14 +76,21 @@ exception into consumers.
 The host creates a managed runtime and supplies it to the
 [session slot](src/runtime/session-runtime.ts). A new start immediately revokes old invocation
 and publication authority, then serializes disposal and startup. Only the current generation can
-activate its startup result. Commands invoked during startup keep their authority through activation;
+activate its startup result. The runtime factory and startup receive a generation check, not execution authority.
+Only activation exposes a handle bound to that runtime. At host event admission, `slot.current()` captures
+that handle; retained callbacks use its `run`, `fork`, and synchronous `publish` rather than reading the slot
+again. Revocation rejects new runs, skips forks and publications, and cannot be undone by a successor.
+Work already admitted must check publication at the final host call, including after an uncancellable wait.
+Commands invoked during startup keep their invocation authority through activation;
 replacement, shutdown, or runtime removal permanently revoke it. A failed startup effect logs only a
 static class, `failure` or `defect`, through the runtime's logger before disposal; error tags and
 messages are never logged. A Layer that fails to build has no logger, so its only signal is the
 consumer's start-failure hook. Services and background fibers acquired inside the runtime close
-with its scope.
+with its scope. Disposal failures never reject slot shutdown. A disposal observer receives only `throw`
+or `rejection`; managed runtimes with a file sink append a single cause-free record on rejection,
+with a one-second diagnostic budget independent of the retired logger's queue.
 
-[`withCapturedHostSignal`](src/host-invocation.ts) pins the exact signal captured at operation admission on a typed host context. Other Pi getters remain lazy and retain their original receiver, including their retirement checks. The caller still owns session-generation admission and rechecks it after asynchronous loading; the forwarding context never extends session authority.
+[`withCapturedHostSignal`](src/host/invocation.ts) pins the exact signal captured at operation admission on a typed host context. Other Pi getters remain lazy and retain their original receiver, including their retirement checks. The caller still owns session-generation admission and rechecks it after asynchronous loading; the forwarding context never extends session authority.
 
 Synchronous renderers consume detached snapshots. The [projection transaction](src/projection.ts)
 keeps waiting, transition work, and snapshot preparation interruptible; external publication,
@@ -100,7 +110,7 @@ in-progress commit. Each refresh runs under the caller's stable `spanName`.
 
 ## Session wake
 
-[`registerSessionWake`](src/host-wake.ts) decides when an extension's notices reach the model. A
+[`registerSessionWake`](src/host/wake.ts) decides when an extension's notices reach the model. A
 notice starts a turn only while the session is idle. While it is busy the notice is sent without a
 turn, so Pi appends it at turn end outside the steering queue Esc clears, and the settling run
 continues while such a notice (`hasUnansweredNotice`) follows the model's latest reply. A notice
@@ -144,7 +154,7 @@ their notices, one turn for both at a settle, the interrupt window, and replacem
 
 ## Message origins
 
-Pi sends a custom message to the model as ordinary user text. [`registerMessageOrigins`](src/host-message-origin.ts)
+Pi sends a custom message to the model as ordinary user text. [`registerMessageOrigins`](src/host/message-origin.ts)
 installs one `context` handler per extension that wraps the extension's listed message types in a
 `pi_extension_message` marker naming the extension, the type, and who wrote the content, derived
 only from the message's type and `details`. It replaces matching elements' content in place and

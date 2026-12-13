@@ -1,9 +1,9 @@
 import * as Predicate from "effect/Predicate";
 import { writeResultDetail } from "./builtin-result-detail";
-import { codePreviewPerformanceConfig, codePreviewSettings } from "../config/state";
-import { hostContainer, hostObject, ownField } from "../shared/untrusted-value";
+import { codePreviewPerformanceConfig, codePreviewSettings } from "pi-tool-presentation/settings";
+import { hostContainer, hostObject, ownField } from "pi-tool-presentation/rendering";
 import { getCodePreviewBeforeWrite, isKnownNewWrite } from "../write/preview-execution";
-import type { CompactSummary, CompactSummaryProvider } from "./compact-summary";
+import type { CompactSummary, CompactSummaryProvider } from "pi-tool-presentation";
 import { projectBuiltinCompactSummary, type BuiltinCompactPolicy, type BuiltinBeforeWrite } from "./builtin-projection";
 import { builtinSubjectIsPath, describeBuiltinCompactSubject, type BuiltinCompactTool } from "./builtin-subject";
 import { OUTPUT_TRUNCATED } from "./builtin-issues";

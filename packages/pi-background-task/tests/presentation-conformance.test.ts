@@ -6,8 +6,8 @@ import {
   captureRegistrations,
   createToolPresentationHarness,
   probeAnimationOwnership,
-} from "pi-code-previews/testing";
-import type { CompactAnimationScheduler } from "pi-code-previews";
+} from "pi-tool-presentation/testing";
+import type { CompactAnimationScheduler } from "pi-tool-presentation";
 import { keybindingHintsFixture, plainTheme } from "pi-cosmic-core/testing";
 import { stripTerminalControls } from "pi-cosmic-core/security";
 import type { BackgroundTaskSnapshot } from "../src/task/model.ts";

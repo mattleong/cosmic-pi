@@ -6,7 +6,7 @@ import * as Predicate from "effect/Predicate";
 import { extensionContextFixture, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { afterEach, vi } from "vitest";
 import { registerSubagentChildBridge } from "../src/boundary/host-child.ts";
-import { hostNotifier } from "../src/boundary/host-notifier.ts";
+import { hostNotifier } from "../src/completions/host.ts";
 import subagents from "../src/extension.ts";
 
 type ContextMessage = Parameters<ReturnType<typeof recordingExtensionHost>["modelContext"]>[1][number];

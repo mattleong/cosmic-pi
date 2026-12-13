@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { projectBuiltinCompactSummary, type BuiltinCompactProjectionInput } from "../../src/tools/builtin-projection";
 import type { BuiltinCompactTool } from "../../src/tools/builtin-subject";
-import { issueMessageStyleProblems } from "../../src/testing/issue-messages";
-import type { CompactIssue } from "../../src/tools/compact-issues";
+import { issueMessageStyleProblems } from "pi-tool-presentation/testing";
+import type { CompactIssue } from "pi-tool-presentation";
 import { builtinProjectionPolicy } from "../support/render";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";

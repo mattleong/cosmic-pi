@@ -1,11 +1,11 @@
-import type { CompactAnimationScheduler } from "pi-code-previews";
+import type { CompactAnimationScheduler } from "pi-tool-presentation";
 import {
   animationSchedulerProbe,
   applyPresentationSettings,
   captureRegistrations,
   createToolPresentationHarness,
   probeAnimationOwnership,
-} from "pi-code-previews/testing";
+} from "pi-tool-presentation/testing";
 import { keybindingHintsFixture, plainTheme as theme } from "pi-cosmic-core/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerAskUserTool } from "../src/tools/ask-user.ts";

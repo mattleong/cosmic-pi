@@ -7,7 +7,7 @@ import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { clipToWidth, managerActivityColor } from "pi-cosmic-ui/manager";
 import { composeToolComponent } from "pi-cosmic-ui/tool";
 import * as Schema from "effect/Schema";
-import { expandedAuthoredText, expandedBody, expandedFields, expandedText, headingShowedSubject } from "pi-code-previews";
+import { expandedAuthoredText, expandedBody, expandedFields, expandedText, headingShowedSubject } from "pi-tool-presentation";
 import * as Str from "effect/String";
 import { agentTextBlockLines, expandedFactDetails, expandedRowsBody, factRowLines } from "../ui/agent-text.ts";
 import { agentFactLines, savedAgentFactLines } from "../ui/run-facts.ts";

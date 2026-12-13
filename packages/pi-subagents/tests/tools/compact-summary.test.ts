@@ -1,5 +1,5 @@
-import type { CompactIssue } from "pi-code-previews";
-import { issueMessageStyleProblems } from "pi-code-previews/testing";
+import type { CompactIssue } from "pi-tool-presentation";
+import { issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import * as Fn from "effect/Function";
 import type * as Schema from "effect/Schema";
 import { assert, describe, expect, it } from "vitest";

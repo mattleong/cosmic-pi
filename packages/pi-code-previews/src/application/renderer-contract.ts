@@ -1,6 +1,5 @@
-import type { CompactAnimationScheduler } from "../tools/compact-summary";
-import type { ToolCallBackgroundMode, ToolCallCollapsedStyle } from "../config/schema";
-import type { CodePreviewToolName } from "../tools/names";
+import type { CompactAnimationScheduler } from "pi-tool-presentation";
+import type { ToolCallBackgroundMode, ToolCallCollapsedStyle, CodePreviewToolName } from "pi-tool-presentation/settings";
 
 export interface CodePreviewRendererSession {
   readonly cwd: string;

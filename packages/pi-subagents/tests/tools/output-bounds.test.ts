@@ -6,7 +6,9 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import { extensionApiFixture } from "pi-cosmic-core/testing";
 import { assert, describe, expect, it, vi } from "vitest";
-import { completionBlock, hostNotifier, type SubagentCompletionNotification } from "../../src/boundary/host-notifier.ts";
+import { completionBlock } from "../../src/completions/notices.ts";
+import { hostNotifier } from "../../src/completions/host.ts";
+import type { SubagentCompletionNotification } from "../../src/completions/protocol.ts";
 import {
   MAX_COMPLETION_DELIVERY_BATCH,
   MAX_CONTACT_TEXT_CHARS,
@@ -20,10 +22,10 @@ import {
   MAX_TOOL_OUTPUT_CHARS,
 } from "../../src/run/limits.ts";
 import { InvalidSubagentRequestError } from "../../src/run/errors.ts";
-import { runReadout } from "../../src/run/agent-messaging.ts";
+import { runReadout } from "../../src/messaging/policy.ts";
 import { MAX_PROFILE_MODEL_SELECTOR_CHARS } from "../../src/profiles/model.ts";
 import type { SubagentNextCandidate, SubagentReportArchive, SubagentRunView } from "../../src/run/model.ts";
-import type { AgentMessageArrivals } from "../../src/run/message-watches.ts";
+import type { AgentMessageArrivals } from "../../src/messaging/watches.ts";
 import type { SubagentRunObservation } from "../../src/run/service.ts";
 import { MAX_ERROR_CHARS, MAX_FINAL_TEXT_CHARS, MAX_NAME_CHARS } from "../../src/run/state.ts";
 import { readoutOf, runIdFixture } from "../fixtures/run-view.ts";

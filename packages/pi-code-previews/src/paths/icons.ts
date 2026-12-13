@@ -2,7 +2,7 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
 import { nodePath } from "pi-cosmic-core/platform/node-builtins";
-import type { PathIconMode } from "../config/schema";
+import type { PathIconMode } from "pi-tool-presentation/settings";
 
 const NERD_FILE = "\uf15b";
 const NERD_DIR = "\ue5ff";

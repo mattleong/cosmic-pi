@@ -467,6 +467,29 @@ describe("local Pi child bridge", () => {
     }
   });
 
+  effectTest("the IPC listener cannot deliver or acknowledge before startup succeeds", function* () {
+    const loading = deferredPromise();
+    const ready = deferredPromise();
+    const harness = makeHarness({
+      loadSettings: () => {
+        loading.resolve();
+        return ready.promise;
+      },
+    });
+    const startup = harness.start();
+    yield* step(() => loading.promise);
+    const { handlers } = harness.currentListener();
+    handlers.onControl({ channel: "pi-subagents", type: "peer_notice", message: "Early notice" });
+    handlers.onControl({ channel: "pi-subagents", type: "turn_input_barrier", requestId: "early" });
+    ready.resolve();
+    yield* step(() => startup);
+    expect(harness.contacts).toHaveLength(0);
+    expect(harness.sendMessage).not.toHaveBeenCalled();
+    handlers.onControl({ channel: "pi-subagents", type: "turn_input_barrier", requestId: "active" });
+    yield* harness.awaitContact("turn_input_barrier_ack", { requestId: "active" });
+    yield* settle(harness.shutdown);
+  });
+
   effectTest("handles acknowledgements only from the current listener", function* () {
     const harness = makeHarness();
     yield* settle(() => harness.start("/first"));

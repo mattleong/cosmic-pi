@@ -1,4 +1,4 @@
-import type { CompactIssue } from "pi-code-previews";
+import type { CompactIssue } from "pi-tool-presentation";
 import { formatBytes, formatDuration } from "pi-cosmic-core/display";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";

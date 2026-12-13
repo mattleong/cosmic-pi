@@ -6,9 +6,8 @@ import * as Str from "effect/String";
 import * as Fn from "effect/Function";
 import { stripAnsi } from "pi-cosmic-core";
 import { applyPresentationSettings, createToolPresentationHarness, expansionTag } from "../../testing";
-import { withCodePreviewMessageShell } from "../../src/preview/message-shell";
+import { withCodePreviewMessageShell, type CompactChild, type CompactSummary } from "pi-tool-presentation";
 import { headingValue } from "../../index";
-import type { CompactChild, CompactSummary } from "../../src/tools/compact-summary";
 import { codemodeRenderers, nativeCall, scriptResult } from "../support/native-codemode";
 import { demoShellTool, drawMessage, textResult } from "../support/render";
 

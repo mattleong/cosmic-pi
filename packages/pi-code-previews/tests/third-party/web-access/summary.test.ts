@@ -3,7 +3,7 @@ import { it } from "vitest";
 import { issueMessageStyleProblems, renderContextFixture } from "../../../testing";
 import { webAccessSummary } from "../../../src/third-party/web-access/summary";
 import type { WebAccessTool } from "../../../src/third-party/web-access/identity";
-import type { HostValue } from "../../../src/shared/untrusted-value";
+import type { HostValue } from "pi-tool-presentation/rendering";
 
 function summarize(name: WebAccessTool, details: HostValue | undefined, phase: "running" | "settled" = "settled") {
   const args = { query: "example", claim: "A claim", url: "https://example.test" };

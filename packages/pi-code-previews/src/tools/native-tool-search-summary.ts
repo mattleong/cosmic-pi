@@ -6,9 +6,8 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 import { countLabel } from "pi-cosmic-core/display";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import type { CompactSummaryProvider } from "./compact-summary";
-import { endElide, FACT_CUT_SLACK } from "../preview/compact-header";
-import { hostContainer, type HostContainer } from "../shared/untrusted-value";
+import { type CompactSummaryProvider, endElide } from "pi-tool-presentation";
+import { FACT_CUT_SLACK, hostContainer, type HostContainer } from "pi-tool-presentation/rendering";
 import { nativeFailureIssue, ownContainer, ownDataReader, ownString, visibleDiagnosticLine } from "./native-safe-content";
 
 const MAX_LOADED = 256;

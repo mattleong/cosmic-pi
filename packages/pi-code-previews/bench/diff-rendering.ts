@@ -3,7 +3,7 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
 import { findOrUndefined } from "pi-cosmic-core/array";
-import type { DiffWordEmphasis } from "../src/config/schema";
+import type { DiffWordEmphasis } from "pi-tool-presentation/settings";
 import {
   benchLog,
   benchTable,
@@ -20,7 +20,7 @@ import {
 
 const { renderSyntaxHighlightedDiff } = await import("../src/diff/render");
 const { changedRangesWithConfidence } = await import("../src/diff/word/emphasis");
-const { codePreviewSettings, setCodePreviewSettings } = await import("../src/config/state");
+const { codePreviewSettings, setCodePreviewSettings } = await import("pi-tool-presentation/settings");
 const { startBenchmarkShikiSession } = await import("./shiki-session");
 
 type BenchCase = {

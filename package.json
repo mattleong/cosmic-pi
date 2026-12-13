@@ -18,7 +18,8 @@
   ],
   "type": "module",
   "scripts": {
-    "check": "pnpm typecheck && pnpm effect:diagnostics && pnpm lint && pnpm format:check",
+    "architecture:check": "node scripts/check-architecture.ts",
+    "check": "pnpm architecture:check && pnpm typecheck && pnpm effect:diagnostics && pnpm lint && pnpm format:check",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "lint": "oxlint --type-aware --deny-warnings scripts packages tools",

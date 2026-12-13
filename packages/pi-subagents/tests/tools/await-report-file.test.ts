@@ -4,7 +4,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import { assert, describe, expect } from "vitest";
-import { sessionReportArchive } from "../../src/boundary/report-archive.ts";
+import { sessionReportArchive } from "../../src/completions/archive.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import { decodeSubagentContract } from "../../src/tools/contract-schema.ts";
 import { proposalGuidance } from "../../src/tools/format.ts";

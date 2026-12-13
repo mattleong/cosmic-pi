@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { yieldUntil } from "pi-cosmic-core/testing";
-import { MAIN_AGENT_ID, mainListEntry, runListEntry } from "../../src/run/agent-messaging.ts";
+import { MAIN_AGENT_ID, mainListEntry, runListEntry } from "../../src/messaging/policy.ts";
 import type { StartSubagentRequest } from "../../src/run/model.ts";
 import { SubagentNotFoundError } from "../../src/run/errors.ts";
 import {

@@ -7,8 +7,7 @@ import * as Str from "effect/String";
 import { extensionContextFixture } from "pi-cosmic-core/testing";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { healthSubcommand } from "../../src/commands/health";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import { codePreviewSettings, setCodePreviewSettings } from "../../src/config/state";
+import { defaultCodePreviewSettings, codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { resetCodePreviewToolStatuses, setCodePreviewToolStatus } from "../../src/tools/status";
 
 const saved = codePreviewSettings;

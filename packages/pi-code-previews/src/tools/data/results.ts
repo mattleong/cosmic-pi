@@ -1,12 +1,10 @@
-import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { getCapabilities, imageFallback } from "@earendil-works/pi-tui";
 import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 
 import { withNewContextLineNumbers } from "../../diff/parse";
-import { ownField, ownObject, type HostObject } from "../../shared/untrusted-value";
+import { ownField, ownObject, type HostObject } from "pi-tool-presentation/rendering";
 
 export function isTruncated(details: HostObject | undefined): boolean {
   return ownField(ownObject(details, "truncation"), "truncated") === true;
@@ -27,21 +25,8 @@ export function getEditDiff(details: HostObject | undefined): string | undefined
   return Predicate.isString(diff) ? withNewContextLineNumbers(diff) : undefined;
 }
 
-export function getTextContent(content: ReadonlyArray<{ readonly type: string; readonly text?: string }> | undefined): string {
-  return content
-    ? Arr.join(
-        Arr.flatMap(content, (part) => (part.type === "text" ? [part.text ?? ""] : [])),
-        "\n",
-      )
-    : "";
-}
-
-export function getFallbackResultText(content: AgentToolResult<unknown>["content"], showImages: boolean): string {
-  const text = getTextContent(content);
-  if (showImages && getCapabilities().images) return text;
-  const images = Arr.flatMap(content, (part) => (part.type === "image" ? [imageFallback(part.mimeType)] : []));
-  return Arr.join(Arr.filter([text, ...images], Str.isNonEmpty), "\n");
-}
+export { getTextContent } from "pi-tool-presentation";
+export { getFallbackResultText } from "pi-tool-presentation/rendering";
 
 const MAX_BOUNDED_TEXT_CHARS = 128 * 1024;
 

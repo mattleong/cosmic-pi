@@ -1,7 +1,7 @@
 import * as Arr from "effect/Array";
 import { changedLineTokens, normalizedChangedContent, type IndexedChangedLine } from "./changed-line";
 import { matchChangedLines, type ChangedLinePair } from "./line-matching";
-import type { DiffWordEmphasis } from "../../config/schema";
+import type { DiffWordEmphasis } from "pi-tool-presentation/settings";
 import { changedDiffBlocks, type AddedDiffLine, type ParsedDiffLine, type RemovedDiffLine } from "../parse";
 import { changedRangesWithConfidence, shouldEmphasizeChangedPair } from "./emphasis";
 import type { ConfidentWordChangeRanges } from "./types";

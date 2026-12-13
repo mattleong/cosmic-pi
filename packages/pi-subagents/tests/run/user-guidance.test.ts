@@ -4,7 +4,7 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import { yieldUntil } from "pi-cosmic-core/testing";
-import { completionBlock } from "../../src/boundary/host-notifier.ts";
+import { completionBlock } from "../../src/completions/notices.ts";
 import { MAX_USER_GUIDANCE_CHARS } from "../../src/run/model.ts";
 import { formatRunBlock, runViewBlock } from "../../src/tools/run-block.ts";
 import { completeLocalRun, localServiceFixture, request, runView, withService } from "./fixtures/service-harness.ts";

@@ -1,6 +1,6 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { CodePreviewMessagePresenter } from "pi-code-previews";
+import type { CodePreviewMessagePresenter } from "pi-tool-presentation";
 import { composeToolComponent } from "pi-cosmic-ui/tool";
 import { agentTextLines, bodyIndent, expandedRowsBody } from "./agent-text.ts";
 import { agentFactLines } from "./run-facts.ts";

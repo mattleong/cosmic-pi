@@ -10,10 +10,8 @@ import { extensionContextFixture, macrotask, recordingExtensionHost } from "pi-c
 import { afterEach, beforeAll } from "vitest";
 import { animationSchedulerProbe, createToolPresentationHarness, hostToolRow } from "../../testing";
 import { codePreviewsWithDependencies } from "../../src/application/lifecycle";
-import { CodePreviewSchedulerService } from "../../src/application/scheduler";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import type { CodePreviewSettings } from "../../src/config/schema";
-import { setCodePreviewSettings } from "../../src/config/state";
+import { CodePreviewSchedulerService } from "pi-tool-presentation";
+import { defaultCodePreviewSettings, type CodePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { codePreviewApplicationLayer } from "../../src/layer";
 import { getCodePreviewToolStatuses } from "../../src/tools/status";
 import { step } from "../support/effect-test";

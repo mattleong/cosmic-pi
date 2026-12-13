@@ -1,7 +1,7 @@
 import * as Arr from "effect/Array";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { codePreviewSettings } from "../../../config/state";
-import { hostObject, type HostObject } from "../../../shared/untrusted-value";
+import { codePreviewSettings } from "pi-tool-presentation/settings";
+import { hostObject, type HostObject } from "pi-tool-presentation/rendering";
 import { getReadStartLine, hasReadLimit } from "../../data/args";
 import { getTextContent, isTruncated, oversizedReadNotice, splitReadContinuationNotice } from "../../data/results";
 

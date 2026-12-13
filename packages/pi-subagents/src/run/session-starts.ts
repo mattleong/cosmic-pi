@@ -3,7 +3,7 @@ import { runLock, isInactiveRunRecord, type RunContext } from "./internal.ts";
 import type { launchOperations } from "./launch.ts";
 import type { StartSubagentRequest, SubagentLaunchParent, SubagentParentContext, SubagentRunView } from "./model.ts";
 import type { SubagentHeldStarts } from "./service.ts";
-import type { StartFailureHold } from "./completion.ts";
+import type { StartFailureHold } from "../completions/claims.ts";
 import { invalidRequest } from "./errors.ts";
 import { runSessionOwned } from "./session-owned.ts";
 import type { RunWorkspaceControl } from "./workspace-control.ts";

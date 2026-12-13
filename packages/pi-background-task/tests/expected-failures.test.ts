@@ -3,7 +3,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { applyPresentationSettings, createToolPresentationHarness, issueMessageStyleProblems } from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness, issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import { extensionContextFixture } from "pi-cosmic-core/testing";
 import { afterEach } from "vitest";
 import {

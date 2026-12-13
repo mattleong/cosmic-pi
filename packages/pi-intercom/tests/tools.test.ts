@@ -15,7 +15,7 @@ import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
-import { issueMessageStyleProblems } from "pi-code-previews/testing";
+import { issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import { nodeFilePlatformLayer, synchronousRandomHex } from "pi-cosmic-core";
 import { afterEach, describe, test, vi } from "vitest";
 import { frameMessage, INTERCOM_MESSAGE_TYPE } from "../src/delivery.ts";

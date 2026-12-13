@@ -7,7 +7,7 @@ import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
-import { exitStatusMeaning } from "pi-code-previews";
+import { exitStatusMeaning } from "pi-tool-presentation";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { formatBytes } from "pi-cosmic-core/display";
 import { ACTIVITY_HOST, ACTIVITY_LIMITS, ActivitySnapshotSchema, type ActivityDetail } from "pi-cosmic-ui/activity";

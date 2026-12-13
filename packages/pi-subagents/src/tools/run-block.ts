@@ -9,7 +9,7 @@ import { clipText } from "pi-cosmic-core/display";
 import { sanitizeDiagnosticError, sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
 import { runAttention, runCleanupAttention } from "../run/attention.ts";
 import { MAX_OUTCOME_FILE_PATH_CHARS, MAX_OUTCOME_PREVIEW_CHARS } from "../run/limits.ts";
-import type { AgentMessageArrival } from "../run/message-watches.ts";
+import type { AgentMessageArrival } from "../messaging/watches.ts";
 import * as Runs from "../run/model.ts";
 import { failureFileText, reportFileText, reportTruncationText } from "../run/state.ts";
 import { nextCandidateText, proposalGuidance, runProfileLabel, runStallSign, runViewResourceFacts, warningLine } from "./format.ts";

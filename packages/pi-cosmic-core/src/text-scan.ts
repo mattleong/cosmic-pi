@@ -1,7 +1,6 @@
 /**
  * Native string scans that `effect/String` cannot express. `Str.indexOf` and `Str.lastIndexOf` take no start position, and `Str.charCodeAt` allocates an
- * `Option` per character, which hot scanners cannot afford. This is the only module allowed to call these natives; the `preferEffectString` diagnostic is
- * disabled for this exact file.
+ * `Option` per character, which hot scanners cannot afford.
  */
 
 /** The first index of `search` at or after `from`, or -1 when absent. */

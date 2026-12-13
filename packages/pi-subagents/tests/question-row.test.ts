@@ -2,11 +2,11 @@ import type { ExtensionAPI, MessageRenderer, SessionEntry } from "@earendil-work
 import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import { applyPresentationSettings } from "pi-code-previews/testing";
+import { applyPresentationSettings } from "pi-tool-presentation/testing";
 import { extensionContextFixture, keybindingHintsFixture, plainTheme, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { expect, vi } from "vitest";
 import { registerSubagentMessageRenderers } from "../src/application/messages.ts";
-import { QUESTION_MESSAGE_TYPE } from "../src/boundary/host-notifier.ts";
+import { QUESTION_MESSAGE_TYPE } from "../src/completions/host.ts";
 import { QUESTION_ANSWER_ENTRY_TYPE, questionAnswerReceipts } from "../src/boundary/host-question-rows.ts";
 
 const questionId = "question-this-wait";

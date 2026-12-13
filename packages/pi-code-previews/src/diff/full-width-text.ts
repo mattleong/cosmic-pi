@@ -4,12 +4,10 @@ import * as Str from "effect/String";
 import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { codePreviewPerformanceConfig, codePreviewSettings } from "../config/state";
-import type { CodePreviewSettings } from "../config/schema";
+import { codePreviewPerformanceConfig, codePreviewSettings, type CodePreviewSettings } from "pi-tool-presentation/settings";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { renderExpansionAffordance } from "pi-cosmic-ui/tool";
-import { isAffordanceRow, showsAffordance } from "../preview/affordance-row";
-import { wrapAnsiToWidth } from "../shared/terminal-text";
+import { isAffordanceRow, showsAffordance, wrapAnsiToWidth } from "pi-tool-presentation/rendering";
 import { DIFF_ADD_MARKER, DIFF_REMOVE_MARKER } from "./parse";
 
 type DiffLineKind = "add" | "remove";

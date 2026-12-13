@@ -1,5 +1,5 @@
-import { compactIssueSeverity } from "pi-code-previews";
-import type { CompactIssue, CompactSummary } from "pi-code-previews";
+import { compactIssueSeverity } from "pi-tool-presentation";
+import type { CompactIssue, CompactSummary } from "pi-tool-presentation";
 import * as Fn from "effect/Function";
 import { joinFacts } from "./text-fragments.ts";
 import { countLabel } from "pi-cosmic-core/display";

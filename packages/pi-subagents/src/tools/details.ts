@@ -1,6 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import type { AgentMessageArrivals } from "../run/message-watches.ts";
+import type { AgentMessageArrivals } from "../messaging/watches.ts";
 import type { SubagentRunView } from "../run/model.ts";
 import { MAX_START_BATCH, MAX_TARGET_RUNS } from "../run/limits.ts";
 import { projectRunCardTree } from "../ui/run-tree-rows.ts";

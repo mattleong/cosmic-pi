@@ -1,5 +1,4 @@
-import { codePreviewSettings } from "../config/state";
-import type { CodePreviewToolName } from "./names";
+import { codePreviewSettings, type CodePreviewToolName } from "pi-tool-presentation/settings";
 import { getEffectiveCodePreviewToolSet } from "./policy";
 
 export function getEnabledCodePreviewTools(): Set<CodePreviewToolName> {

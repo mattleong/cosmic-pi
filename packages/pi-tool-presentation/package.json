@@ -1,0 +1,80 @@
+{
+  "name": "pi-tool-presentation",
+  "version": "0.2.0",
+  "description": "Shared Pi tool and message presentation, replay and renderer testing.",
+  "keywords": [
+    "coding-agent",
+    "pi",
+    "tool-rendering"
+  ],
+  "homepage": "https://github.com/mattleong/cosmic-pi/tree/main/packages/pi-tool-presentation#readme",
+  "bugs": {
+    "url": "https://github.com/mattleong/cosmic-pi/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mattleong/cosmic-pi.git",
+    "directory": "packages/pi-tool-presentation"
+  },
+  "files": [
+    "index.ts",
+    "rendering.ts",
+    "settings.ts",
+    "testing.ts",
+    "src/**/*.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./testing": "./testing.ts",
+    "./package.json": "./package.json",
+    "./rendering": "./rendering.ts",
+    "./settings": "./settings.ts"
+  },
+  "scripts": {
+    "check": "pnpm typecheck && pnpm effect:diagnostics && pnpm lint && pnpm format:check",
+    "validate": "pnpm check && pnpm test",
+    "typecheck": "tsc --noEmit",
+    "effect:diagnostics": "effect-tsgo diagnostics --project tsconfig.json",
+    "lint": "oxlint --type-aware . --deny-warnings",
+    "lint:fix": "oxlint --type-aware . --fix",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "test": "vitest run",
+    "prepublishOnly": "pnpm validate",
+    "pack:dry": "pnpm pack --dry-run"
+  },
+  "dependencies": {
+    "@shikijs/themes": "4.3.1",
+    "effect": "catalog:",
+    "pi-cosmic-core": "workspace:*",
+    "pi-cosmic-ui": "workspace:*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "catalog:",
+    "@earendil-works/pi-tui": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.10.0",
+    "@earendil-works/pi-tui": ">=1.10.0"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  }
+}

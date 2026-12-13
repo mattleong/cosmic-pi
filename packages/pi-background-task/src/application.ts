@@ -8,7 +8,7 @@ import {
   CodePreviewSchedulerService,
   type CodePreviewSchedulerServiceContract,
   type CodePreviewSettings,
-} from "pi-code-previews";
+} from "pi-tool-presentation";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
 import { captureSessionHost, invokeHostCallback, isProjectTrusted, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { isSubagentChildProcess } from "pi-cosmic-core/host-environment";
@@ -82,7 +82,8 @@ export function registerBackgroundTaskApplication(
     : registerTaskNoticeDelivery(pi, {
         isIdle: () => invokeHostCallback(() => idleHost?.isIdle() ?? false, false),
         later: (check) => {
-          slot.fork(Effect.sleep(IDLE_CHECK_INTERVAL).pipe(Effect.andThen(Effect.sync(check))));
+          const session = slot.current();
+          session?.fork(Effect.sleep(IDLE_CHECK_INTERVAL).pipe(Effect.andThen(Effect.sync(() => session.publish(check)))));
         },
       });
   let releaseActivity: (() => void) | undefined;
@@ -114,30 +115,35 @@ export function registerBackgroundTaskApplication(
               if (input.retainForReload && input.key) return parkTaskOwner(input.key, owner);
               return owner.dispose();
             }),
-          ]).then(() => undefined),
+          ]).then((results) => {
+            // Join both owners before letting the slot report a bounded disposal failure.
+            if (Arr.some(results, (result) => result.status === "rejected")) throw new Error("Background task disposal failed");
+            return undefined;
+          }),
       };
     },
-    startup: Effect.fn("BackgroundTaskApplication.startup")(function* (input) {
+    startup: Effect.fn("BackgroundTaskApplication.startup")(function* (input, isCurrent) {
       yield* bestEffortHostBootstrap("pi-background-task.preview-settings", (signal) => boundaries.loadSettings(input.cwd, input.projectTrusted, signal));
       const config = yield* BackgroundTaskConfigStore;
       const scheduler = yield* CodePreviewSchedulerService;
       // Leave the lease's expiry armed while preview settings and the host layer load.
       yield* Effect.tryPromise({
         try: (signal) => {
+          if (!isCurrent()) return Promise.reject(PiSessionRuntimeError.make({ operation: "start", message: UNAVAILABLE }));
           const parked = input.key ? takeTaskOwner(input.key, input.reload) : {};
           const owner = parked.owner ?? taskOwner();
           input.owner = owner;
           const configure = BackgroundTaskService.use((service) => service.configure(config, input.shell));
-          return Promise.resolve(parked.cleanup).then(() => owner.run(configure, signal));
+          return Promise.resolve(parked.cleanup).then(() => (isCurrent() ? owner.run(configure, signal) : undefined));
         },
         catch: () => PiSessionRuntimeError.make({ operation: "start", message: UNAVAILABLE }),
       });
       return { config, scheduler };
     }),
-    onActivated: (input, token, prepared) => {
+    onActivated: (input, session, prepared) => {
       const { ctx, publishesReplay } = input;
       activation = input;
-      const isCurrent = () => slot.isCurrent(token);
+      const { isCurrent } = session;
       const run: BackgroundTaskToolRunner["run"] = (effect, signal) => {
         if (!input.owner || !isCurrent()) return Promise.reject(PiSessionRuntimeError.make({ operation: "run", message: UNAVAILABLE }));
         const callers = input.callers.signal;
@@ -153,26 +159,29 @@ export function registerBackgroundTaskApplication(
         { run, scheduleAnimation: (interval, tick) => (isCurrent() ? prepared.scheduler.schedule(interval, tick) : undefined) },
         { shell: replay.shell, subagentChild, maxWaitSeconds: prepared.config.maxWaitSeconds, logBufferBytesPerTask: prepared.config.logBufferBytesPerTask },
       );
-      if (publishesReplay) replay.publish();
+      if (publishesReplay) session.publish(replay.publish);
+      if (!isCurrent()) return;
       const sessionId = input.key?.sessionId;
       currentConfig = prepared.config;
       idleHost = ctx;
       syncFooter();
-      bridge.setContext(ctx);
+      session.publish(() => bridge.setContext(ctx));
+      if (!isCurrent()) return;
       openActivity = (signal) => {
         // A retired activation explains the failure even when its signal was also aborted.
-        const interruption = (retired: string) => (!slot.isCurrent(token) ? retired : signal?.aborted ? CANCELLED : undefined);
+        const interruption = (retired: string) => (!isCurrent() ? retired : signal?.aborted ? CANCELLED : undefined);
         const unavailable = interruption(UNAVAILABLE);
         if (unavailable) return Promise.reject(new Error(unavailable));
         const capability = sessionId ? discoverActivityView(pi.events, sessionId) : undefined;
+        if (!isCurrent()) return Promise.reject(new Error(REPLACED));
         return Promise.resolve(capability ? capability.open("tasks", signal) : false).then((opened) => {
           const interrupted = interruption(REPLACED);
           if (interrupted) throw new Error(interrupted);
           return opened;
         });
       };
-      if (sessionId)
-        releaseActivity = registerBackgroundTaskActivity({
+      if (sessionId) {
+        const release = registerBackgroundTaskActivity({
           events: pi.events,
           sessionId,
           bridge,
@@ -188,17 +197,18 @@ export function registerBackgroundTaskApplication(
               signal,
             ),
           onAvailability: (available) => {
-            activityPresentsTasks = available;
-            syncFooter();
+            session.publish(() => {
+              activityPresentsTasks = available;
+              syncFooter();
+            });
           },
         });
+        if (!isCurrent()) return release();
+        releaseActivity = release;
+      }
       input.owner?.attach({
-        publish: (projection) => {
-          if (isCurrent()) bridge.publish(projection);
-        },
-        notify: (notice) => {
-          if (isCurrent()) deliverNotice(notice, isCurrent);
-        },
+        publish: (projection) => session.publish(() => bridge.publish(projection)),
+        notify: (notice) => session.publish(() => deliverNotice(notice, isCurrent)),
       });
     },
     onDeactivated: (input) => {
@@ -210,6 +220,7 @@ export function registerBackgroundTaskApplication(
       openActivity = undefined;
       releaseActivity?.();
       releaseActivity = undefined;
+      activityPresentsTasks = false;
       bridge.clear();
     },
     onStartFailure: ({ ctx }) => {
@@ -253,6 +264,6 @@ export function registerBackgroundTaskApplication(
   pi.on("session_tree", (_event, ctx) => startSession(ctx, false));
 
   pi.on("turn_end", (_event, ctx) => {
-    if (slot.isActive()) bridge.setContext(ctx);
+    slot.current()?.publish(() => bridge.setContext(ctx));
   });
 }

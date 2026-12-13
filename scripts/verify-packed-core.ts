@@ -38,10 +38,10 @@ const manifests = new Map(
   ),
 );
 const packageNames = [...manifests.keys()];
-const extensionPackages = packageNames.filter((packageName) => packageName !== "pi-cosmic-core");
+const nonCorePackages = packageNames.filter((packageName) => packageName !== "pi-cosmic-core");
 // Code Previews loads through Pi's resource loader below rather than a bare default import.
-const directlyLoadedExtensions = extensionPackages.filter(
-  (packageName) => packageName !== "pi-code-previews",
+const directlyLoadedExtensions = nonCorePackages.filter(
+  (packageName) => packageName !== "pi-code-previews" && packageName !== "pi-tool-presentation",
 );
 const sourceManifest = (packageName: string): PackageManifest => {
   const manifest = manifests.get(packageName);
@@ -117,46 +117,48 @@ try {
   const tarballDependencies = Object.fromEntries(
     packageNames.map((packageName) => [packageName, `file:${tarballPath(packageName)}`]),
   );
-  await writeFile(
-    join(temporaryDirectory, "package.json"),
-    `${JSON.stringify(
-      {
-        name: "cosmic-pi-pack-smoke",
-        private: true,
-        type: "module",
-        dependencies: {
-          "@earendil-works/pi-ai": catalogVersion("@earendil-works/pi-ai"),
-          "@earendil-works/pi-coding-agent": piVersion,
-          "@earendil-works/pi-tui": tuiVersion,
-          jiti: "2.7.0",
-          typebox: catalogVersion("typebox"),
-          effect: expectedEffectVersion,
-          ...tarballDependencies,
-        },
-        pnpm: {
-          overrides: {
-            ...tarballDependencies,
-            "@effect/platform-node-shared": expectedEffectVersion,
+  const installConsumer = async (dependencies: Record<string, string>) => {
+    await writeFile(
+      join(temporaryDirectory, "package.json"),
+      `${JSON.stringify(
+        {
+          name: "cosmic-pi-pack-smoke",
+          private: true,
+          type: "module",
+          dependencies: {
+            "@earendil-works/pi-ai": catalogVersion("@earendil-works/pi-ai"),
+            "@earendil-works/pi-coding-agent": piVersion,
+            "@earendil-works/pi-tui": tuiVersion,
+            jiti: "2.7.0",
+            typebox: catalogVersion("typebox"),
+            effect: expectedEffectVersion,
+            ...dependencies,
+          },
+          pnpm: {
+            overrides: {
+              ...tarballDependencies,
+              "@effect/platform-node-shared": expectedEffectVersion,
+            },
           },
         },
-      },
-      null,
-      2,
-    )}\n`,
-    "utf8",
-  );
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
 
-  run(
-    "pnpm",
-    [
-      "install",
-      "--prefer-offline",
-      "--ignore-scripts",
-      "--config.engine-strict=true",
-      `--config.store-dir=${workspaceStoreDir}`,
-    ],
-    temporaryDirectory,
-  );
+    run(
+      "pnpm",
+      [
+        "install",
+        "--prefer-offline",
+        "--ignore-scripts",
+        "--config.engine-strict=true",
+        `--config.store-dir=${workspaceStoreDir}`,
+      ],
+      temporaryDirectory,
+    );
+  };
   await writeFile(
     join(temporaryDirectory, "mcp-fixture.ts"),
     await readFile(join(root, "scripts/fixtures/native-mcp-server.ts")),
@@ -179,6 +181,43 @@ try {
       consumerEnvironment.TMPDIR,
     ].map((directory) => mkdir(directory, { recursive: true })),
   );
+  // Verify Ask User against its own dependency closure before installing the code engines.
+  await installConsumer({ "pi-ask-user": `file:${tarballPath("pi-ask-user")}` });
+  const questionnaireSmoke = String.raw`
+    import { createJiti } from "jiti/static";
+    import { createEventBus, initTheme } from "@earendil-works/pi-coding-agent";
+    const jiti = createJiti(import.meta.url, { moduleCache: true, fsCache: false });
+    const { default: askUser } = await jiti.import("pi-ask-user");
+    const fromOwner = createJiti(jiti.resolve("pi-ask-user"), { moduleCache: true, fsCache: false });
+    const { recordingExtensionHost, extensionContextFixture } = await fromOwner.import("pi-cosmic-core/testing");
+    const { hostToolRow, drawToolRow } = await fromOwner.import("pi-tool-presentation/testing");
+    initTheme("dark", false);
+    const host = recordingExtensionHost({}, { events: createEventBus() });
+    askUser(host.pi);
+    const ctx = extensionContextFixture({ mode: "tui", hasUI: true, cwd: process.cwd(), isProjectTrusted: () => false });
+    const question = { key: "route", title: "Route", mode: "single", prompt: "Select the packed route", choices: [
+      { value: "a", label: "A", description: "First" }, { value: "b", label: "B", description: "Second" },
+    ] };
+    const row = hostToolRow("ask_user", { questions: [question] }, host.resolve("ask_user"), {
+      result: { content: [{ type: "text", text: "RAW_FALLBACK" }], isError: false,
+        details: { outcome: "submitted", answers: [{ key: "route", kind: "choices", values: ["a"], labels: ["A"] }] } },
+    });
+    try {
+      drawToolRow(row);
+      await host.emit("session_start", ctx);
+      const expanded = drawToolRow(row, true);
+      if (!expanded.includes(question.prompt) || expanded.includes("RAW_FALLBACK")) {
+        throw new Error("Standalone Ask User failed to adopt a historical questionnaire.");
+      }
+    } finally {
+      await host.emit("session_shutdown", ctx);
+    }
+  `;
+  run(process.execPath, ["--input-type=module", "-e", questionnaireSmoke], temporaryDirectory, {
+    env: consumerEnvironment,
+    timeout: 45_000,
+  });
+  await installConsumer(tarballDependencies);
   await writeFile(
     join(agentDirectory, "mcp.json"),
     JSON.stringify({
@@ -212,7 +251,7 @@ try {
     const client = await load("pi-cosmic-ui/client");
     const manager = await load("pi-cosmic-ui/manager");
     const fastModels = await load("pi-better-openai/fast-models");
-    const previews = await load("pi-code-previews");
+    const previews = await load("pi-tool-presentation");
     const builtinProjection = await load("pi-code-previews/builtin-projection");
     if (!api.PiApi || !api.makePiRuntime || !api.JsonDocumentStore || !api.JsonHttpClient || !api.nodePlatformLayer) throw new Error("missing core exports");
     if (typeof testing.makeInMemoryDocuments !== "function" || typeof testing.makeCapturedTracer !== "function") throw new Error("missing core testing exports");
@@ -220,7 +259,7 @@ try {
     const prepareSmoke = toolArguments.toolArgumentPreparer("smoke", Type.Object({ task: Type.String(), name: Type.Optional(Type.String()) }), () => true);
     if (JSON.stringify(prepareSmoke({ task: 1, name: " " })) !== '{"task":"1"}') throw new Error("packed core tool-argument preparation is unavailable");
     if (typeof previews.loadCodePreviewSettings !== "function" || typeof previews.withCodePreviewShell !== "function" || typeof previews.withCodePreviewRenderers !== "function" || typeof builtinProjection.projectBuiltinCompactSummary !== "function") throw new Error("missing code-preview public exports");
-    const previewTesting = await load("pi-code-previews/testing");
+    const previewTesting = await load("pi-tool-presentation/testing");
     if (protocol.COSMIC_UI_PROTOCOL_VERSION !== 2) throw new Error("missing Cosmic UI v2 protocol exports");
     if (typeof client.createCosmicFooterClient !== "function") throw new Error("missing Cosmic UI client export");
     if (typeof manager.clipToWidth !== "function") throw new Error("missing Cosmic UI manager export");
@@ -397,6 +436,8 @@ try {
       "pi-cosmic-core/index.ts",
       "pi-cosmic-core/testing.ts",
       "pi-cosmic-core/src/runtime/runtime.ts",
+      "pi-tool-presentation/index.ts",
+      "pi-tool-presentation/testing.ts",
       "pi-code-previews/index.ts",
       "pi-code-previews/builtin-projection.ts",
       "pi-code-previews/src/extension.ts",
@@ -407,6 +448,8 @@ try {
   );
   const exclusions = await Promise.all(
     [
+      "pi-tool-presentation/tests",
+      "pi-tool-presentation/dist",
       "pi-code-previews/tests",
       "pi-code-previews/tsconfig.json",
       "pi-cosmic-core/dist",
@@ -435,7 +478,7 @@ try {
     throw new Error("Packed pi-cosmic-core dependencies do not use the pinned Effect version.");
   }
   const packedManifests = await Promise.all(
-    extensionPackages.map(async (packageName) => ({
+    nonCorePackages.map(async (packageName) => ({
       packageName,
       packedManifest: decodePackageManifest(
         await readFile(
@@ -467,6 +510,9 @@ try {
         );
       }
     }
+    if (packageName === "pi-tool-presentation" && packedManifest.pi !== undefined) {
+      throw new Error("Tool Presentation is a library and must not register a Pi extension.");
+    }
     if (
       packageName === "pi-code-previews" &&
       (packedManifest.private === true ||
@@ -480,7 +526,7 @@ try {
   }
 
   console.log(
-    "Packed TypeScript source resolves through Jiti in a clean consumer; Code Previews renders independently builtin-owned native MCP/codemode with unchanged execution, results, images, and confirmed fixture cleanup.",
+    "Packed TypeScript source renders a standalone questionnaire through Jiti; Code Previews renders independently builtin-owned native MCP/codemode with unchanged execution, results, images, and confirmed fixture cleanup.",
   );
 } finally {
   await rm(temporaryDirectory, { recursive: true, force: true });

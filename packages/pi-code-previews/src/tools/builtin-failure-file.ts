@@ -2,9 +2,9 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type { BuiltinCompactTool } from "./builtin-subject";
-import { errorIssue, type CompactIssue } from "./compact-issues";
+import { errorIssue, errnoMessage } from "pi-tool-presentation/rendering";
+import type { CompactIssue } from "pi-tool-presentation";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
-import { errnoMessage } from "./system-diagnostics";
 
 // Pi's own filesystem messages; Node errno messages are worded by `errnoMessage`.
 const filesystemFailures = [

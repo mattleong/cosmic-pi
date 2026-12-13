@@ -4,7 +4,7 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { headingValue, type CompactSummary } from "pi-code-previews";
+import { headingValue, type CompactSummary } from "pi-tool-presentation";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { countLabel } from "pi-cosmic-core/display";
 import { joinInline } from "pi-cosmic-ui/manager";

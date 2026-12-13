@@ -3,28 +3,31 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { stack } from "./shared/components";
+import {
+  stack,
+  hostObject,
+  ownField,
+  type HostObject,
+  renderCodePreviewToolTitle,
+  lastDraw,
+  takeHeadingRoom,
+  wrapCommandLine,
+} from "pi-tool-presentation/rendering";
 import { Text, type Component } from "@earendil-works/pi-tui";
 import { countLabel } from "pi-cosmic-core/display";
 import { renderExpansionAffordance, toolRunningLine } from "pi-cosmic-ui/tool";
 import { trimSingleTrailingNewline } from "../../preview/format";
-import { codePreviewSettings } from "../../config/state";
-import { hostObject, ownField, type HostObject } from "../../shared/untrusted-value";
-import { escapeControlChars } from "../../shared/terminal-text";
+import { codePreviewSettings } from "pi-tool-presentation/settings";
+import { escapeControlChars, renderHiddenPreviewExpandHint, previewIssuesSlot } from "pi-tool-presentation";
 import { getFirstShellCommandName } from "../../tools/shell-command";
 import { renderHighlightedText } from "../../syntax/render";
 import { stringArg } from "../data/args";
 import { getTextContent } from "../data/results";
 import { withoutShellStatus } from "../builtin-failure-shell";
-import { renderCodePreviewToolTitle } from "../presentation";
 import { shouldHideShellResultByCommand } from "../policy";
 import { splitShellNotice, withAgentNotes } from "./shared/output-notice";
 import { renderSelectedOutputLines } from "./shared/preview-text";
 import type { PreviewRenderers } from "./shared/types";
-import { renderHiddenPreviewExpandHint } from "../../preview/bordered-tool-call";
-import { previewIssuesSlot } from "../../preview/preview-issues";
-import { lastDraw } from "../../preview/last-draw";
-import { takeHeadingRoom, wrapCommandLine } from "../../preview/heading-wrap";
 
 function shouldHideBashResult(args: HostObject | undefined): boolean {
   return shouldHideShellResultByCommand(getFirstShellCommandName(stringArg(args, "command")), codePreviewSettings);

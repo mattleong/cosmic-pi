@@ -9,7 +9,7 @@ import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { describe, expect, it, vi } from "vitest";
-import { issueMessageStyleProblems } from "pi-code-previews/testing";
+import { issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import { failureMessage } from "pi-cosmic-core";
 import { askUserHost } from "../src/boundary/host-dialogs.ts";
 import { AskUserHostError } from "../src/questionnaire/errors.ts";

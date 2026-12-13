@@ -8,7 +8,7 @@ import { runLock, beginCleanup, isCleanupOwed, clearRunActivity, commitRunPauseL
 import * as Errors from "./errors.ts";
 import type { RunProcessControls } from "./process-lifecycle.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
-import type { RunNotificationDelivery } from "./notification-delivery.ts";
+import type { RunNotificationDelivery } from "../completions/delivery.ts";
 import type { RunSettlement } from "./settlement.ts";
 import { commitSessionOwned, runSessionOwned } from "./session-owned.ts";
 import { sanitizeGuidedDiagnostic, sanitizeName } from "./state.ts";
@@ -16,7 +16,8 @@ import { recordRunWarning } from "./warnings.ts";
 import type { TurnInputGates } from "./turn-input.ts";
 import { requireControlExpectation } from "./control-admission.ts";
 
-interface RunControlDependencies extends Pick<RunContext, "ownerScope" | "withLock" | "requireRecord" | "publish" | "sendPeerNotices">, TurnInputGates {
+interface RunControlDependencies
+  extends Pick<RunContext, "ownerScope" | "withLock" | "requireRecord" | "afterReport" | "publish" | "sendPeerNotices">, TurnInputGates {
   readonly processControls: RunProcessControls;
   readonly closeRecordScope: RunRecordCleanup["closeRecordScope"];
   readonly verifyCleanup: RunRecordCleanup["verifyCleanup"];
@@ -38,6 +39,7 @@ export interface RunControlMessage {
 export function controlOperations(dependencies: RunControlDependencies) {
   const { ownerScope, requireRecord, processControls, publish, admitTurnInput, releaseTurnInput, handOnTakenByLocked } = dependencies;
   const locked = runLock(dependencies.withLock);
+  const { afterReport } = dependencies;
 
   const retainControlWarning = Effect.fn("SubagentControl.retainControlWarning")(function* (record: RunRecord, warning: Errors.GuidedText) {
     const now = yield* Clock.currentTimeMillis;
@@ -70,7 +72,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
   });
 
   const claimDelivery = (id: string, expected: SubagentControlExpectation | undefined, answer: string | undefined) =>
-    locked.gen(function* () {
+    afterReport(id).gen(function* () {
       const record = yield* requireRecord(id);
       yield* requireControlExpectation(record, expected);
       if (record.replyPendingRequestId)
@@ -195,7 +197,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
   const interrupt = (id: string, expected?: SubagentControlExpectation): Effect.Effect<SubagentRunView, Errors.SubagentError> =>
     runSessionOwned(
       ownerScope,
-      locked.gen(function* () {
+      afterReport(id).gen(function* () {
         const pauseOutcome = Deferred.makeUnsafe<SubagentRunView, Errors.SubagentError>();
         const turnInputsDrained = Deferred.makeUnsafe<void>();
         const record = yield* requireRecord(id);
@@ -233,7 +235,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
             ),
           );
           const now = yield* Clock.currentTimeMillis;
-          return yield* locked.gen(function* () {
+          return yield* afterReport(id).gen(function* () {
             if (record.view.state === "paused") return snapshotRun(record);
             if (record.view.state !== "running" && record.view.state !== "waiting_for_parent")
               return yield* Errors.invalidRequest("interrupt_outcome_uncertain", `Subagent ${id} stopped before interruption completed.`);
@@ -268,7 +270,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
   const stop = (id: string, expected?: SubagentControlExpectation): Effect.Effect<SubagentRunView, Errors.SubagentError> =>
     runSessionOwned(
       ownerScope,
-      locked.gen(function* () {
+      afterReport(id).gen(function* () {
         const selected = yield* requireRecord(id);
         yield* requireControlExpectation(selected, expected);
         if (isTerminalRunState(selected.view.state))
@@ -276,7 +278,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
             record: selected,
             cleanupRequired: isCleanupOwed(selected),
             preserveOutcome: true,
-            recoverCleanup: selected.cleanupDisposition === "quarantined" || selected.cleanupVerification !== undefined,
+            recoverCleanup: selected.cleanupState.phase === "quarantined" || selected.cleanupState.phase === "verifying",
           };
         if (selected.view.state === "stopping") return { record: selected, cleanupRequired: true as const };
         selected.stoppedByParent = true;
@@ -290,8 +292,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
       }),
       ({ record, cleanupRequired, preserveOutcome, recoverCleanup }) =>
         cleanupRequired
-          ? dependencies.closeRecordScope(record).pipe(
-              Effect.andThen(recoverCleanup ? dependencies.verifyCleanup(record) : Effect.void),
+          ? (recoverCleanup ? dependencies.verifyCleanup(record) : dependencies.closeRecordScope(record)).pipe(
               Effect.andThen(() => (preserveOutcome ? Effect.succeed(snapshotRun(record)) : dependencies.settle(record, "stopped"))),
             )
           : Effect.succeed(snapshotRun(record)),

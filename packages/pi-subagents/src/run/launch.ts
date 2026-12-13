@@ -1,4 +1,3 @@
-import { retireRunUsageLocked } from "./session-usage.ts";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -13,7 +12,7 @@ import type { BackendDriver } from "../backend/model.ts";
 import { skippedCandidateRoute, type SkippedProfileCandidate } from "../profiles/model.ts";
 import { DEFAULT_SUBAGENT_NESTING_POLICY } from "../config/schema.ts";
 import { canonicalizeWriterCwd, capacityError, matchesWriterCwd, type RunStartup, writerConflictError } from "./admission.ts";
-import { holdStartFailureLocked, releaseUnlessStartFailedLocked, type StartFailureHold } from "./completion.ts";
+import { holdStartFailureLocked, releaseUnlessStartFailedLocked, type StartFailureHold } from "../completions/claims.ts";
 import { peerNoticeText } from "./coordination.ts";
 import { taskPrompt } from "./tool-policy.ts";
 import * as Errors from "./errors.ts";
@@ -55,9 +54,9 @@ const startFailureMessage = (cause: Cause.Cause<Errors.SubagentError>): string =
     },
   });
 
-interface RunLaunchDependencies extends RunStartup, Pick<State.RunContext, "sessionUsage"> {
+interface RunLaunchDependencies extends RunStartup, Pick<State.RunContext, "records"> {
   readonly driver: BackendDriver;
-  readonly records: Map<string, State.RunRecord>;
+  readonly admitLocked: (record: State.RunRecord, evicted: State.RunRecord | undefined) => Effect.Effect<void>;
   readonly isClosed: () => boolean;
   readonly allocateRunIdentity: ReturnType<typeof identityAllocators>["allocateRunIdentity"];
   readonly cleanup: RunRecordCleanup;
@@ -137,12 +136,6 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         });
 
         const admitLocked = Effect.fn("SubagentLaunch.admitLocked")(function* (evicted: State.RunRecord | undefined, parent: State.RunRecord | undefined) {
-          if (evicted) {
-            evicted.evictionClaim = undefined;
-            retireRunUsageLocked(dependencies.sessionUsage, evicted);
-            records.delete(evicted.view.id);
-            delivery.discardQuestionLocked(evicted.view.id);
-          }
           const { id, name } = dependencies.allocateRunIdentity(requestedName, (candidate) => records.has(candidate));
           const attemptToken = dependencies.allocateAssignmentAttemptToken();
           const writerPool = canonicalWriterCwd ? yield* writerPools.joinLocked(canonicalWriterCwd, id) : undefined;
@@ -167,12 +160,16 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
             assignment: { epoch: 1, phase: "preparing", attemptToken, startedObserved: false, outcomeUncertain: false, pendingRunSettled: false },
             nextAssignmentEpoch: 2,
           };
-          records.set(id, record);
+          if (evicted) {
+            evicted.evictionClaim = undefined;
+            delivery.discardQuestionLocked(evicted.view.id);
+          }
           workspaces.bind(request, record);
-          yield* publish;
+          yield* dependencies.admitLocked(record, evicted);
           return record;
         });
-        const attempt = yield* locked.gen(function* () {
+        const admission = dependencies.afterReport(parentRunId);
+        const attempt = yield* admission.gen(function* () {
           if (isClosed()) return yield* runtimeClosedError();
           const parent = yield* checkAdmissionLocked();
           const history = Arr.filter([...records.values()], (record) => Runs.isTerminalRunState(record.view.state));
@@ -194,7 +191,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           return { record: yield* admitLocked(candidate, parent) };
         });
         const admitReclaimed = (candidate: State.RunRecord): Effect.Effect<State.RunRecord, Errors.SubagentError> =>
-          locked.gen(function* () {
+          admission.gen(function* () {
             if (isClosed()) return yield* runtimeClosedError();
             const stillOwned =
               records.get(candidate.view.id) === candidate &&
@@ -302,7 +299,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           // The failed candidate's processes are gone before another candidate takes the run,
           // which keeps its writer-pool membership so a writer's lease never lapses.
           yield* cleanup.closeCandidateScope(reserved);
-          const handedOver = yield* locked.sync(() => reserved.writerPoolHandover === reserved.scope);
+          const handedOver = yield* locked.sync(() => reserved.cleanupState.phase === "handover");
           if (!handedOver) return yield* failedStart(error, true);
           // So is its private state, which the next candidate's backend may not know how to reclaim.
           const reclaimed = yield* cleanup.reclaimCandidateRunState(reserved).pipe(Effect.result);
@@ -351,11 +348,11 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
             return yield* moveOn(next, skipped, routeFallback, lastError);
           }
           const retargetedAt = yield* Clock.currentTimeMillis;
-          yield* locked
+          yield* admission
             .gen(function* () {
               yield* preparingLocked();
               // Another close of the failed candidate's scope ended its handover.
-              if (reserved.writerPoolHandover !== reserved.scope) return yield* startCancelled();
+              if (reserved.cleanupState.phase !== "handover") return yield* startCancelled();
               const parent = yield* checkAdmissionLocked(reserved);
               Routing.retargetRunLocked(reserved, { request: next, parentRunId, cwd, depth: Records.childDepth(parent) }, tried, retargetedAt);
               yield* publish;
@@ -398,7 +395,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
               failedStartRoutes.set(error, { model, effort, openaiFastMode, selection });
               failedStartRecoveries.set(error, {
                 runId: reserved.view.id,
-                cleanupDisposition: reserved.cleanupDisposition === "none" ? "pending" : reserved.cleanupDisposition,
+                cleanupDisposition: reserved.cleanupState.disposition === "none" ? "pending" : reserved.cleanupState.disposition,
                 ...(nextCandidate && { nextCandidate }),
                 ...(failureFile && { failureFile }),
                 ...(warning && warning !== reserved.view.error && { warning, ...(userWarning !== warning && userWarning && { userWarning }) }),

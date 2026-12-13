@@ -4,7 +4,7 @@ import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import * as Preview from "pi-code-previews";
+import * as Preview from "pi-tool-presentation";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { quoteText } from "pi-cosmic-core/message-text";
 import { stripTerminalControls } from "pi-cosmic-core/security";

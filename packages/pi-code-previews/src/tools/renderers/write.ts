@@ -1,20 +1,16 @@
 import * as Predicate from "effect/Predicate";
 
 import { createWriteToolDefinition } from "@earendil-works/pi-coding-agent";
-import { stack } from "./shared/components";
+import { stack, renderDisplayPath, hostObject, ownField, renderCodePreviewToolTitle } from "pi-tool-presentation/rendering";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { captureCodePreviewSessionCapability, hasCodePreviewSessionCapability } from "../../application/capability";
-import { renderDisplayPath } from "../../paths/display";
 import { metadata } from "../../preview/format";
 import { countContentLines } from "../../preview/line-counts";
-import { hiddenPreviewExpandHintForShell } from "../../preview/bordered-tool-call";
-import { codePreviewSettings } from "../../config/state";
-import { hostObject, ownField } from "../../shared/untrusted-value";
-import { escapeControlChars } from "../../shared/terminal-text";
+import { hiddenPreviewExpandHintForShell, escapeControlChars, previewHeadingText, previewIssuesSlot } from "pi-tool-presentation";
+import { codePreviewSettings } from "pi-tool-presentation/settings";
 import { detectPreviewLanguage } from "../../syntax/language";
 import { getPathArg, stringArg } from "../data/args";
 import { getTextContent } from "../data/results";
-import { renderCodePreviewToolTitle } from "../presentation";
 import { executeWriteWithPreview } from "../../write/preview-execution";
 import { cachedPreview } from "./shared/cache";
 import { previewCacheKey } from "./shared/preview-cache-key";
@@ -22,11 +18,9 @@ import { argumentsStreaming, headingLanguageFact, renderContentPreview } from ".
 import { diffSkippedNote } from "./shared/diff-preview";
 import { resultDiffPreview, unlessResultDiffShown } from "./shared/result-diff";
 import { renderPreviewError } from "./shared/result-prelude";
-import { previewHeadingText } from "../../preview/heading-wrap";
 import type { PreviewRenderers } from "./shared/types";
 import { writeDiffPlan } from "./shared/write-result";
 import { countLabel, formatBytes } from "pi-cosmic-core/display";
-import { previewIssuesSlot } from "../../preview/preview-issues";
 
 export function createWritePreviewTool(cwd: string) {
   const originalWrite = createWriteToolDefinition(cwd);

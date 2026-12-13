@@ -89,7 +89,7 @@ it.effect("settles an interrupted spawn claim before stop, compensation and sess
       record.stoppedByParent = true;
       record.view = { ...record.view, state: "stopping" };
       const stopping = yield* cleanup.closeRecordScope(record).pipe(Effect.forkScoped);
-      yield* yieldUntil(() => record.closingScope === record.scope);
+      yield* yieldUntil(() => record.cleanupState.phase === "closing");
       expect(stopping.pollUnsafe()).toBeUndefined();
       starting.interruptUnsafe();
       yield* Deferred.succeed(claim.release, undefined);
@@ -99,7 +99,7 @@ it.effect("settles an interrupted spawn claim before stop, compensation and sess
       expect(fixture.counts.spawned).toBe(0);
       yield* Fiber.join(stopping);
       yield* cleanup.closeRecordScope(record);
-      expect(record.cleanupDisposition).toBe("confirmed");
+      expect(record.cleanupState.disposition).toBe("confirmed");
       expect(record.writerPool).toBeUndefined();
       expect(fixture.context.writerPools.size).toBe(0);
       expect(leases.release).toBe(1);
@@ -148,7 +148,7 @@ it.effect("cancels spawn admission while the registry permit remains held", () =
     record.stoppedByParent = true;
     yield* recordCleanup(fixture.context).closeRecordScope(record);
     yield* Scope.close(fixture.owner, Exit.void);
-    expect(record.cleanupDisposition).toBe("confirmed");
+    expect(record.cleanupState.disposition).toBe("confirmed");
     expect(fixture.context.writerPools.size).toBe(0);
     expect(fixture.counts).toEqual({ spawned: 0, released: 0 });
   }).pipe(Effect.provide(fakeWriterLeaseLayer())),
@@ -174,7 +174,7 @@ it.effect("spawn ownership remains reusable across scheduler interruption checkp
       );
       yield* yieldUntil(() => compensated);
       yield* Fiber.join(compensation);
-      expect(record.cleanupDisposition).toBe("confirmed");
+      expect(record.cleanupState.disposition).toBe("confirmed");
       expect(fixture.context.writerPools.size).toBe(0);
       const replacement = yield* fixture.newRecord(`replacement-${interruptAt}`);
       yield* initializer(fixture.context)(replacement);

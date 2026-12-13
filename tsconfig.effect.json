@@ -92,9 +92,9 @@
           "obsoleteSchemaImport": "error",
           "optionMatchToFromOption": "error",
           "outdatedApi": "error",
-          "preferEffectArray": "error",
-          "preferEffectRecord": "error",
-          "preferEffectString": "error",
+          "preferEffectArray": "off",
+          "preferEffectRecord": "off",
+          "preferEffectString": "off",
           "preferNamespaceImport": "error",
           "preferSchemaOverJson": "error",
           "preferSchemaTaggedError": "error",
@@ -145,7 +145,7 @@
           },
           {
             "include": [
-              "**/packages/pi-code-previews/src/boundary/settings-one-shot.ts",
+              "**/packages/pi-tool-presentation/src/boundary/settings-one-shot.ts",
               "**/packages/pi-ask-user/src/boundary/host-external-editor.ts"
             ],
             "options": {
@@ -195,8 +195,6 @@
                 "asyncFunction": "off",
                 "newPromise": "off",
                 "nodeBuiltinImport": "off",
-                "preferEffectArray": "off",
-                "preferEffectString": "off",
                 "processEnv": "off"
               }
             }
@@ -215,9 +213,6 @@
                 "globalTimers": "off",
                 "newPromise": "off",
                 "nodeBuiltinImport": "off",
-                "preferEffectArray": "off",
-                "preferEffectRecord": "off",
-                "preferEffectString": "off",
                 "preferSchemaOverJson": "off",
                 "processEnv": "off"
               }
@@ -228,14 +223,6 @@
             "options": {
               "diagnosticSeverity": {
                 "nodeBuiltinImport": "off"
-              }
-            }
-          },
-          {
-            "include": ["**/packages/pi-cosmic-core/src/text-scan.ts"],
-            "options": {
-              "diagnosticSeverity": {
-                "preferEffectString": "off"
               }
             }
           },

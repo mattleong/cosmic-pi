@@ -3,7 +3,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import type { CompactIssue, CompactSummary, CompactSummaryProvider } from "pi-code-previews";
+import type { CompactIssue, CompactSummary, CompactSummaryProvider } from "pi-tool-presentation";
 import { countLabel, formatCount } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { MAX_MESSAGE_CHARS } from "../transport/protocol.ts";

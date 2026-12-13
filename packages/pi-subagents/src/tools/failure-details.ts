@@ -1,5 +1,5 @@
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
-import { getTextContent } from "pi-code-previews";
+import { getTextContent } from "pi-tool-presentation";
 import * as Str from "effect/String";
 import { isSubagentError, subagentErrorCode, userFailureText } from "../run/errors.ts";
 import { clipText } from "pi-cosmic-core/display";

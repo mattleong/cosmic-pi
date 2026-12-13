@@ -4,7 +4,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import * as Preview from "pi-code-previews";
+import * as Preview from "pi-tool-presentation";
 import { contentText } from "pi-cosmic-core/message-text";
 import { sanitizeDiagnosticContent, sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
 import { TaskNoticeDetailsSchema, type TaskNoticeDetails } from "../task/notice.ts";

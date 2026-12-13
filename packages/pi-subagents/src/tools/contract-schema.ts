@@ -3,7 +3,7 @@ import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
-import { MAX_AGENT_TARGETS, MAX_MAIN_READ_CHARS, MAX_RUN_READ_CHARS } from "../run/agent-messaging.ts";
+import { MAX_AGENT_TARGETS, MAX_MAIN_READ_CHARS, MAX_RUN_READ_CHARS } from "../messaging/policy.ts";
 import * as Limits from "../run/limits.ts";
 import { FAILED_START_CLEANUP_DISPOSITIONS } from "../run/model.ts";
 import { AGENT_TOOL_NAME, SUBAGENT_TOOL_NAME } from "../run/tool-policy.ts";

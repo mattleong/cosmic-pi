@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { createBoundedCompactIssuesSchema } from "pi-code-previews";
+import { createBoundedCompactIssuesSchema } from "pi-tool-presentation";
 import { SUBAGENT_EFFORTS } from "../domain/routing.ts";
 import {
   CUSTOM_AGENT_SCOPES,

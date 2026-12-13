@@ -5,7 +5,7 @@ import { safeTextPrefix } from "pi-cosmic-core/text";
 import { sanitizeDiagnosticContent, sanitizeDiagnosticError, sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
 import { isProfileId, type ProfileId } from "../profiles/model.ts";
 import { isTerminalRunState, isParentActionRequiredRun, type SubagentRunView } from "../run/model.ts";
-import { agentMessageSenders, type AgentMessageArrivals } from "../run/message-watches.ts";
+import { agentMessageSenders, type AgentMessageArrivals } from "../messaging/watches.ts";
 import type { SubagentRunObservation } from "../run/service.ts";
 import { MAX_NAME_CHARS, sanitizeName } from "../run/state.ts";
 import { SUBAGENT_TOOL_NAME } from "../run/tool-policy.ts";

@@ -1,6 +1,6 @@
 import { defineTool, type AgentToolResult, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import * as Effect from "effect/Effect";
-import { captureCodePreviewPresentationPolicy, withCodePreviewShell } from "pi-code-previews";
+import { captureCodePreviewPresentationPolicy, withCodePreviewShell } from "pi-tool-presentation";
 import { toPiToolOutputSchema } from "pi-cosmic-core/schema/tool-output";
 import type { IntercomRegistry, IntercomRegistryError } from "../registry/store.ts";
 import type { IntercomSession } from "../session/service.ts";

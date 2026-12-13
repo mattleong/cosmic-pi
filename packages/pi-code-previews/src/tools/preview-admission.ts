@@ -1,7 +1,7 @@
-import type { SourceInfo, ToolInfo } from "@earendil-works/pi-coding-agent";
+import type { ToolInfo } from "@earendil-works/pi-coding-agent";
 import * as Schema from "effect/Schema";
-import type { PreviewHostTools } from "../boundary/host-tool-renderers";
-import { CORE_CODE_PREVIEW_TOOLS, isCodePreviewToolName, type CodePreviewToolName } from "./names";
+import { isSameExtensionSource, type PreviewHostTools } from "pi-tool-presentation/rendering";
+import { CORE_CODE_PREVIEW_TOOLS, isCodePreviewToolName, type CodePreviewToolName } from "pi-tool-presentation/settings";
 import { isNativeMcpName } from "./native-mcp-identity";
 
 export const isCorePreviewName = Schema.is(Schema.Literals(CORE_CODE_PREVIEW_TOOLS));
@@ -10,19 +10,6 @@ export const isPreviewName = (name: string): boolean => isCodePreviewToolName(na
 
 export function isBuiltinTool(tool: ToolInfo | undefined, path: string | undefined = tool?.name): boolean {
   return path !== undefined && tool?.sourceInfo.source === "builtin" && tool.sourceInfo.path === `builtin:${path}`;
-}
-
-export function isSameExtensionSource(tool: ToolInfo | undefined, source: SourceInfo | undefined): boolean {
-  const owner = tool?.sourceInfo;
-  return (
-    owner !== undefined &&
-    source !== undefined &&
-    source.source !== "builtin" &&
-    owner.source === source.source &&
-    owner.path === source.path &&
-    owner.scope === source.scope &&
-    owner.origin === source.origin
-  );
 }
 
 export function admitsPreviewSource(name: string, host: PreviewHostTools, ownedTools: ReadonlySet<CodePreviewToolName>): boolean {

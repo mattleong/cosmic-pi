@@ -1,19 +1,7 @@
 import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import * as Rec from "effect/Record";
-import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import { hostObject, ownField, type HostObject, type HostValue } from "../../shared/untrusted-value";
-import { escapeControlChars } from "../../shared/terminal-text";
-
-export function fallbackArguments(args: HostValue | undefined): string[] {
-  return invokeHostCallback(() => {
-    if (args === undefined || args === null) return [];
-    if (Predicate.isObject(args) && Rec.keys(args).length === 0) return [];
-    const json = JSON.stringify(args, null, 2);
-    return json === undefined ? [] : Str.split(escapeControlChars(json), "\n");
-  }, []);
-}
+import { hostObject, ownField, type HostObject } from "pi-tool-presentation/rendering";
 
 export function stringArg(args: HostObject | undefined, name: string): string {
   const value = ownField(args, name);

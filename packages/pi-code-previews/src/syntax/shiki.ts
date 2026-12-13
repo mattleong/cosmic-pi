@@ -1,5 +1,5 @@
 import { hasCodePreviewSessionCapability, runCodePreviewSessionEffect } from "../application/capability";
-import { codePreviewSettings } from "../config/state";
+import { codePreviewSettings } from "pi-tool-presentation/settings";
 import { CodePreviewSyntaxService } from "./service";
 
 /** Prepares the session's highlighter for `theme`, while syntax highlighting is on. */

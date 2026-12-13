@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { vi } from "vitest";
 import { nodeFsPromises, nodePath } from "../src/platform/node-builtins.ts";
+import { makePiSessionRuntimeSlot } from "../src/runtime/session-runtime.ts";
 import { makePiManagedRuntime, piHostFileLoggerLayer } from "../src/runtime/runtime.ts";
 import { scopedSpy, silencedConsole } from "./support/spies.ts";
 import { extensionApiFixture, temporaryDirectory } from "../testing.ts";
@@ -51,6 +52,24 @@ it.effect("leaves idle logging off the filesystem and clock through disposal", (
     expect(resolved).toBe(false);
     expect(sleep).not.toHaveBeenCalled();
     expect(yield* Effect.promise(() => fs.readdir(directory))).toEqual([]);
+  }),
+);
+
+it.live("records a bounded disposal diagnostic after a failed finalizer without exposing its cause", () =>
+  Effect.gen(function* () {
+    const directory = yield* logDirectory;
+    const secret = "sk-private-failing-finalizer";
+    const layer = Layer.effectDiscard(Effect.addFinalizer(() => Effect.die(new Error(secret))));
+    const slot = makePiSessionRuntimeSlot<void, never>({
+      makeRuntime: () => makePiManagedRuntime(extensionApiFixture(), layer, { agentDirectory: () => directory, packageName: "pi-test" }),
+      startup: () => Effect.void,
+    });
+    yield* Effect.promise(() => slot.start(undefined));
+    yield* Effect.promise(() => Promise.all([slot.shutdown(), slot.shutdown()]));
+    const contents = yield* Effect.promise(() => fs.readFile(nodePath.join(directory, "logs", "pi-test.jsonl"), "utf8"));
+    expect(contents).toContain("rejection");
+    expect(contents).not.toContain(secret);
+    expect(contents.trim().split("\n")).toHaveLength(1);
   }),
 );
 

@@ -1,8 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { findOrUndefined } from "pi-cosmic-core/array";
-import type { CodePreviewSettings } from "../config/schema";
-import type { CodePreviewToolName } from "./names";
+import type { CodePreviewSettings, CodePreviewToolName } from "pi-tool-presentation/settings";
 
 const PREVIEW_SETTINGS = [
   { setting: "readContentPreview", tool: "read" },

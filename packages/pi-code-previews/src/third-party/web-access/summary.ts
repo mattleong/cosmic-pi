@@ -2,11 +2,10 @@ import * as Str from "effect/String";
 import { countLabel, formatCount } from "pi-cosmic-core/display";
 import { failureMessage } from "pi-cosmic-core/message-text";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
-import { errorIssue, warningIssue, infoIssue, type CompactIssue } from "../../tools/compact-issues";
-import type { CompactSummaryProvider } from "../../tools/compact-summary";
+import { errorIssue, warningIssue, infoIssue, hostContainer } from "pi-tool-presentation/rendering";
+import type { CompactIssue, CompactSummaryProvider } from "pi-tool-presentation";
 import { webAccessArgumentReference, webAccessEvidence, webAccessSubject, type WebAccessDetails } from "./evidence";
 import type { WebAccessTool } from "./identity";
-import { hostContainer } from "../../shared/untrusted-value";
 
 function storedContentCounters(details: WebAccessDetails): string[] | undefined {
   const { matchCount, returnedMatches, returnedChars, contentLength } = details;

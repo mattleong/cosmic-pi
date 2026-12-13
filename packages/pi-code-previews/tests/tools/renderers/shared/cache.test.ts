@@ -5,8 +5,7 @@ import { renderContextFixture } from "../../../../testing";
 import { previewCacheKey } from "../../../../src/tools/renderers/shared/preview-cache-key";
 import { cachedPreview } from "../../../../src/tools/renderers/shared/cache";
 import type { RendererState } from "../../../../src/tools/renderers/shared/types";
-import { defaultCodePreviewSettings } from "../../../../src/config/defaults";
-import { codePreviewSettings, setCodePreviewSettings } from "../../../../src/config/state";
+import { defaultCodePreviewSettings, codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { builtinRenderers, plainTheme as theme, renderComponent, stripAnsi } from "../../../support/render";
 
 beforeEach(() => setCodePreviewSettings(defaultCodePreviewSettings));

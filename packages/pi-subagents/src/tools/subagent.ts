@@ -2,7 +2,7 @@ import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { defineTool, type ExtensionAPI, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { captureCodePreviewPresentationPolicy, previewIssuesSlot, withCodePreviewShell } from "pi-code-previews";
+import { captureCodePreviewPresentationPolicy, previewIssuesSlot, withCodePreviewShell } from "pi-tool-presentation";
 import { Container, type Component } from "@earendil-works/pi-tui";
 import { createSubagentCompactSummary } from "./compact-summary.ts";
 import { requestedRunIds, type SummaryArguments } from "./compact-heading.ts";

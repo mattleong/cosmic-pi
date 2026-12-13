@@ -4,7 +4,7 @@ import * as Fiber from "effect/Fiber";
 import * as MutableRef from "effect/MutableRef";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import { loadCodePreviewSettings, registerCodePreviewReplay, CodePreviewSchedulerService, type CodePreviewSettings } from "pi-code-previews";
+import { loadCodePreviewSettings, registerCodePreviewReplay, CodePreviewSchedulerService, type CodePreviewSettings } from "pi-tool-presentation";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
 import {
   capturedHostSignal,
@@ -134,8 +134,9 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
   };
   /** Renders, then lets the usage service react if the render found usage shown or hidden. */
   const renderFooter = (ctx: ExtensionContext) => {
+    const session = slot.current();
     updateFooter(ctx);
-    slot.fork(syncUsageVisibility);
+    session?.fork(syncUsageVisibility);
   };
   const refreshFooter = (ctx: ExtensionContext) => {
     updateContext(ctx);
@@ -179,22 +180,22 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
       }
       return { injectionIngress: fast.recordInjection, scheduler: yield* CodePreviewSchedulerService };
     }),
-    onActivated: ({ ctx, context, cwd, publicationOwner }, token, { injectionIngress, scheduler }) => {
+    onActivated: ({ ctx, context, cwd }, session, { injectionIngress, scheduler }) => {
       currentContext = context;
       recordFastInjection = injectionIngress;
       noteImageCwd({ cwd });
-      const isCurrent = () => MutableRef.get(publicationOwner) && slot.isCurrent(token);
-      clearImageProgress = registerOpenAIImage(pi, command, runWhen(isCurrent), updateContext, {
+      const { isCurrent } = session;
+      clearImageProgress = registerOpenAIImage(pi, command, session.run, updateContext, {
         noteCwd: noteImageCwd,
-        scheduleAnimation: (intervalMs, tick) => (isCurrent() ? scheduler.schedule(intervalMs, tick) : undefined),
+        scheduleAnimation: (intervalMs, tick) => (isCurrent() ? scheduler.schedule(intervalMs, () => session.publish(tick)) : undefined),
         isCurrent,
         shell: replay.shell,
       });
-      replay.publish();
-      cosmicUiWatch.start();
+      session.publish(replay.publish);
+      session.publish(cosmicUiWatch.start);
       // The footer's ⚡ already shows fast mode at startup and restore; only a change the user
       // makes, a toggle or a model switch, is announced.
-      renderFooter(ctx);
+      session.publish(() => renderFooter(ctx));
     },
     onDeactivated: ({ context, publicationOwner }) => {
       MutableRef.set(publicationOwner, false);
@@ -213,11 +214,8 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
     },
     onStartFailure: ({ ctx }) => startFailed(ctx),
   });
-  const runWhen =
-    (admit: () => boolean) =>
-    <A, E>(effect: Effect.Effect<A, E, OpenAIApplication>, signal?: AbortSignal) =>
-      admit() ? slot.run(effect, signal) : Promise.reject(sessionNotStarted());
-  const run = runWhen(slot.isActive);
+  const run = <A, E>(effect: Effect.Effect<A, E, OpenAIApplication>, signal?: AbortSignal) =>
+    slot.current()?.run(effect, signal) ?? Promise.reject(sessionNotStarted());
   const authorityFor = (signal?: AbortSignal) => {
     const current = slot.captureAuthority();
     return () => current() && !signal?.aborted;
@@ -339,8 +337,9 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
   });
   pi.on("agent_start", (_event, ctx) => refreshFooter(ctx));
   pi.on("turn_end", (_event, ctx) => {
+    const session = slot.current();
     refreshFooter(ctx);
-    slot.fork(turnRefresh, capturedHostSignal(ctx));
+    session?.fork(turnRefresh, capturedHostSignal(ctx));
   });
   const openAICompactionRequested = (ctx: ExtensionContext) =>
     MutableRef.get(configProjection)?.compaction.enabled === true && invokeHostCallback(() => isEligibleOpenAICompactionModel(ctx.model), false);
@@ -348,7 +347,10 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
     use: (service: OpenAICompactionService["Service"]) => Effect.Effect<A, E>,
     signal: AbortSignal | undefined,
     isCurrent: () => boolean,
-  ) => Promise.resolve().then(() => runWhen(isCurrent)(OpenAICompactionService.use(use), signal));
+  ) => {
+    const session = slot.current();
+    return Promise.resolve().then(() => (session && isCurrent() ? session.run(OpenAICompactionService.use(use), signal) : Promise.reject(sessionNotStarted())));
+  };
   pi.on("session_before_compact", (event, ctx) => {
     updateContext(ctx);
     if (!currentContext) return needsContextRepair(ctx) ? { cancel: true } : undefined;
@@ -391,13 +393,14 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
     // starts synchronously, so the clear usually lands before the render below. The clear isn't
     // tied to the host signal: an abort while it waits for the commit lock would leave the old
     // model's usage visible. Only the network refresh that follows it is.
-    const cleared = slot.fork(clearUsageForNewContext);
-    if (cleared) slot.fork(Fiber.join(cleared).pipe(Effect.andThen(forceRefresh)), signal);
+    const session = slot.current();
+    const cleared = session?.fork(clearUsageForNewContext);
+    if (cleared) session?.fork(Fiber.join(cleared).pipe(Effect.andThen(forceRefresh)), signal);
     renderFooter(ctx);
     const fast = MutableRef.get(fastProjection);
     const active = isFastActive(ctx, fast);
     if (active !== before && event.source !== "restore") notifyFastState(ctx, fast);
-    slot.fork(
+    session?.fork(
       FastModeService.use((service) => service.modelChanged(ctx)),
       signal,
     );
@@ -434,7 +437,8 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
     if (!currentContext) return fastPayload;
     const signal = capturedHostSignal(ctx);
     const isCurrent = authorityFor(signal);
-    return runWhen(isCurrent)(
+    if (!isCurrent()) return undefined;
+    return run(
       OpenAICompactionService.use((service) => service.inject(fastPayload ?? event.payload)),
       signal,
     )

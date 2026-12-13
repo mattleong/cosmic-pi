@@ -4,7 +4,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { applyPresentationSettings, captureRegistrations, createToolPresentationHarness, expansionOffers } from "pi-code-previews/testing";
+import { applyPresentationSettings, captureRegistrations, createToolPresentationHarness, expansionOffers } from "pi-tool-presentation/testing";
 import {
   contractEnvelope,
   SESSION_TOOL,

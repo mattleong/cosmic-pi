@@ -1,8 +1,8 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { compactIssueSeverity } from "pi-code-previews";
-import { issueMessageStyleProblems, renderContextFixture } from "pi-code-previews/testing";
+import { compactIssueSeverity } from "pi-tool-presentation";
+import { issueMessageStyleProblems, renderContextFixture } from "pi-tool-presentation/testing";
 import { describe, expect, it } from "vitest";
 import { imageCompactSummaryFor, restatesImageFailure } from "../src/image/compact-summary.ts";
 

@@ -4,7 +4,7 @@ import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import type { JsonObject } from "../src/platform/json-document.ts";
-import { completeSettingsArguments, decodeSettingUpdate } from "../src/settings-completion.ts";
+import { completeSettingsArguments, decodeSettingUpdate } from "../src/host/settings-completion.ts";
 
 const BooleanFromJsonSchema = Schema.fromJsonString(Schema.Boolean);
 const FiniteNumberFromJsonSchema = Schema.fromJsonString(Schema.Finite);

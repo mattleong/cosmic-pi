@@ -2,7 +2,7 @@ import type { AskUserPromptGate } from "./boundary/host-prompt.ts";
 import type { AsyncDelivery } from "./questionnaire/async-service.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Layer from "effect/Layer";
-import { CodePreviewSchedulerService } from "pi-code-previews";
+import { CodePreviewSchedulerService } from "pi-tool-presentation";
 import { askUserHost } from "./boundary/host-dialogs.ts";
 import type { AskUserDialogBridge } from "./boundary/host-ui.ts";
 import { AskUserService, type QuestionnaireActivity } from "./questionnaire/service.ts";

@@ -140,7 +140,6 @@ export type ToolFieldAliases = Readonly<Record<string, string>>;
  * prompt: "task" }`.
  */
 export const replacementField = (key: string, accepted: ReadonlyArray<string>, aliases: ToolFieldAliases = {}): string | undefined => {
-  // @effect-diagnostics-next-line preferEffectString:off -- Str.replace takes no replacer callback
   const camel = key.replace(/_([a-z])/gu, (_match, letter: string) => Str.toUpperCase(letter));
   const alias = findOrUndefined([key, camel], (name) => Rec.has(aliases, name));
   return findOrUndefined(

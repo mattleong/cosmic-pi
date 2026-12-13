@@ -6,7 +6,7 @@ import * as MutableRef from "effect/MutableRef";
 import { capturedHostSignal, captureHostSignal, invokeHostCallback, isProjectTrusted, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { registerExtensionCommand } from "pi-cosmic-core/host-command";
 import { forwardAbortSignal, makePiManagedRuntime } from "pi-cosmic-core/runtime";
-import { makePiSessionRuntimeSlot } from "pi-cosmic-core/runtime/session-runtime";
+import { makePiSessionRuntimeSlot, type PiSessionHandle } from "pi-cosmic-core/runtime/session-runtime";
 import { decodeCompletedAssistantOutput, emptyTotals, createSessionUsageReader } from "./boundary/host-usage.ts";
 import { shutdownHostUiTickers } from "./boundary/host-status.ts";
 import { defaultResolvedCosmicUiConfig, type ResolvedCosmicUiConfig } from "./config/schema.ts";
@@ -18,7 +18,12 @@ import { registerSettingsCommand } from "./settings/controller.ts";
 import { createFooterInstallation } from "./footer/installation.ts";
 import { createWorkingRow, type WorkingRowOptions } from "./working/row.ts";
 import { ActivityService, type ActivityServiceContract } from "./activity/service.ts";
-import { createActivityHost } from "./boundary/host-activity.ts";
+import { createActivityHost, type ActivityHost } from "./boundary/host-activity.ts";
+
+interface UiSession extends CosmicUiSessionInput {
+  readonly activityHost: ActivityHost;
+  handle?: PiSessionHandle<CosmicUiApplication, CosmicUiRuntimeError>;
+}
 
 export interface CosmicUiApplicationDependencies {
   readonly shutdownHostUiTickers?: () => Promise<void>;
@@ -35,7 +40,7 @@ export function registerCosmicUiApplication(pi: ExtensionAPI, dependencies: Cosm
   const shutdownTickers = dependencies.shutdownHostUiTickers ?? shutdownHostUiTickers;
   const projection = createProjection();
   const workingRow = createWorkingRow(dependencies.workingRow);
-  let activatedToken: number | undefined;
+  let activated: UiSession | undefined;
   let lifecycleGeneration = 0;
   let currentSession: Pick<CosmicUiSessionInput, "context" | "sessionManager"> | undefined;
   let currentPublicationOwner: MutableRef.MutableRef<boolean> | undefined;
@@ -53,7 +58,7 @@ export function registerCosmicUiApplication(pi: ExtensionAPI, dependencies: Cosm
     MutableRef.set(session.context, ctx);
     return true;
   };
-  const hostState = () => ({ active: footerInstallation.isActive(), ready: activatedToken !== undefined, hidden: [...config().footer.hidden] });
+  const hostState = () => ({ active: footerInstallation.isActive(), ready: activated !== undefined, hidden: [...config().footer.hidden] });
   const publishHostState = () => {
     const state = { version: Protocol.COSMIC_UI_PROTOCOL_VERSION, ...hostState() };
     const key = JSON.stringify(state);
@@ -61,7 +66,7 @@ export function registerCosmicUiApplication(pi: ExtensionAPI, dependencies: Cosm
     publishedHostState = key;
     invokeHostCallback(() => pi.events.emit(Protocol.COSMIC_UI_HOST_STATE, state), undefined);
   };
-  const registry = createFooterRegistry({ requestRender: () => footerInstallation.requestRender(), sessionActive: () => activatedToken !== undefined });
+  const registry = createFooterRegistry({ requestRender: () => footerInstallation.requestRender(), sessionActive: () => activated !== undefined });
   const forceRefresh = CosmicUiService.use((service) => service.refreshAll(true));
   const footerInstallation = createFooterInstallation({
     pi,
@@ -82,7 +87,7 @@ export function registerCosmicUiApplication(pi: ExtensionAPI, dependencies: Cosm
     if (owner) MutableRef.set(owner, false);
     if (currentPublicationOwner === owner) currentPublicationOwner = undefined;
   };
-  const slot = makePiSessionRuntimeSlot<CosmicUiSessionInput, CosmicUiApplication, never, CosmicUiRuntimeError, ActivityServiceContract>({
+  const slot = makePiSessionRuntimeSlot<UiSession, CosmicUiApplication, never, CosmicUiRuntimeError, ActivityServiceContract>({
     makeRuntime: (input) =>
       makePiManagedRuntime(
         pi,
@@ -93,7 +98,7 @@ export function registerCosmicUiApplication(pi: ExtensionAPI, dependencies: Cosm
             publishHostState();
           },
           invalidateContextUsage: footerInstallation.invalidateContextUsage,
-          activityHost,
+          activityHost: input.activityHost,
         }),
         { agentDirectory: getAgentDir, packageName: "pi-cosmic-ui" },
       ),
@@ -101,24 +106,27 @@ export function registerCosmicUiApplication(pi: ExtensionAPI, dependencies: Cosm
       yield* CosmicUiService;
       return yield* ActivityService;
     }),
-    onActivated: ({ ctx, context, sessionManager, signal }, token, activity) => {
-      activatedToken = token;
+    onActivated: (input, session, activity) => {
+      const { ctx, context, sessionManager, signal, activityHost } = input;
+      input.handle = session;
+      activated = input;
       currentSession = { context, sessionManager };
       if (ctx.mode === "tui") workingRow.activate(context);
       invokeHostCallback(() => activityHost.activate(ctx, activity), undefined);
-      footerInstallation.update(ctx);
-      publishHostState();
-      if (ctx.mode === "tui") slot.fork(forceRefresh, signal);
+      session.publish(() => footerInstallation.update(ctx));
+      session.publish(publishHostState);
+      if (ctx.mode === "tui") session.fork(forceRefresh, signal);
     },
-    onDeactivated: ({ context, releaseSignal, publicationOwner }, token) => {
+    onDeactivated: (input) => {
+      const { context, releaseSignal, publicationOwner, activityHost } = input;
       retirePublication(publicationOwner);
       releaseSignal();
       if (currentSession?.context === context) currentSession = undefined;
       workingRow.deactivate();
       activityHost.deactivate();
       footerInstallation.uninstall();
-      if (activatedToken === token) {
-        activatedToken = undefined;
+      if (activated === input) {
+        activated = undefined;
         registry.clear();
       }
       publishHostState();
@@ -126,21 +134,17 @@ export function registerCosmicUiApplication(pi: ExtensionAPI, dependencies: Cosm
     onStartFailure: ({ ctx }) => notifyAtHostBoundary(ctx, "Cosmic UI couldn't start", "warning"),
   });
 
-  const activityHost = createActivityHost(
-    pi,
-    (effect, signal) => {
-      slot.fork(effect.pipe(Effect.ignore), signal);
-    },
-    slot.run,
-  );
   registerExtensionCommand(pi, {
     name: "activity",
     description: "Browse session activity and actions",
-    bare: { description: "Open Activity", handler: (_args, ctx) => runFrom(activityHost.open(ctx).pipe(Effect.ignore), ctx) },
+    bare: {
+      description: "Open Activity",
+      handler: (_args, ctx) => activated?.handle?.run(activated.activityHost.open(ctx).pipe(Effect.ignore), capturedHostSignal(ctx)),
+    },
   });
 
   const runFrom = <A, E>(effect: Effect.Effect<A, E, CosmicUiService>, ctx: ExtensionContext) => slot.run(effect, capturedHostSignal(ctx));
-  const forkFrom = <A, E>(effect: Effect.Effect<A, E, CosmicUiService>, ctx: ExtensionContext) => slot.fork(effect, capturedHostSignal(ctx));
+  const forkFrom = <A, E>(effect: Effect.Effect<A, E, CosmicUiService>, ctx: ExtensionContext) => slot.current()?.fork(effect, capturedHostSignal(ctx));
   const forkGitRefresh = (ctx: ExtensionContext, force?: boolean) =>
     forkFrom(
       CosmicUiService.use((service) => service.refreshGit(force)),
@@ -201,7 +205,26 @@ export function registerCosmicUiApplication(pi: ExtensionAPI, dependencies: Cosm
     currentSession = { context, sessionManager };
     const publicationOwner = MutableRef.make(true);
     currentPublicationOwner = publicationOwner;
-    const input = { ctx, context, sessionManager, cwd, signal: abort?.signal, releaseSignal, initialTotals, readUsageTotals, projectTrusted, publicationOwner };
+    const activityHost = createActivityHost(
+      pi,
+      (effect, signal) => {
+        input.handle?.fork(effect.pipe(Effect.ignore), signal);
+      },
+      (effect, signal) => input.handle?.run(effect, signal) ?? Promise.reject(new Error("Activity is not active.")),
+    );
+    const input: UiSession = {
+      ctx,
+      context,
+      sessionManager,
+      cwd,
+      signal: abort?.signal,
+      releaseSignal,
+      initialTotals,
+      readUsageTotals,
+      projectTrusted,
+      publicationOwner,
+      activityHost,
+    };
     return slot.start(input, abort?.signal).then((token) => {
       if (token !== undefined) return undefined;
       retirePublication(publicationOwner);

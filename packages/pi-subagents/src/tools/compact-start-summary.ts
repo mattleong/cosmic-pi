@@ -1,8 +1,8 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { compactIssueSeverity } from "pi-code-previews";
-import type { CompactIssue, CompactPhase, CompactSummary } from "pi-code-previews";
+import { compactIssueSeverity } from "pi-tool-presentation";
+import type { CompactIssue, CompactPhase, CompactSummary } from "pi-tool-presentation";
 import { QUOTED_TEXT_LIMIT, quoted } from "./compact-run-issues.ts";
 import type { SubagentCardFailure, SubagentStartDetails } from "./details-schema.ts";
 import { isUncertainToolFailure, MODEL_ROUTE_FAILURE_CODES, ROUTE_RECOVERY } from "./outcome.ts";

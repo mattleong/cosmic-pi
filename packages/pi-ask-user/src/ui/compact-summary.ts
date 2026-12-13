@@ -1,4 +1,4 @@
-import type { CompactIssue, CompactOutcome, CompactSummary, CompactSummaryProvider } from "pi-code-previews";
+import type { CompactIssue, CompactOutcome, CompactSummary, CompactSummaryProvider } from "pi-tool-presentation";
 import * as Arr from "effect/Array";
 import { countLabel } from "pi-cosmic-core/display";
 import * as Projection from "./tool-render-projection.ts";

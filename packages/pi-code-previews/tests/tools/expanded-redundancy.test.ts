@@ -6,7 +6,7 @@ import { findOrUndefined } from "pi-cosmic-core/array";
 import { applyPresentationSettings, createToolPresentationHarness } from "../../testing";
 import { codemodeRenderers, nativeCall, scriptResult, settledSummary } from "../support/native-codemode";
 import { builtinRenderers, occurrences, previewBodiesDisabled, stripAnsi, textResult } from "../support/render";
-import { issueMessageStyleProblems } from "../../src/testing/issue-messages";
+import { issueMessageStyleProblems } from "pi-tool-presentation/testing";
 
 beforeEach(() =>
   applyPresentationSettings({

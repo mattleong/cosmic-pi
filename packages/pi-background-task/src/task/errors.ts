@@ -56,6 +56,8 @@ export class BackgroundRuntimeClosedError extends Schema.TaggedError<BackgroundR
   { message: Schema.String },
 ) {}
 
+export const runtimeClosed = () => BackgroundRuntimeClosedError.make({ message: "Background task runtime is closed." });
+
 export class BackgroundTasksDisabledError extends Schema.TaggedError<BackgroundTasksDisabledError, { readonly brand: unique symbol }>()(
   "BackgroundTasksDisabledError",
   { message: Schema.String },

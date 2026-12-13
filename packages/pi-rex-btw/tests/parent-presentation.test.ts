@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { issueMessageStyleProblems, renderContextFixture } from "pi-code-previews/testing";
+import { issueMessageStyleProblems, renderContextFixture } from "pi-tool-presentation/testing";
 import { failureIssue, parentCompactSummary } from "../src/parent/presentation.ts";
 import type { ParentConversation } from "../src/parent/transcript.ts";
 

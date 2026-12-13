@@ -1,6 +1,6 @@
 import * as Str from "effect/String";
 import { nativeMcpResourceSubject, type NativeMcpIdentity } from "./native-mcp-identity";
-import type { HostContainer } from "../shared/untrusted-value";
+import type { HostContainer } from "pi-tool-presentation/rendering";
 import { ownString } from "./native-safe-content";
 import { nativeMcpCall } from "./native-codemode-subject";
 

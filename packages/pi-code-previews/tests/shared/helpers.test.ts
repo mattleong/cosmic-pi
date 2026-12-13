@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { hostObject, ownField } from "../../src/shared/untrusted-value";
+import { hostObject, ownField } from "pi-tool-presentation/rendering";
 
 test("ownField reads only own properties from decoded host objects", () => {
   const ownUndefined = { value: undefined };

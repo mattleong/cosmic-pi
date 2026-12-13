@@ -8,7 +8,8 @@ import * as TestClock from "effect/testing/TestClock";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { extensionApiFixture, yieldUntil } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
-import { hostNotifier, type SubagentNotification } from "../../src/boundary/host-notifier.ts";
+import { hostNotifier } from "../../src/completions/host.ts";
+import type { SubagentNotification } from "../../src/completions/protocol.ts";
 import { executeAgentActionEffect } from "../../src/tools/execute-agents.ts";
 import { formatRunBlock, runViewBlock, runViewOutcome } from "../../src/tools/run-block.ts";
 import {

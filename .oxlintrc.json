@@ -262,7 +262,7 @@
     },
     {
       "files": [
-        "packages/pi-code-previews/src/boundary/settings-one-shot.ts",
+        "packages/pi-tool-presentation/src/boundary/settings-one-shot.ts",
         "packages/pi-code-previews/src/boundary/shiki.ts",
         "packages/pi-cosmic-core/src/runtime/runtime.ts",
         "packages/pi-cosmic-core/src/testing/**",
@@ -290,7 +290,8 @@
     {
       "files": ["packages/**"],
       "rules": {
-        "eslint/no-console": "error"
+        "eslint/no-console": "error",
+        "anti-slop/package-boundaries": "error"
       }
     },
     {
@@ -308,7 +309,7 @@
               {
                 "name": "pi-cosmic-core/security",
                 "importNames": ["stripAnsi"],
-                "message": "stripAnsi removes only CSI sequences, so OSC and other terminal controls survive. Use stripTerminalControls or sanitizeTerminalLine from pi-cosmic-core/security, or escapeControlChars from pi-code-previews to keep controls visible."
+                "message": "stripAnsi removes only CSI sequences, so OSC and other terminal controls survive. Use stripTerminalControls or sanitizeTerminalLine from pi-cosmic-core/security, or escapeControlChars from pi-tool-presentation to keep controls visible."
               },
               {
                 "name": "pi-cosmic-core",
@@ -340,7 +341,7 @@
       }
     },
     {
-      "files": ["packages/pi-cosmic-core/src/host-invocation.ts"],
+      "files": ["packages/pi-cosmic-core/src/host/invocation.ts"],
       "rules": {
         "anti-slop/no-unknown-returns": "off",
         "eslint/no-restricted-properties": [
@@ -417,7 +418,7 @@
               {
                 "name": "pi-cosmic-core/security",
                 "importNames": ["stripAnsi"],
-                "message": "stripAnsi removes only CSI sequences, so OSC and other terminal controls survive. Use stripTerminalControls or sanitizeTerminalLine from pi-cosmic-core/security, or escapeControlChars from pi-code-previews to keep controls visible."
+                "message": "stripAnsi removes only CSI sequences, so OSC and other terminal controls survive. Use stripTerminalControls or sanitizeTerminalLine from pi-cosmic-core/security, or escapeControlChars from pi-tool-presentation to keep controls visible."
               },
               {
                 "name": "pi-cosmic-core",

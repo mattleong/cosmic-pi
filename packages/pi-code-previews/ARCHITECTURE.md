@@ -1,21 +1,21 @@
 # Code Previews architecture
 
-Code Previews owns tool presentation: syntax highlighting, diffs, warnings, appearance settings,
-and the cooperative shell. Pi owns native execution, tool discovery/activation, MCP connections,
+Code Previews owns builtin and native previews, syntax highlighting, diffs, warnings and the settings panel.
+[Tool Presentation](../pi-tool-presentation/ARCHITECTURE.md) owns the cooperative shell and its settings store. Pi owns native execution, tool discovery/activation, MCP connections,
 permissions, and result storage. The module map is descriptive; renderer ownership and evidence
 preservation are the constraints a refactor must retain.
 
 ## Ownership and boundaries
 
-| Area                                                                                                   | Responsibility                                                                  |
-| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| [Application](src/application/lifecycle.ts) and [Layer](src/layer.ts)                                  | Session runtime, trusted startup, presentation readiness, replacement, shutdown |
-| [Renderer resolver](src/application/tool-renderers.ts) and [admission](src/tools/preview-admission.ts) | Exact public-source admission and renderer-only composition                     |
-| [Replay bridge](src/application/owned-replay.ts) and [retained row](src/application/renderer-row.ts)   | Historical rows and originating-owner readiness/appearance                      |
-| [Configuration store](src/config/store.ts)                                                             | Settings persistence and atomic publication across runtime instances            |
-| [Syntax](src/syntax/) and [write](src/write/)                                                          | Scoped highlighter acquisition and actual before-write evidence                 |
-| [Preview shell](src/preview/) and [tool projectors](src/tools/)                                        | Synchronous rendering, semantic summaries, bounded evidence, fallback           |
-| [Third-party registry](src/third-party/registry.ts)                                                    | Explicit, independently admitted external renderer adapters                     |
+| Area                                                                                                                                                 | Responsibility                                                                  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| [Application](src/application/lifecycle.ts) and [Layer](src/layer.ts)                                                                                | Session runtime, trusted startup, presentation readiness, replacement, shutdown |
+| [Renderer resolver](src/application/tool-renderers.ts) and [admission](src/tools/preview-admission.ts)                                               | Exact public-source admission and renderer-only composition                     |
+| [Replay bridge](../pi-tool-presentation/src/application/owned-replay.ts) and [retained row](../pi-tool-presentation/src/application/renderer-row.ts) | Historical rows and originating-owner readiness/appearance                      |
+| [Configuration store](../pi-tool-presentation/src/config/store.ts)                                                                                   | Settings persistence and atomic publication across runtime instances            |
+| [Syntax](src/syntax/) and [write](src/write/)                                                                                                        | Scoped highlighter acquisition and actual before-write evidence                 |
+| [Preview shell](../pi-tool-presentation/src/preview/) and [tool projectors](src/tools/)                                                              | Synchronous rendering, semantic summaries, bounded evidence, fallback           |
+| [Third-party registry](src/third-party/registry.ts)                                                                                                  | Explicit, independently admitted external renderer adapters                     |
 
 The Pi manifest loads [the extension entry](src/extension.ts). The package root and its subpaths are
 library entrypoints for cooperating extensions and must not import the extension implementation:
@@ -58,13 +58,13 @@ Cooperating extensions retain their own executable registrations. They install
 only after successful registration, finish pending startup on settlement, and retire on shutdown.
 `withCodePreviewShell` preserves an owned execution definition; `withCodePreviewRenderers` handles
 renderer-only composition. Shell mode and collapsed style are captured when wrapping. Their custom
-messages render through the [message shell](src/preview/message-shell.ts), which reuses the tool-row
+messages render through the [message shell](../pi-tool-presentation/src/preview/message-shell.ts), which reuses the tool-row
 frames under the owner's loaded settings and never executes anything or acquires resources. Pi
 toggles a tool row on a left click in fullscreen mode but not a custom message, so the shell does:
 the click holds for that message, across Pi's rebuilds of its component, until Pi's own expansion
 changes.
 
-The same owners answer [renderer lookups](src/application/renderer-lookup.ts) on `pi.events`, for a
+The same owners answer [renderer lookups](../pi-tool-presentation/src/application/renderer-lookup.ts) on `pi.events`, for a
 surface that draws another conversation's tool calls: the extension for the tools it previews, once
 its owner is ready, and each replay bridge for the tools it published. An answer is the renderers
 alone; a retired owner, a foreign tool under an owned name, and a third-party adapter stay silent.
@@ -145,11 +145,11 @@ appearance modes.
 [Lifecycle](tests/application/lifecycle.test.ts),
 [renderer replay](tests/application/renderer-replay.test.ts),
 [owned replay replacement](tests/application/owned-replay-replacement-sdk.test.ts), and
-[settings concurrency](tests/config/service.test.ts) tests protect ownership and cleanup.
+[settings concurrency](../pi-tool-presentation/tests/config/service.test.ts) tests protect ownership and cleanup.
 [Write execution](tests/write/preview-execution.test.ts) and
 [native codemode SDK](tests/application/native-codemode-sdk.test.ts),
 [tool-search SDK](tests/application/native-tool-search-sdk.test.ts), and
 [MCP SDK](tests/application/native-mcp-sdk.test.ts) tests check the real host boundary.
-Use `pi-code-previews/testing` for presentation behavior and
+Use `pi-tool-presentation/testing` for presentation behavior and
 [live review through Rex](../../docs/architecture/ui-conventions.md#reviewing-a-surface) for visual
 review; neither presentation rendering nor replay should execute a tool.

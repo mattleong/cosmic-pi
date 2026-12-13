@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { applyPresentationSettings, captureRegistrations, createToolPresentationHarness, issueMessageStyleProblems } from "pi-code-previews/testing";
-import { MAIN_AGENT_ID, mainListEntry, runListEntry, type AgentCaller, type AgentReadResult } from "../../src/run/agent-messaging.ts";
+import { applyPresentationSettings, captureRegistrations, createToolPresentationHarness, issueMessageStyleProblems } from "pi-tool-presentation/testing";
+import { MAIN_AGENT_ID, mainListEntry, runListEntry, type AgentCaller, type AgentReadResult } from "../../src/messaging/policy.ts";
 import { AGENT_MESSAGE_REFUSAL_CODES, agentMessageRefusal } from "../../src/run/errors.ts";
 import { agentFailureIssues } from "../../src/tools/compact-action-failures.ts";
 import { textFailure } from "../../src/tools/failure-details.ts";

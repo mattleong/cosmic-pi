@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { codePreviewSettings } from "../../../config/state";
+import { codePreviewSettings } from "pi-tool-presentation/settings";
 import { getShikiStatus } from "../../../syntax/render";
 
 export function previewCacheKey(source: readonly string[], path: string, expanded: boolean, theme: Theme, collapsedLines: number | "all"): readonly unknown[] {

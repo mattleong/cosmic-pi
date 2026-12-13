@@ -1,5 +1,5 @@
-import type { CompactAnimationScheduler } from "pi-code-previews";
-import { captureRegistrations } from "pi-code-previews/testing";
+import type { CompactAnimationScheduler } from "pi-tool-presentation";
+import { captureRegistrations } from "pi-tool-presentation/testing";
 import { registerExtensionCommand } from "pi-cosmic-core";
 import { expect } from "vitest";
 import { createOpenAIImageMessageRenderer, registerOpenAIImage, registerOpenAIImageMessageRenderer } from "../src/image/register.ts";

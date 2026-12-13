@@ -2,14 +2,14 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import * as Preview from "pi-code-previews";
+import * as Preview from "pi-tool-presentation";
 import { registerExtensionCommand } from "pi-cosmic-core/host-command";
 import { isSubagentChildProcess } from "pi-cosmic-core/host-environment";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
 import { captureSessionHost, invokeHostCallback, isProjectTrusted, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { synchronousRandomUuid } from "pi-cosmic-core/platform/native-crypto";
 import { makePiManagedRuntime } from "pi-cosmic-core/runtime";
-import { makePiSessionRuntimeSlot } from "pi-cosmic-core/runtime/session-runtime";
+import { makePiSessionRuntimeSlot, type PiSessionHandle } from "pi-cosmic-core/runtime/session-runtime";
 import { acceptsAsyncMessage, captureHistoricalDeliveries, hostAsyncDelivery, registerAskUserMessageOrigins } from "./boundary/host-delivery.ts";
 import { createQuestionnaireActivity, type QuestionnaireActivityBridge } from "./boundary/host-activity.ts";
 import { registerQuestionnaireCapability } from "./boundary/host-owned-calls.ts";
@@ -28,7 +28,7 @@ interface AskUserSessionInput {
   readonly projectTrusted: boolean;
   readonly generation: string;
   readonly publishesReplay: boolean;
-  active: boolean;
+  session?: PiSessionHandle<AskUserApplication, AskUserRuntimeError>;
   activity?: QuestionnaireActivityBridge;
   revokeCapability?: (() => void) | undefined;
 }
@@ -48,22 +48,16 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
 
   const slot = makePiSessionRuntimeSlot<AskUserSessionInput, AskUserApplication, never, AskUserRuntimeError, Preview.CodePreviewSchedulerServiceContract>({
     makeRuntime: (input) => {
+      const isCurrent = () => input.session?.isCurrent() ?? false;
       input.activity = createQuestionnaireActivity({
         bridge,
-        isCurrent: () => input.active,
+        isCurrent,
         run: (effect, signal) =>
-          input.active ? slot.run(effect, signal) : Promise.reject(AskUserRuntimeClosedError.make({ message: "Questionnaire session was replaced." })),
+          input.session?.run(effect, signal) ?? Promise.reject(AskUserRuntimeClosedError.make({ message: "Questionnaire session was replaced." })),
       });
       return makePiManagedRuntime(
         pi,
-        askUserLayer(
-          input.ctx,
-          bridge,
-          hostAsyncDelivery(pi, input.generation, () => input.active),
-          input.generation,
-          promptGate,
-          input.activity.observer,
-        ),
+        askUserLayer(input.ctx, bridge, hostAsyncDelivery(pi, input.generation, isCurrent), input.generation, promptGate, input.activity.observer),
         { agentDirectory: getAgentDir, packageName: "pi-ask-user" },
       );
     },
@@ -71,16 +65,16 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
       bestEffortHostBootstrap("pi-ask-user.preview-settings", (signal) => loadPreviewSettings(cwd, projectTrusted, signal)).pipe(
         Effect.andThen(Preview.CodePreviewSchedulerService),
       ),
-    onActivated: (input, token, scheduler) => {
+    onActivated: (input, session, scheduler) => {
       const scheduleAnimation: Preview.CompactAnimationScheduler = (interval, tick) =>
-        input.active && slot.isCurrent(token) ? scheduler.schedule(interval, tick) : undefined;
+        session.isCurrent() ? scheduler.schedule(interval, () => session.publish(tick)) : undefined;
       const runCurrent = <A, E>(
         effect: Effect.Effect<A, E, AskUserApplication>,
         signal: AbortSignal | undefined,
         message = "The ask-user session runtime is not active.",
-      ) => (slot.isCurrent(token) ? slot.run(effect, signal) : Promise.reject(AskUserRuntimeClosedError.make({ message })));
+      ) => (session.isCurrent() ? session.run(effect, signal) : Promise.reject(AskUserRuntimeClosedError.make({ message })));
       const { ctx } = input;
-      input.active = true;
+      input.session = session;
       currentGeneration = input.generation;
       bridge.setContext(ctx);
       const sessionId = invokeHostCallback(() => ctx.sessionManager.getSessionId(), "");
@@ -96,7 +90,7 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
               events: pi.events,
               sessionId,
               generation: input.generation,
-              isCurrent: () => input.active && slot.isCurrent(token),
+              isCurrent: session.isCurrent,
               run: (effect, signal) => runCurrent(effect, signal, "The questionnaire session was replaced."),
             }),
           undefined,
@@ -107,7 +101,7 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
           pi,
           (request, signal, shown) =>
             runCurrent(
-              askInSession(pi.events, sessionId, request, () => invokeHostCallback(shown, undefined)),
+              askInSession(pi.events, sessionId, request, () => session.publish(() => invokeHostCallback(shown, undefined))),
               signal,
             ),
           scheduleAnimation,
@@ -117,7 +111,7 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
         registerAsyncAskUserTools(
           pi,
           (request, signal) =>
-            slot.isCurrent(token) && !promptGate.canQueue()
+            session.isCurrent() && !promptGate.canQueue()
               ? Promise.reject(asyncBusy())
               : runCurrent(
                   AskUserService.use((service) => service.startAsync(request)),
@@ -126,17 +120,20 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
           (control, signal, observe) =>
             runCurrent(
               AskUserService.use((service) =>
-                service.controlAsync(control, (presence) => Effect.sync(() => invokeHostCallback(() => observe(presence), undefined))),
+                service.controlAsync(control, (presence) =>
+                  Effect.sync(() => {
+                    session.publish(() => invokeHostCallback(() => observe(presence), undefined));
+                  }),
+                ),
               ),
               signal,
             ),
           scheduleAnimation,
           replay.shell,
         );
-      if (input.publishesReplay) replay.publish();
+      if (input.publishesReplay) session.publish(replay.publish);
     },
     onDeactivated: (input) => {
-      input.active = false;
       input.revokeCapability?.();
       input.activity?.dispose();
       currentGeneration = undefined;
@@ -165,7 +162,7 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
     // A subagent's session without a screen has nothing to show a questionnaire on.
     if (!Predicate.isTagged(captured, "Captured") || !ctx.hasUI || (isSubagentChildProcess() && ctx.mode !== "tui")) return slot.shutdown();
     return slot
-      .start({ ctx, cwd: captured.cwd, projectTrusted: isProjectTrusted(ctx), generation: synchronousRandomUuid(), publishesReplay, active: false })
+      .start({ ctx, cwd: captured.cwd, projectTrusted: isProjectTrusted(ctx), generation: synchronousRandomUuid(), publishesReplay })
       .then(() => undefined);
   };
   pi.on("session_start", (_event, ctx) => {

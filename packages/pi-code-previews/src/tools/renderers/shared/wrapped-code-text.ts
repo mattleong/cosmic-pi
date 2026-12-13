@@ -5,7 +5,7 @@ import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { cachedComponent, renderExpansionAffordance } from "pi-cosmic-ui/tool";
 import { hiddenRowsStandIn } from "../../../preview/format";
-import { wrapAnsiToWidth } from "../../../shared/terminal-text";
+import { wrapAnsiToWidth } from "pi-tool-presentation/rendering";
 
 /** One logical preview line and the prefix its wrapped continuation rows start with. */
 type CodeLine = Readonly<{ text: string; continuation: string }>;

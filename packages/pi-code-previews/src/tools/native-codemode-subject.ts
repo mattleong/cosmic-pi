@@ -3,7 +3,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
-import type { CompactChild } from "./compact-summary";
+import type { CompactChild } from "pi-tool-presentation";
 import { builtinSubjectIsPath, describeBuiltinCompactSubject, type BuiltinCompactTool } from "./builtin-subject";
 import { getReadLineRange, numericArg } from "./data/args";
 import type { NativeArgumentPreview } from "./native-codemode-args";

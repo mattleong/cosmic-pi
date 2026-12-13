@@ -1,7 +1,7 @@
 import { defineTool, type AgentToolResult, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Container } from "@earendil-works/pi-tui";
 import * as Effect from "effect/Effect";
-import { withCodePreviewShell } from "pi-code-previews";
+import { withCodePreviewShell } from "pi-tool-presentation";
 import { toolArgumentPreparer } from "pi-cosmic-core/tool-arguments";
 import { Type } from "typebox";
 import type { ParentReference } from "../launch.ts";

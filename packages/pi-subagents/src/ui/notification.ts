@@ -7,7 +7,7 @@ import { countLabel, nameListForms } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { clipToWidth, managerActivityGlyph, managerActivityColor } from "pi-cosmic-ui/manager";
 import { composeToolComponent, paintFacts } from "pi-cosmic-ui/tool";
-import type { CodePreviewMessagePresenter, CompactIssue, CompactSummary } from "pi-code-previews";
+import type { CodePreviewMessagePresenter, CompactIssue, CompactSummary } from "pi-tool-presentation";
 import { askingIssue, failureQuote, quotesPartOfQuestion } from "../tools/compact-run-issues.ts";
 import { agentTextBlockLines, agentTextLines, bodyIndent, expandedRowsBody, factRowLines, indentedLines, pad } from "./agent-text.ts";
 import { agentFactLines, savedAgentFactLines } from "./run-facts.ts";

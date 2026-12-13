@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 import * as Scheduler from "effect/Scheduler";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vitest";
-import { issueMessageStyleProblems } from "pi-code-previews/testing";
+import { issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import { failureMessage } from "pi-cosmic-core";
 import { pausedScheduler } from "pi-cosmic-core/testing";
 import { type AskUserService, noQuestionnaireActivity, type AskUserHost, type QuestionnaireActivity } from "../src/questionnaire/service.ts";

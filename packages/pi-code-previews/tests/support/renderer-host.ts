@@ -2,10 +2,7 @@ import type { ExtensionAPI, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { extensionApiFixture } from "pi-cosmic-core/testing";
 import type { CodePreviewSessionCapability } from "../../src/application/capability";
 import { CodePreviewPresentationOwner, createCodePreviewRendererResolver } from "../../src/application/tool-renderers";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import type { CodePreviewSettings } from "../../src/config/schema";
-import { setCodePreviewSettings } from "../../src/config/state";
-import type { CodePreviewToolName } from "../../src/tools/names";
+import { defaultCodePreviewSettings, type CodePreviewSettings, setCodePreviewSettings, type CodePreviewToolName } from "pi-tool-presentation/settings";
 import { isNativeMcpName } from "../../src/tools/native-mcp-identity";
 
 export const builtinToolInfo = (

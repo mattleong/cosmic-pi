@@ -3,11 +3,9 @@ import { createReadToolDefinition, type ReadToolInput, type ToolRenderResultOpti
 import { Text } from "@earendil-works/pi-tui";
 import { createToolPresentationHarness, renderContextFixture } from "../../testing";
 import { beforeEach, test } from "vitest";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import type { CodePreviewSettings } from "../../src/config/schema";
-import { setCodePreviewSettings } from "../../src/config/state";
+import { defaultCodePreviewSettings, type CodePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { plainTheme as theme, renderComponent, textResult } from "../support/render";
-import { withCodePreviewShell } from "../../src/tools/cooperative-tools";
+import { withCodePreviewShell } from "pi-tool-presentation";
 import { executeDescriptor } from "../support/tool-identity";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";

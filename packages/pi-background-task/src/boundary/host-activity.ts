@@ -1,7 +1,7 @@
 import { ACTIVITY_LIMITS, registerRevisionedActivityProvider, type ActivityDetail, type ActivityEvents, type ActivityItem } from "pi-cosmic-ui/activity";
 import { formatBytes, formatClockTime } from "pi-cosmic-core/display";
 import { joinInline } from "pi-cosmic-ui/manager";
-import { exitStatusMeaning } from "pi-code-previews";
+import { exitStatusMeaning } from "pi-tool-presentation";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { safeTextSuffix } from "pi-cosmic-core/text";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";

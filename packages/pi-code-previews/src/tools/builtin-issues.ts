@@ -3,13 +3,12 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
-import { ownField, ownObject, type HostObject } from "../shared/untrusted-value";
-import { escapeControlChars } from "../shared/terminal-text";
+import { ownField, ownObject, type HostObject, infoIssue, warningIssue } from "pi-tool-presentation/rendering";
+import { escapeControlChars, type CompactIssue } from "pi-tool-presentation";
 import { getBashWarnings } from "../warnings/bash";
 import { getSecretWarnings } from "../warnings/secrets";
 import { getWriteDiffGuard, getWriteDiffSkipReason, hasWriteDiffSizeEvidence } from "../write/diff";
 import type { BuiltinCompactPolicy } from "./builtin-projection";
-import { infoIssue, warningIssue, type CompactIssue } from "./compact-issues";
 import { isTruncated, LIMIT_REACHED_FIELDS, oversizedReadNotice, splitReadContinuationNotice } from "./data/results";
 
 const VOWEL_SOUND = new Set(["AWS secret key", "API key"]);

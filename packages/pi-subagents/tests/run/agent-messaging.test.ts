@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { yieldUntil } from "pi-cosmic-core/testing";
-import { MAIN_AGENT_ID } from "../../src/run/agent-messaging.ts";
+import { MAIN_AGENT_ID } from "../../src/messaging/policy.ts";
 import { SubagentProcessError } from "../../src/run/errors.ts";
 import { captureSubagentControlExpectation, type SubagentRunView } from "../../src/run/model.ts";
 import { anyString, objectContaining, stringContaining } from "../support/matchers.ts";

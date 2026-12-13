@@ -12,7 +12,7 @@ import type { SubagentError } from "../run/errors.ts";
 import type { SubagentServiceContract } from "../run/service.ts";
 import type { SubagentProjectionBridge } from "./host-ui.ts";
 import { MAX_TASK_CHARS } from "../run/state.ts";
-import { MAX_AGENT_MESSAGE_CHARS, MAX_RESUME_MESSAGE_CHARS } from "../run/agent-messaging.ts";
+import { MAX_AGENT_MESSAGE_CHARS, MAX_RESUME_MESSAGE_CHARS } from "../messaging/policy.ts";
 import { runActions, SUBAGENT_ACTIVITY_PROVIDER, subagentActivityDetail, subagentActivityItems } from "../ui/run-activity.ts";
 import { findOrUndefined } from "pi-cosmic-core/array";
 

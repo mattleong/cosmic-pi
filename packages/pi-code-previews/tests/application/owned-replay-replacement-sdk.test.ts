@@ -19,7 +19,7 @@ import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { tuiFixture } from "pi-cosmic-core/testing";
 import { registerCodePreviewReplay } from "../../index";
 import { drawToolRow } from "../../testing";
-import { codePreviewSettings, setCodePreviewSettings } from "../../src/config/state";
+import { codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { step } from "../support/effect-test";
 import { fauxAssistantMessage, fauxToolCall, QUIET_RESOURCES, quietSettings } from "pi-cosmic-core/testing/sdk";
 import { findOrUndefined } from "pi-cosmic-core/array";

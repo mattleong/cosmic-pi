@@ -8,14 +8,19 @@ import { type ExtensionSubcommand } from "pi-cosmic-core/host-command";
 import { hasCustomSurface, openCommandSurface } from "pi-cosmic-ui/boundary/host-surface";
 import { TextPanelComponent } from "pi-cosmic-ui/manager/panel";
 import { wrapNoticeText } from "pi-cosmic-ui/boundary/host-settings-command";
-import type { CodePreviewEditableSettingId } from "../config/schema";
-import { codePreviewSettings, codePreviewSettingsProblems } from "../config/state";
-import { formatOnOff, formatSettingValue } from "../config/values";
-import { describeSettingsProblem, getSettingsPath } from "../config/store";
+import {
+  type CodePreviewEditableSettingId,
+  codePreviewSettings,
+  codePreviewSettingsProblems,
+  formatOnOff,
+  formatSettingValue,
+  describeSettingsProblem,
+  getSettingsPath,
+  ALL_CODE_PREVIEW_TOOLS,
+} from "pi-tool-presentation/settings";
 import { SETTING_ITEM_DEFINITIONS } from "../settings/ui/registry";
 import { getShikiStatus } from "../syntax/render";
 import { getEnabledCodePreviewTools } from "../tools/selection";
-import { ALL_CODE_PREVIEW_TOOLS } from "../tools/names";
 import { formatToolOwner, getCodePreviewToolStatuses, isNativeMcpRendererAvailable, type CodePreviewToolStatus } from "../tools/status";
 
 const RELOAD = "changes apply after /reload";

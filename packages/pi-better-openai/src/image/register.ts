@@ -2,7 +2,7 @@ import { defineTool, type ExtensionAPI, type ExtensionContext, type MessageRende
 import type * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { captureCodePreviewPresentationPolicy, withCodePreviewMessageShell, withCodePreviewShell, type CompactAnimationScheduler } from "pi-code-previews";
+import { captureCodePreviewPresentationPolicy, withCodePreviewMessageShell, withCodePreviewShell, type CompactAnimationScheduler } from "pi-tool-presentation";
 import { failureMessage } from "pi-cosmic-core/message-text";
 import { capturedHostSignal, invokeBestEffort, invokeHostCallback, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { registerMessageOrigins } from "pi-cosmic-core/host-message-origin";

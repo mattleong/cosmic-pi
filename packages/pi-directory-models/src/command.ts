@@ -11,7 +11,7 @@ import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { savedModelLabel } from "./boundary/host-model.ts";
 import { DirectoryModelPreferenceService } from "./preference/service.ts";
 
-type CommandSlot = Pick<PiSessionRuntimeSlot<never, DirectoryModelPreferenceService>, "run" | "isActive" | "captureAuthority">;
+type CommandSlot = Pick<PiSessionRuntimeSlot<never, DirectoryModelPreferenceService>, "current">;
 
 const display = (value: string) => clipText(sanitizeTerminalLine(value), 240);
 const retry = "Check the preference with /directory-models status";
@@ -60,13 +60,12 @@ const runCommand = Effect.fn("DirectoryModels.command")(function* (action: "stat
 export function registerDirectoryModelsCommand(pi: ExtensionAPI, slot: CommandSlot): void {
   const handle = (action: "status" | "forget") => (args: string, ctx: ExtensionCommandContext) => {
     if (args) return notifyAtHostBoundary(ctx, `This command takes no arguments: /directory-models ${action}`, "warning");
+    const session = slot.current();
     const captured = captureHostSignal(ctx);
-    if (!Predicate.isTagged(captured, "Captured") || !slot.isActive())
-      return notifyAtHostBoundary(ctx, "Directory Models isn't available\nTry /reload", "warning");
+    if (!Predicate.isTagged(captured, "Captured") || !session) return notifyAtHostBoundary(ctx, "Directory Models isn't available\nTry /reload", "warning");
     const { signal } = captured;
-    const active = slot.captureAuthority();
-    const isCurrent = () => active() && !signal?.aborted;
-    return slot.run(runCommand(action, ctx, isCurrent), signal).catch(() => {
+    const isCurrent = () => session.isCurrent() && !signal?.aborted;
+    return session.run(runCommand(action, ctx, isCurrent), signal).catch(() => {
       if (isCurrent()) notifyAtHostBoundary(ctx, `Directory Models couldn't finish\n${retry}`, "warning");
     });
   };

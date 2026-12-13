@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { SPINNER_FRAME_MS } from "pi-cosmic-ui/manager";
 import { applyPresentationSettings, createToolPresentationHarness, type ToolPresentationHarness } from "../../testing";
-import type { CompactAnimationScheduler } from "../../src/tools/compact-summary";
+import type { CompactAnimationScheduler } from "pi-tool-presentation";
 import { createNativeToolSearchRenderers } from "../../src/tools/native-tool-search-render";
 import { createBuiltinPreviewRenderers } from "../../src/tools/renderers/registration";
 import { textResult } from "../support/render";

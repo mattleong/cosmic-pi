@@ -1,4 +1,4 @@
-import type { CompactSummary, getTextContent } from "pi-code-previews";
+import type { CompactSummary, getTextContent } from "pi-tool-presentation";
 import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";
 import { nonBlankIds } from "./text-fragments.ts";

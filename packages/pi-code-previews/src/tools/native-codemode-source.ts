@@ -7,9 +7,8 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { renderExpansionAffordance } from "pi-cosmic-ui/tool";
-import { expandPreviewTabs } from "../shared/helpers";
+import { expandPreviewTabs, lazyPreview } from "pi-tool-presentation/rendering";
 import { renderHighlightedText, shouldSkipHighlight } from "../syntax/render";
-import { lazyPreview } from "./renderers/shared/components";
 import { safeContent } from "./native-safe-content";
 
 interface NativeProgramContext {

@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import type { BackendAssistantTerminal, BackendHandle } from "../backend/model.ts";
-import type { ReportArchive, ReportArchiveEntry, ReportArchiveError } from "../boundary/report-archive.ts";
-import { hasCompletionGenerationCapacity } from "./completion.ts";
+import type { ReportArchive, ReportArchiveEntry, ReportArchiveError } from "../completions/archive.ts";
+import { hasCompletionGenerationCapacity } from "../completions/claims.ts";
 import { errorText, failureFields, guidedText, type GuidedText, type SubagentError, SubagentProcessError } from "./errors.ts";
 import {
   runLock,
@@ -23,17 +23,22 @@ import {
 } from "./internal.ts";
 import type { SubagentReportArchive, SubagentUsage } from "./model.ts";
 import { MAX_OUTCOME_PREVIEW_CHARS, REPORT_SAVE_DEADLINE_MILLIS } from "./limits.ts";
-import type { RunNotificationDelivery } from "./notification-delivery.ts";
+import type { RunNotificationDelivery } from "../completions/delivery.ts";
 import type { TurnInputGates } from "./turn-input.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
 import { addUsage, captureOutputText, sanitizeGuidedDiagnostic } from "./state.ts";
-import { acceptsAssignmentEvent, settledAssignmentLocked, settledFailureMessage, settlementBlocked, type SettlementState } from "./settlement-outcome.ts";
+import { observeAssignmentStart, type AssignmentActivation } from "./assignment.ts";
+import { settledAssignmentLocked, settledFailureMessage, settlementBlocked, type SettlementState } from "./settlement-outcome.ts";
 import { isScopeClosed } from "./session-owned.ts";
 import { accrueRunUsageLocked } from "./session-usage.ts";
 import { foldRunWarnings, foldUserRunWarnings } from "./warnings.ts";
 
-interface RunSettlementDependencies extends Pick<RunContext, "ownerScope" | "withLock" | "publish" | "sendPeerNotices" | "sessionUsage"> {
+interface RunSettlementDependencies extends Pick<
+  RunContext,
+  "ownerScope" | "withLock" | "afterReport" | "commitView" | "publish" | "sendPeerNotices" | "sessionUsage"
+> {
   readonly delivery: RunNotificationDelivery;
+  readonly isClosed?: () => boolean;
   readonly closeRecordScope: RunRecordCleanup["closeRecordScope"];
   readonly claimTurnInputDrain: TurnInputGates["claimTurnInputDrain"];
   /** Session-owned follow-up for a completed worktree writer; it never delays delivery. */
@@ -54,6 +59,7 @@ const warnArchiveFailure =
 export function settlementOperations(dependencies: RunSettlementDependencies) {
   const { ownerScope, withLock, publish, delivery, sendPeerNotices, claimTurnInputDrain, settleCompletedWorkspace, archiveReport } = dependencies;
   const locked = runLock(withLock);
+  const { afterReport } = dependencies;
 
   const mergeUsageLocked = (record: RunRecord, usage: SubagentUsage) => {
     const merged = addUsage(record.view.usage, usage);
@@ -64,13 +70,12 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
   };
 
   const mutateEventView = (record: RunRecord, assignmentEpoch: number | undefined, update: (view: StoredRunView) => StoredRunView | undefined) =>
-    locked.gen(function* () {
-      if (isInactiveRunRecord(record)) return undefined;
+    dependencies.commitView(record, () => {
+      if (record.reportPending || isInactiveRunRecord(record)) return undefined;
       if (assignmentEpoch !== undefined && (record.assignment.epoch !== assignmentEpoch || record.assignment.phase === "reported")) return undefined;
       const next = update(record.view);
       if (!next) return undefined;
       record.view = next;
-      yield* publish;
       return snapshotRun(record);
     });
   const mergeProcessUsage = (record: RunRecord, source: BackendHandle | undefined, usage: SubagentUsage) =>
@@ -83,7 +88,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     );
 
   const pauseFromEvent = (record: RunRecord, now: number, assignmentEpoch: number) =>
-    locked.gen(function* () {
+    afterReport(record).gen(function* () {
       if (!record.pauseRequested || isInactiveRunRecord(record) || record.assignment.epoch !== assignmentEpoch || record.assignment.phase !== "running")
         return undefined;
       const view = commitRunPauseLocked(record, now);
@@ -99,16 +104,9 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
       ? Effect.suspend(() => archiveReport.discard(archive)).pipe(warnArchiveFailure("Uncommitted subagent report file remains"))
       : Effect.void;
 
-  // Saving under the run lock keeps each settlement one atomic transition, so no other operation can
-  // overtake an outcome while its file is written. The write is bounded (1 MiB) asynchronous local
-  // I/O that never blocks the event loop, but every run's locked transitions wait for it, so the
-  // settlement waits only until its deadline and then settles without the file: the parent gets a
-  // preview and agent_read, as for any file that can't be saved. The save itself can't be cut short
-  // without risking a partial file, so it finishes in the session scope and removes a file it made
-  // after the settlement stopped waiting; nothing names that file. A closing session scope would
-  // refuse the save without running it, and nothing delivers a completion by then, so the
-  // settlement goes on without a file rather than waiting out the deadline.
-  const saveArchiveLocked = (entry: ReportArchiveEntry): Effect.Effect<SubagentReportArchive | undefined> =>
+  // The writer owns its file until the settlement accepts it. A late save removes its
+  // own file; it cannot outlive the session or keep the run's reservation past the deadline.
+  const saveArchive = (entry: ReportArchiveEntry): Effect.Effect<SubagentReportArchive | undefined> =>
     archiveReport
       ? Effect.gen(function* () {
           if (isScopeClosed(ownerScope)) {
@@ -151,93 +149,125 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
       record.initialization.pendingSettlement = { state, ...(error && { error }) };
       return { notifyPeers: false, view: snapshotRun(record) };
     }
-    const generation = state !== "stopped" && hasCompletionGenerationCapacity(record) ? ++record.completionGeneration : undefined;
+    const generation = state !== "stopped" && hasCompletionGenerationCapacity(record) ? record.completionGeneration + 1 : undefined;
     const finalText = state === "completed" ? record.latestAssistantText : undefined;
     const failure = error !== undefined || state === "failed" ? guidedText(error ?? "Run failed.") : undefined;
     const { id, startedAt, userGuidance, usage } = record.view;
     const truncation = record.latestAssistantTruncation;
     // Archive only an admitted generation. The parent reads the model's copy of a failure.
-    const reportArchive =
-      finalText && generation !== undefined
-        ? yield* saveArchiveLocked({
-            id,
-            generation,
-            text: record.latestAssistantFullText ?? finalText,
-            ...(truncation && { originalChars: truncation.originalChars }),
-          })
-        : undefined;
-    const errorArchive =
-      state === "failed" && failure && generation !== undefined && failure.message.length > MAX_OUTCOME_PREVIEW_CHARS
-        ? yield* saveArchiveLocked({ id, generation, kind: "failure", text: failure.message })
-        : undefined;
-    const report = finalText ? { finalText, ...(truncation && { finalTextTruncation: truncation }), ...(reportArchive && { reportArchive }) } : {};
-    const errors = failure
-      ? { error: failure.message, ...(failure.userMessage !== failure.message && { userError: failure.userMessage }), ...(errorArchive && { errorArchive }) }
-      : {};
-    const now = yield* Clock.currentTimeMillis;
-    const completedScope = state === "completed" && record.process !== undefined ? record.scope : undefined;
-    const { pauseOutcome } = record;
-    yield* Effect.sync(() => {
-      if (completedScope) beginCleanup(record);
-      record.pauseOutcome = undefined;
-      record.pauseRequested = false;
-      clearRunActivity(record);
-      record.latestAssistantFullText = undefined;
-      if (generation === undefined || state === "stopped") return;
-      const warning = foldRunWarnings(record.warningSlots);
-      const userWarning = foldUserRunWarnings(record.warningSlots);
-      delivery.insertCompletionLocked(record, {
-        outcome: state,
-        generation,
-        ...report,
-        ...(state === "failed" && errors),
-        ...(warning && { warning }),
-        ...(userWarning && userWarning !== warning && { userWarning }),
-        ...(userGuidance && { userGuidance }),
-        duration: now - startedAt,
-        usage,
+    const entry: ReportArchiveEntry | undefined =
+      generation === undefined
+        ? undefined
+        : finalText
+          ? { id, generation, text: record.latestAssistantFullText ?? finalText, ...(truncation && { originalChars: truncation.originalChars }) }
+          : state === "failed" && failure && failure.message.length > MAX_OUTCOME_PREVIEW_CHARS
+            ? { id, generation, kind: "failure", text: failure.message }
+            : undefined;
+
+    let queued = false;
+    const commitLocked = Effect.fn("SubagentSettlement.commitLocked")(function* (file?: SubagentReportArchive) {
+      const reportArchive = state === "completed" ? file : undefined;
+      const errorArchive = state === "failed" ? file : undefined;
+      const report = finalText ? { finalText, ...(truncation && { finalTextTruncation: truncation }), ...(reportArchive && { reportArchive }) } : {};
+      const errors = failure
+        ? { error: failure.message, ...(failure.userMessage !== failure.message && { userError: failure.userMessage }), ...(errorArchive && { errorArchive }) }
+        : {};
+      const now = yield* Clock.currentTimeMillis;
+      const completedScope = state === "completed" && record.process !== undefined ? record.scope : undefined;
+      const { pauseOutcome } = record;
+      if (generation !== undefined) record.completionGeneration = generation;
+      yield* Effect.sync(() => {
+        if (completedScope) beginCleanup(record);
+        record.pauseOutcome = undefined;
+        record.pauseRequested = false;
+        clearRunActivity(record);
+        record.latestAssistantFullText = undefined;
+        if (generation === undefined || state === "stopped") return;
+        const warning = foldRunWarnings(record.warningSlots);
+        const userWarning = foldUserRunWarnings(record.warningSlots);
+        delivery.insertCompletionLocked(record, {
+          outcome: state,
+          generation,
+          ...report,
+          ...(state === "failed" && errors),
+          ...(warning && { warning }),
+          ...(userWarning && userWarning !== warning && { userWarning }),
+          ...(userGuidance && { userGuidance }),
+          duration: now - startedAt,
+          usage,
+        });
+        queued = true;
       });
+      record.notificationGeneration += 1;
+      delivery.discardQuestionLocked(id);
+      delivery.handOnTakenByLocked(id, state === "completed");
+      record.replyPendingRequestId = undefined;
+      if (state === "completed") record.assignment.phase = "reported";
+      record.view = {
+        ...record.view,
+        state,
+        endedAt: now,
+        lastActivityAt: now,
+        currentTool: undefined,
+        question: undefined,
+        ...(state === "completed" && { reportGeneration: record.completionGeneration }),
+        ...report,
+        ...errors,
+      };
+      yield* publish;
+      const view = snapshotRun(record);
+      if (pauseOutcome) Deferred.doneUnsafe(pauseOutcome, Effect.succeed(view));
+      // Transfer post-commit work with the outcome, not its interruptible waiter. Peer notices still
+      // precede backend closure, and their interruption cannot abandon cleanup. Neither fork joins
+      // under the run lock; a closing session refuses both and closes every scope leaf-first.
+      if (completedScope) yield* sendPeerNotices.pipe(Effect.ensuring(dependencies.closeRecordScope(record, completedScope)), Effect.forkIn(ownerScope));
+      if (state === "completed" && record.view.workspaceId !== undefined && settleCompletedWorkspace)
+        yield* settleCompletedWorkspace(record, record.assignment.epoch).pipe(Effect.forkIn(ownerScope));
+      return { notifyPeers: completedScope === undefined, view };
+    });
+    if (!entry || !archiveReport || dependencies.isClosed?.() || isScopeClosed(ownerScope)) return yield* commitLocked();
+
+    // Reserve this assignment, not the entire tree. The session owns the bounded wait and
+    // revalidation even if the process consumer or prompt caller is interrupted meanwhile.
+    const assignment = record.assignment;
+    const pending = Deferred.makeUnsafe<void>();
+    record.reportPending = pending;
+    const saveAndCommit = Effect.gen(function* () {
+      const file = yield* saveArchive(entry);
+      return yield* locked
+        .gen(function* () {
+          if (
+            record.reportPending !== pending ||
+            record.assignment !== assignment ||
+            record.completionGeneration + 1 !== generation ||
+            settlementBlocked(record, state)
+          )
+            return { notifyPeers: false, view: snapshotRun(record) };
+          return yield* commitLocked(file);
+        })
+        .pipe(Effect.ensuring(Effect.suspend(() => (queued ? Effect.void : discardArchive(file)))));
     }).pipe(
-      // Once queued, the completion outbox owns the file: later failures must keep it.
-      Effect.onError(() => discardArchive(reportArchive ?? errorArchive)),
+      Effect.ensuring(
+        locked.sync(() => {
+          if (record.reportPending === pending) record.reportPending = undefined;
+          Deferred.doneUnsafe(pending, Effect.void);
+        }),
+      ),
     );
-    record.notificationGeneration += 1;
-    delivery.discardQuestionLocked(id);
-    delivery.handOnTakenByLocked(id, state === "completed");
-    record.replyPendingRequestId = undefined;
-    if (state === "completed") record.assignment.phase = "reported";
-    record.view = {
-      ...record.view,
-      state,
-      endedAt: now,
-      lastActivityAt: now,
-      currentTool: undefined,
-      question: undefined,
-      ...(state === "completed" && { reportGeneration: record.completionGeneration }),
-      ...report,
-      ...errors,
-    };
-    yield* publish;
-    const view = snapshotRun(record);
-    if (pauseOutcome) Deferred.doneUnsafe(pauseOutcome, Effect.succeed(view));
-    // Transfer post-commit work with the outcome, not its interruptible waiter. Peer notices still
-    // precede backend closure, and their interruption cannot abandon cleanup. Neither fork joins
-    // under the run lock; a closing session refuses both and closes every scope leaf-first.
-    if (completedScope) yield* sendPeerNotices.pipe(Effect.ensuring(dependencies.closeRecordScope(record, completedScope)), Effect.forkIn(ownerScope));
-    if (state === "completed" && record.view.workspaceId !== undefined && settleCompletedWorkspace)
-      yield* settleCompletedWorkspace(record, record.assignment.epoch).pipe(Effect.forkIn(ownerScope));
-    return { notifyPeers: completedScope === undefined, view };
+    const saving = yield* Effect.forkIn(saveAndCommit, ownerScope, { uninterruptible: true });
+    return { saving };
   }, Effect.uninterruptible);
 
   const settle = Effect.fn("SubagentSettlement.settle")(function* (...args: Parameters<typeof settleLocked>) {
-    const result = yield* withLock(settleLocked(...args));
+    const claimed = yield* afterReport(args[0]).use(settleLocked(...args));
+    const result = claimed.saving ? yield* Fiber.join(claimed.saving) : claimed;
     if (result.notifyPeers) yield* sendPeerNotices;
     return result.view;
   });
 
   const failRun = (record: RunRecord, message: string | GuidedText, pendingError?: SubagentError, assignmentEpoch?: number) => {
     const diagnostic = sanitizeGuidedDiagnostic(message);
-    return locked
+    return afterReport(record)
       .sync(() => {
         if (isInactiveRunRecord(record) || (assignmentEpoch !== undefined && record.assignment.epoch !== assignmentEpoch)) return false;
         const failure = pendingError ?? SubagentProcessError.make({ operation: "run", ...failureFields(diagnostic) });
@@ -258,36 +288,14 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
       );
   };
 
-  const activateAssignmentLocked = Effect.fn("SubagentSettlement.activateAssignmentLocked")(function* (record: RunRecord, runningView: StoredRunView) {
-    const { assignment } = record;
-    const pending = assignment.pendingRunSettled;
-    assignment.phase = "running";
-    assignment.pendingRunSettled = false;
-    record.view = runningView;
-    const replay = pending ? { assignmentEpoch: assignment.epoch, terminal: pending.terminal } : { view: snapshotRun(record) };
-    yield* publish;
-    return replay;
-  }, Effect.uninterruptible);
-
-  const replayAssignmentActivation = (record: RunRecord, replay: Effect.Success<ReturnType<typeof activateAssignmentLocked>>) =>
+  const replayAssignmentActivation = (record: RunRecord, replay: AssignmentActivation) =>
     replay.view
       ? Effect.succeed(replay.view)
       : runSettledFromBackend(record, replay.assignmentEpoch, replay.terminal).pipe(Effect.map(() => snapshotRun(record)));
 
   const runStartedFromBackend = Effect.fn("SubagentSettlement.runStartedFromBackend")(function* (record: RunRecord, assignmentEpoch: number) {
     const now = yield* Clock.currentTimeMillis;
-    const replay = yield* locked.gen(function* () {
-      if (!acceptsAssignmentEvent(record, assignmentEpoch)) return undefined;
-      record.assignment.startedObserved = true;
-      record.pausedAssignmentEpoch = undefined;
-      const running: StoredRunView = { ...record.view, state: "running", endedAt: undefined, error: undefined, lastActivityAt: now };
-      if (record.assignment.phase === "issuing" && !record.assignment.outcomeUncertain) {
-        record.view = running;
-        yield* publish;
-        return undefined;
-      }
-      return yield* activateAssignmentLocked(record, running);
-    });
+    const replay = yield* observeAssignmentStart(dependencies.commitView, record, assignmentEpoch, now);
     if (replay) yield* replayAssignmentActivation(record, replay);
   });
 
@@ -297,7 +305,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     terminal?: BackendAssistantTerminal,
     isCurrent: () => boolean = () => true,
   ): Effect.fn.Return<void> {
-    const phase = yield* locked.sync(() => settledAssignmentLocked(record, assignmentEpoch, terminal));
+    const phase = yield* afterReport(record).sync(() => settledAssignmentLocked(record, assignmentEpoch, terminal));
     if (phase !== "running") return;
     const finalText =
       terminal?.stopReason === "stop" && terminal.text ? captureOutputText({ text: terminal.text, originalSize: terminal.originalSize }) : undefined;
@@ -314,7 +322,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
       }
       if (record.stoppedByParent) return;
       const nextDrain = Deferred.makeUnsafe<void>();
-      const outcome = yield* locked.gen(function* () {
+      const outcome = yield* afterReport(record).gen(function* () {
         if (isInactiveRunRecord(record) || record.assignment.epoch !== assignmentEpoch || record.assignment.phase !== "running" || !isCurrent())
           return "ignored" as const;
         claimTurnInputDrain(record, nextDrain);
@@ -322,7 +330,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
         if (!finalText) return "failed" as const;
         recordLatestAssistantText(record, finalText);
         record.pausedAssignmentEpoch = undefined;
-        // Committed in this lock hold, so no notice is admitted between the check and the outcome.
+        // Reserve or commit in this lock hold, before any new notice can be admitted.
         return yield* settleLocked(record, "completed", undefined, assignmentEpoch);
       });
       if (outcome === "draining") {
@@ -330,21 +338,15 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
         continue;
       }
       if (outcome === "failed") yield* failRun(record, settledFailureMessage(terminal), undefined, assignmentEpoch);
-      else if (outcome !== "ignored" && outcome.notifyPeers) yield* sendPeerNotices;
+      else if (outcome !== "ignored") {
+        const result = outcome.saving ? yield* Fiber.join(outcome.saving) : outcome;
+        if (result.notifyPeers) yield* sendPeerNotices;
+      }
       return;
     }
   });
 
-  return {
-    mutateEventView,
-    mergeProcessUsage,
-    settle,
-    failRun,
-    activateAssignmentLocked,
-    replayAssignmentActivation,
-    runStartedFromBackend,
-    runSettledFromBackend,
-  };
+  return { mutateEventView, mergeProcessUsage, settle, failRun, replayAssignmentActivation, runStartedFromBackend, runSettledFromBackend };
 }
 
 export type RunSettlement = ReturnType<typeof settlementOperations>;

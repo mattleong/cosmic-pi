@@ -1,12 +1,12 @@
-import { ON_OFF_VALUES } from "../../config/values";
 import {
+  ON_OFF_VALUES,
   DIFF_BACKGROUND_INTENSITIES,
   DIFF_WORD_EMPHASES,
   PATH_ICON_MODES,
   TOOL_CALL_BACKGROUND_MODES,
   TOOL_CALL_COLLAPSED_STYLES,
   type CodePreviewEditableSettingId,
-} from "../../config/schema";
+} from "pi-tool-presentation/settings";
 
 export type SettingsUiItemId = CodePreviewEditableSettingId | "settingsFile";
 

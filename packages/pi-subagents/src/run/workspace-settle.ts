@@ -39,7 +39,7 @@ export function workspaceSettleOperations(
       record.view.state !== "completed" ||
       record.assignment.epoch !== assignmentEpoch ||
       record.process !== undefined ||
-      record.cleanupDisposition !== "confirmed" ||
+      record.cleanupState.disposition !== "confirmed" ||
       binding.state.phase !== "idle" ||
       binding.state.knowledge.kind !== "unreviewed"
     )
@@ -50,7 +50,7 @@ export function workspaceSettleOperations(
   const settle = Effect.fn("WorkspaceSettle.settle")(
     function* (record: RunRecord, assignmentEpoch: number) {
       if (!engine) return;
-      const cleanup = yield* locked.sync(() => (record.cleanupDisposition === "confirmed" ? undefined : record.cleanupSettlement));
+      const cleanup = yield* locked.sync(() => (record.cleanupState.disposition === "confirmed" ? undefined : record.cleanupSettlement));
       if (cleanup && (yield* Deferred.await(cleanup)) !== "confirmed") return;
       yield* phase(
         Effect.gen(function* () {

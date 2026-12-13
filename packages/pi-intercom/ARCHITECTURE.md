@@ -164,7 +164,7 @@ interrupts it or turns receiving off. Receiving resets to on with each session s
 persisted.
 The frame names the sending session and how to reply, and says the message comes from another
 agent session, not its user. Framing, sending through the wake, and the latest-reply read are core's
-shared [agent messages](../pi-cosmic-core/src/host-agent-messages.ts), which pi-subagents uses for
+shared [agent messages](../pi-cosmic-core/src/host/agent-messages.ts), which pi-subagents uses for
 its main agent too; a message sent the moment the session starts streaming arrives as steering. In
 model requests the frame is the body of core's [message-origin
 marker](../../docs/architecture/pi-boundaries.md#model-visible-extension-messages), its one

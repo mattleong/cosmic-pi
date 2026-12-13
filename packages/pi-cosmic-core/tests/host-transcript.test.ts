@@ -1,7 +1,7 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "@effect/vitest";
-import { latestAssistantText } from "../src/host-transcript.ts";
+import { latestAssistantText } from "../src/host/transcript.ts";
 import { sessionMessageEntryFixture } from "../src/testing/session.ts";
 
 const assistant = (...args: Parameters<typeof fauxAssistantMessage>): SessionEntry => sessionMessageEntryFixture(fauxAssistantMessage(...args));

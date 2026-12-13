@@ -3,8 +3,8 @@ import { createReadToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
 import { beforeEach, test } from "vitest";
 import { applyPresentationSettings, renderContextFixture } from "../../testing";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import { withCodePreviewShell } from "../../src/tools/cooperative-tools";
+import { defaultCodePreviewSettings } from "pi-tool-presentation/settings";
+import { withCodePreviewShell } from "pi-tool-presentation";
 import { occurrences, plainTheme } from "../support/render";
 import * as Arr from "effect/Array";
 

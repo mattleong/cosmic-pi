@@ -10,10 +10,14 @@ import { deferredPromise, extensionContextFixture } from "pi-cosmic-core/testing
 import { fakeCustomSurfaceHost } from "pi-cosmic-ui/testing";
 import { vi } from "vitest";
 import { clearCodePreviewSessionCapability, installCodePreviewSessionCapability } from "../../src/application/capability";
-import { nextSettingsAdmission, withSettingsCoordinator } from "../../src/config/coordinator";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import { CodePreviewSettingsService } from "../../src/config/service";
-import { codePreviewSettings, setCodePreviewSettings } from "../../src/config/state";
+import {
+  nextSettingsAdmission,
+  withSettingsCoordinator,
+  defaultCodePreviewSettings,
+  CodePreviewSettingsService,
+  codePreviewSettings,
+  setCodePreviewSettings,
+} from "pi-tool-presentation/settings";
 import { codePreviewApplicationLayer } from "../../src/layer";
 import { codePreviewSettingsSubcommand } from "../../src/settings/controller";
 import { step } from "../support/effect-test";

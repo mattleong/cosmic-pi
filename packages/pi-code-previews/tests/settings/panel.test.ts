@@ -8,11 +8,16 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { AgentDirectory } from "pi-cosmic-core";
 import { deferredPromise, makeInMemoryDocuments, type InMemoryDocuments } from "pi-cosmic-core/testing";
-import { nextSettingsAdmission } from "../../src/config/coordinator";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import type { CodePreviewSettings } from "../../src/config/schema";
-import { codePreviewSettings, setCodePreviewSettings } from "../../src/config/state";
-import { CodePreviewSettingsService, CodePreviewSettingsSuperseded, type CodePreviewSettingsServiceContract } from "../../src/config/store";
+import {
+  nextSettingsAdmission,
+  defaultCodePreviewSettings,
+  type CodePreviewSettings,
+  codePreviewSettings,
+  setCodePreviewSettings,
+  CodePreviewSettingsService,
+  CodePreviewSettingsSuperseded,
+  type CodePreviewSettingsServiceContract,
+} from "pi-tool-presentation/settings";
 import { createCodePreviewSettingsModel, persistSettingsChange } from "../../src/settings/panel";
 import { createSettingsCategoryItems } from "../../src/settings/ui/index";
 import { effectTest, eventLoopTurn, step } from "../support/effect-test";

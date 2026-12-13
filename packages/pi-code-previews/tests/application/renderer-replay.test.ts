@@ -11,10 +11,8 @@ import { CodePreviewPresentationOwner, createCodePreviewRendererResolver } from 
 import { codePreviewsWithDependencies, type CodePreviewExtensionDependencies } from "../../src/application/lifecycle";
 import { clearCodePreviewSessionCapability } from "../../src/application/capability";
 import { codePreviewApplicationLayer } from "../../src/layer";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import { setCodePreviewSettings } from "../../src/config/state";
+import { defaultCodePreviewSettings, setCodePreviewSettings, type CodePreviewSettings } from "pi-tool-presentation/settings";
 import { drawToolRow, hostToolRow, renderContextFixture } from "../../testing";
-import type { CodePreviewSettings } from "../../src/config/schema";
 import { step } from "../support/effect-test";
 import { builtinToolInfo as info, inertScheduler as scheduler, presentationResolver, setPlainPreviewSettings } from "../support/renderer-host";
 import type { CodePreviewRenderers } from "../../src/tools/renderers/shared/types";

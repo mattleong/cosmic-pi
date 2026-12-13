@@ -6,7 +6,7 @@ import { parseDiffLine } from "../../src/diff/parse";
 import { emphasizedChangedPairs } from "../../src/diff/word/change-block";
 import { wordEmphasisAccuracyCases } from "./word-fixtures/emphasis-accuracy";
 import type { WordEmphasisGoldenCase } from "./word-fixtures/emphasis-golden";
-import { codePreviewSettings, setCodePreviewSettings } from "../../src/config/state";
+import { codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { initializeShiki } from "../../src/syntax/shiki";
 import { plainTheme } from "./render";
 import { parseRenderedWordEmphasis } from "./rendered-word-emphasis";

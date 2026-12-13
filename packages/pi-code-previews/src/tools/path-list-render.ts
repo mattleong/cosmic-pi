@@ -4,10 +4,9 @@ import * as Num from "effect/Number";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { pathIcon } from "../paths/icons";
-import { renderDisplayPath } from "../paths/display";
-import { escapeControlChars } from "../shared/terminal-text";
-import { isToolOutputNoticeLine } from "../shared/helpers";
-import type { PathIconMode } from "../config/schema";
+import { renderDisplayPath, isToolOutputNoticeLine } from "pi-tool-presentation/rendering";
+import { escapeControlChars } from "pi-tool-presentation";
+import type { PathIconMode } from "pi-tool-presentation/settings";
 
 interface PathListRenderer {
   readonly lines: string[];

@@ -1,5 +1,5 @@
 import { defineTool, type AgentToolResult, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { withCodePreviewShell, type CompactAnimationScheduler } from "pi-code-previews";
+import { withCodePreviewShell, type CompactAnimationScheduler } from "pi-tool-presentation";
 import { checkToolArguments } from "pi-cosmic-core/tool-arguments";
 import { formatAskUserOutcome } from "../questionnaire/format.ts";
 import type { AskUserOutcome } from "../questionnaire/model.ts";

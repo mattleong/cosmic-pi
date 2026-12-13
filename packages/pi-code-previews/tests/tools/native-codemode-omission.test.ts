@@ -4,7 +4,7 @@ import { beforeEach, test } from "vitest";
 import { applyPresentationSettings, createToolPresentationHarness, renderContextFixture } from "../../testing";
 import { codemodeRenderers } from "../support/native-codemode";
 import { nativeCodemodeSummary } from "../../src/tools/native-codemode-summary";
-import { compactStatus } from "../../src/tools/compact-summary";
+import { compactStatus } from "pi-tool-presentation";
 import { stripAnsi } from "../support/render";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";

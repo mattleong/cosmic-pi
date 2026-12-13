@@ -1,4 +1,4 @@
-import type { DiffWordEmphasis } from "../../config/schema";
+import type { DiffWordEmphasis } from "pi-tool-presentation/settings";
 import { refinedRangesForChangedTokens } from "./range-refinement";
 import { filterLowSignalWordEmphasis } from "./smart-filter";
 import { changedTokenGaps } from "./token-alignment";

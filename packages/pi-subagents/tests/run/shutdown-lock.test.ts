@@ -14,7 +14,7 @@ describe("session shutdown", () => {
       const record = yield* runRecordFixture({ view: view({ state: "running" }), assignment: runningAssignment(1) });
       const records = new Map<string, RunRecord>([[record.view.id, record]]);
       const context = yield* makeRunContext({ records });
-      const cleanup = recordCleanup({ ...context, publish: Effect.void });
+      const cleanup = recordCleanup(context);
       const held = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       // Another transition is mid-flight under the lock when shutdown begins.
@@ -24,7 +24,7 @@ describe("session shutdown", () => {
       const shutdown = yield* Effect.forkChild(closeRunsLeafFirst({ records, withLock: context.withLock, cleanup }));
       yield* Effect.yieldNow;
       expect(record.stoppedByParent).toBe(false);
-      expect(record.cleanupDisposition).toBe("none");
+      expect(record.cleanupState.disposition).toBe("none");
 
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(holder);

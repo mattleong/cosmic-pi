@@ -7,10 +7,8 @@ import { Text, type Component } from "@earendil-works/pi-tui";
 import { hiddenRowsStandIn, selectPreviewLines, selectPreviewTextLines } from "../../../preview/format";
 import { normalizePreviewLanguageAlias, resolvePreviewLanguage, type DetectedPreviewLanguage } from "../../../syntax/language";
 import { renderHighlightedText, shouldSkipHighlight } from "../../../syntax/render";
-import { expandPreviewTabs } from "../../../shared/helpers";
-import { escapeLineControlChars } from "../../../shared/terminal-text";
+import { expandPreviewTabs, escapeLineControlChars, stack } from "pi-tool-presentation/rendering";
 import type { PreviewContext } from "./types";
-import { stack } from "./components";
 import { hangingContinuation, wrappedCodeText, type WrappedCodeRow } from "./wrapped-code-text";
 
 export const pathPreviewLanguage = (path: string, content?: string): string | undefined => resolvePreviewLanguage({ path, content });

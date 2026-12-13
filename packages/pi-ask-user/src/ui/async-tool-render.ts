@@ -1,6 +1,6 @@
 import type { AgentToolResult, Theme, ThemeColor, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
-import * as Preview from "pi-code-previews";
+import * as Preview from "pi-tool-presentation";
 import { INLINE_SEPARATOR, SUITE_STATUS_GLYPHS, wrapFacts } from "pi-cosmic-ui/manager";
 import * as Arr from "effect/Array";
 import * as Predicate from "effect/Predicate";

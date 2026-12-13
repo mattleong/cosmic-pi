@@ -28,7 +28,7 @@ import { runNotFound, SubagentProcessError } from "../../../src/run/errors.ts";
 import { type StartSubagentRequest, type SubagentProjection, type SubagentCleanupDiagnostic, type SubagentRunView } from "../../../src/run/model.ts";
 import type { ProfileRouteContinuation } from "../../../src/profiles/model.ts";
 import { profileCandidate } from "../../fixtures/profiles.ts";
-import type { SubagentNotification } from "../../../src/boundary/host-notifier.ts";
+import type { SubagentNotification } from "../../../src/completions/protocol.ts";
 import { SubagentService, type SubagentAwaitUntil, type SubagentServiceContract, type SubagentServiceOptions } from "../../../src/run/service.ts";
 import { type JsonObject } from "pi-cosmic-core";
 import { yieldUntil, provideBuiltLayer } from "pi-cosmic-core/testing";

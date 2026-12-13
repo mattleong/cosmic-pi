@@ -11,7 +11,7 @@ import { MAX_CUSTOM_AGENT_DESCRIPTION_CHARS, MAX_CUSTOM_AGENT_NAME_CHARS, MAX_RE
 import { MAX_PROFILE_CANDIDATES, MAX_PROFILE_MODEL_SELECTOR_CHARS, PROFILE_IDS, type SubagentModelOverride } from "../profiles/model.ts";
 import { MAX_OUTCOME_DIFFSTAT_FILES, type SubagentReportArchive, type SubagentRunView } from "../run/model.ts";
 import { MAX_OUTCOME_FILE_PATH_CHARS, MAX_PROTOCOL_ID_CHARS, MAX_TARGET_RUNS } from "../run/limits.ts";
-import { agentMessageSenders, type AgentMessageArrivals } from "../run/message-watches.ts";
+import { agentMessageSenders, type AgentMessageArrivals } from "../messaging/watches.ts";
 import { userRunText } from "../run/warnings.ts";
 import { MAX_ERROR_CHARS, MAX_FINAL_TEXT_CHARS, MAX_NAME_CHARS, sanitizeName } from "../run/state.ts";
 import * as Details from "./details-schema.ts";

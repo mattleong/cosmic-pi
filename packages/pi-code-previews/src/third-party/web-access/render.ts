@@ -8,23 +8,35 @@ import { Text, type Component } from "@earendil-works/pi-tui";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { renderToolHeader } from "pi-cosmic-ui/tool";
 import type { CodePreviewRendererAppearance } from "../../application/renderer-contract";
-import { expandedArguments, expandedSection } from "../../preview/expanded-section";
-import { previewHeadingText } from "../../preview/heading-wrap";
-import { headingIsOwnCall, headingShowedSubject } from "../../preview/heading-coverage";
-import { compactSingleLine } from "../../preview/compact-row";
-import { previewIssuesSlot } from "../../preview/preview-issues";
-import { escapeControlChars, replaceSgrSequences } from "../../shared/terminal-text";
-import { withCodePreviewRenderers } from "../../tools/cooperative-tools";
+import {
+  expandedArguments,
+  expandedSection,
+  previewHeadingText,
+  headingShowedSubject,
+  previewIssuesSlot,
+  escapeControlChars,
+  withCodePreviewRenderers,
+  toolTitle,
+} from "pi-tool-presentation";
+import {
+  headingIsOwnCall,
+  compactSingleLine,
+  replaceSgrSequences,
+  stack,
+  hiddenWhen,
+  hostContainer,
+  hostObject,
+  hostValue,
+  ownField,
+  type HostObject,
+} from "pi-tool-presentation/rendering";
 import { getFallbackResultText } from "../../tools/data/results";
-import { stack, hiddenWhen } from "../../tools/renderers/shared/components";
 import { guardContent, plainRows, plainText } from "../../tools/native-safe-content";
 import type { PreviewContext, PreviewRenderers, RendererState } from "../../tools/renderers/shared/types";
 import { webAccessSubject } from "./evidence";
-import { toolTitle } from "../../tools/presentation";
 import { admitsWebAccessSource, isWebAccessTool, WEB_ACCESS_LABELS, WEB_ACCESS_TOOLS, type WebAccessTool } from "./identity";
 import type { ThirdPartyAdapter } from "../registry";
 import { webAccessSummary } from "./summary";
-import { hostContainer, hostObject, hostValue, ownField, type HostObject } from "../../shared/untrusted-value";
 
 export const webAccessAdapter = {
   names: WEB_ACCESS_TOOLS,

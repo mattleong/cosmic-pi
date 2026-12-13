@@ -1,7 +1,7 @@
 import { Container, Image } from "@earendil-works/pi-tui";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { getTextContent, planCompactPresentation, type CodePreviewMessagePresenter, type CompactSummary } from "pi-code-previews";
+import { getTextContent, planCompactPresentation, type CodePreviewMessagePresenter, type CompactSummary } from "pi-tool-presentation";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { imageHeadingsShowPrompt, imagePromptSubject, imageRecord, imageRecordSummary } from "./compact-summary.ts";
 import { base64ByteLength, imageMessageRevealsMore, renderImageBody, renderImageRequest, type ImageView } from "./presentation.ts";

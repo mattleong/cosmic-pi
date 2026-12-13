@@ -6,7 +6,14 @@ import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { endElide, getTextContent, type CompactIssue, type CompactSummary, type CompactSummaryProvider, type ToolCallCollapsedStyle } from "pi-code-previews";
+import {
+  endElide,
+  getTextContent,
+  type CompactIssue,
+  type CompactSummary,
+  type CompactSummaryProvider,
+  type ToolCallCollapsedStyle,
+} from "pi-tool-presentation";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { failureMessage, restatesText } from "pi-cosmic-core/message-text";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";

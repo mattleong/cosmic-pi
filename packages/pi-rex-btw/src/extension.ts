@@ -57,7 +57,8 @@ export default function rexBtw(pi: ExtensionAPI): void {
   /** Opens a side pane, asking `args` there when given; `/btw help` never reaches it. */
   const open = (args: string, ctx: ExtensionCommandContext): Promise<void> | void => {
     if (invokeHostCallback(() => ctx.mode, undefined) !== "tui") return notify(ctx, "Open Pi in an interactive terminal to use /btw", "warning");
-    if (!slot.isActive()) return notify(ctx, REX_UNAVAILABLE_MESSAGE, "error");
+    const session = slot.current();
+    if (!session) return notify(ctx, REX_UNAVAILABLE_MESSAGE, "error");
     const trimmed = Str.trim(args);
     const prompt = trimmed === "" ? undefined : trimmed;
     const problem = prompt === undefined ? undefined : promptProblem(prompt);
@@ -65,11 +66,10 @@ export default function rexBtw(pi: ExtensionAPI): void {
     const request = captureRequest(pi, ctx, prompt);
     // A pane that can't read this conversation can't answer about it, so none opens.
     if (request === undefined) return notify(ctx, unreadableParentMessage(ctx), "warning");
-    const isCurrent = slot.captureAuthority();
-    return slot.run(RexBtw.use((btw) => btw.open(request))).then(
+    return session.run(RexBtw.use((btw) => btw.open(request))).then(
       () => undefined,
       (cause: unknown) => {
-        if (isCurrent()) notify(ctx, isRexBtwError(cause) ? cause.message : "Couldn't open a BTW pane", "error");
+        session.publish(() => notify(ctx, isRexBtwError(cause) ? cause.message : "Couldn't open a BTW pane", "error"));
         return undefined;
       },
     );

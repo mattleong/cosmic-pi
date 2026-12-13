@@ -2,21 +2,18 @@ import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { stack } from "./shared/components";
+import { stack, renderDisplayPath, renderCodePreviewToolTitle, drawsExpandedHeading, hostObject } from "pi-tool-presentation/rendering";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { FullWidthDiffText } from "../../diff/full-width-text";
 import { createSnippetDiff } from "../../diff/structured";
 import { diffSummarySeparator, summarizeDiff, type DiffSummary } from "../../diff/summary";
-import { renderDisplayPath } from "../../paths/display";
 import { showingFooter } from "../../preview/format";
-import { renderHiddenPreviewExpandHint } from "../../preview/bordered-tool-call";
-import { codePreviewSettings } from "../../config/state";
-import type { CodePreviewSettings } from "../../config/schema";
+import { renderHiddenPreviewExpandHint, previewHeadingText, previewIssuesSlot } from "pi-tool-presentation";
+import { codePreviewSettings, type CodePreviewSettings } from "pi-tool-presentation/settings";
 import { captureCodePreviewSessionCapability } from "../../application/capability";
 import { getWriteDiffGuard } from "../../write/diff";
 import { getEditPreviewOperations, getPathArg, type EditPreviewOperation } from "../data/args";
 import { getEditDiff, getTextContent } from "../data/results";
-import { renderCodePreviewToolTitle } from "../presentation";
 import { cachedDeferredPreview } from "./shared/cache";
 import type { EditProposedDiff, PreviewRenderers, RendererState } from "./shared/types";
 import { previewCacheKey } from "./shared/preview-cache-key";
@@ -24,10 +21,7 @@ import { pathPreviewLanguage } from "./shared/preview-text";
 import { diffCounts, diffPreviewLineLimit, diffSkippedNote, formatDiffPreview } from "./shared/diff-preview";
 import { resultDiffPreview, unlessResultDiffShown } from "./shared/result-diff";
 import { renderPreviewError } from "./shared/result-prelude";
-import { previewHeadingText } from "../../preview/heading-wrap";
 import { countLabel } from "pi-cosmic-core/display";
-import { drawsExpandedHeading, previewIssuesSlot } from "../../preview/preview-issues";
-import { hostObject } from "../../shared/untrusted-value";
 
 const COLLAPSED_EDIT_BLOCKS = 3;
 

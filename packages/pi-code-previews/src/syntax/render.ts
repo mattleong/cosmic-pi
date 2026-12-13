@@ -2,11 +2,11 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { bundledThemesInfo } from "shiki/themes";
+import { bundledThemes, bundledThemesInfo, type BundledTheme } from "shiki/themes";
 import type { ShikiHighlighter } from "../boundary/shiki";
-import { codePreviewPerformanceConfig, codePreviewSettings } from "../config/state";
-import { expandPreviewTabs, hashString } from "../shared/helpers";
-import { escapeControlChars, escapeLineControlChars, replaceSgrSequences } from "../shared/terminal-text";
+import { codePreviewPerformanceConfig, codePreviewSettings } from "pi-tool-presentation/settings";
+import { expandPreviewTabs, hashString, escapeLineControlChars, replaceSgrSequences } from "pi-tool-presentation/rendering";
+import { escapeControlChars } from "pi-tool-presentation";
 import { isShikiLanguage, normalizePreviewLanguageAlias } from "./language";
 import { requestSyntaxInitialize, requestSyntaxLanguage, syntaxProjection, type ShikiStatus } from "./projection";
 
@@ -37,6 +37,10 @@ function rememberRender(owner: RenderCache, key: string, source: string, value: 
   }
 }
 
+function isShikiTheme(theme: string): theme is BundledTheme {
+  return Object.hasOwn(bundledThemes, theme);
+}
+
 export function renderWithShiki(code: string, lang: string | undefined, invalidate?: () => void): string[] | undefined {
   if (!lang || !codePreviewSettings.syntaxHighlighting || shouldSkipHighlight(code)) return undefined;
   const theme = codePreviewSettings.shikiTheme;
@@ -58,7 +62,7 @@ export function renderWithShiki(code: string, lang: string | undefined, invalida
     return hit.value;
   }
   if (!snapshot.loadedLanguages.includes(language)) requestSyntaxLanguage(language, invalidate);
-  if (!isShikiLanguage(language)) return undefined;
+  if (!isShikiLanguage(language) || !isShikiTheme(theme)) return undefined;
   try {
     const tokens = highlighter.codeToTokensBase(code, { lang: language, theme });
     const rendered = Arr.map(tokens, (line) => normalizeContrast(Arr.join(Arr.map(line, ansiFromToken), ""), theme));

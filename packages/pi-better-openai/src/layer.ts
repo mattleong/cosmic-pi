@@ -1,7 +1,7 @@
 import type { RetryPolicy } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Layer from "effect/Layer";
-import { CodePreviewSchedulerService } from "pi-code-previews";
+import { CodePreviewSchedulerService } from "pi-tool-presentation";
 import * as MutableRef from "effect/MutableRef";
 import { AgentDirectory } from "pi-cosmic-core/platform/agent-directory";
 import { SafeFile } from "pi-cosmic-core/platform/safe-file";

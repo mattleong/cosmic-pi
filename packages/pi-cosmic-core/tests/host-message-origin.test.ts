@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { MESSAGE_ORIGIN_TAG, originFromDetails, registerMessageOrigins, type MessageOriginSource, withOriginMarkerOf } from "../src/host-message-origin.ts";
+import { MESSAGE_ORIGIN_TAG, originFromDetails, registerMessageOrigins, type MessageOriginSource, withOriginMarkerOf } from "../src/host/message-origin.ts";
 import { extensionContextFixture } from "../src/testing/host.ts";
 import { recordingExtensionHost } from "../src/testing/extension-host.ts";
 

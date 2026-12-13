@@ -109,7 +109,7 @@ use Oxlint's AST and lexical scopes. They report without fixes because each find
   forwarding; test fakes can wait with `Effect.runPromiseExit(Effect.never, { signal })`.
 - **`no-raw-host-notify`** rejects `<expr>.ui.notify(...)` calls, including optional chains. Route
   notifications through `notifyAtHostBoundary` from pi-cosmic-core. The rule exempts the core
-  `host-session.ts` implementation; reading or replacing a `ui.notify` spy remains valid.
+  `src/host/session.ts` implementation; reading or replacing a `ui.notify` spy remains valid.
 - **`no-runtime-type-only-tests`** rejects Vitest type assertions, imported from `vitest` or
   `@effect/vitest`, inside runtime test callbacks, and direct import/declaration-spelling
   assertions against statically identified production source reads. Top-level type assertions,
@@ -117,7 +117,7 @@ use Oxlint's AST and lexical scopes. They report without fixes because each find
   file-content assertions remain valid. This is not a general test-quality classifier or
   source-architecture scanner.
 - **`require-code-preview-shell`** requires every `<host>.registerTool(definition)` call to receive
-  a definition produced by `withCodePreviewShell` from `pi-code-previews` or by the `shell` of
+  a definition produced by `withCodePreviewShell` from `pi-tool-presentation` or by the `shell` of
   `registerCodePreviewReplay`. It accepts direct calls, `const` aliases, a parameter that defaults
   to or is typed as `typeof withCodePreviewShell`, a same-file helper that returns a wrapped
   definition, and an object that spreads one when no later spread or renderer field overrides it.

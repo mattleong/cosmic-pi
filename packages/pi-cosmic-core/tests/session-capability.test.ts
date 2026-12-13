@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { makeSessionCapabilityProtocol, querySessionCapability } from "../src/session-capability.ts";
+import { makeSessionCapabilityProtocol, querySessionCapability } from "../src/host/session-capability.ts";
 
 const protocol = makeSessionCapabilityProtocol({ version: 1, maxSessionIdChars: 8 });
 const hostile = new Proxy(

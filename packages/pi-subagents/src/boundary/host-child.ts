@@ -8,14 +8,14 @@ import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
 import { Type } from "typebox";
 import { toolArgumentPreparer } from "pi-cosmic-core/tool-arguments";
-import * as Preview from "pi-code-previews";
+import * as Preview from "pi-tool-presentation";
 import { bestEffortHostBootstrap } from "pi-cosmic-core/runtime/host-bootstrap";
 import { captureSessionHost, invokeBestEffort, invokeHostCallback, isProjectTrusted } from "pi-cosmic-core/host-session";
 import { isSubagentChildProcess } from "pi-cosmic-core/host-environment";
 import { synchronousRandomUuid } from "pi-cosmic-core/platform/native-crypto";
 import { decodeQuestionnaireRequest, QuestionnaireOutcomeSchema } from "pi-ask-user/protocol";
 import { makePiManagedRuntime } from "pi-cosmic-core/runtime";
-import { makePiSessionRuntimeSlot } from "pi-cosmic-core/runtime/session-runtime";
+import { makePiSessionRuntimeSlot, type PiSessionHandle } from "pi-cosmic-core/runtime/session-runtime";
 import { safeTextPrefix } from "pi-cosmic-core/text";
 import { registerSubagentMessageOrigins, registerSubagentMessageRenderers } from "../application/messages.ts";
 import type { LocalPiContact, LocalPiParentControl } from "../backend/local-pi-protocol.ts";
@@ -76,6 +76,8 @@ const encodeQuestionnaireOutcome = Schema.encodeSync(QuestionnaireOutcomeSchema)
 
 const parentContactUnavailable = () => new Error("Parent contact is unavailable for this session.");
 
+type ChildSession = PiSessionHandle<Preview.CodePreviewSchedulerService, never>;
+
 interface ChildSessionInput {
   readonly sessionId: string | undefined;
   detachPaneAsks?: (() => void) | undefined;
@@ -83,7 +85,7 @@ interface ChildSessionInput {
   readonly projectTrusted: boolean;
   readonly isIdle: () => boolean;
   readonly captureParentContext: () => SubagentParentContext;
-  token: number | undefined;
+  session?: ChildSession | undefined;
 }
 
 export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: SubagentChildBridgeBoundaries = LIVE_CHILD_BRIDGE_BOUNDARIES): void {
@@ -115,7 +117,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
   const deactivate = (input: ChildSessionInput | undefined): void => {
     receipts.deactivate();
     if (input) {
-      input.token = undefined;
+      input.session = undefined;
       input.detachPaneAsks?.();
       input.detachPaneAsks = undefined;
     }
@@ -125,14 +127,15 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
     rejectPending();
   };
   const isSessionCurrent = (input: ChildSessionInput): boolean => currentSession === input;
-  const forkContact = (input: ChildSessionInput, contact: LocalPiContact): void => {
-    if (isSessionCurrent(input)) slot.fork(ipc.sendContact(contact).pipe(Effect.ignore));
+  const forkContact = (session: ChildSession, contact: LocalPiContact): void => {
+    session.fork(ipc.sendContact(contact).pipe(Effect.ignore));
   };
 
   const onControl = (input: ChildSessionInput, message: LocalPiParentControl): void => {
-    if (!isSessionCurrent(input)) return;
+    const { session } = input;
+    if (!session?.isCurrent()) return;
     const ack = (type: "proxy_notification_ack" | "parent_reply_ack", requestId: string, ok: boolean) =>
-      forkContact(input, { channel: "pi-subagents", type, requestId, ok });
+      forkContact(session, { channel: "pi-subagents", type, requestId, ok });
     if (message.type === "proxy_response") {
       const result = message.ok ? decodeSubagentProxyResult(message.payloadJson) : undefined;
       pendingProxy.settle(message.requestId, result ? Effect.succeed(result) : Effect.fail(proxyFailure(message.ok ? "{}" : message.payloadJson)));
@@ -145,7 +148,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       return ack("proxy_notification_ack", message.requestId, ok);
     }
     if (message.type === "turn_input_barrier")
-      return forkContact(input, { channel: "pi-subagents", type: "turn_input_barrier_ack", requestId: message.requestId });
+      return forkContact(session, { channel: "pi-subagents", type: "turn_input_barrier_ack", requestId: message.requestId });
     if (message.type === "parent_reply") return ack("parent_reply_ack", message.ackId, pending.settle(message.requestId, Effect.succeed(message.message)));
     if (message.type === "peer_notice")
       invokeBestEffort(() =>
@@ -156,13 +159,13 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       );
   };
 
-  const activate = (input: ChildSessionInput, token: number, scheduler: Preview.CodePreviewSchedulerServiceContract): void => {
-    if (!isSessionCurrent(input) || !slot.isCurrent(token)) return;
-    input.token = token;
-    const current = () => isSessionCurrent(input) && input.token === token && slot.isCurrent(token);
-    const scheduleAnimation: Preview.CompactAnimationScheduler = (interval, tick) => (current() ? scheduler.schedule(interval, tick) : undefined);
+  const activate = (input: ChildSessionInput, session: ChildSession, scheduler: Preview.CodePreviewSchedulerServiceContract): void => {
+    input.session = session;
+    const { isCurrent: current, run } = session;
+    const scheduleAnimation: Preview.CompactAnimationScheduler = (interval, tick) =>
+      current() ? scheduler.schedule(interval, () => session.publish(tick)) : undefined;
     const cancel = (type: "proxy_cancel" | "contact_cancel", requestId: string) => () => {
-      if (current()) forkContact(input, { channel: "pi-subagents", type, requestId });
+      forkContact(session, { channel: "pi-subagents", type, requestId });
     };
     const proxyCall = (params: AgentToolInput | SubagentToolInput, signal?: AbortSignal, onInterruption?: () => void, backstop?: ProxyWaitBackstop) => {
       const encoded = encodeSubagentProxyInput(params);
@@ -176,7 +179,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
         cancel("proxy_cancel", requestId),
       );
       const guarded = observeAwaitInterruption(withProxyWaitBackstop(reply, backstop), onInterruption);
-      return slot.run(guarded, signal).then((result) => {
+      return run(guarded, signal).then((result) => {
         if (!current()) throw new Error("Subagent proxy is unavailable for this session.");
         if (
           result.structuredContent !== undefined &&
@@ -196,7 +199,10 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       if (!questionnaire || !sessionId || !current()) return Promise.resolve(undefined);
       // The root asks here on the main agent's behalf; each ask is its own owner.
       const asker = { runId: "root", assignmentEpoch: 0, requestId: synchronousRandomUuid() };
-      return slot.run(askSessionQuestionnaire(pi.events, sessionId, questionnaire, asker, shown, signal)).then(encodeQuestionnaireOutcome, () => undefined);
+      return run(askSessionQuestionnaire(pi.events, sessionId, questionnaire, asker, () => session.publish(shown), signal)).then(
+        (outcome) => (current() ? encodeQuestionnaireOutcome(outcome) : undefined),
+        () => undefined,
+      );
     };
     try {
       input.detachPaneAsks = boundaries.paneAsks?.listen(presentInPane);
@@ -246,7 +252,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
                     .await(requestId, send, cancel("contact_cancel", requestId), false)
                     .pipe(Effect.map((reply) => `${PARENT_REPLY_PREFIX}${clipToolReply(reply)}`))
                 : send.pipe(Effect.as(`Parent received ${params.kind}.`));
-              return slot.run(delivery, signal).then(
+              return run(delivery, signal).then(
                 (text) => {
                   if (!current()) throw parentContactUnavailable();
                   return { content: [{ type: "text" as const, text }], details: {} };
@@ -266,8 +272,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       if (!current()) throw new Error("Stale child activation.");
       pi.setActiveTools([...new Set([...pi.getActiveTools(), ...activatedToolNames])]);
     } catch {
-      deactivate(input);
-      if (slot.isCurrent(token)) slot.shutdown().catch(() => undefined);
+      if (current()) slot.shutdown().catch(() => undefined);
     }
   };
 
@@ -313,7 +318,6 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       projectTrusted: isProjectTrusted(ctx),
       isIdle: () => ctx.isIdle(),
       captureParentContext: () => capturePiParentContext(pi, ctx),
-      token: undefined,
     };
     currentSession = input;
     return slot.start(input, captured.signal).then(() => undefined);

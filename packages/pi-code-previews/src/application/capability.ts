@@ -1,11 +1,12 @@
+import { setSettingsRunner } from "pi-tool-presentation/settings";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Layer from "effect/Layer";
 import { type nodeFilePlatformLayer } from "pi-cosmic-core";
-import type { CodePreviewSettingsService } from "../config/service";
+import type { CodePreviewSettingsService } from "pi-tool-presentation/settings";
 import type { CodePreviewSyntaxService } from "../syntax/service";
 import type { CodePreviewWriteService } from "../write/service";
-import type { CodePreviewSchedulerServiceContract } from "./scheduler";
+import type { CodePreviewSchedulerServiceContract } from "pi-tool-presentation";
 
 type SessionRequirements = CodePreviewSettingsService | CodePreviewSyntaxService | CodePreviewWriteService | Layer.Success<typeof nodeFilePlatformLayer>;
 
@@ -22,10 +23,11 @@ let activeCapability: CodePreviewSessionCapability | undefined;
 
 export function installCodePreviewSessionCapability(capability: CodePreviewSessionCapability | undefined): void {
   activeCapability = capability;
+  setSettingsRunner(capability?.run);
 }
 
 export function clearCodePreviewSessionCapability(expected?: CodePreviewSessionCapability): void {
-  if (!expected || activeCapability === expected) activeCapability = undefined;
+  if (!expected || activeCapability === expected) installCodePreviewSessionCapability(undefined);
 }
 
 export function captureCodePreviewSessionCapability(): CodePreviewSessionCapability | undefined {

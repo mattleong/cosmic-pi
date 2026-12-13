@@ -1,5 +1,5 @@
 import type { SourceInfo } from "@earendil-works/pi-coding-agent";
-import { ALL_CODE_PREVIEW_TOOLS, type CodePreviewToolName } from "./names";
+import { ALL_CODE_PREVIEW_TOOLS, type CodePreviewToolName } from "pi-tool-presentation/settings";
 
 export type CodePreviewToolStatus =
   | { state: "pending" }

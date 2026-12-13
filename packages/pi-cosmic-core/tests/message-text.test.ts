@@ -1,7 +1,7 @@
 import { expect, test } from "@effect/vitest";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { contentText, failureMessage, firstLineMessage, MESSAGE_TEXT_LIMIT } from "../src/message-text.ts";
+import { contentText, failureMessage, firstLineMessage, MESSAGE_TEXT_LIMIT } from "../src/host/message-text.ts";
 
 test("content text keeps string content and joins only well-formed text parts", () => {
   expect(contentText("  as written\n")).toBe("  as written\n");

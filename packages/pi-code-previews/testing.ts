@@ -10,6 +10,7 @@ export {
   renderContextFixture,
   withPresentationSettings,
   type ToolPresentationHarness,
-} from "./src/testing/tool-presentation";
-export { issueMessageStyleProblems } from "./src/testing/issue-messages";
-export { expansionOffers, expansionTag } from "./src/testing/expansion-offers";
+  issueMessageStyleProblems,
+  expansionOffers,
+  expansionTag,
+} from "pi-tool-presentation/testing";

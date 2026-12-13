@@ -1,7 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { sanitizeDiagnosticContent, sanitizeTerminalLine } from "pi-cosmic-core/security";
-import type { SubagentCompletionNotification } from "../boundary/host-notifier.ts";
+import type { SubagentCompletionNotification } from "../completions/protocol.ts";
 import type { SubagentNextCandidate, SubagentReportArchive, SubagentWorkspaceOutcome } from "../run/model.ts";
 import { workspaceOutcomeLabel } from "../tools/format.ts";
 import { isTextFragment, joinFacts } from "../tools/text-fragments.ts";

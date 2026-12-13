@@ -1,10 +1,10 @@
 import * as Arr from "effect/Array";
-import { compactIssueSeverity, type CompactIssue, type CompactSummary, type CompactSummaryProvider } from "pi-code-previews";
+import { compactIssueSeverity, type CompactIssue, type CompactSummary, type CompactSummaryProvider } from "pi-tool-presentation";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { countLabel } from "pi-cosmic-core/display";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
-import { MAIN_AGENT_ID } from "../run/agent-messaging.ts";
+import { MAIN_AGENT_ID } from "../messaging/policy.ts";
 import { AGENT_TOOL_NAME, type AgentToolName } from "../run/tool-policy.ts";
 import { displayName } from "../ui/notice-details.ts";
 import { agentFailureIssues } from "./compact-action-failures.ts";

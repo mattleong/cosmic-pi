@@ -1,10 +1,9 @@
 import * as Str from "effect/String";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
-import { errorIssue, infoIssue, type CompactIssue } from "./compact-issues";
-import { exitIssueMessage, exitStatusMeaning, outputFailureLine } from "./process-failure";
+import { errorIssue, infoIssue } from "pi-tool-presentation/rendering";
+import { type CompactIssue, exitIssueMessage, exitStatusMeaning, outputFailureLine, escapeControlChars } from "pi-tool-presentation";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
-import { escapeControlChars } from "../shared/terminal-text";
 import { hasOutputSaveFailure, hasRetainedOutput, outputSaveFailedIssue } from "./builtin-issues";
 
 const EXITED = /^Command exited with code -?\d+$/u;

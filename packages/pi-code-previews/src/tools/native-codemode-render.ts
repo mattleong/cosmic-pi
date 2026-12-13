@@ -5,23 +5,22 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import { renderToolHeader, toolRunningLine } from "pi-cosmic-ui/tool";
 import { clipToWidth } from "pi-cosmic-ui/manager";
-import { hostContainer } from "../shared/untrusted-value";
-import { codePreviewSettings } from "../config/state";
-import { expandedLines, expandedSection } from "../preview/expanded-section";
-import { expandedText } from "../preview/expanded-body";
-import { previewHeadingText } from "../preview/heading-wrap";
-import { renderCompactChildren } from "../preview/compact-children";
-import { previewIssuesSlot } from "../preview/preview-issues";
-import { lastDraw } from "../preview/last-draw";
-import { getCodePreviewAnimationFrame } from "../preview/tool-timing";
-import { hiddenPreviewExpandHintForShell, renderHiddenPreviewExpandHint } from "../preview/bordered-tool-call";
+import { hostContainer, expandedLines, lastDraw, getCodePreviewAnimationFrame, previewBodiesShowContent, stack } from "pi-tool-presentation/rendering";
+import { codePreviewSettings } from "pi-tool-presentation/settings";
+import {
+  expandedSection,
+  expandedText,
+  previewHeadingText,
+  renderCompactChildren,
+  previewIssuesSlot,
+  hiddenPreviewExpandHintForShell,
+  renderHiddenPreviewExpandHint,
+  escapeControlChars,
+  toolTitle,
+} from "pi-tool-presentation";
 import { renderNativeCodemodeProgram } from "./native-codemode-source";
-import { escapeControlChars } from "../shared/terminal-text";
 import type { CodePreviewRendererAppearance } from "../application/renderer-contract";
-import { previewBodiesShowContent } from "../preview/expand-affordance";
-import { toolTitle } from "./presentation";
 import { nativeRenderers } from "./native-renderers";
-import { stack } from "./renderers/shared/components";
 import { getFallbackResultText, getTextContent } from "./data/results";
 import type { PreviewContext, RendererState } from "./renderers/shared/types";
 import { nativeCodemodeChildren, nativeCodemodeHeader, nativeCodemodeSummary } from "./native-codemode-summary";

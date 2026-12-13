@@ -1,5 +1,5 @@
 import type { ExtensionFactory, ToolDefinition, ToolInfo } from "@earendil-works/pi-coding-agent";
-import { animationSchedulerProbe } from "../../src/testing/tool-presentation";
+import { animationSchedulerProbe } from "pi-tool-presentation/testing";
 import { createNativeMcpRenderers } from "../../src/tools/native-mcp-render";
 
 /** The header Pi puts before native output it truncated. */

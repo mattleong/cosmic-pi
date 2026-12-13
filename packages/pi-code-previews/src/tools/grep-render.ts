@@ -3,9 +3,8 @@ import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import { expandPreviewTabs, isToolOutputNoticeLine } from "../shared/helpers";
-import { ownField, type HostObject } from "../shared/untrusted-value";
-import { escapeControlChars, injectVisibleRanges } from "../shared/terminal-text";
+import { expandPreviewTabs, isToolOutputNoticeLine, ownField, type HostObject, injectVisibleRanges } from "pi-tool-presentation/rendering";
+import { escapeControlChars } from "pi-tool-presentation";
 import { renderHighlightedText } from "../syntax/render";
 import { pathPreviewLanguage } from "./renderers/shared/preview-text";
 
@@ -62,11 +61,7 @@ function renderGrepParsedLine(
   const code = expandPreviewTabs(parsed.code);
   const match = parsed.kind === "match";
   let highlighted = renderHighlightedText(code, lang, theme, invalidate)[0] ?? theme.fg("toolOutput", code);
-  const matchRanges =
-    match && search
-      ? // @effect-diagnostics-next-line preferEffectString:off -- Str.matchAll types matches as RegExpMatchArray, dropping the guaranteed index.
-        Array.from(code.matchAll(search), (found): [number, number] => [found.index, found.index + found[0].length])
-      : [];
+  const matchRanges = match && search ? Array.from(code.matchAll(search), (found): [number, number] => [found.index, found.index + found[0].length]) : [];
   if (matchRanges.length > 0)
     highlighted = injectVisibleRanges(highlighted, matchRanges, {
       open: "\x1b[48;2;90;74;28m",

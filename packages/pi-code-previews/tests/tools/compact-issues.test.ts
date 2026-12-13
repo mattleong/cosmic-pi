@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { compactIssueSeverity, mergeCompactIssues, type CompactIssue } from "../../src/tools/compact-issues";
-import { issueMessageStyleProblems } from "../../src/testing/issue-messages";
-import { compactStatus, resolveCompactSummary, type CompactSummary } from "../../src/tools/compact-summary";
+import { compactIssueSeverity, mergeCompactIssues, type CompactIssue, compactStatus, resolveCompactSummary, type CompactSummary } from "pi-tool-presentation";
+import { issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import * as Str from "effect/String";
 
 const issue = (overrides: Partial<CompactIssue> = {}): CompactIssue => ({

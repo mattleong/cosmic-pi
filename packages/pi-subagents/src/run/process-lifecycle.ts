@@ -17,8 +17,11 @@ export function processControlOperations(withLock: WithRunLock) {
   const runControl = Effect.fn("SubagentProcessLifecycle.runControl")(function* <A>(
     record: RunRecord,
     use: (handle: BackendHandle) => Effect.Effect<A, SubagentError>,
+    attemptToken?: string,
   ): Effect.fn.Return<A, SubagentError> {
     const transport = yield* locked.gen(function* () {
+      if (attemptToken !== undefined && (record.assignment.attemptToken !== attemptToken || record.assignment.phase !== "issuing"))
+        return yield* invalidRequest("start_cancelled", `Subagent ${record.view.id} changed assignment before its prompt could be sent.`);
       const process = record.process;
       if (!process || isInactiveRunRecord(record) || isCleanupOwed(record))
         return yield* SubagentProcessError.make({ operation: "control", message: `Subagent ${record.view.id} has no active backend handle.` });
@@ -29,8 +32,8 @@ export function processControlOperations(withLock: WithRunLock) {
 
   return {
     initialize: (record: RunRecord) => runControl(record, (process) => process.controls.initialize),
-    startPrompt: (record: RunRecord, message: string, assignmentEpoch: number) =>
-      runControl(record, (process) => process.controls.start(message, assignmentEpoch)),
+    startPrompt: (record: RunRecord, message: string, attemptToken: string) =>
+      runControl(record, (process) => process.controls.start(message, record.assignment.epoch), attemptToken),
     steer: (record: RunRecord, message: string) => runControl(record, (process) => process.controls.steer(message)),
     interrupt: (record: RunRecord) => runControl(record, (process) => process.controls.interrupt),
   };
@@ -38,7 +41,7 @@ export function processControlOperations(withLock: WithRunLock) {
 
 export type RunProcessControls = ReturnType<typeof processControlOperations>;
 
-interface RunProcessInitializerDependencies extends Pick<RunContext, "ownerScope" | "withLock" | "publish"> {
+interface RunProcessInitializerDependencies extends Pick<RunContext, "ownerScope" | "withLock" | "commitView"> {
   readonly initialize: RunProcessControls["initialize"];
   readonly handleBackendEvent: RunEventHandler;
   readonly prepareBackendSpawn: WriterPreparation;
@@ -47,44 +50,52 @@ interface RunProcessInitializerDependencies extends Pick<RunContext, "ownerScope
   readonly failRun: RunSettlement["failRun"];
 }
 
-export function processInitializer(dependencies: RunProcessInitializerDependencies) {
-  const { ownerScope, withLock, publish, initialize, handleBackendEvent, prepareBackendSpawn, markCleanupPending, closeExitedScope, failRun } = dependencies;
-  const locked = runLock(withLock);
+// Keep the spawn claim until attachment is published. A concurrent close waits on
+// this claim, but the driver's spawn runs outside the registry lock.
+const spawnProcess = (record: RunRecord, scope: Scope.Closeable, withLock: WithRunLock, commitView: RunContext["commitView"]) =>
+  Effect.suspend(() => {
+    const locked = runLock(withLock);
+    const attempt = { scope, settled: Deferred.makeUnsafe<void>() };
+    let claimed = false;
+    return Effect.gen(function* () {
+      const request = yield* locked.sync(() => {
+        if (record.scope !== scope || record.cleanupState.phase !== "idle" || isStopClaimedRunRecord(record) || record.backendSpawnAttempt) return undefined;
+        record.backendSpawnAttempt = attempt;
+        claimed = true;
+        return record.launch;
+      });
+      if (!request) return yield* invalidRequest("start_cancelled", `Subagent ${record.view.id} was stopped before backend spawn.`);
+      const process = yield* record.driver.spawn(request).pipe(Effect.provideService(Scope.Scope, scope));
+      const attached = yield* commitView(record, () => {
+        if (record.scope !== scope || record.backendSpawnAttempt !== attempt || record.cleanupState.phase !== "idle" || isStopClaimedRunRecord(record))
+          return false;
+        record.process = process;
+        record.view = { ...record.view, ...(process.pid !== undefined && { pid: process.pid }) };
+        return true;
+      });
+      if (!attached) return yield* invalidRequest("start_cancelled", `Subagent ${record.view.id} was stopped during startup.`);
+      return process;
+    }).pipe(
+      Effect.ensuring(
+        Effect.suspend(() =>
+          claimed
+            ? locked.sync(() => {
+                if (record.backendSpawnAttempt === attempt) record.backendSpawnAttempt = undefined;
+                Deferred.doneUnsafe(attempt.settled, Effect.void);
+              })
+            : Effect.void,
+        ),
+      ),
+    );
+  });
 
+export function processInitializer(dependencies: RunProcessInitializerDependencies) {
+  const { ownerScope, withLock, commitView, initialize, handleBackendEvent, prepareBackendSpawn, markCleanupPending, closeExitedScope, failRun } = dependencies;
   const installProcess = (record: RunRecord) => {
     const scope = record.scope;
     return Effect.gen(function* () {
       yield* prepareBackendSpawn(record);
-      const spawnSettled = yield* Deferred.make<void>();
-      let spawnClaimed = false;
-      const process = yield* Effect.gen(function* () {
-        yield* locked.sync(() => {
-          if (record.scope !== scope || record.closingScope === scope || isStopClaimedRunRecord(record) || record.backendSpawnAttempt !== undefined) return;
-          record.backendSpawnAttempt = { scope, settled: spawnSettled };
-          spawnClaimed = true;
-        });
-        if (!spawnClaimed) return yield* invalidRequest("start_cancelled", `Subagent ${record.view.id} was stopped before backend spawn.`);
-        return yield* record.driver.spawn(record.launch).pipe(Effect.provideService(Scope.Scope, scope));
-      }).pipe(
-        Effect.ensuring(
-          Effect.suspend(() =>
-            spawnClaimed
-              ? locked.sync(() => {
-                  if (record.backendSpawnAttempt?.settled === spawnSettled) record.backendSpawnAttempt = undefined;
-                  Deferred.doneUnsafe(spawnSettled, Effect.void);
-                })
-              : Effect.void,
-          ),
-        ),
-      );
-      const attached = yield* locked.gen(function* () {
-        if (record.scope !== scope || isStopClaimedRunRecord(record)) return false;
-        record.process = process;
-        record.view = { ...record.view, ...(process.pid !== undefined && { pid: process.pid }) };
-        yield* publish;
-        return true;
-      });
-      if (!attached) return yield* invalidRequest("start_cancelled", `Subagent ${record.view.id} was stopped during startup.`);
+      const process = yield* spawnProcess(record, scope, withLock, commitView);
       const readCurrentProcess = Effect.sync(() => record.scope === scope && record.process === process);
       const isCurrentProcess = withLock(readCurrentProcess);
       const eventConsumer = yield* Stream.fromQueue(process.events).pipe(
@@ -108,7 +119,9 @@ export function processInitializer(dependencies: RunProcessInitializerDependenci
           isCurrentProcess.pipe(
             Effect.flatMap((isCurrent) =>
               isCurrent
-                ? markCleanupPending(record).pipe(Effect.andThen(Fiber.join(eventConsumer).pipe(Effect.andThen(handleBackendEvent(record, event, process)))))
+                ? markCleanupPending(record, scope).pipe(
+                    Effect.andThen(Fiber.join(eventConsumer).pipe(Effect.andThen(handleBackendEvent(record, event, process)))),
+                  )
                 : Effect.void,
             ),
           ),

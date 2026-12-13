@@ -1,7 +1,7 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { CodePreviewSchedulerService } from "pi-code-previews";
+import { CodePreviewSchedulerService } from "pi-tool-presentation";
 import { AgentDirectory } from "pi-cosmic-core/platform/agent-directory";
 import { nodeFilePlatformLayer } from "pi-cosmic-core/platform/node-file";
 import { LocalProcess } from "./boundary/local-process.ts";

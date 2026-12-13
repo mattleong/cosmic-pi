@@ -2,8 +2,8 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { describe, expect, it } from "vitest";
-import type { CompactSummaryProvider } from "pi-code-previews";
-import { issueMessageStyleProblems, renderContextFixture } from "pi-code-previews/testing";
+import type { CompactSummaryProvider } from "pi-tool-presentation";
+import { issueMessageStyleProblems, renderContextFixture } from "pi-tool-presentation/testing";
 import { askUserCompactSummaryFor, asyncAskUserCompactSummaryFor } from "../src/ui/compact-summary.ts";
 import { hostile } from "./support/questionnaire.ts";
 

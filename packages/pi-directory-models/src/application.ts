@@ -23,10 +23,7 @@ interface DirectoryModelSession extends DirectoryModelSessionInput {
 
 export function registerDirectoryModelsApplication(pi: ExtensionAPI, explicitPreference: boolean = captureExplicitPreferenceArgument()): void {
   const slot = makePiSessionRuntimeSlot({
-    makeRuntime: (input: DirectoryModelSession) => {
-      // Start has already advanced the epoch, so this authority retires with this runtime.
-      // Runtime disposal follows retirement asynchronously; the check keeps late warnings out.
-      const isCurrent = slot.captureAuthority();
+    makeRuntime: (input: DirectoryModelSession, isCurrent) => {
       return makePiManagedRuntime(
         pi,
         directoryModelsLayer(input, (message, level) => {
@@ -52,19 +49,19 @@ export function registerDirectoryModelsApplication(pi: ExtensionAPI, explicitPre
   });
 
   const persist = (ctx: ExtensionContext) => {
-    const isCurrent = slot.captureAuthority();
-    return slot.run(DirectoryModelPreferenceService.use((service) => service.remember)).catch(() => {
-      if (isCurrent()) warn(ctx, storeWriteWarning(nodePath.join(getAgentDir(), STORE_DIRECTORY), ctx.cwd));
+    const session = slot.current();
+    return session?.run(DirectoryModelPreferenceService.use((service) => service.remember)).catch(() => {
+      session.publish(() => warn(ctx, storeWriteWarning(nodePath.join(getAgentDir(), STORE_DIRECTORY), ctx.cwd)));
     });
   };
 
   pi.on("model_select", (event, ctx) => {
-    if (!slot.isActive() || event.source === "restore" || !captureSelectedModel(event.model)) return undefined;
+    if (event.source === "restore" || !captureSelectedModel(event.model)) return undefined;
     return persist(ctx);
   });
 
   pi.on("thinking_level_select", (event, ctx) => {
-    if (!slot.isActive() || !decodeThinkingLevel(event.level)) return undefined;
+    if (!decodeThinkingLevel(event.level)) return undefined;
     return persist(ctx);
   });
 

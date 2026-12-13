@@ -25,7 +25,6 @@ const definitionName = (reference: string): string | undefined => {
 };
 
 const checkReferences = (node: JsonSchema.JsonSchema | ReadonlyArray<unknown>, path: string, definitions: JsonSchema.Definitions): void => {
-  // @effect-diagnostics-next-line preferEffectRecord:off -- node may be an array; Rec.toEntries takes only records
   for (const [key, value] of Object.entries(node)) {
     const at = `${path}/${Fn.pipe(key, Str.replaceAll("~", "~0"), Str.replaceAll("/", "~1"))}`;
     if (key === "$ref" && Predicate.isString(value)) {

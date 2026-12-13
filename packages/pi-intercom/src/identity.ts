@@ -2,7 +2,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
-import { endElide } from "pi-code-previews";
+import { endElide } from "pi-tool-presentation";
 import { clipText } from "pi-cosmic-core/display";
 import { nodeDisplayHomeDirectory } from "pi-cosmic-core/platform/node-builtins";
 import { abbreviateHomePath } from "pi-cosmic-core/platform/paths";

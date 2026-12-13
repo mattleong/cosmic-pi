@@ -8,7 +8,7 @@ import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import type { RunRecord } from "../../src/run/internal.ts";
-import { notificationHandoff } from "../../src/run/notification-handoff.ts";
+import { notificationHandoff } from "../../src/completions/handoff.ts";
 import { view } from "../fixtures/run-view.ts";
 import { backendHandleFixture, runRecordFixture } from "./fixtures/run-context.ts";
 import {

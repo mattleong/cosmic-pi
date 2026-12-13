@@ -1,9 +1,9 @@
-import { applyPresentationSettings, captureRegistrations } from "pi-code-previews/testing";
+import { applyPresentationSettings, captureRegistrations } from "pi-tool-presentation/testing";
 import { keybindingHintsFixture, extensionApiFixture, plainTheme } from "pi-cosmic-core/testing";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test, vi } from "vitest";
 import { registerSubagentMessageRenderers, renderSubagentMessage } from "../src/application/messages.ts";
-import { hostNotifier } from "../src/boundary/host-notifier.ts";
+import { hostNotifier } from "../src/completions/host.ts";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "vitest";
 import { applyPresentationSettings, issueMessageStyleProblems, renderContextFixture } from "../../testing";
 import { nativeToolSearchReceipt, nativeToolSearchSubject, nativeToolSearchSummary } from "../../src/tools/native-tool-search-summary";
-import { hostContainer } from "../../src/shared/untrusted-value";
+import { hostContainer } from "pi-tool-presentation/rendering";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isProjectTrusted } from "../src/host-session.ts";
+import { isProjectTrusted } from "../src/host/session.ts";
 
 describe("project trust capture", () => {
   it("requires an explicit callback returning literal true", () => {

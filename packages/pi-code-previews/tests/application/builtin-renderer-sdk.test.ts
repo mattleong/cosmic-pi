@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { hostObject, ownField } from "../../src/shared/untrusted-value";
+import { hostObject, ownField } from "pi-tool-presentation/rendering";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { createToolPresentationHarness } from "../../testing";
-import { CORE_CODE_PREVIEW_TOOLS } from "../../src/tools/names";
+import { CORE_CODE_PREVIEW_TOOLS } from "pi-tool-presentation/settings";
 import { registerWritePreviewTool } from "../../src/tools/renderers/registration";
 import { step } from "../support/effect-test";
 import { codePreviewsUnderTest, offlineModels, scopedSession } from "../support/sdk-session";

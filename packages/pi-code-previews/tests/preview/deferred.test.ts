@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import { macrotask, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { afterEach, test } from "vitest";
 import { clearCodePreviewSessionCapability, captureCodePreviewSessionCapability, installCodePreviewSessionCapability } from "../../src/application/capability";
-import { CodePreviewSchedulerService } from "../../src/application/scheduler";
+import { CodePreviewSchedulerService } from "pi-tool-presentation";
 import { plainTheme } from "../support/render";
 import { inertCapability } from "../support/renderer-host";
 import { cachedDeferredPreview, cachedPreview } from "../../src/tools/renderers/shared/cache";

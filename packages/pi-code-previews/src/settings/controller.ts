@@ -16,10 +16,16 @@ import {
 } from "pi-cosmic-ui/boundary/host-settings-command";
 import { OwnedSurfaceOutcome } from "pi-cosmic-ui/boundary/host-surface";
 import { captureCodePreviewSessionCapability, hasCodePreviewSessionCapability, rejectInactiveCodePreviewSession } from "../application/capability";
-import { CODE_PREVIEW_SETTING_KEYS, type CodePreviewSettings } from "../config/schema";
-import { codePreviewSettings } from "../config/state";
-import { formatSettingsSaveError, getSettingsPath, type LoadSettingsOptions } from "../config/store";
-import { formatSettingValue, updateSetting } from "../config/values";
+import {
+  CODE_PREVIEW_SETTING_KEYS,
+  type CodePreviewSettings,
+  codePreviewSettings,
+  formatSettingsSaveError,
+  getSettingsPath,
+  type LoadSettingsOptions,
+  formatSettingValue,
+  updateSetting,
+} from "pi-tool-presentation/settings";
 import { SETTING_ITEM_DEFINITIONS, type SettingItemDefinition } from "./ui/registry";
 
 const SCRIPTED_SETTINGS = Arr.flatMap(CODE_PREVIEW_SETTING_KEYS, (id) => {

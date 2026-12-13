@@ -1,5 +1,5 @@
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { getTextContent } from "pi-code-previews";
+import { getTextContent } from "pi-tool-presentation";
 import * as Effect from "effect/Effect";
 import { assert, describe, expect, it } from "vitest";
 import { effectTest } from "../support/effect-test.ts";

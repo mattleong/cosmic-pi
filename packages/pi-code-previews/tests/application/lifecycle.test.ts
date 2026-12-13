@@ -18,9 +18,7 @@ import {
 import { afterEach } from "vitest";
 import { captureCodePreviewSessionCapability, clearCodePreviewSessionCapability, hasCodePreviewSessionCapability } from "../../src/application/capability";
 import { codePreviewsWithDependencies, type CodePreviewExtensionDependencies } from "../../src/application/lifecycle";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import type { CodePreviewSettings } from "../../src/config/schema";
-import { setCodePreviewSettings, setCodePreviewSettingsProblems } from "../../src/config/state";
+import { defaultCodePreviewSettings, type CodePreviewSettings, setCodePreviewSettings, setCodePreviewSettingsProblems } from "pi-tool-presentation/settings";
 import { codePreviewApplicationLayer } from "../../src/layer";
 import { getShikiStatus, renderWithShiki } from "../../src/syntax/render";
 import { registerWritePreviewTool } from "../../src/tools/renderers/registration";

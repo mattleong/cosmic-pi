@@ -17,7 +17,7 @@ import { MAX_PROFILE_MODEL_SELECTOR_CHARS, PROFILE_CANDIDATE_EFFORTS, PROFILE_ID
 import { disallowedLaunchOverrideMessage, firstDisallowedLaunchOverride } from "../run/launch-validation.ts";
 import { MAX_LIFECYCLE_TARGET_RUNS, MAX_PARENT_MESSAGE_CHARS, MAX_PROTOCOL_ID_CHARS, MAX_START_BATCH, MAX_TARGET_RUNS } from "../run/limits.ts";
 import { MAX_NAME_CHARS, MAX_TASK_CHARS } from "../run/state.ts";
-import { MAIN_AGENT_ID, MAX_AGENT_TARGETS, MAX_RESUME_MESSAGE_CHARS } from "../run/agent-messaging.ts";
+import { MAIN_AGENT_ID, MAX_AGENT_TARGETS, MAX_RESUME_MESSAGE_CHARS } from "../messaging/policy.ts";
 import { AGENT_TOOL_NAME, SUBAGENT_TOOL_NAME, type AgentToolName, type SubagentToolName } from "../run/tool-policy.ts";
 import { formatCount } from "pi-cosmic-core/display";
 import { findOrUndefined } from "pi-cosmic-core/array";

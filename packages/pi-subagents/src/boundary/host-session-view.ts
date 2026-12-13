@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
-import { lookupToolRenderers } from "pi-code-previews";
+import { lookupToolRenderers } from "pi-tool-presentation";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { hasCustomSurface, openOwnedSurface } from "pi-cosmic-ui/boundary/host-surface";

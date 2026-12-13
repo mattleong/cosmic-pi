@@ -2,13 +2,11 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
-import { stack } from "./shared/components";
-import { renderDisplayPath } from "../../paths/display";
-import { codePreviewSettings } from "../../config/state";
-import { escapeControlChars } from "../../shared/terminal-text";
+import { stack, renderDisplayPath, renderCodePreviewToolTitle, hostObject } from "pi-tool-presentation/rendering";
+import { codePreviewSettings } from "pi-tool-presentation/settings";
+import { escapeControlChars, previewHeadingText, renderHiddenPreviewExpandHint } from "pi-tool-presentation";
 import { getPathArg, getReadLineRange } from "../data/args";
 import { getTextContent } from "../data/results";
-import { renderCodePreviewToolTitle } from "../presentation";
 import { captureCodePreviewSessionCapability } from "../../application/capability";
 import { cachedDeferredPreview } from "./shared/cache";
 import { previewCacheKey } from "./shared/preview-cache-key";
@@ -16,9 +14,6 @@ import { pathPreviewLanguage, renderContentPreview } from "./shared/preview-text
 import { readResultBody } from "./shared/read-result";
 import { renderResultPrelude } from "./shared/result-prelude";
 import type { PreviewContext, PreviewRenderers } from "./shared/types";
-import { previewHeadingText } from "../../preview/heading-wrap";
-import { renderHiddenPreviewExpandHint } from "../../preview/bordered-tool-call";
-import { hostObject } from "../../shared/untrusted-value";
 
 export function readPreviewRenderers(cwd: string): PreviewRenderers {
   return {

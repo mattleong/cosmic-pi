@@ -5,7 +5,7 @@ import * as Fn from "effect/Function";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import * as Preview from "pi-code-previews";
+import * as Preview from "pi-tool-presentation";
 import { failureMessage, restatesText } from "pi-cosmic-core/message-text";
 import { stripTerminalControls } from "pi-cosmic-core/security";
 import { clipToWidth, INLINE_SEPARATOR, SUITE_STATUS_GLYPHS } from "pi-cosmic-ui/manager";

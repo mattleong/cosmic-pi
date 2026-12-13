@@ -1,7 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
-import { withCodePreviewShell, type CompactAnimationScheduler } from "pi-code-previews";
+import { withCodePreviewShell, type CompactAnimationScheduler } from "pi-tool-presentation";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { toPiToolOutputSchema } from "pi-cosmic-core/schema/tool-output";
 import { checkToolArguments } from "pi-cosmic-core/tool-arguments";

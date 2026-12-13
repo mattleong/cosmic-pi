@@ -7,8 +7,8 @@ export {
   type ForwardedAbortSignal,
   type PiManagedRuntime,
 } from "./src/runtime/runtime.ts";
-export { bestEffortHostBootstrap } from "./src/runtime/host-bootstrap.ts";
-export { makePiSessionRuntimeSlot, PiSessionRuntimeError, type PiSessionRuntimeSlot } from "./src/runtime/session-runtime.ts";
+export { bestEffortHostBootstrap } from "./src/host/bootstrap.ts";
+export { makePiSessionRuntimeSlot, PiSessionRuntimeError, type PiSessionHandle, type PiSessionRuntimeSlot } from "./src/runtime/session-runtime.ts";
 export { notifyListeners } from "./src/coordination/listeners.ts";
 export { createSubscriptionRefresh, recoverRefreshFailure } from "./src/coordination/subscription-refresh.ts";
 export type { RefreshRequest } from "./src/coordination/refresh-coordinator.ts";
@@ -64,16 +64,16 @@ export {
   isProjectTrusted,
   notifyAtHostBoundary,
   type HostNotificationLevel,
-} from "./src/host-session.ts";
-export { withCapturedHostSignal } from "./src/host-invocation.ts";
+} from "./src/host/session.ts";
+export { withCapturedHostSignal } from "./src/host/invocation.ts";
 export {
   extensionCommandOverview,
   registerExtensionCommand,
   type ExtensionCommand,
   type ExtensionSubcommand,
   type ExtensionSubcommandHelp,
-} from "./src/host-command.ts";
-export { makeSessionCapabilityProtocol, querySessionCapability } from "./src/session-capability.ts";
+} from "./src/host/command.ts";
+export { makeSessionCapabilityProtocol, querySessionCapability } from "./src/host/session-capability.ts";
 export {
   hasUnansweredNotice,
   registerSessionWake,
@@ -82,8 +82,8 @@ export {
   type SessionWakeOptions,
   type SessionWakeSettle,
   type SessionWakeSettleResult,
-} from "./src/host-wake.ts";
-export { latestAssistantText, type AssistantText } from "./src/host-transcript.ts";
+} from "./src/host/wake.ts";
+export { latestAssistantText, type AssistantText } from "./src/host/transcript.ts";
 export {
   agentMessageDeliveryText,
   agentMessageRecipientState,
@@ -94,7 +94,7 @@ export {
   type AgentMessageNotice,
   type AgentMessageRecipientState,
   type SessionLatestReply,
-} from "./src/host-agent-messages.ts";
+} from "./src/host/agent-messages.ts";
 export {
   MESSAGE_ORIGIN_TAG,
   originFromDetails,
@@ -104,8 +104,8 @@ export {
   type MessageOriginRule,
   type MessageOriginSource,
   withOriginMarkerOf,
-} from "./src/host-message-origin.ts";
-export { isSubagentChildProcess } from "./src/host-environment.ts";
+} from "./src/host/message-origin.ts";
+export { isSubagentChildProcess } from "./src/host/environment.ts";
 export { safeTextPrefix, safeTextSuffix, utf8ByteLength, utf8Prefix, utf8Suffix } from "./src/text.ts";
 export { codeUnitAt, indexOfFrom, lastIndexOfFrom } from "./src/text-scan.ts";
 export { findOrUndefined } from "./src/array.ts";
@@ -123,7 +123,7 @@ export {
   formatRelativeAge,
   formatTokens,
 } from "./src/display.ts";
-export { contentText, failureMessage, firstLineMessage, isAgentGuidance, MESSAGE_TEXT_LIMIT, quoteText, restatesText } from "./src/message-text.ts";
+export { contentText, failureMessage, firstLineMessage, isAgentGuidance, MESSAGE_TEXT_LIMIT, quoteText, restatesText } from "./src/host/message-text.ts";
 export { freezeSnapshot, frozenProjection, ProjectionError } from "./src/projection.ts";
 export { hasObjectRuntimeType, runtimeTypeName } from "./src/runtime-values.ts";
 export { makeSynchronousIngress, SynchronousIngressError } from "./src/coordination/synchronous-ingress.ts";
@@ -167,5 +167,5 @@ export {
   InvalidSettingError,
   oneOfRule,
   type SettingsOptionDescriptor,
-} from "./src/settings-completion.ts";
-export { dispatchSettingsCommand, SettingsCommandDispatch } from "./src/settings-dispatch.ts";
+} from "./src/host/settings-completion.ts";
+export { dispatchSettingsCommand, SettingsCommandDispatch } from "./src/host/settings-dispatch.ts";

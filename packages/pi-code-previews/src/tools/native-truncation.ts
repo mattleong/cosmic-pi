@@ -2,7 +2,7 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Option from "effect/Option";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
-import type { CompactIssue } from "./compact-issues";
+import type { CompactIssue } from "pi-tool-presentation";
 
 const HEADER = /^Warning: truncated output \(original token count: \d+\)\nTotal output lines: \d+\n\n/;
 const SAVED_FOOTER = /\n\n\[Full output: [^\n]*\]$/;

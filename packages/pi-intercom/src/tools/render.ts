@@ -3,7 +3,7 @@ import { Container, visibleWidth, type Component } from "@earendil-works/pi-tui"
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import * as Preview from "pi-code-previews";
+import * as Preview from "pi-tool-presentation";
 import { countLabel, formatBytes } from "pi-cosmic-core/display";
 import { clipToWidth, wrapFacts } from "pi-cosmic-ui/manager";
 import { cachedComponent, composeToolComponent, renderExpansionAffordance, toolRunningLine } from "pi-cosmic-ui/tool";

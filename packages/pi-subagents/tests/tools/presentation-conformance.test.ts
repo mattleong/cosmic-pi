@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from "vitest";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { argumentFailureIssue, receivedArguments, withCodePreviewShell } from "pi-code-previews";
+import { argumentFailureIssue, receivedArguments, withCodePreviewShell } from "pi-tool-presentation";
 import {
   animationSchedulerProbe,
   applyPresentationSettings,
@@ -10,7 +10,7 @@ import {
   issueMessageStyleProblems,
   probeAnimationOwnership,
   withPresentationSettings,
-} from "pi-code-previews/testing";
+} from "pi-tool-presentation/testing";
 import { stripAnsi } from "pi-cosmic-core";
 import { piArgumentRejection } from "pi-cosmic-core/testing/sdk";
 import type { SubagentToolRuntime } from "../../src/tools/execute.ts";

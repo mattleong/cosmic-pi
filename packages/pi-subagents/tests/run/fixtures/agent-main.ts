@@ -1,4 +1,4 @@
-import type { AgentCaller, AgentMainCapabilities, AgentMainDelivery, AgentMainState, AgentMessageFrame } from "../../../src/run/agent-messaging.ts";
+import type { AgentCaller, AgentMainCapabilities, AgentMainDelivery, AgentMainState, AgentMessageFrame } from "../../../src/messaging/policy.ts";
 import type { SubagentRunView } from "../../../src/run/model.ts";
 
 export const MAIN: AgentCaller = { kind: "main" };

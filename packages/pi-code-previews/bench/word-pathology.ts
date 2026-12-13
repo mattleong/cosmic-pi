@@ -2,12 +2,11 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
-import type { DiffWordEmphasis } from "../src/config/schema";
+import { type DiffWordEmphasis, codePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { renderSyntaxHighlightedDiff } from "../src/diff/render";
 import { wordEmphasisTelemetry } from "../tests/support/word-emphasis-telemetry";
 import { changedRangesWithConfidence } from "../src/diff/word/emphasis";
 import { profileLine, profilePlacement } from "../tests/support/word-fixtures/profile-lines";
-import { codePreviewSettings, setCodePreviewSettings } from "../src/config/state";
 import {
   benchLog,
   benchTable,

@@ -1,4 +1,4 @@
-import { matchSgrSequence } from "../../src/shared/terminal-text";
+import { matchSgrSequence } from "pi-tool-presentation/rendering";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";

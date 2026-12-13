@@ -1,6 +1,6 @@
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { hasEligibleCompletion } from "./completion.ts";
+import { hasEligibleCompletion } from "../completions/claims.ts";
 import type { SubagentRuntimeClosedError } from "./errors.ts";
 import type { RunRecord, WithRunLock } from "./internal.ts";
 import { SUBAGENT_ROOT_RUN_ID } from "./model.ts";

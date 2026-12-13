@@ -2,9 +2,9 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import * as Layer from "effect/Layer";
 import { AgentDirectory } from "pi-cosmic-core/platform/agent-directory";
 import { nodeFilePlatformLayer } from "pi-cosmic-core/platform/node-file";
-import { CodePreviewSchedulerService } from "./application/scheduler";
+import { CodePreviewSchedulerService } from "pi-tool-presentation";
 import { ShikiAdapter } from "./boundary/shiki";
-import { CodePreviewSettingsService } from "./config/service";
+import { CodePreviewSettingsService } from "pi-tool-presentation/settings";
 import { CodePreviewSyntaxService } from "./syntax/service";
 import { CodePreviewWriteService } from "./write/service";
 

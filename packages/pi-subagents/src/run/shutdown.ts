@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { beginCleanup, isCleanupOwed, type RunContext } from "./internal.ts";
+import { afterPendingReport, beginCleanup, isCleanupOwed, type RunContext } from "./internal.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
 import { sessionClosed } from "./session-owned.ts";
 import { leafFirst } from "./tree.ts";
@@ -14,11 +14,14 @@ export const closeRunsLeafFirst = (dependencies: RunShutdownDependencies): Effec
     leafFirst(records.values()),
     (record) =>
       // Fibers in the record's still-open scope may be mid-transition, so stop under the lock.
-      withLock(
+      afterPendingReport(
+        withLock,
+        () => record.reportPending,
+      )(
         Effect.sync(() => {
           record.stoppedByParent = true;
           record.process?.cancelPending(sessionClosed());
-          if (record.closingScope !== record.scope) beginCleanup(record);
+          beginCleanup(record);
         }),
       ).pipe(
         Effect.andThen(cleanup.closeRecordScope(record)),

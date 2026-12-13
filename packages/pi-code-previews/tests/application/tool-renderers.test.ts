@@ -3,16 +3,15 @@ import type { AgentToolResult, ExtensionAPI, ToolInfo, ToolRenderers } from "@ea
 import { Text } from "@earendil-works/pi-tui";
 import { afterEach, it } from "vitest";
 import { extensionApiFixture, plainTheme } from "pi-cosmic-core/testing";
-import { answerToolRendererLookups, lookupToolRenderers } from "../../src/application/renderer-lookup";
+import { answerToolRendererLookups, capturePreviewHostTools } from "pi-tool-presentation/rendering";
+import { lookupToolRenderers } from "pi-tool-presentation";
 import {
   CodePreviewPresentationOwner,
   createCodePreviewRendererLookup,
   createCodePreviewRendererResolver,
   publishPreviewToolStatuses,
 } from "../../src/application/tool-renderers";
-import { capturePreviewHostTools } from "../../src/boundary/host-tool-renderers";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import { setCodePreviewSettings } from "../../src/config/state";
+import { defaultCodePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { getCodePreviewToolStatuses } from "../../src/tools/status";
 import { createToolPresentationHarness, renderContextFixture } from "../../testing";
 import { builtinToolInfo as info, inertScheduler as scheduler, presentationResolver, setPlainPreviewSettings } from "../support/renderer-host";

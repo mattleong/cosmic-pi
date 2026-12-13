@@ -3,10 +3,8 @@ import { type SettingsList, type SettingItem } from "@earendil-works/pi-tui";
 import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
-import { isCodePreviewSettingKey, type CodePreviewSettings } from "../config/schema";
-import { cloneCodePreviewSettings, codePreviewSettings } from "../config/state";
-import { updateSetting } from "../config/values";
-import * as Config from "../config/store";
+import { isCodePreviewSettingKey, type CodePreviewSettings, cloneCodePreviewSettings, codePreviewSettings, updateSetting } from "pi-tool-presentation/settings";
+import * as Config from "pi-tool-presentation/settings";
 import { initializeShiki } from "../syntax/shiki";
 import { createSettingsCategoryItems } from "./ui/index";
 

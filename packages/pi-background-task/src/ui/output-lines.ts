@@ -2,7 +2,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import type { ExpandedLine } from "pi-code-previews";
+import type { ExpandedLine } from "pi-tool-presentation";
 import { STDERR_LABEL } from "../tools/log-page.ts";
 
 /**

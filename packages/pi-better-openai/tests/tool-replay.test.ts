@@ -3,7 +3,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
-import { applyPresentationSettings, createToolPresentationHarness } from "pi-code-previews/testing";
+import { applyPresentationSettings, createToolPresentationHarness } from "pi-tool-presentation/testing";
 import { nodeFilePlatformLayer } from "pi-cosmic-core";
 import { plainTheme as theme } from "pi-cosmic-core/testing";
 import { afterEach, vi } from "vitest";

@@ -10,15 +10,12 @@ import type { SpecialLanguage } from "shiki/types";
 import { nodePath } from "pi-cosmic-core/platform/node-builtins";
 import { indexOfFrom } from "pi-cosmic-core/text-scan";
 import { findOrUndefined } from "pi-cosmic-core/array";
-import { codePreviewPerformanceConfig } from "../config/state";
+import { codePreviewPerformanceConfig } from "pi-tool-presentation/settings";
 
 const SPECIAL_LANGUAGES = ["text", "plaintext", "txt", "plain", "ansi"] as const satisfies readonly SpecialLanguage[];
 
 export function isShikiLanguage(language: string): language is BundledLanguage | SpecialLanguage {
-  return (
-    // @effect-diagnostics-next-line preferEffectRecord:off -- narrows an arbitrary string; Rec.has requires a known key.
-    Object.hasOwn(bundledLanguages, language) || Arr.some(SPECIAL_LANGUAGES, (special) => special === language)
-  );
+  return Object.hasOwn(bundledLanguages, language) || Arr.some(SPECIAL_LANGUAGES, (special) => special === language);
 }
 
 // Use own keys only. File names and tool-supplied language IDs are arbitrary strings.

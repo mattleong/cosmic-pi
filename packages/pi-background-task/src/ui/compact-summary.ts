@@ -1,5 +1,5 @@
-import { exitIssueMessage, exitStatusMeaning } from "pi-code-previews";
-import type { CompactIssue, CompactOutcome, CompactPhase, CompactSummary, CompactSummaryProvider } from "pi-code-previews";
+import { exitIssueMessage, exitStatusMeaning } from "pi-tool-presentation";
+import type { CompactIssue, CompactOutcome, CompactPhase, CompactSummary, CompactSummaryProvider } from "pi-tool-presentation";
 import { clipText, countLabel, formatBytes, formatDuration } from "pi-cosmic-core/display";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { firstLineMessage, quoteText } from "pi-cosmic-core/message-text";

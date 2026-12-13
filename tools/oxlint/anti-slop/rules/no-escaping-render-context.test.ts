@@ -9,7 +9,7 @@ const tester = new RuleTester({ languageOptions: { parserOptions: { lang: "ts" }
 const error = { messageId: "escapingRenderContext" };
 const rendererFile = "/repo/packages/pi-code-previews/src/tools/renderers/edit.ts";
 
-const headingImport = "import { previewHeadingText } from '../../preview/heading-wrap';";
+const headingImport = "import { previewHeadingText } from 'pi-tool-presentation';";
 const componentImport = "import { composeToolComponent } from 'pi-cosmic-ui/tool';";
 
 const validRenderer = (code: string) => ({ filename: rendererFile, code });
@@ -149,7 +149,7 @@ tester.run("anti-slop/no-escaping-render-context-helper-table", noEscapingRender
   invalid: [
     {
       name: "a moved callback parameter",
-      filename: "/repo/packages/pi-code-previews/src/preview/heading-wrap.ts",
+      filename: "/repo/packages/pi-tool-presentation/src/preview/heading-wrap.ts",
       code: `export function previewHeadingText(state: WeakKey, text: () => string): Component {
         return render(state, text);
       }`,

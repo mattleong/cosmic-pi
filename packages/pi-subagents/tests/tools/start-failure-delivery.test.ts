@@ -1,4 +1,4 @@
-import { getTextContent } from "pi-code-previews";
+import { getTextContent } from "pi-tool-presentation";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
@@ -9,8 +9,8 @@ import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import { extensionApiFixture, yieldUntil } from "pi-cosmic-core/testing";
-import type { SubagentNotification } from "../../src/boundary/host-notifier.ts";
-import { sessionReportArchive } from "../../src/boundary/report-archive.ts";
+import type { SubagentNotification } from "../../src/completions/protocol.ts";
+import { sessionReportArchive } from "../../src/completions/archive.ts";
 import type { SubagentProjection } from "../../src/run/model.ts";
 import { SubagentService, type SubagentServiceContract } from "../../src/run/service.ts";
 import { executeSubagentActionEffect } from "../../src/tools/execute.ts";

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { test } from "vitest";
-import { escapeControlChars, wrapAnsiToWidth, wrapIndentedLine } from "../../src/shared/terminal-text";
+import { escapeControlChars } from "pi-tool-presentation";
+import { wrapAnsiToWidth, wrapIndentedLine } from "pi-tool-presentation/rendering";
 import { stripAnsi } from "../support/render";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";

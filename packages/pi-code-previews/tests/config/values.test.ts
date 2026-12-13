@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import type { JsonObject } from "pi-cosmic-core";
 import { test } from "vitest";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import { CODE_PREVIEW_SETTING_KEYS, type CodePreviewSettings } from "../../src/config/schema";
-import { codePreviewSettings } from "../../src/config/state";
-import { normalizeSettingsWithDiagnostics, updateSetting } from "../../src/config/values";
+import {
+  defaultCodePreviewSettings,
+  CODE_PREVIEW_SETTING_KEYS,
+  type CodePreviewSettings,
+  codePreviewSettings,
+  normalizeSettingsWithDiagnostics,
+  updateSetting,
+} from "pi-tool-presentation/settings";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";

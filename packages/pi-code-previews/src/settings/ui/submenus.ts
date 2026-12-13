@@ -6,8 +6,7 @@ import { getSettingsListTheme, type Theme } from "@earendil-works/pi-coding-agen
 import { createSettingsChoiceSubmenu, createSettingsGroupSubmenu, managerSettingsTheme } from "pi-cosmic-ui/manager/settings-surface";
 import { type Component, type SettingItem } from "@earendil-works/pi-tui";
 import { bundledThemes } from "shiki/themes";
-import { ON_OFF_VALUES, formatOnOff } from "../../config/values";
-import { ALL_CODE_PREVIEW_TOOLS, parseToolToggleId, toolToggleId, type CodePreviewToolName } from "../../tools/names";
+import { ON_OFF_VALUES, formatOnOff, ALL_CODE_PREVIEW_TOOLS, parseToolToggleId, toolToggleId, type CodePreviewToolName } from "pi-tool-presentation/settings";
 import type { ToolPreviewSetting } from "../../tools/policy";
 import { SETTING_ITEM_DEFINITIONS } from "./registry";
 import { formatToolOwner, getCodePreviewToolStatuses, type CodePreviewToolStatus } from "../../tools/status";

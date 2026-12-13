@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { test } from "vitest";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
+import { defaultCodePreviewSettings, ALL_CODE_PREVIEW_TOOLS, type CodePreviewToolName } from "pi-tool-presentation/settings";
 import type { SourceInfo } from "@earendil-works/pi-coding-agent";
 import { getEffectiveCodePreviewToolSet, requiredCodePreviewTools } from "../../src/tools/policy";
-import { ALL_CODE_PREVIEW_TOOLS, type CodePreviewToolName } from "../../src/tools/names";
 import type { CodePreviewToolStatus } from "../../src/tools/status";
 import { enabledToolsSummary } from "../../src/settings/ui/submenus";
 

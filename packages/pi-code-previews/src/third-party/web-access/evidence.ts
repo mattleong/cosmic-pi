@@ -6,8 +6,7 @@ import * as Rec from "effect/Record";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import type { WebAccessTool } from "./identity";
-import { nonEmptyText } from "../../shared/helpers";
-import { hostContainer, type HostContainer } from "../../shared/untrusted-value";
+import { nonEmptyText, hostContainer, type HostContainer } from "pi-tool-presentation/rendering";
 
 const Text = Schema.String.check(Schema.isMaxLength(8192));
 const Count = Schema.Natural;

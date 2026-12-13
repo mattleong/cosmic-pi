@@ -1,14 +1,14 @@
 import * as Arr from "effect/Array";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import type { ExtensionAPI, MessageRenderer } from "@earendil-works/pi-coding-agent";
-import { withCodePreviewMessageShell } from "pi-code-previews";
+import { withCodePreviewMessageShell } from "pi-tool-presentation";
 import * as Schema from "effect/Schema";
 import { countLabel } from "pi-cosmic-core/display";
 import { originFromDetails, registerMessageOrigins, type MessageOrigin } from "pi-cosmic-core/host-message-origin";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
-import { AGENT_MESSAGE_TYPE } from "../boundary/host-agent-messages.ts";
+import { AGENT_MESSAGE_TYPE } from "../messaging/host.ts";
 import { FINAL_REPORT_REMINDER_MESSAGE_TYPE, PEER_NOTICE_MESSAGE_TYPE, PROXY_NOTIFICATION_MESSAGE_TYPE } from "../boundary/host-child-settle.ts";
-import { COMPLETION_MESSAGE_TYPE, QUESTION_MESSAGE_TYPE } from "../boundary/host-notifier.ts";
+import { COMPLETION_MESSAGE_TYPE, QUESTION_MESSAGE_TYPE } from "../completions/host.ts";
 import { QUESTION_REMINDER_MESSAGE_TYPE, WAKE_MESSAGE_TYPE } from "../boundary/host-parent-wake.ts";
 import { STOPPED_RUNS_MESSAGE_TYPE } from "../boundary/host-stopped-runs.ts";
 import { presentAgentMessage } from "../ui/agent-message.ts";

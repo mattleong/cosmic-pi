@@ -6,12 +6,13 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import type { BackendDriver, BackendEvent, BackendHandle, BackendLaunchRequest } from "../../../src/backend/model.ts";
-import type { ReportArchive, ReportArchiveEntry } from "../../../src/boundary/report-archive.ts";
+import type { ReportArchive, ReportArchiveEntry } from "../../../src/completions/archive.ts";
 import { WriterLeaseService } from "../../../src/boundary/writer-lease.ts";
 import { SubagentNotFoundError } from "../../../src/run/errors.ts";
-import type { RunContext, RunRecord } from "../../../src/run/internal.ts";
+import { commitViewWith } from "../../../src/run/registry.ts";
+import { reportBarrier, type RunContext, type RunRecord } from "../../../src/run/internal.ts";
 import type { SubagentRunView } from "../../../src/run/model.ts";
-import type { RunNotificationDelivery } from "../../../src/run/notification-delivery.ts";
+import type { RunNotificationDelivery } from "../../../src/completions/delivery.ts";
 import { WriterPools } from "../../../src/run/writer-pool.ts";
 import { settlementOperations } from "../../../src/run/settlement.ts";
 import { view } from "../../fixtures/run-view.ts";
@@ -27,6 +28,8 @@ export const makeRunContext = (overrides: Partial<RunContext> = {}) =>
       ownerScope: yield* Scope.Scope,
       withLock: lock.withPermits(1),
       publish: Effect.void,
+      afterReport: reportBarrier(overrides.withLock ?? lock.withPermits(1), records),
+      commitView: commitViewWith(overrides.withLock ?? lock.withPermits(1), overrides.publish ?? Effect.void, () => true),
       records,
       writerPools: new WriterPools(),
       writerLeases: yield* WriterLeaseService,
@@ -75,6 +78,7 @@ export const quietDelivery: RunNotificationDelivery = {
 export const testSettlement = (context: RunContext, dependencies: Partial<Parameters<typeof settlementOperations>[0]> = {}) =>
   settlementOperations({
     ...context,
+    afterReport: reportBarrier(dependencies.withLock ?? context.withLock, context.records),
     delivery: inertDelivery,
     closeRecordScope: () => Effect.void,
     claimTurnInputDrain: (_record, drained) => Deferred.doneUnsafe(drained, Effect.void),
@@ -135,7 +139,7 @@ export const runRecordFixture = (overrides: Partial<Omit<RunRecord, "view">> & {
       launch: { ...launchFixture, name },
       activeTools: new Map(),
       cleanupSettlement: yield* Deferred.make<"confirmed" | "quarantined">(),
-      cleanupDisposition: "none",
+      cleanupState: { phase: "idle", disposition: "none" },
       pauseRequested: false,
       stoppedByParent: false,
       runStateReclaimState: "pending",

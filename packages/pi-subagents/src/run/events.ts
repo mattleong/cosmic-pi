@@ -7,7 +7,7 @@ import type { BackendEvent, BackendHandle } from "../backend/model.ts";
 import { type SubagentError, SubagentProcessError, SubagentProtocolError } from "./errors.ts";
 import { isInactiveRunRecord, recordLatestAssistantText, type RunRecord, type StoredRunView } from "./internal.ts";
 import type { SubagentRunView } from "./model.ts";
-import type { RunNotificationDelivery } from "./notification-delivery.ts";
+import type { RunNotificationDelivery } from "../completions/delivery.ts";
 import type { RunProxyExecution } from "./proxy-execution.ts";
 import type { RunSettlement } from "./settlement.ts";
 import { appendAssistantSessionEvent, appendNoticeSessionEvent, finishToolSessionEvent, startToolSessionEvent, userNotice } from "./session-events.ts";

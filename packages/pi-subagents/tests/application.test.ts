@@ -1,3 +1,4 @@
+import { queryQuestionnaireAskers } from "pi-ask-user/protocol";
 import { fakeActivityHost } from "pi-cosmic-ui/activity/testing";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
@@ -175,9 +176,13 @@ describe("subagent Pi registration", () => {
     const { emit } = applicationFixture({ events: activity.events, sendMessage });
     yield* settle(() => emit("session_start", ctx));
     const retired = captured[0]!;
+    const retiredAskers = queryQuestionnaireAskers(activity.events, "authority-session");
+    expect(retiredAskers).toBeDefined();
     yield* settle(() => emit("session_tree", ctx));
     const current = captured[1]!;
     current.publish({ revision: 1, runs: [view({ id: "current" })] });
+    expect(retiredAskers?.find("current")).toBeUndefined();
+    expect(queryQuestionnaireAskers(activity.events, "authority-session")?.find("current")).toBeDefined();
     const before = activity.get();
     retired.publish({ revision: 99, runs: [view({ id: "retired" })] });
     const rejected = retired.notify({
@@ -262,6 +267,30 @@ describe("subagent Pi registration", () => {
     yield* settle(() => emit("session_tree", ctx));
     expect(flushes).toEqual([]);
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  effectTest("a superseded shutdown cannot retire a session started during report delivery", function* () {
+    const flushing = deferredPromise();
+    const finish = deferredPromise();
+    yield* withServiceDouble({
+      retireDelivery: Effect.promise(() => {
+        flushing.resolve();
+        return finish.promise;
+      }),
+    });
+    const { emit, tools } = applicationFixture();
+    const first = sessionContext({}, "retiring");
+    const second = sessionContext({}, "replacement");
+    yield* settle(() => emit("session_start", first));
+    const retiring = emit("session_shutdown", first);
+    yield* step(() => flushing.promise);
+    const replacement = emit("session_start", second);
+    yield* step(() => replacement);
+    finish.resolve();
+    yield* step(() => retiring);
+    const result = yield* step(() => tools.get("agent_profiles")!.execute("current-models", {}, undefined, undefined, second));
+    expect(result.isError).not.toBe(true);
+    yield* settle(() => emit("session_shutdown", second));
   });
 
   effectTest("retired tools cannot run against a replacement session", function* () {

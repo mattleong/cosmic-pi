@@ -6,7 +6,7 @@ import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import type { HostContainer } from "../shared/untrusted-value";
+import type { HostContainer } from "pi-tool-presentation/rendering";
 import { EvidenceText, ownContainer, ownDataReader } from "./native-safe-content";
 
 const Nonnegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));

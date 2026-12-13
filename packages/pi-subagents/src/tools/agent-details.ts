@@ -1,10 +1,10 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import type { CompactIssue } from "pi-code-previews";
+import type { CompactIssue } from "pi-tool-presentation";
 import { clipText } from "pi-cosmic-core/display";
 import { MESSAGE_TEXT_LIMIT } from "pi-cosmic-core/message-text";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
-import { type AgentListEntry, type AgentListResult, type AgentReadout, type AgentReadResult, type AgentSendResult } from "../run/agent-messaging.ts";
+import { type AgentListEntry, type AgentListResult, type AgentReadout, type AgentReadResult, type AgentSendResult } from "../messaging/policy.ts";
 import { runAttention } from "../run/attention.ts";
 import { failedRunNextCandidate, isTerminalRunState, SUBAGENT_ROOT_RUN_ID, type SubagentRunView } from "../run/model.ts";
 import { MAX_TOOL_OUTPUT_CHARS } from "../run/limits.ts";

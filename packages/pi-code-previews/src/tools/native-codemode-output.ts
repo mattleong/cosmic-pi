@@ -3,7 +3,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
-import { escapeControlChars } from "../shared/terminal-text";
+import { escapeControlChars } from "pi-tool-presentation";
 
 import { structuredOutput } from "./structured-output";
 

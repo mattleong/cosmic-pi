@@ -54,9 +54,9 @@
   "dependencies": {
     "@effect/platform-node": "catalog:",
     "effect": "catalog:",
-    "pi-code-previews": "workspace:*",
     "pi-cosmic-core": "workspace:*",
-    "pi-cosmic-ui": "workspace:*"
+    "pi-cosmic-ui": "workspace:*",
+    "pi-tool-presentation": "workspace:*"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "catalog:",

@@ -1,3 +1,4 @@
+import { yieldUntil } from "pi-cosmic-core/testing";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -7,12 +8,11 @@ import * as Logger from "effect/Logger";
 import * as References from "effect/References";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
-import { ReportArchiveError, type ReportArchive } from "../../src/boundary/report-archive.ts";
+import { ReportArchiveError, type ReportArchive } from "../../src/completions/archive.ts";
 import { REPORT_SAVE_DEADLINE_MILLIS } from "../../src/run/limits.ts";
-import type { RunNotificationDelivery } from "../../src/run/notification-delivery.ts";
+import type { RunNotificationDelivery } from "../../src/completions/delivery.ts";
 import { view } from "../fixtures/run-view.ts";
 import { gatedReportArchive, makeRunContext, runningAssignment, runRecordFixture, quietDelivery, testSettlement } from "./fixtures/run-context.ts";
-import { yieldTurns } from "./fixtures/service-harness.ts";
 
 const fixture = (archive: ReportArchive, delivery: RunNotificationDelivery = quietDelivery, overrides: Parameters<typeof makeRunContext>[0] = {}) =>
   Effect.gen(function* () {
@@ -24,28 +24,21 @@ const fixture = (archive: ReportArchive, delivery: RunNotificationDelivery = qui
   });
 
 describe("report files saved during settlement", () => {
-  it.effect("holds the run lock while a file is saved, so a stop can't overtake the report", () =>
+  it.effect("allows an unrelated run to progress while a file is saved", () =>
     Effect.gen(function* () {
       const gate = yield* gatedReportArchive;
       const { context, record, settle } = yield* fixture(gate.archive);
 
       const settling = yield* Effect.forkChild(settle("Final report."));
       yield* Deferred.await(gate.entered);
-      const stopping = yield* Effect.forkChild(
-        context.withLock(
-          Effect.sync(() => {
-            record.stoppedByParent = true;
-            return record.view.state;
-          }),
-        ),
-      );
-      yield* yieldTurns(25);
-      expect(record.stoppedByParent).toBe(false);
+      const other = yield* runRecordFixture({ view: view({ id: "other", state: "running" }), assignment: runningAssignment(1) });
+      const independent = testSettlement(context, { delivery: quietDelivery });
+      yield* independent.runSettledFromBackend(other, 1, { stopReason: "stop", text: "Second report." });
+      expect(other.view).toMatchObject({ state: "completed", finalText: "Second report." });
+      expect(record.view.state).toBe("running");
       yield* Deferred.succeed(gate.release, undefined);
       yield* Fiber.join(settling);
 
-      // The stop runs after the settlement and finds the committed report.
-      expect(yield* Fiber.join(stopping)).toBe("completed");
       expect(record.view.reportArchive?.path).toBe("/archive/1.md");
       expect(gate.discarded).toEqual([]);
     }),
@@ -77,12 +70,11 @@ describe("report files saved during settlement", () => {
 
       const settling = yield* Effect.forkChild(settle("Final report."));
       yield* Deferred.await(gate.entered);
-      const interrupting = yield* Effect.forkChild(Fiber.interrupt(settling), { startImmediately: true });
+      yield* Fiber.interrupt(settling);
       yield* Deferred.succeed(gate.release, undefined);
-      yield* Fiber.join(interrupting);
 
-      // The locked transition finishes, so the file it saved belongs to the committed outcome.
-      expect(record.view.state).toBe("completed");
+      // The session still owns the save and commit after the waiter leaves.
+      yield* yieldUntil(() => record.view.state === "completed");
       expect(record.view.reportArchive?.path).toBe("/archive/1.md");
       expect(gate.discarded).toEqual([]);
     }),

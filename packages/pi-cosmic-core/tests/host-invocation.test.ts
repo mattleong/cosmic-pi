@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as MutableRef from "effect/MutableRef";
-import { withCapturedHostSignal } from "../src/host-invocation.ts";
+import { withCapturedHostSignal } from "../src/host/invocation.ts";
 import { extensionContextFixture, modelFixture } from "../testing.ts";
 
 describe("captured host invocation signal", () => {

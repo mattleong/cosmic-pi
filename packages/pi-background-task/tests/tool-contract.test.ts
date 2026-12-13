@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as SchemaRepresentation from "effect/SchemaRepresentation";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { applyPresentationSettings, issueMessageStyleProblems } from "pi-code-previews/testing";
+import { applyPresentationSettings, issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import { extensionContextFixture, toolSchemaPortabilityProblems } from "pi-cosmic-core/testing";
 import { afterEach } from "vitest";
 import type { BackgroundLogEvent, BackgroundTaskStatus } from "../src/task/model.ts";

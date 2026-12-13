@@ -33,7 +33,8 @@ export const knownHelpers: readonly KnownHelper[] = [
   },
   {
     name: "previewHeadingText",
-    definition: "pi-code-previews/src/preview/heading-wrap",
+    definition: "pi-tool-presentation/src/preview/heading-wrap",
+    specifiers: ["pi-tool-presentation", "pi-code-previews"],
     retained: [0],
   },
   {
@@ -58,7 +59,7 @@ export const knownHelpers: readonly KnownHelper[] = [
   },
   {
     name: "renderWithBorderSlot",
-    definition: "pi-code-previews/src/preview/bordered-tool-call",
+    definition: "pi-tool-presentation/src/preview/bordered-tool-call",
     builders: [2],
   },
   {
@@ -69,7 +70,7 @@ export const knownHelpers: readonly KnownHelper[] = [
   },
   {
     name: "invokeHostCallback",
-    definition: "pi-cosmic-core/src/host-session",
+    definition: "pi-cosmic-core/src/host/session",
     specifiers: ["pi-cosmic-core", "pi-cosmic-core/host-session"],
     builders: [0],
     values: [1],

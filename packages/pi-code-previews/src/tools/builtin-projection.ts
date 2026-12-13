@@ -4,16 +4,21 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
 import { diffCountLabel, editResultDetail, listingResultDetail, projectWriteResultDetail } from "./builtin-result-detail";
-import { hostObject, ownField, type HostObject } from "../shared/untrusted-value";
+import { hostObject, ownField, type HostObject } from "pi-tool-presentation/rendering";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import type { CompactSummary, CompactPhase } from "./compact-summary";
-import { argumentFailureIssue } from "./argument-failure";
+import {
+  type CompactSummary,
+  type CompactPhase,
+  argumentFailureIssue,
+  compactIssueSeverity,
+  mergeCompactIssues,
+  type CompactIssue,
+} from "pi-tool-presentation";
 import { summarizeDiff } from "../diff/summary";
 import { fileFailure } from "./builtin-failure-file";
 import { shellFailure } from "./builtin-failure-shell";
 import { shellCommandAlternatives } from "./shell-command";
 import { commandOutcomeCounter } from "./command-outcome";
-import { compactIssueSeverity, mergeCompactIssues, type CompactIssue } from "./compact-issues";
 import { bashCommandIssues, outputLimitProjection, readIssues, secretIssues, writeDiffProjection } from "./builtin-issues";
 import { editOperationInputs, getPathArg, getReadLineRange, hasReadLimit, stringArg } from "./data/args";
 import { countLabel } from "pi-cosmic-core/display";

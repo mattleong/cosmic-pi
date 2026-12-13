@@ -10,9 +10,7 @@ import {
 import * as Effect from "effect/Effect";
 import { makePiManagedRuntime } from "pi-cosmic-core";
 import { codePreviewsWithDependencies, type CodePreviewExtensionDependencies } from "../../src/application/lifecycle";
-import { defaultCodePreviewSettings } from "../../src/config/defaults";
-import type { CodePreviewSettings } from "../../src/config/schema";
-import { setCodePreviewSettings } from "../../src/config/state";
+import { defaultCodePreviewSettings, type CodePreviewSettings, setCodePreviewSettings } from "pi-tool-presentation/settings";
 import { codePreviewApplicationLayer } from "../../src/layer";
 import { step } from "./effect-test";
 

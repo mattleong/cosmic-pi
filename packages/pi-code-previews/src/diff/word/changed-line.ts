@@ -1,6 +1,6 @@
 import type { AddedDiffLine, RemovedDiffLine } from "../parse";
-import { expandPreviewTabs } from "../../shared/helpers";
-import { escapeControlChars } from "../../shared/terminal-text";
+import { expandPreviewTabs } from "pi-tool-presentation/rendering";
+import { escapeControlChars } from "pi-tool-presentation";
 import { wordEmphasisTokens, type WordEmphasisToken } from "./tokens";
 
 export type IndexedChangedLine<T extends AddedDiffLine | RemovedDiffLine> = {

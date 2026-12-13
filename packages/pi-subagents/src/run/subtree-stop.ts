@@ -1,7 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import type { SubagentError } from "./errors.ts";
-import { runLock, snapshotRun, type RunContext, type RunRecord } from "./internal.ts";
+import { afterPendingReport, runLock, snapshotRun, type RunContext, type RunRecord } from "./internal.ts";
 import type { SubagentControlExpectation, SubagentRunView } from "./model.ts";
 import { runSessionOwned } from "./session-owned.ts";
 import { descendantRunIds } from "./tree.ts";
@@ -15,9 +15,18 @@ export const subtreeStopper =
   (dependencies: RunSubtreeStopDependencies) =>
   (id: string, expected?: SubagentControlExpectation): Effect.Effect<SubagentRunView, SubagentError> => {
     const { ownerScope, withLock, records, requireRecord, stopRun } = dependencies;
+    const pending = () => {
+      const root = records.get(id);
+      if (root?.reportPending) return root.reportPending;
+      for (const child of descendantRunIds(records, id)) {
+        const report = records.get(child)?.reportPending;
+        if (report) return report;
+      }
+      return undefined;
+    };
     return runSessionOwned(
       ownerScope,
-      runLock(withLock).gen(function* () {
+      runLock(afterPendingReport(withLock, pending)).gen(function* () {
         const root = yield* requireRecord(id);
         yield* requireControlExpectation(root, expected);
         const ordered = Arr.flatMap([...descendantRunIds(records, id), root.view.id], (targetId): ReadonlyArray<RunRecord> => {

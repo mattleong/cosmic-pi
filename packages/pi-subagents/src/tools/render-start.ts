@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Container, type Component } from "@earendil-works/pi-tui";
-import { previewIssuesSlot } from "pi-code-previews";
+import { previewIssuesSlot } from "pi-tool-presentation";
 import { countLabel } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { synchronousNow } from "pi-cosmic-core/platform/native-clock";

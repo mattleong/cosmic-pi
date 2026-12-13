@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { deferredPromise, extensionContextFixture, macrotask } from "pi-cosmic-core/testing";
 import { fakeCustomSurfaceHost } from "pi-cosmic-ui/testing";
-import { issueMessageStyleProblems } from "pi-code-previews/testing";
+import { issueMessageStyleProblems } from "pi-tool-presentation/testing";
 import { vi } from "vitest";
 import { DEFAULT_BACKGROUND_TASK_CONFIG } from "../src/config/schema.ts";
 import { BackgroundTaskConfigError } from "../src/config/store.ts";

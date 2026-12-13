@@ -1,5 +1,3 @@
-import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -7,66 +5,50 @@ import * as Scope from "effect/Scope";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PubSub from "effect/PubSub";
-import * as Semaphore from "effect/Semaphore";
-import * as SubscriptionRef from "effect/SubscriptionRef";
+import { RunRegistry, type RegistryOptions } from "./registry.ts";
 import type { BackendProxyRequest, BackendProxyResult } from "../backend/model.ts";
 import { SubagentBackendRegistry } from "../backend/service.ts";
 import { SubagentProfileService } from "../profiles/service.ts";
-import type { SubagentNotification, SubagentNotificationDelivery } from "../boundary/host-notifier.ts";
+import type { SubagentNotification, SubagentNotificationDelivery } from "../completions/protocol.ts";
 import type { ChildWarningLogContract } from "../boundary/child-warning-log.ts";
-import type { ReportArchive } from "../boundary/report-archive.ts";
-import { WriterLeaseService } from "../boundary/writer-lease.ts";
-import { runNotFound, type SubagentError, type SubagentNotFoundError, type SubagentRuntimeClosedError } from "./errors.ts";
+import type { ReportArchive } from "../completions/archive.ts";
+import type { SubagentError, SubagentRuntimeClosedError } from "./errors.ts";
 import { capacityUse, type CapacityUse } from "./admission.ts";
-import { agentMessageOperations } from "./agent-messages.ts";
-import type { AgentMainCapabilities } from "./agent-messaging.ts";
+import { agentMessageOperations } from "../messaging/operations.ts";
+import type { AgentMainCapabilities } from "../messaging/policy.ts";
 import { assignmentOperations } from "./assignment.ts";
-import { completionObservationOperations } from "./completion-observations.ts";
-import { peerNotifier } from "./coordination.ts";
+import { completionObservationOperations } from "../completions/observations.ts";
 import { controlOperations } from "./control.ts";
 import { backendEventHandler } from "./events.ts";
 import { launchOperations } from "./launch.ts";
-import { agentMessageWatches } from "./message-watches.ts";
-import type { RunContext, RunRecord, WithRunLock } from "./internal.ts";
-import { notificationDelivery } from "./notification-delivery.ts";
-import { notificationHandoff } from "./notification-handoff.ts";
+import { agentMessageWatches } from "../messaging/watches.ts";
+import { notificationDelivery } from "../completions/delivery.ts";
+import { notificationHandoff } from "../completions/handoff.ts";
 import { processControlOperations, processInitializer } from "./process-lifecycle.ts";
 import { recordCleanup } from "./record-cleanup.ts";
 import { resumeOperations } from "./resume.ts";
 import { settlementOperations } from "./settlement.ts";
 import type * as Runs from "./model.ts";
-import { sortRuns } from "./projection.ts";
 import { closeRunsLeafFirst } from "./shutdown.ts";
-import { projectRunTree } from "./tree.ts";
-import { allocateRuntimeNamespace, identityAllocators } from "./identity.ts";
-import { notificationRouter } from "./notification-routing.ts";
+import { notificationRouter } from "../completions/routing.ts";
 import { parentDrainAwaiter } from "./parent-drain.ts";
-import { emptySessionUsageLedger, sessionUsageLocked, takeUnrecordedUsageLocked, type SessionUsageCharge } from "./session-usage.ts";
 import { sessionStartOperations } from "./session-starts.ts";
-import { sessionClosed } from "./session-owned.ts";
 import { subtreeStopper } from "./subtree-stop.ts";
 import { transcriptOperations } from "./transcript.ts";
 import { turnInputGates } from "./turn-input.ts";
 import { visibilityOperations } from "./visibility.ts";
 import { proxyExecutionHandler } from "./proxy-execution.ts";
 import { writerSpawnPreparation } from "./writer-preparation.ts";
-import { WriterPools } from "./writer-pool.ts";
 import { workspaceControl, type WorkspaceCoordinatorContract } from "./workspace-control.ts";
 import { WorkspaceService } from "../workspace/service.ts";
 import type { SubagentNestingPolicy, WorktreeCreateSetup, WriterWorkspaceMode } from "../config/schema.ts";
 
-export interface SubagentServiceOptions {
+export interface SubagentServiceOptions extends RegistryOptions {
   readonly writerWorkspaceMode?: WriterWorkspaceMode;
   /** Run in order in every new worker and prepared tree before it is used. */
   readonly worktreeCreate?: WorktreeCreateSetup | undefined;
   readonly workspaceOwnerId?: string;
   readonly workspaceSourceCwd?: string;
-  readonly publish?: (projection: Runs.SubagentProjection) => void;
-  /** Subagent usage that earlier runtimes recorded in this session. */
-  readonly restoredSessionUsage?: Runs.SubagentUsage | undefined;
-  /** Records usage in the session once a run's assignment settles, and at shutdown. */
-  readonly recordSessionUsage?: ((charge: SessionUsageCharge) => void) | undefined;
   readonly notify?: (notification: SubagentNotification) => SubagentNotificationDelivery | undefined | void;
   /** Records a confirmed reply in the owning Pi conversation, never its text. */
   readonly recordQuestionAnswer?: ((questionId: string) => void) | undefined;
@@ -143,71 +125,17 @@ export interface SubagentServiceContract
 const makeService = Effect.fn("SubagentService.make")(function* (options: SubagentServiceOptions) {
   const driver = yield* SubagentBackendRegistry;
   const profileService = yield* SubagentProfileService;
-  const writerLeases = yield* WriterLeaseService;
+  const registry = yield* RunRegistry;
   const workspaceEngine = yield* Effect.serviceOption(WorkspaceService);
   const initialProfiles = yield* profileService.capture;
   // Register operation ownership before shutdown, so retirement revokes publication before joins.
   const ownerScope = yield* Scope.fork(yield* Effect.scope, "sequential");
   const proxyRuns = yield* FiberMap.make<string, void, never>();
-  const withLock: WithRunLock = (yield* Semaphore.make(1)).withPermits(1);
-  const withCompletionGate = (yield* Semaphore.make(1)).withPermits(1);
-  const records = new Map<string, RunRecord>();
-  const sessionUsage = emptySessionUsageLedger(options.restoredSessionUsage);
-  const recordSessionUsage = (includeActive: boolean) =>
-    Effect.sync(() => {
-      for (const settled of takeUnrecordedUsageLocked(sessionUsage, records.values(), includeActive))
-        invokeHostCallback(() => options.recordSessionUsage?.(settled), undefined);
-    });
-  const frozenProjection = (revision: number): Runs.SubagentProjection =>
-    Object.freeze({ revision, runs: Object.freeze(sortRuns(projectRunTree(records))), sessionUsage: sessionUsageLocked(sessionUsage, records) });
-  const projectionRef = yield* SubscriptionRef.make(frozenProjection(0));
-  const runtimeNamespace = allocateRuntimeNamespace();
-  let closed = false;
+  const cleanupScope = yield* Scope.fork(yield* Effect.scope, "sequential");
+  const { context, runtimeNamespace, projection, currentProjection, waitForRevision, withCompletionGate, isClosed } = registry;
+  const { records, withLock, allocateQuestionId } = context;
+  const runContext = { ...context, ownerScope };
   const turnInput = turnInputGates(withLock);
-  const identities = identityAllocators(runtimeNamespace);
-  const publish = Effect.uninterruptible(
-    Effect.gen(function* () {
-      for (const record of records.values()) {
-        const quarantined = record.writerPool?.cleanupQuarantined ? true : undefined;
-        if (record.view.writerCleanupQuarantined !== quarantined) record.view = { ...record.view, writerCleanupQuarantined: quarantined };
-      }
-      if (closed) return;
-      const projection = yield* SubscriptionRef.updateAndGet(projectionRef, (current) => frozenProjection(current.revision + 1));
-      invokeHostCallback(() => options.publish?.(projection), undefined);
-      yield* recordSessionUsage(false);
-    }),
-  );
-  // A direct subscription, not `SubscriptionRef.changes`: that stream turns an interrupted pull into
-  // its end, so a cancelled await would surface a stream completion instead of its interruption.
-  const waitForRevision = (after: number): Effect.Effect<void, SubagentRuntimeClosedError> =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(projectionRef.pubsub);
-        while ((yield* PubSub.take(subscription)).revision <= after) {}
-      }),
-    ).pipe(
-      Effect.catchCauseIf(
-        (cause) => closed && Cause.hasInterruptsOnly(cause),
-        () => Effect.fail(sessionClosed()),
-      ),
-    );
-  const requireRecord = (id: string): Effect.Effect<RunRecord, SubagentNotFoundError> =>
-    Effect.suspend(() => {
-      const record = records.get(id);
-      return record ? Effect.succeed(record) : Effect.fail(runNotFound(id));
-    });
-  const runContext = {
-    ownerScope,
-    withLock,
-    publish,
-    records,
-    writerPools: new WriterPools(),
-    writerLeases,
-    requireRecord,
-    sendPeerNotices: peerNotifier(records),
-    ...identities,
-    sessionUsage,
-  } satisfies RunContext & typeof identities;
   const workspaces = yield* workspaceControl({
     ...runContext,
     engine: Option.getOrUndefined(workspaceEngine),
@@ -215,20 +143,19 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     worktreeCreate: options.worktreeCreate ?? [],
     ownerId: options.workspaceOwnerId ?? runtimeNamespace,
     ...(options.workspaceSourceCwd && { sourceCwd: options.workspaceSourceCwd }),
-    isClosed: () => closed,
+    isClosed,
   });
 
   const handoff = notificationHandoff(records);
   const notify = notificationRouter({ ...runContext, handoff, ...turnInput, notifyHost: (notification) => options.notify?.(notification) });
   const delivery = yield* notificationDelivery({ ...runContext, withCompletionGate, handoff, notify });
   const messaging = { ...runContext, waitForRevision, messageWatches: agentMessageWatches() };
-  const currentProjection = () => SubscriptionRef.getUnsafe(projectionRef);
   const observations = completionObservationOperations({ ...messaging, withCompletionGate, currentProjection, delivery });
 
-  const cleanup = recordCleanup(runContext);
+  const cleanup = recordCleanup({ ...runContext, ownerScope: cleanupScope });
   const lifecycle = { ...runContext, ...cleanup, ...turnInput };
   const { settleCompletedWorkspace } = workspaces;
-  const settlement = settlementOperations({ ...lifecycle, delivery, settleCompletedWorkspace, archiveReport: options.archiveReport });
+  const settlement = settlementOperations({ ...lifecycle, isClosed, delivery, settleCompletedWorkspace, archiveReport: options.archiveReport });
   const processControls = processControlOperations(withLock);
   const assignment = assignmentOperations({ ...runContext, ...processControls, ...settlement });
   const { handOnTakenByLocked } = delivery;
@@ -256,7 +183,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
 
   const handleWireEvent = backendEventHandler({
     settlement,
-    allocateQuestionId: identities.allocateQuestionId,
+    allocateQuestionId,
     queueQuestionLocked: delivery.queueActionNotificationLocked,
     onProxyEvent: handleProxyEvent,
     recordChildWarning: options.recordChildWarning,
@@ -271,7 +198,15 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   });
 
   const startup = { ...runContext, delivery, initializeProcess, workspaces };
-  const launch = launchOperations({ ...startup, driver, isClosed: () => closed, cleanup, settle: settlement.settle, submitPrompt: assignment.submitPrompt });
+  const launch = launchOperations({
+    ...startup,
+    admitLocked: registry.admitLocked,
+    driver,
+    isClosed,
+    cleanup,
+    settle: settlement.settle,
+    submitPrompt: assignment.submitPrompt,
+  });
   const { resume } = resumeOperations({
     ...startup,
     assignment,
@@ -280,7 +215,6 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     currentNesting: profileService.capture.pipe(Effect.map(({ effectiveConfig }) => effectiveConfig.nesting)),
   });
 
-  const projection = SubscriptionRef.get(projectionRef);
   const revision = projection.pipe(Effect.map((current) => current.revision));
 
   const agentMessages = agentMessageOperations({
@@ -331,16 +265,10 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   };
 
   yield* Effect.addFinalizer(() =>
-    withLock(
-      Effect.sync(() => {
-        closed = true;
-      }),
-    ).pipe(
+    registry.retire.pipe(
       Effect.andThen(Scope.close(ownerScope, Exit.void)),
       Effect.andThen(closeRunsLeafFirst({ records, withLock, cleanup })),
-      Effect.andThen(withLock(recordSessionUsage(true))),
-      Effect.asVoid,
-      Effect.ensuring(PubSub.shutdown(projectionRef.pubsub)),
+      Effect.andThen(registry.flushUsage),
     ),
   );
 
@@ -348,5 +276,5 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
 });
 
 export class SubagentService extends Context.Service<SubagentService, SubagentServiceContract>()("pi-subagents/run/service/SubagentService") {
-  static readonly layer = (options: SubagentServiceOptions = {}) => Layer.effect(this, makeService(options));
+  static readonly layer = (options: SubagentServiceOptions = {}) => Layer.effect(this, makeService(options)).pipe(Layer.provide(RunRegistry.layer(options)));
 }

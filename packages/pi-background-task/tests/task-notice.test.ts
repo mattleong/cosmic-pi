@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import { applyPresentationSettings } from "pi-code-previews/testing";
+import { applyPresentationSettings } from "pi-tool-presentation/testing";
 import { agentBeforeSettleEventFixture, extensionContextFixture, keybindingHintsFixture, plainTheme, recordingExtensionHost } from "pi-cosmic-core/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerSubagentTaskNoticeDelivery, taskNoticeContent, taskNoticeMessage } from "../src/boundary/host-notice.ts";

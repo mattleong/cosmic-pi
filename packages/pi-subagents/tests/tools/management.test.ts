@@ -1,4 +1,4 @@
-import { getTextContent } from "pi-code-previews";
+import { getTextContent } from "pi-tool-presentation";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import { yieldUntil } from "pi-cosmic-core/testing";

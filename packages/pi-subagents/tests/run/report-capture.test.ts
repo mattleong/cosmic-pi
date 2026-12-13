@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import type { ReportArchiveEntry } from "../../src/boundary/report-archive.ts";
+import type { ReportArchiveEntry } from "../../src/completions/archive.ts";
 import { backendEventHandler } from "../../src/run/events.ts";
 import type { CompletionGenerationRecord } from "../../src/run/internal.ts";
 import { MAX_UNRESOLVED_REPORT_GENERATIONS } from "../../src/run/limits.ts";

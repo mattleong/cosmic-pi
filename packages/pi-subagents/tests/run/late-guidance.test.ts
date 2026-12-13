@@ -5,10 +5,19 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import { gatedReportArchive } from "./fixtures/run-context.ts";
-import type { SubagentNotification } from "../../src/boundary/host-notifier.ts";
+import type { SubagentNotification } from "../../src/completions/protocol.ts";
 import type { SubagentRunView } from "../../src/run/model.ts";
 import type { SubagentServiceContract } from "../../src/run/service.ts";
-import { type FakeChildControl, localServiceFixture, request, runView, withService, yieldTurns, reportsAtRoot } from "./fixtures/service-harness.ts";
+import {
+  type FakeChildControl,
+  localServiceFixture,
+  request,
+  reviewerContinuation,
+  runView,
+  withService,
+  yieldTurns,
+  reportsAtRoot,
+} from "./fixtures/service-harness.ts";
 import * as Arr from "effect/Array";
 
 interface SavingReport {
@@ -98,8 +107,65 @@ describe("guidance that reaches a finishing local Pi child", () => {
     });
   });
 
-  // A report's file is saved inside its settlement's locked transition, so input arriving
-  // meanwhile waits for the settlement instead of racing it.
+  it.effect("revalidates the parent before a fallback candidate takes over a child", () =>
+    Effect.gen(function* () {
+      const gate = yield* gatedReportArchive;
+      const entered = yield* Deferred.make<void>();
+      const retry = yield* Deferred.make<void>();
+      const { fake, layer } = localServiceFixture({ archiveReport: gate.archive });
+      yield* withService(layer, function* (service) {
+        const parent = yield* service.start(request());
+        const child = yield* service
+          .startSessionOwnedFrom(
+            parent.id,
+            request({
+              model: "openai-codex/mismatched-model",
+              routeFallback: ({ selection, failed }) =>
+                Deferred.succeed(entered, undefined).pipe(
+                  Effect.andThen(Deferred.await(retry)),
+                  Effect.as({ skippedCandidates: [failed], next: { ...request(), selection, routeContinuation: reviewerContinuation(1) } }),
+                ),
+            }),
+          )
+          .pipe(Effect.flip, Effect.forkScoped);
+        yield* Deferred.await(entered);
+        fake.controls[0]!.settle("Parent done.");
+        yield* Deferred.await(gate.entered);
+        yield* Deferred.succeed(retry, undefined);
+        yield* yieldTurns(25);
+        yield* Deferred.succeed(gate.release, undefined);
+        expect(yield* Fiber.join(child)).toMatchObject({ code: "parent_run_disconnected" });
+        expect(fake.controls).toHaveLength(2);
+      });
+    }),
+  );
+
+  it.effect("includes a reserved report in the retirement flush", () =>
+    whileReportSaves("retiring-while-archiving", (saving) =>
+      Effect.gen(function* () {
+        const { gate, service, notifications } = saving;
+        const retiring = yield* service.retireDelivery.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(gate.release, undefined);
+        yield* Fiber.join(retiring);
+        expect(reportsAtRoot(notifications)).toEqual(["Old report."]);
+      }),
+    ),
+  );
+
+  it.effect("orders a parent stop after its child's pending report", () =>
+    whileReportSaves("stopped-while-archiving", (saving) =>
+      Effect.gen(function* () {
+        const { gate, service, run } = saving;
+        const stopping = yield* service.stop(run.id).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* yieldTurns(25);
+        expect(stopping.pollUnsafe()).toBeUndefined();
+        yield* Deferred.succeed(gate.release, undefined);
+        expect(yield* Fiber.join(stopping)).toMatchObject({ state: "completed", finalText: "Old report." });
+        yield* expectOldReportKept(saving);
+      }),
+    ),
+  );
+
   it.effect("refuses guidance sent while the report file is saved once the report settles", () =>
     whileReportSaves("archiving-child", (saving) =>
       Effect.gen(function* () {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { beforeEach, test } from "vitest";
 import { applyPresentationSettings } from "../../testing";
-import { compactStatus } from "../../src/tools/compact-summary";
+import { compactStatus } from "pi-tool-presentation";
 import { nativeCall, scriptResult, settledSummary } from "../support/native-codemode";
 import { findOrUndefined } from "pi-cosmic-core/array";
 

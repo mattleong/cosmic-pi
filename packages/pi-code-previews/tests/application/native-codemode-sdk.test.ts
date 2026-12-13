@@ -12,7 +12,7 @@ import { quietLoader, quietSettings } from "pi-cosmic-core/testing/sdk";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { createToolPresentationHarness, renderContextFixture } from "../../testing";
 import { nativeCodemodeSummary } from "../../src/tools/native-codemode-summary";
-import type { CompactSummary } from "../../src/tools/compact-summary";
+import type { CompactSummary } from "pi-tool-presentation";
 import { executeDescriptor } from "../support/tool-identity";
 import * as Str from "effect/String";
 import * as Arr from "effect/Array";
