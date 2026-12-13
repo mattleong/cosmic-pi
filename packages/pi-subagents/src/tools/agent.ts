@@ -186,7 +186,11 @@ export function registerAgentTools(
           return previewCall(theme, context, previewHeading({ title, subtitle: "" }, theme));
         }
         // The recipient's name is learned from the result, so the heading reads it at each render.
-        const heading = Preview.previewMessageHeading(() => ({ title: "Message →", name: recipientLabel(context.state, call.to) }), theme, context);
+        const heading = Preview.previewMessageHeading(
+          () => ({ title: Preview.toolTitle("agent_send", "Message →"), name: recipientLabel(context.state, call.to) }),
+          theme,
+          context,
+        );
         return previewCall(theme, context, heading, { label: "Message", text: call.message });
       }),
       renderResult: renderResult(false),

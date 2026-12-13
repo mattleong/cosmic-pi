@@ -21,7 +21,7 @@ interface BorderState {
   partial?: boolean;
 }
 
-type BorderColorKey = "borderMuted" | "accent" | "warning" | "success" | "error";
+type BorderColorKey = "borderMuted" | "accent" | "warning" | "error";
 
 const borderStateFor = Fn.memoize<object, BorderState>(() => ({}));
 
@@ -57,7 +57,7 @@ export function shouldRenderBorderResultSeparately(state: BorderState, isPartial
 export function borderColorKey(context: { isError: boolean; isPartial: boolean }): BorderColorKey {
   if (context.isError) return "error";
   if (context.isPartial) return "warning";
-  return "success";
+  return "borderMuted";
 }
 
 /** The border tone of a settled or live row from its strongest status. */
@@ -69,13 +69,13 @@ export function statusBorderColor(status: CompactStatus, isPartial: boolean): Bo
 }
 
 export function frameBorderShell(
-  context: { state: unknown; isError: boolean; isPartial: boolean },
+  context: { state: unknown; isError: boolean; isPartial: boolean; expanded: boolean },
   theme: Theme,
   timingLabel: string | undefined,
 ): BorderedToolCall {
   const state = borderState(context);
   const shell = state.shell?.theme === theme ? state.shell : new BorderedToolCall(theme);
-  shell.setContent(state.call, state.result, state, borderColorKey(context), timingLabel);
+  shell.setContent(state.call, state.result, state, borderColorKey(context), timingLabel, context.expanded);
   state.shell = shell;
   return shell;
 }
@@ -93,6 +93,7 @@ export class BorderedToolCall implements Component {
   private expandLabel: string | undefined;
   private expandFallback: BorderExpandFallback | undefined;
   private timingLabel: string | undefined;
+  private expanded = false;
   private readonly cache = lastDraw((width: number) => this.renderUncached(width));
   readonly theme: Theme;
 
@@ -100,7 +101,15 @@ export class BorderedToolCall implements Component {
     this.theme = theme;
   }
 
-  setContent(call: Component | undefined, result: Component | undefined, state: BorderState, color: BorderColorKey, timingLabel: string | undefined): void {
+  setContent(
+    call: Component | undefined,
+    result: Component | undefined,
+    state: BorderState,
+    color: BorderColorKey,
+    timingLabel: string | undefined,
+    expanded = false,
+  ): void {
+    this.expanded = expanded;
     this.body.clear();
     if (call) this.body.addChild(call);
     if (result) this.body.addChild(result);
@@ -123,7 +132,7 @@ export class BorderedToolCall implements Component {
   }
 
   handleMouse(event: TuiMouseEvent) {
-    const framed = event.width >= MIN_FRAMED_WIDTH;
+    const framed = !this.expanded && event.width >= MIN_FRAMED_WIDTH;
     const width = Math.max(1, event.width - (framed ? 4 : 0));
     const x = event.x - (framed ? 2 : 0);
     const y = event.y - (framed ? 1 : 0);
@@ -138,6 +147,10 @@ export class BorderedToolCall implements Component {
   }
 
   private renderUncached(width: number): readonly string[] {
+    if (this.expanded) {
+      const rows = this.body.render(Math.max(1, width));
+      return this.timingLabel ? [...rows, clipToWidth(this.theme.fg("muted", this.timingLabel), width)] : rows;
+    }
     if (width < MIN_FRAMED_WIDTH) return this.body.render(Math.max(1, width));
     const innerWidth = width - 4;
     const border = (value: string) => this.theme.fg(this.borderColorKey, value);
@@ -145,18 +158,12 @@ export class BorderedToolCall implements Component {
     const call = this.call?.render(innerWidth) ?? [];
     const result = this.result?.render(innerWidth) ?? [];
     const label = this.expandLabel ?? this.expandFallback?.(call, result);
-    const expand = label === undefined ? "" : this.cornerAffordance(label, innerWidth);
+    const expand = label === undefined ? "" : ` ${this.theme.fg("dim", "▸")} `;
     return [
       renderBorder(width, border, "╭", "╮", timing),
       ...Arr.map([...call, ...result], (line) => this.frameLine(line, innerWidth, border)),
       renderBorder(width, border, "╰", "╯", expand),
     ];
-  }
-
-  /** `▸ label` in the bottom corner, or a bare `▸` where the label can't fit. */
-  private cornerAffordance(label: string, innerWidth: number): string {
-    const full = ` ${renderExpansionAffordance(label, false, this.theme)} `;
-    return visibleWidth(full) + 2 <= innerWidth ? full : ` ${this.theme.fg("accent", "▸")} `;
   }
 
   private frameLine(line: string, innerWidth: number, border: (value: string) => string): string {

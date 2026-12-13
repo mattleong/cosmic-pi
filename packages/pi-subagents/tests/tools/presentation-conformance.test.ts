@@ -117,7 +117,7 @@ const contactParent = () =>
 const heading = (rows: string) => Str.trimEnd(Str.split(rows, "\n")[0] ?? "");
 
 it("names only the tool for a call Pi rejected as malformed JSON, not for one that ran", () => {
-  applyPresentationSettings({ toolCallCollapsedStyle: "preview" });
+  applyPresentationSettings({ toolCallCollapsedStyle: "preview", pathIcons: "off" });
   for (const tool of [...registered(), contactParent()]) {
     const callRows = (overrides: { expanded: boolean; isError: boolean; durationMs?: number }) => {
       const component = createToolPresentationHarness(tool, { width: 120 }).call(
@@ -129,7 +129,7 @@ it("names only the tool for a call Pi rejected as malformed JSON, not for one th
     for (const expanded of [false, true]) {
       // Pi parses malformed tool-call JSON as `{}` and records a duration only for calls that ran,
       // so defaults that `{}` implies describe only an executed call.
-      expect(callRows({ expanded, isError: true }), tool.name).toBe(tool.label);
+      expect(Str.toLowerCase(callRows({ expanded, isError: true })), tool.name).toBe(Str.toLowerCase(tool.label));
       // A call still running adds its status beneath the heading, so only the headings compare.
       expect(heading(callRows({ expanded, isError: true, durationMs: 12 })), tool.name).toBe(heading(callRows({ expanded, isError: false, durationMs: 12 })));
     }

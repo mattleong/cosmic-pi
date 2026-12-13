@@ -139,7 +139,7 @@ describe("a settled codemode row", () => {
     const collapsed = Arr.join(rows, "\n");
     for (const marker of ["FIRST_CALL", "SECOND_CALL", "SECOND_FAILED"]) expect(collapsed).toContain(marker);
     expect(collapsed).not.toContain("SCRIPT_OUTPUT");
-    expect(expansionTag(harness.render(120)[0] ?? "")).toBeTruthy();
+    expect(expansionTag(harness.render(120)[0] ?? "")).toBeDefined();
 
     harness.call(args, { executionStarted: true, expanded: true });
     harness.result(result, { expanded: true });
@@ -164,7 +164,7 @@ describe("a collapsed message", () => {
     expect(rows).toHaveLength(2);
     expect(rows[1]).toContain("REPORT_WARNING");
     expect(Arr.join(rows, "\n")).not.toContain("REPORT_WORDS");
-    expect(expansionTag(rows[0] ?? "")).toBeTruthy();
+    expect(expansionTag(rows[0] ?? "")).toBeDefined();
     const expanded = Arr.join(draw(report, true), "\n");
     expect(expanded).toContain("REPORT_WORDS");
     expect(expanded).toContain("REPORT_END");

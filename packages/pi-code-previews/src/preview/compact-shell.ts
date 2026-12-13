@@ -1,19 +1,17 @@
 import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
 import type { ToolRenderContext } from "../tools/renderers/shared/types";
-import { Box, Text, type Component } from "@earendil-works/pi-tui";
+import { Text, type Component } from "@earendil-works/pi-tui";
 import * as Schema from "effect/Schema";
 import { lastDraw } from "./last-draw";
 import { stack } from "../tools/renderers/shared/components";
 import { argumentLines } from "./expanded-section";
 import { composeToolComponent } from "pi-cosmic-ui/tool";
-import type { ToolCallBackgroundMode } from "../config/schema";
 import { codePreviewSettings } from "../config/state";
 import { escapeControlChars } from "../shared/terminal-text";
 import { fallbackArguments } from "../tools/data/args";
 import { hostObject, hostValue } from "../shared/untrusted-value";
 import { getFallbackResultText } from "../tools/data/results";
 import * as Summary from "../tools/compact-summary";
-import { BorderedToolCall, borderState, renderWithBorderSlot, statusBorderColor } from "./bordered-tool-call";
 import { renderCompactIssues } from "./compact-issues";
 import { layoutExpandedCompactHeading } from "./compact-row";
 import { recordHeadingCounter, recordHeadingSubject, recordOwnCallHeading } from "./heading-coverage";
@@ -22,7 +20,7 @@ import { renderCompactToolCall } from "./compact-tool-call";
 import { compactExpandLabel } from "./expand-affordance";
 import { planCompactPresentation } from "../tools/compact-presentation";
 import { compactPhase, compactPresentationInput } from "./preview-issues";
-import { resultStandIn, rowPerState, statusBackground } from "./self-background";
+import { resultStandIn, rowPerState } from "./self-background";
 import { getCodePreviewAnimationFrame, updateToolCallTiming, type ToolCallTiming } from "./tool-timing";
 import type { CodePreviewToolShell, ShellRenderBody } from "./tool-shell";
 import { CompactSlots, CompactSlotDrawFailure, type CompactSlot } from "./compact-slots";
@@ -40,7 +38,6 @@ export interface CompactShellOptions<TArgs, TDetails, TState> {
 }
 
 export function createCompactToolShell<TArgs, TDetails, TState extends object>(
-  mode: ToolCallBackgroundMode,
   options: CompactShellOptions<TArgs, TDetails, TState>,
 ): CodePreviewToolShell<TArgs, TDetails, TState> {
   type Context = ToolRenderContext<TState, TArgs>;
@@ -114,15 +111,13 @@ export function createCompactToolShell<TArgs, TDetails, TState extends object>(
 
     function renderDetails(hasResult: boolean, value: Plan, reuse = false): Component {
       const { summary } = value;
-      const status = Summary.compactStatus(value.phase, value.collapsedSummary);
       const { call, result } = bodies;
       const content = Boolean(summary && (call?.content ?? result?.content));
       const slot = (name: CompactSlot, body: SlotBodies | undefined) => {
         const current = context;
         const only = content && body?.content !== undefined;
         const render = only ? body.content : body?.original;
-        const build = () => render && slots.construct(name, only, render, current, () => fallback(name, current), reuse);
-        return mode === "border" ? renderWithBorderSlot(borderState(current), name, build) : build();
+        return render && slots.construct(name, only, render, current, () => fallback(name, current), reuse);
       };
       const callBody = slot("call", call);
       const resultBody = slot("result", hasResult ? result : undefined);
@@ -130,18 +125,7 @@ export function createCompactToolShell<TArgs, TDetails, TState extends object>(
       const callSection = content && summary ? stack(expandedHeading(value, summary), issues, callBody) : stack(callBody);
       const details = stack(content ? undefined : issues, resultBody);
       const label = content ? undefined : timing?.label;
-      const style = theme;
-      if (mode === "border") {
-        const shell = new BorderedToolCall(style);
-        shell.setContent(callSection, details, borderState(context), statusBorderColor(status, context.isPartial), label);
-        return shell;
-      }
-      const background = statusBackground(status, context.isPartial);
-      const shell = mode === "on" ? new Box(1, 1, (text) => style.bg(background, text)) : stack();
-      shell.addChild(callSection);
-      shell.addChild(details);
-      if (label !== undefined) shell.addChild(new Text(style.fg("muted", label), 0, 0));
-      return shell;
+      return stack(callSection, details, label === undefined ? undefined : new Text(theme.fg("muted", label), 0, 0));
     }
 
     function forget() {

@@ -1,6 +1,5 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
-import * as Option from "effect/Option";
 import * as Fn from "effect/Function";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -77,8 +76,33 @@ export function endElide(text: string, width: number, slack = WORD_CUT_SLACK): s
 /** A cut that makes room for a fact keeps whole words, however much of the room it gives up. */
 export const FACT_CUT_SLACK = 1;
 
+const pathTarget = (path: string): string => /\/([^/]+\/*)$/u.exec(path)?.[1] ?? path;
+
+/** Prefer whole components nearest the target. Never trade away the query of a search for more directories. */
+function elidePath(text: string, width: number): string {
+  if (width <= 0) return "";
+  if (visibleWidth(text) <= width) return text;
+  if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(text)) return middleElide(text, width);
+  const prefix = /^.* in /u.exec(text)?.[0] ?? "";
+  const path = Fn.pipe(text, Str.slice(prefix.length));
+  const target = pathTarget(path);
+  const room = width - visibleWidth(prefix);
+  // Even a basename that exactly fills the row needs an omission marker for its missing directories.
+  if (target === path || visibleWidth(target) >= room) return middleElide(text, width);
+  if (visibleWidth(target) + 1 === room) return `${prefix}…${target}`;
+
+  let tail = target;
+  const directories = Str.split(Fn.pipe(path, Str.slice(0, -target.length - 1)), "/");
+  for (const directory of Arr.reverse(directories)) {
+    const next = `${directory}/${tail}`;
+    if (visibleWidth(next) + 2 > room) break;
+    tail = next;
+  }
+  return `${prefix}…/${tail}`;
+}
+
 export function elideSubject(text: string, width: number, kind: CompactSubjectKind, slack = WORD_CUT_SLACK): string {
-  return kind === "path" ? middleElide(text, width) : endElide(text, width, slack);
+  return kind === "path" ? elidePath(text, width) : endElide(text, width, slack);
 }
 
 // A prose cut is clean when the text it drops starts at a space, after any punctuation it trimmed.
@@ -90,7 +114,7 @@ const WORD_BREAK = /^[,;:.\-–—…]*\s/u;
  */
 export function cutsCleanly(text: string, cut: string, kind: CompactSubjectKind): boolean {
   if (cut === text) return true;
-  if (kind === "path") return Fn.pipe(cut, Str.endsWith(Option.getOrElse(Arr.last(Str.split(text, "/")), () => text)));
+  if (kind === "path") return Fn.pipe(cut, Str.endsWith(pathTarget(text)));
   const head = Fn.pipe(cut, Str.endsWith("…")) ? Fn.pipe(cut, Str.slice(0, -1)) : cut;
   return Fn.pipe(text, Str.startsWith(head)) && WORD_BREAK.test(Fn.pipe(text, Str.slice(head.length)));
 }
@@ -120,6 +144,7 @@ export function layoutCompactHeader(
   subjectKind: CompactSubjectKind,
   subjectMinimumColumns: number,
   subjectAlternatives: readonly string[],
+  paintSubject: (text: string) => string,
 ) {
   // Every alternative uses the same available columns, styling, and fact priorities.
   const layout = (subject: string, candidateCounters: readonly string[]) => {
@@ -130,7 +155,7 @@ export function layoutCompactHeader(
     // whole beside a subject cut to its first column and `…`.
     const identityComplete = remaining >= (subject ? 3 : 0);
     const clipped = () => ({
-      row: clipToWidth(`${identity}${subject ? ` ${subject}` : ""}`, width),
+      row: clipToWidth(`${identity}${subject ? ` ${paintSubject(subject)}` : ""}`, width),
       counter: undefined,
       fact: undefined,
       subjectComplete: !subject,
@@ -158,7 +183,7 @@ export function layoutCompactHeader(
       counters.length > 0 ? lay(counters) : promoted?.counter !== undefined && cutsCleanly(subject, promoted.target, subjectKind) ? promoted : lay([]);
     if (subject && !target) return clipped();
     return {
-      row: identity + (target ? ` ${target}` : "") + counterText + timingText,
+      row: identity + (target ? ` ${paintSubject(target)}` : "") + counterText + timingText,
       counter: counters.length ? counter : undefined,
       fact: counter,
       subjectComplete: target === subject,

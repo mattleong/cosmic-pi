@@ -63,8 +63,8 @@ function childProblemIssues(summary: CompactSummary): CompactIssue[] {
 /**
  * A collapsed compact call: its one heading row, then one line per problem or pending question. Everything else waits for expansion. While the call is pending
  * or running its live call tree (`children`) shows beneath the row; unless it requests `showAll`, the settled tree hides and its problems are lifted beneath
- * the row instead. The row ends in its tag, `▸ label` or a bare `▸`, when expansion reveals more (`expandLabel`), unless the tag would reveal only a subject
- * the row shows whole (`expandsSubjectOnly`) and nothing else is hidden.
+ * the row instead. The row ends in its tag, a bare `▸`, when expansion reveals more (`expandLabel`), unless the tag would reveal only a subject the row shows
+ * whole (`expandsSubjectOnly`) and nothing else is hidden.
  */
 export function renderCompactToolCall(input: CompactRowInput & { readonly expandLabel?: string | undefined }, theme: Theme, width: number): string[] {
   if (width <= 0) return [];

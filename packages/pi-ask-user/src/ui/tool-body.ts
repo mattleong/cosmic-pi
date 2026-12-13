@@ -208,7 +208,7 @@ export function callBody(
   const state: unknown = context.state;
   const row = Predicate.isObject(state) ? state : undefined;
   // The heading reports whether it showed its titles whole, so an answer beneath may drop its label.
-  const heading = Preview.previewHeadingText(() => renderToolHeader(header, theme), row);
+  const heading = Preview.previewHeadingText(() => renderToolHeader({ ...header, title: Preview.toolTitle("ask_user", header.title) }, theme), row);
   // A started call spins until it reports where its questions stand, as its expanded row does.
   const running = context.executionStarted && context.isPartial;
   const body = context.expanded

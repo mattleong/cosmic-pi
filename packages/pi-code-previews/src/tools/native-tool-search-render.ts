@@ -9,6 +9,7 @@ import { expandedArguments, expandedSection } from "../preview/expanded-section"
 import { previewHeadingText } from "../preview/heading-wrap";
 import { previewIssuesSlot } from "../preview/preview-issues";
 import { hostContainer, hostValue } from "../shared/untrusted-value";
+import { toolTitle } from "./presentation";
 import { nativeRenderers } from "./native-renderers";
 import { stack } from "./renderers/shared/components";
 import { getFallbackResultText } from "./data/results";
@@ -16,7 +17,7 @@ import { hiddenResult, plainRows, runningLine, safeContent } from "./native-safe
 import { nativeToolSearchReceipt, nativeToolSearchSubject, nativeToolSearchSummary } from "./native-tool-search-summary";
 
 export function createNativeToolSearchRenderers(appearance: CodePreviewRendererAppearance): ToolRenderers {
-  const title = "tool search";
+  const title = toolTitle("tool_search");
   return nativeRenderers("tool_search", appearance, {
     displayName: title,
     compactSummary: nativeToolSearchSummary,

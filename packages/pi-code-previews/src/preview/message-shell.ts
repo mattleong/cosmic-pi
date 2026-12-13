@@ -1,4 +1,5 @@
 import type { MessageRenderer, MessageRenderOptions, Theme } from "@earendil-works/pi-coding-agent";
+import { toolTitle } from "../tools/presentation";
 import { stack } from "../tools/renderers/shared/components";
 import { Box, Spacer, Text, type Component } from "@earendil-works/pi-tui";
 import * as Option from "effect/Option";
@@ -43,9 +44,9 @@ export interface CodePreviewMessage {
    */
   readonly expanded?: ((headingState: WeakKey) => Component | undefined) | undefined;
   /**
-   * What expansion reveals, such as `report`, `message`, or `answers`: in both styles the collapsed message's heading then ends in its tag, `▸ label` or a bare
-   * `▸`, unless a collapsed preview body already ends in an affordance. Defaults to the summary's `expandLabel`. Where neither is set, a collapsed compact
-   * message with a body still offers it, named by its `bodyLabel`, else `message` for a delivered message, else `details`.
+   * What expansion reveals, such as `report`, `message`, or `answers`: in both styles the collapsed message's heading then ends in its tag, a bare `▸`, unless
+   * a collapsed preview body already ends in an affordance. Defaults to the summary's `expandLabel`. Where neither is set, a collapsed compact message with a
+   * body still offers it, named by its `bodyLabel`, else `message` for a delivered message, else `details`.
    */
   readonly expandLabel?: string | undefined;
   /** Native components, such as images, drawn unchanged below the frame as Pi draws tool images. */
@@ -169,8 +170,8 @@ function messageShell(
   function compose() {
     const { collapsedSummary: summary } = planCompactPresentation({ summary: message.summary, phase: "settled", isError: false, expanded });
     const status = compactStatus("settled", summary);
-    const title = message.label ?? message.name;
-    const rowInput = { name: message.name, phase: "settled", summary } as const;
+    const title = toolTitle(message.name, message.label, policy.pathIcons);
+    const rowInput = { name: toolTitle(message.name, undefined, policy.pathIcons), phase: "settled", summary } as const;
     const layout = (width: number, tag?: string) => {
       if (expanded)
         return compact
@@ -194,7 +195,7 @@ function messageShell(
     const body = expanded && content && label ? labeledBeneathWrappedHeading(content, label, headingState) : content;
     const tag = expanded ? undefined : collapsedTag();
     const frame = (): Component => {
-      if (!bare && mode === "border") {
+      if (!compact && !expanded && mode === "border") {
         const shell = new BorderedToolCall(theme);
         shell.setContent(composeToolComponent(heading), stack(body), {}, statusBorderColor(status, false), undefined);
         shell.setExpandFallback((_, rows) => (showsAffordance(rows) ? undefined : tag));
@@ -208,7 +209,7 @@ function messageShell(
         const rows = body?.render(width) ?? [];
         return [...(tag !== undefined && showsAffordance(rows) ? heading(width) : top), ...rows];
       });
-      if (bare) return tagged;
+      if (compact || expanded) return tagged;
       const shell = mode === "on" ? new Box(outputPad, 1, (text) => theme.bg(statusBackground(status, false), text)) : stack();
       shell.addChild(tagged);
       return shell;

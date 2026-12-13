@@ -2,6 +2,7 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 import type { AgentToolResult, Theme, ToolDefinition, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type Component } from "@earendil-works/pi-tui";
+import { toolTitle } from "./presentation";
 import { fallbackArguments } from "./data/args";
 import { argumentLines } from "../preview/expanded-section";
 import { hostValue, type HostValue } from "../shared/untrusted-value";
@@ -62,7 +63,7 @@ export function withCodePreviewRenderers<TArgs, TDetails, TState extends object>
   const shell = createCodePreviewToolShell<TArgs, TDetails, TState>(
     options.mode,
     {
-      name: nonEmptyText(options.displayName) ?? identity.name,
+      name: nonEmptyText(options.displayName) ?? toolTitle(identity.name),
       previewTitle: nonEmptyText(identity.label) ?? nonEmptyText(options.displayName),
       animateProgress: options.animateProgress,
       showShortTiming: options.showShortTiming,

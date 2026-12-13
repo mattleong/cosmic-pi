@@ -10,7 +10,7 @@ import { withCodePreviewRenderers } from "../cooperative-tools";
 import type { CORE_CODE_PREVIEW_TOOLS, CodePreviewToolName } from "../names";
 import { admitsPreviewSource } from "../preview-admission";
 import { getTextContent } from "../data/results";
-import { CODE_PREVIEW_TOOL_ICONS, renderCodePreviewToolTitle } from "../presentation";
+import { renderCodePreviewToolTitle, toolTitle } from "../presentation";
 import { getEnabledCodePreviewTools } from "../selection";
 import { setCodePreviewToolStatus } from "../status";
 import { bashPreviewRenderers } from "./bash";
@@ -37,7 +37,7 @@ export function createBuiltinPreviewRenderers(
   session: CodePreviewRendererPresentation,
 ): ToolRenderers | undefined {
   if (!session.enabledTools.includes(name)) return undefined;
-  return withCodePreviewRenderers({ name, label: `${CODE_PREVIEW_TOOL_ICONS[name]} ${name}` }, rejectionAware(name, RENDERER_FACTORIES[name](session.cwd)), {
+  return withCodePreviewRenderers({ name, label: toolTitle(name) }, rejectionAware(name, RENDERER_FACTORIES[name](session.cwd)), {
     ...session,
     compactSummary: previewBodiesShowContent(
       (input) => createBuiltinCompactSummary(name, input),

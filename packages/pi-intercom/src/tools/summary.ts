@@ -132,7 +132,7 @@ export const sessionToolCompactSummary =
   (tool: string, names?: SessionNames, style: CollapsedStyle = "compact"): CompactSummaryProvider<Contract.SessionToolArgs> =>
   ({ phase, args, result }) => {
     if (phase !== "settled") {
-      if (tool === Contract.SESSION_TOOL.list) return { subject: "sessions", expandLabel: false };
+      if (tool === Contract.SESSION_TOOL.list) return { subject: "", expandLabel: false };
       const sending = tool === Contract.SESSION_TOOL.send && Predicate.isString(args.message) && Str.isNonEmpty(Str.trim(args.message));
       return { subject: knownAddresseeSubject(args.to, names), expandLabel: sending ? "message" : false };
     }

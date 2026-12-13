@@ -42,7 +42,6 @@ export interface CompactChild {
   details?: readonly CompactDetail[];
   durationMs?: number;
   status: CompactStatus;
-  returnedCheckmark?: true;
   showTiming?: true;
   showShortTiming?: true;
 }
@@ -57,7 +56,7 @@ export interface CompactSummary {
    */
   subjectAlternatives?: readonly string[];
   /**
-   * The subject is a file path, or ends in one, such as `src/app.ts` or `TODO in src`: when it doesn't fit, it loses its middle so the file name stays visible.
+   * The subject is a file path, or ends in one, such as `src/app.ts` or `TODO in src`: when it doesn't fit, prioritize its filename and nearest directories.
    * Every other subject is prose, cut at the end on a word boundary.
    */
   pathSubject?: true;

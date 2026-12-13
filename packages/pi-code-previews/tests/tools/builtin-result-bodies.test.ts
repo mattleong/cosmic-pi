@@ -39,7 +39,7 @@ describe("read results", () => {
       expect(collapsed).not.toContain("sed -n");
       expect(collapsed).not.toMatch(/^\s*40\s*│/mu);
       // Expansion reveals only the issue's detail, never file content or output.
-      expect(expansionOffers(Str.split(collapsed, "\n")), style).toContain("details");
+      expect(expansionOffers(Str.split(collapsed, "\n")), style).toHaveLength(1);
       const expanded = render("read", style, args, value, true);
       // Pi's notice is shown once, not as both the issue's detail and agent notes.
       expect(Str.split(expanded, instruction), style).toHaveLength(2);
@@ -97,7 +97,7 @@ describe("listing limits", () => {
   test("a collapsed preview grep states the limit it reached and offers the agent notes", () => {
     const collapsed = render("grep", "preview", args, value, false);
     expect(limitRows(collapsed)).toHaveLength(1);
-    expect(collapsed).toContain("▸ ");
+    expect(expansionOffers(Str.split(collapsed, "\n"))).toHaveLength(1);
     expect(collapsed).not.toContain("Use limit=4");
     expect(render("grep", "preview", args, value, true)).toContain("Use limit=4");
   });

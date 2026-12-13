@@ -8,7 +8,7 @@ export { lookupToolRenderers } from "./src/application/renderer-lookup";
 
 export { CodePreviewSchedulerService, type CodePreviewSchedulerServiceContract } from "./src/application/scheduler";
 
-export { getCodePreviewToolIcon } from "./src/tools/presentation";
+export { getCodePreviewToolIcon, toolTitle } from "./src/tools/presentation";
 
 export { getTextContent } from "./src/tools/data/results";
 

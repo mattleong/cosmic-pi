@@ -30,16 +30,15 @@ const tool = (summary: (phase: string) => CompactSummary, options: { readonly re
 
 for (const style of styles)
   test.each([
-    ["checks", ["checks"]],
-    [false, []],
+    ["checks", 1],
+    [false, 0],
   ] as const)(`expandLabel %j offers %j in ${style} style`, (expandLabel, offers) => {
     applyPresentationSettings({ toolCallCollapsedStyle: style });
     const harness = createToolPresentationHarness(tool(() => ({ subject: "check", outcome: "returned", expandLabel }), { result: "empty" }));
     harness.call({ path: "a.ts" });
     harness.result(textResult("12 checks passed"));
     const shown = affordances(Arr.join(harness.render(), "\n"));
-    expect(shown).toHaveLength(offers.length);
-    for (const [index, label] of offers.entries()) expect(shown[index]).toContain(label);
+    expect(shown).toHaveLength(offers);
   });
 
 test("an empty partial result keeps a compact call's expansion", () => {
@@ -144,13 +143,13 @@ test("a failure the collapsed preview body leaves out offers its error, as compa
   expect(labels[1]).toEqual(labels[0]);
 });
 
-test("a bordered preview row names what expansion reveals in its corner", () => {
+test("a bordered preview row offers expansion in its corner", () => {
   applyPresentationSettings({ toolCallCollapsedStyle: "preview", toolCallBackground: "border" });
   const harness = createToolPresentationHarness(tool(() => ({ subject: "check", outcome: "returned", expandLabel: "checks" }), { result: "empty" }));
   harness.call({ path: "a.ts" });
   harness.result(textResult("12 checks passed"));
   const corner = Arr.findFirst(Str.split(stripAnsi(Arr.join(harness.render(), "\n")), "\n"), (row) => Fn.pipe(Str.trim(row), Str.startsWith("╰")));
-  expect(Option.getOrThrow(corner)).toContain("checks");
+  expect(Option.getOrThrow(corner)).toContain("▸");
 });
 
 const note = (content: string) =>

@@ -5,7 +5,7 @@ import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { compactSettledStatus, type CompactChild, type CompactSummary } from "../tools/compact-summary";
-import { layoutCompactRow, type CompactRowInput } from "./compact-row";
+import { layoutCompactRow, layoutExpandedCompactHeading, type CompactRowInput } from "./compact-row";
 import { compactIssueText, renderCompactDetails, renderCompactIssues, wrapHanging } from "./compact-issues";
 import { formatDuration, countLabel, formatCount } from "pi-cosmic-core/display";
 import { clipToWidth } from "pi-cosmic-ui/manager";
@@ -39,10 +39,11 @@ export function renderCompactChildren(
   children: CompactSummary["children"],
   theme: Theme,
   width: number,
-  options: { animationFrame?: number | undefined; timingEnabled?: boolean | undefined; layout?: "tree" | "flat"; all?: boolean } = {},
+  options: { animationFrame?: number | undefined; timingEnabled?: boolean | undefined; layout?: "tree" | "flat" | "expanded"; all?: boolean } = {},
 ): string[] {
   if (!children || width <= 0) return [];
   const flat = options.layout === "flat";
+  const expanded = flat || options.layout === "expanded";
   const { entries, omitted, hiddenFailed } =
     options.all || children.showAll
       ? { entries: children.entries, omitted: Math.max(0, children.total - children.entries.length), hiddenFailed: 0 }
@@ -51,13 +52,21 @@ export function renderCompactChildren(
     flat && omitted > 0 ? wrapHanging(`… ${countLabel(omitted, "call")} not listed`, width, "", "", 0, { style: (row) => theme.fg("dim", row) }) : [];
   Arr.forEach(entries, (entry, index) => {
     const branch = index === entries.length - 1 && omitted === 0 ? "└─" : "├─";
-    const prefix = flat ? "" : theme.fg("dim", `  ${branch} `);
-    const issue = flat ? undefined : compactIssueText(entry.issues ?? []);
+    const prefix = flat || width < 8 ? "" : theme.fg("dim", `${expanded ? "" : "  "}${branch} `);
+    const room = width - visibleWidth(prefix);
+    if (expanded) {
+      const rail = prefix ? theme.fg("dim", branch === "├─" ? "│  " : "   ") : "";
+      const heading = layoutExpandedCompactHeading(childRowInput(entry, "", true, options), theme, room);
+      Arr.forEach(heading.rows, (line, i) => rows.push(clipToWidth((i === 0 ? prefix : rail) + line, width, "")));
+      const details = [...renderCompactIssues(entry.issues, theme, room, true), ...renderCompactDetails(entry.details, theme, room)];
+      rows.push(...Arr.map(details, (line) => rail + line));
+      return;
+    }
+    const issue = compactIssueText(entry.issues ?? []);
     const issueLabel = issue ? theme.fg(issue.color, issue.text) : "";
-    const { row, issueShown } = layoutCompactRow(childRowInput(entry, issueLabel, flat, options), theme, Math.max(0, width - visibleWidth(prefix)));
+    const { row, issueShown } = layoutCompactRow(childRowInput(entry, issueLabel, false, options), theme, room);
     rows.push(clipToWidth(`${prefix}${row}`, width, ""));
-    if (flat) rows.push(...renderCompactIssues(entry.issues, theme, width, true), ...renderCompactDetails(entry.details, theme, width));
-    else if (issue && !issueShown) {
+    if (issue && !issueShown) {
       const rail = theme.fg("dim", branch === "├─" ? "  │    " : "       ");
       rows.push(...wrapHanging(issue.text, width, rail, rail, 8, { style: (line) => theme.fg(issue.color, line) }));
     }
@@ -69,21 +78,21 @@ export function renderCompactChildren(
 function childRowInput(
   entry: CompactChild,
   issueLabel: string,
-  flat: boolean,
+  expanded: boolean,
   options: { readonly animationFrame?: number | undefined; readonly timingEnabled?: boolean | undefined },
 ): CompactRowInput {
   return {
     name: entry.label,
     phase: entry.status === "pending" || entry.status === "running" ? entry.status : "settled",
     status: entry.status,
-    returnedCheckmark: entry.returnedCheckmark,
+    nested: true,
     summary: { ...entry, subject: entry.subject ?? "" },
     issueLabel: issueLabel || undefined,
     duration: entry.durationMs === undefined ? undefined : formatDuration(entry.durationMs),
     elapsedMs: entry.durationMs,
     timingEnabled: options.timingEnabled ?? true,
     animationFrame: options.animationFrame ?? 0,
-    expanded: flat,
+    expanded,
   };
 }
 

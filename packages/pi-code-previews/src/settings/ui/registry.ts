@@ -44,8 +44,7 @@ export const SETTING_ITEM_DEFINITIONS = {
   },
   toolCallBackground: {
     label: "Tool call background",
-    description:
-      "on fills each tool row with Pi's status color, border draws only a colored frame around it, and off shows the row with neither. Changes apply after /reload.",
+    description: "Preview style: on fills tool rows, border frames collapsed previews, off leaves them plain. Compact rows are always plain. Reload to apply.",
     values: TOOL_CALL_BACKGROUND_MODES,
   },
   toolCallCollapsedStyle: {
@@ -85,8 +84,8 @@ export const SETTING_ITEM_DEFINITIONS = {
   syntaxHighlighting: toggle("Syntax highlighting", "Use Shiki token colors in code previews. Turn off for plainer, lower-noise previews."),
   secretWarnings: toggle("Secret warnings", "Show preview-only warnings when read, write, or bash output looks like it may contain secrets."),
   pathIcons: {
-    label: "Find/ls path icons",
-    description: "Choose icons for find and ls path-list previews. Nerd mode requires a Nerd Font.",
+    label: "Tool and path icons",
+    description: "Choose Unicode, Nerd Font or no icons for tool headings and path lists. Reload to refresh registered tools.",
     values: PATH_ICON_MODES,
   },
   settingsFile: { label: "Settings file", description: "Settings are stored globally in this file." },

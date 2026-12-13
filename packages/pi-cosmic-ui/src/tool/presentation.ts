@@ -47,6 +47,8 @@ export const markdownTheme = (theme: Pick<Theme, "fg" | "bold">): MarkdownTheme 
   underline: plainMarkdown,
 });
 
+export const TOOL_TITLE_COLOR = "accent";
+
 export interface ToolHeader {
   readonly title: string;
   readonly subtitle?: string | undefined;
@@ -120,7 +122,7 @@ export const paintFacts = (theme: Pick<Theme, "fg">, text: string, base: ThemeCo
  * its facts, so the heading it measures is the heading it draws. Producers bound their own subjects. Facts in the subtitle take their colours (`paintFacts`).
  */
 export const renderToolHeader = (header: ToolHeader, theme: Pick<Theme, "bold" | "fg">): string => {
-  const title = theme.fg("toolTitle", theme.bold(sanitizeTerminalLine(header.title)));
+  const title = theme.fg(TOOL_TITLE_COLOR, theme.bold(sanitizeTerminalLine(header.title)));
   if (!header.subtitle) return title;
   return `${title} ${paintFacts(theme, sanitizeTerminalLine(header.subtitle), "dim")}`;
 };
@@ -129,15 +131,19 @@ type ToolStatusKind = Chrome.ManagerActivityKind | Chrome.ManagerNoticeKind;
 
 const isNotice = Schema.is(Schema.Literals(["info", "success", "warning", "error", "attention"]));
 
+export const toolStatusColor = (kind: ToolStatusKind): ThemeColor => {
+  if (kind === "running" || kind === "pending") return "mdLink";
+  if (kind === "waiting" || kind === "attention") return "syntaxFunction";
+  return isNotice(kind) ? Chrome.managerNoticeColor(kind) : Chrome.managerActivityColor(kind);
+};
+
 export const toolStatusLine = (theme: Pick<Theme, "fg">, kind: ToolStatusKind, text: string, frame = 0): string => {
-  const [glyph, color]: readonly [string, ThemeColor] = isNotice(kind)
-    ? [Chrome.managerNoticeGlyph(kind), Chrome.managerNoticeColor(kind)]
-    : [Chrome.managerActivityGlyph(kind, frame), Chrome.managerActivityColor(kind)];
-  return theme.fg(color, `${glyph} ${sanitizeTerminalLine(text)}`);
+  const glyph = isNotice(kind) ? Chrome.managerNoticeGlyph(kind) : Chrome.managerActivityGlyph(kind, frame);
+  return theme.fg(toolStatusColor(kind), `${glyph} ${sanitizeTerminalLine(text)}`);
 };
 
 export const toolRunningLine = (theme: Pick<Theme, "fg">, frame = 0): string => toolStatusLine(theme, "running", "Running…", frame);
 
 /** `▸ label`, naming what expanding a collapsed row reveals, or `▾ label` once expanded. Rows never name the key: Pi's own header teaches `ctrl+o`. */
 export const renderExpansionAffordance = (label: string, expanded: boolean, theme: Pick<Theme, "fg">): string =>
-  `${theme.fg("accent", expanded ? "▾" : "▸")} ${theme.fg("muted", sanitizeTerminalLine(label))}`;
+  `${theme.fg("dim", expanded ? "▾" : "▸")} ${theme.fg("muted", sanitizeTerminalLine(label))}`;

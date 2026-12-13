@@ -1,4 +1,6 @@
 import * as Arr from "effect/Array";
+import { TIMING_VISIBLE_MS } from "../preview/tool-timing";
+import { toolTitle } from "./presentation";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Predicate from "effect/Predicate";
@@ -95,15 +97,13 @@ function child(call: NativeCodemodeCall, phase: CompactPhase, cwd: string): Comp
   const details = childDetails(call, preview, label);
   const entry: CompactChild = {
     ...target,
-    label,
+    label: toolTitle(label),
     showTiming: true,
-    showShortTiming: true,
     subject: visibleDiagnosticLine(target.subject ?? "", 200),
     status: childStatus(call, phase),
     issues: childIssues(call),
     ...(details.length > 0 && { details }),
   };
-  if (call.status === "ok") entry.returnedCheckmark = true;
   if (call.durationMs !== undefined) entry.durationMs = call.durationMs;
   if (call.cost !== undefined) entry.counters = [formatCost(call.cost)];
   return entry;
@@ -121,6 +121,36 @@ export function nativeCodemodeChildren(evidence: NativeCallEvidence, phase: Comp
   const children = { entries: Arr.map(calls, (call) => child(call, phase, cwd)), total: calls.length, showAll: true as const };
   projected.set(key, children);
   return children;
+}
+
+const inspectionNouns = new Map([
+  ["read", "read"],
+  ["grep", "search"],
+  ["find", "search"],
+  ["ls", "listing"],
+]);
+
+const routine = (call: NativeCodemodeCall) =>
+  call.status === "ok" && call.error === undefined && call.cost === undefined && (call.durationMs ?? 0) < TIMING_VISIBLE_MS;
+
+/**
+ * Fold adjacent inspections only on complete ledgers. Keep slow, charged and failed calls separate. The parent counts actual calls; expansion reads the
+ * original entries.
+ */
+function foldInspections(evidence: NativeCallEvidence, children: NativeChildren): NativeChildren {
+  if (evidence.kind !== "available" || !evidence.complete || evidence.calls.length < 2) return children;
+  const pairs = Arr.zip(evidence.calls, children.entries);
+  if (!Arr.isArrayNonEmpty(pairs)) return children;
+  const groups = Arr.groupWith(pairs, ([a], [b]) => a.name === b.name && inspectionNouns.has(a.name) && routine(a) && routine(b));
+  if (groups.length === pairs.length) return children;
+  const entries = Arr.map(groups, (group): CompactChild => {
+    const [first, original] = group[0];
+    const noun = inspectionNouns.get(first.name);
+    if (group.length === 1 || !noun) return original;
+    const count = countLabel(group.length, noun, noun === "search" ? "searches" : undefined);
+    return { label: toolTitle(first.name, count), status: "returned" };
+  });
+  return { entries, total: entries.length, showAll: true };
 }
 
 export function nativeCodemodeHeader(result: Pick<AgentToolResult<unknown>, "content">): "completed" | "failed" | undefined {
@@ -193,7 +223,7 @@ export const nativeCodemodeSummary =
       const missing = evidence.kind === "available" ? "incomplete" : "unavailable";
       issues.unshift(warningIssue("native-call-evidence-incomplete", `Call details are ${missing}`));
     }
-    const summary: CompactSummary = { ...heading, counters: callCounters(evidence, intent), children, issues };
+    const summary: CompactSummary = { ...heading, counters: callCounters(evidence, intent), children: foldInspections(evidence, children), issues };
     if (phase !== "settled") return summary;
     if (!header) return undefined;
     if (header === "failed") {

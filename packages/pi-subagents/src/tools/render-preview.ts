@@ -54,13 +54,14 @@ type PreviewRenderContext = Readonly<{ state: unknown; expanded: boolean; execut
 type RenderCall<Params extends TSchema, State> = NonNullable<ToolDefinition<Params, unknown, State>["renderCall"]>;
 
 /** A tool heading that wraps rather than clips, its continuation rows hanging beneath it. */
-export const previewHeading = (header: ToolHeader, theme: Theme): Component => Preview.previewHeadingText(() => renderToolHeader(header, theme));
+export const previewHeading = (header: ToolHeader, theme: Theme): Component =>
+  Preview.previewHeadingText(() => renderToolHeader({ ...header, title: Preview.toolTitle("agent_read", header.title) }, theme));
 
 /** A call Pi rejected for malformed JSON arrives as `{}`, so its heading names only the tool. */
 export const rejectionAwareCall =
   <Params extends TSchema, State>(label: string, renderCall: RenderCall<Params, State>): RenderCall<Params, State> =>
   (args, theme, context) =>
-    Preview.isRejectedEmptyCall(context) ? previewHeading({ title: label }, theme) : renderCall(args, theme, context);
+    Preview.isRejectedEmptyCall(context) ? previewHeading({ title: Str.toLowerCase(label) }, theme) : renderCall(args, theme, context);
 
 /**
  * A failure's expanded body. Pi's own argument rejection is stated by its issue, so, as for a rejected builtin, only the arguments it echoed remain, and only

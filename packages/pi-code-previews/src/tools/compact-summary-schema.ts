@@ -35,7 +35,6 @@ const Summary = Schema.Struct({
         Schema.Struct({
           ...Fields,
           label: Schema.String,
-          returnedCheckmark: Schema.optionalKey(Schema.Literal(true)),
           details: Schema.optionalKey(
             Schema.Array(Schema.Struct({ label: Schema.String, text: Schema.String, verbatim: Schema.optionalKey(Schema.Literal(true)) })),
           ),

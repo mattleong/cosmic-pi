@@ -6,10 +6,10 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Container, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { wrapFacts } from "pi-cosmic-ui/manager";
 import { cachedComponent, paintFacts } from "pi-cosmic-ui/tool";
-import { escapeControlChars, wrapIndentedLine } from "../shared/terminal-text";
+import { escapeControlChars } from "../shared/terminal-text";
 import { authoredTextLines } from "./authored-text";
 import { compactPlainText } from "./compact-row";
-import { expandedSection, unlabeledSection } from "./expanded-section";
+import { expandedSection, unlabeledSection, wrapExpandedLine } from "./expanded-section";
 
 /** Theme colors an expanded body draws plain text in. */
 export type ExpandedTone = "toolOutput" | "muted" | "dim" | "error" | "warning" | "success";
@@ -17,7 +17,7 @@ export type ExpandedTone = "toolOutput" | "muted" | "dim" | "error" | "warning" 
 /** One line of plain text, optionally in its own tone, such as stderr drawn as an error. */
 export type ExpandedLine = string | { readonly text: string; readonly tone: ExpandedTone };
 
-/** One labeled fact: a muted label in a shared column and its value lines. */
+/** One labeled fact: a label in a shared column and its value lines. */
 export interface ExpandedField {
   readonly label: string;
   /** Plain-text value lines; a multi-line value such as a command keeps its line breaks. */
@@ -50,7 +50,7 @@ const wrappedLine = (theme: BodyTheme, line: ExpandedLine, tone: ExpandedTone, w
   const text = Predicate.isString(line) ? line : line.text;
   const color = Predicate.isString(line) ? tone : line.tone;
   return Arr.flatMap(plainParts(text), (part) =>
-    Arr.map(facts ? wrapFacts(part, Math.max(1, width), hanging) : wrapIndentedLine(part, Math.max(1, width)), (row) =>
+    Arr.map(facts && part !== "" ? wrapFacts(part, Math.max(1, width), hanging) : wrapExpandedLine(part, Math.max(1, width)), (row) =>
       row === "" ? "" : facts ? paintFacts(theme, row, color) : theme.fg(color, row),
     ),
   );
@@ -70,13 +70,14 @@ export function expandedFields(theme: BodyTheme, fields: ReadonlyArray<ExpandedF
     const labelWidth = Math.max(MIN_LABEL_WIDTH, ...Arr.map(shown, (field) => visibleWidth(field.label)));
     const column = labelWidth + LABEL_GAP;
     const stacked = width - column < MIN_VALUE_WIDTH;
-    const wrapped = (field: ExpandedField, room: number) => Arr.flatMap(field.lines, (line) => wrappedLine(theme, line, "toolOutput", room, true));
+
     return Arr.flatMap(shown, (field) => {
-      const label = theme.fg("muted", escapeControlChars(field.label));
-      const beside = stacked ? [] : wrapped(field, width - column);
-      const own = Arr.flatMap(field.lines, (line) => plainParts(Predicate.isString(line) ? line : line.text)).length;
-      const wraps = beside.length > MAX_VALUE_ROWS && beside.length > own;
-      if (stacked || wraps) return [label, ...Arr.map(wrapped(field, width - 2), (value) => `  ${value}`)];
+      const label = theme.fg("syntaxVariable", escapeControlChars(field.label));
+      // A multi-line value is a block, not a series of facts. Keep its blank lines and source indentation.
+      const block = field.lines.length > 1 || Arr.some(field.lines, (line) => Fn.pipe(Predicate.isString(line) ? line : line.text, Str.includes("\n")));
+      const wrapped = (room: number) => Arr.flatMap(field.lines, (line) => wrappedLine(theme, line, "toolOutput", room, !block));
+      const beside = stacked || block ? [] : wrapped(width - column);
+      if (stacked || block || beside.length > MAX_VALUE_ROWS) return [label, ...Arr.map(wrapped(width - 2), (value) => (value ? `  ${value}` : ""))];
       const labelPad = pad(Math.max(0, column - visibleWidth(field.label)));
       return Arr.map(beside, (value, index) => (index === 0 ? `${label}${labelPad}${value}` : `${pad(column)}${value}`));
     });

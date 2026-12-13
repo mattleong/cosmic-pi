@@ -25,9 +25,9 @@ const MAX_COLLAPSED_SESSIONS = 6;
 
 /** `Message → web work` and `Reply ← web work`, as the suite names messages between agents. */
 const heading = (tool: SessionToolName, target: string): Preview.PreviewMessageHeading => {
-  if (tool === SESSION_TOOL.list) return { title: "Sessions" };
-  if (tool === SESSION_TOOL.send) return { title: target ? "Message →" : "Message", name: target };
-  return { title: target ? "Reply ←" : "Reply", name: target };
+  if (tool === SESSION_TOOL.list) return { title: Preview.toolTitle(tool, "Sessions") };
+  if (tool === SESSION_TOOL.send) return { title: Preview.toolTitle(tool, target ? "Message →" : "Message"), name: target };
+  return { title: Preview.toolTitle(tool, target ? "Reply ←" : "Reply"), name: target };
 };
 
 /** The message a send carries, from its arguments: bounded collapsed, a complete section expanded. */

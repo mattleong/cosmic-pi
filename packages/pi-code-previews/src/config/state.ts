@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
 import { defaultCodePreviewPerformanceConfig, defaultCodePreviewSettings, type CodePreviewPerformanceConfig } from "./defaults";
 import type { SettingsLoadProblem } from "./service";
-import { TOOL_CALL_BACKGROUND_MODES, TOOL_CALL_COLLAPSED_STYLES, type CodePreviewSettings, type CodePreviewSettingsSchema } from "./schema";
+import { PATH_ICON_MODES, TOOL_CALL_BACKGROUND_MODES, TOOL_CALL_COLLAPSED_STYLES, type CodePreviewSettings, type CodePreviewSettingsSchema } from "./schema";
 
 export let codePreviewSettings: CodePreviewSettings = defaultCodePreviewSettings;
 
@@ -17,6 +17,7 @@ declare global {
 }
 
 const SharedPresentationSchema = Schema.Struct({
+  pathIcons: Schema.optional(Schema.Literals(PATH_ICON_MODES)),
   toolCallBackground: Schema.Literals(TOOL_CALL_BACKGROUND_MODES),
   toolCallCollapsedStyle: Schema.Literals(TOOL_CALL_COLLAPSED_STYLES),
 });
@@ -26,6 +27,7 @@ const decodeSharedPresentation = Schema.decodeUnknownOption(SharedPresentationSc
 
 export function publishSharedPresentation(settings: SharedPresentation): void {
   globalThis.piCodePreviewsSharedPresentation = Object.freeze({
+    pathIcons: settings.pathIcons ?? defaultCodePreviewSettings.pathIcons,
     toolCallBackground: settings.toolCallBackground,
     toolCallCollapsedStyle: settings.toolCallCollapsedStyle,
   });

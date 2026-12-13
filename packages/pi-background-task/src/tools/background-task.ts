@@ -12,6 +12,7 @@ import {
   expandedSection,
   getTextContent,
   previewHeadingText,
+  toolTitle,
   previewIssuesSlot,
   withCodePreviewShell,
   type CompactAnimationScheduler,
@@ -154,7 +155,9 @@ export function registerBackgroundTaskTool(
     },
     renderCall(args, theme, context) {
       const { state, executionStarted, isPartial } = context;
-      const heading = previewHeadingText(() => renderToolHeader({ title: TITLE, subtitle: headingSubtitle(args, state.backgroundTaskSubject) }, theme));
+      const heading = previewHeadingText(() =>
+        renderToolHeader({ title: toolTitle("background_task", TITLE), subtitle: headingSubtitle(args, state.backgroundTaskSubject) }, theme),
+      );
       const { expanded } = context;
       const progress = composeToolComponent((width) => {
         if (width < 1 || !isPartial) return [];

@@ -45,7 +45,7 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
   selfShell = false,
   collapsedStyle: ToolCallCollapsedStyle = codePreviewSettings.toolCallCollapsedStyle,
 ): CodePreviewToolShell<TArgs, TDetails, TState> {
-  if (collapsedStyle === "compact") return createCompactToolShell(mode, compact);
+  if (collapsedStyle === "compact") return createCompactToolShell(compact);
   const { compactSummary } = compact;
   const row = rowPerState((context: ToolRenderContext<TState, TArgs>) => {
     const frame = previewFrame(context, compactSummary);
@@ -91,7 +91,7 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
       const { frame, tag } = row(context, theme);
       frame.record(context, result);
       const label = updateToolCallTiming(context, timing)?.label;
-      const expandedTiming = mode === "border" ? undefined : label;
+      const expandedTiming = label;
       const render = (latest: typeof context) => {
         const prior = unwrapPreviewExpanded(unwrapCollapsedResult(latest.lastComponent));
         const current = withLastComponent(latest, prior);
@@ -108,7 +108,7 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
       const state = borderState(context);
       const resultComponent = renderWithBorderSlot(state, "result", () => render(withLastComponent(context, state.result)));
       state.result = resultComponent;
-      tag.border(frameBorderShell(context, theme, label));
+      tag.border(frameBorderShell(context, theme, context.expanded && content ? undefined : label));
       return shouldRenderBorderResultSeparately(state, context.isPartial) ? resultComponent : new Container();
     },
   };
@@ -165,10 +165,10 @@ const unwrapCollapsedResult = (component: Component | undefined): Component | un
 const collapsedResultBodies = new WeakMap<WeakKey, CollapsedResultBody>();
 
 /**
- * The shell's expansion tag for a collapsed preview row, `▸ label` or a bare `▸` on the heading's first row: the label a body's hidden-content hint recorded,
- * else the summary's `expandLabel` or what expansion would reveal, unless a row already drew an affordance. The call slot decides it from the rows both slots
- * draw, so a row with a result still shows it on its heading; only a call that draws nothing leaves the tag to its result's first row. Bordered rows label
- * their bottom corner instead.
+ * The shell's expansion tag for a collapsed preview row, a bare `▸` on the heading's first row: the label a body's hidden-content hint recorded, else the
+ * summary's `expandLabel` or what expansion would reveal, unless a row already drew an affordance. The call slot decides it from the rows both slots draw, so a
+ * row with a result still shows it on its heading; only a call that draws nothing leaves the tag to its result's first row. Bordered rows label their bottom
+ * corner instead.
  */
 function previewHeadingTag<TArgs, TDetails, TState extends object>(frame: PreviewFrame<TArgs, TDetails, TState>) {
   const label = (context: ToolRenderContext<TState, TArgs>, above: readonly string[], result: readonly string[] | undefined): string | undefined => {

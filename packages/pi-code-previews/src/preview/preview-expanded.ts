@@ -250,7 +250,7 @@ function previewStatusRows(input: StatusInput, width: number): string[] {
     }
     // Without issues, a warning outcome has nothing the line could be warning about.
     const glyph = state === "warning" ? "returned" : state;
-    return fact && `${compactStatusIcon(glyph, theme, input.frame, false, summary?.messageIcon)} ${theme.fg("muted", fact)}`;
+    return fact && `${compactStatusIcon(glyph, theme, input.frame, summary?.messageIcon)} ${theme.fg("muted", fact)}`;
   };
   const line = draw();
   if (!line) return [];

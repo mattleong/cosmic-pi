@@ -4,8 +4,8 @@ import * as Str from "effect/String";
 import { findOrUndefined } from "pi-cosmic-core/array";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { clipToWidth, managerNoticeColor, managerNoticeGlyph, wrapFacts } from "pi-cosmic-ui/manager";
-import { paintFacts } from "pi-cosmic-ui/tool";
+import { clipToWidth, managerNoticeGlyph, wrapFacts } from "pi-cosmic-ui/manager";
+import { paintFacts, toolStatusColor } from "pi-cosmic-ui/tool";
 import { compactIssueSeverity, type CompactIssue } from "../tools/compact-issues";
 import type { CompactDetail } from "../tools/compact-summary";
 import { compactPlainText, compactSingleLine } from "./compact-row";
@@ -27,7 +27,7 @@ export function renderCompactDetails(details: readonly CompactDetail[] | undefin
   return Arr.flatMap(details, ({ label, text, verbatim }) => {
     const value = Str.trim(compactPlainText(text));
     if (!value) return [];
-    const first = `  ${theme.fg("muted", compactSingleLine(label))} `;
+    const first = `  ${theme.fg("syntaxVariable", compactSingleLine(label))} `;
     const pad = Fn.pipe(" ", Str.repeat(visibleWidth(first)));
     return Arr.flatMap(Str.split(value, "\n"), (line, index) =>
       wrapHanging(line, width, index === 0 ? first : pad, pad, 8, { style: (row) => theme.fg("toolOutput", row), verbatim: verbatim === true }),
@@ -66,14 +66,12 @@ export function wrapHanging(
 }
 
 /** The issue a compact row names in its counter's place, as plain text and its notice color. */
-export function compactIssueText(
-  issues: readonly CompactIssue[],
-): { readonly text: string; readonly color: ReturnType<typeof managerNoticeColor> } | undefined {
+export function compactIssueText(issues: readonly CompactIssue[]): { readonly text: string; readonly color: ReturnType<typeof toolStatusColor> } | undefined {
   const severity = compactIssueSeverity(issues);
   const primary = findOrUndefined(issues, (issue) => issue.severity === severity);
   if (!primary) return undefined;
   const others = Arr.filter(issues, (issue) => issue.severity !== "info").length - 1;
-  return { text: `${compactSingleLine(primary.message)}${others > 0 ? ` (+${others})` : ""}`, color: managerNoticeColor(primary.severity) };
+  return { text: `${compactSingleLine(primary.message)}${others > 0 ? ` (+${others})` : ""}`, color: toolStatusColor(primary.severity) };
 }
 
 const DETAIL_HANG = "  ";
@@ -90,7 +88,7 @@ export function renderCompactIssues(
     if (issue.severity === "info" && !expanded) return [];
     const message = compactSingleLine(issue.message);
     if (!message) return [];
-    const color = managerNoticeColor(issue.severity);
+    const color = toolStatusColor(issue.severity);
     const prefix = `${indent}${managerNoticeGlyph(issue.severity)} `;
     const pad = Fn.pipe(" ", Str.repeat(width - visibleWidth(prefix) >= 2 ? visibleWidth(prefix) : 0));
     const rows = wrapHanging(message, width, theme.fg(color, prefix), pad, 2, { style: (row) => theme.fg(color, row) });

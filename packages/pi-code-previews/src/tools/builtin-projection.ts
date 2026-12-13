@@ -11,10 +11,13 @@ import { argumentFailureIssue } from "./argument-failure";
 import { summarizeDiff } from "../diff/summary";
 import { fileFailure } from "./builtin-failure-file";
 import { shellFailure } from "./builtin-failure-shell";
+import { commandOutcomeCounter } from "./command-outcome";
 import { compactIssueSeverity, mergeCompactIssues, type CompactIssue } from "./compact-issues";
 import { bashCommandIssues, outputLimitProjection, readIssues, secretIssues, writeDiffProjection } from "./builtin-issues";
-import { editOperationInputs, getPathArg, hasReadLimit, stringArg } from "./data/args";
-import { getBoundedTextContent, getEditDiff } from "./data/results";
+import { editOperationInputs, getPathArg, getReadLineRange, hasReadLimit, stringArg } from "./data/args";
+import { countLabel } from "pi-cosmic-core/display";
+import { countContentLines } from "../preview/line-counts";
+import { getBoundedTextContent, getEditDiff, isTruncated } from "./data/results";
 import { builtinSubjectIsPath, describeBuiltinCompactSubject, type BuiltinCompactTool } from "./builtin-subject";
 
 export interface BuiltinCompactPolicy {
@@ -53,7 +56,22 @@ export function projectBuiltinCompactSummary(tool: BuiltinCompactTool, input: Bu
   const heading = builtinSubjectIsPath(tool) ? { pathSubject: true as const } : { commandSubject: true as const };
   const finish = (summary: CompactSummary): CompactSummary => {
     const expandLabel = builtinExpandLabel(tool, summary);
-    return { ...summary, ...heading, ...(expandLabel !== undefined && { expandLabel }) };
+    const commandCounter =
+      tool === "bash" &&
+      phase === "settled" &&
+      result?.content.length === 1 &&
+      result.content[0]?.type === "text" &&
+      !isTruncated(details) &&
+      !ownField(details, "fullOutputPath") &&
+      !ownField(details, "fullOutputError")
+        ? commandOutcomeCounter(stringArg(args, "command"), output, isError)
+        : undefined;
+    return {
+      ...summary,
+      ...heading,
+      ...(expandLabel !== undefined && { expandLabel }),
+      ...(commandCounter && { counters: [commandCounter], showTiming: true as const }),
+    };
   };
   // Running rows already carry warnings; counters and diff facts require a settled result.
   if (result && tool === "read" && !isError) {
@@ -79,7 +97,9 @@ export function projectBuiltinCompactSummary(tool: BuiltinCompactTool, input: Bu
   if (!result) return undefined;
 
   let detail: string | undefined;
-  if (tool === "write") {
+  if (tool === "read" && !getReadLineRange(args) && !isTruncated(details) && result.content.length === 1 && result.content[0]?.type === "text") {
+    detail = countLabel(countContentLines(output), "line");
+  } else if (tool === "write") {
     const content = ownField(args, "content");
     if (!Predicate.isString(content)) return undefined;
     // New files need no fact; only a proven overwrite can show line counts.

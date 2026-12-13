@@ -6,7 +6,6 @@ import * as Rec from "effect/Record";
 import { receivedArguments } from "../../argument-failure";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
-import { cachedComponent } from "pi-cosmic-ui/tool";
 import { shellCommandSubject, type BuiltinCompactTool } from "../../builtin-subject";
 import { hostObject, ownField, type HostObject } from "../../../shared/untrusted-value";
 import { escapeControlChars } from "../../../shared/terminal-text";
@@ -18,10 +17,9 @@ import { limitReachedLine, splitListingNotice, splitShellNotice, withAgentNotes 
 import { renderGrepOutputLines } from "../../grep-render";
 import { createPathListRenderer } from "../../path-list-render";
 import { lastDraw } from "../../../preview/last-draw";
-import { expandedSection } from "../../../preview/expanded-section";
+import { expandedLines, expandedSection } from "../../../preview/expanded-section";
 import { expandedFields } from "../../../preview/expanded-body";
 import { headingCounter, headingIsOwnCall, headingShowedSubject, headingWrapped } from "../../../preview/heading-coverage";
-import { wrapCommandLine } from "../../../preview/heading-wrap";
 import { resultDiffPreview } from "./result-diff";
 import { argumentsStreaming, pathPreviewLanguage, renderContentPreview } from "./preview-text";
 import { readBody } from "../read";
@@ -33,7 +31,7 @@ import { writeDiffPlan } from "./write-result";
 import { withoutReportedShellStatus } from "../../builtin-failure-shell";
 import { PATH_LIST_EMPTY_OUTPUT } from "../../builtin-result-detail";
 
-const plain = (value: string) => new Text(escapeControlChars(value), 0, 0);
+const plain = (value: string) => expandedLines(Str.split(escapeControlChars(value), "\n"));
 
 export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string): PreviewRenderers {
   // A retained row can first expand after its session was replaced.
@@ -59,7 +57,7 @@ export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string): P
         requested.addChild(expandedSection(theme, label, preview));
       };
       const content = ownField(input, "content");
-      if (tool === "write" && Predicate.isString(content)) add(content);
+      if (tool === "write" && Predicate.isString(content)) add(content, "Content");
       for (const { oldText, newText } of operations) {
         add(oldText, "Old text");
         add(newText, "New text");
@@ -79,7 +77,9 @@ export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string): P
         if (received !== undefined && input && !Rec.isEmptyRecord(input)) return stack();
         const label = received !== undefined ? "Received arguments" : tool === "bash" ? "Output" : "Error";
         const shown = received ?? (tool === "bash" ? Str.trimEnd(Arr.join(withoutReportedShellStatus(Str.split(text, "\n")), "\n")) : text);
-        return shown ? expandedSection(theme, label, new Text(theme.fg("error", escapeControlChars(shown)), 0, 0)) : stack();
+        return shown
+          ? expandedSection(theme, label, expandedLines(Arr.map(Str.split(escapeControlChars(shown), "\n"), (line) => theme.fg("error", line))))
+          : stack();
       }
       if (tool === "read") return expandedSection(theme, undefined, readBody(result, theme, context, "content"));
       const details = hostObject(result.details);
@@ -90,14 +90,15 @@ export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string): P
         else if (change && !Predicate.isString(change) && change.kind === "skipped" && change.measured) body = muted(escapeControlChars(change.reason));
         // Pi's confirmations restate the success the heading shows; retain any other text.
         const raw = text && !(tool === "edit" ? EDIT_SUCCESS : WRITE_SUCCESS).test(text);
-        return stack(expandedSection(theme, raw ? "Diff" : undefined, body), raw ? expandedSection(theme, "Raw result", plain(text)) : undefined);
+        const proposal = !state.codePreviewCallShownByResult;
+        return stack(expandedSection(theme, raw || proposal ? "Diff" : undefined, body), raw ? expandedSection(theme, "Raw result", plain(text)) : undefined);
       }
       const split = tool === "bash" ? splitShellNotice : splitListingNotice;
       const { lines, notice } = split(Str.split(text, "\n"));
       const output = Arr.join(lines, "\n");
       // Once the body has a second kind of content, each kind is labeled.
       if (tool === "bash") {
-        const body = plain(Str.trimEnd(output));
+        const body = Str.trim(output) ? plain(Fn.pipe(output, Str.replace(/(?:\r?\n)+$/u, ""))) : stack();
         const section = notice === undefined ? commandResult(theme, body, state) : expandedSection(theme, "Output", body);
         return withAgentNotes(section, theme, notice);
       }
@@ -206,21 +207,13 @@ function commandBody(command: string, theme: Theme, state: RendererState, invali
       const shown = !headingShowedSubject(state) || !(headingIsOwnCall(state) || headingSubject);
       state.codePreviewCommandShown = shown;
       if (!shown) return [];
-      section ??= expandedSection(theme, "Command", commandLines(renderHighlightedText(command, "bash", theme, invalidate)));
+      section ??= expandedSection(theme, "Command", expandedLines(renderHighlightedText(command, "bash", theme, invalidate)));
       return section.render(width);
     },
     invalidate: () => {
       section = undefined;
     },
   };
-}
-
-/**
- * A command's lines, each wrapped as the preview heading wraps it, so a wrapped line's continuation hangs two columns and reads apart from the command's next
- * line.
- */
-function commandLines(lines: readonly string[]): Component {
-  return cachedComponent((width) => Arr.flatMap(lines, (line) => wrapCommandLine(line, width)));
 }
 
 /** Label the output under a visible command or a heading whose command wraps to the body's column. */

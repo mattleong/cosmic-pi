@@ -61,7 +61,7 @@ for (const style of ["compact", "preview"] as const)
     for (const marker of [
       "PROGRAM_RETAINED",
       // The heading names the MCP tool exactly, so its registered name is not repeated.
-      "mcp call docs / lookup",
+      "docs / lookup",
       "ARGUMENT_RETAINED",
       "FAILURE_RETAINED",
       "DIAGNOSTIC_RETAINED",

@@ -26,6 +26,7 @@ const expandedText = (harness: Harness, args: Parameters<Harness["call"]>[0], re
   return stripAnsi(Arr.join(harness.render(120), "\n"));
 };
 
+const outputResult = (text: string) => scriptResult("completed", { calls: [] }, { type: "text", text });
 const codemode = () => createToolPresentationHarness(codemodeRenderers());
 const builtin = (name: "edit" | "write" | "bash") => createToolPresentationHarness(builtinRenderers(name, true)!);
 
@@ -57,6 +58,16 @@ describe("codemode expansion states each fact once", () => {
     for (const marker of ["alpha", "beta", "truncated", "false", "nested", "list", "x", '""', "plain text"])
       expect({ marker, shown: Fn.pipe(text, Str.includes(marker)) }).toEqual({ marker, shown: true });
     expect(text).not.toContain("\\n");
+  });
+
+  test("a structured display preserves repeated fields and falls back when parsing would lose evidence", () => {
+    const pairs = '[["owner","first"],["owner","second"],["note","line one\\nline two"]]';
+    const shown = expandedText(codemode(), { code: "return data" }, outputResult(pairs));
+    expect(occurrences(shown, "owner")).toBe(2);
+    for (const value of ["first", "second", "line one", "line two"]) expect(shown).toContain(value);
+    for (const raw of ['{"id":9007199254740993}', '{"name":"first","name":"second"}']) {
+      expect(expandedText(codemode(), { code: "return data" }, outputResult(raw))).toContain(raw);
+    }
   });
 
   test("an uncaught filesystem error reads as a human message and keeps the raw diagnostic", () => {

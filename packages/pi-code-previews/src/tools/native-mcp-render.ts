@@ -1,5 +1,5 @@
 import type { AgentToolResult, Theme, ToolInfo, ToolRenderers } from "@earendil-works/pi-coding-agent";
-import { Text, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import * as Predicate from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
@@ -12,7 +12,7 @@ import { clipToWidth } from "pi-cosmic-ui/manager";
 import { renderExpansionAffordance, renderToolHeader } from "pi-cosmic-ui/tool";
 import type { CodePreviewRendererAppearance } from "../application/renderer-contract";
 import { compactPlainText } from "../preview/compact-row";
-import { expandedSection } from "../preview/expanded-section";
+import { expandedLines, expandedSection } from "../preview/expanded-section";
 import { expandedText } from "../preview/expanded-body";
 import { repeatsIssueMessage } from "../preview/compact-issues";
 import { previewHeadingText } from "../preview/heading-wrap";
@@ -20,6 +20,8 @@ import { previewIssuesSlot } from "../preview/preview-issues";
 import { lastDraw } from "../preview/last-draw";
 import { hostContainer, hostObject, type HostContainer } from "../shared/untrusted-value";
 import { escapeControlChars } from "../shared/terminal-text";
+import { toolTitle } from "./presentation";
+import { structuredOutput } from "./structured-output";
 import { nativeRenderers } from "./native-renderers";
 import { stack } from "./renderers/shared/components";
 import { getFallbackResultText } from "./data/results";
@@ -31,7 +33,6 @@ import { nativeMcpIdentity } from "./native-mcp-identity";
 import { hiddenResult, plainRows, plainText, runningLine, safeContent } from "./native-safe-content";
 import { parseNativeTruncatedOutput } from "./native-truncation";
 
-const DISPLAY_NAME = "mcp";
 const PREVIEW_LINES = 5;
 const ARGUMENT_PREVIEW_CHARS = 1000;
 
@@ -44,21 +45,21 @@ function argumentsJson(args: HostContainer | undefined, space?: number): string 
   }, "");
 }
 
-function textBlock(theme: Theme, text: string, color: "toolOutput" | "error" | "muted"): Text {
-  return new Text(
-    Arr.join(
-      Arr.map(Str.split(compactPlainText(text), "\n"), (line) => theme.fg(color, line)),
-      "\n",
-    ),
-    0,
-    0,
-  );
+function textBlock(theme: Theme, text: string, color: "toolOutput" | "error"): Component {
+  return expandedLines(Arr.map(Str.split(compactPlainText(text), "\n"), (line) => theme.fg(color, line)));
 }
 
 function renderArguments(args: HostContainer | undefined, theme: Theme): Component {
   const json = argumentsJson(args, 2);
   if (!json) return stack();
-  return safeContent(() => expandedSection(theme, "Arguments", textBlock(theme, json, "toolOutput")), `Arguments\n${json}`);
+  // A single short field doesn't need two more rows for braces.
+  const field = /^\{\n  ("[^\n]+)\n\}$/u.exec(json)?.[1];
+  return safeContent(() => expandedSection(theme, "Arguments", textBlock(theme, field ?? json, "toolOutput")), `Arguments\n${json}`);
+}
+
+function outputBlock(theme: Theme, raw: string, context: PreviewContext): Component {
+  const rows = context.isError || context.isPartial ? undefined : structuredOutput(raw, theme);
+  return rows ? expandedLines(rows) : textBlock(theme, raw, context.isError ? "error" : "toolOutput");
 }
 
 function renderOutput(result: AgentToolResult<unknown>, theme: Theme, context: PreviewContext, issue?: string): Component {
@@ -75,7 +76,7 @@ function renderOutput(result: AgentToolResult<unknown>, theme: Theme, context: P
     () =>
       stack(
         saved === undefined ? undefined : expandedText(theme, "Saved output", [saved], "muted"),
-        raw ? expandedSection(theme, label, textBlock(theme, raw, context.isError ? "error" : "toolOutput")) : undefined,
+        raw ? expandedSection(theme, label, outputBlock(theme, raw, context)) : undefined,
       ),
     Arr.join(Arr.filter([recovery, raw], Str.isNonEmpty), "\n"),
   );
@@ -121,6 +122,7 @@ export function createNativeMcpRenderers(
   downstream: ToolRenderers | undefined,
   appearance: CodePreviewRendererAppearance,
 ): ToolRenderers {
+  const DISPLAY_NAME = toolTitle("mcp");
   const identity = nativeMcpIdentity(name, tool);
   const nativeCall = identity.kind === "tool" ? downstream?.renderCall : undefined;
   const nativeComponents = new WeakSet<Component>();

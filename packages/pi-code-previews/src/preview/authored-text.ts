@@ -5,7 +5,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Markdown } from "@earendil-works/pi-tui";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { markdownTheme, renderExpansionAffordance } from "pi-cosmic-ui/tool";
-import { wrapIndentedLine } from "../shared/terminal-text";
+import { wrapExpandedLine } from "./expanded-section";
 import { countLabel } from "pi-cosmic-core/display";
 import { compactPlainText } from "./compact-row";
 
@@ -33,10 +33,9 @@ export const authoredText = (text: string | undefined): string =>
   Fn.pipe(
     compactPlainText(text ?? ""),
     Str.split("\n"),
-    Arr.map((line) => Str.trimEnd(line)),
-    Arr.dropWhile((line) => line === ""),
+    Arr.dropWhile((line) => Str.trim(line) === ""),
     Arr.reverse,
-    Arr.dropWhile((line) => line === ""),
+    Arr.dropWhile((line) => Str.trim(line) === ""),
     Arr.reverse,
     Arr.join("\n"),
   );
@@ -71,7 +70,7 @@ export const authoredTextLines = (text: string | undefined, width: number, theme
   const words = authoredText(text);
   if (words === "") return [];
   const rows = options.verbatim
-    ? Arr.flatMap(Str.split(words, "\n"), (line) => (line === "" ? [""] : Arr.map(wrapIndentedLine(line, inner), (row) => theme.fg(color, row))))
+    ? Arr.flatMap(Str.split(words, "\n"), (line) => (line === "" ? [""] : Arr.map(wrapExpandedLine(line, inner), (row) => theme.fg(color, row))))
     : Arr.map(markdownLines(words, inner, theme, color), (row) => Str.trimEnd(row));
   if (rows.length === 0 || (rows.length === 1 && rows[0] === "")) return [];
   const limit = options.rows ?? COLLAPSED_AUTHORED_TEXT_ROWS;

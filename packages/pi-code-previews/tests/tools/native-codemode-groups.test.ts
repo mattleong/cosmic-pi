@@ -1,0 +1,57 @@
+import * as Arr from "effect/Array";
+import * as Fn from "effect/Function";
+import * as Str from "effect/String";
+import { expect, test } from "vitest";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { applyPresentationSettings, createToolPresentationHarness } from "../../testing";
+import { codemodeRenderers, nativeCall, scriptResult, settledSummary } from "../support/native-codemode";
+import { stripAnsi } from "../support/render";
+
+const read = (id: string) => nativeCall({ id, args: `{"path":"/project/long-directory/another-directory/${id}.ts"}`, durationMs: 8 });
+const search = (id: string) => nativeCall({ id, name: "grep", args: `{"pattern":"${id}","path":"src"}` });
+const result = (calls: readonly unknown[]) => scriptResult("completed", { calls }, { type: "text", text: "retained output" });
+
+for (const style of ["compact", "preview"] as const) {
+  test(`${style} folds adjacent inspections and restores every target on expansion`, () => {
+    const restore = applyPresentationSettings({ toolCallCollapsedStyle: style, syntaxHighlighting: false });
+    try {
+      const h = createToolPresentationHarness(codemodeRenderers());
+      const args = { code: "return data" };
+      const value = result([read("alpha"), read("beta"), search("oneQuery"), search("twoQuery"), read("single")]);
+      const before = structuredClone(value);
+      for (const expanded of [false, true, false]) {
+        h.call(args, { expanded });
+        h.result(value, { expanded });
+        for (const width of [57, 180]) {
+          const rows = h.render(width);
+          expect(Arr.every(rows, (row) => visibleWidth(row) <= width)).toBe(true);
+          const text = Fn.pipe(Arr.join(rows, ""), stripAnsi, Str.replace(/[\s│]/gu, ""));
+          for (const target of ["alpha.ts", "beta.ts", "oneQuery", "twoQuery", "retainedoutput"]) expect(Fn.pipe(text, Str.includes(target))).toBe(expanded);
+          expect(text).toContain("single.ts");
+          if (expanded) expect(text).toContain("long-directory/another-directory/alpha.ts");
+        }
+      }
+      expect(value).toEqual(before);
+    } finally {
+      restore();
+    }
+  });
+}
+
+test("grouping never crosses a non-routine call or a missing ledger record", () => {
+  for (const middle of [
+    { ...read("failed"), status: "error", error: "missing" },
+    { ...read("active"), status: "running" },
+    { ...read("stopped"), status: "cancelled" },
+    { ...read("slow"), durationMs: 2200 },
+    { ...read("charged"), cost: 0.1 },
+    search("different"),
+    null,
+  ]) {
+    const summary = settledSummary(result([read("first"), middle, read("last")]));
+    const entries = summary?.children?.entries ?? [];
+    expect(entries[0]?.subject).toContain("first.ts");
+    expect(entries.at(-1)?.subject).toContain("last.ts");
+    expect(entries).toHaveLength(middle === null ? 2 : 3);
+  }
+});

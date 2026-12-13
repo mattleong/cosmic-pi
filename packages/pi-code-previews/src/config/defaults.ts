@@ -5,7 +5,7 @@ const defaults: CodePreviewSettings = {
   shikiTheme: "dark-plus",
   diffIntensity: "subtle",
   wordEmphasis: "all",
-  toolCallBackground: "on",
+  toolCallBackground: "off",
   toolCallCollapsedStyle: "preview",
   toolCallTiming: true,
   readContentPreview: true,

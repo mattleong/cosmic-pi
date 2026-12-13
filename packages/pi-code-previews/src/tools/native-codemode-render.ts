@@ -7,7 +7,7 @@ import { renderToolHeader, toolRunningLine } from "pi-cosmic-ui/tool";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { hostContainer } from "../shared/untrusted-value";
 import { codePreviewSettings } from "../config/state";
-import { expandedSection } from "../preview/expanded-section";
+import { expandedLines, expandedSection } from "../preview/expanded-section";
 import { expandedText } from "../preview/expanded-body";
 import { previewHeadingText } from "../preview/heading-wrap";
 import { renderCompactChildren } from "../preview/compact-children";
@@ -19,6 +19,7 @@ import { renderNativeCodemodeProgram } from "./native-codemode-source";
 import { escapeControlChars } from "../shared/terminal-text";
 import type { CodePreviewRendererAppearance } from "../application/renderer-contract";
 import { previewBodiesShowContent } from "../preview/expand-affordance";
+import { toolTitle } from "./presentation";
 import { nativeRenderers } from "./native-renderers";
 import { stack } from "./renderers/shared/components";
 import { getFallbackResultText, getTextContent } from "./data/results";
@@ -83,7 +84,7 @@ export function createNativeCodemodeRenderers(cwd: string, appearance: CodePrevi
         label ? nativeDiscoveryNote : undefined,
       );
       if (view === "content") return safeContent(() => expandedSection(theme, "Program", program), program);
-      const title = "codemode";
+      const title = toolTitle("codemode");
       const fallback = new Text(label ? `${title} ${label}` : title, 0, 0);
       return safeContent(
         () => {
@@ -127,15 +128,15 @@ export function createNativeCodemodeRenderers(cwd: string, appearance: CodePrevi
         if (children.entries.length || coverage) {
           const animated = Arr.some(children.entries, ({ status }) => status === "pending" || status === "running");
           const list = frameCachedRows(state, animated, (width, animationFrame, timingEnabled) => {
-            const rows = renderCompactChildren(children, theme, width, { all: true, layout: "flat", animationFrame, timingEnabled });
+            const rows = renderCompactChildren(children, theme, width, { all: true, layout: "expanded", animationFrame, timingEnabled });
             if (coverage) rows.push(...new Text(theme.fg("muted", coverage), 0, 0).render(width));
             return rows;
           });
-          body.addChild(expandedSection(theme, "Calls", list));
+          body.addChild(expandedSection(theme, undefined, list));
         }
         // Running children don't say the program still runs. The shared expansion states this itself.
         if (view === "expanded" && style === "preview" && context.isPartial) body.addChild(runningLine(theme, state));
-        const add = (label: string, value: string) => body.addChild(expandedSection(theme, label, new Text(value, 0, 0)));
+        const add = (label: string, value: string) => body.addChild(expandedSection(theme, label, expandedLines(Str.split(value, "\n"))));
         if (!nativeCodemodeHeader(result)) {
           if (evidence.fullOutputPath) body.addChild(expandedText(theme, "Saved output", [sanitizeDiagnosticContent(evidence.fullOutputPath)], "muted"));
           if (raw) add("Output", rawText(theme, raw));
