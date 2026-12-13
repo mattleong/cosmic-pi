@@ -6,7 +6,8 @@ import * as Option from "effect/Option";
 
 type RenderedWordEmphasis = { content: string; ranges: Array<[start: number, end: number]> };
 
-const WORD_EMPHASIS_OPEN = new Set(["\x1b[48;2;64;132;82m", "\x1b[48;2;148;62;70m", "\x1b[48;2;194;209;194m", "\x1b[48;2;216;182;182m"]);
+// The unwrapped diff has inline emphasis but no full-row background yet.
+const WORD_EMPHASIS_OPEN = "\x1b[48;2;";
 const WORD_EMPHASIS_CLOSE = "\x1b[49m";
 
 export function parseRenderedWordEmphasis(line: string): RenderedWordEmphasis {
@@ -19,7 +20,7 @@ export function parseRenderedWordEmphasis(line: string): RenderedWordEmphasis {
     if (code[index] === "\x1b") {
       const sequence = matchSgrSequence(code, index);
       if (sequence) {
-        if (WORD_EMPHASIS_OPEN.has(sequence) && rangeStart === undefined) rangeStart = content.length;
+        if (Fn.pipe(sequence, Str.startsWith(WORD_EMPHASIS_OPEN)) && rangeStart === undefined) rangeStart = content.length;
         else if (sequence === WORD_EMPHASIS_CLOSE && rangeStart !== undefined) {
           ranges.push([rangeStart, content.length]);
           rangeStart = undefined;

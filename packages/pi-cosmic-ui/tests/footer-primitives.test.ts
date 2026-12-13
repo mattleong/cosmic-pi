@@ -101,6 +101,34 @@ it.each(["https://git.example.test/team/project/pull/1742\x1b]52;c;payload\x07",
   },
 );
 
+it.each([
+  [0, 0, "100%", "200k"],
+  [150_000, 75, "25%", "50k"],
+  [220_000, 110, "0%", "0"],
+] as const)("reports remaining capacity for %d used tokens without going negative", (tokens, percent, share, remaining) => {
+  const component = footer({ contributions: [], config: defaultResolvedCosmicUiConfig, contextUsage: () => ({ tokens, contextWindow: 200_000, percent }) });
+  const wide = Arr.join(component.render(180), "\n");
+  expect(wide).toContain(` ${remaining}/200k`);
+  expect(wide).toContain(`${share} left`);
+});
+
+it("keeps the model, remaining capacity and branch when secondary details compete for space", () => {
+  const branch = "feature/review-the-responsive-footer";
+  const component = footer({
+    contributions: [
+      { kind: "text", id: "git.lines", region: "identity", text: "+143 −127", align: "right" },
+      { kind: "text", id: "profile", region: "identity", text: "subagent profile with a long name and effort" },
+    ],
+    branch,
+    config: defaultResolvedCosmicUiConfig,
+    contextUsage: () => ({ tokens: 150_000, contextWindow: 200_000, percent: 75 }),
+  });
+  const narrow = Arr.join(component.render(57), "\n");
+  expect(narrow).toContain("model");
+  expect(narrow).toContain("25% left");
+  expect(narrow).toContain(branch);
+});
+
 it("re-renders host changes behind unchanged identities, and the theme after invalidation", () => {
   let thinking: ReturnType<ExtensionAPI["getThinkingLevel"]> = "off";
   let branch = "main";

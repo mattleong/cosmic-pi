@@ -11,15 +11,15 @@ export function formatDiffPreview(
   lang: string | undefined,
   theme: Theme,
   limit: number,
-  options: { totalLines: number; invalidate?: (() => void) | undefined; proposed?: boolean; highlight?: boolean },
+  options: { totalLines: number; invalidate?: (() => void) | undefined; proposed?: boolean; foldContext?: boolean; highlight?: boolean },
 ): string {
   const syntaxHighlightSkipped = shouldSkipHighlight(diff);
-  const lineNumbers = options.proposed !== true;
-  const noun = lineNumbers ? "diff" : "proposed diff";
+  const view = options.proposed ? "proposed" : options.foldContext ? "folded" : "numbered";
+  const noun = options.proposed ? "proposed diff" : "diff";
   let text =
     syntaxHighlightSkipped || options.highlight === false
-      ? renderPlainDiff(diff, theme, limit, lineNumbers)
-      : renderSyntaxHighlightedDiff(diff, lang, theme, limit, options.invalidate, lineNumbers);
+      ? renderPlainDiff(diff, theme, limit, view)
+      : renderSyntaxHighlightedDiff(diff, lang, theme, limit, options.invalidate, view);
   if (options.totalLines > limit) text += showingFooter(theme, options.totalLines - limit, `${noun} line`);
   if (syntaxHighlightSkipped) text += previewFooter(theme, `Syntax highlighting skipped for large ${noun}`);
   return text;

@@ -59,13 +59,17 @@ const expansionLabel = (details: TaskNoticeDetails | undefined): string => {
  * Shows a finished task's notice like a status row: the task, how it ended, and its issues collapsed; its command, newest output, and id expanded. Undecodable
  * details fall back to a neutral row.
  */
-export const presentTaskNotice: Preview.CodePreviewMessagePresenter = (message, _options, theme) => {
+export const presentTaskNotice: Preview.CodePreviewMessagePresenter = (message, options, theme) => {
   const envelope = Option.getOrUndefined(decodeEnvelope(message));
   const details = Option.getOrUndefined(decodeDetails(envelope?.details));
+  const summary = details ? taskNoticeSummary(details.task) : UNKNOWN_NOTICE;
+  // Like tool timing, a quick success needs no clock in the collapsed row.
+  const task = details?.task;
+  const quick = !options.expanded && summary.outcome === "success" && task?.endedAt !== undefined && task.endedAt - task.startedAt < 1_000;
   return {
     name: "background_task",
     label: "Background task",
-    summary: details ? taskNoticeSummary(details.task) : UNKNOWN_NOTICE,
+    summary: quick ? { ...summary, metadata: [] } : summary,
     expandLabel: expansionLabel(details),
     expanded: (headingState) => expandedNotice(details, stripTerminalControls(contentText(envelope?.content)), theme, headingState),
   };

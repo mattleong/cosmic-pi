@@ -12,6 +12,24 @@ export function normalizeShellCommandWhitespace(command: string): string {
   return Fn.pipe(command, Str.replace(/\\\n/g, " "), Str.replace(/\s+/g, " "), Str.trim);
 }
 
+/**
+ * Keep the invoked tool visible when workspace selection alone would fill a compact heading. Only shorten a single plain invocation; never pick a command out
+ * of a pipeline or script.
+ */
+export function shellCommandAlternatives(command: string) {
+  if (command.length > 4096 || !/^[\w./@:= -]+$/u.test(command)) return {};
+  const simple = Fn.pipe(command, Str.trim, Str.replace(/ +/gu, " "));
+  const workspace = /^(?:pnpm (?:(?:--filter|-F|--dir|-C)[= ][\w./@-]+ )+|npm (?:(?:--workspace|-w)[= ][\w./@-]+ )+|yarn workspace [\w./@-]+ )/u.exec(simple);
+  if (!workspace) return {};
+  const invocation = Fn.pipe(simple, Str.slice(workspace[0].length), Str.replace(/^exec /u, ""));
+  if (!/^[\w@./]/u.test(invocation)) return {};
+  const prefix = Fn.pipe(workspace[0], Str.replace(/ .*/u, " … "));
+  const subjectAlternatives = [prefix + invocation];
+  const action = /^[^ ]+(?: \w[\w:-]*(?= |$))?/u.exec(invocation)?.[0];
+  if (action && action !== invocation) subjectAlternatives.push(`${prefix}${action} …`);
+  return { subjectAlternatives };
+}
+
 type ShellScan = Readonly<{ text: string; end: number }>;
 
 function getLeadingShellWords(command: string): string[] {

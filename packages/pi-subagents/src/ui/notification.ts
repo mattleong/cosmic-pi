@@ -74,24 +74,20 @@ const reportSize = (run: NoticeRun | undefined): string[] => {
 };
 
 const completedSummary = (details: CompletedDetails): CompactSummary => {
-  const finished = details.total - details.failed;
   const outcome = details.failed ? "error" : details.warnings ? "warning" : "success";
   const issues = runIssues(details);
   const [only] = details.runs;
-  // A single report's icon says how it ended, and its size how much there is to read.
-  if (details.total === 1 && details.name) return { subject: details.name, counters: reportSize(only), outcome, ...(issues.length > 0 && { issues }) };
-  const counts = Arr.filter(
-    [finished ? `${finished} finished` : "", details.failed ? `${details.failed} failed` : "", details.warnings ? `${details.warnings} with warnings` : ""],
-    Str.isNonEmpty,
-  );
-  // Counter alternatives, widest first, so a narrow heading keeps the whole counts that fit.
+  // Report length is incidental; reserve highlighted counts for problems.
+  if (details.total === 1 && details.name) return { subject: details.name, metadata: reportSize(only), outcome, ...(issues.length > 0 && { issues }) };
+  const counts = Arr.filter([details.failed ? `${details.failed} failed` : "", details.warnings ? `${details.warnings} with warnings` : ""], Str.isNonEmpty);
+  // The names or their count already cover the batch. Keep failures first when space runs out.
   return {
     ...namesOrCount(
       Arr.map(details.runs, (run) => run.name),
       details.total,
       "subagent",
     ),
-    counters: Arr.map(Arr.reverse(Arr.range(1, counts.length)), (shown) => Arr.join(Arr.take(counts, shown), " · ")),
+    counters: counts.length > 1 ? [Arr.join(counts, " · "), ...Arr.take(counts, 1)] : counts,
     outcome,
     ...(issues.length > 0 && { issues }),
   };

@@ -87,6 +87,21 @@ describe("collapsed compact tool rows", () => {
     expect(occurrences(expanded, QUESTION)).toBe(1);
   });
 
+  it("advance live progress on a failed target without counting a completed descendant", () => {
+    const runs = [finished, failed, running(3, "docs")];
+    const runIds = Arr.map(runs, (run) => run.id);
+    const contextRuns = [{ ...finished, id: runIdFixture(4), parentRunId: finished.id }];
+    const harness = createToolPresentationHarness(tool("agent_await", true));
+    harness.call({ runIds }, { executionStarted: true });
+    harness.result(
+      { content: text("Waiting."), details: awaitDetails({ runs, contextRuns, awaitedRunIds: runIds, awaitUntil: "all_finished" }) },
+      { isPartial: true },
+    );
+    const progress = stripAnsi(Arr.join(harness.render(57), "\n"));
+    expect(progress).toContain("2/3");
+    expect(progress).toContain("Disk is full");
+  });
+
   it("show a wait's live run tree only while it waits, unless the Activity panel draws it", () => {
     const runs = [running(1, "auth-review"), running(2, "db-migration")];
     const args = { runIds: Arr.map(runs, (run) => run.id) };

@@ -56,9 +56,15 @@ const stateCounts = (runs: ReadonlyArray<AwaitProgressRun>, states: ReadonlyArra
 /** The states whose counts a compact await heading shows beside how many finished. */
 const HEADING_COUNTED_STATES = ["failed", "stopped"] as const;
 
-/** The compact counter, with the same state vocabulary and ordering as the body. */
-export const awaitedStateCounts = (cards: readonly SubagentRunCard[], total: number) =>
-  joinFacts(`${Arr.countBy(cards, (card) => card.state === "completed")}/${total} finished`, ...stateCounts(cards, HEADING_COUNTED_STATES));
+/** A live wait advances for every terminal run, including failures. Settlement counts successful reports separately. */
+export const awaitedStateCounts = (cards: readonly SubagentRunCard[], total: number, live: boolean): string[] => {
+  const outcomes = stateCounts(cards, HEADING_COUNTED_STATES);
+  const mixed = live && outcomes.length > 0;
+  const done = Arr.countBy(cards, (card) => (mixed ? isTerminalRunState(card.state) : card.state === "completed"));
+  const fraction = `${done}/${total}`;
+  const full = joinFacts(`${fraction} ${mixed ? "ended" : "finished"}`, ...outcomes);
+  return live ? [full, joinFacts(fraction, ...outcomes)] : [full];
+};
 
 /** What a row's heading drew above an await body. */
 export interface AwaitHeading {

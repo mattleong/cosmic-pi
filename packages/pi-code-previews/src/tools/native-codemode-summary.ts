@@ -6,6 +6,8 @@ import * as Str from "effect/String";
 import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import { countLabel, formatCost, formatCount } from "pi-cosmic-core/display";
+import { nodePath } from "pi-cosmic-core/platform/node-builtins";
+import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { failureMessage } from "pi-cosmic-core/message-text";
 import { sanitizeDiagnosticContent, sanitizeDiagnosticError } from "pi-cosmic-core/security";
 import type { CompactChild, CompactDetail, CompactPhase, CompactSummary, CompactSummaryProvider } from "./compact-summary";
@@ -90,8 +92,10 @@ function childStatus(call: NativeCodemodeCall, phase: CompactPhase): CompactChil
   return phase === "settled" && call.status === "running" ? "uncertain" : call.status;
 }
 
+const callPreview = Fn.memoize((call: NativeCodemodeCall) => nativeArgumentPreview(call.args) ?? null);
+
 function child(call: NativeCodemodeCall, phase: CompactPhase, cwd: string): CompactChild {
-  const preview = nativeArgumentPreview(call.args);
+  const preview = callPreview(call) ?? undefined;
   const target = nativeCodemodeCallSubject(call.name, preview, cwd);
   const label = sanitizeDiagnosticError(target.label ?? call.name, { maximumLength: 100 });
   const details = childDetails(call, preview, label);
@@ -130,6 +134,20 @@ const inspectionNouns = new Map([
   ["ls", "listing"],
 ]);
 
+// Compare explicit targets, never a rendered heading (which can include a range, query or ellipsis).
+function inspectionScope(call: NativeCodemodeCall, cwd: string): string | undefined {
+  if (call.name === "ls") return undefined;
+  const preview = callPreview(call);
+  if (!preview?.complete) return undefined;
+  const { path, file_path } = preview.values;
+  if (path !== undefined && file_path !== undefined && path !== file_path) return undefined;
+  const raw = call.name === "read" ? (path ?? file_path) : path;
+  if (!Predicate.isString(raw) || raw !== Str.trim(raw) || /\[REDACTED\]|:\/\/|(?:^|\/)\.\.(?:\/|$)/u.test(raw)) return undefined;
+  const target = nodePath.normalize(formatDisplayPath(raw, cwd));
+  const scope = call.name === "read" ? nodePath.dirname(target) : Fn.pipe(target, Str.replace(/\/$/u, ""));
+  return scope && scope !== "." && scope !== "/" && scope !== "~" ? scope : undefined;
+}
+
 const routine = (call: NativeCodemodeCall) =>
   call.status === "ok" && call.error === undefined && call.cost === undefined && (call.durationMs ?? 0) < TIMING_VISIBLE_MS;
 
@@ -137,7 +155,7 @@ const routine = (call: NativeCodemodeCall) =>
  * Fold adjacent inspections only on complete ledgers. Keep slow, charged and failed calls separate. The parent counts actual calls; expansion reads the
  * original entries.
  */
-function foldInspections(evidence: NativeCallEvidence, children: NativeChildren): NativeChildren {
+function foldInspections(evidence: NativeCallEvidence, children: NativeChildren, cwd: string): NativeChildren {
   if (evidence.kind !== "available" || !evidence.complete || evidence.calls.length < 2) return children;
   const pairs = Arr.zip(evidence.calls, children.entries);
   if (!Arr.isArrayNonEmpty(pairs)) return children;
@@ -148,7 +166,9 @@ function foldInspections(evidence: NativeCallEvidence, children: NativeChildren)
     const noun = inspectionNouns.get(first.name);
     if (group.length === 1 || !noun) return original;
     const count = countLabel(group.length, noun, noun === "search" ? "searches" : undefined);
-    return { label: toolTitle(first.name, count), status: "returned" };
+    const scope = inspectionScope(first, cwd);
+    const shared = scope && Arr.every(group, ([call]) => inspectionScope(call, cwd) === scope);
+    return { label: toolTitle(first.name, count), status: "returned", ...(shared && { subject: `in ${scope}`, pathSubject: true }) };
   });
   return { entries, total: entries.length, showAll: true };
 }
@@ -223,7 +243,7 @@ export const nativeCodemodeSummary =
       const missing = evidence.kind === "available" ? "incomplete" : "unavailable";
       issues.unshift(warningIssue("native-call-evidence-incomplete", `Call details are ${missing}`));
     }
-    const summary: CompactSummary = { ...heading, counters: callCounters(evidence, intent), children: foldInspections(evidence, children), issues };
+    const summary: CompactSummary = { ...heading, counters: callCounters(evidence, intent), children: foldInspections(evidence, children, cwd), issues };
     if (phase !== "settled") return summary;
     if (!header) return undefined;
     if (header === "failed") {

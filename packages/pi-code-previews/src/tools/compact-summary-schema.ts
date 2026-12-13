@@ -5,6 +5,7 @@ import { CompactIssueSchema } from "./compact-issues";
 export const CompactOutcomeSchema = Schema.Literals(["success", "returned", "queued", "paused", "warning", "attention", "error", "cancelled", "uncertain"]);
 const Labels = Schema.Array(Schema.String);
 const Fields = {
+  subjectAlternatives: Schema.optionalKey(Labels),
   compactSubject: Schema.optionalKey(Schema.String),
   pathSubject: Schema.optionalKey(Schema.Literal(true)),
   action: Schema.optionalKey(Schema.String),
@@ -19,7 +20,6 @@ const Summary = Schema.Struct({
   ...Fields,
   subject: Schema.String,
   commandSubject: Schema.optionalKey(Schema.Literal(true)),
-  subjectAlternatives: Schema.optionalKey(Labels),
   outcome: Schema.optionalKey(CompactOutcomeSchema),
   waiting: Schema.optionalKey(Schema.Literal(true)),
   queued: Schema.optionalKey(Schema.Literal(true)),

@@ -2,6 +2,7 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import { renderExpansionAffordance } from "pi-cosmic-ui/tool";
 import { countLabel } from "pi-cosmic-core/display";
 import { codePreviewSettings } from "../config/state";
 import type { DiffWordEmphasis } from "../config/schema";
@@ -13,64 +14,76 @@ import { DIFF_ADD_MARKER, DIFF_REMOVE_MARKER, diffLineNumberWidth, diffLineRuns,
 import { emphasizedChangedPairs } from "./word/change-block";
 import type { TextRange } from "./word/types";
 
+type DiffView = "numbered" | "proposed" | "folded";
+
 export function renderSyntaxHighlightedDiff(
   diff: string,
   lang: string | undefined,
   theme: Theme,
   limit: number,
   invalidate?: () => void,
-  lineNumbers = true,
+  view: DiffView = "numbered",
 ): string {
-  return renderDiff(diff, theme, limit, lineNumbers, codePreviewSettings.wordEmphasis, lang, invalidate);
+  return renderDiff(diff, theme, limit, view, codePreviewSettings.wordEmphasis, lang, invalidate);
 }
 
-export function renderPlainDiff(diff: string, theme: Theme, limit: number, lineNumbers = true): string {
-  return renderDiff(diff, theme, limit, lineNumbers, "off");
+export function renderPlainDiff(diff: string, theme: Theme, limit: number, view: DiffView = "numbered"): string {
+  return renderDiff(diff, theme, limit, view, "off");
 }
 
-function renderDiff(
-  diff: string,
-  theme: Theme,
-  limit: number,
-  lineNumbers: boolean,
-  wordEmphasis: DiffWordEmphasis,
-  lang?: string,
-  invalidate?: () => void,
-): string {
+function renderDiff(diff: string, theme: Theme, limit: number, view: DiffView, wordEmphasis: DiffWordEmphasis, lang?: string, invalidate?: () => void): string {
   // One extra line tells a separator that ends the diff from one the limit cut off.
   const fetched = splitLinesLimited(diff, limit + 1);
   const truncated = fetched.length > limit;
   const lines = truncated ? fetched.slice(0, limit) : fetched;
   const parsedLines = Arr.map(lines, parseDiffLine);
-  const lineNumberWidth = lineNumbers ? diffLineNumberWidth(parsedLines) : 0;
+  const lineNumberWidth = view === "proposed" ? 0 : diffLineNumberWidth(parsedLines);
   const highlighted = lang ? highlightDiffLineRuns(parsedLines, lang, invalidate) : [];
   const emphasis = new Map<number, TextRange[]>();
   for (const pair of emphasizedChangedPairs(parsedLines, wordEmphasis))
     emphasis.set(pair.removedIndex, pair.ranges.removed).set(pair.addedIndex, pair.ranges.added);
   const rows: string[] = [];
+  const folds = view === "folded" ? contextFolds(parsedLines) : undefined;
   let shift = 0;
-  Arr.forEach(lines, (line, index) => {
+  for (let index = 0; index < lines.length; index++) {
+    const hidden = folds?.get(index);
+    if (hidden) {
+      const indent = Fn.pipe(" ", Str.repeat(lineNumberWidth + 2));
+      rows.push(indent + renderExpansionAffordance(countLabel(hidden, "unchanged line"), false, theme));
+      index += hidden - 1;
+      continue;
+    }
     const parsed = parsedLines[index];
     if (parsed) {
       if (parsed.kind !== " ") shift += parsed.kind === "+" ? 1 : -1;
       rows.push(renderDiffParsedLine(parsed, highlighted[index], theme, lineNumberWidth, emphasis.get(index)));
-      return;
+      continue;
     }
-    const safe = escapeControlChars(line);
+    const safe = escapeControlChars(lines[index] ?? "");
     const trimmed = Str.trim(safe);
     if (trimmed !== "...") {
       rows.push(renderSeparator(safe, trimmed, theme));
-      return;
+      continue;
     }
     // The file's length isn't in the diff, so a gap that ends it has nothing to count.
-    if (!truncated && index === lines.length - 1) return;
+    if (!truncated && index === lines.length - 1) continue;
     const previous = index === 0 ? 0 : newFileLine(parsedLines[index - 1], shift);
     const next = newFileLine(parsedLines[index + 1], shift);
     const count = next !== undefined && previous !== undefined && next - previous >= 2 ? countLabel(next - previous - 1, "unchanged line") : "unchanged lines";
     // The ellipsis sits in the gutter's │ column.
     rows.push(theme.fg("muted", `${Fn.pipe(" ", Str.repeat(lineNumberWidth + 2))}… ${count}`));
-  });
+  }
   return Arr.join(rows, "\n");
+}
+
+// Keep two neighbours on either side. Pi's own "..." gaps aren't retained context and can't be expanded.
+function contextFolds(lines: readonly (ParsedDiffLine | null)[]) {
+  const folds = new Map<number, number>();
+  for (const [start, end] of diffLineRuns(lines, (line) => (line.kind === " " ? "context" : undefined))) {
+    const hidden = end - start - 4;
+    if (hidden >= 3) folds.set(start + 2, hidden);
+  }
+  return folds;
 }
 
 /**
@@ -102,7 +115,7 @@ function renderDiffParsedLine(
     ? injectVisibleRanges(content, emphasis, {
         open: wordEmphasisBackground(parsed.kind === "+"),
         close: "\x1b[49m",
-        reopenAfterSgr: (sequence) => sequence === "\x1b[39m" || sequence === "\x1b[22m",
+        reopenAfterSgr: (sequence) => sequence === "\x1b[0m" || sequence === "\x1b[49m",
       })
     : content;
   const lineNumber = formatDiffLineNumber(parsed.lineNumber, lineNumberWidth);
@@ -113,7 +126,7 @@ function renderDiffParsedLine(
 
 function wordEmphasisBackground(added: boolean): string {
   if (isLightShikiTheme(codePreviewSettings.shikiTheme)) return added ? "\x1b[48;2;194;209;194m" : "\x1b[48;2;216;182;182m";
-  return added ? "\x1b[48;2;64;132;82m" : "\x1b[48;2;148;62;70m";
+  return added ? "\x1b[48;2;48;108;68m" : "\x1b[48;2;122;52;62m";
 }
 
 function dimAnsi(text: string): string {

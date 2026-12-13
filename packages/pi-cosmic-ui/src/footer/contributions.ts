@@ -4,6 +4,7 @@ import * as Fn from "effect/Function";
 import * as Filter from "effect/Filter";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
+import { findOrUndefined } from "pi-cosmic-core/array";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import type { CosmicFooterColor, CosmicFooterTextContribution as Entry, CosmicFooterTheme } from "../protocol/protocol.ts";
 import { clipToWidth, INLINE_SEPARATOR } from "../manager/chrome.ts";
@@ -30,8 +31,8 @@ const CONTRIBUTION_COLORS: ReadonlyMap<string, CosmicFooterColor> = new Map([
   ["session", "customMessageLabel"],
   ["metrics.input", "syntaxVariable"],
   ["metrics.output", "thinkingHigh"],
-  ["metrics.cacheRead", "syntaxType"],
-  ["metrics.cacheWrite", "syntaxType"],
+  ["metrics.cacheRead", "dim"],
+  ["metrics.cacheWrite", "dim"],
   ["metrics.cost", "syntaxNumber"],
 ]);
 
@@ -110,7 +111,7 @@ function fitSide(entries: Entry[], room: number, compact: boolean, marker: strin
     raw = contributionLine(fitted, compact);
   }
   const clipped = clipToWidth(raw, room, marker);
-  return { fitted, compact, raw, clipped, width: visibleWidth(clipped) };
+  return { fitted, compact, raw, clipped, width: visibleWidth(clipped), losesText: fitted.length < entries.length || clipped !== raw };
 }
 
 export function renderContributionLine(contributions: Entry[], width: number, theme: CosmicFooterTheme, compact: boolean, pullRequestUrl?: string): string {
@@ -119,17 +120,21 @@ export function renderContributionLine(contributions: Entry[], width: number, th
     ranked(contributions),
     Filter.fromPredicate((entry) => entry.align === "right"),
   );
-  const fit = (rightCompact: boolean) => {
-    const end = fitSide(right, width, rightCompact, "");
+  const identity = findOrUndefined(left, (entry) => entry.id === "branch" || entry.id === "model");
+  const fit = (dense: boolean) => {
+    // Give the branch or model first claim on space, but keep room for status on long names.
+    const reserved = identity ? Math.min(Math.ceil(width / 2), visibleWidth(contributionText(identity, dense)) + 2) : 0;
+    const end = fitSide(right, width - reserved, dense, "…");
     const gap = left.length && end.width ? 2 : 0;
-    const start = fitSide(left, Math.max(0, width - end.width - gap), compact, "…");
+    const start = fitSide(left, Math.max(0, width - end.width - gap), dense, "…");
     return { start, end };
   };
-  // Right-aligned details shorten to their compact text before left-side identity is dropped.
+  // Shorten the directory or provider before dropping a whole identity or clipping the model.
   let { start, end } = fit(compact);
-  if (!compact && (start.fitted.length < left.length || start.clipped !== start.raw)) {
+  if (!compact && (start.losesText || end.losesText)) {
     const shorter = fit(true);
-    if (shorter.start.fitted.length >= start.fitted.length) ({ start, end } = shorter);
+    const gain = shorter.start.fitted.length + shorter.end.fitted.length > start.fitted.length + end.fitted.length;
+    if (gain || start.clipped !== start.raw || end.clipped !== end.raw) ({ start, end } = shorter);
   }
   // Link only complete, fitted text so clipping cannot leave an open hyperlink.
   const style = (side: ReturnType<typeof fitSide>) =>

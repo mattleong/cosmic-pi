@@ -77,6 +77,34 @@ test("a finished write shows its diff once, and its content when no diff is show
   }
 });
 
+test("a collapsed edit counts folded context and expansion restores each retained line", () => {
+  const edits = [
+    { oldText: "before", newText: "after" },
+    { oldText: "past", newText: "present" },
+  ];
+  const context = Arr.makeBy(8, (index) => ` ${index + 2} context-${index}`);
+  const diff = Arr.join(["-1 before", "+1 after", ...context, "-10 past", "+10 present"], "\n");
+  const render = (editCollapsedLines: CodePreviewSettings["editCollapsedLines"]) => {
+    const row = liveRow("edit", { path: "/project/a.txt", edits }, { editCollapsedLines, editDiffPreview: true });
+    row.markExecutionStarted();
+    row.updateResult(result("Applied", { diff }));
+    return row;
+  };
+  const row = render(60);
+  const collapsed = text(row);
+  for (const { oldText, newText } of edits) {
+    assert.ok(Fn.pipe(collapsed, Str.includes(oldText)));
+    assert.ok(Fn.pipe(collapsed, Str.includes(newText)));
+  }
+  const hidden = context.length - count(collapsed, /context-\d/gu);
+  assert.ok(hidden > 0);
+  assert.equal(Number(/(\d+) unchanged/u.exec(collapsed)?.[1]), hidden);
+  row.setExpanded(true);
+  for (const full of [text(row), text(render("all"))]) {
+    for (const index of context.keys()) assert.ok(Fn.pipe(full, Str.includes(`context-${index}`)));
+  }
+});
+
 test("a replayed diff-skip reason cannot write terminal control sequences", () => {
   const row = liveRow("write", { path: "/project/a.txt", content: "next" });
   row.updateResult(

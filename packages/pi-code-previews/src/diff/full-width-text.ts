@@ -97,18 +97,13 @@ function continuationPrefix(line: string): string {
 function createDiffBackgroundResolver(intensity: CodePreviewSettings["diffIntensity"], theme?: Theme): DiffBackgroundResolver {
   if (intensity === "off") return () => undefined;
   const cache: Partial<Record<DiffLineKind, string>> = {};
-  return (kind) => (cache[kind] ??= deriveDiffBg(kind, theme, intensity === "medium" ? 0.24 : 0.14) ?? fallbackDiffBg(kind, intensity));
+  return (kind) => (cache[kind] ??= deriveDiffBg(kind, theme, intensity === "medium" ? 0.24 : 0.12) ?? fallbackDiffBg(kind, intensity));
 }
 
 function diffLineBg(kind: DiffLineKind, line: string, diffBackground: DiffBackgroundResolver): string {
   const bg = diffBackground(kind);
   if (!bg) return line;
-  const coloredLine = Fn.pipe(
-    line,
-    Str.replaceAll("\x1b[0m", `\x1b[0m${bg}`),
-    Str.replaceAll("\x1b[39m", `\x1b[39m${bg}`),
-    Str.replaceAll("\x1b[49m", `\x1b[49m${bg}`),
-  );
+  const coloredLine = Fn.pipe(line, Str.replaceAll("\x1b[0m", `\x1b[0m${bg}`), Str.replaceAll("\x1b[49m", `\x1b[49m${bg}`));
   return `${bg}${coloredLine}`;
 }
 
@@ -120,8 +115,7 @@ function fallbackDiffBg(kind: DiffLineKind, intensity: "subtle" | "medium"): str
 function deriveDiffBg(kind: DiffLineKind, theme: Theme | undefined, intensity: number): string | undefined {
   const fgRgb = parseAnsiRgb(theme?.getFgAnsi?.(kind === "add" ? "toolDiffAdded" : "toolDiffRemoved") ?? "");
   if (!fgRgb) return undefined;
-  const base = parseAnsiRgb(theme?.getBgAnsi?.(kind === "add" ? "toolSuccessBg" : "toolErrorBg") ?? "") ??
-    parseAnsiRgb(theme?.getBgAnsi?.("toolSuccessBg") ?? "") ?? { r: 0, g: 0, b: 0 };
+  const base = parseAnsiRgb(theme?.getBgAnsi?.("toolPendingBg") ?? "") ?? parseAnsiRgb(theme?.getBgAnsi?.("toolSuccessBg") ?? "") ?? { r: 0, g: 0, b: 0 };
   return `\x1b[48;2;${Math.round(base.r + (fgRgb.r - base.r) * intensity)};${Math.round(base.g + (fgRgb.g - base.g) * intensity)};${Math.round(base.b + (fgRgb.b - base.b) * intensity)}m`;
 }
 

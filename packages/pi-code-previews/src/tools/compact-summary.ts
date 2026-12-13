@@ -31,6 +31,8 @@ export interface CompactChild {
   action?: string;
   subject?: string;
   compactSubject?: string;
+  /** See `CompactSummary.subjectAlternatives`. */
+  subjectAlternatives?: readonly string[];
   /** See `CompactSummary.pathSubject`. */
   pathSubject?: true;
   counters?: readonly string[];

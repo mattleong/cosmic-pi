@@ -49,7 +49,11 @@ const latestOutputLine = (task: BackgroundTaskView): string | undefined => {
   if (!isActiveTaskState(task.state)) return undefined;
   const text = redactedLogOutput(task.logs.slice(-LATEST_LINE_EVENTS));
   const line = Arr.findLast(Str.split(text, "\n"), (part) => Str.isNonEmpty(Str.trim(part)));
-  return Option.isSome(line) ? bounded(sanitizeTerminalLine(line.value), 200) : undefined;
+  const latest = Option.isSome(line) ? bounded(sanitizeTerminalLine(line.value), 200) : undefined;
+  if (latest && latest !== "…") return latest;
+  // A withheld fragment or blank output still has a measurable size. Never read past the redaction window for a better line.
+  const retained = Arr.reduce(task.logs, 0, (bytes, event) => bytes + event.bytes);
+  return retained > 0 ? `${formatBytes(retained)} retained` : undefined;
 };
 
 export function backgroundTaskActivityItems(projection: BackgroundTaskProjection): readonly ActivityItem[] {

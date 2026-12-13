@@ -8,10 +8,11 @@ import { builtinSubjectIsPath, describeBuiltinCompactSubject, type BuiltinCompac
 import { getReadLineRange, numericArg } from "./data/args";
 import type { NativeArgumentPreview } from "./native-codemode-args";
 import { nativeMcpResourceAction, nativeMcpResourceSubject } from "./native-mcp-identity";
+import { shellCommandAlternatives } from "./shell-command";
 import { isCorePreviewName } from "./preview-admission";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 
-type CallSubject = Pick<CompactChild, "subject" | "action" | "pathSubject"> & { readonly label?: string };
+type CallSubject = Pick<CompactChild, "subject" | "action" | "pathSubject" | "subjectAlternatives"> & { readonly label?: string };
 type FieldText = (key: string) => string;
 
 const mcpToolName = /^mcp__([A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*)__([A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*)$/;
@@ -81,6 +82,9 @@ export function nativeCodemodeCallSubject(name: string, preview: NativeArgumentP
       subject: nativeMcpResourceSubject(name, text("server"), text("uri")),
       ...(name === "read_mcp_resource" && text("uri") !== "" && { pathSubject: true }),
     };
+  // The one-line argument projection flattens shell newlines. Decline JSON escapes before treating it as one invocation.
+  if (name === "bash" && preview.complete && !Fn.pipe(preview.text, Str.includes("\\")))
+    return { subject: coreSubject(name, preview, text, cwd), ...shellCommandAlternatives(text("command")) };
   if (isCorePreviewName(name)) return { subject: coreSubject(name, preview, text, cwd), ...(builtinSubjectIsPath(name) && { pathSubject: true }) };
   if (name === "background_task") return backgroundTaskCall(preview, text);
   return { subject: "" };

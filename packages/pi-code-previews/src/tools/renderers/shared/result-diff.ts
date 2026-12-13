@@ -51,7 +51,8 @@ export function resultDiffPreview(
     const totalLines = editLines ?? summary?.totalLines ?? summarizeDiff(diff).totalLines;
     const limit = diffPreviewLineLimit(totalLines, expanded, lines);
     const lang = pathPreviewLanguage(path, write ? change.content : undefined);
-    const preview = formatDiffPreview(diff, lang, theme, limit, { totalLines, invalidate, highlight: active });
+    const foldContext = edit && !expanded && lines !== "all" && totalLines <= limit;
+    const preview = formatDiffPreview(diff, lang, theme, limit, { totalLines, invalidate, highlight: active, foldContext });
     return new FullWidthDiffText(header + preview, theme, {
       intensity: settings.diffIntensity,
       expanded,

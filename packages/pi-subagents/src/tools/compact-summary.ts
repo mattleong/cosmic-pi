@@ -136,9 +136,10 @@ function awaitIssues(
   cards: readonly Details.SubagentRunCard[],
   targets: readonly string[],
   asking: readonly Details.SubagentRunCard[],
+  live: boolean,
 ): void {
   const only = cards.length === 1 && targets.length === 1 && Str.trim(summary.subject) ? cards[0] : undefined;
-  summary.counters = only ? [runStateLabel(only.state)] : [awaitedStateCounts(cards, targets.length)];
+  summary.counters = only ? [runStateLabel(only.state)] : awaitedStateCounts(cards, targets.length, live);
   if (cards.length < targets.length) {
     issues.push({ severity: "warning", code: "targets-omitted", message: "Some requested subagents have no available status" });
     if (summary.outcome === "success") summary.outcome = "uncertain";
@@ -321,7 +322,7 @@ function summarizeDetails(
       ? Arr.filter(details.cards, (card) => !targets.includes(card.id) && (card.question !== undefined || runCleanupAttention(card) !== undefined))
       : [];
   if (summary.outcome === "success") summary.outcome = cardOutcome(details.action, cards);
-  if (details.action === "await") awaitIssues(details, summary, issues, cards, targets ?? [], asking);
+  if (details.action === "await") awaitIssues(details, summary, issues, cards, targets ?? [], asking, phase === "running" && !details.cancelled);
   else {
     const single = details.runCount === 1 && requested?.length === 1 && cards.length === 1 && cards[0]?.id === requested[0];
     summary.counters = cardCounters(cards, single, details.action);

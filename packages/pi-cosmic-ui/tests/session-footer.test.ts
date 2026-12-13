@@ -21,7 +21,7 @@ it("says what a session reports, within the width, and nothing it doesn't", () =
     const shown = stripAnsi(Arr.join(lines, "\n"));
     expect(shown).toContain("gpt-6-luna");
     expect(shown).toContain("⚡high");
-    expect(shown).toContain("11%");
+    expect(shown).toContain("89% left");
     expect(shown).toContain("↑1.2k");
     expect(shown).toContain("web");
   }

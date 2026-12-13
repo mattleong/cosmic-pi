@@ -76,12 +76,12 @@ export function builtinContributions(
       tone: "normal",
       color: THINKING_COLORS.get(thinking) ?? "thinkingText",
     });
-  add("location", `⌂ ${location}`, "identity", 100, 200, { compactText: `⌂ ${compactLocation(location)}`, tone: "normal", color: "accent" });
+  add("location", `⌂ ${location}`, "identity", 85, 200, { compactText: `⌂ ${compactLocation(location)}`, color: "accent" });
   add("context", "", "metrics", 100, 0);
   if (branch) {
     const text = `⎇ ${branch}`;
     add("branch", text, "identity", 90, 200, { compactText: text, tone: "normal", color: "syntaxType" });
-    if (pullRequestNumber) add("pullRequest", `PR #${pullRequestNumber}`, "identity", 85, 250);
+    if (pullRequestNumber) add("pullRequest", `PR #${pullRequestNumber}`, "identity", 80, 250);
   }
   if (gitStatus) {
     const counters = gitCounters(gitStatus);

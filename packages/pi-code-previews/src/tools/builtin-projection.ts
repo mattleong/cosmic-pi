@@ -11,6 +11,7 @@ import { argumentFailureIssue } from "./argument-failure";
 import { summarizeDiff } from "../diff/summary";
 import { fileFailure } from "./builtin-failure-file";
 import { shellFailure } from "./builtin-failure-shell";
+import { shellCommandAlternatives } from "./shell-command";
 import { commandOutcomeCounter } from "./command-outcome";
 import { compactIssueSeverity, mergeCompactIssues, type CompactIssue } from "./compact-issues";
 import { bashCommandIssues, outputLimitProjection, readIssues, secretIssues, writeDiffProjection } from "./builtin-issues";
@@ -69,6 +70,8 @@ export function projectBuiltinCompactSummary(tool: BuiltinCompactTool, input: Bu
     return {
       ...summary,
       ...heading,
+      ...(tool === "bash" && shellCommandAlternatives(stringArg(args, "command"))),
+      ...(tool === "bash" && phase === "running" && { showTiming: true as const }),
       ...(expandLabel !== undefined && { expandLabel }),
       ...(commandCounter && { counters: [commandCounter], showTiming: true as const }),
     };

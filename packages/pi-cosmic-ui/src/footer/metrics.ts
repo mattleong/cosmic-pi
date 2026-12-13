@@ -35,14 +35,16 @@ export function renderMetricsLines(
       cacheAdded = true;
       const values = Arr.flatMap(CACHE_IDS, (id) => {
         const cache = findOrUndefined(regular, (candidate) => candidate.id === id);
-        return cache ? [theme.fg("syntaxType", contributionText(cache, compact))] : [];
+        return cache ? [tone(theme, cache, contributionText(cache, compact))] : [];
       });
       text = theme.fg("dim", "cache") + " " + Arr.join(values, " ");
     } else text = tone(theme, entry, contributionText(entry, compact));
     const pair = previous === "metrics.input" && entry.id === "metrics.output";
     const separator = current ? (pair ? " " : theme.fg("dim", INLINE_SEPARATOR)) : "";
-    previous = entry.id;
     const candidate = current + separator + text;
+    // A changing cache counter should not push the editor up a row in compact panes.
+    if (compact && CACHE_IDS.includes(entry.id) && current && visibleWidth(candidate) > available) continue;
+    previous = entry.id;
     if (visibleWidth(candidate) <= available) current = candidate;
     else {
       if (current || available < width) rows.push(current);

@@ -156,6 +156,13 @@ describe("background task activity provider", () => {
     }
   });
 
+  it("shows measured progress without exposing a withheld output fragment", () => {
+    const logs = [{ ...task.logs[0]!, cursor: 20 }];
+    const [live] = backgroundTaskActivityItems({ tasks: [{ ...task, logs, logCursor: 20 }] });
+    expect(live?.summary).toContain(formatBytes(logs[0]!.bytes));
+    expect(live?.summary).not.toContain("private output");
+  });
+
   it("redacts interleaved stream fragments, recovering after lost output at a newline", () => {
     const logs = new LogBuffer()
       .append("stdout", "pass", 1, 16_000)
