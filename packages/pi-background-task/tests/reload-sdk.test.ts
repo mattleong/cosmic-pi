@@ -13,6 +13,9 @@ import { afterEach, vi } from "vitest";
 import type { BackgroundTaskToolInput } from "../src/tools/schema.ts";
 import { decodeDetails } from "./support/application-host.ts";
 
+// Two real Jiti reloads plus two independently bounded 5s log reads and
+// three 1s cleanup probes cannot share Vitest's default 5s hang guard.
+vi.setConfig({ testTimeout: 30_000 });
 afterEach(() => vi.unstubAllEnvs());
 
 it.live("keeps the process and incremental output across a real Pi reload, but not quit", () =>

@@ -38,6 +38,23 @@ Node 26.15.0, macOS arm64, M4 Pro. Example from one local run; concurrent develo
 
 Warm p50 / p95: registration and start **0.164 / 0.243 ms**, replacement **0.188 / 0.275 ms**, shutdown **0.066 / 0.089 ms**, one-shot settings **0.259 / 0.391 ms**. There was one session subscription while active, zero after shutdown and no change in Node resource counts. Heap changed by −0.80 MiB and RSS by +6.48 MiB across the measured cycles.
 
+## Cold import attribution (opt-in)
+
+Run `pnpm bench:profile` three times to compare the same entry under three fresh-process conditions. `cold` starts without preloads. `pi` imports `@earendil-works/pi-coding-agent` before the first file snapshot and timer. `pi+effect` also imports the `effect` root. These are native imports resolved from the entry, not stubs. Preloading moves work outside the measurement; it does not eliminate it.
+
+The probe times Jiti's synchronous default transform. `first` includes loading Babel and transforming the entry; subsequent calls are grouped by workspace package. The remainder includes resolution, reads, VM compilation, dependency loading, evaluation and instrumentation. It is **not** exclusively runtime execution. Preloads warm overlapping dependencies and loader state, so differences are estimates, not additive per-library costs.
+
+Example on the same platform, milliseconds. Each total is the median of three runs; cold components come from the run with the median cold total.
+
+| Entry               | Cold total | Cold transform | Cold remainder | Pi preloaded total | Pi + Effect preloaded total |
+| ------------------- | ---------: | -------------: | -------------: | -----------------: | --------------------------: |
+| pi-code-previews    |       1213 |            746 |            467 |                965 |                         945 |
+| pi-ask-user         |        897 |            511 |            387 |                680 |                         704 |
+| pi-directory-models |        483 |            189 |            294 |                272 |                         243 |
+| pi-subagents        |         59 |             56 |              3 |                 54 |                          55 |
+
+Transforms dominated Code Previews and Ask User. Of Code Previews' 746 ms, 44 ms was the first transform, 296 ms its own remaining sources, 193 ms Tool Presentation, 133 ms Cosmic Core and 81 ms Cosmic UI (rounded). Directory Models spent more time outside transforms: preloading Pi removed 1,531 newly parsed files and reduced the median by 211 ms. The extra Effect preload was less conclusive: Ask User ranged from 649–720 ms with both preloads versus 679–709 ms with Pi alone. Subagents parsed only four new files in all conditions; its first transform alone took 47 ms cold. This measures its entry, not deferred work.
+
 ## Warm package benchmarks
 
 Example means in milliseconds per operation (Vitest 5.0.3, same platform). These exclude startup. Rendering uses Vite for extensionless imports, so its module getter overhead can differ from Jiti. The other two commands disable Vite's module runner.

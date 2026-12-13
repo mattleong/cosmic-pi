@@ -33,11 +33,20 @@ function measure(script: string, ...args: string[]) {
   }
 }
 
-console.log(`Node ${process.version} ${process.platform}/${process.arch} — cold Jiti imports`);
-for (const directory of await workspacePackageDirectories()) {
-  const manifest = decodePackageManifest(readFileSync(join(directory, "package.json"), "utf8"));
-  for (const entry of manifest.pi?.extensions ?? []) {
-    measure("bench-load.ts", join(directory, entry));
+console.log(`Node ${process.version} ${process.platform}/${process.arch}`);
+if (process.argv[2] === "--soak") {
+  measure("soak-session.ts");
+} else {
+  const profile = process.argv[2] === "--profile";
+  console.log(profile ? "Jiti import profiles" : "Cold Jiti imports");
+  for (const directory of await workspacePackageDirectories()) {
+    const manifest = decodePackageManifest(readFileSync(join(directory, "package.json"), "utf8"));
+    for (const entry of manifest.pi?.extensions ?? []) {
+      if (profile) {
+        for (const preload of ["cold", "pi", "pi+effect"])
+          measure("bench-load.ts", join(directory, entry), preload);
+      } else measure("bench-load.ts", join(directory, entry));
+    }
   }
+  if (!profile) measure("bench-session.ts");
 }
-measure("bench-session.ts");

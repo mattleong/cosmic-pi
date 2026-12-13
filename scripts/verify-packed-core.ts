@@ -151,6 +151,9 @@ try {
       "pnpm",
       [
         "install",
+        // This throwaway consumer changes its manifest between the two installs.
+        // CI's frozen default would reject phase two using phase one's lockfile.
+        "--no-frozen-lockfile",
         "--prefer-offline",
         "--ignore-scripts",
         "--config.engine-strict=true",
