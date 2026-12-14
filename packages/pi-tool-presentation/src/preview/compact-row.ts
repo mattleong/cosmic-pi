@@ -28,7 +28,7 @@ export type CompactRowInput = {
   phase: CompactPhase;
   summary: CompactSummary;
   status?: CompactStatus;
-  /** Nested returns need no second success marker; their heading is also the full target on expansion. */
+  /** A nested call marks completed dispatches with a check and wraps its full target on expansion. */
   nested?: true;
   issueLabel?: string | undefined;
   duration?: string | undefined;
@@ -111,15 +111,17 @@ function compactRowDuration(input: CompactRowInput): string | undefined {
   return visible ? compactSingleLine(input.duration ?? "") : undefined;
 }
 
-const compactRowStatus = (input: CompactRowInput): CompactStatus => input.status ?? compactStatus(input.phase, input.summary);
+// The check marks a completed dispatch without changing the child's reported outcome.
+function rowGlyphStatus(input: CompactRowInput): CompactStatus {
+  const status = input.status ?? compactStatus(input.phase, input.summary);
+  return input.nested && status === "returned" ? "success" : status;
+}
 
 function compactRowPrefix(input: CompactRowInput, theme: Theme): string {
-  const status = compactRowStatus(input);
-  const icon =
-    input.nested && status === "returned" ? "" : compactStatusIcon(status, theme, input.animationFrame, input.summary.messageIcon, compactHold(input.summary));
+  const icon = compactStatusIcon(rowGlyphStatus(input), theme, input.animationFrame, input.summary.messageIcon, compactHold(input.summary));
   const action = compactSingleLine(input.summary.action ?? "");
   const title = compactSingleLine(input.name);
-  return `${icon ? `${icon} ` : ""}${theme.fg(TOOL_TITLE_COLOR, action ? `${title} ${action}` : title)}`;
+  return `${icon} ${theme.fg(TOOL_TITLE_COLOR, action ? `${title} ${action}` : title)}`;
 }
 
 function paintSubject(input: CompactRowInput, theme: Theme, subject: string): string {
@@ -164,7 +166,7 @@ const FACT_SEPARATOR = " · ";
  */
 function withoutGlyphWords(values: readonly string[] | undefined, input: CompactRowInput): readonly string[] | undefined {
   if (values === undefined || input.summary.subjectState === true) return values;
-  const meaning = compactGlyphMeaning(compactRowStatus(input), input.summary.messageIcon, compactHold(input.summary));
+  const meaning = compactGlyphMeaning(rowGlyphStatus(input), input.summary.messageIcon, compactHold(input.summary));
   if (meaning === undefined) return values;
   const own = (fact: string): string[] => {
     const kept = Chrome.withoutStatusGlyphWords(compactSingleLine(fact), meaning);

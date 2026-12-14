@@ -28,6 +28,7 @@ import {
 } from "pi-tool-presentation/rendering";
 import { editOperationInputs, getEditOperations, getPathArg, numericArg, stringArg } from "../../data/args";
 import { getEditDiff, getTextContent } from "../../data/results";
+import { trimSingleTrailingNewline } from "../../../preview/format";
 import { renderHighlightedText, shouldSkipHighlight } from "../../../syntax/render";
 import { limitReachedLine, splitListingNotice, splitShellNotice, withAgentNotes } from "./output-notice";
 import { renderGrepOutputLines } from "../../grep-render";
@@ -103,6 +104,11 @@ export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string, hi
         const raw = text && !(tool === "edit" ? EDIT_SUCCESS : WRITE_SUCCESS).test(text);
         const proposal = !state.codePreviewCallShownByResult;
         return stack(expandedSection(theme, raw || proposal ? "Diff" : undefined, body), raw ? expandedSection(theme, "Raw result", plain(text)) : undefined);
+      }
+      // Live output is a snapshot, not a final result with a possible Pi truncation notice.
+      if (tool === "bash" && context.isPartial) {
+        const output = trimSingleTrailingNewline(text);
+        return output ? commandResult(theme, plain(output), state) : stack();
       }
       const split = tool === "bash" ? splitShellNotice : splitListingNotice;
       const { lines, notice } = split(Str.split(text, "\n"));

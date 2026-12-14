@@ -5,6 +5,7 @@ import * as Str from "effect/String";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
   stack,
+  expandedLines,
   hostObject,
   ownField,
   type HostObject,
@@ -82,8 +83,12 @@ export function bashPreviewRenderers(): PreviewRenderers {
       const output = trimSingleTrailingNewline(getTextContent(result.content));
       const lines = output ? Str.split(output, "\n") : [];
       const hidden = !renderContext.isError && shouldHideBashResult(hostObject(renderContext.args));
-      if (isPartial && !expanded && !hidden && Arr.some(lines, (line) => Str.trim(line) !== "")) return streamingTail(lines, theme);
-      if (isPartial) return new Text(toolRunningLine(theme), 0, 0);
+      if (isPartial) {
+        if (!expanded && !hidden && Arr.some(lines, (line) => Str.trim(line) !== "")) return streamingTail(lines, theme);
+        // The shell falls back to this body when a live result exceeds the summary budget.
+        const running = new Text(toolRunningLine(theme), 0, 0);
+        return expanded && lines.length ? stack(running, expandedLines(Arr.map(lines, escapeControlChars))) : running;
+      }
       if (!expanded && hidden) return renderHiddenPreviewExpandHint(renderContext, theme, "output");
       const { lines: rawLines, notice } = splitShellNotice(renderContext.isError ? withoutShellStatus(lines) : lines);
       const limit = expanded ? rawLines.length : 8;
