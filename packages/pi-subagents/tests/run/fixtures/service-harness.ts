@@ -167,7 +167,7 @@ export interface FakeChildControl {
   readonly sentIpc: <T extends LocalPiParentControl["type"]>(type: T, matches?: (message: IpcControlOf<T>) => boolean) => boolean;
   readonly commandTypes: (...only: FakeCommandType[]) => FakeCommandType[];
   readonly settle: (text?: string) => void;
-  readonly failNextIpc: (code: string) => void;
+  readonly failNextIpc: (code: string | Error) => void;
   /** The next descendant notification is received but its acknowledgement never arrives. */
   readonly loseNextNotificationAck: () => void;
   /** The next descendant notification is acknowledged with `ok: false`. */
@@ -261,7 +261,7 @@ export function fakeChildLayer(
             Arr.filter(initial, (entry) => entry.spawnIndex === spawnIndex);
           const failures: Array<{ readonly type: FakeCommandType; readonly error: string }> = forSpawn(options.initialFailures);
           const dropped: FakeCommandType[] = remainingInitialStateDrops > 0 ? ["get_state"] : [];
-          const ipcFailures: string[] = [];
+          const ipcFailures: (string | Error)[] = [];
           if (remainingInitialStateDrops > 0) remainingInitialStateDrops -= 1;
           const sendGates: Array<{ readonly type: FakeCommandType; readonly gate: Deferred.Deferred<void> }> = forSpawn(options.initialSendGates);
           const ipcGates: Array<{ readonly type: LocalPiParentControl["type"]; readonly gate: Deferred.Deferred<void> }> = [];
@@ -365,8 +365,14 @@ export function fakeChildLayer(
               Effect.gen(function* () {
                 ipc.push(message);
                 const ipcFailure = ipcFailures.shift();
+                if (ipcFailure instanceof Error) return yield* Effect.die(ipcFailure);
                 if (ipcFailure)
-                  return yield* SubagentProcessError.make({ operation: "send IPC message to", code: ipcFailure, message: "Fixture IPC outcome." });
+                  return yield* SubagentProcessError.make({
+                    operation: "send IPC message to",
+                    delivery: { status: "not-sent" },
+                    code: ipcFailure,
+                    message: "Fixture IPC outcome.",
+                  });
                 const gate = takeFirst(ipcGates, (candidate) => candidate.type === message.type)?.gate;
                 if (gate) yield* Deferred.await(gate);
                 emitNormalIpcAck(message);
@@ -392,7 +398,7 @@ export function fakeChildLayer(
               offer(assistantMessageEndFrame(text));
               offer({ type: "agent_settled" });
             },
-            failNextIpc: (code) => void ipcFailures.push(code),
+            failNextIpc: (failure) => void ipcFailures.push(failure),
             loseNextNotificationAck: () => {
               lostNotificationAcks += 1;
             },

@@ -27,7 +27,10 @@ export type BackgroundTaskFilter = "active" | "completed" | "all";
 /** Who asked for a stop. The agent's own stops tell it the outcome, so they send no notice. */
 export type StopRequester = "agent" | "user";
 
-type ReadResult<A> = Effect.Effect<A, Errors.BackgroundTaskNotFoundError | Errors.InvalidBackgroundCommandError | Errors.BackgroundCursorAheadError>;
+type ReadResult<A> = Effect.Effect<
+  A,
+  Errors.BackgroundTaskNotFoundError | Errors.InvalidBackgroundCommandError | Errors.BackgroundCursorAheadError | Errors.BackgroundTerminationError
+>;
 
 /**
  * Reads answer the agent: a finished state that `list`, `status`, `logs`, or `wait` reports, or that the agent's `stop` finds, claims the task's exit notice,
@@ -62,6 +65,7 @@ const checkCaller = Effect.flatMap(TaskCallerSignal, (signal) => (signal?.aborte
 const SHUTDOWN_WARNING_CHARS = 500;
 
 const readyHandle = Effect.fnUntraced(function* (record: Registry.TaskRecord) {
+  if (record.monitorFailure) return undefined;
   const ready = yield* Deferred.poll(record.handleReady);
   return Option.isSome(ready) ? yield* Effect.orElseSucceed(ready.value, () => undefined) : undefined;
 });
@@ -137,6 +141,7 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (options: 
         const prepared = yield* withLock(
           Effect.gen(function* () {
             const record = yield* findRecord(id);
+            if (record.monitorFailure) return yield* record.monitorFailure;
             const ready = yield* readyHandle(record);
             const exited = ready ? yield* ready.leaderExited : false;
             yield* checkCaller;
@@ -170,7 +175,7 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (options: 
             Effect.catch(() => Effect.succeedNone),
           );
           if (Option.isNone(handle) || joins) return false;
-          const terminate = (mode: "graceful" | "force") => Effect.suspend(() => handle.value.terminate(mode));
+          const terminate = (mode: "graceful" | "force") => Effect.suspend(() => (record.monitorFailure ? Effect.void : handle.value.terminate(mode)));
           // Only the first stop owns the grace window; repeated explicit stops escalate.
           if (owner && !force) {
             yield* terminate("graceful");

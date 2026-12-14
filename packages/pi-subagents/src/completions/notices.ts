@@ -7,7 +7,7 @@ import { MAX_NOTIFICATION_CHARS } from "../run/limits.ts";
 import type { SubagentCompletionNotification, SubagentNotification } from "./protocol.ts";
 import { indentQuestionLines, proposalGuidance, runResourceFacts } from "../tools/format.ts";
 import { completionNoticeRuns, reportPartlySaved } from "../ui/notice-facts.ts";
-import { displayName, noticeName, noticeText, type NoticeDetails } from "../ui/notice-details.ts";
+import { displayName, noticeName, noticeText, type NoticeDetails } from "../messaging/notice-details.ts";
 import * as Block from "../tools/run-block.ts";
 
 const sanitizeNotificationContent = (value: string, maximumLength = Number.POSITIVE_INFINITY): string =>

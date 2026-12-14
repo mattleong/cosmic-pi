@@ -14,7 +14,14 @@ import { formatBytes } from "pi-cosmic-core/display";
 import { cleanupFailureDiagnostic } from "../run/cleanup-diagnostic.ts";
 import type { BackendCleanupVerifier } from "../backend/model.ts";
 import type { SubagentCleanupDiagnostic } from "../run/model.ts";
-import { processCauseError, type SubagentProcessError } from "../run/errors.ts";
+import {
+  notSent as notDispatched,
+  processError as cleanupError,
+  unconfirmedCleanup,
+  uncertainDelivery,
+  type FailureEvidence,
+  type SubagentProcessError,
+} from "../run/errors.ts";
 import { attachBoundedLineParser, type OversizedLine } from "./bounded-line-parser.ts";
 import { detachedDescendantGroups, terminateProcessTree } from "./process-tree.ts";
 
@@ -49,7 +56,7 @@ const observeCleanupPhase = <A, E, R>(phase: SubagentCleanupDiagnostic["phase"],
   effect.pipe(Effect.catchCause((cause) => Effect.fail(cleanupFailureDiagnostic(phase, cause))));
 
 const cleanupUnconfirmed = (message = "Process tree exit was not confirmed after forced termination.") =>
-  processCauseError("confirm subagent process cleanup", message, "cleanup_unconfirmed");
+  cleanupError("confirm subagent process cleanup", "cleanup_unconfirmed", message, unconfirmedCleanup);
 
 const incomplete = (phase: SubagentCleanupDiagnostic["phase"], message: string) =>
   Effect.fail(cleanupFailureDiagnostic(phase, Cause.fail(cleanupUnconfirmed(message))));
@@ -72,7 +79,7 @@ const nodeRuntime: ProcessTransportRuntime = {
 interface ProcessTransportOptions<Message, Frame, Attachment> {
   readonly spawn: (spawn: ProcessTransportRuntime["spawn"]) => NodeChildProcess;
   readonly label: string;
-  readonly error: (operation: string, cause?: unknown, code?: string) => SubagentProcessError;
+  readonly error: (operation: string, cause?: unknown, code?: string, evidence?: FailureEvidence) => SubagentProcessError;
   readonly message: (value: Schema.Json) => Message;
   /** Writers must not release ownership while a command the child detached may still write. */
   readonly confirmDetachedDescendants: boolean;
@@ -275,10 +282,10 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
           Effect.flatMap((gone) => (gone ? exitGuard.release : Effect.void)),
         ),
       );
-      const uncertain = (cause: unknown) => Effect.fail(processError("send frame to", cause, "transport_outcome_uncertain"));
+      const uncertain = (cause: unknown) => Effect.fail(processError("send frame to", cause, "transport_outcome_uncertain", uncertainDelivery("transport")));
       const send = (frame: Frame) =>
         Effect.callback<void, SubagentProcessError>((resume) => {
-          const notSent = (operation: string, cause: unknown) => resume(Effect.fail(processError(operation, cause, "transport_not_sent")));
+          const notSent = (operation: string, cause: unknown) => resume(Effect.fail(processError(operation, cause, "transport_not_sent", notDispatched)));
           const stdin = child.stdin;
           if (!stdin || stdin.destroyed || stdinError) return notSent("send frame to", stdinError ?? "Process input is closed.");
           let encoded: string;

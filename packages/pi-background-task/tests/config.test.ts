@@ -9,7 +9,7 @@ import { AgentDirectory } from "pi-cosmic-core";
 import { makeInMemoryDocuments, type InMemoryDocuments, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { normalizeConfig } from "../src/config/options.ts";
 import { DEFAULT_BACKGROUND_TASK_CONFIG } from "../src/config/schema.ts";
-import { BackgroundTaskConfigStore, BackgroundTaskSettingsFiles, type BackgroundTaskSettingsLocation } from "../src/config/store.ts";
+import { BackgroundTaskConfigStore, BackgroundTaskSettingsFiles, resolveConfig, type BackgroundTaskSettingsLocation } from "../src/config/store.ts";
 import { BACKGROUND_TASK_FIELD_BOUNDS } from "../src/task/bounds.ts";
 
 const GLOBAL_PATH = "/agent/extensions/pi-background-task.json";
@@ -52,6 +52,23 @@ describe("background task config store", () => {
       expect(memory.operations).toContain(`exists:${PROJECT_PATH}`);
       expect(memory.operations).toContain(`read:${PROJECT_PATH}`);
     });
+  });
+
+  it.effect("tracks the accepted scope through fallback, clamping and dependent bounds", () => {
+    const memory = makeInMemoryDocuments({
+      [GLOBAL_PATH]: { enabled: false, totalLogBufferBytes: 65536 },
+      [PROJECT_PATH]: { enabled: "private", maxRunning: 0, logBufferBytesPerTask: 1048576 },
+    });
+    return Effect.gen(function* () {
+      const resolved = yield* resolveConfig("/project", "/agent", true);
+      expect(resolved.config).toMatchObject({ enabled: false, maxRunning: 1, totalLogBufferBytes: 1048576 });
+      expect(resolved.sources).toMatchObject({ enabled: "global", maxRunning: "project", totalLogBufferBytes: "global", shellPath: "default" });
+      expect(resolved.diagnostics).toEqual([
+        { scope: "project", path: "enabled", issue: "invalid" },
+        { scope: "project", path: "maxRunning", issue: "normalized" },
+        { scope: "global", path: "totalLogBufferBytes", issue: "normalized" },
+      ]);
+    }).pipe(provideBuiltLayer(Layer.merge(memory.layer, Path.layer)));
   });
 
   it.effect("a disabled global document disables the resolved configuration", () =>

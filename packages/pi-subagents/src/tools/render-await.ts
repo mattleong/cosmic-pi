@@ -3,11 +3,10 @@ import * as Fn from "effect/Function";
 import * as Order from "effect/Order";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { synchronousNow } from "pi-cosmic-core/platform/native-clock";
 import { countLabel } from "pi-cosmic-core/display";
-import { clipToWidth, spinnerFrameAt, SPINNER_FRAME_MS } from "pi-cosmic-ui/manager";
+import { clipToWidth, spinnerFrameAt } from "pi-cosmic-ui/manager";
 import { isTerminalRunState } from "../run/model.ts";
 import type { SubagentAwaitUntil } from "../run/service.ts";
 import { aggregateUsage } from "../ui/metrics.ts";
@@ -15,7 +14,7 @@ import { runStateColor, runStateGlyph, runStateLabel } from "../ui/run-state.ts"
 import { factRowLines } from "../ui/agent-text.ts";
 import { projectRunCardTree, runTreeBranch } from "../ui/run-tree-rows.ts";
 import type { CompactChild, CompactStatus, CompactSummary } from "pi-tool-presentation";
-import type { SubagentRunCard, SubagentStartAwaitCardDetails } from "./details-schema.ts";
+import type { SubagentRunCard } from "./details-schema.ts";
 import { composeToolComponent as renderComponent } from "pi-cosmic-ui/tool";
 import { runTiming } from "./render-run-rows.ts";
 import { isTextFragment, joinFacts } from "./text-fragments.ts";
@@ -155,51 +154,6 @@ export const formatAwaitProgress = (
     ],
     "\n",
   );
-};
-
-interface SubagentToolRendererState extends Record<string, unknown> {
-  piSubagentsAwaitTicker?: (() => void) | undefined;
-  piSubagentsAwaitInvalidate?: (() => void) | undefined;
-}
-
-export interface SubagentToolRenderContext {
-  readonly state: SubagentToolRendererState;
-  readonly invalidate: () => void;
-}
-
-const stopNothing = (): void => undefined;
-
-export const syncAwaitProgressTicker = (
-  details: SubagentStartAwaitCardDetails | undefined,
-  isPartial: boolean,
-  context: SubagentToolRenderContext | undefined,
-  startTicker: (intervalMs: number, tick: () => void) => () => void,
-): void => {
-  if (!context?.state) return;
-  const shouldAnimate =
-    isPartial &&
-    (details?.action === "start" ||
-      (details?.action === "await" && details.cancelled !== true && Arr.some(details.cards, (run) => run.state === "starting" || run.state === "running")));
-  if (shouldAnimate) {
-    context.state.piSubagentsAwaitInvalidate = context.invalidate;
-    if (!context.state.piSubagentsAwaitTicker) {
-      const weakState = new WeakRef(context.state);
-      let stopTimer = stopNothing;
-      const cleanup = () => invokeHostCallback(stopTimer, undefined);
-      stopTimer = startTicker(SPINNER_FRAME_MS, () => {
-        const active = weakState.deref();
-        if (active) active.piSubagentsAwaitInvalidate?.();
-        else cleanup();
-      });
-      context.state.piSubagentsAwaitTicker = cleanup;
-    }
-    return;
-  }
-  const stop = context.state.piSubagentsAwaitTicker;
-  if (!stop) return;
-  context.state.piSubagentsAwaitTicker = undefined;
-  context.state.piSubagentsAwaitInvalidate = undefined;
-  invokeHostCallback(stop, undefined);
 };
 
 const DESCENDANTS_OMITTED = "Some descendants are not shown";

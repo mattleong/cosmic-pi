@@ -49,7 +49,7 @@ const finish = (task: BackgroundTaskSnapshot): string =>
   Match.value(task.state).pipe(
     Match.when("exited", () => "exited with code 0"),
     Match.when("failed", () => {
-      if (task.error) return `couldn't start: ${sanitizeTerminalLine(task.error)}`;
+      if (task.error) return `${task.pid === undefined ? "couldn't start" : "failed"}: ${sanitizeTerminalLine(task.error)}`;
       if (task.signal) return `was killed by ${sanitizeTerminalLine(task.signal)}`;
       return Predicate.isNumber(task.exitCode) ? `failed with exit code ${task.exitCode}` : "failed without an exit code";
     }),

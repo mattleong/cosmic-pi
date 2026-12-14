@@ -245,11 +245,11 @@ Root and local Pi registrations keep bounded activation-owned receipts. A matchi
 
 `actionFailureDisposition` in `tools/outcome.ts` classifies each start and lifecycle target failure:
 
-- **unconfirmed:** `_outcome_uncertain` and `_cleanup_unconfirmed` codes.
+- **unconfirmed:** the sender reported uncertain delivery or cleanup could not be confirmed. The tool records that disposition for replay; diagnostic code suffixes and wording do not decide it.
 - **failed:** everything else.
 
 - `hasSubagentToolFailure`: any unconfirmed or definite failure marks the call.
-- Model text lists unconfirmed and failed targets separately. Recovery hints for uncertain or cleanup-unconfirmed codes never advise retrying or resending.
+- Model text lists unconfirmed and failed targets separately. Recovery hints for unconfirmed targets never advise retrying or resending.
 - Uncertain `agent_send` codes throw with their code, and their issue says not to resend.
 
 ## Cancelled waits and report availability

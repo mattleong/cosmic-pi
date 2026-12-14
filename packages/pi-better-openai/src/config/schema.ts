@@ -1,5 +1,6 @@
 import type { OpenAIFastMode } from "../fast/models.ts";
 import * as Schema from "effect/Schema";
+import type { ConfigDiagnostic, SettingSource } from "pi-cosmic-core/config/tolerant-fields";
 import type { ScopedConfigMetadata } from "pi-cosmic-core";
 
 export const CONFIG_BASENAME = "pi-better-openai.json";
@@ -15,6 +16,14 @@ export type ImageOutputFormat = typeof ImageOutputFormatSchema.Type;
 export type UsageConfig = Readonly<{ refreshIntervalMs: number; showOnlyOnSubscriptionModels: boolean; showResetTimes: boolean }>;
 
 export interface ResolvedConfig extends ScopedConfigMetadata {
+  readonly diagnostics: readonly ConfigDiagnostic[];
+  readonly sources: {
+    readonly persistState: SettingSource;
+    readonly desiredActive: SettingSource;
+    readonly usage: Readonly<Record<keyof UsageConfig, SettingSource>>;
+    readonly compaction: Readonly<Record<keyof ResolvedConfig["compaction"], SettingSource>>;
+    readonly image: Readonly<Record<keyof ResolvedConfig["image"], SettingSource>>;
+  };
   persistState: boolean;
   desiredActive: OpenAIFastMode;
   usage: UsageConfig;

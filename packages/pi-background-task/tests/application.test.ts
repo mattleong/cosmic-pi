@@ -11,7 +11,7 @@ import { deferredPromise, extensionContextFixture, pollUntil } from "pi-cosmic-c
 import { signalProcess } from "pi-cosmic-core";
 import { fakeActivityHost } from "pi-cosmic-ui/activity/testing";
 import { afterEach, vi } from "vitest";
-import { formatSettingValue } from "../src/config/options.ts";
+import { formatSettingValue } from "../src/settings/descriptors.ts";
 import { DEFAULT_BACKGROUND_TASK_CONFIG } from "../src/config/schema.ts";
 import type { BackgroundTaskToolInput } from "../src/tools/schema.ts";
 import { applicationHost, decodeDetails, sessionContext } from "./support/application-host.ts";

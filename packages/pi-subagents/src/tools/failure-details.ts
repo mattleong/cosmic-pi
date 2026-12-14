@@ -1,6 +1,7 @@
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { getTextContent } from "pi-tool-presentation";
 import * as Str from "effect/String";
+import { toolFailureEvidence } from "./outcome.ts";
 import { isSubagentError, subagentErrorCode, userFailureText } from "../run/errors.ts";
 import { clipText } from "pi-cosmic-core/display";
 import { sanitizeDiagnosticContent } from "pi-cosmic-core/security";
@@ -25,13 +26,13 @@ export const toolFailureDetails = (cause: unknown): ToolFailureDetails | undefin
   );
   if (!message) return undefined;
   const code = Str.trim(sanitizeDiagnosticText(subagentErrorCode(cause), MAX_FAILURE_CODE_CHARS));
-  return { version: SUBAGENT_CARD_DETAILS_VERSION, action: "failure", ...(code && { code }), message };
+  return { version: SUBAGENT_CARD_DETAILS_VERSION, action: "failure", ...toolFailureEvidence(cause), ...(code && { code }), message };
 };
 
 const decodeToolFailureDetails = decodeUnknownOrUndefined(ToolFailureDetailsSchema);
 
 /** A rejected call's failure: its code, when known, and the text the user may read. */
-export type RejectedFailure = Readonly<{ code?: string | undefined; message: string }>;
+export type RejectedFailure = Readonly<{ code?: string | undefined; message: string; unconfirmed?: true }>;
 
 export const CODED_FAILURE = /^\[([a-z][a-z0-9_]*)\] /u;
 

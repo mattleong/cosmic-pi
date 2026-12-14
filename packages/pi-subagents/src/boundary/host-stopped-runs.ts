@@ -6,7 +6,7 @@ import { countLabel } from "pi-cosmic-core/display";
 import { invokeHostCallback, notifyAtHostBoundary } from "pi-cosmic-core/host-session";
 import { isActiveRunState, type SubagentRunView } from "../run/model.ts";
 import { runStateLabel } from "../ui/run-state.ts";
-import { displayName, MAX_STOPPED_NOTICE_RUNS, noticeName, type NoticeDetails } from "../ui/notice-details.ts";
+import { displayName, MAX_STOPPED_NOTICE_RUNS, noticeName, type NoticeDetails } from "../messaging/notice-details.ts";
 
 export const STOPPED_RUNS_MESSAGE_TYPE = "pi-subagents-stopped";
 

@@ -241,10 +241,11 @@ describe("waiting and held runs", () => {
 describe("subagent compact semantic policy", () => {
   it("never advises resending or retrying an unconfirmed action", () => {
     for (const code of ["interrupt_outcome_uncertain", "guidance_outcome_uncertain", "stop_cleanup_unconfirmed", "writer_lease_cleanup_unconfirmed"]) {
-      const summary = summarize("lifecycle", compactToolDetails({ action: "stop", runs: [], actionFailures: [{ id: "target", code, message: "Evidence" }] }), {
-        action: "stop",
-        runIds: ["target"],
-      });
+      const summary = summarize(
+        "lifecycle",
+        compactToolDetails({ action: "stop", runs: [], actionFailures: [{ id: "target", code, unconfirmed: true, message: "Evidence" }] }),
+        { action: "stop", runIds: ["target"] },
+      );
       expect(summary?.issues?.length).toBeGreaterThan(0);
       for (const issue of summary?.issues ?? []) {
         const advice = Fn.pipe(issue.detail ?? "", Str.replace(/Do not resend, retry[^.;]*/g, ""));

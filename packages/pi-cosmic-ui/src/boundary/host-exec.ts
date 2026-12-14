@@ -3,7 +3,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { PiApi } from "pi-cosmic-core/runtime/pi-api";
 
 export class PiExecError extends Schema.TaggedError<PiExecError, { readonly brand: unique symbol }>()("PiExecError", {
   operation: Schema.String,
@@ -27,8 +26,4 @@ export const makePiExec = (exec: ExtensionAPI["exec"]): PiExecContract => ({
 
 export class PiExec extends Context.Service<PiExec, PiExecContract>()("pi-cosmic-ui/boundary/host-exec/PiExec") {
   static readonly layerFrom = (exec: ExtensionAPI["exec"]): Layer.Layer<PiExec> => Layer.succeed(this, makePiExec(exec));
-  static readonly layer: Layer.Layer<PiExec, never, PiApi> = Layer.effect(
-    this,
-    PiApi.useSync((pi) => makePiExec((command, args, execOptions) => pi.exec(command, args, execOptions))),
-  );
 }

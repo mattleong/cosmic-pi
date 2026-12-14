@@ -5,7 +5,15 @@ import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import { firstLineMessage } from "pi-cosmic-core/message-text";
 import { skippedCandidateRoute, type SkippedProfileCandidate } from "../profiles/model.ts";
-import { SubagentProcessError, subagentErrorCode, type SubagentError } from "./errors.ts";
+import {
+  failureEvidence,
+  userFailureText,
+  isCleanupUnconfirmed,
+  isOutcomeUncertain,
+  SubagentProcessError,
+  subagentErrorCode,
+  type SubagentError,
+} from "./errors.ts";
 import type { RunRecord } from "./internal.ts";
 import { backendLaunchRequest, type LaunchPlan } from "./launch-records.ts";
 import { nextRouteCandidate, type StartSubagentRequest, type SubagentNextCandidate } from "./model.ts";
@@ -14,14 +22,8 @@ import { closeOpenToolSessionEvents } from "./session-events.ts";
 import { recordRunWarning } from "./warnings.ts";
 
 /**
- * Startup failures of the candidate itself: no loaded provider offers its model, or the child chose another model or effort. The route's next candidate may
- * still start.
- */
-const CANDIDATE_STARTUP_FAILURE_CODES: ReadonlySet<string> = new Set(["pi_model_not_found", "pi_model_mismatch", "pi_effort_unsupported"]);
-
-/**
  * Classifies an attempt's failure, and holds the run's settlements when the launch may move past it: only while the run is still preparing, so the task was
- * never issued, and only on a listed startup failure. Request, admission, cleanup, transport, uncertain-outcome, and uncoded failures never qualify. The
+ * never issued, and only on an explicit candidate rejection. Request, admission, cleanup, transport, uncertain-outcome, and uncoded failures never qualify. The
  * backend's recorded failure explains an attempt better than the start error it caused.
  */
 export const candidateStartupFailureLocked = (record: RunRecord, attempt: StartSubagentRequest, error: SubagentError) => {
@@ -31,14 +33,16 @@ export const candidateStartupFailureLocked = (record: RunRecord, attempt: StartS
     ...(attempt.selection?.candidateIndex !== undefined && { candidateIndex: attempt.selection.candidateIndex }),
     candidate: skippedCandidateRoute(attempt),
     code,
-    reason: sanitizeDiagnosticText(cause.message, MAX_ERROR_CHARS),
+    reason: sanitizeDiagnosticText(userFailureText(cause), MAX_ERROR_CHARS),
   };
   const fallBack =
     attempt.routeFallback !== undefined &&
     record.assignment.phase === "preparing" &&
     record.view.state === "starting" &&
     !record.stoppedByParent &&
-    CANDIDATE_STARTUP_FAILURE_CODES.has(code);
+    !isOutcomeUncertain(cause) &&
+    !isCleanupUnconfirmed(cause) &&
+    failureEvidence(cause).candidateRejected === true;
   // Settlements from the failed candidate's closing process stay pending instead of ending the run;
   // the next candidate's install or the start's failure releases them.
   if (fallBack) record.initialization ??= { settled: Deferred.makeUnsafe<void>() };
@@ -73,18 +77,23 @@ export type FallbackStop = Readonly<{ code: string; reason: string }>;
  * first line still leads.
  */
 export const candidateFallbackFailure = (error: SubagentError, tried: ReadonlyArray<SkippedProfileCandidate>, stop?: FallbackStop): SubagentError => {
-  const [summary, ...detail] = Str.split(error.message, "\n");
   const attempts = Arr.join(
     Arr.map(tried, ({ candidate, code }) => `${candidateLabel(candidate)} [${code}]`),
     "; ",
   );
-  return SubagentProcessError.make({
-    operation: "start",
-    code: subagentErrorCode(error),
-    message: Arr.join(
+  const withAttempts = (text: string) => {
+    const [summary, ...detail] = Str.split(text, "\n");
+    return Arr.join(
       [summary, `Route candidates tried: ${attempts}.`, ...(stop ? [`Fallback stopped: [${stop.code}] ${firstLineMessage(stop.reason, "")}`] : []), ...detail],
       "\n",
-    ),
+    );
+  };
+  return SubagentProcessError.make({
+    operation: "start",
+    ...failureEvidence(error),
+    code: subagentErrorCode(error),
+    message: withAttempts(error.message),
+    ...(error.userMessage !== undefined && { userMessage: withAttempts(error.userMessage) }),
   });
 };
 

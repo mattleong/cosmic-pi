@@ -3,9 +3,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
-import { outputFailureLine } from "pi-tool-presentation";
+import { outputFailureLine } from "pi-cosmic-core/platform/process-diagnostics";
 import type { LocalProcessError, LocalProcessExit, LocalProcessHandle } from "../boundary/local-process.ts";
-import type { BackgroundRuntimeClosedError } from "./errors.ts";
+import type { BackgroundRuntimeClosedError, BackgroundSpawnError, BackgroundTerminationError } from "./errors.ts";
 import { LogBuffer, ownedText, readLogBuffer } from "./log-buffer.ts";
 import { lastLines } from "./log-text.ts";
 import { redactedLogOutput } from "./redaction.ts";
@@ -18,8 +18,15 @@ export class TaskRecord {
   /** Per-stream intake state; escape sequences split across writes stay with their stream. */
   readonly terminal = { stdout: new TerminalTextNormalizer(), stderr: new TerminalTextNormalizer() } as const;
   wake = Deferred.makeUnsafe<void>();
-  readonly completion = Deferred.makeUnsafe<Tasks.BackgroundTaskStatus>();
-  readonly handleReady = Deferred.makeUnsafe<LocalProcessHandle, LocalProcessError | BackgroundRuntimeClosedError>();
+  readonly completion = Deferred.makeUnsafe<Tasks.BackgroundTaskStatus, BackgroundTerminationError>();
+  /** Only the monitor advances this evidence, independently of stop requests and publication. */
+  processEvidence: "acquiring" | "acquired" | LocalProcessExit = "acquiring";
+  /** The process scope closed without observing exit. Never reuse its handle or report a finish. */
+  monitorFailure?: BackgroundTerminationError;
+  readonly handleReady = Deferred.makeUnsafe<
+    LocalProcessHandle,
+    LocalProcessError | BackgroundRuntimeClosedError | BackgroundSpawnError | BackgroundTerminationError
+  >();
   terminalOutcome?: "stopped" | "timed_out";
   /** The first stop's grace window is still running; internal stops join it. */
   graceWindowOpen = false;
@@ -43,7 +50,7 @@ export class TaskRecord {
 
   /** Only settlement or the last reader may claim delivery. Consume the claim before calling the host. */
   takeDueNotice(): boolean {
-    if (!this.#notify || this.readers > 0 || !Deferred.isDoneUnsafe(this.completion)) return false;
+    if (this.monitorFailure || !this.#notify || this.readers > 0 || !Deferred.isDoneUnsafe(this.completion)) return false;
     const due = Tasks.notifiesOn(this.#notify, this.snapshot);
     this.claimNotice();
     return due;

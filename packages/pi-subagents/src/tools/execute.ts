@@ -12,7 +12,9 @@ import type { SubagentToolPresentation } from "../boundary/host-activity-widget.
 import type { SubagentSessionEnvironment } from "../boundary/host-profile-resolution.ts";
 import type { SubagentBackendRegistry } from "../backend/service.ts";
 import type { SubagentProfileService } from "../profiles/service.ts";
-import { codedFailure, invalidRequest, subagentErrorCode, type InvalidSubagentRequestError, type SubagentError } from "../run/errors.ts";
+import { codedFailure } from "./coded-failure.ts";
+import { toolFailureEvidence } from "./outcome.ts";
+import { invalidRequest, subagentErrorCode, type InvalidSubagentRequestError, type SubagentError } from "../run/errors.ts";
 import { isParentActionRequiredRun, SUBAGENT_ROOT_RUN_ID, type StartSubagentRequest, type SubagentRunView } from "../run/model.ts";
 import { MAX_LIFECYCLE_TARGET_RUNS, MAX_TARGET_RUNS } from "../run/limits.ts";
 import { NO_AGENT_MESSAGE_ARRIVALS, type AgentMessageArrivals } from "../messaging/watches.ts";
@@ -42,7 +44,6 @@ export interface SubagentToolRuntime {
         backstop?: Waiting.ProxyWaitBackstop,
       ) => Promise<AgentToolResult<unknown>>)
     | undefined;
-  readonly startUiTicker?: ((intervalMs: number, tick: () => void) => () => void) | undefined;
   readonly toolPresentation?: SubagentToolPresentation | undefined;
   /** The signal the user's next message aborts; ends root awaits so the parent can read it. */
   readonly userInput?: (() => AbortSignal) | undefined;
@@ -64,6 +65,7 @@ const forEachOutcome = <R>(ids: ReadonlyArray<string>, operation: (id: string) =
                 message: error.message,
                 ...(error.userMessage !== undefined && { userMessage: error.userMessage }),
                 code: subagentErrorCode(error),
+                ...toolFailureEvidence(error),
               } satisfies SubagentActionFailure,
             }) as const,
         }),

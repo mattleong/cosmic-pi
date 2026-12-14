@@ -78,18 +78,6 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
       accrueRunUsageLocked(dependencies.sessionUsage, record, usage);
     });
 
-  const pauseFromEvent = (record: RunRecord, now: number, assignmentEpoch: number) =>
-    afterReport(record).gen(function* () {
-      if (!record.pauseRequested || isInactiveRunRecord(record) || record.assignment.epoch !== assignmentEpoch || record.assignment.phase !== "running")
-        return undefined;
-      const view = record.pauseLocked(now);
-      delivery.handOnTakenByLocked(record.view.id);
-      const outcome = record.pauseOutcome;
-      record.pauseOutcome = undefined;
-      yield* publish;
-      if (outcome) Deferred.doneUnsafe(outcome, Effect.succeed(view));
-      return view;
-    });
   const discardArchive = (archive: SubagentReportArchive | undefined) =>
     archiveReport && archive
       ? Effect.suspend(() => archiveReport.discard(archive)).pipe(warnArchiveFailure("Uncommitted subagent report file remains"))
@@ -130,8 +118,10 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     state: SettlementState,
     error?: string | GuidedText,
     assignmentEpoch?: number,
+    scope?: RunRecord["scope"],
   ) {
-    if (assignmentEpoch !== undefined && record.assignment.epoch !== assignmentEpoch) return { notifyPeers: false, view: snapshotRun(record) };
+    if ((scope && scope !== record.scope) || (assignmentEpoch !== undefined && record.assignment.epoch !== assignmentEpoch))
+      return { notifyPeers: false, view: snapshotRun(record) };
     if (settlementBlocked(record, state)) {
       // This settlement never reports, so its full text is never archived.
       record.latestAssistantFullText = undefined;
@@ -166,7 +156,6 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
         : {};
       const now = yield* Clock.currentTimeMillis;
       const completedScope = state === "completed" && record.process !== undefined ? record.scope : undefined;
-      const { pauseOutcome } = record;
       if (generation !== undefined) record.completionGeneration = generation;
       if (completedScope) beginCleanup(record);
       if (generation !== undefined && state !== "stopped") {
@@ -190,7 +179,6 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
       record.settleLocked(state, now, { ...report, ...errors });
       yield* publish;
       const view = snapshotRun(record);
-      if (pauseOutcome) Deferred.doneUnsafe(pauseOutcome, Effect.succeed(view));
       // Transfer post-commit work with the outcome, not its interruptible waiter. Peer notices still
       // precede backend closure, and their interruption cannot abandon cleanup. Neither fork joins
       // under the run lock; a closing session refuses both and closes every scope leaf-first.
@@ -213,6 +201,7 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
           if (
             record.reportPending !== pending ||
             record.assignment !== assignment ||
+            (scope && scope !== record.scope) ||
             record.completionGeneration + 1 !== generation ||
             settlementBlocked(record, state)
           )
@@ -239,24 +228,40 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     return result.view;
   });
 
-  const failRun = (record: RunRecord, message: string | GuidedText, pendingError?: SubagentError, assignmentEpoch?: number) => {
+  const failRun = (
+    record: RunRecord,
+    message: string | GuidedText,
+    pendingError?: SubagentError,
+    assignmentEpoch?: number,
+    source?: Pick<RunRecord, "process" | "scope">,
+  ) => {
     const diagnostic = sanitizeGuidedDiagnostic(message);
     return afterReport(record)
       .sync(() => {
-        if (isInactiveRunRecord(record) || (assignmentEpoch !== undefined && record.assignment.epoch !== assignmentEpoch)) return false;
+        if (
+          source &&
+          (source.process !== record.process || source.scope !== record.scope || (record.cleanupState.phase !== "idle" && record.cleanupState.phase !== "owed"))
+        )
+          return undefined;
+        if (isInactiveRunRecord(record) || (assignmentEpoch !== undefined && record.assignment.epoch !== assignmentEpoch)) return undefined;
         const failure = pendingError ?? SubagentProcessError.make({ operation: "run", ...failureFields(diagnostic) });
         beginCleanup(record);
         record.backendFailure ??= failure;
         record.process?.cancelPending(failure);
-        return true;
+        // A startup fallback can change scopes without advancing the assignment.
+        return {
+          scope: record.scope,
+          epoch: record.assignment.epoch,
+          process: record.initialization ? undefined : record.process,
+          failure: record.backendFailure,
+        };
       })
       .pipe(
-        Effect.flatMap((shouldFail) => {
-          if (!shouldFail) return Effect.succeed(snapshotRun(record));
-          const primaryDiagnostic = sanitizeGuidedDiagnostic(record.backendFailure ? errorText(record.backendFailure) : diagnostic);
-          if (record.initialization) return settle(record, "failed", primaryDiagnostic, assignmentEpoch);
-          return (record.process ? record.process.terminate("force").pipe(Effect.ignore) : Effect.void).pipe(
-            Effect.andThen(settle(record, "failed", primaryDiagnostic, assignmentEpoch)),
+        Effect.flatMap((claim) => {
+          if (!claim) return Effect.succeed(snapshotRun(record));
+          const primaryDiagnostic = sanitizeGuidedDiagnostic(errorText(claim.failure));
+          return (claim.process ? claim.process.terminate("force").pipe(Effect.ignore) : Effect.void).pipe(
+            Effect.andThen(settle(record, "failed", primaryDiagnostic, claim.epoch, claim.scope)),
           );
         }),
       );
@@ -290,20 +295,23 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     while (true) {
       yield* Deferred.await(turnInputsDrained);
       if (!isCurrent()) return;
-      if (record.pauseRequested) {
-        const now = yield* Clock.currentTimeMillis;
-        if (yield* pauseFromEvent(record, now, assignmentEpoch)) return;
-      }
-      if (record.stoppedByParent) return;
       const nextDrain = Deferred.makeUnsafe<void>();
       const outcome = yield* afterReport(record).gen(function* () {
         if (isInactiveRunRecord(record) || record.assignment.epoch !== assignmentEpoch || record.assignment.phase !== "running" || !isCurrent())
           return "ignored" as const;
         claimTurnInputDrain(record, nextDrain);
         if (!Deferred.isDoneUnsafe(nextDrain)) return "draining" as const;
+        // Decide pause vs report in the same lock hold that proves this turn drained.
+        const { interrupt } = record.assignment;
+        if (interrupt) {
+          if (record.pauseLocked(interrupt.claim, "settled", yield* Clock.currentTimeMillis)) {
+            delivery.handOnTakenByLocked(record.view.id);
+            yield* publish;
+          }
+          return "ignored" as const;
+        }
         if (!finalText) return "failed" as const;
         recordLatestAssistantText(record, finalText);
-        record.pausedAssignmentEpoch = undefined;
         // Reserve or commit in this lock hold, before any new notice can be admitted.
         return yield* settleLocked(record, "completed", undefined, assignmentEpoch);
       });

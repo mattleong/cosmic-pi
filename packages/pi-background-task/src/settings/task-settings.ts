@@ -14,7 +14,7 @@ import { DEFAULT_BACKGROUND_TASK_CONFIG, type BackgroundTaskConfig, type Backgro
 import { inheritChoiceValues, settingInherited, settingOnOff, type SettingsSurfaceItem } from "pi-cosmic-ui/manager/settings-surface";
 import { joinInline } from "pi-cosmic-ui/manager";
 import { BackgroundTaskConfigError, type BackgroundTaskSettingsLocation } from "../config/store.ts";
-import { BACKGROUND_TASK_SETTINGS, formatSettingValue, type BackgroundTaskSetting } from "../config/options.ts";
+import { BACKGROUND_TASK_SETTINGS, formatSettingValue, type BackgroundTaskSetting } from "./descriptors.ts";
 import { saveFailureMessage } from "./save-failure.ts";
 
 export interface TaskSettingsActions {

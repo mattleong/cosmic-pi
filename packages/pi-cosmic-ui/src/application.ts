@@ -90,8 +90,8 @@ export function registerCosmicUiApplication(pi: ExtensionAPI, dependencies: Cosm
   const slot = makePiSessionRuntimeSlot<UiSession, CosmicUiApplication, never, CosmicUiRuntimeError, ActivityServiceContract>({
     makeRuntime: (input) =>
       makePiManagedRuntime(
-        pi,
         cosmicUiApplicationLayer(input, {
+          exec: (command, args, options) => pi.exec(command, args, options),
           projection,
           requestRender: () => {
             footerInstallation.requestRender();
@@ -106,11 +106,13 @@ export function registerCosmicUiApplication(pi: ExtensionAPI, dependencies: Cosm
       yield* CosmicUiService;
       return yield* ActivityService;
     }),
-    onActivated: (input, session, activity) => {
-      const { ctx, context, sessionManager, signal, activityHost } = input;
+    onActivated: (input, session) => {
+      const { context, sessionManager } = input;
       input.handle = session;
       activated = input;
       currentSession = { context, sessionManager };
+    },
+    onPublished: ({ ctx, context, signal, activityHost }, session, activity) => {
       if (ctx.mode === "tui") workingRow.activate(context);
       invokeHostCallback(() => activityHost.activate(ctx, activity), undefined);
       session.publish(() => footerInstallation.update(ctx));

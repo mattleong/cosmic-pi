@@ -262,6 +262,7 @@ const FailedStartRecoverySchema = Schema.Struct({
 });
 
 const SubagentCardFailureSchema = Schema.Struct({
+  unconfirmed: Schema.optionalKey(Schema.Literal(true)),
   index: nonNegativeInteger,
   name: Schema.optionalKey(NonEmptyText(MAX_NAME_CHARS)),
   message: NonEmptyText(MAX_FAILURE_MESSAGE_CHARS),
@@ -313,6 +314,7 @@ const SubagentAgentRouteCardSchema = Schema.Struct({
 });
 
 const CompactToolActionFailureSchema = Schema.Struct({
+  unconfirmed: Schema.optionalKey(Schema.Literal(true)),
   id: NonEmptyText(MAX_ACTION_FAILURE_ID_CHARS),
   code: Schema.optionalKey(NonEmptyText(MAX_ACTION_FAILURE_CODE_CHARS)),
   message: NonEmptyText(MAX_ACTION_FAILURE_MESSAGE_CHARS),
@@ -488,6 +490,7 @@ export const MAX_TOOL_FAILURE_MESSAGE_CHARS = 2_048;
 export const ToolFailureDetailsSchema = Schema.Struct({
   version: Schema.Literal(SUBAGENT_CARD_DETAILS_VERSION),
   action: Schema.Literal("failure"),
+  unconfirmed: Schema.optionalKey(Schema.Literal(true)),
   code: Schema.optionalKey(NonEmptyText(MAX_FAILURE_CODE_CHARS)),
   message: NonEmptyText(MAX_TOOL_FAILURE_MESSAGE_CHARS),
 });

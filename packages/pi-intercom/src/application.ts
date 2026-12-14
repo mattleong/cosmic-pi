@@ -53,7 +53,7 @@ export function registerIntercomApplication(pi: ExtensionAPI, boundaries: Partia
   const slot = makePiSessionRuntimeSlot<IntercomRuntimeInput, IntercomSession | IntercomRegistry>({
     makeRuntime: (input, isCurrent) => {
       const inbound = hostIntercomInbound(input.ctx, () => isCurrent() && receiver === input.ctx, delivery);
-      return makePiManagedRuntime(pi, intercomLayer(input.session, inbound, { fallbackRoot: fallbackSocketRoot }), {
+      return makePiManagedRuntime(intercomLayer(input.session, inbound, { fallbackRoot: fallbackSocketRoot }), {
         agentDirectory: getAgentDir,
         packageName: "pi-intercom",
       });
@@ -62,12 +62,16 @@ export function registerIntercomApplication(pi: ExtensionAPI, boundaries: Partia
       bestEffortHostBootstrap("pi-intercom.preview-settings", (signal) => loadSettings(input.session.cwd, input.projectTrusted, signal)).pipe(
         Effect.andThen(IntercomSession.use(() => Effect.void)),
       ),
-    onActivated: (input, session) => {
+    onActivated: (_input, session) => {
+      const registration = replay.beginActivation(session.isCurrent);
+      registerSessionTools(pi, { run: session.run }, registration.shell);
+      registration.publish();
+    },
+    onPublished: (input) => {
       receiver = input.ctx;
-      registerSessionTools(pi, { run: session.run }, replay.shell);
-      session.publish(replay.publish);
     },
     onDeactivated: (input) => {
+      replay.revokeLive();
       if (receiver === input.ctx) receiver = undefined;
     },
     onStartFailure: ({ ctx }) => {

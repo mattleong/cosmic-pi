@@ -12,7 +12,7 @@ import { COMPLETION_MESSAGE_TYPE, QUESTION_MESSAGE_TYPE } from "../completions/h
 import { QUESTION_REMINDER_MESSAGE_TYPE, WAKE_MESSAGE_TYPE } from "../boundary/host-parent-wake.ts";
 import { STOPPED_RUNS_MESSAGE_TYPE } from "../boundary/host-stopped-runs.ts";
 import { presentAgentMessage } from "../ui/agent-message.ts";
-import { AgentIdSchema } from "../ui/notice-details.ts";
+import { AgentIdSchema } from "../messaging/notice-details.ts";
 import { presentSubagentNotification, type QuestionRowStatus } from "../ui/notification.ts";
 import type { WorkspaceSwept } from "../workspace/model.ts";
 import { homeDisplayPath } from "../ui/display-path.ts";

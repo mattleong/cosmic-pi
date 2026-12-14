@@ -3,6 +3,7 @@ import * as Str from "effect/String";
 import type { BackendAssistantTerminal } from "../backend/model.ts";
 import { appendShared, withGuidanceClause, type GuidedText } from "./errors.ts";
 import { isInactiveRunRecord, type PendingInitializationSettlement, type RunRecord } from "./internal.ts";
+import { receiveSettlement } from "./assignment-state.ts";
 import { isTerminalRunState } from "./model.ts";
 
 export type SettlementState = PendingInitializationSettlement["state"];
@@ -25,19 +26,17 @@ const terminalFailureMessage = (terminal?: BackendAssistantTerminal): string => 
   return Fn.absurd(stopReason);
 };
 
-/** Backend start and settlement events can affect only an active assignment already issued. */
-export const acceptsAssignmentEvent = (record: RunRecord, epoch: number) =>
-  record.assignment.epoch === epoch && record.assignment.phase !== "preparing" && record.assignment.phase !== "reported" && !isInactiveRunRecord(record);
-
 export const settledAssignmentLocked = (
   record: RunRecord,
   assignmentEpoch: number,
   terminal: BackendAssistantTerminal | undefined,
   isCurrent: () => boolean,
 ): "ignored" | "buffered" | "running" => {
-  if (!acceptsAssignmentEvent(record, assignmentEpoch) || record.pausedAssignmentEpoch === assignmentEpoch || !isCurrent()) return "ignored";
-  if (record.assignment.phase === "issuing") {
-    record.assignment.pendingRunSettled = { terminal, isCurrent };
+  if (isInactiveRunRecord(record)) return "ignored";
+  const transition = receiveSettlement(record.assignment, assignmentEpoch, { terminal, isCurrent });
+  if (transition.action === "ignore" || !isCurrent()) return "ignored";
+  if (transition.action === "buffer") {
+    record.assignment = transition.next;
     return "buffered";
   }
   return "running";

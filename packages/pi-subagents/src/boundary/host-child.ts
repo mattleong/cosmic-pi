@@ -118,7 +118,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
     receipts.deactivate();
     if (input) {
       input.session = undefined;
-      input.detachPaneAsks?.();
+      if (input.detachPaneAsks) invokeHostCallback(input.detachPaneAsks, undefined);
       input.detachPaneAsks = undefined;
     }
     if (currentSession === input) currentSession = undefined;
@@ -159,7 +159,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       );
   };
 
-  const activate = (input: ChildSessionInput, session: ChildSession, scheduler: Preview.CodePreviewSchedulerServiceContract): void => {
+  const activate = (input: ChildSessionInput, session: ChildSession, scheduler: Preview.CodePreviewSchedulerServiceContract): undefined => {
     input.session = session;
     const { isCurrent: current, run } = session;
     const scheduleAnimation: Preview.CompactAnimationScheduler = (interval, tick) =>
@@ -204,82 +204,77 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
         () => undefined,
       );
     };
-    try {
-      input.detachPaneAsks = boundaries.paneAsks?.listen(presentInPane);
-      if (nestingLevels > 0)
-        registerSubagentTools(
-          pi,
-          {
-            scheduleAnimation,
-            environment: { cwd: input.cwd, projectTrusted: input.projectTrusted },
-            proxyCall,
-            run: () => Promise.reject(new Error("Nested Pi uses the root coordinator proxy.")),
-          },
-          { receipts, owner },
-        );
-      registerAgentTools(pi, {
-        execute: (toolInput, scripted, signal) =>
-          scripted && toolInput.tool === Policy.AGENT_TOOL_NAME.send
-            ? Promise.reject(new Error(scriptedAgentSendRefusal().message))
-            : proxyCall(toolInput, signal),
-        isScripted: (id) => receipts.isNested(owner, id),
-        scheduleAnimation,
-        nested: true,
-      });
-      pi.registerTool(
-        Preview.withCodePreviewShell(
-          {
-            ...contactParentRenderers,
-            name: Policy.CONTACT_PARENT_TOOL_NAME,
-            label: CONTACT_PARENT_LABEL,
-            description: "Send progress, record a non-blocking warning in parent-visible run status, or ask a blocking parent question.",
-            parameters: ContactParentParameters,
-            prepareArguments: prepareContactParentArguments,
-            executionMode: "sequential",
-            execute(_toolCallId, params, signal) {
-              if (!current()) return Promise.reject(parentContactUnavailable());
-              const requestId = `contact-${process.pid}-${nextRequest++}`;
-              const send = ipc.sendContact({
-                channel: "pi-subagents",
-                type: "contact_request",
-                requestId,
-                kind: params.kind,
-                message: safeTextPrefix(params.message, MAX_PARENT_MESSAGE_CHARS),
-              });
-              const question = params.kind === "question";
-              const delivery = question
-                ? pending
-                    .await(requestId, send, cancel("contact_cancel", requestId), false)
-                    .pipe(Effect.map((reply) => `${PARENT_REPLY_PREFIX}${clipToolReply(reply)}`))
-                : send.pipe(Effect.as(`Parent received ${params.kind}.`));
-              return run(delivery, signal).then(
-                (text) => {
-                  if (!current()) throw parentContactUnavailable();
-                  return { content: [{ type: "text" as const, text }], details: {} };
-                },
-                question
-                  ? (cause: unknown) => {
-                      if (signal?.aborted) throw new Error("Parent question was cancelled.");
-                      throw parentContactRejection(cause);
-                    }
-                  : undefined,
-              );
-            },
-          },
-          { scheduleAnimation, compactSummary: contactParentCompactSummary, expandedContent: contactParentExpandedContent },
-        ),
+    input.detachPaneAsks = boundaries.paneAsks?.listen(presentInPane);
+    if (nestingLevels > 0)
+      registerSubagentTools(
+        pi,
+        {
+          scheduleAnimation,
+          environment: { cwd: input.cwd, projectTrusted: input.projectTrusted },
+          proxyCall,
+          run: () => Promise.reject(new Error("Nested Pi uses the root coordinator proxy.")),
+        },
+        { receipts, owner },
       );
-      if (!current()) throw new Error("Stale child activation.");
-      pi.setActiveTools([...new Set([...pi.getActiveTools(), ...activatedToolNames])]);
-    } catch {
-      if (current()) slot.shutdown().catch(() => undefined);
-    }
+    registerAgentTools(pi, {
+      execute: (toolInput, scripted, signal) =>
+        scripted && toolInput.tool === Policy.AGENT_TOOL_NAME.send
+          ? Promise.reject(new Error(scriptedAgentSendRefusal().message))
+          : proxyCall(toolInput, signal),
+      isScripted: (id) => receipts.isNested(owner, id),
+      scheduleAnimation,
+      nested: true,
+    });
+    pi.registerTool(
+      Preview.withCodePreviewShell(
+        {
+          ...contactParentRenderers,
+          name: Policy.CONTACT_PARENT_TOOL_NAME,
+          label: CONTACT_PARENT_LABEL,
+          description: "Send progress, record a non-blocking warning in parent-visible run status, or ask a blocking parent question.",
+          parameters: ContactParentParameters,
+          prepareArguments: prepareContactParentArguments,
+          executionMode: "sequential",
+          execute(_toolCallId, params, signal) {
+            if (!current()) return Promise.reject(parentContactUnavailable());
+            const requestId = `contact-${process.pid}-${nextRequest++}`;
+            const send = ipc.sendContact({
+              channel: "pi-subagents",
+              type: "contact_request",
+              requestId,
+              kind: params.kind,
+              message: safeTextPrefix(params.message, MAX_PARENT_MESSAGE_CHARS),
+            });
+            const question = params.kind === "question";
+            const delivery = question
+              ? pending
+                  .await(requestId, send, cancel("contact_cancel", requestId), false)
+                  .pipe(Effect.map((reply) => `${PARENT_REPLY_PREFIX}${clipToolReply(reply)}`))
+              : send.pipe(Effect.as(`Parent received ${params.kind}.`));
+            return run(delivery, signal).then(
+              (text) => {
+                if (!current()) throw parentContactUnavailable();
+                return { content: [{ type: "text" as const, text }], details: {} };
+              },
+              question
+                ? (cause: unknown) => {
+                    if (signal?.aborted) throw new Error("Parent question was cancelled.");
+                    throw parentContactRejection(cause);
+                  }
+                : undefined,
+            );
+          },
+        },
+        { scheduleAnimation, compactSummary: contactParentCompactSummary, expandedContent: contactParentExpandedContent },
+      ),
+    );
+    if (!current()) throw new Error("Stale child activation.");
+    pi.setActiveTools([...new Set([...pi.getActiveTools(), ...activatedToolNames])]);
   };
 
   const slot = makePiSessionRuntimeSlot({
     makeRuntime: (input: ChildSessionInput) =>
       makePiManagedRuntime(
-        pi,
         Layer.effectDiscard(
           Effect.acquireRelease(
             Effect.sync(() =>
@@ -304,7 +299,9 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
       ),
     onActivated: activate,
     onDeactivated: deactivate,
-    onStartFailure: deactivate,
+    onStartFailure: (input) => {
+      if (isSessionCurrent(input)) deactivate(input);
+    },
   });
 
   pi.on("session_start", (_event, ctx) => {

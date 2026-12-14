@@ -5,7 +5,7 @@ import { composeToolComponent } from "pi-cosmic-ui/tool";
 import { agentTextLines, bodyIndent, expandedRowsBody } from "./agent-text.ts";
 import { agentFactLines } from "./run-facts.ts";
 import { decodeMessageEnvelope, receivedMessageBody } from "./message-envelope.ts";
-import { AgentIdSchema, displayName, MAX_NOTICE_TEXT_CHARS } from "./notice-details.ts";
+import { AgentIdSchema, displayName, MAX_NOTICE_TEXT_CHARS } from "../messaging/notice-details.ts";
 
 const AgentMessageDetailsSchema = Schema.Struct({
   from: AgentIdSchema,

@@ -48,7 +48,7 @@ describe("report files saved during settlement", () => {
     Effect.gen(function* () {
       const gate = yield* gatedReportArchive;
       const { record, settle, settlement } = yield* fixture(gate.archive);
-      record.assignment = { ...runningAssignment(1), phase: "issuing", outcomeUncertain: true };
+      record.assignment = { epoch: 1, attemptToken: "current", phase: "issuing", evidence: "uncertain" };
       yield* settle("Buffered report.");
       expect(gate.saved).toEqual([]);
 

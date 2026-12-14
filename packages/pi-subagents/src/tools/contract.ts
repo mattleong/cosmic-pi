@@ -34,7 +34,7 @@ export const knownProfile = (profile: string | undefined): ProfileId | undefined
 
 export const knownAgent = (agent: string | undefined): { readonly agent?: string } => (agent !== undefined && isCustomAgentName(agent) ? { agent } : {});
 
-const projectFailure = (failure: Pick<SubagentActionFailure, "code" | "message">): Receipt.ContractFailure => ({
+const projectFailure = (failure: Pick<SubagentActionFailure, "code" | "message" | "unconfirmed">): Receipt.ContractFailure => ({
   disposition: actionFailureDisposition(failure),
   ...optionalFields({ code: metadata(failure.code, MAX_FAILURE_CODE_CHARS) }),
   message: metadata(failure.message, Receipt.MAX_CONTRACT_MESSAGE_CHARS) ?? "Action failed.",
@@ -121,7 +121,7 @@ export const readStatusTarget = (run: SubagentRunView, now: number): Receipt.Con
   return { ...targetFields(run, now, MAX_CONTACT_TEXT_CHARS), report: withheldReport(run), ...optionalFields({ cleanup: projectRunCleanup(run.cleanup) }) };
 };
 
-const UNOBSERVED_LAUNCH: SubagentStartFailure = { index: -1, code: "launch_outcome_uncertain", message: "Launch outcome was not observed." };
+const UNOBSERVED_LAUNCH: SubagentStartFailure = { index: -1, unconfirmed: true, code: "launch_outcome_uncertain", message: "Launch outcome was not observed." };
 
 const projectLaunch = (spec: SubagentStartSpec, index: number, outcome: SubagentStartOutcome | undefined): Receipt.ContractStartLaunch => {
   const route = outcome && ("run" in outcome ? outcome.run : outcome.resolvedRoute);

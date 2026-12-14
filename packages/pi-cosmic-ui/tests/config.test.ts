@@ -66,11 +66,32 @@ describe("Cosmic UI config", () => {
         yield* documents.writeObject(paths.project, { custom: 42, footer: { density: "compact", enabled: "bad", future: true } });
         const config = yield* resolveConfig(cwd, agent, true);
         expect(config.footer).toMatchObject({ enabled: false, density: "compact", hidden: ["metrics"] });
-        yield* updateFooterConfig(cwd, agent, { enabled: true }, true);
+        expect(config.sources.footer).toEqual({ enabled: "global", density: "project", order: "default", hidden: "global" });
+        expect(config.diagnostics).toEqual([{ scope: "project", path: "footer.enabled", issue: "invalid" }]);
+        const saved = yield* updateFooterConfig(cwd, agent, { enabled: true }, true);
+        expect(saved.sources.footer.enabled).toBe("project");
+        expect(saved.diagnostics).toEqual([]);
         expect(yield* documents.readObject(paths.project)).toEqual({ custom: 42, footer: { density: "compact", enabled: true, future: true } });
       }),
     ),
   );
+
+  it.effect("reports filtered lists and bad overrides, not absent sections", () => {
+    const memory = makeInMemoryDocuments();
+    return Effect.gen(function* () {
+      const paths = yield* configPaths("/project", "/agent");
+      memory.documents.set(paths.global, { footer: { hidden: ["metrics", 42], order: ["branch"] } });
+      memory.documents.set(paths.project, { footer: { order: "private" } });
+      const config = yield* resolveConfig("/project", "/agent", true);
+      expect(config.footer).toMatchObject({ hidden: ["metrics"], order: ["branch"] });
+      expect(config.diagnostics).toEqual([
+        { scope: "project", path: "footer.order", issue: "invalid" },
+        { scope: "global", path: "footer.hidden", issue: "normalized" },
+      ]);
+      memory.documents.set(paths.global, { future: true });
+      expect((yield* resolveConfig("/project", "/agent", false)).diagnostics).toEqual([]);
+    }).pipe(provideBuiltLayer(Layer.merge(memory.layer, Path.layer)));
+  });
 
   it.effect.each([false, undefined])("project trust %s ignores the project document for resolution and writes", (trusted) => {
     const memory = makeInMemoryDocuments();

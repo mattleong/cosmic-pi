@@ -1,4 +1,7 @@
 import { expect, it } from "@effect/vitest";
+import type * as Cause from "effect/Cause";
+import * as Queue from "effect/Queue";
+import type { BackendEvent } from "../../src/backend/model.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -13,7 +16,15 @@ import { processInitializer } from "../../src/run/process-lifecycle.ts";
 import { recordCleanup } from "../../src/run/record-cleanup.ts";
 import { writerSpawnPreparation } from "../../src/run/writer-preparation.ts";
 import { view } from "../fixtures/run-view.ts";
-import { backendHandleFixture, inertDriver, makeRunContext, type TestRunContext } from "./fixtures/run-context.ts";
+import {
+  backendHandleFixture,
+  inertDriver,
+  makeRunContext,
+  quietDelivery,
+  runningAssignment,
+  testSettlement,
+  type TestRunContext,
+} from "./fixtures/run-context.ts";
 import { fakeWriterLeaseLayer, leaseCounts } from "./fixtures/service-harness.ts";
 
 const processFixture = () =>
@@ -73,6 +84,69 @@ const pauseOnceAfterLock = (context: TestRunContext, reached: () => boolean) =>
     };
     return { context: paused, entered, release };
   });
+
+for (const stale of [false, true])
+  it.effect(`a defective consumer ${stale ? "cannot fail or close a replacement backend" : "cancels pending input and closes a live backend"}`, () =>
+    Effect.gen(function* () {
+      const context = yield* makeRunContext();
+      const events = yield* Queue.unbounded<BackendEvent, Cause.Done>();
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      const acknowledged = yield* Deferred.make<void>();
+      const closed = yield* Deferred.make<void>();
+      const process = yield* backendHandleFixture({
+        events,
+        cancelPending: () => Deferred.doneUnsafe(cancelled, Effect.void),
+        acknowledge: () => Deferred.doneUnsafe(acknowledged, Effect.void),
+      });
+      const scope = yield* Scope.fork(context.ownerScope);
+      const record = yield* context.newRecord({
+        scope,
+        view: view({ state: "running" }),
+        assignment: runningAssignment(1),
+        driver: { ...inertDriver, spawn: () => Effect.succeed(process) },
+      });
+      const cleanup = recordCleanup(context);
+      const settlement = testSettlement(context, { delivery: quietDelivery });
+      const initialize = processInitializer({
+        ...context,
+        ...cleanup,
+        initialize: () => process.controls.initialize,
+        handleBackendEvent: () =>
+          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(Effect.die("private diagnostic"))),
+        failRun: settlement.failRun,
+        closeExitedScope: (target, generation) =>
+          cleanup.closeExitedScope(target, generation).pipe(Effect.andThen(Deferred.succeed(closed, undefined)), Effect.asVoid),
+        prepareBackendSpawn: () => Effect.void,
+      });
+      yield* initialize(record);
+      yield* Queue.offer(events, { type: "run_started", assignmentEpoch: 1 });
+      yield* Deferred.await(entered);
+      if (stale) {
+        const replacement = yield* backendHandleFixture();
+        yield* context.commitView(record, () => {
+          record.installScopeLocked();
+          record.attachProcessLocked(replacement);
+          record.assignment = runningAssignment(2);
+        });
+      }
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(closed);
+      expect(Deferred.isDoneUnsafe(acknowledged)).toBe(true);
+      expect(Deferred.isDoneUnsafe(cancelled)).toBe(!stale);
+      if (stale) {
+        expect(record.view.state).toBe("running");
+        expect(record.cleanupState.phase).toBe("idle");
+        yield* Scope.close(record.scope, Exit.void);
+      } else {
+        expect(record.view.state).toBe("failed");
+        expect(record.view.error).not.toContain("private diagnostic");
+        expect(record.process).toBeUndefined();
+        expect(record.cleanupState.disposition).toBe("confirmed");
+      }
+    }),
+  );
 
 it.effect("settles an interrupted spawn claim before stop, compensation and session cleanup", () =>
   Effect.gen(function* () {

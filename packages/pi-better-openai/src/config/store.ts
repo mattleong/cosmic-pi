@@ -11,7 +11,13 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { AgentDirectory } from "pi-cosmic-core/platform/agent-directory";
 import { commitPreferredScope, makeScopedConfigStore, type ScopedConfigMetadata } from "pi-cosmic-core/config/scoped-config-store";
-import { decodeTolerantFields } from "pi-cosmic-core/config/tolerant-fields";
+import {
+  decodeTolerantFields,
+  fieldSources,
+  scopedDiagnostics,
+  type ConfigDiagnostic,
+  type TolerantFieldDiagnostic,
+} from "pi-cosmic-core/config/tolerant-fields";
 import { freezeSnapshot } from "pi-cosmic-core/projection";
 import { type JsonDocumentStore, type JsonObject } from "pi-cosmic-core/platform/json-document";
 import type { OpenAIFastMode } from "../fast/models.ts";
@@ -25,49 +31,70 @@ export class OpenAIConfigError extends Schema.TaggedError<OpenAIConfigError, { r
 }) {}
 
 const section = Schema.Record(Schema.String, Schema.Unknown);
-const decodeRoot = decodeTolerantFields({
-  persistState: Schema.Boolean,
-  desiredActive: Schema.Union([Schema.Boolean, Schema.Literal("ultrafast")]),
-  usage: section,
-  compaction: section,
-  image: section,
-});
-const decodeUsage = decodeTolerantFields({ refreshIntervalMs: Schema.Finite, showOnlyOnSubscriptionModels: Schema.Boolean, showResetTimes: Schema.Boolean });
-const decodeCompaction = decodeTolerantFields({ enabled: Schema.Boolean });
-const decodeImage = decodeTolerantFields({
-  enabled: Schema.Boolean,
-  defaultModel: Schema.Trim.check(Schema.isNonEmpty()),
-  defaultSave: Config.ImageSaveModeSchema,
-  outputFormat: Config.ImageOutputFormatSchema,
-  timeoutMs: Schema.Finite,
-});
+const rootSettings = { persistState: Schema.Boolean, desiredActive: Schema.Union([Schema.Boolean, Schema.Literal("ultrafast")]) };
+const decodeRoot = decodeTolerantFields({ ...rootSettings, usage: section, compaction: section, image: section });
+const decodeUsage = decodeTolerantFields(
+  { refreshIntervalMs: Schema.Finite, showOnlyOnSubscriptionModels: Schema.Boolean, showResetTimes: Schema.Boolean },
+  { path: "usage" },
+);
+const decodeCompaction = decodeTolerantFields({ enabled: Schema.Boolean }, { path: "compaction" });
+const decodeImage = decodeTolerantFields(
+  {
+    enabled: Schema.Boolean,
+    defaultModel: Schema.Trim.check(Schema.isNonEmpty()),
+    defaultSave: Config.ImageSaveModeSchema,
+    outputFormat: Config.ImageOutputFormatSchema,
+    timeoutMs: Schema.Finite,
+  },
+  { path: "image" },
+);
 
 function decodeConfig(value: JsonObject) {
-  const { usage: rawUsage, compaction: rawCompaction, image: rawImage, ...root } = decodeRoot(value).value;
-  const usage = decodeUsage(rawUsage).value;
-  const compaction = decodeCompaction(rawCompaction).value;
-  const image = decodeImage(rawImage).value;
+  const decoded = decodeRoot(value);
+  const { usage: rawUsage, compaction: rawCompaction, image: rawImage, ...root } = decoded.value;
+  const { value: usage, diagnostics: usageIssues } = decodeUsage(rawUsage ?? {});
+  const { value: compaction, diagnostics: compactionIssues } = decodeCompaction(rawCompaction ?? {});
+  const { value: image, diagnostics: imageIssues } = decodeImage(rawImage ?? {});
+  const diagnostics: TolerantFieldDiagnostic[] = [...decoded.diagnostics, ...usageIssues, ...compactionIssues, ...imageIssues];
+  if (image.defaultModel !== undefined && image.defaultModel !== rawImage?.defaultModel) diagnostics.push({ path: "image.defaultModel", issue: "normalized" });
   return {
-    ...root,
-    ...(!Rec.isEmptyRecord<string, unknown>(usage) && { usage }),
-    ...(!Rec.isEmptyRecord<string, unknown>(compaction) && { compaction }),
-    ...(!Rec.isEmptyRecord<string, unknown>(image) && { image }),
+    diagnostics,
+    value: {
+      ...root,
+      ...(!Rec.isEmptyRecord<string, unknown>(usage) && { usage }),
+      ...(!Rec.isEmptyRecord<string, unknown>(compaction) && { compaction }),
+      ...(!Rec.isEmptyRecord<string, unknown>(image) && { image }),
+    },
   };
 }
 
 type ConfigFile = ReturnType<typeof decodeConfig>;
-function resolveConfigFiles(metadata: ScopedConfigMetadata, project: ConfigFile | undefined, global: ConfigFile | undefined): Config.ResolvedConfig {
+function resolveConfigFiles(metadata: ScopedConfigMetadata, local: ConfigFile | undefined, shared: ConfigFile | undefined): Config.ResolvedConfig {
+  const project = local?.value;
+  const global = shared?.value;
+  const sources = {
+    ...fieldSources(rootSettings, project, global),
+    usage: fieldSources(Config.DEFAULT_USAGE_CONFIG, project?.usage, global?.usage),
+    compaction: fieldSources(Config.DEFAULT_COMPACTION_CONFIG, project?.compaction, global?.compaction),
+    image: fieldSources(Config.DEFAULT_IMAGE_CONFIG, project?.image, global?.image),
+  };
   const usage = { ...Config.DEFAULT_USAGE_CONFIG, ...global?.usage, ...project?.usage };
   const image = { ...Config.DEFAULT_IMAGE_CONFIG, ...global?.image, ...project?.image };
-  usage.refreshIntervalMs = Num.clamp(usage.refreshIntervalMs, { minimum: 15_000, maximum: 600_000 });
-  image.timeoutMs = Num.clamp(image.timeoutMs, { minimum: 30_000, maximum: 300_000 });
+  const refreshIntervalMs = Num.clamp(usage.refreshIntervalMs, { minimum: 15_000, maximum: 600_000 });
+  const timeoutMs = Num.clamp(image.timeoutMs, { minimum: 30_000, maximum: 300_000 });
+  const adjustments: ConfigDiagnostic[] = [];
+  if (refreshIntervalMs !== usage.refreshIntervalMs)
+    adjustments.push({ path: "usage.refreshIntervalMs", issue: "normalized", scope: sources.usage.refreshIntervalMs });
+  if (timeoutMs !== image.timeoutMs) adjustments.push({ path: "image.timeoutMs", issue: "normalized", scope: sources.image.timeoutMs });
   return {
     ...metadata,
+    sources,
+    diagnostics: scopedDiagnostics(local?.diagnostics, shared?.diagnostics, adjustments),
     persistState: project?.persistState ?? global?.persistState ?? Config.DEFAULT_CONFIG.persistState,
     desiredActive: project?.desiredActive ?? global?.desiredActive ?? Config.DEFAULT_CONFIG.desiredActive,
-    usage,
+    usage: { ...usage, refreshIntervalMs },
     compaction: { ...Config.DEFAULT_COMPACTION_CONFIG, ...global?.compaction, ...project?.compaction },
-    image,
+    image: { ...image, timeoutMs },
   };
 }
 
@@ -82,7 +109,8 @@ const store = makeScopedConfigStore({
   resolve: resolveConfigFiles,
 });
 
-export const { readConfig, readRawConfig, resolveConfig } = store;
+export const { readRawConfig, resolveConfig } = store;
+export const readConfig = (path: string) => store.readConfig(path).pipe(Effect.map((file) => file?.value));
 
 type ConfigChange = Readonly<{ previous: Config.ResolvedConfig; config: Config.ResolvedConfig; reason: "load" | "setting" | "fast" }>;
 

@@ -9,7 +9,16 @@ import * as Str from "effect/String";
 import { clipText, countLabel } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import { checkToolArguments } from "pi-cosmic-core/tool-arguments";
-import { invalidRequest, subagentErrorCode, userFailureText, withGuidance, withGuidanceClause, type GuidedText, type SubagentError } from "../run/errors.ts";
+import {
+  failureEvidence,
+  invalidRequest,
+  subagentErrorCode,
+  userFailureText,
+  withGuidance,
+  withGuidanceClause,
+  type GuidedText,
+  type SubagentError,
+} from "../run/errors.ts";
 import { getFailedStartRecovery } from "../run/launch.ts";
 import { failureFileText, MAX_NAME_CHARS } from "../run/state.ts";
 import { SubagentService, type SubagentServiceContract } from "../run/service.ts";
@@ -21,6 +30,7 @@ import { UnavailableWorkspaceArtifactSchema, WorkspaceRecordSchema } from "../wo
 import { MAX_WORKSPACE_CWD_CHARS, MAX_WORKSPACE_LIST_ENTRIES, type WorkspaceToolDetails, type WorkspaceWarning } from "./details-schema.ts";
 import { MAX_PROTOCOL_ID_CHARS } from "../run/limits.ts";
 import { joinLines } from "./text-fragments.ts";
+import { toolFailureEvidence } from "./outcome.ts";
 import { failedStartRecoveryAction } from "./format.ts";
 import { WorkspaceParameters, workspaceOperationError, type SubagentWorkspaceInput } from "./schema.ts";
 
@@ -282,9 +292,10 @@ const successorStartFailure = (error: SubagentError): Effect.Effect<never, Subag
   const admitted = getFailedStartRecovery(error);
   if (!admitted) return Effect.fail(error);
   const runId = sanitizeTerminalLine(admitted.runId);
+  const { unconfirmed } = toolFailureEvidence(error);
   const next =
-    admitted.cleanupDisposition === "quarantined"
-      ? failedStartRecoveryAction(admitted)
+    admitted.cleanupDisposition === "quarantined" || unconfirmed
+      ? failedStartRecoveryAction(admitted, unconfirmed)
       : `Review the failure with agent_read ${runId}, then revise again, or apply or discard the worktree.`;
   const lines = (failure: string, warning: string | undefined) =>
     joinLines(
@@ -298,7 +309,7 @@ const successorStartFailure = (error: SubagentError): Effect.Effect<never, Subag
     `Next: ${next}`,
     "\n",
   );
-  return Effect.fail(invalidRequest(subagentErrorCode(error), text));
+  return Effect.fail(invalidRequest(subagentErrorCode(error), text, failureEvidence(error)));
 };
 
 // The newest run on the workspace names it: a revision's successor replaces its predecessor.

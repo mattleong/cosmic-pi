@@ -1,5 +1,3 @@
-import * as Arr from "effect/Array";
-import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
@@ -10,10 +8,9 @@ import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { AgentDirectory } from "pi-cosmic-core/platform/agent-directory";
 import { commitPreferredScope, makeScopedConfigStore, type ScopedConfigMetadata } from "pi-cosmic-core/config/scoped-config-store";
-import { decodeTolerantFields } from "pi-cosmic-core/config/tolerant-fields";
-import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
+import { decodeTolerantFields, fieldSources, scopedDiagnostics, type TolerantFieldDiagnostic } from "pi-cosmic-core/config/tolerant-fields";
 import { isJsonObject, type JsonDocumentStore, type JsonObject } from "pi-cosmic-core/platform/json-document";
-import { DEFAULT_CONFIG, FooterDensitySchema, type CosmicUiConfigFile, type ResolvedCosmicUiConfig } from "./schema.ts";
+import { DEFAULT_CONFIG, FooterDensitySchema, type ResolvedCosmicUiConfig } from "./schema.ts";
 
 export const CONFIG_BASENAME = "pi-cosmic-ui.json";
 
@@ -23,19 +20,26 @@ export class CosmicUiConfigError extends Schema.TaggedError<CosmicUiConfigError,
   message: Schema.String,
 }) {}
 
-const decodeStrings = Fn.flow(decodeUnknownOrUndefined(Schema.Array(Schema.Unknown)), (values) =>
-  values === undefined ? undefined : Arr.filter(values, Predicate.isString),
+const decodeRoot = decodeTolerantFields({ footer: Schema.Record(Schema.String, Schema.Unknown) });
+const decodeFooter = decodeTolerantFields(
+  { enabled: Schema.Boolean, density: FooterDensitySchema, order: Schema.Array(Schema.Unknown), hidden: Schema.Array(Schema.Unknown) },
+  { path: "footer" },
 );
-const decodeRoot = decodeTolerantFields({ footer: Schema.Record(Schema.String, Schema.Unknown) }, { path: "config" });
-const decodeFooter = decodeTolerantFields({ enabled: Schema.Boolean, density: FooterDensitySchema }, { path: "footer" });
 
-function decodeConfig(value: JsonObject): CosmicUiConfigFile {
-  const root = decodeRoot(value).value;
-  const footer = decodeFooter(root.footer).value;
-  const order = decodeStrings(root.footer?.order);
-  const hidden = decodeStrings(root.footer?.hidden);
-  return { footer: { ...footer, ...(order && { order }), ...(hidden && { hidden }) } };
+function decodeConfig(value: JsonObject) {
+  const root = decodeRoot(value);
+  const decoded = decodeFooter(root.value.footer ?? {});
+  const diagnostics: TolerantFieldDiagnostic[] = [...root.diagnostics, ...decoded.diagnostics];
+  const { order, hidden, ...footer } = decoded.value;
+  const list = (values: readonly unknown[], path: string) => {
+    const strings = values.filter(Predicate.isString);
+    if (strings.length !== values.length) diagnostics.push({ path, issue: "normalized" });
+    return strings;
+  };
+  return { diagnostics, footer: { ...footer, ...(order && { order: list(order, "footer.order") }), ...(hidden && { hidden: list(hidden, "footer.hidden") }) } };
 }
+
+type CosmicUiConfigFile = ReturnType<typeof decodeConfig>;
 
 const resolveDocuments = (
   metadata: ScopedConfigMetadata,
@@ -43,7 +47,12 @@ const resolveDocuments = (
   global: CosmicUiConfigFile | undefined,
 ): ResolvedCosmicUiConfig => {
   const footer = Object.assign({}, DEFAULT_CONFIG.footer, global?.footer, project?.footer);
-  return { ...metadata, footer: { ...footer, order: [...footer.order], hidden: [...footer.hidden] } };
+  return {
+    ...metadata,
+    diagnostics: scopedDiagnostics(project?.diagnostics, global?.diagnostics),
+    sources: { footer: fieldSources(DEFAULT_CONFIG.footer, project?.footer, global?.footer) },
+    footer: { ...footer, order: [...footer.order], hidden: [...footer.hidden] },
+  };
 };
 
 const store = makeScopedConfigStore({
@@ -110,8 +119,8 @@ export const setFooterVisibility = Effect.fn("pi-cosmic-ui.config.set-visibility
   return yield* modifyFooterConfig(
     yield* resolveConfig(cwd, agentDir, projectTrusted),
     (footer, fallback) => {
-      const inherited = decodeConfig(fallback ?? {}).footer?.hidden ?? DEFAULT_CONFIG.footer.hidden;
-      const hidden = new Set(decodeStrings(footer.hidden) ?? inherited);
+      const inherited = decodeConfig(fallback ?? {}).footer.hidden ?? DEFAULT_CONFIG.footer.hidden;
+      const hidden = new Set(decodeConfig({ footer }).footer.hidden ?? inherited);
       if (visible) hidden.delete(id);
       else hidden.add(id);
       // Nothing hidden and nothing to override: leave the key out rather than save `[]`.

@@ -1,6 +1,5 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as Arr from "effect/Array";
 import * as ByteSize from "effect/ByteSize";
 import type * as Cause from "effect/Cause";
@@ -14,7 +13,6 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Types from "effect/Types";
 import { invokeHostCallback } from "../host/session.ts";
-import { PiApi } from "./pi-api.ts";
 
 export const piHostLoggerLayer = Logger.layer([Logger.tracerLogger]);
 
@@ -24,6 +22,9 @@ interface PiHostLogTarget {
 }
 
 const MAX_HOST_LOG_BYTES = 1_000_000;
+// Logging is synchronous. Bound both the backlog and each JSON record, never a partial line.
+const MAX_QUEUED_LINES = 256;
+const MAX_LINE_CHARS = 16_384;
 
 const rotateHostLog = Effect.fn("PiHostLogger.rotate")(
   function* (fs: FileSystem.FileSystem, logPath: string) {
@@ -49,26 +50,33 @@ const prepareHostLog = Effect.fn("PiHostLogger.prepare")(function* (target: PiHo
 });
 
 const writeHostLogs = Effect.fn("PiHostLogger.write")(
-  function* (target: PiHostLogTarget, lines: Queue.Dequeue<string, Cause.Done>) {
+  function* (target: PiHostLogTarget, lines: Queue.Dequeue<string, Cause.Done>, takeLoss: () => boolean) {
     yield* Queue.peek(lines);
     const { fs, logPath } = yield* prepareHostLog(target);
     const file = yield* fs.open(logPath, { flag: "a+", mode: 0o600 });
     const encoder = new TextEncoder();
     while (true) {
       const batch = yield* Queue.takeAll(lines);
-      yield* file.writeAll(encoder.encode(`${Arr.join(batch, "\n")}\n`)).pipe(Effect.ignore);
+      const warning = takeLoss() ? '{"level":"WARN","message":"Host log backlog overflowed; some records were dropped."}\n' : "";
+      yield* file.writeAll(encoder.encode(`${Arr.join(batch, "\n")}\n${warning}`)).pipe(Effect.ignore);
     }
   },
   (effect) => effect.pipe(Effect.scoped, Effect.ignoreCause),
 );
 
 const makePiHostFileLogger = Effect.fn("PiHostLogger.make")(function* (target: PiHostLogTarget) {
-  const lines = yield* Queue.unbounded<string, Cause.Done>();
-  const writer = yield* writeHostLogs(target, lines).pipe(Effect.ensuring(Queue.shutdown(lines)), Effect.forkScoped);
+  const lines = yield* Queue.dropping<string, Cause.Done>(MAX_QUEUED_LINES);
+  let lost = false;
+  const writer = yield* writeHostLogs(target, lines, () => {
+    const report = lost;
+    lost = false;
+    return report;
+  }).pipe(Effect.ensuring(Queue.shutdown(lines)), Effect.forkScoped);
   // End admission and drain before the scope can interrupt the writer, even during first open.
   yield* Effect.addFinalizer(() => Queue.end(lines).pipe(Effect.andThen(Fiber.await(writer))));
   return Logger.map(Logger.formatJson, (line) => {
-    Queue.offerUnsafe(lines, line);
+    const bounded = line.length > MAX_LINE_CHARS ? '{"level":"WARN","message":"Oversized host log record omitted."}' : line;
+    if (!Queue.offerUnsafe(lines, bounded)) lost = true;
   });
 });
 
@@ -110,13 +118,10 @@ export const forwardAbortSignal = (source: AbortSignal): ForwardedAbortSignal =>
   return { signal: controller.signal, release };
 };
 
-export function makePiRuntime<R, E>(
-  pi: ExtensionAPI,
-  applicationLayer: Layer.Layer<R, E, PiApi>,
-  log?: PiHostLogTarget,
-): ManagedRuntime.ManagedRuntime<PiApi | R, E> {
+export function makePiRuntime<R, E>(applicationLayer: Layer.Layer<R, E>, log?: PiHostLogTarget): ManagedRuntime.ManagedRuntime<R, E> {
   const loggerLayer = log ? piHostFileLoggerLayer(log) : piHostLoggerLayer;
-  return ManagedRuntime.make(applicationLayer.pipe(Layer.provideMerge(Layer.merge(PiApi.layer(pi), loggerLayer))));
+  // The logger must cover both Layer construction and host operations run after startup.
+  return ManagedRuntime.make(applicationLayer.pipe(Layer.provideMerge(loggerLayer)));
 }
 
 export interface ManagedEffectRuntime<R, RuntimeError = unknown> {
@@ -126,7 +131,7 @@ export interface ManagedEffectRuntime<R, RuntimeError = unknown> {
   readonly dispose: () => Promise<void>;
 }
 
-export type PiManagedRuntime<R, RuntimeError = unknown> = ManagedEffectRuntime<PiApi | R, RuntimeError>;
+export type PiManagedRuntime<R, RuntimeError = unknown> = ManagedEffectRuntime<R, RuntimeError>;
 
 /** Gives a host boundary an idempotent close and forwards its callers' cancellation. */
 export function manageEffectRuntime<R, E>(runtime: ManagedRuntime.ManagedRuntime<R, E>, log?: PiHostLogTarget): ManagedEffectRuntime<R, E> {
@@ -174,6 +179,6 @@ const reportDisposalFailure = (log: PiHostLogTarget) =>
     }).pipe(Effect.scoped, Effect.timeoutOption("1 second"), Effect.ignoreCause),
   );
 
-export function makePiManagedRuntime<R, E>(pi: ExtensionAPI, applicationLayer: Layer.Layer<R, E, PiApi>, log?: PiHostLogTarget): PiManagedRuntime<R, E> {
-  return manageEffectRuntime(makePiRuntime(pi, applicationLayer, log), log);
+export function makePiManagedRuntime<R, E>(applicationLayer: Layer.Layer<R, E>, log?: PiHostLogTarget): PiManagedRuntime<R, E> {
+  return manageEffectRuntime(makePiRuntime(applicationLayer, log), log);
 }

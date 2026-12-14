@@ -3,7 +3,7 @@ import { agentMessageRecipientState, deliverAgentMessage, readLatestReply } from
 import { type SessionWake } from "pi-cosmic-core/host-wake";
 import { MAX_MAIN_READ_CHARS, type AgentMainCapabilities, type AgentMessageFrame } from "./policy.ts";
 import type { AgentMessageDetails } from "../ui/agent-message.ts";
-import { noticeText } from "../ui/notice-details.ts";
+import { noticeText } from "./notice-details.ts";
 
 export const AGENT_MESSAGE_TYPE = "pi-subagents-agent-message";
 

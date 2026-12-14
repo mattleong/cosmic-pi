@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import type * as Schema from "effect/Schema";
 import type { ChildProcessHandle } from "../boundary/child-process.ts";
-import { processError, type SubagentError } from "../run/errors.ts";
+import { notSent, processError, type SubagentError } from "../run/errors.ts";
 import { boundOutputText, MAX_ERROR_CHARS, sanitizeDiagnosticText } from "../run/state.ts";
 import { assistantModel, assistantText, decodeAssistantMessage, type LocalPiContact, type RpcChildEnvelope } from "./local-pi-protocol.ts";
 import type { BackendEvent } from "./model.ts";
@@ -78,8 +78,18 @@ export const parentContactAckOutcome = (contact: LocalPiContactAck): Effect.Effe
     ? Effect.void
     : Effect.fail(
         contact.type === "parent_reply_ack"
-          ? processError("deliver parent reply to", "question_ownership_mismatch", "Subagent no longer owns the parent question, so the reply was not applied.")
-          : processError("deliver descendant notification to", "transport_not_sent", "Subagent rejected a descendant notification before queueing it."),
+          ? processError(
+              "deliver parent reply to",
+              "question_ownership_mismatch",
+              "Subagent no longer owns the parent question, so the reply was not applied.",
+              { delivery: { status: "question-closed" } },
+            )
+          : processError(
+              "deliver descendant notification to",
+              "transport_not_sent",
+              "Subagent rejected a descendant notification before queueing it.",
+              notSent,
+            ),
       );
 
 export const normalizeParentContact = (

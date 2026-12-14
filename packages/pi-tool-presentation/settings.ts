@@ -17,6 +17,9 @@ export {
   isCodePreviewSettingKey,
 } from "./src/config/schema";
 export {
+  captureAppearance,
+  sharedPresentation,
+  type SharedPresentation,
   cloneCodePreviewSettings,
   codePreviewPerformanceConfig,
   codePreviewSettings,

@@ -77,7 +77,12 @@ The host creates a managed runtime and supplies it to the
 [session slot](src/runtime/session-runtime.ts). A new start immediately revokes old invocation
 and publication authority, then serializes disposal and startup. Only the current generation can
 activate its startup result. The runtime factory and startup receive a generation check, not execution authority.
-Only activation exposes a handle bound to that runtime. At host event admission, `slot.current()` captures
+The managed runtime provides logging and the application Layer, not the entire Pi API. Supply
+only the required host capabilities at composition. Synchronous `onActivated` registration receives
+a bound handle, but cannot run, fork or publish through it. A throw rolls back the generation and
+disposes it; a synchronous replacement wins even if the older registration subsequently throws.
+Only a successful registration publishes the handle. Optional `onPublished` work may then execute
+without making an integration failure fatal. At host event admission, `slot.current()` captures
 that handle; retained callbacks use its `run`, `fork`, and synchronous `publish` rather than reading the slot
 again. Revocation rejects new runs, skips forks and publications, and cannot be undone by a successor.
 The managed runtime refuses already-aborted work and closes admission synchronously at disposal,
@@ -178,6 +183,8 @@ stay out of child sessions.
 
 ## Persistence and resource safety
 
+[Scoped settings](src/config/scoped-config-store.ts) resolve project, global and default values per field. The winning source comes from successfully decoded values, not raw key presence. Diagnostics are bounded, scope-qualified paths and issue kinds; neither rejected values nor arbitrary document keys belong in them. Normalization keeps the winning scope. Untrusted project files are not probed.
+
 [JSON document writes](src/platform/json-document.ts) resolve the document's real path first:
 symlinks are followed (a dangling link to its missing target), so a linked document stays a link and
 its target is replaced. Each write and modification is serialized on that real path within the
@@ -247,7 +254,8 @@ Deleting coordination files cannot replace a caller's credential quarantine or r
 
 Pi owns the terminal. Host logging must never write to stdout/stderr. A managed runtime's optional
 [file sink](tests/host-logger.test.ts) waits for the first record before resolving the directory,
-rotating or opening the log. One scoped writer drains queued JSON lines without a periodic timer.
+rotating or opening the log. One scoped writer drains a bounded queue of complete JSON lines without a periodic timer.
+Oversized records are replaced and a full queue drops new records with a coalesced loss warning.
 Shutdown stops admission and waits for pending writes before closing the file. Callers redact
 diagnostics before logging; a broken sink cannot fail the runtime. Standalone runners use the quiet
 host logger. First-write rotation does not bound high-volume feature logs within a session, so those

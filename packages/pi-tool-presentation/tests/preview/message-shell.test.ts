@@ -105,7 +105,7 @@ describe("message shell", () => {
       const render = withCodePreviewMessageShell(present);
       const local = draw(render, false);
       // A load in another module copy publishes the user's appearance; this copy never loaded.
-      publishSharedPresentation({ toolCallCollapsedStyle: "compact", toolCallBackground: "border" });
+      publishSharedPresentation({ pathIcons: "off", toolCallTiming: false, toolCallCollapsedStyle: "compact", toolCallBackground: "border" });
       const shared = draw(render, false);
       expect(shared).not.toBe(local);
       expect(shared).toBe(

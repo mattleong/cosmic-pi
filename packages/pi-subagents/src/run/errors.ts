@@ -1,61 +1,47 @@
-import * as Fn from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import { failureFields, type GuidedText } from "./failure-text.ts";
+export {
+  appendShared,
+  errorText,
+  failureFields,
+  guidedText,
+  userFailureText,
+  withCause,
+  withGuidance,
+  withGuidanceClause,
+  type GuidedText,
+} from "./failure-text.ts";
 
 /**
- * Failure text whose model copy adds an agent procedure the user's view never draws. `message` is exactly what the model reads; `userMessage` is the same
- * account without the procedure.
+ * Delivery and cleanup are independent evidence, never inferred from diagnostics or wire codes. Only an uncertain abort keeps a pause pending; an earlier RPC
+ * can fail before abort is sent.
  */
-export type GuidedText = Readonly<{ message: string; userMessage: string }>;
+export const Delivery = Schema.Union([
+  Schema.Struct({ status: Schema.Literals(["not-sent", "question-closed"]) }),
+  Schema.Struct({ status: Schema.Literal("uncertain"), stage: Schema.Literals(["transport", "command", "interrupt", "reply", "resume"]) }),
+]);
+export type Delivery = typeof Delivery.Type;
 
-/** Plain text, which both readers read alike, as guided text. */
-export const guidedText = (text: string | GuidedText): GuidedText => (Predicate.isString(text) ? { message: text, userMessage: text } : text);
+const RecoveryEvidence = Schema.Struct({
+  /** Candidate-specific rejection, not a failure of the launch machinery. */
+  candidateRejected: Schema.optional(Schema.Literal(true)),
+  delivery: Schema.optional(Delivery),
+  cleanupConfirmation: Schema.optional(Schema.Literal("unconfirmed")),
+});
+type UncertainStage = Extract<Delivery, { status: "uncertain" }>["stage"];
+export type FailureEvidence = typeof RecoveryEvidence.Type;
 
-/** An error's text: the model's copy, and the user's where it differs. */
-type FailureText = Readonly<{ message: string; userMessage?: string | undefined }>;
-
-/** `text`, followed in the model's copy only by `guidance`: a sentence after a space by default, or a line or paragraph of its own. */
-export const withGuidance = (text: string | GuidedText, guidance: string, separator: " " | "\n" | "\n\n" = " "): GuidedText => {
-  const { message, userMessage } = guidedText(text);
-  return { message: `${message}${separator}${guidance}`, userMessage };
-};
-
-/** A `clause` ending in the model's copy with `; guidance` and in the user's with a period. */
-export const withGuidanceClause = (clause: string, guidance: string): GuidedText => ({ message: `${clause}; ${guidance}`, userMessage: `${clause}.` });
-
-/** Appends `tail`, such as a cause, to both copies. */
-export const appendShared = (text: string | GuidedText, tail: string): GuidedText => {
-  const { message, userMessage } = guidedText(text);
-  return { message: `${message}${tail}`, userMessage: `${userMessage}${tail}` };
-};
-
-/** `text`, then the error that caused it in parentheses, each copy with the cause's own copy. */
-export const withCause = (text: string | GuidedText, cause: FailureText): GuidedText => {
-  const { message, userMessage } = guidedText(text);
-  return { message: `${message} (${cause.message})`, userMessage: `${userMessage} (${cause.userMessage ?? cause.message})` };
-};
-
-/** What the user reads for a failure: its message without the agent procedure it carries. */
-export const userFailureText = (failure: FailureText): string => failure.userMessage ?? failure.message;
-
-/** Both copies of an error's text, so a wrapper can extend them. */
-export const errorText = (error: FailureText): GuidedText => ({ message: error.message, userMessage: userFailureText(error) });
-
-/** An error's text fields; the user copy is kept only where it differs. */
-export const failureFields = (text: string | GuidedText): { readonly message: string; readonly userMessage?: string } => {
-  const { message, userMessage } = guidedText(text);
-  return userMessage === message ? { message } : { message, userMessage };
-};
-
-/** The user copy of an error, kept when a wrapper rewrites its model text. */
-const keptUserMessage = (error: FailureText) => ({ userMessage: userFailureText(error) });
+export const uncertainDelivery = (stage: UncertainStage) => ({ delivery: { status: "uncertain", stage } }) as const;
+export const candidateRejected = { candidateRejected: true } as const;
+export const notSent = { delivery: { status: "not-sent" } } as const;
+export const unconfirmedCleanup = { cleanupConfirmation: "unconfirmed" } as const;
 
 const messageFields = { message: Schema.String, userMessage: Schema.optional(Schema.String) };
 
 export class InvalidSubagentRequestError extends Schema.TaggedError<InvalidSubagentRequestError, { readonly brand: unique symbol }>()(
   "InvalidSubagentRequestError",
-  { ...messageFields, code: Schema.optional(Schema.String) },
+  { ...messageFields, ...RecoveryEvidence.fields, code: Schema.optional(Schema.String) },
 ) {}
 
 export class SubagentNotFoundError extends Schema.TaggedError<SubagentNotFoundError, { readonly brand: unique symbol }>()("SubagentNotFoundError", {
@@ -82,14 +68,15 @@ export class SubagentWriterConflictError extends Schema.TaggedError<SubagentWrit
 export class SubagentProcessError extends Schema.TaggedError<SubagentProcessError, { readonly brand: unique symbol }>()("SubagentProcessError", {
   operation: Schema.String,
   ...messageFields,
+  ...RecoveryEvidence.fields,
   code: Schema.optional(Schema.String),
 }) {}
 
-export const processError = (operation: string, code: string, message: string | GuidedText): SubagentProcessError =>
-  SubagentProcessError.make({ operation, code, ...failureFields(message) });
+export const processError = (operation: string, code: string, message: string | GuidedText, evidence?: FailureEvidence): SubagentProcessError =>
+  SubagentProcessError.make({ operation, code, ...evidence, ...failureFields(message) });
 
-export const invalidRequest = (code: string, message: string | GuidedText): InvalidSubagentRequestError =>
-  InvalidSubagentRequestError.make({ code, ...failureFields(message) });
+export const invalidRequest = (code: string, message: string | GuidedText, evidence?: FailureEvidence): InvalidSubagentRequestError =>
+  InvalidSubagentRequestError.make({ code, ...evidence, ...failureFields(message) });
 
 /** Refusals of `agent_*` messaging; each is an `InvalidSubagentRequestError` code. */
 export const AGENT_MESSAGE_REFUSAL_CODES = ["agent_self_target", "agent_not_found", "agent_unavailable"] as const;
@@ -103,48 +90,34 @@ export const runNotFound = (id: string): SubagentNotFoundError => SubagentNotFou
 export const callerNotRegistered = (id: string): InvalidSubagentRequestError =>
   invalidRequest("caller_not_registered", `The calling run ${id} is no longer registered in this session.`);
 
-const hasCodePrefix = (message: string, code: string): boolean => Fn.pipe(message, Str.startsWith(`[${code}]`));
-
-export const codedRefusal = (error: InvalidSubagentRequestError): InvalidSubagentRequestError =>
-  error.code !== undefined && !hasCodePrefix(error.message, error.code)
-    ? InvalidSubagentRequestError.make({ code: error.code, message: `[${error.code}] ${error.message}`, ...keptUserMessage(error) })
-    : error;
-
-/** The code a run-not-found failure carries in its tool text. */
-const RUN_NOT_FOUND_CODE = "subagent_run_not_found";
-
-/** Failures carry their code in the text, the only part of a thrown tool error Pi keeps, so the renderer can classify them without parsing the IDs they name. */
-export const codedFailure = (error: SubagentError): SubagentError => {
-  if (Predicate.isTagged(error, "InvalidSubagentRequestError")) return codedRefusal(error);
-  if (Predicate.isTagged(error, "SubagentNotFoundError"))
-    return hasCodePrefix(error.message, RUN_NOT_FOUND_CODE)
-      ? error
-      : SubagentNotFoundError.make({ id: error.id, message: `[${RUN_NOT_FOUND_CODE}] ${error.message}`, ...keptUserMessage(error) });
-  if (Predicate.isTagged(error, "SubagentProcessError") && error.code !== undefined && !hasCodePrefix(error.message, error.code))
-    return SubagentProcessError.make({ operation: error.operation, code: error.code, message: `[${error.code}] ${error.message}`, ...keptUserMessage(error) });
-  return error;
-};
-
 export const processCauseError = (
   operation: string,
   cause?: unknown,
   code?: string,
+  evidence?: FailureEvidence,
   fallbackMessage = `Unable to ${operation} subagent process.`,
 ): SubagentProcessError =>
   SubagentProcessError.make({
     operation,
     message: cause instanceof Error ? cause.message : Predicate.isString(cause) ? cause : fallbackMessage,
     ...(code && { code }),
+    ...evidence,
   });
 
 export const subagentErrorCode = (error: SubagentError): string =>
   ("code" in error && Predicate.isString(error.code) && error.code !== "" && error.code) || error._tag;
 
-export const isOutcomeUncertain = (error: { readonly code?: string | undefined }): boolean =>
-  error.code !== undefined && Fn.pipe(error.code, Str.endsWith("_outcome_uncertain"));
+export const failureEvidence = (error: SubagentError): FailureEvidence =>
+  error._tag === "SubagentProcessError" || error._tag === "InvalidSubagentRequestError"
+    ? { candidateRejected: error.candidateRejected, delivery: error.delivery, cleanupConfirmation: error.cleanupConfirmation }
+    : {};
 
-export const isCleanupUnconfirmed = (error: { readonly code?: string | undefined }): boolean =>
-  error.code !== undefined && Fn.pipe(error.code, Str.endsWith("_cleanup_unconfirmed"));
+export const isOutcomeUncertain = (error: SubagentError, stage?: UncertainStage): boolean => {
+  const delivery = failureEvidence(error).delivery;
+  return delivery?.status === "uncertain" && (stage === undefined || delivery.stage === stage);
+};
+
+export const isCleanupUnconfirmed = (error: SubagentError): boolean => failureEvidence(error).cleanupConfirmation === "unconfirmed";
 
 export class SubagentProtocolError extends Schema.TaggedError<SubagentProtocolError, { readonly brand: unique symbol }>()(
   "SubagentProtocolError",

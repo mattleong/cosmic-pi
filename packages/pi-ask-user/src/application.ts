@@ -56,7 +56,6 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
           input.session?.run(effect, signal) ?? Promise.reject(AskUserRuntimeClosedError.make({ message: "Questionnaire session was replaced." })),
       });
       return makePiManagedRuntime(
-        pi,
         askUserLayer(input.ctx, bridge, hostAsyncDelivery(pi, input.generation, isCurrent), input.generation, promptGate, input.activity.observer),
         { agentDirectory: getAgentDir, packageName: "pi-ask-user" },
       );
@@ -66,6 +65,7 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
         Effect.andThen(Preview.CodePreviewSchedulerService),
       ),
     onActivated: (input, session, scheduler) => {
+      const registration = replay.beginActivation(session.isCurrent, input.publishesReplay);
       const scheduleAnimation: Preview.CompactAnimationScheduler = (interval, tick) =>
         session.isCurrent() ? scheduler.schedule(interval, () => session.publish(tick)) : undefined;
       const runCurrent = <A, E>(
@@ -74,15 +74,11 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
         message = "The ask-user session runtime is not active.",
       ) => (session.isCurrent() ? session.run(effect, signal) : Promise.reject(AskUserRuntimeClosedError.make({ message })));
       const { ctx } = input;
-      input.session = session;
-      currentGeneration = input.generation;
-      bridge.setContext(ctx);
       const sessionId = invokeHostCallback(() => ctx.sessionManager.getSessionId(), "");
       // A subagent asks its parent, never the user: its session gets no questionnaire tools. One
       // with a screen of its own, which only a Rex-hosted one has, shows there the questionnaires
       // its root sends it, through this capability.
       const child = isSubagentChildProcess();
-      if (sessionId) invokeHostCallback(() => input.activity?.activate(pi.events, sessionId), undefined);
       if (sessionId && child) {
         input.revokeCapability = invokeHostCallback(
           () =>
@@ -105,7 +101,7 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
               signal,
             ),
           scheduleAnimation,
-          replay.shell,
+          registration.shell,
         );
       if (ctx.mode === "tui" && !child)
         registerAsyncAskUserTools(
@@ -129,13 +125,21 @@ export function askUserWithDependencies(pi: ExtensionAPI, loadPreviewSettings: P
               signal,
             ),
           scheduleAnimation,
-          replay.shell,
+          registration.shell,
         );
-      if (input.publishesReplay) session.publish(replay.publish);
+      registration.publish();
+    },
+    onPublished: (input, session) => {
+      input.session = session;
+      currentGeneration = input.generation;
+      bridge.setContext(input.ctx);
+      const sessionId = invokeHostCallback(() => input.ctx.sessionManager.getSessionId(), "");
+      if (sessionId && session.isCurrent()) invokeHostCallback(() => input.activity?.activate(pi.events, sessionId), undefined);
     },
     onDeactivated: (input) => {
-      input.revokeCapability?.();
-      input.activity?.dispose();
+      replay.revokeLive();
+      if (input.revokeCapability) invokeHostCallback(input.revokeCapability, undefined);
+      invokeHostCallback(() => input.activity?.dispose(), undefined);
       currentGeneration = undefined;
       bridge.clear();
       bridge.setContext(undefined);

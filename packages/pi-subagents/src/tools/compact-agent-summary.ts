@@ -6,7 +6,7 @@ import { countLabel } from "pi-cosmic-core/display";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 import { MAIN_AGENT_ID } from "../messaging/policy.ts";
 import { AGENT_TOOL_NAME, type AgentToolName } from "../run/tool-policy.ts";
-import { displayName } from "../ui/notice-details.ts";
+import { displayName } from "../messaging/notice-details.ts";
 import { agentFailureIssues } from "./compact-action-failures.ts";
 import { shortNameList } from "./compact-heading.ts";
 import { nonBlankIds, stateCounter } from "./text-fragments.ts";

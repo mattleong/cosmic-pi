@@ -2,6 +2,8 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
+import { advanceInterrupt, reserveInterrupt } from "./assignment-state.ts";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { isTerminalRunState, type SubagentRunView, type SubagentControlExpectation, type SubagentSendDelivery, type SubagentSendOutcome } from "./model.ts";
 import { runLock, isCleanupOwed, snapshotRun, type RunOwner, type RunAccess, type RunRecord } from "./internal.ts";
@@ -62,6 +64,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
             `Subagent ${record.view.id} ${change} after guidance was sent, so delivery may already have applied.`,
             "Inspect it with agent_read before retrying.",
           ),
+          Errors.uncertainDelivery("command"),
         );
       }
       message.recordNoticeLocked(record, "guided", now);
@@ -139,15 +142,16 @@ export function controlOperations(dependencies: RunControlDependencies) {
     return process.controls.reply(requestId, reply).pipe(
       Effect.mapError((error) => {
         if (!Predicate.isTagged(error, "SubagentProcessError")) return error;
-        if (error.code === "transport_not_sent")
+        if (error.delivery?.status === "not-sent")
           return Errors.processError(
             "reply",
             "reply_send_failed",
             `The reply to subagent ${id} was not sent; the question remains open for a retry. (${error.message})`,
+            Errors.notSent,
           );
-        if (error.code !== "transport_outcome_uncertain") return error;
+        if (!Errors.isOutcomeUncertain(error, "transport")) return error;
         const uncertain = Errors.withGuidance(`The reply to subagent ${id} may already have applied.`, "Inspect it with agent_read before retrying.");
-        return Errors.processError("reply", "reply_outcome_uncertain", Errors.withCause(uncertain, error));
+        return Errors.processError("reply", "reply_outcome_uncertain", Errors.withCause(uncertain, error), Errors.uncertainDelivery("reply"));
       }),
       Effect.andThen(Clock.currentTimeMillis),
       Effect.flatMap((now) =>
@@ -160,9 +164,8 @@ export function controlOperations(dependencies: RunControlDependencies) {
         }),
       ),
       Effect.tapError((error) => {
-        const code = Predicate.isTagged(error, "SubagentProcessError") ? error.code : undefined;
-        if (code === "reply_outcome_uncertain") return retainControlWarning(record, Errors.errorText(error));
-        const questionClosed = code === "question_transport_closed" || code === "question_ownership_mismatch";
+        if (Errors.isOutcomeUncertain(error, "reply")) return retainControlWarning(record, Errors.errorText(error));
+        const questionClosed = Errors.failureEvidence(error).delivery?.status === "question-closed";
         return locked.gen(function* () {
           if (record.replyPendingRequestId !== requestId) return;
           record.replyPendingRequestId = undefined;
@@ -197,49 +200,57 @@ export function controlOperations(dependencies: RunControlDependencies) {
     runSessionOwned(
       ownerScope,
       afterReport(id).gen(function* () {
-        const pauseOutcome = Deferred.makeUnsafe<SubagentRunView, Errors.SubagentError>();
-        const turnInputsDrained = Deferred.makeUnsafe<void>();
         const record = yield* requireRecord(id);
         yield* requireControlExpectation(record, expected);
         if (record.view.state !== "running" && record.view.state !== "waiting_for_parent")
           return yield* Errors.invalidRequest("interrupt_state_invalid", `Subagent ${id} cannot be interrupted while ${record.view.state}.`);
-        if (record.pauseRequested) return yield* Errors.invalidRequest("interrupt_in_flight", `Subagent ${id} already has an interrupt pending.`);
-        record.pauseRequested = true;
-        record.pauseOutcome = pauseOutcome;
+        if (!record.process) return yield* Errors.SubagentProcessError.make({ operation: "control", message: `Subagent ${id} has no active backend handle.` });
+        const claim = { process: record.process, scope: record.scope, outcome: Deferred.makeUnsafe<SubagentRunView>() };
+        const next = reserveInterrupt(record.assignment, claim);
+        if (!next) return yield* Errors.invalidRequest("interrupt_in_flight", `Subagent ${id} already has an interrupt pending.`);
+        record.assignment = next;
+        const turnInputsDrained = Deferred.makeUnsafe<void>();
         dependencies.claimTurnInputDrain(record, turnInputsDrained);
-        return { record, pauseOutcome, turnInputsDrained };
+        return { record, claim, turnInputsDrained };
       }),
-      ({ record, pauseOutcome, turnInputsDrained }) =>
+      ({ record, claim, turnInputsDrained }) =>
         Effect.gen(function* () {
-          yield* Deferred.await(turnInputsDrained);
-          yield* Effect.raceFirst(processControls.interrupt(record), Deferred.await(pauseOutcome).pipe(Effect.asVoid)).pipe(
-            Effect.catch((error) =>
-              locked.gen(function* () {
-                if (record.view.state === "paused") return undefined;
-                if (Predicate.isTagged(error, "SubagentProcessError") && error.code === "interrupt_outcome_uncertain")
-                  return yield* Errors.processError(
-                    "interrupt",
-                    error.code,
-                    Errors.withGuidance(
-                      `Subagent ${id} did not confirm interruption in time, but the pause request remains pending and may still apply.`,
-                      "Inspect it with agent_read before retrying.",
-                    ),
-                  );
-                if (record.pauseOutcome === pauseOutcome) {
-                  record.pauseRequested = false;
-                  record.pauseOutcome = undefined;
-                }
-                return yield* error;
-              }),
-            ),
-          );
+          const dispatch = Deferred.await(turnInputsDrained).pipe(Effect.andThen(processControls.interrupt(record, claim)));
+          const result = yield* Effect.raceFirst(dispatch, Deferred.await(claim.outcome).pipe(Effect.asVoid)).pipe(Effect.result);
           const now = yield* Clock.currentTimeMillis;
-          return yield* afterReport(id).gen(function* () {
-            if (record.view.state === "paused") return snapshotRun(record);
-            if (record.view.state !== "running" && record.view.state !== "waiting_for_parent")
-              return yield* Errors.invalidRequest("interrupt_outcome_uncertain", `Subagent ${id} stopped before interruption completed.`);
-            if (record.pauseOutcome === pauseOutcome) record.pauseOutcome = undefined;
-            const view = record.pauseLocked(now);
+          return yield* afterReport(record).gen(function* () {
+            // An event may already have won and a resume may have reused the process.
+            // Only the original claim's immutable receipt can answer that interrupt.
+            if (Deferred.isDoneUnsafe(claim.outcome)) {
+              const receipt = yield* Deferred.await(claim.outcome);
+              if (receipt.state === "paused") return receipt;
+            }
+            const changed = () =>
+              Errors.invalidRequest(
+                "interrupt_outcome_uncertain",
+                `Subagent ${id} stopped before interruption completed.`,
+                Errors.uncertainDelivery("interrupt"),
+              );
+            if (!record.ownsInterruptLocked(claim) || (yield* requireRecord(id)) !== record) return yield* changed();
+            if (Result.isFailure(result)) {
+              const error = result.failure;
+              if (Errors.isOutcomeUncertain(error, "interrupt")) {
+                record.assignment = advanceInterrupt(record.assignment, claim, "uncertain") ?? record.assignment;
+                return yield* Errors.processError(
+                  "interrupt",
+                  "interrupt_outcome_uncertain",
+                  Errors.withGuidance(
+                    `Subagent ${id} did not confirm interruption in time, but the pause request remains pending and may still apply.`,
+                    "Inspect it with agent_read before retrying.",
+                  ),
+                  Errors.uncertainDelivery("interrupt"),
+                );
+              }
+              record.assignment = advanceInterrupt(record.assignment, claim, "refused") ?? record.assignment;
+              return yield* error;
+            }
+            const view = record.pauseLocked(claim, "acknowledged", now);
+            if (!view) return yield* changed();
             handOnTakenByLocked(record.view.id);
             yield* publish;
             return view;

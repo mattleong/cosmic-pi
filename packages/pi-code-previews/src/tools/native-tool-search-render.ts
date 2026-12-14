@@ -12,7 +12,7 @@ import { hiddenResult, plainRows, runningLine, safeContent } from "./native-safe
 import { nativeToolSearchReceipt, nativeToolSearchSubject, nativeToolSearchSummary } from "./native-tool-search-summary";
 
 export function createNativeToolSearchRenderers(appearance: CodePreviewRendererAppearance): ToolRenderers {
-  const title = toolTitle("tool_search");
+  const title = toolTitle("tool_search", undefined, appearance.appearance?.pathIcons);
   return nativeRenderers("tool_search", appearance, {
     displayName: title,
     compactSummary: nativeToolSearchSummary,

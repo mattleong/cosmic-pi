@@ -5,7 +5,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { bundledThemes, bundledThemesInfo, type BundledTheme } from "shiki/themes";
 import type { ShikiHighlighter } from "../boundary/shiki";
 import { codePreviewPerformanceConfig, codePreviewSettings } from "pi-tool-presentation/settings";
-import { expandPreviewTabs, hashString, escapeLineControlChars, replaceSgrSequences } from "pi-tool-presentation/rendering";
+import { renderingHistory, expandPreviewTabs, hashString, escapeLineControlChars, replaceSgrSequences } from "pi-tool-presentation/rendering";
 import { escapeControlChars } from "pi-tool-presentation";
 import { isShikiLanguage, normalizePreviewLanguageAlias } from "./language";
 import { requestSyntaxInitialize, requestSyntaxLanguage, syntaxProjection, type ShikiStatus } from "./projection";
@@ -42,7 +42,7 @@ function isShikiTheme(theme: string): theme is BundledTheme {
 }
 
 export function renderWithShiki(code: string, lang: string | undefined, invalidate?: () => void): string[] | undefined {
-  if (!lang || !codePreviewSettings.syntaxHighlighting || shouldSkipHighlight(code)) return undefined;
+  if (!lang || renderingHistory() || !codePreviewSettings.syntaxHighlighting || shouldSkipHighlight(code)) return undefined;
   const theme = codePreviewSettings.shikiTheme;
   const snapshot = syntaxProjection();
   if (!snapshot?.highlighter || snapshot.theme !== theme) {

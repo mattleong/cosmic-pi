@@ -11,7 +11,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { beforeAll, expect, it } from "vitest";
 import { extensionApiFixture } from "pi-cosmic-core/testing";
 import { lookupToolRenderers, registerCodePreviewReplay } from "../../index";
-import { createToolPresentationHarness, drawToolRow, hostToolRow, withPresentationSettings } from "../../testing";
+import { animationSchedulerProbe, createToolPresentationHarness, drawToolRow, hostToolRow, withPresentationSettings } from "../../testing";
 import { resultText } from "../support/render";
 import { executeDescriptor } from "../support/tool-identity";
 import * as Arr from "effect/Array";
@@ -58,8 +58,8 @@ const fixture = () => {
       return new Text(resultText(value.content), 0, 0);
     },
   };
-  const stage = () => {
-    const wrapped = replay.shell(tool, { compactSummary: () => ({ subject: "OWNED_SUMMARY", outcome: "returned" }) });
+  const stage = (shell = replay.shell, subject = "OWNED_SUMMARY", scheduler = animationSchedulerProbe()) => {
+    const wrapped = shell(tool, { scheduleAnimation: scheduler.schedule, compactSummary: () => ({ subject, outcome: "returned" }) });
     tools = [{ name: tool.name, description: tool.description, parameters: tool.parameters, exposure: "direct", sourceInfo: source }];
     return wrapped;
   };
@@ -187,6 +187,67 @@ it("answers a renderer lookup only for a tool it owns, from publication until it
   h.replay.retire();
   expect(h.lookup()).toBeUndefined();
 });
+
+it("replaces live lookup on tree activation without changing history or lending history an animation lease", () => {
+  withPresentationSettings({ toolCallCollapsedStyle: "compact", toolCallTiming: false }, () => {
+    const h = fixture();
+    const cold = h.resolve()!;
+    const first = h.replay.beginActivation(() => true);
+    const scheduler = animationSchedulerProbe();
+    h.stage(first.shell, "ORIGINAL", scheduler);
+    first.publish();
+    h.replay.finishStartup();
+    const previous = h.lookup()!;
+    const old = createToolPresentationHarness(previous);
+    let invalidations = 0;
+    old.call(args, { executionStarted: true, isPartial: true, invalidate: () => invalidations++ });
+    scheduler.tick();
+    expect(invalidations).toBe(1);
+    h.replay.revokeLive();
+    expect(h.lookup()).toBeUndefined();
+    const replacement = h.replay.beginActivation(() => true, false);
+    h.stage(replacement.shell, "REPLACEMENT");
+    replacement.publish();
+    scheduler.tick();
+    expect(invalidations).toBe(1);
+    const current = hostToolRow("owned", args, h.lookup(), { result });
+    expect(drawToolRow(current, false, 160)).toContain("REPLACEMENT");
+    const historical = createToolPresentationHarness(cold);
+    historical.call(args, { executionStarted: true, isPartial: true });
+    expect(Arr.join(historical.render(), " ")).toContain("ORIGINAL");
+    expect(scheduler.scheduled).toBe(1);
+    h.replay.retire();
+    expect(h.lookup()).toBeUndefined();
+  });
+});
+
+it("failed startup keeps history raw while a later tree can publish only its own live rows", () => {
+  const h = fixture();
+  const cold = h.resolve()!;
+  const failed = h.replay.beginActivation(() => true);
+  h.stage(failed.shell);
+  h.replay.finishStartup();
+  h.replay.revokeLive();
+  const replacement = h.replay.beginActivation(() => true, false);
+  failed.publish();
+  expect(h.lookup()).toBeUndefined();
+  h.stage(replacement.shell);
+  replacement.publish();
+  expect(h.lookup()?.renderCall).toBeDefined();
+  expect(drawToolRow(hostToolRow("owned", args, cold, { result }), true, 160)).not.toContain("OWNED_CALL");
+  h.replay.retire();
+});
+
+for (const change of ["foreign", "duplicateAnchor", "brokenMetadata"] as const)
+  it(`rechecks ${change} metadata after publication`, () => {
+    const h = fixture();
+    h.stage();
+    h.replay.publish();
+    expect(h.lookup()).toBeDefined();
+    h[change]();
+    expect(h.lookup()).toBeUndefined();
+    h.replay.retire();
+  });
 
 it("answers no renderer lookup for a tool another extension registered under its name", () => {
   const h = fixture();

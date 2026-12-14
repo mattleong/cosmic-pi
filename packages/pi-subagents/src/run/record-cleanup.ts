@@ -6,7 +6,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import { requestCleanup, settleCleanup, type CleanupRequest, type CleanupAttempt } from "./cleanup-state.ts";
 import * as Scope from "effect/Scope";
-import { processError } from "./errors.ts";
+import { processError, unconfirmedCleanup } from "./errors.ts";
 import { runLock, type RunOwner, type RunAccess, type RunRecord } from "./internal.ts";
 import type { WriterPools } from "./writer-pool.ts";
 import type { BackendDriver, BackendHandle } from "../backend/model.ts";
@@ -128,6 +128,7 @@ export function recordCleanup(
           "release writer lease",
           "writer_lease_cleanup_uncertain",
           "Writer lease cleanup is uncertain; its commit cannot be retried.",
+          unconfirmedCleanup,
         );
       const releasing = pool.detachAfterCleanupLocked(record.view.id);
       if (!pool.members.has(record.view.id)) record.writerPool = undefined;

@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import * as Str from "effect/String";
 import { TOOL_TITLE_COLOR } from "pi-cosmic-ui/tool";
-import { codePreviewSettings } from "../config/state";
+import { captureCodePreviewPresentationPolicy } from "../preview/presentation-policy";
 import type { PathIconMode } from "../config/schema";
 import type { CodePreviewToolName } from "./names";
 
@@ -65,7 +65,7 @@ const tools = new Map<string, readonly [string, Family]>([
   ["get_search_content", ["stored content", "web"]],
 ]);
 
-export function getCodePreviewToolIcon(tool: string, mode: PathIconMode = codePreviewSettings.pathIcons): string | undefined {
+export function getCodePreviewToolIcon(tool: string, mode: PathIconMode = captureCodePreviewPresentationPolicy().pathIcons): string | undefined {
   const entry = tools.get(tool);
   return entry && mode !== "off" ? icons[entry[1]][mode] : undefined;
 }

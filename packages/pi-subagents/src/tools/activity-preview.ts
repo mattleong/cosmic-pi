@@ -10,7 +10,7 @@ import { sanitizeTerminalLine } from "pi-cosmic-core/security";
 import type { SubagentToolActivity, SubagentToolActivityFact } from "../run/model.ts";
 import { CONTACT_PARENT_TOOL_NAME, isCoordinationTool } from "../run/tool-policy.ts";
 import { savedFileFact } from "../ui/notice-facts.ts";
-import { displayName } from "../ui/notice-details.ts";
+import { displayName } from "../messaging/notice-details.ts";
 import { projectRunRoutePresentation } from "../ui/run-presentation.ts";
 import { runStateLabel } from "../ui/run-state.ts";
 import { decodeAgentToolDetails } from "./compact-agent-summary.ts";

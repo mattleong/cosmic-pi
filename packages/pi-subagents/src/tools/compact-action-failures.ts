@@ -149,7 +149,7 @@ export function codedActionFailureIssue(
 ): CompactIssue | undefined {
   const code = failure.code;
   if (code === undefined) return undefined;
-  const uncertain = isUncertainToolFailure({ code });
+  const uncertain = isUncertainToolFailure(failure);
   const message = Fn.pipe(failure.message, Str.trimStart, Str.replace(CODED_FAILURE, ""));
   return {
     severity: uncertain ? "warning" : "error",

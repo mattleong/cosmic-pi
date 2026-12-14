@@ -7,7 +7,7 @@ import * as Predicate from "effect/Predicate";
 import * as Fn from "effect/Function";
 import * as Arr from "effect/Array";
 import type { CompactAnimationScheduler } from "../tools/compact-summary";
-import { codePreviewSettings } from "../config/state";
+
 import { isAffordanceRow } from "./affordance-row";
 import { clipToWidth, SPINNER_FRAME_MS } from "pi-cosmic-ui/manager";
 
@@ -58,6 +58,7 @@ export function renderTimedResultFooter<TContext extends ToolTimingRenderContext
 }
 
 type ToolCallTimingOptions = {
+  timingEnabled: boolean;
   animate?: boolean;
   cadence?: ToolTimingCadence;
   formatLabel?: boolean;
@@ -70,7 +71,7 @@ export function updateToolCallTiming(context: ToolTimingUpdateContext, options: 
   const state = timingState(context);
   if (!state) return undefined;
   if (!context.isPartial) clearToolCallTimingInterval(state);
-  if (!codePreviewSettings.toolCallTiming) {
+  if (!options.timingEnabled) {
     updateUntimedAnimation(state, context, options);
     return undefined;
   }

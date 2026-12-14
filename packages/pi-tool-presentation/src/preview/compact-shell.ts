@@ -6,7 +6,7 @@ import { lastDraw } from "./last-draw";
 import { stack } from "../tools/renderers/shared/components";
 import { argumentLines } from "./expanded-section";
 import { composeToolComponent } from "pi-cosmic-ui/tool";
-import { codePreviewSettings } from "../config/state";
+
 import { escapeControlChars } from "../shared/terminal-text";
 import { fallbackArguments } from "../tools/data/args";
 import { hostObject, hostValue } from "../shared/untrusted-value";
@@ -29,6 +29,7 @@ const isSlotDrawFailure = Schema.is(CompactSlotDrawFailure);
 
 export interface CompactShellOptions<TArgs, TDetails, TState> {
   name: string;
+  timingEnabled: boolean;
   /** The preview style's expanded heading title; defaults to `name`. */
   previewTitle?: string | undefined;
   compactSummary: Summary.CompactSummaryProvider<TArgs, TDetails, TState>;
@@ -56,7 +57,7 @@ export function createCompactToolShell<TArgs, TDetails, TState extends object>(
     // The width the collapsed row would get, which the expanded heading's counter follows.
     let renderWidth: number;
     const currentResult = () => (resultPartial === context.isPartial ? recorded : undefined);
-    const plan = lastDraw((_settings: typeof codePreviewSettings) => {
+    const plan = lastDraw(() => {
       const current = currentResult();
       const phase = compactPhase(current, context);
       const provider = options.compactSummary;
@@ -76,7 +77,7 @@ export function createCompactToolShell<TArgs, TDetails, TState extends object>(
       summary: collapsedSummary,
       duration: timing?.duration,
       elapsedMs: timing?.elapsedMs,
-      timingEnabled: codePreviewSettings.toolCallTiming,
+      timingEnabled: options.timingEnabled,
       expandLabel: compactExpandLabel(collapsedSummary, phase, currentResult(), hostObject(context.args)),
     });
     const collapsed = lastDraw((value: Plan, width: number, animationFrame: number) =>
@@ -138,7 +139,7 @@ export function createCompactToolShell<TArgs, TDetails, TState extends object>(
     const call: Component = {
       render(width) {
         const current = currentResult();
-        const value = plan.render(codePreviewSettings);
+        const value = plan.render();
         if (!context.expanded) {
           bounds = undefined;
           return collapsed.render(value, width, getCodePreviewAnimationFrame(context));
@@ -177,6 +178,7 @@ export function createCompactToolShell<TArgs, TDetails, TState extends object>(
       theme = style;
       forget();
       timing = updateToolCallTiming(context, {
+        timingEnabled: options.timingEnabled,
         animateWithoutTiming: (!context.expanded || options.animateProgress === true) && !context.isError,
         scheduleAnimation: options.scheduleAnimation,
         showShortTiming: options.showShortTiming,

@@ -18,7 +18,8 @@ import {
   reportsAtRoot,
   latestProjectedRun,
 } from "./fixtures/service-harness.ts";
-import { codedFailure, InvalidSubagentRequestError, SubagentNotFoundError } from "../../src/run/errors.ts";
+import { codedFailure } from "../../src/tools/coded-failure.ts";
+import { InvalidSubagentRequestError, SubagentNotFoundError } from "../../src/run/errors.ts";
 import { objectContaining } from "../support/matchers.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";

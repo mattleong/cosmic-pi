@@ -152,14 +152,7 @@ export const runRecordFixture = (overrides: Partial<Omit<RunRecord, "view">> & {
     return Object.assign(record, rest);
   });
 
-export const runningAssignment = (epoch: number): RunRecord["assignment"] => ({
-  epoch,
-  phase: "running",
-  attemptToken: "current",
-  startedObserved: true,
-  outcomeUncertain: false,
-  pendingRunSettled: false,
-});
+export const runningAssignment = (epoch: number): RunRecord["assignment"] => ({ epoch, phase: "running", attemptToken: "current" });
 
 /** A report of `lines` numbered lines, for tests of what a long report retains. */
 export const findings = (lines: number) =>

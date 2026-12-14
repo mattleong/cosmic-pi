@@ -17,7 +17,8 @@ declare global {
 }
 
 const SharedPresentationSchema = Schema.Struct({
-  pathIcons: Schema.optional(Schema.Literals(PATH_ICON_MODES)),
+  pathIcons: Schema.Literals(PATH_ICON_MODES),
+  toolCallTiming: Schema.Boolean,
   toolCallBackground: Schema.Literals(TOOL_CALL_BACKGROUND_MODES),
   toolCallCollapsedStyle: Schema.Literals(TOOL_CALL_COLLAPSED_STYLES),
 });
@@ -25,17 +26,22 @@ const SharedPresentationSchema = Schema.Struct({
 export type SharedPresentation = typeof SharedPresentationSchema.Type;
 const decodeSharedPresentation = Schema.decodeUnknownOption(SharedPresentationSchema, { onExcessProperty: "ignore" });
 
-export function publishSharedPresentation(settings: SharedPresentation): void {
-  globalThis.piCodePreviewsSharedPresentation = Object.freeze({
-    pathIcons: settings.pathIcons ?? defaultCodePreviewSettings.pathIcons,
+export function captureAppearance(settings: SharedPresentation): SharedPresentation {
+  return Object.freeze({
+    pathIcons: settings.pathIcons,
+    toolCallTiming: settings.toolCallTiming,
     toolCallBackground: settings.toolCallBackground,
     toolCallCollapsedStyle: settings.toolCallCollapsedStyle,
   });
 }
 
+export function publishSharedPresentation(settings: SharedPresentation): void {
+  globalThis.piCodePreviewsSharedPresentation = captureAppearance(settings);
+}
+
 /** The process-wide appearance, or this copy's settings before any load published one. */
 export function sharedPresentation(): SharedPresentation {
-  return Option.getOrElse(decodeSharedPresentation(globalThis.piCodePreviewsSharedPresentation), () => codePreviewSettings);
+  return captureAppearance(Option.getOrElse(decodeSharedPresentation(globalThis.piCodePreviewsSharedPresentation), () => codePreviewSettings));
 }
 
 export function setCodePreviewSettings(next: CodePreviewSettings): void {

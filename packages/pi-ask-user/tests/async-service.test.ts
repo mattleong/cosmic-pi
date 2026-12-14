@@ -86,6 +86,22 @@ it.effect("waits only for mounting, admits independent work, and retains automat
   }),
 );
 
+it.effect("observer defects cannot strand answer waiters or block later questionnaires", () =>
+  Effect.gen(function* () {
+    const service = yield* acquireService(immediateHost, undefined, undefined, {
+      ...noQuestionnaireActivity,
+      admitted: () => {
+        throw new Error("activity unavailable");
+      },
+      settled: () => Effect.die("activity unavailable"),
+    });
+    for (const item of [request, keyedRequest(2)]) {
+      const { requestId } = yield* service.startAsync(item);
+      expect((yield* control(service, "await", requestId))?.outcome).toEqual(outcome);
+    }
+  }),
+);
+
 it.effect("an await owns answer delivery; status never consumes it", () =>
   Effect.gen(function* () {
     const { f, service, receipt } = yield* startMounted();

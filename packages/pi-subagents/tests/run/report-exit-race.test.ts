@@ -29,7 +29,7 @@ const settlementFixture = (phase: "issuing" | "running", archiveReport?: ReportA
     const record = yield* context.newRecord({
       view: view({ state: phase === "issuing" ? "starting" : "running" }),
       process: yield* backendHandleFixture(),
-      assignment: { ...runningAssignment(1), phase },
+      assignment: phase === "running" ? runningAssignment(1) : { epoch: 1, attemptToken: "current", phase, evidence: "pending" },
     });
     const completionGate = yield* Semaphore.make(1);
     const delivery = yield* notificationDelivery({
@@ -104,7 +104,7 @@ describe("report ownership at assignment activation", () => {
             Effect.andThen(Effect.sync(() => void (steps.noticesFinished = true))),
           ),
         });
-        record.assignment.startedObserved = operation === "uncertain-resume";
+        if (operation === "uncertain-resume") yield* testSettlement(context).runStartedFromBackend(record, 1);
         // The caller that commits the completion pauses once it releases the lock, so the test
         // can interrupt it while the work it handed over is still running.
         const committed = yield* Deferred.make<void>();
@@ -143,7 +143,7 @@ describe("report ownership at assignment activation", () => {
         });
         // The child settled before its start was confirmed, so the settlement is held.
         yield* settlement.runSettledFromBackend(record, 1, { stopReason: "stop", text: REPORT });
-        expect(record.view.state).toBe("starting");
+        expect(record.view.state).toBe(operation === "uncertain-resume" ? "running" : "starting");
         const confirmation =
           operation === "uncertain-resume"
             ? assignments.retainUncertainAssignment(record, record.assignment.attemptToken, "Resume outcome remains uncertain.")
@@ -198,7 +198,15 @@ describe("report ownership at assignment activation", () => {
               return settlement.runStartedFromBackend(record, 1).pipe(Effect.forkIn(context.ownerScope), Effect.andThen(Deferred.await(gate.entered)));
             }),
           ),
-        startPrompt: () => Effect.fail(SubagentProcessError.make({ operation: "start", code: "prompt_outcome_uncertain", message: "Prompt response lost." })),
+        startPrompt: () =>
+          Effect.fail(
+            SubagentProcessError.make({
+              operation: "start",
+              delivery: { status: "uncertain", stage: "command" },
+              code: "renamed_prompt",
+              message: "Prompt response lost.",
+            }),
+          ),
         replayAssignmentActivation: settlement.replayAssignmentActivation,
       });
       const submitting = yield* assignments.submitPrompt(record, "Task", "start", record.assignment.attemptToken).pipe(Effect.forkScoped);

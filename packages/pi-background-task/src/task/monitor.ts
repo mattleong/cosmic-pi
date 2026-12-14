@@ -12,7 +12,7 @@ import { utf8ByteLength } from "pi-cosmic-core/text";
 import type { LocalProcessContract, LocalProcessError, LocalProcessRequest, LocalProcessOutput } from "../boundary/local-process.ts";
 import type * as Tasks from "./model.ts";
 import * as Registry from "./registry.ts";
-import { runtimeClosed } from "./errors.ts";
+import { BackgroundSpawnError, BackgroundTerminationError, runtimeClosed } from "./errors.ts";
 
 interface MonitorOwner {
   readonly processes: LocalProcessContract;
@@ -60,6 +60,7 @@ export function taskMonitor({ processes, withLock, logBufferBytes, enforceBudget
   return Effect.fn("BackgroundTaskService.monitor")(
     function* (record: Registry.TaskRecord, launch: LocalProcessRequest, timeoutSeconds: number | undefined) {
       const handle = yield* processes.spawn(launch);
+      record.processEvidence = "acquired";
       const stopRequested = yield* update(() => {
         const stopping = record.snapshot.state === "stopping";
         record.snapshot = { ...record.snapshot, state: stopping ? "stopping" : "running", pid: handle.pid };
@@ -80,6 +81,7 @@ export function taskMonitor({ processes, withLock, logBufferBytes, enforceBudget
         yield* Effect.sleep(Duration.seconds(timeoutSeconds)).pipe(Effect.andThen(timeout(record.snapshot.id)), Effect.forkScoped({ startImmediately: true }));
       }
       const exit = yield* handle.awaitExit;
+      record.processEvidence = exit;
       const drain = Fiber.await(outputFiber).pipe(Effect.timeoutOption("1 second"));
       if (Option.isNone(yield* drain)) {
         // A process outside the task's group can hold its pipes open. Output the reader hasn't
@@ -100,16 +102,49 @@ export function taskMonitor({ processes, withLock, logBufferBytes, enforceBudget
     Effect.scoped,
     (effect, record) =>
       effect.pipe(
-        Effect.catch((spawnError: LocalProcessError) =>
+        // Scope release attempts force cleanup, but is not proof of exit. Settle every
+        // monitor failure under the registry lock, including interruption during shutdown.
+        Effect.onError((cause: Cause.Cause<LocalProcessError>) =>
           withLock(
             Effect.gen(function* () {
-              Deferred.doneUnsafe(record.handleReady, Effect.fail(spawnError));
+              if (Deferred.isDoneUnsafe(record.completion)) return;
+              const evidence = record.processEvidence;
+              if (evidence === "acquired") {
+                const failure = BackgroundTerminationError.make({
+                  id: record.snapshot.id,
+                  message: "Background task monitoring stopped. Process cleanup is unconfirmed.",
+                });
+                record.monitorFailure = failure;
+                record.snapshot = { ...record.snapshot, state: "stopping", error: "Task monitor stopped unexpectedly." };
+                Deferred.doneUnsafe(record.handleReady, Effect.fail(failure));
+                Deferred.doneUnsafe(record.completion, Effect.fail(failure));
+                Registry.wakeTaskRecord(record);
+                publish();
+                return;
+              }
               const endedAt = yield* Clock.currentTimeMillis;
-              settle(record, { ...record.snapshot, state: "failed", endedAt, error: spawnError.message });
+              if (evidence !== "acquiring") {
+                // A defect draining or summarizing logs cannot erase an observed exit or
+                // change a user stop into a failure notification.
+                settle(record, {
+                  ...record.snapshot,
+                  ...evidence,
+                  ...Registry.logFields(record.logs),
+                  state: record.terminalOutcome ?? "failed",
+                  endedAt,
+                  error: "Background task monitoring failed after exit.",
+                });
+                return;
+              }
+              const problem = Cause.hasInterruptsOnly(cause)
+                ? runtimeClosed()
+                : Option.getOrElse(Cause.findErrorOption(cause), () => BackgroundSpawnError.make({ message: "Background task monitoring failed." }));
+              Deferred.doneUnsafe(record.handleReady, Effect.fail(problem));
+              settle(record, { ...record.snapshot, state: "failed", endedAt, error: problem.message, ...Registry.logFields(record.logs) });
             }),
           ),
         ),
-        Effect.onInterrupt(() => Deferred.fail(record.handleReady, runtimeClosed())),
+        Effect.ignoreCause,
       ),
   );
 }

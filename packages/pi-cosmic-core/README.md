@@ -88,7 +88,7 @@ no generated build.
 | `host-session`, `host-command`, `host-wake`, `host-transcript`, `host-agent-messages`, `host-message-origin`                          | Host callbacks, commands, delivery, message origins, and transcripts    |
 | `session-capability`, `settings-completion`, `settings-dispatch`                                                                      | Capability exchange and settings routing                                |
 | `runtime`                                                                                                                             | Managed runtime creation, abort forwarding, and quiet host logging      |
-| `runtime/pi-api`, `runtime/session-runtime`, `runtime/host-bootstrap`                                                                 | Pi API service, session authority, and best-effort startup              |
+| `runtime/pi-api`, `runtime/session-runtime`, `runtime/host-bootstrap`                                                                 | Opt-in Pi API service, session authority, and best-effort startup       |
 | `runtime-values`, `projection`                                                                                                        | Runtime type descriptions and immutable snapshots                       |
 | `coordination/listeners`, `coordination/refresh-coordinator`, `coordination/subscription-refresh`, `coordination/synchronous-ingress` | Publication and refresh coordination                                    |
 | `config/tolerant-fields`, `config/document-ops`, `config/scoped-config-store`                                                         | Configuration decoding and persistence                                  |
@@ -96,6 +96,7 @@ no generated build.
 | `platform/json-document`, `platform/safe-file`, `platform/private-file`, `platform/paths`, `platform/agent-directory`                 | Individual file and path capabilities                                   |
 | `platform/node`                                                                                                                       | `nodePlatformLayer`: the file platform plus HTTP                        |
 | `http/headers`, `platform/json-http`, `platform/streaming-http`, `platform/errors`                                                    | HTTP helpers, clients, and typed platform errors                        |
+| `platform/process-diagnostics`                                                                                                        | Shared process failure facts and diagnostics                            |
 | `platform/process`, `platform/process-tree`, `platform/process-group-exit-guard`, `platform/process-start`                            | Explicit process execution, cleanup, and identity                       |
 | `platform/cross-process-lock`, `platform/bounded-ndjson-rpc`                                                                          | Same-host locking and bounded RPC framing                               |
 | `platform/native-clock`, `platform/native-crypto`, `platform/node-builtins`                                                           | Native synchronous boundaries                                           |

@@ -8,7 +8,8 @@ import { argumentLines } from "../preview/expanded-section";
 import { hostValue, type HostValue } from "../shared/untrusted-value";
 import { getFallbackResultText } from "./data/results";
 import type { ToolCallBackgroundMode, ToolCallCollapsedStyle } from "../config/schema";
-import { codePreviewSettings } from "../config/state";
+import { bindRenderPolicy } from "../preview/presentation-policy";
+import { sharedPresentation, type SharedPresentation } from "../config/state";
 import { createCodePreviewToolShell } from "../preview/tool-shell";
 import { escapeControlChars } from "../shared/terminal-text";
 import type { CompactAnimationScheduler, CompactSummaryProvider } from "./compact-summary";
@@ -16,6 +17,8 @@ import type { CodePreviewRenderers, RenderCall, RenderResult, ToolRenderContext 
 import { nonEmptyText } from "../shared/helpers";
 
 export interface CodePreviewShellOptions<TArgs = unknown, TDetails = unknown, TState = unknown> {
+  appearance?: SharedPresentation;
+  historical?: boolean;
   mode?: ToolCallBackgroundMode;
 
   collapsedStyle?: ToolCallCollapsedStyle;
@@ -45,7 +48,7 @@ export function withCodePreviewShell<
   TState extends object,
   TTool extends ToolDefinition<TParams, TDetails, TState>,
 >(tool: ToolDefinition<TParams, TDetails, TState> & TTool, options: CodePreviewShellOptions<ToolArgs<TParams>, TDetails, TState> = {}): TTool {
-  const renderers = withCodePreviewRenderers<ToolArgs<TParams>, TDetails, TState>(tool, tool, options);
+  const renderers = withCodePreviewRenderers<ToolArgs<TParams>, TDetails, TState>({ name: tool.name, label: tool.label }, tool, options);
   return renderers === tool ? tool : { ...tool, ...renderers };
 }
 
@@ -54,24 +57,24 @@ export function withCodePreviewRenderers<TArgs, TDetails, TState extends object>
   renderers: CodePreviewRenderers<TArgs, TDetails, TState>,
   options: CodePreviewShellOptions<TArgs, TDetails, TState> = {},
 ): CodePreviewRenderers<TArgs, TDetails, TState> {
-  if (
-    (options.preserveSelfShell ?? true) &&
-    renderers.renderShell === "self" &&
-    (options.collapsedStyle ?? codePreviewSettings.toolCallCollapsedStyle) !== "compact"
-  )
+  const appearance = options.appearance ?? sharedPresentation();
+  if ((options.preserveSelfShell ?? true) && renderers.renderShell === "self" && (options.collapsedStyle ?? appearance.toolCallCollapsedStyle) !== "compact")
     return renderers;
+  const historical = options.historical === true;
+  const policy = bindRenderPolicy({ appearance, historical });
   const shell = createCodePreviewToolShell<TArgs, TDetails, TState>(
-    options.mode,
+    options.mode ?? appearance.toolCallBackground,
     {
-      name: nonEmptyText(options.displayName) ?? toolTitle(identity.name),
+      name: nonEmptyText(options.displayName) ?? toolTitle(identity.name, undefined, appearance.pathIcons),
+      timingEnabled: appearance.toolCallTiming,
       previewTitle: nonEmptyText(identity.label) ?? nonEmptyText(options.displayName),
       animateProgress: options.animateProgress,
       showShortTiming: options.showShortTiming,
-      scheduleAnimation: options.scheduleAnimation,
+      scheduleAnimation: historical ? undefined : options.scheduleAnimation,
       compactSummary: options.compactSummary ?? (() => undefined),
     },
     options.selfShell,
-    options.collapsedStyle,
+    options.collapsedStyle ?? appearance.toolCallCollapsedStyle,
   );
   const renderCall: RenderCall<TArgs, TState> =
     renderers.renderCall ?? ((args, theme, context) => renderFallbackToolCall(identity, theme, context.expanded ? hostValue(args) : undefined));
@@ -80,18 +83,39 @@ export function withCodePreviewRenderers<TArgs, TDetails, TState extends object>
   return {
     renderShell: shell.renderShell,
     renderCall(args, theme, context) {
-      const call = (render: RenderCall<TArgs, TState>) => (current: ToolRenderContext<TState, TArgs>) => render(args, theme, current);
-      return shell.renderCall(context, theme, call(renderCall), expandedCall && call(expandedCall));
+      const call = callBody<TArgs, TState>(args, theme);
+      return policy.draw(() =>
+        shell.renderCall({ ...context, lastComponent: policy.original(context.lastComponent) }, theme, call(renderCall), expandedCall && call(expandedCall)),
+      );
     },
     renderResult(result, resultOptions, theme, context) {
-      const call = (render: RenderResult<TArgs, TDetails, TState>) => (current: ToolRenderContext<TState, TArgs>) =>
-        // Renderers read expansion from their options, so a body the shell draws collapsed for
-        // an expanded row must say so there too.
-        render(result, current.expanded === resultOptions.expanded ? resultOptions : { ...resultOptions, expanded: current.expanded }, theme, current);
-      return shell.renderResult(context, theme, call(renderResult), result, expandedResult && call(expandedResult));
+      const call = resultBody<TArgs, TDetails, TState>(result, resultOptions, theme);
+      return policy.draw(() =>
+        shell.renderResult(
+          { ...context, lastComponent: policy.original(context.lastComponent) },
+          theme,
+          call(renderResult),
+          result,
+          expandedResult && call(expandedResult),
+        ),
+      );
     },
   };
 }
+
+// Keep the body closures outside the adapter's scope: a retained slot must never keep the host
+// context and its chain of previous components alive.
+const callBody =
+  <TArgs, TState>(args: TArgs, theme: Theme) =>
+  (render: RenderCall<TArgs, TState>) =>
+  (current: ToolRenderContext<TState, TArgs>) =>
+    render(args, theme, current);
+const resultBody =
+  <TArgs, TDetails, TState>(result: AgentToolResult<TDetails>, resultOptions: ToolRenderResultOptions, theme: Theme) =>
+  (render: RenderResult<TArgs, TDetails, TState>) =>
+  (current: ToolRenderContext<TState, TArgs>) =>
+    // A collapsed probe of an expanded row needs collapsed options too.
+    render(result, current.expanded === resultOptions.expanded ? resultOptions : { ...resultOptions, expanded: current.expanded }, theme, current);
 
 function renderFallbackToolCall(tool: { readonly name: string; readonly label?: string }, theme: Theme, expandedArgs: HostValue | undefined): Component {
   return argumentLines(theme, fallbackArguments(expandedArgs), "muted", [theme.fg("toolTitle", theme.bold(nonEmptyText(tool.label) ?? tool.name))]);

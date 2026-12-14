@@ -14,7 +14,15 @@ import * as Str from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import { extensionApiFixture, extensionContextFixture, modelFixture, yieldUntil } from "pi-cosmic-core/testing";
 import type { BackendDriver, BackendEvent, BackendHandle } from "../../src/backend/model.ts";
-import { InvalidSubagentRequestError, SubagentProcessError } from "../../src/run/errors.ts";
+import {
+  candidateRejected,
+  withGuidance,
+  InvalidSubagentRequestError,
+  processError,
+  type SubagentProcessError,
+  uncertainDelivery,
+  unconfirmedCleanup,
+} from "../../src/run/errors.ts";
 import type { SubagentProfileServiceContract } from "../../src/profiles/service.ts";
 import { SubagentService, type SubagentServiceContract } from "../../src/run/service.ts";
 import { createSubagentCompactSummary } from "../../src/tools/compact-summary.ts";
@@ -107,7 +115,7 @@ const hostBackends = (
 
 /** A driver whose initialization fails with a code for some models, and whose service-side preflight may fail too. Each spawn records its model. */
 const fakeDriver = (
-  options: { readonly initializeFailures?: Readonly<Record<string, string>>; readonly preflightFailures?: Readonly<Record<string, string>> } = {},
+  options: { readonly initializeFailures?: Readonly<Record<string, SubagentProcessError>>; readonly preflightFailures?: Readonly<Record<string, string>> } = {},
 ) => {
   const spawns: string[] = [];
   const driver: BackendDriver = {
@@ -125,9 +133,7 @@ const fakeDriver = (
             events,
             awaitExit: Effect.never,
             controls: {
-              initialize: failure
-                ? Effect.fail(SubagentProcessError.make({ operation: "initialize", code: failure, message: `Fixture failed to start ${launch.model}.` }))
-                : Effect.succeed({ model: launch.model, effort: launch.effort, sessionId: "fixture-session" }),
+              initialize: failure ? Effect.fail(failure) : Effect.succeed({ model: launch.model, effort: launch.effort, sessionId: "fixture-session" }),
               start: () => Effect.void,
               steer: () => Effect.void,
               interrupt: Effect.void,
@@ -313,14 +319,35 @@ describe("model override continuation", () => {
 });
 
 describe("startup failure scope", () => {
-  it.effect("never moves past an attempt whose outcome is uncertain", () => {
-    const fixture = fakeDriver({ initializeFailures: { [LUNA]: "initialize_outcome_uncertain" } });
+  for (const evidence of [uncertainDelivery("command"), unconfirmedCleanup])
+    it.effect(`blocks fallback on ${"delivery" in evidence ? "uncertain delivery" : "unconfirmed cleanup"} even for an otherwise retryable code`, () => {
+      const fixture = fakeDriver({
+        initializeFailures: { [LUNA]: processError("initialize", "pi_model_mismatch", "Retryable-looking diagnostic.", { ...candidateRejected, ...evidence }) },
+      });
+      const { layer } = driverServiceFixture(fixture.driver, { notify: acknowledgeCompletions });
+      return withService(layer, function* (service) {
+        const result = yield* start(service, routeProfiles([LUNA, NOVA]), [{ profile: "reviewer" as const, task: "Map the auth flow" }]);
+        expect(result.structuredContent).toMatchObject({ outcome: "failed" });
+        expect(fixture.spawns).toEqual([LUNA]);
+        expect(decodeStartDetails(result.details).startFailures?.[0]).toMatchObject({ code: "pi_model_mismatch", unconfirmed: true });
+      });
+    });
+
+  it.effect("keeps the agent procedure out of the user copy after a second candidate fails", () => {
+    const fixture = fakeDriver({
+      initializeFailures: {
+        [LUNA]: processError("initialize", "new_code", "Unavailable.", candidateRejected),
+        [NOVA]: processError("initialize", "pi_model_mismatch", withGuidance("Refused.", "AGENT_ONLY_INSTRUCTION")),
+      },
+    });
     const { layer } = driverServiceFixture(fixture.driver, { notify: acknowledgeCompletions });
     return withService(layer, function* (service) {
-      const result = yield* start(service, routeProfiles([LUNA, NOVA]), [{ profile: "reviewer" as const, task: "Map the auth flow" }]);
-      expect(result.structuredContent).toMatchObject({ outcome: "failed" });
-      expect(fixture.spawns).toEqual([LUNA]);
-      expect(decodeStartDetails(result.details).startFailures?.[0]).toMatchObject({ code: "initialize_outcome_uncertain" });
+      const result = yield* start(service, routeProfiles([LUNA, NOVA, REPORTED]), [{ profile: "reviewer" as const, task: "Map the auth flow" }]);
+      expect(fixture.spawns).toEqual([LUNA, NOVA]);
+      expect(JSON.stringify(result.structuredContent)).toContain("AGENT_ONLY_INSTRUCTION");
+      expect(decodeStartDetails(result.details).startFailures?.[0]?.message).not.toContain("AGENT_ONLY_INSTRUCTION");
+      const [run] = yield* runViews(service);
+      expect(run?.userError).not.toContain("AGENT_ONLY_INSTRUCTION");
     });
   });
 
@@ -358,7 +385,10 @@ describe("readiness probes between candidates", () => {
   });
 
   it.effect("skips a later candidate whose service preflight fails", () => {
-    const fixture = fakeDriver({ initializeFailures: { [LUNA]: "pi_model_mismatch" }, preflightFailures: { [NOVA]: "node_executable_missing" } });
+    const fixture = fakeDriver({
+      initializeFailures: { [LUNA]: processError("initialize", "new_code", "Fixture failed to start.", candidateRejected) },
+      preflightFailures: { [NOVA]: "node_executable_missing" },
+    });
     const { layer } = driverServiceFixture(fixture.driver, { notify: acknowledgeCompletions });
     return withService(layer, function* (service) {
       const result = yield* start(

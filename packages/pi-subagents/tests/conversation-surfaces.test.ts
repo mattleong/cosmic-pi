@@ -13,7 +13,8 @@ import { AGENT_MESSAGE_TYPE, agentMessageDetails } from "../src/messaging/host.t
 import { hostNotifier } from "../src/completions/host.ts";
 import { agentMessageContent, MAIN_AGENT_ID, runListEntry, runSender, startingTargetRefusal, type AgentReadout } from "../src/messaging/policy.ts";
 import { SubagentService } from "../src/run/service.ts";
-import { codedFailure, isSubagentError } from "../src/run/errors.ts";
+import { codedFailure } from "../src/tools/coded-failure.ts";
+import { isSubagentError } from "../src/run/errors.ts";
 import { scriptedWriterAdmissionError } from "../src/run/launch-records.ts";
 import { settledFailureMessage } from "../src/run/settlement-outcome.ts";
 import { mapWorkspaceError, workspaceBusyError } from "../src/run/workspace-binding.ts";
@@ -181,8 +182,7 @@ describe("collapsed compact messages", () => {
   });
 });
 
-const toolNamed = (name: string) =>
-  captureSubagentTools(subagentServiceDouble({}), { environment: { cwd: "/project", projectTrusted: false }, startUiTicker: () => () => undefined }).get(name)!;
+const toolNamed = (name: string) => captureSubagentTools(subagentServiceDouble({}), { environment: { cwd: "/project", projectTrusted: false } }).get(name)!;
 
 const readout = (run: SubagentRunView, text: string): AgentReadout => ({
   kind: "run",

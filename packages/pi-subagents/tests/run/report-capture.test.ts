@@ -14,7 +14,7 @@ describe("report capture", () => {
     Effect.gen(function* () {
       const context = yield* makeRunContext();
       const settlement = testSettlement(context);
-      const record = yield* context.newRecord({ view: view({ state: "paused" }), assignment: runningAssignment(1), pausedAssignmentEpoch: 1 });
+      const record = yield* context.newRecord({ view: view({ state: "paused" }), assignment: { epoch: 1, attemptToken: "current", phase: "paused" } });
       const handleEvent = backendEventHandler({
         settlement,
         allocateQuestionId: () => "question-test",

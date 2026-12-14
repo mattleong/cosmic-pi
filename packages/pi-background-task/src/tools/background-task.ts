@@ -21,7 +21,7 @@ import { sanitizeTerminalLine, stripTerminalControls as sanitizeTerminalText } f
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { toPiToolOutputSchema } from "pi-cosmic-core/schema/tool-output";
 import { composeToolComponent, renderToolHeader, toolRunningLine } from "pi-cosmic-ui/tool";
-import { formatSettingValue } from "../config/options.ts";
+import { formatSettingValue } from "../settings/descriptors.ts";
 import { type BackgroundTaskService } from "../task/service.ts";
 import {
   backgroundTaskActionLabel,

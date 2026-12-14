@@ -78,6 +78,7 @@
     "./coordination/synchronous-ingress": "./src/coordination/synchronous-ingress.ts",
     "./platform/streaming-http": "./src/platform/streaming-http.ts",
     "./platform/node": "./src/platform/node.ts",
+    "./platform/process-diagnostics": "./src/platform/process-diagnostics.ts",
     "./platform/process": "./src/platform/process.ts",
     "./platform/process-tree": "./src/platform/process-tree.ts",
     "./platform/process-group-exit-guard": "./src/platform/process-group-exit-guard.ts",

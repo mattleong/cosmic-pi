@@ -4,12 +4,14 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { type ChildProcessHandle, type ChildProcessContract, type ChildWireEvent } from "../boundary/child-process.ts";
 import {
+  candidateRejected,
   invalidRequest,
   isOutcomeUncertain,
+  uncertainDelivery,
+  type FailureEvidence,
   processError,
   type InvalidSubagentRequestError,
   SubagentProcessError,
@@ -82,7 +84,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
       // The remedy follows the first line, which alone becomes the short failure summary.
       const summary = `${exited} ${sanitizeStreamDiagnostic(missingModel, 512)}.\n${CHILD_EXTENSIONS_REMEDY}`;
       const diagnostic = `${summary}\n${sanitizeStreamDiagnostic(stderr, MAX_ERROR_CHARS - summary.length - 1)}`;
-      return { ...toBackendExit(exit), diagnostic, failure: processError("run", "pi_model_not_found", diagnostic) };
+      return { ...toBackendExit(exit), diagnostic, failure: processError("run", "pi_model_not_found", diagnostic, candidateRejected) };
     }),
     Effect.tapError((error) => Effect.sync(() => cancelPending(error))),
   );
@@ -247,6 +249,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
                 "Subagent returned an unreadable guidance disposition; the guidance may already have applied.",
                 "Inspect the run with agent_read before retrying.",
               ),
+              uncertainDelivery("command"),
             )
           : processError(
               "start",
@@ -255,6 +258,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
                 "Subagent did not confirm task admission.\nThe task may already have started",
                 "inspect the run with agent_read before retrying.",
               ),
+              uncertainDelivery("command"),
             ),
       ),
     );
@@ -275,8 +279,17 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
     return undefined;
   });
 
-  const acknowledgeInput = (prefix: string, label: string, code: string, consequence: string, control: (id: string) => Protocol.LocalPiParentControl) =>
-    ipcAck(prefix, control, () => processError(`await ${label} acknowledgment from`, code, `Subagent did not acknowledge the ${label}; ${consequence}.`));
+  const acknowledgeInput = (
+    prefix: string,
+    label: string,
+    code: string,
+    consequence: string,
+    evidence: FailureEvidence,
+    control: (id: string) => Protocol.LocalPiParentControl,
+  ) =>
+    ipcAck(prefix, control, () =>
+      processError(`await ${label} acknowledgment from`, code, `Subagent did not acknowledge the ${label}; ${consequence}.`, evidence),
+    );
 
   const controls = {
     initialize: Effect.gen(function* () {
@@ -309,7 +322,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
       yield* prompt(message, "start").pipe(
         Effect.tapError((error) =>
           Effect.sync(() => {
-            const uncertain = Predicate.isTagged(error, "SubagentProcessError") && isOutcomeUncertain(error);
+            const uncertain = isOutcomeUncertain(error);
             if (!uncertain && assignmentEpoch === nextAssignmentEpoch) {
               assignmentEpoch = previousAssignmentEpoch;
               latestTerminal = previousTerminal;
@@ -326,6 +339,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
           "turn-input barrier",
           "turn_input_barrier_unconfirmed",
           "queue clearing and abort were not sent",
+          {},
           (requestId) => ({ channel: "pi-subagents", type: "turn_input_barrier", requestId }),
         );
         // The queue can be confirmed empty even when abort later fails or times out.
@@ -337,7 +351,7 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
     ),
     reply: (requestId: string, message: string) =>
       withTurnControl(
-        acknowledgeInput("parent-reply", "parent reply", "reply_outcome_uncertain", "it may already have applied", (ackId) => ({
+        acknowledgeInput("parent-reply", "parent reply", "reply_outcome_uncertain", "it may already have applied", uncertainDelivery("reply"), (ackId) => ({
           channel: "pi-subagents",
           type: "parent_reply",
           requestId,
@@ -350,14 +364,14 @@ const makeLocalPiHandle = Effect.fn("LocalPiBackend.makeHandle")(function* (chil
     isSettlementCurrent: (event: BackendEvent) => event === offeredSettlement?.deref(),
     deliverNotification: (message: string, key: string, details?: Schema.Json) =>
       withTurnControl(
-        acknowledgeInput("notification", "descendant notification", "transport_outcome_uncertain", "it may already be queued", (requestId) => ({
-          channel: "pi-subagents",
-          type: "proxy_notification",
-          requestId,
-          key,
-          message,
-          ...(details !== undefined && { details }),
-        })),
+        acknowledgeInput(
+          "notification",
+          "descendant notification",
+          "transport_outcome_uncertain",
+          "it may already be queued",
+          uncertainDelivery("transport"),
+          (requestId) => ({ channel: "pi-subagents", type: "proxy_notification", requestId, key, message, ...(details !== undefined && { details }) }),
+        ),
       ),
   };
 

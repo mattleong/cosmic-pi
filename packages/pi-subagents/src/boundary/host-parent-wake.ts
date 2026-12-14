@@ -8,7 +8,7 @@ import { isActiveRunState, SUBAGENT_ROOT_RUN_ID } from "../run/model.ts";
 import { AGENT_MESSAGE_TYPE } from "../messaging/host.ts";
 import { canAskUser, COMPLETION_MESSAGE_TYPE, QUESTION_MESSAGE_TYPE } from "../completions/host.ts";
 import { userDecisionStep } from "../completions/notices.ts";
-import { displayName } from "../ui/notice-details.ts";
+import { displayName } from "../messaging/notice-details.ts";
 
 export const QUESTION_REMINDER_MESSAGE_TYPE = "pi-subagents-question-reminder";
 export const WAKE_MESSAGE_TYPE = "pi-subagents-wake";

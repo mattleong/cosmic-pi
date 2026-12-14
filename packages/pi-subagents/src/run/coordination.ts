@@ -5,8 +5,7 @@ import { isActiveRunState } from "./model.ts";
 import { countLabel } from "pi-cosmic-core/display";
 import * as Str from "effect/String";
 import { safeTextPrefix } from "pi-cosmic-core/text";
-import { MAX_NOTICE_PEERS, noticeFact, noticeName, type PeerNoticeDetails } from "../ui/notice-details.ts";
-import { runStateLabel } from "../ui/run-state.ts";
+import { MAX_NOTICE_PEERS, noticeFact, noticeName, type PeerNoticeDetails } from "../messaging/notice-details.ts";
 
 const isSharedCheckoutWriter = (record: RunRecord): boolean => record.view.writeIntent === "writer" && record.view.workspaceId === undefined;
 
@@ -91,7 +90,7 @@ const peerNoticeDetails = (self: RunRecord, peers: ReadonlyArray<RunRecord>): Pe
     id: record.view.id,
     name: noticeName(record.launch.name),
     ownership: ownershipLabel(record),
-    state: runStateLabel(record.view.state),
+    state: record.view.state,
     ...(Str.trim(record.view.task) && { task: noticeFact(safeTextPrefix(record.view.task, 160)) }),
   })),
   total: peers.length,

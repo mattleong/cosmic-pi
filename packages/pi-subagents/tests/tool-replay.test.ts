@@ -1,5 +1,6 @@
 import { nodeTemporaryRoot } from "pi-cosmic-core/platform/node-builtins";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
+import { lookupToolRenderers } from "pi-tool-presentation";
 import { applyPresentationSettings, createToolPresentationHarness, type ToolPresentationHarness } from "pi-tool-presentation/testing";
 import * as Effect from "effect/Effect";
 import { deferredPromise, recordingExtensionHost, type DefaultedEventName, type ExtensionEventNamed } from "pi-cosmic-core/testing";
@@ -112,6 +113,8 @@ describe("subagent tool history replay", () => {
     yield* app.emit("session_tree");
     for (const { sample, row } of [...drawn, ...lazy]) {
       expect(app.registeredFrames(sample)).not.toEqual(first.get(sample));
+      const current = lookupToolRenderers(app.host.pi.events, sample.name);
+      expect(frames(createToolPresentationHarness(current!), sample)).toEqual(app.registeredFrames(sample));
       expect(frames(row, sample)).toEqual(first.get(sample));
       expect(app.host.resolve(sample.name)?.renderCall).toBe(app.host.tools.get(sample.name)?.renderCall);
     }
@@ -119,6 +122,7 @@ describe("subagent tool history replay", () => {
     yield* app.emit("session_shutdown", { type: "session_shutdown", reason: "reload" });
     for (const { sample, row } of drawn) expect(frames(row, sample)).toEqual(first.get(sample));
     for (const { sample, row } of retired) {
+      expect(lookupToolRenderers(app.host.pi.events, sample.name)).toBeUndefined();
       const raw = frames(row, sample);
       expect(raw).toEqual(drawn.find((entry) => entry.sample === sample)?.cold);
       expectEvidence(raw, sample);

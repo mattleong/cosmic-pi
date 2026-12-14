@@ -27,7 +27,6 @@ function registered(panel = false, runtime: Partial<SubagentToolRuntime> = {}) {
     registerSubagentTools(pi, {
       environment: { cwd: "/project", projectTrusted: false },
       run: () => Promise.reject(new Error("render-only fixture")),
-      startUiTicker: () => () => undefined,
       toolPresentation: { beginStart: () => () => undefined, beginAwait: () => () => undefined, isLiveHierarchyAvailable: () => panel },
       ...runtime,
     }),
@@ -141,7 +140,12 @@ it("preserves host-flagged uncertainty and exact input through compact expansion
     action: "interrupt",
     runs: [],
     actionFailures: [
-      { id: "exact-unique-target-input", code: "interrupt_outcome_uncertain", message: "The pause request may already have applied. Do not resend." },
+      {
+        id: "exact-unique-target-input",
+        code: "interrupt_outcome_uncertain",
+        unconfirmed: true,
+        message: "The pause request may already have applied. Do not resend.",
+      },
     ],
   });
   const result = { content: [{ type: "text" as const, text: "full output beyond bounded projection; middleware evidence" }], details };
@@ -170,6 +174,20 @@ it("animates with the registering owner and releases the ticker on settlement", 
   });
   expect(report?.scheduled).toBeGreaterThan(0);
   expect(report).toMatchObject({ invalidated: true, stops: 1 });
+});
+
+it("uses the session scheduler for an expanded partial await even when timing is off", () => {
+  const scheduler = animationSchedulerProbe();
+  const tool = registered(false, { scheduleAnimation: scheduler.schedule }).find((entry) => entry.name === "agent_await")!;
+  const row = createToolPresentationHarness(tool);
+  const args = { runIds: ["agent-1"] };
+  const output = { content: [], details: undefined };
+  row.call(args, { executionStarted: true, isPartial: true, expanded: true });
+  row.result(output, { isPartial: true, expanded: true });
+  row.render();
+  expect(scheduler.scheduled).toBe(1);
+  row.result(output, { isPartial: false });
+  expect(scheduler.stops).toBe(1);
 });
 
 it("shows every call argument once a call is expanded", () => {

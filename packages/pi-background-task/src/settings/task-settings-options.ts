@@ -1,7 +1,7 @@
 import * as Arr from "effect/Array";
 import { settingsCommandMetadata } from "pi-cosmic-core/settings-completion";
 import { isInheritedSettingValue } from "pi-cosmic-ui/manager/settings-surface";
-import { BACKGROUND_TASK_SETTINGS, formatSettingValue, type BackgroundTaskSetting } from "../config/options.ts";
+import { BACKGROUND_TASK_SETTINGS, formatSettingValue, type BackgroundTaskSetting } from "./descriptors.ts";
 import type { BackgroundTaskConfig } from "../config/schema.ts";
 
 export const SCOPES = [

@@ -13,7 +13,8 @@ import { SubagentProcessError } from "../../src/run/errors.ts";
 import type { StartSubagentRequest } from "../../src/run/model.ts";
 import { MAX_NAME_CHARS } from "../../src/run/state.ts";
 import { executeSubagentActionEffect } from "../../src/tools/execute.ts";
-import { decodeSubagentProxyResult, encodeSubagentProxyPayload } from "../../src/tools/proxy-protocol.ts";
+import { decodeSubagentProxyResult } from "../../src/tools/proxy-protocol.ts";
+import { encodeSubagentProxyPayload } from "../../src/backend/proxy-payload.ts";
 import { decodeSubagentContract } from "../../src/tools/contract-schema.ts";
 import { subagentServiceDouble } from "./fixtures/subagent-service-double.ts";
 import {

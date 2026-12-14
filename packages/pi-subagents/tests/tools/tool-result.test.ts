@@ -20,7 +20,7 @@ import {
 import { expect } from "vitest";
 import { effectTest, step } from "../support/effect-test.ts";
 import { registerSubagentErrorReceipts } from "../../src/boundary/host-tool-result.ts";
-import { invalidRequest, InvalidSubagentRequestError, withGuidanceClause } from "../../src/run/errors.ts";
+import { invalidRequest, unconfirmedCleanup, uncertainDelivery, withGuidanceClause } from "../../src/run/errors.ts";
 import { workspaceBusyError } from "../../src/run/workspace-binding.ts";
 import { compactToolDetails } from "../../src/tools/details.ts";
 import type { SubagentToolRuntime } from "../../src/tools/execute.ts";
@@ -113,9 +113,10 @@ const event = (response: AgentToolResult<unknown>, toolName = "agent_lifecycle",
   isError: false,
   ...response,
 });
-const failure = (code = "guidance_outcome_uncertain", id = "uncertain") => ({
-  id,
-  code,
+const failure = () => ({
+  id: "uncertain",
+  unconfirmed: true as const,
+  code: "guidance_outcome_uncertain",
   message: "Input may already have been sent. Do not resend this guidance.",
 });
 const failed = () => ({
@@ -189,7 +190,7 @@ effectTest("marks all-failed and mixed registered executions without losing evid
       stop: (id) =>
         id === "good"
           ? Effect.succeed(view({ id, state: "stopped" }))
-          : Effect.fail(InvalidSubagentRequestError.make(failure(id === "uncertain" ? "stop_cleanup_unconfirmed" : "not_running", id))),
+          : Effect.fail(invalidRequest("not_running", "Failure.", id === "uncertain" ? unconfirmedCleanup : undefined)),
     }),
   );
   for (const ids of [["bad"], ["uncertain"], ["good", "uncertain"], ["good", "bad"], ["good"]]) {
@@ -202,6 +203,26 @@ effectTest("marks all-failed and mixed registered executions without losing evid
     expect(patched.content).toBe(patchedContent);
     expect(yield* h.result(original)).toEqual(original);
   }
+});
+
+effectTest("projects delivery and cleanup evidence independently of identical failure codes and messages", function* () {
+  const h = ownedTools(
+    subagentServiceDouble({
+      stop: (id) =>
+        Effect.fail(
+          invalidRequest(
+            "stop_cleanup_unconfirmed",
+            "The action may already have applied.",
+            id === "closed" ? undefined : id === "cleanup" ? unconfirmedCleanup : uncertainDelivery("command"),
+          ),
+        ),
+    }),
+  );
+  const response = yield* execute(h.tools.get("agent_lifecycle")!, { action: "stop", runIds: ["closed", "cleanup", "delivery"] });
+  expect(response.structuredContent).toMatchObject({
+    results: [{ failure: { disposition: "failed" } }, { failure: { disposition: "unconfirmed" } }, { failure: { disposition: "unconfirmed" } }],
+  });
+  expect(response.details).toMatchObject({ actionFailures: [{ id: "closed" }, { id: "cleanup", unconfirmed: true }, { id: "delivery", unconfirmed: true }] });
 });
 
 effectTest("gives a rejected call's error result the failure without the agent's procedure", function* () {

@@ -3,7 +3,15 @@ import * as Arr from "effect/Array";
 import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import * as Rec from "effect/Record";
-import { receivedArguments, escapeControlChars, expandedSection, expandedFields, headingCounter, headingShowedSubject } from "pi-tool-presentation";
+import {
+  captureCodePreviewPresentationPolicy,
+  receivedArguments,
+  escapeControlChars,
+  expandedSection,
+  expandedFields,
+  headingCounter,
+  headingShowedSubject,
+} from "pi-tool-presentation";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
 import { shellCommandSubject, type BuiltinCompactTool } from "../../builtin-subject";
@@ -20,7 +28,6 @@ import {
 } from "pi-tool-presentation/rendering";
 import { editOperationInputs, getEditOperations, getPathArg, numericArg, stringArg } from "../../data/args";
 import { getEditDiff, getTextContent } from "../../data/results";
-import { codePreviewSettings } from "pi-tool-presentation/settings";
 import { renderHighlightedText, shouldSkipHighlight } from "../../../syntax/render";
 import { limitReachedLine, splitListingNotice, splitShellNotice, withAgentNotes } from "./output-notice";
 import { renderGrepOutputLines } from "../../grep-render";
@@ -37,9 +44,9 @@ import { PATH_LIST_EMPTY_OUTPUT } from "../../builtin-result-detail";
 
 const plain = (value: string) => expandedLines(Str.split(escapeControlChars(value), "\n"));
 
-export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string): PreviewRenderers {
+export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string, historical = false): PreviewRenderers {
   // A retained row can first expand after its session was replaced.
-  const grepOwner = tool === "grep" ? captureCodePreviewSessionCapability() : undefined;
+  const grepOwner = tool === "grep" && !historical ? captureCodePreviewSessionCapability() : undefined;
   return {
     renderCall(args, theme, context) {
       const input = hostObject(args);
@@ -127,7 +134,7 @@ export function builtinExpandedContent(tool: BuiltinCompactTool, cwd: string): P
         // An empty listing's note is not a path, so it gets no path marker.
         body = muted(PATH_LIST_EMPTY_OUTPUT[tool]);
       } else {
-        const list = createPathListRenderer(Str.split(output, "\n"), cwd, theme, codePreviewSettings.pathIcons);
+        const list = createPathListRenderer(Str.split(output, "\n"), cwd, theme, captureCodePreviewPresentationPolicy().pathIcons);
         body = new Text(Arr.join(list.renderChunk(list.lines), "\n"), 0, 0);
       }
       // Only a preview heading needs the limit line; the compact counter states it.

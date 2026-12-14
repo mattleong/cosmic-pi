@@ -145,6 +145,26 @@ describe("SubagentService", () => {
     });
   });
 
+  it.effect("keeps confirmed cleanup after reclaim succeeds but the requesting parent disconnects", () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const fake = fakeChildLayer(Effect.void, { reclaimGate: gate });
+    const { layer } = localServiceFixture({}, fake);
+    return withService(layer, function* (service) {
+      const parent = yield* service.start(request());
+      const [first] = yield* completeHistory(service, fake, 50, "candidate", 1);
+      yield* TestClock.adjust("100 millis");
+      const starting = yield* service.start(request({ parentRunId: parent.id })).pipe(Effect.flip, Effect.forkScoped);
+      yield* yieldUntil(() => fake.reclaimedRunIds.includes(first!));
+      yield* service.stop(parent.id);
+      yield* Deferred.succeed(gate, undefined);
+      expect(yield* Fiber.join(starting)).toMatchObject({ code: "parent_run_disconnected" });
+      expect((yield* runView(service, first!)).cleanup?.disposition).toBe("confirmed");
+      expect(yield* service.resume(first!).pipe(Effect.flip)).toMatchObject({ code: "resume_state_reclaimed" });
+      yield* service.start(request());
+      expect(yield* runView(service, first!).pipe(Effect.flip)).toBeInstanceOf(SubagentNotFoundError);
+    });
+  });
+
   it.effect("concurrent evicting starts never claim the same reclaim candidate", () => {
     let gate: Deferred.Deferred<void> | undefined;
     const fake = fakeChildLayer(Effect.void, {

@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { vi } from "vitest";
@@ -12,7 +13,7 @@ import { nodeFsPromises, nodePath } from "../src/platform/node-builtins.ts";
 import { makePiSessionRuntimeSlot } from "../src/runtime/session-runtime.ts";
 import { makePiManagedRuntime, piHostFileLoggerLayer } from "../src/runtime/runtime.ts";
 import { scopedSpy, silencedConsole } from "./support/spies.ts";
-import { extensionApiFixture, temporaryDirectory } from "../testing.ts";
+import { temporaryDirectory } from "../testing.ts";
 
 const fs = nodeFsPromises;
 const logDirectory = temporaryDirectory("cosmic-host-log-");
@@ -61,7 +62,7 @@ it.live("records a bounded disposal diagnostic after a failed finalizer without 
     const secret = "sk-private-failing-finalizer";
     const layer = Layer.effectDiscard(Effect.addFinalizer(() => Effect.die(new Error(secret))));
     const slot = makePiSessionRuntimeSlot<void, never>({
-      makeRuntime: () => makePiManagedRuntime(extensionApiFixture(), layer, { agentDirectory: () => directory, packageName: "pi-test" }),
+      makeRuntime: () => makePiManagedRuntime(layer, { agentDirectory: () => directory, packageName: "pi-test" }),
       startup: () => Effect.void,
     });
     yield* Effect.promise(() => slot.start(undefined));
@@ -78,7 +79,7 @@ it.live("drains the first burst in order when a managed runtime closes immediate
     const directory = yield* logDirectory;
     const messages = ["first\nline", "second", "last"];
     yield* Effect.acquireUseRelease(
-      Effect.sync(() => makePiManagedRuntime(extensionApiFixture({}), Layer.empty, { agentDirectory: () => directory, packageName: "pi-test" })),
+      Effect.sync(() => makePiManagedRuntime(Layer.empty, { agentDirectory: () => directory, packageName: "pi-test" })),
       (runtime) => Effect.promise(() => runtime.run(Effect.forEach(messages, (message) => Effect.logWarning(message)))),
       (runtime) => Effect.promise(() => runtime.dispose()),
     );
@@ -86,6 +87,23 @@ it.live("drains the first burst in order when a managed runtime closes immediate
     const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ message: Schema.String })));
     const records = yield* Effect.forEach(Str.split(Str.trim(contents), "\n"), (line) => decode(line));
     expect(Arr.map(records, (record) => record.message)).toEqual(messages);
+  }),
+);
+
+it.live("drops excess synchronous logs with a diagnostic and keeps complete JSON lines", () =>
+  Effect.gen(function* () {
+    const directory = yield* logDirectory;
+    const layer = piHostFileLoggerLayer({ agentDirectory: () => directory, packageName: "pi-test" });
+    yield* Effect.gen(function* () {
+      yield* Effect.logWarning("x".repeat(100_000));
+      for (let i = 0; i < 1_000; i++) yield* Effect.logWarning(`record-${i}`);
+    }).pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true), Effect.provide(layer));
+    const contents = yield* Effect.promise(() => fs.readFile(nodePath.join(directory, "logs", "pi-test.jsonl"), "utf8"));
+    const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ message: Schema.String })));
+    const records = yield* Effect.forEach(contents.trim().split("\n"), (line) => decode(line));
+    expect(contents).not.toContain("x".repeat(100));
+    expect(records.length).toBeLessThan(1_000);
+    expect(records.some(({ message }) => message.includes("dropped"))).toBe(true);
   }),
 );
 

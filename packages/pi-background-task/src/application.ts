@@ -93,6 +93,20 @@ export function registerBackgroundTaskApplication(
   let activityPresentsTasks = false;
   const syncFooter = () => bridge.setFooterEnabled((currentConfig?.showFooterStatus ?? false) && !activityPresentsTasks);
 
+  // Reloadable process ownership outlives the host runtime, but never the caller's authority.
+  const runner =
+    (input: BackgroundTaskSessionActivation): BackgroundTaskToolRunner["run"] =>
+    (effect, signal) => {
+      if (!input.owner || activation !== input || input.callers.signal.aborted)
+        return Promise.reject(PiSessionRuntimeError.make({ operation: "run", message: UNAVAILABLE }));
+      const callers = input.callers.signal;
+      const call = input.owner.run(effect, signal ? AbortSignal.any([callers, signal]) : callers);
+      const tracked = call.finally(() => {
+        input.calls.delete(tracked);
+      });
+      input.calls.add(tracked);
+      return tracked;
+    };
   const slot = makePiSessionRuntimeSlot<
     BackgroundTaskSessionActivation,
     Layer.Success<HostLayer>,
@@ -101,7 +115,7 @@ export function registerBackgroundTaskApplication(
     { readonly config: BackgroundTaskConfig; readonly scheduler: CodePreviewSchedulerServiceContract }
   >({
     makeRuntime: (input) => {
-      const runtime = makePiManagedRuntime(pi, backgroundTaskHostLayer(input), backgroundTaskLog);
+      const runtime = makePiManagedRuntime(backgroundTaskHostLayer(input), backgroundTaskLog);
       return {
         ...runtime,
         dispose: () =>
@@ -141,31 +155,36 @@ export function registerBackgroundTaskApplication(
       return { config, scheduler };
     }),
     onActivated: (input, session, prepared) => {
-      const { ctx, publishesReplay } = input;
-      activation = input;
+      const registration = replay.beginActivation(session.isCurrent, input.publishesReplay);
       const { isCurrent } = session;
-      const run: BackgroundTaskToolRunner["run"] = (effect, signal) => {
-        if (!input.owner || !isCurrent()) return Promise.reject(PiSessionRuntimeError.make({ operation: "run", message: UNAVAILABLE }));
-        const callers = input.callers.signal;
-        const call = input.owner.run(effect, signal ? AbortSignal.any([callers, signal]) : callers);
-        const tracked = call.finally(() => {
-          input.calls.delete(tracked);
-        });
-        input.calls.add(tracked);
-        return tracked;
-      };
+      const run = runner(input);
       registerBackgroundTaskTool(
         pi,
-        { run, scheduleAnimation: (interval, tick) => (isCurrent() ? prepared.scheduler.schedule(interval, tick) : undefined) },
-        { shell: replay.shell, subagentChild, maxWaitSeconds: prepared.config.maxWaitSeconds, logBufferBytesPerTask: prepared.config.logBufferBytesPerTask },
+        { run, scheduleAnimation: (interval, tick) => (isCurrent() ? prepared.scheduler.schedule(interval, () => session.publish(tick)) : undefined) },
+        {
+          shell: registration.shell,
+          subagentChild,
+          maxWaitSeconds: prepared.config.maxWaitSeconds,
+          logBufferBytesPerTask: prepared.config.logBufferBytesPerTask,
+        },
       );
-      if (publishesReplay) session.publish(replay.publish);
-      if (!isCurrent()) return;
+      registration.publish();
+    },
+    onPublished: (input, session, prepared) => {
+      activation = input;
+      const { ctx } = input;
+      const { isCurrent } = session;
+      const run = runner(input);
       const sessionId = input.key?.sessionId;
       currentConfig = prepared.config;
       idleHost = ctx;
       syncFooter();
       session.publish(() => bridge.setContext(ctx));
+      if (!isCurrent()) return;
+      input.owner?.attach({
+        publish: (projection) => session.publish(() => bridge.publish(projection)),
+        notify: (notice) => session.publish(() => deliverNotice(notice, isCurrent)),
+      });
       if (!isCurrent()) return;
       openActivity = (signal) => {
         // A retired activation explains the failure even when its signal was also aborted.
@@ -206,19 +225,16 @@ export function registerBackgroundTaskApplication(
         if (!isCurrent()) return release();
         releaseActivity = release;
       }
-      input.owner?.attach({
-        publish: (projection) => session.publish(() => bridge.publish(projection)),
-        notify: (notice) => session.publish(() => deliverNotice(notice, isCurrent)),
-      });
     },
     onDeactivated: (input) => {
+      replay.revokeLive();
       input.owner?.detach();
       input.callers.abort();
       activation = undefined;
       currentConfig = undefined;
       idleHost = undefined;
       openActivity = undefined;
-      releaseActivity?.();
+      if (releaseActivity) invokeHostCallback(releaseActivity, undefined);
       releaseActivity = undefined;
       activityPresentsTasks = false;
       bridge.clear();

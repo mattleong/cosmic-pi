@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -65,9 +64,7 @@ assert.equal(
   "fallback",
 );
 
-// The runtime only captures this SDK double; the effect does not invoke host methods.
-const pi = Object.create(null) as ExtensionAPI;
-const runtime = makePiManagedRuntime(pi, Layer.empty);
+const runtime = makePiManagedRuntime(Layer.empty);
 try {
   assert.equal(await runtime.run(Effect.succeed(42)), 42);
 } finally {

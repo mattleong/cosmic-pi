@@ -10,6 +10,7 @@ import { extensionContextFixture } from "pi-cosmic-core/testing";
 import { expect, vi } from "vitest";
 import type { SharpAdapterContract } from "../src/boundary/sharp.ts";
 import { OPENAI_COMPACTION_DETAILS_TYPE } from "../src/compaction/protocol.ts";
+import { fieldSources } from "pi-cosmic-core/config/tolerant-fields";
 import { DEFAULT_COMPACTION_CONFIG, DEFAULT_IMAGE_CONFIG, DEFAULT_USAGE_CONFIG, type ResolvedConfig } from "../src/config/schema.ts";
 
 export function makeResolvedConfig(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
@@ -19,6 +20,14 @@ export function makeResolvedConfig(overrides: Partial<ResolvedConfig> = {}): Res
     globalConfigPath: "",
     projectConfigExists: false,
     globalConfigExists: false,
+    diagnostics: [],
+    sources: {
+      persistState: "default",
+      desiredActive: "default",
+      usage: fieldSources(DEFAULT_USAGE_CONFIG),
+      image: fieldSources(DEFAULT_IMAGE_CONFIG),
+      compaction: fieldSources(DEFAULT_COMPACTION_CONFIG),
+    },
     persistState: true,
     desiredActive: false,
     usage: DEFAULT_USAGE_CONFIG,

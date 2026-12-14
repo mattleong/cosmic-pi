@@ -24,26 +24,42 @@ export interface SettingsCoordinator {
 // The semaphore does not grant permits in admission order, so an earlier edit may run after a
 // later one. Edits are ordered per key by admission; publication context follows the newest
 // publication instead.
-const settingsPermit = Semaphore.makeUnsafe(1);
-let nextAdmission = 0;
-let latestSuccessfulPublication = 0;
-let latestPublishedBaseline: CodePreviewSettings | undefined;
-const latestKeyEdits = new Map<SettingKey, number>();
+// Pi may evaluate this package separately for each extension. The permit, admission clock,
+// publication baseline and per-key watermarks must have the same lifetime as publication.
+interface CoordinationState {
+  readonly settingsPermit: Semaphore.Semaphore;
+  nextAdmission: number;
+  latestSuccessfulPublication: number;
+  latestPublishedBaseline?: CodePreviewSettings;
+  readonly latestKeyEdits: Map<SettingKey, number>;
+}
+
+declare global {
+  // oxlint-disable-next-line no-var -- a global declaration requires var
+  var piCodePreviewsSettingsCoordinator: CoordinationState | undefined;
+}
+
+const state: CoordinationState = (globalThis.piCodePreviewsSettingsCoordinator ??= {
+  settingsPermit: Semaphore.makeUnsafe(1),
+  nextAdmission: 0,
+  latestSuccessfulPublication: 0,
+  latestKeyEdits: new Map(),
+});
 
 export function nextSettingsAdmission(): SettingsAdmission {
-  return { sequence: ++nextAdmission };
+  return { sequence: ++state.nextAdmission };
 }
 
 export function withSettingsCoordinator<A, E, R>(
   admission: SettingsAdmission,
   use: (coordinator: SettingsCoordinator) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> {
-  return settingsPermit.withPermit(
+  return state.settingsPermit.withPermit(
     Effect.suspend(() => {
-      const isCurrent = () => admission.sequence > latestSuccessfulPublication;
+      const isCurrent = () => admission.sequence > state.latestSuccessfulPublication;
       const advance = (baseline: CodePreviewSettings) => {
-        latestSuccessfulPublication = admission.sequence;
-        latestPublishedBaseline = baseline;
+        state.latestSuccessfulPublication = admission.sequence;
+        state.latestPublishedBaseline = baseline;
       };
       return use({
         publishIfCurrent: (baseline, publish) => {
@@ -51,17 +67,17 @@ export function withSettingsCoordinator<A, E, R>(
           publish();
           advance(baseline);
         },
-        isSuperseded: (keys) => Arr.some(keys, (key) => (latestKeyEdits.get(key) ?? 0) > admission.sequence),
+        isSuperseded: (keys) => Arr.some(keys, (key) => (state.latestKeyEdits.get(key) ?? 0) > admission.sequence),
         publishEdit: (keys, baseline, publish) => {
           if (isCurrent()) {
             publish(baseline);
             advance(baseline);
-          } else publish(latestPublishedBaseline ?? baseline);
-          for (const key of keys) latestKeyEdits.set(key, Math.max(latestKeyEdits.get(key) ?? 0, admission.sequence));
+          } else publish(state.latestPublishedBaseline ?? baseline);
+          for (const key of keys) state.latestKeyEdits.set(key, Math.max(state.latestKeyEdits.get(key) ?? 0, admission.sequence));
         },
       });
     }),
   );
 }
 
-export const flushSettingsCoordinator: Effect.Effect<void> = settingsPermit.withPermit(Effect.void);
+export const flushSettingsCoordinator: Effect.Effect<void> = state.settingsPermit.withPermit(Effect.void);

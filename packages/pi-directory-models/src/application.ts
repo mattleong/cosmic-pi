@@ -25,7 +25,6 @@ export function registerDirectoryModelsApplication(pi: ExtensionAPI, explicitPre
   const slot = makePiSessionRuntimeSlot({
     makeRuntime: (input: DirectoryModelSession, isCurrent) => {
       return makePiManagedRuntime(
-        pi,
         directoryModelsLayer(input, (message, level) => {
           if (isCurrent()) notifyAtHostBoundary(input.ctx, message, level);
         }),
@@ -45,7 +44,7 @@ export function registerDirectoryModelsApplication(pi: ExtensionAPI, explicitPre
       return slot.shutdown();
     }
     const { cwd, fresh, signal } = captured;
-    return slot.start({ ctx, models: directoryModelHost(ctx), cwd, fresh, explicitPreference }, signal).then(() => undefined);
+    return slot.start({ ctx, models: directoryModelHost(ctx, pi), cwd, fresh, explicitPreference }, signal).then(() => undefined);
   });
 
   const persist = (ctx: ExtensionContext) => {

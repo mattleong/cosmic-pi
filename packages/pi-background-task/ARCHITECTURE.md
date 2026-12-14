@@ -28,8 +28,8 @@ task's start opted in with `notify`; otherwise completion sends nothing.
   [log paging](src/tools/log-page.ts) renders the labeled plain text results share;
   [publication](src/task/publication.ts) coalesces updates into immutable projections.
 - [Config schema](src/config/schema.ts) defines the persisted fields and the config type;
-  [options](src/config/options.ts) own bounds, normalization, and a setting descriptor for every
-  field. The [config store](src/config/store.ts) resolves global and trusted project settings and
+  [options](src/config/options.ts) own bounds and normalization. [Settings descriptors](src/settings/descriptors.ts)
+  define presentation and command parsing for each field. The [config store](src/config/store.ts) resolves global and trusted project settings and
   handles explicit single-field writes. Reading configuration never creates a default file or
   probes an untrusted project, and a write never replaces a document it can't read.
 - The [`/tasks` command](src/settings/controller.ts) opens Cosmic UI's Activity view when the
@@ -88,7 +88,9 @@ life of the retained registry.
   calls that bypass the tool schema. Only the monitor receives the full command; task snapshots,
   results, and UI hold a credential-redacted, clipped display copy.
 - Stop requests retain active capacity until exit is confirmed. A termination failure leaves a
-  task `stopping`; `stopAll` stops every captured task concurrently before reporting aggregate
+  task `stopping`. If the monitor loses exit observation, scoped cleanup still runs; the retained
+  `stopping` record rejects waits and stops without using the released handle or sending an exit notice.
+  `stopAll` stops every captured task concurrently before reporting aggregate
   failures. A stop or timeout that follows leader exit does not replace the command's outcome.
 - Cleanup reaches each task's original process group, not processes that leave it. A settled
   group is never signalled again.

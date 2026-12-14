@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import { makeInMemoryDocuments, provideBuiltLayer } from "pi-cosmic-core/testing";
+import { capturedTelemetrySnapshot, makeCapturedLogger, makeInMemoryDocuments, provideBuiltLayer } from "pi-cosmic-core/testing";
 import { getCodexCredentials } from "../src/auth/codex-auth.ts";
 import { prepareSettingUpdate } from "../src/config/options.ts";
 import { readConfig, resolveConfig } from "../src/config/store.ts";
@@ -32,10 +32,42 @@ describe("OpenAI configuration and credentials", () => {
       const cfg = yield* resolveConfig("/project", "/agent", true);
       expect(cfg.usage).toMatchObject({ showOnlyOnSubscriptionModels: false, refreshIntervalMs: 30_000, showResetTimes: false });
       expect(cfg.image).toMatchObject({ defaultSave: "global", outputFormat: "webp", timeoutMs: 40_000 });
+      expect(cfg.sources).toMatchObject({
+        usage: { refreshIntervalMs: "global", showOnlyOnSubscriptionModels: "project" },
+        image: { defaultSave: "global", outputFormat: "project", enabled: "default" },
+      });
+      expect(cfg.diagnostics).toEqual([
+        { scope: "project", path: "usage.refreshIntervalMs", issue: "invalid" },
+        { scope: "project", path: "image.defaultSave", issue: "invalid" },
+      ]);
       const parsed = yield* readConfig("/project/.pi/extensions/pi-better-openai.json");
       expect(parsed?.usage?.showOnlyOnSubscriptionModels).toBe(false);
       expect(parsed?.usage?.refreshIntervalMs).toBeUndefined();
     }).pipe(provideBuiltLayer(Layer.merge(store.layer, Path.layer)));
+  });
+
+  it.effect("reports malformed sections once and logs only declared paths without raw values", () => {
+    const logger = makeCapturedLogger();
+    const store = makeInMemoryDocuments({
+      "/agent/extensions/pi-better-openai.json": {
+        image: { timeoutMs: 1, defaultModel: "  private-model  " },
+        compaction: "private-value",
+        "private-key": true,
+      },
+      "/project/.pi/extensions/pi-better-openai.json": { desiredActive: "private-mode" },
+    });
+    return Effect.gen(function* () {
+      const cfg = yield* resolveConfig("/project", "/agent", false);
+      expect(cfg.image.timeoutMs).toBe(30_000);
+      expect(cfg.diagnostics).toEqual([
+        { scope: "global", path: "compaction", issue: "invalid" },
+        { scope: "global", path: "image.defaultModel", issue: "normalized" },
+        { scope: "global", path: "image.timeoutMs", issue: "normalized" },
+      ]);
+      const logged = capturedTelemetrySnapshot(logger);
+      expect(logged).toContain("global.image.timeoutMs");
+      expect(logged).not.toMatch(/private-|desiredActive|\/agent\//);
+    }).pipe(provideBuiltLayer(Layer.mergeAll(store.layer, Path.layer, logger.layer)));
   });
 
   it.effect("accepts on/off and readable durations as setting values", () =>

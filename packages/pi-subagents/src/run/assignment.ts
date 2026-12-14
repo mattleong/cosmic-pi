@@ -1,11 +1,11 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import { processError, type GuidedText, isOutcomeUncertain, withCause, withGuidance } from "./errors.ts";
+import { processError, type GuidedText, isOutcomeUncertain, uncertainDelivery, withCause, withGuidance } from "./errors.ts";
 import { isInactiveRunRecord, snapshotRun, type RunAccess, type CommitView, type RunRecord } from "./internal.ts";
 import type { RunProcessControls } from "./process-lifecycle.ts";
 import type { RunSettlement } from "./settlement.ts";
-import { acceptsAssignmentEvent } from "./settlement-outcome.ts";
+import { advanceIssue } from "./assignment-state.ts";
 import { sanitizeGuidedDiagnostic } from "./state.ts";
 
 interface RunAssignmentDependencies extends Pick<RunAccess, "commitView" | "afterReport"> {
@@ -13,18 +13,17 @@ interface RunAssignmentDependencies extends Pick<RunAccess, "commitView" | "afte
   readonly replayAssignmentActivation: RunSettlement["replayAssignmentActivation"];
 }
 
-const isCurrentIssuingAssignment = (record: RunRecord, attemptToken: string): boolean =>
-  record.assignment.attemptToken === attemptToken && record.assignment.phase === "issuing" && !isInactiveRunRecord(record);
-
-const activateLocked = (record: RunRecord) => {
-  const { assignment } = record;
-  const pending = assignment.pendingRunSettled;
-  assignment.phase = "running";
-  assignment.pendingRunSettled = false;
-  return pending ? { assignmentEpoch: assignment.epoch, ...pending } : { view: snapshotRun(record) };
+const activateLocked = (record: RunRecord, token: string, event: "started" | "confirmed" | "uncertain", now: number) => {
+  if (isInactiveRunRecord(record)) return undefined;
+  const transition = advanceIssue(record.assignment, token, event);
+  if (!transition) return undefined;
+  record.assignment = transition.next;
+  if (event === "started" || (record.view.state === "starting" && transition.next.phase === "running")) record.runningLocked(now);
+  if (transition.next.phase !== "running") return undefined;
+  return transition.replay ? { assignmentEpoch: transition.next.epoch, ...transition.replay } : { view: snapshotRun(record) };
 };
 
-export type AssignmentActivation = ReturnType<typeof activateLocked>;
+export type AssignmentActivation = NonNullable<ReturnType<typeof activateLocked>>;
 
 /**
  * The backend and the prompt response race to activate the same attempt. Only the transition that takes its buffered settlement can replay it, after
@@ -32,12 +31,8 @@ export type AssignmentActivation = ReturnType<typeof activateLocked>;
  */
 export const observeAssignmentStart = (commitView: CommitView, record: RunRecord, epoch: number, now: number) =>
   commitView(record, () => {
-    if (record.reportPending || !acceptsAssignmentEvent(record, epoch)) return undefined;
-    record.assignment.startedObserved = true;
-    record.pausedAssignmentEpoch = undefined;
-    record.runningLocked(now);
-    if (record.assignment.phase === "issuing" && !record.assignment.outcomeUncertain) return undefined;
-    return activateLocked(record);
+    if (record.reportPending || record.assignment.epoch !== epoch) return undefined;
+    return activateLocked(record, record.assignment.attemptToken, "started", now);
   });
 
 export function assignmentOperations(dependencies: RunAssignmentDependencies) {
@@ -46,16 +41,9 @@ export function assignmentOperations(dependencies: RunAssignmentDependencies) {
   const finishIssue = Effect.fn("SubagentAssignment.finishIssue")(function* (record: RunRecord, attemptToken: string, warning?: string | GuidedText) {
     const now = yield* Clock.currentTimeMillis;
     const replay = yield* commitView(record, () => {
-      if (!isCurrentIssuingAssignment(record, attemptToken)) return undefined;
-      record.assignment.outcomeUncertain = warning !== undefined;
-      if (warning !== undefined) {
-        const diagnostic = sanitizeGuidedDiagnostic(warning);
-        record.warningLocked(diagnostic, now);
-        if (!record.assignment.startedObserved) return undefined;
-      }
-      // The event stream can advance past running (a pause or a question) before the RPC answers.
-      if (record.view.state === "starting") record.runningLocked(now);
-      return activateLocked(record);
+      if (record.assignment.attemptToken !== attemptToken || record.assignment.phase !== "issuing" || isInactiveRunRecord(record)) return undefined;
+      if (warning !== undefined) record.warningLocked(sanitizeGuidedDiagnostic(warning), now);
+      return activateLocked(record, attemptToken, warning === undefined ? "confirmed" : "uncertain", now);
     });
     return replay ? yield* replayAssignmentActivation(record, replay) : snapshotRun(record);
   });
@@ -80,9 +68,18 @@ export function assignmentOperations(dependencies: RunAssignmentDependencies) {
                   "Inspect the workspace and the run with agent_read before starting another writer.",
                 )
               : undefined;
-        const reported = guidance ? processError(operation, `${operation}_outcome_uncertain`, withCause(guidance, error)) : error;
+        const reported = guidance
+          ? processError(
+              operation,
+              `${operation}_outcome_uncertain`,
+              withCause(guidance, error),
+              uncertainDelivery(operation === "resume" ? "resume" : "command"),
+            )
+          : error;
         return commitView(record, () => {
-          if (isCurrentIssuingAssignment(record, attemptToken)) record.assignment.outcomeUncertain = true;
+          const state = record.assignment;
+          if (state.attemptToken === attemptToken && state.phase === "issuing" && state.evidence === "pending" && !isInactiveRunRecord(record))
+            record.assignment = { ...state, evidence: "uncertain" };
         }).pipe(Effect.andThen(Effect.fail(reported)));
       }),
       Effect.andThen(finishIssue(record, attemptToken)),

@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import type { JsonObject } from "pi-cosmic-core/platform/json-document";
-import { PiApi } from "pi-cosmic-core/runtime/pi-api";
 import { formatDisplayPath } from "pi-cosmic-core/platform/paths";
 import { applyHostPreference, captureContextModel, readThinkingLevel, savedModelLabel, type DirectoryModelHost } from "../boundary/host-model.ts";
 import { directoryModelPreference, equivalentPreference, type DirectoryModelPreference } from "../config/schema.ts";
@@ -43,7 +42,6 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
   "pi-directory-models/preference/service/DirectoryModelPreferenceService",
   {
     make: Effect.fn("DirectoryModelPreferenceService.make")(function* (input: DirectoryModelSessionInput, notify: DirectoryModelNotify) {
-      const pi = yield* PiApi;
       const store = yield* DirectoryModelStore;
       const gate = yield* Semaphore.make(1);
       let cachedIdentity: DirectoryIdentity | undefined;
@@ -64,7 +62,7 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
       const currentPreference = Effect.fn("DirectoryModels.currentPreference")(function* (cwd: string) {
         const selected = captureContextModel(input.models);
         if (!selected) return undefined;
-        return directoryModelPreference(cwd, selected.provider, selected.id, yield* readThinkingLevel(pi));
+        return directoryModelPreference(cwd, selected.provider, selected.id, yield* readThinkingLevel(input.models));
       });
 
       // Restoration may only seed or repair the reviewed file. An interactive selection,
@@ -93,7 +91,7 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
             return live && (yield* save(live));
           }
           if (saved.invalidThinkingLevel) yield* warnOnce(THINKING_LEVEL_WARNING);
-          const { preference, changed } = yield* applyHostPreference(pi, input.models, saved);
+          const { preference, changed } = yield* applyHostPreference(input.models, saved);
           const requested = saved.thinkingLevel;
           const label = selectionLabel(preference);
           if (requested !== undefined && requested !== preference.thinkingLevel) {
@@ -112,7 +110,7 @@ export class DirectoryModelPreferenceService extends Context.Service<DirectoryMo
           const identified = yield* identity;
           const saved = yield* Effect.result(store.read(identified));
           const model = captureContextModel(input.models);
-          const thinking = yield* readThinkingLevel(pi).pipe(Effect.orElseSucceed(() => undefined));
+          const thinking = yield* readThinkingLevel(input.models).pipe(Effect.orElseSucceed(() => undefined));
           return { identified, saved, model, thinking };
         }),
       );

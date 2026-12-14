@@ -19,11 +19,12 @@ export const acquireJsonlTransport = (request: JsonlTransportRequest, runtime?: 
     {
       spawn: (spawn) => spawn(request.executable, [...request.args], { cwd: request.cwd, detached: true, env: request.env, stdio: ["pipe", "pipe", "pipe"] }),
       label: "Fixture",
-      error: (operation, cause, code) =>
+      error: (operation, cause, code, evidence) =>
         processCauseError(
           `${operation} fixture`,
           cause,
           code ?? (operation === "spawn" ? "fixture_spawn_failed" : undefined),
+          evidence,
           `Unable to ${operation} fixture process.`,
         ),
       message: (value): JsonlMessage => ({ type: "message", value }),

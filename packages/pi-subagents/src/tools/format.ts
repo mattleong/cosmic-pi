@@ -351,13 +351,15 @@ const formatFailedStartRecovery = (recovery: FailedStartRecovery): string =>
   `admitted ${sanitizeTerminalLine(recovery.runId)}${recovery.cleanupDisposition === "quarantined" ? " · cleanup quarantined" : ""}`;
 
 /** The admitted run's next step, which starts with reading it. */
-export const failedStartRecoveryAction = (recovery: FailedStartRecovery): string => {
+export const failedStartRecoveryAction = (recovery: FailedStartRecovery, unconfirmed = false): string => {
   const runId = sanitizeTerminalLine(recovery.runId);
   return recovery.cleanupDisposition === "quarantined"
     ? `Inspect ${runId} with agent_read before starting a replacement; its cleanup is unconfirmed.`
-    : recovery.nextCandidate === undefined || recovery.nextCandidate === "none"
-      ? `Review the failure with agent_read ${runId}, then start a new run if the work still needs one.`
-      : `Review the failure with agent_read ${runId}, then start a new run with its route's next candidate, ${candidateLabel(recovery.nextCandidate)}.`;
+    : unconfirmed
+      ? `Inspect ${runId} with agent_read before starting a replacement; the launch outcome is unconfirmed.`
+      : recovery.nextCandidate === undefined || recovery.nextCandidate === "none"
+        ? `Review the failure with agent_read ${runId}, then start a new run if the work still needs one.`
+        : `Review the failure with agent_read ${runId}, then start a new run with its route's next candidate, ${candidateLabel(recovery.nextCandidate)}.`;
 };
 
 /** A run's warning on one redacted line of at most `maximum` characters, cut with a pointer to the whole one in the `agent_read` of the run `id` names. */
@@ -395,7 +397,11 @@ const formatStartFailure = (failure: SubagentStartFailure): string => {
   const code = failure.code ? ` [${sanitizeTerminalLine(failure.code)}]` : "";
   const recovery = failure.admittedRun;
   const file = recovery?.failureFile;
-  const next = recovery ? failedStartRecoveryAction(recovery) : routeFailureRecovery(failure.code);
+  const next = recovery
+    ? failedStartRecoveryAction(recovery, failure.unconfirmed)
+    : failure.unconfirmed
+      ? unconfirmedActionRecovery
+      : routeFailureRecovery(failure.code);
   return joinLines(
     startLine(`  #${failure.index + 1}${target}${code}: ${sanitizeTerminalLine(failure.message)}`, file ? MAX_START_LINE_CHARS : MAX_START_FAILURE_LINE_CHARS),
     recovery && startLine(`    ${formatFailedStartRecovery(recovery)}`, MAX_START_NOTE_CHARS),

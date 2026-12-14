@@ -6,7 +6,7 @@ import * as Predicate from "effect/Predicate";
 import type * as Notifier from "./protocol.ts";
 import * as Notices from "./notices.ts";
 import { indentQuestionLines } from "../tools/format.ts";
-import type { NoticeDetails } from "../ui/notice-details.ts";
+import type { NoticeDetails } from "../messaging/notice-details.ts";
 import { formatRunBlock, withInlineReports } from "../tools/run-block.ts";
 import { ancestorCompletionKey, completionNotificationKey, deliveredCompletionKeys } from "./claims.ts";
 import { isOutcomeUncertain } from "../run/errors.ts";
@@ -106,7 +106,7 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
           (admission) =>
             admission
               ? Effect.raceFirst(
-                  admission.deliverNotification(message, key, details).pipe(
+                  Effect.suspend(() => admission.deliverNotification(message, key, details)).pipe(
                     // Recorded while its turn input is still admitted, so it precedes the
                     // recipient's settlement.
                     Effect.tap(() => (takeLocked ? locked.sync(() => takeLocked(admission.record)) : Effect.void)),
@@ -121,6 +121,9 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
           Effect.catchTag("SubagentProcessError", (error) =>
             isOutcomeUncertain(error) && !handoff.isRetiring() ? Effect.succeed("uncertain" as const) : attempt(index + 1),
           ),
+          // A defective transport may already have sent the notice. Keep the generation
+          // unacknowledged and retry its same deduplication key, not a different recipient.
+          Effect.catchDefect(() => Effect.logWarning("Subagent notification delivery failed.").pipe(Effect.as("uncertain" as const))),
           // `attempt` cannot fail, so this only sees the remaining delivery errors.
           Effect.catch(() => attempt(index + 1)),
         );

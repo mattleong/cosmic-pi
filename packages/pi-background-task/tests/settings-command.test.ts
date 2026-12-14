@@ -14,7 +14,7 @@ import { DEFAULT_BACKGROUND_TASK_CONFIG } from "../src/config/schema.ts";
 import { BackgroundTaskConfigError } from "../src/config/store.ts";
 import { taskSettingsSubcommand, type TaskSettingsActions } from "../src/settings/task-settings.ts";
 import { BACKGROUND_TASK_FIELD_BOUNDS } from "../src/task/bounds.ts";
-import { BACKGROUND_TASK_SETTINGS, formatSettingValue } from "../src/config/options.ts";
+import { BACKGROUND_TASK_SETTINGS, formatSettingValue } from "../src/settings/descriptors.ts";
 
 const SPOOFED_SHELL = "/bin/\u001b[31mzsh\nspoof = injected";
 

@@ -4,7 +4,7 @@ import type { CodePreviewRendererPresentation } from "../../application/renderer
 import { capturePreviewHostTools, previewBodiesShowContent, renderCodePreviewToolTitle } from "pi-tool-presentation/rendering";
 import { argumentFailureIssue, isRejectedEmptyCall, withCodePreviewRenderers, toolTitle } from "pi-tool-presentation";
 import { createBuiltinCompactSummary } from "../builtin-compact-summary";
-import { codePreviewSettings, type CORE_CODE_PREVIEW_TOOLS, type CodePreviewToolName } from "pi-tool-presentation/settings";
+import { sharedPresentation, type CORE_CODE_PREVIEW_TOOLS, type CodePreviewToolName } from "pi-tool-presentation/settings";
 import { admitsPreviewSource } from "../preview-admission";
 import { getTextContent } from "../data/results";
 import { getEnabledCodePreviewTools } from "../selection";
@@ -23,24 +23,28 @@ const RENDERER_FACTORIES = {
   read: readPreviewRenderers,
   write: writePreviewRenderers,
   edit: editPreviewRenderers,
-  grep: (cwd) => pathListPreviewRenderers("grep", cwd),
+  grep: (cwd, historical) => pathListPreviewRenderers("grep", cwd, historical),
   find: (cwd) => pathListPreviewRenderers("find", cwd),
   ls: (cwd) => pathListPreviewRenderers("ls", cwd),
-} satisfies Record<(typeof CORE_CODE_PREVIEW_TOOLS)[number], (cwd: string) => PreviewRenderers>;
+} satisfies Record<(typeof CORE_CODE_PREVIEW_TOOLS)[number], (cwd: string, historical?: boolean) => PreviewRenderers>;
 
 export function createBuiltinPreviewRenderers(
   name: (typeof CORE_CODE_PREVIEW_TOOLS)[number],
   session: CodePreviewRendererPresentation,
 ): ToolRenderers | undefined {
   if (!session.enabledTools.includes(name)) return undefined;
-  return withCodePreviewRenderers({ name, label: toolTitle(name) }, rejectionAware(name, RENDERER_FACTORIES[name](session.cwd)), {
-    ...session,
-    compactSummary: previewBodiesShowContent(
-      (input) => createBuiltinCompactSummary(name, input),
-      session.collapsedStyle ?? codePreviewSettings.toolCallCollapsedStyle,
-    ),
-    expandedContent: builtinExpandedContent(name, session.cwd),
-  });
+  return withCodePreviewRenderers(
+    { name, label: toolTitle(name, undefined, session.appearance?.pathIcons) },
+    rejectionAware(name, RENDERER_FACTORIES[name](session.cwd, session.historical)),
+    {
+      ...session,
+      compactSummary: previewBodiesShowContent(
+        (input) => createBuiltinCompactSummary(name, input),
+        session.collapsedStyle ?? (session.appearance ?? sharedPresentation()).toolCallCollapsedStyle,
+      ),
+      expandedContent: builtinExpandedContent(name, session.cwd, session.historical),
+    },
+  );
 }
 
 // Pi rejects malformed or mismatched arguments before a tool runs, and malformed JSON reaches

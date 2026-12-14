@@ -1,4 +1,4 @@
-import { isCleanupUnconfirmed, isOutcomeUncertain } from "../run/errors.ts";
+import { isCleanupUnconfirmed, isOutcomeUncertain, type SubagentError } from "../run/errors.ts";
 import type { OutcomeDetails as SubagentOutcomeDetails } from "./details-schema.ts";
 import { decodeOutcomeDetails } from "./details-decode.ts";
 
@@ -10,12 +10,16 @@ export const decodeSubagentOutcomeDetails = (action: string, result: { readonly 
 export const hasSubagentToolFailure = (details: SubagentOutcomeDetails): boolean =>
   details.action === "start" ? (details.startFailures?.length ?? 0) > 0 : "actionFailures" in details && (details.actionFailures?.length ?? 0) > 0;
 
-export const isUncertainToolFailure = (failure: { readonly code?: string | undefined }): boolean =>
-  isOutcomeUncertain(failure) || isCleanupUnconfirmed(failure);
+/** Persist only the disposition needed for replay, independent of the diagnostic code and copy. */
+type ToolFailureEvidence = { readonly unconfirmed?: true };
+export const toolFailureEvidence = (error: SubagentError): ToolFailureEvidence =>
+  isOutcomeUncertain(error) || isCleanupUnconfirmed(error) ? { unconfirmed: true } : {};
+
+export const isUncertainToolFailure = (failure: ToolFailureEvidence): boolean => failure.unconfirmed === true;
 
 export type ActionFailureDisposition = "unconfirmed" | "failed";
 
-export const actionFailureDisposition = (failure: { readonly code?: string | undefined }): ActionFailureDisposition =>
+export const actionFailureDisposition = (failure: ToolFailureEvidence): ActionFailureDisposition =>
   isUncertainToolFailure(failure) ? "unconfirmed" : "failed";
 
 /** Start failures where no configured route candidate can run at all. */

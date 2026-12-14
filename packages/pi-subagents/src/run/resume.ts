@@ -1,7 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import { canonicalizeWriterCwd, capacityError, matchesWriterCwd, type RunStartup, writerConflictError } from "./admission.ts";
 import type { SubagentNestingPolicy } from "../config/schema.ts";
@@ -15,6 +14,8 @@ import {
   invalidRequest,
   type InvalidSubagentRequestError,
   processError,
+  isOutcomeUncertain,
+  unconfirmedCleanup,
   type SubagentError,
   SubagentProcessError,
 } from "./errors.ts";
@@ -77,7 +78,12 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
         .afterReport(id)
         .use(Effect.map(requireRecord(id), (record) => (State.isCleanupOwed(record) ? record.cleanupSettlement : undefined)));
       if (cleanupSettlement && (yield* Deferred.await(cleanupSettlement)) !== "confirmed")
-        return yield* processError("resume", "cleanup_unconfirmed", `Subagent ${id} cleanup could not be confirmed; resume remains blocked for this session.`);
+        return yield* processError(
+          "resume",
+          "cleanup_unconfirmed",
+          `Subagent ${id} cleanup could not be confirmed; resume remains blocked for this session.`,
+          unconfirmedCleanup,
+        );
       return undefined;
     },
     (effect, id) =>
@@ -155,7 +161,7 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
           .sync(() => {
             const { record } = claimed;
             if (record.assignment.attemptToken !== claimed.attemptToken) return undefined;
-            const uncertain = Predicate.isTagged(error, "SubagentProcessError") && error.code === "resume_outcome_uncertain";
+            const uncertain = isOutcomeUncertain(error, "resume");
             // A pause can expose this same handle for reuse. Reserve cleanup before letting another resume in.
             if (!uncertain) State.beginCleanup(record);
             return { uncertain, pending: State.completeRunInitialization(record), epoch: record.assignment.epoch, scope: record.scope };

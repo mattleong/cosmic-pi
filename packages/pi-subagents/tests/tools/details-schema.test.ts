@@ -52,14 +52,15 @@ describe("subagent detail evidence", () => {
 
   it("marks unconfirmed and failed targets as tool failures", () => {
     for (const failure of [
-      { id: "unconfirmed", code: "guidance_outcome_uncertain", message: "May have applied." },
-      { id: "definite", code: "not_running", message: "Not running" },
+      { id: "unconfirmed", unconfirmed: true as const, code: "new_code", message: "May have applied." },
+      { id: "definite", code: "guidance_outcome_uncertain", message: "May have applied." },
     ]) {
       const details = compactToolDetails({ action: "stop", runs: [], actionFailures: [failure] });
       expect(decodeCompactToolDetails(details)).toEqual(details);
       expect(hasSubagentToolFailure(details)).toBe(true);
+      expect(details.action === "stop" && actionFailureDisposition(details.actionFailures?.[0] ?? {})).toBe(
+        failure.id === "definite" ? "failed" : "unconfirmed",
+      );
     }
-    expect(actionFailureDisposition({ code: "guidance_outcome_uncertain" })).toBe("unconfirmed");
-    expect(actionFailureDisposition({ code: "not_running" })).toBe("failed");
   });
 });

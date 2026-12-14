@@ -39,7 +39,7 @@ describe("start contract", () => {
             resolvedRoute: { profile: "reviewer", model: "claude-bridge/claude-opus-5-5", effort: "high", openaiFastMode: false },
           },
           { index: 0, run: view({ id: longId, name: "first", profile: "worker" }) },
-          { index: 2, failure: { index: 2, message: "Spawn may have run.", code: "spawn_outcome_uncertain" } },
+          { index: 2, failure: { index: 2, message: "Spawn may have run.", code: "new_spawn_code", unconfirmed: true } },
         ],
       ),
     );

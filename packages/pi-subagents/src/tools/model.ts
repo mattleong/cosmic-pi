@@ -6,6 +6,7 @@ import type { CustomAgent, InvalidCustomAgent } from "../profiles/agents.ts";
 import type { FailedStartRecovery, SubagentRunView } from "../run/model.ts";
 
 export interface SubagentStartFailure {
+  readonly unconfirmed?: true;
   readonly index: number;
   readonly name?: string;
   readonly message: string;

@@ -168,6 +168,23 @@ describe("question notification ownership", () => {
       });
     });
 
+  it.effect("keeps the same recipient and deduplication key after a delivery defect", () => {
+    const { fake, notifications, layer } = localServiceFixture({ notify: acknowledgeCompletions });
+    return withService(layer, function* (service) {
+      const parent = yield* service.start(request({ name: "parent" }));
+      yield* service.startSessionOwnedFrom(parent.id, request({ name: "child" }));
+      const recipient = fake.controls[0]!;
+      recipient.failNextIpc(new Error("lost receipt"));
+      fake.controls[1]?.offerIpc(contactParentFrame("q-1", "question", "Which way?"));
+      yield* yieldUntil(() => recipient.sentIpc("proxy_notification"));
+      yield* TestClock.adjust("30 seconds");
+      const keys = Arr.flatMap(recipient.ipc, (message) => (message.type === "proxy_notification" ? [message.key] : []));
+      expect(keys).toHaveLength(2);
+      expect(keys[1]).toBe(keys[0]);
+      expect(questions(notifications)).toEqual([]);
+    });
+  });
+
   it.effect("hands a taken question on to the next ancestor under a new key", () => {
     const { fake, notifications, layer } = localServiceFixture({ notify: acknowledgeCompletions });
     return withService(layer, function* (service) {

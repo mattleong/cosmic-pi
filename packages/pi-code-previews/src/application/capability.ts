@@ -1,3 +1,4 @@
+import { renderingHistory } from "pi-tool-presentation/rendering";
 import { setSettingsRunner } from "pi-tool-presentation/settings";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -31,7 +32,7 @@ export function clearCodePreviewSessionCapability(expected?: CodePreviewSessionC
 }
 
 export function captureCodePreviewSessionCapability(): CodePreviewSessionCapability | undefined {
-  return activeCapability;
+  return renderingHistory() ? undefined : activeCapability;
 }
 
 export function hasCodePreviewSessionCapability(): boolean {

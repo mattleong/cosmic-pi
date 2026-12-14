@@ -185,7 +185,7 @@ function harness(options: HarnessOptions = {}) {
         syntaxThemes.push(theme);
         return options.initializeSyntax?.(theme) ?? Effect.void;
       }),
-    makeRuntime: (runtimePi) => makePiManagedRuntime(runtimePi, Layer.merge(codePreviewApplicationLayer, probe.layer)),
+    makeRuntime: () => makePiManagedRuntime(Layer.merge(codePreviewApplicationLayer, probe.layer)),
   };
   const context = (overrides: ExtensionContextOverrides = {}): ExtensionHostContext =>
     extensionContextFixture({

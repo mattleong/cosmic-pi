@@ -6,7 +6,7 @@ import type { SubagentNextCandidate, SubagentReportArchive, SubagentWorkspaceOut
 import { workspaceOutcomeLabel } from "../tools/format.ts";
 import { isTextFragment, joinFacts } from "../tools/text-fragments.ts";
 import { writerFact } from "./run-facts.ts";
-import * as Notices from "./notice-details.ts";
+import * as Notices from "../messaging/notice-details.ts";
 import { homeDisplayPath } from "./display-path.ts";
 import { savedFileSize } from "../run/state.ts";
 

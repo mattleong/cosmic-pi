@@ -4,7 +4,6 @@ import type * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 import { invokeBestEffort, invokeHostCallback } from "../host/session.ts";
-import type { PiApi } from "./pi-api.ts";
 import type { PiManagedRuntime } from "./runtime.ts";
 
 declare const PiSessionRuntimeSlotRuntimeError: unique symbol;
@@ -16,8 +15,11 @@ export class PiSessionRuntimeError extends Schema.TaggedError<PiSessionRuntimeEr
 
 interface PiSessionRuntimeHooks<Input, R, StartupError, RuntimeError, StartupValue = void> {
   readonly makeRuntime: (input: Input, isCurrent: () => boolean) => PiManagedRuntime<R, RuntimeError>;
-  readonly startup: (input: Input, isCurrent: () => boolean) => Effect.Effect<StartupValue, StartupError, PiApi | R>;
-  readonly onActivated?: (input: Input, session: PiSessionHandle<R, RuntimeError>, value: StartupValue) => void;
+  readonly startup: (input: Input, isCurrent: () => boolean) => Effect.Effect<StartupValue, StartupError, R>;
+  /** Synchronous registration. Throwing rolls back authority; the handle cannot execute until registration commits. */
+  readonly onActivated?: (input: Input, session: PiSessionHandle<R, RuntimeError>, value: StartupValue) => undefined;
+  /** Optional host integrations. Their failure cannot take down already registered tools. */
+  readonly onPublished?: (input: Input, session: PiSessionHandle<R, RuntimeError>, value: StartupValue) => void;
   readonly onDeactivated?: (input: Input, token: number) => void;
   readonly onDisposeFailure?: (failure: "rejection" | "throw") => void;
   readonly onStartFailure?: (input: Input, token: number) => void;
@@ -28,7 +30,7 @@ export interface PiSessionHandle<R, RuntimeError = unknown> {
   readonly token: number;
   readonly isCurrent: () => boolean;
   readonly run: PiManagedRuntime<R, RuntimeError>["run"];
-  readonly fork: <A, E>(effect: Effect.Effect<A, E, PiApi | R>, signal?: AbortSignal) => Fiber.Fiber<A, E | RuntimeError> | undefined;
+  readonly fork: <A, E>(effect: Effect.Effect<A, E, R>, signal?: AbortSignal) => Fiber.Fiber<A, E | RuntimeError> | undefined;
   readonly publish: (callback: () => void) => boolean;
 }
 
@@ -44,12 +46,16 @@ export interface PiSessionRuntimeSlot<Input, R, RuntimeError = unknown> {
   readonly captureAuthority: () => () => boolean;
 }
 
+type Activation<R, RuntimeError> =
+  | { readonly phase: "starting" | "activating" | "retiring" }
+  | { readonly phase: "active"; readonly session: PiSessionHandle<R, RuntimeError> };
+
 type Active<Input, R, RuntimeError> = {
   readonly input: Input;
   readonly token: number;
   readonly runtime: PiManagedRuntime<R, RuntimeError>;
   readonly removeAbort: () => void;
-  session?: PiSessionHandle<R, RuntimeError>;
+  activation: Activation<R, RuntimeError>;
   disposal?: Promise<void>;
 };
 
@@ -66,14 +72,19 @@ const logStartupFailure = (cause: Cause.Cause<unknown>) =>
 
 const inactive = () => Promise.reject(PiSessionRuntimeError.make({ operation: "run", message: "Pi session runtime is not active." }));
 
-function sessionHandle<R, RuntimeError>(token: number, runtime: PiManagedRuntime<R, RuntimeError>, isCurrent: () => boolean): PiSessionHandle<R, RuntimeError> {
+function sessionHandle<R, RuntimeError>(
+  token: number,
+  runtime: PiManagedRuntime<R, RuntimeError>,
+  isCurrent: () => boolean,
+  canExecute: () => boolean,
+): PiSessionHandle<R, RuntimeError> {
   return {
     token,
     isCurrent,
-    run: (effect, signal) => (isCurrent() ? runtime.run(effect, signal) : inactive()),
-    fork: (effect, signal) => (isCurrent() ? runtime.fork(effect, signal) : undefined),
+    run: (effect, signal) => (canExecute() ? runtime.run(effect, signal) : inactive()),
+    fork: (effect, signal) => (canExecute() ? runtime.fork(effect, signal) : undefined),
     publish: (callback) => {
-      if (!isCurrent()) return false;
+      if (!canExecute()) return false;
       callback();
       return true;
     },
@@ -100,6 +111,7 @@ export function makePiSessionRuntimeSlot<Input, R, StartupError = unknown, Runti
   const removeActive = (expected?: Active<Input, R, RuntimeError>): Promise<void> => {
     const current = active;
     if (!current || (expected && current !== expected)) return Promise.resolve();
+    current.activation = { phase: "retiring" };
     active = undefined;
     authorityEpoch++;
     invokeBestEffort(current.removeAbort);
@@ -143,7 +155,13 @@ export function makePiSessionRuntimeSlot<Input, R, StartupError = unknown, Runti
       const abort = () => {
         if (isCurrent()) shutdown().catch(() => undefined);
       };
-      const current: Active<Input, R, RuntimeError> = { input, token, runtime, removeAbort: () => signal?.removeEventListener("abort", abort) };
+      const current: Active<Input, R, RuntimeError> = {
+        input,
+        token,
+        runtime,
+        activation: { phase: "starting" },
+        removeAbort: () => signal?.removeEventListener("abort", abort),
+      };
       active = current;
       const failStart = () => removeActive(current).then(failed);
       try {
@@ -159,9 +177,17 @@ export function makePiSessionRuntimeSlot<Input, R, StartupError = unknown, Runti
         );
         return Promise.resolve(runtime.run(startup, signal)).then((value) => {
           if (!isCurrent()) return undefined;
-          const session = sessionHandle(token, runtime, isCurrent);
-          current.session = session;
-          invokeBestEffort(() => hooks.onActivated?.(input, session, value));
+          current.activation = { phase: "activating" };
+          const session = sessionHandle(token, runtime, isCurrent, () => current.activation.phase === "active" && isCurrent());
+          try {
+            hooks.onActivated?.(input, session, value);
+          } catch {
+            return failStart();
+          }
+          // Host registration can synchronously start a replacement or abort this generation.
+          if (!isCurrent()) return undefined;
+          current.activation = { phase: "active", session };
+          invokeBestEffort(() => hooks.onPublished?.(input, session, value));
           return isCurrent() ? token : undefined;
         }, failStart);
       } catch {
@@ -170,14 +196,15 @@ export function makePiSessionRuntimeSlot<Input, R, StartupError = unknown, Runti
     });
   };
 
+  const currentSession = () => (active?.activation.phase === "active" ? active.activation.session : undefined);
   return {
     start,
-    current: () => active?.session,
-    run: (effect, signal) => active?.session?.run(effect, signal) ?? inactive(),
-    fork: (effect, signal) => active?.session?.fork(effect, signal),
+    current: currentSession,
+    run: (effect, signal) => currentSession()?.run(effect, signal) ?? inactive(),
+    fork: (effect, signal) => currentSession()?.fork(effect, signal),
     shutdown,
-    isActive: () => active?.session !== undefined,
-    isCurrent: (token) => token === active?.session?.token,
+    isActive: () => currentSession() !== undefined,
+    isCurrent: (token) => token === currentSession()?.token,
     captureAuthority: () => {
       const epoch = authorityEpoch;
       return () => epoch === authorityEpoch;

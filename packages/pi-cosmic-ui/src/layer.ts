@@ -1,4 +1,4 @@
-import { getAgentDir, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as Layer from "effect/Layer";
 import * as MutableRef from "effect/MutableRef";
 import { AgentDirectory } from "pi-cosmic-core/platform/agent-directory";
@@ -26,6 +26,7 @@ export interface CosmicUiSessionInput {
 }
 
 export interface CosmicUiApplicationLayerOptions {
+  readonly exec: ExtensionAPI["exec"];
   readonly projection: MutableRef.MutableRef<CosmicUiProjection>;
   readonly requestRender: () => void;
   readonly invalidateContextUsage: () => void;
@@ -47,7 +48,11 @@ export const cosmicUiApplicationLayer = (
     onChange: options.requestRender,
     onUsageChange: options.invalidateContextUsage,
     canPublish: () => MutableRef.get(publicationOwner),
-  }).pipe(Layer.provide(Layer.merge(CosmicUiConfigStore.layer.pipe(Layer.provide(platform)), RepositoryProbe.layer.pipe(Layer.provide(PiExec.layer)))));
+  }).pipe(
+    Layer.provide(
+      Layer.merge(CosmicUiConfigStore.layer.pipe(Layer.provide(platform)), RepositoryProbe.layer.pipe(Layer.provide(PiExec.layerFrom(options.exec)))),
+    ),
+  );
   // Headless sessions retain preferences, but acquire no Activity host binding or clock.
   return Layer.merge(service, ActivityService.layer(ctx.mode === "tui" ? options.activityHost.serviceOptions() : { publish: () => undefined }));
 };

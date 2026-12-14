@@ -46,10 +46,7 @@ export default function rexBtw(pi: ExtensionAPI): void {
 
   const slot = makePiSessionRuntimeSlot<RexBtwInput & { readonly ctx: ExtensionContext }, RexBtw>({
     makeRuntime: (input) =>
-      makePiManagedRuntime(pi, RexBtw.layer(input).pipe(Layer.provide(RexClient.layer(process.env))), {
-        agentDirectory: getAgentDir,
-        packageName: "pi-rex-btw",
-      }),
+      makePiManagedRuntime(RexBtw.layer(input).pipe(Layer.provide(RexClient.layer(process.env))), { agentDirectory: getAgentDir, packageName: "pi-rex-btw" }),
     startup: () => Effect.void,
     onStartFailure: ({ ctx }) => notify(ctx, "Rex BTW couldn't start", "warning"),
   });

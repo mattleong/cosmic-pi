@@ -269,7 +269,12 @@ export const projectFailure = (failure: Model.SubagentStartFailure): Details.Sub
           warning: optionalText(recovery.userWarning ?? recovery.warning, Details.MAX_WARNING_CHARS),
         }),
       };
-  return { index: nonNegativeInteger(failure.index), ...(name !== undefined && { name }), message, ...optionalFields({ code, admittedRun }) };
+  return {
+    index: nonNegativeInteger(failure.index),
+    ...(name !== undefined && { name }),
+    message,
+    ...optionalFields({ code, admittedRun, unconfirmed: failure.unconfirmed }),
+  };
 };
 
 /** Condensed details keep a failed start's recovery but leave its file and warning to the text. */
@@ -384,7 +389,7 @@ export const condenseRoute = <Route extends Details.SubagentProfileRouteCard | D
 /** A target the call couldn't act on, with its failure as the user reads it. */
 const projectActionFailure = (failure: Model.SubagentActionFailure): Details.CompactToolActionFailure => ({
   id: requiredText(failure.id, Details.MAX_ACTION_FAILURE_ID_CHARS, "unknown-run"),
-  ...optionalFields({ code: optionalText(failure.code, Details.MAX_ACTION_FAILURE_CODE_CHARS) }),
+  ...optionalFields({ code: optionalText(failure.code, Details.MAX_ACTION_FAILURE_CODE_CHARS), unconfirmed: failure.unconfirmed }),
   message: requiredText(failure.userMessage ?? failure.message, Details.MAX_ACTION_FAILURE_MESSAGE_CHARS, "Action failed."),
 });
 

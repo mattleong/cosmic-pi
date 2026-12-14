@@ -95,9 +95,11 @@ export function taskReads({ tasks, withLock, checkCaller, findRecord, maxWaitSec
           Registry.claimFinishedNotice(record);
           return { value };
         }
+        if (record.monitorFailure) return { failure: record.monitorFailure };
         return { change: until === "exit" ? Deferred.await(record.completion) : Deferred.await(record.wake) };
       });
       if ("value" in poll) return poll.value;
+      if ("failure" in poll) return yield* poll.failure;
       const remaining = Math.max(0, deadline - (yield* monotonicMillis));
       yield* poll.change.pipe(Effect.timeoutOption(Duration.millis(remaining)));
     }

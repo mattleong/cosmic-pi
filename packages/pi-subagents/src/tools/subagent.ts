@@ -6,13 +6,12 @@ import { captureCodePreviewPresentationPolicy, previewIssuesSlot, withCodePrevie
 import { Container, type Component } from "@earendil-works/pi-tui";
 import { createSubagentCompactSummary } from "./compact-summary.ts";
 import { requestedRunIds, type SummaryArguments } from "./compact-heading.ts";
-import { startHostUiTicker } from "pi-cosmic-ui/boundary/host-status";
 import type { SubagentToolPresentation } from "../boundary/host-activity-widget.ts";
 import type { SubagentErrorReceiptOwner } from "../boundary/host-tool-result.ts";
 import { NESTED_SUBAGENT_TOOL_NAMES, SHARED_CHECKOUT_SCOPES, SUBAGENT_TOOL_NAME, SUBAGENT_TOOL_NAMES, type SubagentToolName } from "../run/tool-policy.ts";
 import { decodeOutcomeDetails, decodeStartAwaitCardDetails } from "./details-decode.ts";
 import { executeSubagentAction, type SubagentToolRuntime } from "./execute.ts";
-import { awaitLiveChildren, syncAwaitProgressTicker, type SubagentToolRenderContext } from "./render-await.ts";
+import { awaitLiveChildren } from "./render-await.ts";
 import { indentedBody } from "../ui/agent-text.ts";
 import { type RowResultRenderer, rejectionAwareCall } from "./render-preview.ts";
 import { hasRecordedFailure } from "./failure-details.ts";
@@ -49,9 +48,6 @@ interface ExpandedCallArguments extends SummaryArguments {
   readonly until?: unknown;
   readonly timeoutSeconds?: unknown;
 }
-
-/** A tool row's shared renderer state: the await ticker's and what its result names. */
-type SubagentRowState = SubagentToolRenderContext["state"] & RequestedRowState;
 
 const targetsLabel = (args: SummaryArguments) => countLabel(requestedRunIds(args)?.length ?? 0, "subagent");
 
@@ -149,8 +145,7 @@ export function registerSubagentTools(
   receiptOwner?: SubagentErrorReceiptOwner,
   shell: typeof withCodePreviewShell = withCodePreviewShell,
 ): void {
-  const startUiTicker = runtime.startUiTicker ?? startHostUiTicker;
-
+  const panelAvailable = runtime.toolPresentation?.isLiveHierarchyAvailable;
   const isScripted = (id: string) => receiptOwner?.receipts.isNested(receiptOwner.owner, id) ?? false;
 
   const nested = runtime.proxyCall !== undefined;
@@ -167,14 +162,13 @@ export function registerSubagentTools(
     const compactHeadings = collapsedStyle === "compact";
     const project = createSubagentCompactSummary(name, collapsedStyle);
     const renderResult =
-      (compactBody: boolean): RowResultRenderer<SubagentRowState> =>
+      (compactBody: boolean): RowResultRenderer<RequestedRowState> =>
       (...params) => {
         const [result, { isPartial }, , context] = params;
         const { args, isError } = context;
         const details = decodeOutcomeDetails(result.details);
         const live = details?.action === "start" || details?.action === "await" ? details : undefined;
-        const panelOwnsLiveHierarchy = isPartial && live !== undefined && runtime.toolPresentation?.isLiveHierarchyAvailable() === true;
-        syncAwaitProgressTicker(live, isPartial && !panelOwnsLiveHierarchy, context, startUiTicker);
+        const panelOwnsLiveHierarchy = isPartial && live !== undefined && panelAvailable?.() === true;
         const failed = isError && !isPartial && hasRecordedFailure(result);
         const summary = compactBody || failed ? project({ phase: isPartial ? "running" : "settled", args, result, context }) : undefined;
         return renderSubagentResult(params, details, {
@@ -199,7 +193,7 @@ export function registerSubagentTools(
       if (name === SUBAGENT_TOOL_NAME.workspace) return renderWorkspaceCallArguments(decodeCallArguments(args), theme, row);
       return undefined;
     };
-    const tool = defineTool<SubagentToolParameters<N>, unknown, SubagentRowState>({
+    const tool = defineTool<SubagentToolParameters<N>, unknown, RequestedRowState>({
       ...spec,
       ...(name === SUBAGENT_TOOL_NAME.start && {
         promptGuidelines: [
@@ -244,12 +238,13 @@ export function registerSubagentTools(
       },
       renderResult: renderResult(false),
     });
-    return shell<SubagentToolParameters<N>, unknown, SubagentRowState, typeof tool>(tool, {
+    return shell<SubagentToolParameters<N>, unknown, RequestedRowState, typeof tool>(tool, {
       ...(runtime.scheduleAnimation && { scheduleAnimation: runtime.scheduleAnimation }),
+      animateProgress: name === SUBAGENT_TOOL_NAME.start || name === SUBAGENT_TOOL_NAME.await,
       expandedContent: {
         // Expanded bodies indent beneath the heading, as every workspace tool's do.
         renderCall: (args, theme, context) =>
-          tool.name === SUBAGENT_TOOL_NAME.start && "agents" in args && Arr.isArray(args.agents)
+          name === SUBAGENT_TOOL_NAME.start && "agents" in args && Arr.isArray(args.agents)
             ? renderSubagentStartCall(args.agents, theme, true, true)
             : (expandedCallContent(args, theme, context.state) ??
               indentedBody(
@@ -261,11 +256,10 @@ export function registerSubagentTools(
       },
       compactSummary: (input) => {
         const summary = project(input);
-        if (!input.context.isPartial || !input.context.expanded) syncAwaitProgressTicker(undefined, false, input.context, startUiTicker);
         // A running wait's live tree belongs to the Activity panel when available.
         if (!summary || input.phase === "settled") return summary;
         const details = decodeStartAwaitCardDetails(input.result?.details);
-        if (details?.action !== "await" || details.cancelled || runtime.toolPresentation?.isLiveHierarchyAvailable() === true) return summary;
+        if (details?.action !== "await" || details.cancelled || panelAvailable?.() === true) return summary;
         return { ...summary, children: awaitLiveChildren(details.cards, new Set(details.awaitedRunIds)) };
       },
     });

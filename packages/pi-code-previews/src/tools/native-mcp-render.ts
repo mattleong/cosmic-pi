@@ -122,7 +122,7 @@ export function createNativeMcpRenderers(
   downstream: ToolRenderers | undefined,
   appearance: CodePreviewRendererAppearance,
 ): ToolRenderers {
-  const DISPLAY_NAME = toolTitle("mcp");
+  const DISPLAY_NAME = toolTitle("mcp", undefined, appearance.appearance?.pathIcons);
   const identity = nativeMcpIdentity(name, tool);
   const nativeCall = identity.kind === "tool" ? downstream?.renderCall : undefined;
   const nativeComponents = new WeakSet<Component>();

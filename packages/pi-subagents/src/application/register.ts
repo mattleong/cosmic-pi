@@ -165,7 +165,7 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
     // The runtime that owned these runs is ending, so none of their sessions waits behind it.
     rexHost.setParking(false);
     receipts.deactivate();
-    releaseActivity?.();
+    if (releaseActivity) invokeHostCallback(releaseActivity, undefined);
     releaseActivity = undefined;
     if (retireAskers) invokeHostCallback(retireAskers, undefined);
     retireAskers = undefined;
@@ -273,54 +273,34 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
           );
         }),
       });
-      return makePiManagedRuntime(pi, layer, { agentDirectory: () => agentDirectory, packageName: "pi-subagents" });
+      return makePiManagedRuntime(layer, { agentDirectory: () => agentDirectory, packageName: "pi-subagents" });
     },
     startup,
     onActivated: (activation, session, prepared) => {
       const { run, isCurrent, publish } = session;
-      const { ctx, cwd, projectTrusted } = activation;
-      try {
-        const { agents, toolPresentation, scheduler } = prepared;
-        const keep = new Set([...invokeHostCallback(() => pi.getActiveTools(), []), ...startupFailureTools]);
-        registerSubagentTools(
-          pi,
-          {
-            environment: { cwd, projectTrusted },
-            agents,
-            toolPresentation,
-            scheduleAnimation: (interval, tick) => (isCurrent() ? scheduler.schedule(interval, () => publish(tick)) : undefined),
-            run,
-            userInput,
-          },
-          { receipts, owner: receipts.activate() },
-          replay.shell,
-        );
-        if (hasRegisteredTools) deactivateSubagentTools(pi, keep);
-        hasRegisteredTools = true;
-      } catch {
-        disableTools();
-        if (!isCurrent()) return;
-        notifyActivationWarning(ctx, "Subagents couldn't register their tools");
-        if (isCurrent()) slot.shutdown().catch(Fn.constVoid);
-        return;
-      }
+      const registration = replay.beginActivation(isCurrent, activation.trigger !== "tree");
+      const { cwd, projectTrusted } = activation;
+      const { agents, toolPresentation, scheduler } = prepared;
+      const keep = new Set([...pi.getActiveTools(), ...startupFailureTools]);
+      registerSubagentTools(
+        pi,
+        {
+          environment: { cwd, projectTrusted },
+          agents,
+          toolPresentation,
+          scheduleAnimation: (interval, tick) => (isCurrent() ? scheduler.schedule(interval, () => publish(tick)) : undefined),
+          run,
+          userInput,
+        },
+        { receipts, owner: receipts.activate() },
+        registration.shell,
+      );
+      if (hasRegisteredTools) deactivateSubagentTools(pi, keep);
+      hasRegisteredTools = true;
       if (!isCurrent()) {
         disableTools();
         return;
       }
-      if (activation.trigger !== "tree") replay.publish();
-      bridge.publish(prepared.projection);
-      currentActivation = activation;
-      showSessionFooter();
-      if (unannouncedResets) {
-        notifyActivationWarning(ctx, sessionRestoreNotice(unannouncedResets));
-        unannouncedResets = undefined;
-      }
-      if (unannouncedStartupIssue !== undefined) {
-        notifyActivationWarning(ctx, startupProfileSetNotice(unannouncedStartupIssue));
-        unannouncedStartupIssue = undefined;
-      }
-      bridge.setContext(ctx);
       // A new session declares agent_worktree only once it has a worktree, which the orphan
       // check below or the first worktree writer supplies. Reload keeps it, and resume and tree
       // keep the loadout Pi restored from the branch.
@@ -329,6 +309,26 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
         activation.trigger === "start" ? Arr.filter(startupFailureTools, (name) => name !== SUBAGENT_TOOL_NAME.workspace) : startupFailureTools,
       );
       startupFailureTools = [];
+      registration.publish();
+    },
+    onPublished: (activation, session, prepared) => {
+      const { run, isCurrent, publish } = session;
+      const { ctx } = activation;
+      currentActivation = activation;
+      bridge.publish(prepared.projection);
+      invokeHostCallback(showSessionFooter, undefined);
+      if (!isCurrent()) return;
+      if (unannouncedResets) {
+        notifyActivationWarning(ctx, sessionRestoreNotice(unannouncedResets));
+        unannouncedResets = undefined;
+      }
+      if (unannouncedStartupIssue !== undefined) {
+        notifyActivationWarning(ctx, startupProfileSetNotice(unannouncedStartupIssue));
+        unannouncedStartupIssue = undefined;
+      }
+      if (!isCurrent()) return;
+      bridge.setContext(ctx);
+      if (!isCurrent()) return;
       rexHost.setParking(true);
       retireAskers = publishQuestionnaireAskers(pi.events, {
         sessionId: () => (isCurrent() ? ctx.sessionManager.getSessionId() : undefined),
@@ -419,7 +419,10 @@ export function registerSubagentApplication(pi: ExtensionAPI, boundaries: Subage
         });
       if (!isCurrent()) detachActivation(false);
     },
-    onDeactivated: () => detachActivation(retainingTools),
+    onDeactivated: () => {
+      replay.revokeLive();
+      detachActivation(retainingTools);
+    },
     onStartFailure: (activation) => {
       disableTools();
       notifyActivationWarning(activation.ctx, "Subagents couldn't start; check pi-subagents.json, then run /reload");

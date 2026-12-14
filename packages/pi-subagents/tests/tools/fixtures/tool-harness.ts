@@ -80,7 +80,7 @@ export type CaptureOptions = {
   readonly registry?: BackendDriver;
   readonly environment?: SubagentToolRuntime["environment"];
   readonly thinkingLevel?: ReturnType<ExtensionAPI["getThinkingLevel"]>;
-  readonly startUiTicker?: SubagentToolRuntime["startUiTicker"];
+  readonly scheduleAnimation?: SubagentToolRuntime["scheduleAnimation"];
   readonly toolPresentation?: SubagentToolRuntime["toolPresentation"];
   /** The clock tool effects run on, such as the test's. */
   readonly clock?: Clock.Clock;
@@ -120,7 +120,7 @@ export const captureSubagentTools = (
     registry = inertDriver,
     environment = { cwd: "/project", projectTrusted: true },
     thinkingLevel = "high",
-    startUiTicker,
+    scheduleAnimation,
     toolPresentation,
     clock,
   }: CaptureOptions = {},
@@ -134,7 +134,7 @@ export const captureSubagentTools = (
     getActiveTools: () => [...activeTools],
   });
   registerSubagentTools(pi, {
-    startUiTicker,
+    scheduleAnimation,
     toolPresentation,
     environment,
     agents: Effect.runSync(profiles.capture).effectiveConfig.agents,
@@ -154,7 +154,6 @@ export const renderOnlyTool = (name: string, { panel }: { readonly panel?: boole
   captureSubagentTools(subagentServiceDouble({}), {
     environment: { cwd: "/project", projectTrusted: false },
     ...(panel !== undefined && {
-      startUiTicker: () => () => undefined,
       toolPresentation: { beginStart: () => () => undefined, beginAwait: () => () => undefined, isLiveHierarchyAvailable: () => panel },
     }),
   }).get(name)!;
@@ -170,7 +169,7 @@ export const managedToolHost = (
   Effect.gen(function* () {
     const { pi, tools } = recordingExtensionHost();
     const runtime = yield* Effect.acquireRelease(
-      Effect.sync(() => makePiManagedRuntime(pi, Layer.merge(fixture.layer, fixture.backend.layer))),
+      Effect.sync(() => makePiManagedRuntime(Layer.merge(fixture.layer, fixture.backend.layer))),
       (owned) => step(() => owned.dispose()),
     );
     const service = yield* step(() => runtime.run(SubagentService));

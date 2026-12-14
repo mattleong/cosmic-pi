@@ -37,12 +37,22 @@ export const noQuestionnaireActivity: QuestionnaireActivity = {
   removed: () => Effect.void,
 };
 
+// Activity is a projection: it must never strand a ticket or prevent an answer reaching its waiter.
+const observe = (publish: () => Effect.Effect<void>) =>
+  Effect.suspend(publish).pipe(Effect.catchDefect(() => Effect.logWarning("Questionnaire activity update failed.")));
+
 const makeService = Effect.fn("AskUserService.make")(function* (
   host: AskUserHost,
   delivery?: AsyncDelivery,
   idPrefix: string = "ask",
-  activity: QuestionnaireActivity = noQuestionnaireActivity,
+  observer: QuestionnaireActivity = noQuestionnaireActivity,
 ) {
+  const activity: QuestionnaireActivity = {
+    admitted: (...args) => observe(() => observer.admitted(...args)),
+    presenting: (id) => observe(() => observer.presenting(id)),
+    settled: (id, outcome) => observe(() => observer.settled(id, outcome)),
+    removed: (id) => observe(() => observer.removed(id)),
+  };
   const queue = yield* acquireQuestionnaireQueue;
   const blockingCount = yield* Ref.make(0);
   const async = yield* acquireAsyncQuestionnaires(host, queue, delivery, idPrefix, activity);

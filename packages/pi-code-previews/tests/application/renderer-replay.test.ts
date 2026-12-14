@@ -212,7 +212,7 @@ effectIt.effect("factory replay stays native through pending and failed settings
       tools: ["bash"],
     };
     const deps: CodePreviewExtensionDependencies = {
-      makeRuntime: (api) => makePiManagedRuntime(api, codePreviewApplicationLayer),
+      makeRuntime: () => makePiManagedRuntime(codePreviewApplicationLayer),
       registerCommands() {},
       registerRenderers() {},
       initializeSyntax: () => Effect.void,

@@ -5,7 +5,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { captureCodePreviewSessionCapability } from "../../application/capability";
 import { renderDisplayPath, hostObject, renderCodePreviewToolTitle } from "pi-tool-presentation/rendering";
 import { metadata, previewFooter, trimSingleTrailingNewline } from "../../preview/format";
-import { renderHiddenPreviewExpandHint, previewHeadingText, escapeControlChars } from "pi-tool-presentation";
+import { captureCodePreviewPresentationPolicy, renderHiddenPreviewExpandHint, previewHeadingText, escapeControlChars } from "pi-tool-presentation";
 import { codePreviewSettings } from "pi-tool-presentation/settings";
 import { shouldSkipHighlight } from "../../syntax/render";
 import { numericArg, stringArg } from "../data/args";
@@ -26,10 +26,10 @@ const LISTINGS = {
   grep: { loading: "Searching…", empty: "No matches found", label: "output" },
 };
 
-export function pathListPreviewRenderers(tool: keyof typeof LISTINGS, cwd: string): PreviewRenderers {
+export function pathListPreviewRenderers(tool: keyof typeof LISTINGS, cwd: string, historical = false): PreviewRenderers {
   const { loading, empty, label } = LISTINGS[tool];
   const grep = tool === "grep";
-  const owner = grep ? captureCodePreviewSessionCapability() : undefined;
+  const owner = grep && !historical ? captureCodePreviewSessionCapability() : undefined;
   return {
     renderCall(args, theme) {
       const input = hostObject(args);
@@ -72,7 +72,7 @@ export function pathListPreviewRenderers(tool: keyof typeof LISTINGS, cwd: strin
           const plain = Arr.map(lines, (line) => theme.fg("toolOutput", escapeControlChars(line)));
           return withAgentNotes(new Text(Arr.join(plain, "\n"), 0, 0), theme, notes);
         }
-        const list = createPathListRenderer(lines, cwd, theme, codePreviewSettings.pathIcons);
+        const list = createPathListRenderer(lines, cwd, theme, captureCodePreviewPresentationPolicy().pathIcons);
         const noun = tool === "ls" ? { singular: "entry", plural: "entries" } : { singular: "path" };
         const text = renderSelectedOutputLines(list.lines, limit, theme, noun, list.renderChunk);
         return withAgentNotes(new Text(withLimit(text), 0, 0), theme, notes);

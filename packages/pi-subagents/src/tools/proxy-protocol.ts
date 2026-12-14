@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { blankStringPath, checkToolArguments } from "pi-cosmic-core/tool-arguments";
-import type { BackendProxyResult } from "../backend/model.ts";
+import { MAX_PROXY_JSON_CHARS } from "../backend/proxy-payload.ts";
 import { SUBAGENT_EFFORTS } from "../domain/routing.ts";
 import { isSafeNativeModelSelector } from "../profiles/model.ts";
 import type { SubagentParentContext } from "../run/model.ts";
@@ -27,7 +27,6 @@ export const encodeSubagentProxyInput = (input: SubagentToolInput | AgentToolInp
   argumentsJson: JSON.stringify(input.args),
 });
 
-const MAX_PROXY_JSON_CHARS = 2 * 1024 * 1024;
 const ParentContextSchema = Schema.Struct({
   sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
   sessionFile: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096), Schema.isPattern(/^[^\0\r\n]+$/))),
@@ -57,16 +56,6 @@ export const decodeSubagentProxyParent = (
   if (Option.isSome(decoded))
     return Result.succeed({ request: { tool: request.tool, argumentsJson: decoded.value.argumentsJson }, parentContext: decoded.value.parentContext });
   return Option.isSome(hasParentEnvelope(request.argumentsJson)) ? invalid("Nested Pi parent context failed strict validation.") : Result.succeed({ request });
-};
-type SubagentProxyPayload = BackendProxyResult | { readonly code: string; readonly message: string };
-
-export const encodeSubagentProxyPayload = (value: SubagentProxyPayload): string | undefined => {
-  try {
-    const source = JSON.stringify(value);
-    return source.length <= MAX_PROXY_JSON_CHARS ? source : undefined;
-  } catch {
-    return undefined;
-  }
 };
 
 const ProxyResultSchema = Schema.Struct({

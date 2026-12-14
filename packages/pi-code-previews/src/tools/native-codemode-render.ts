@@ -6,8 +6,8 @@ import * as Str from "effect/String";
 import { renderToolHeader, toolRunningLine } from "pi-cosmic-ui/tool";
 import { clipToWidth } from "pi-cosmic-ui/manager";
 import { hostContainer, expandedLines, lastDraw, getCodePreviewAnimationFrame, previewBodiesShowContent, stack } from "pi-tool-presentation/rendering";
-import { codePreviewSettings } from "pi-tool-presentation/settings";
 import {
+  captureCodePreviewPresentationPolicy,
   expandedSection,
   expandedText,
   previewHeadingText,
@@ -40,7 +40,7 @@ function frameCachedRows(
 ): Component {
   const cache = lastDraw(draw);
   return {
-    render: (width) => cache.render(width, animated ? getCodePreviewAnimationFrame({ state }) : 0, codePreviewSettings.toolCallTiming),
+    render: (width) => cache.render(width, animated ? getCodePreviewAnimationFrame({ state }) : 0, captureCodePreviewPresentationPolicy().toolCallTiming),
     invalidate: cache.invalidate,
   };
 }
@@ -64,7 +64,7 @@ function unexplainedError(scriptError: string, evidence: NativeCallEvidence): st
 export function createNativeCodemodeRenderers(cwd: string, appearance: CodePreviewRendererAppearance) {
   const discovery = createNativeDiscoveryProjector();
   const summary = nativeCodemodeSummary(cwd, discovery);
-  const style = appearance.collapsedStyle ?? codePreviewSettings.toolCallCollapsedStyle;
+  const style = appearance.collapsedStyle ?? captureCodePreviewPresentationPolicy().toolCallCollapsedStyle;
   const project = (phase: "running" | "settled", result: AgentToolResult<unknown>, context: PreviewContext) => {
     const args = Predicate.isObject(context.args) ? context.args : {};
     return summary({ phase, args, result, context: { ...context, args } });

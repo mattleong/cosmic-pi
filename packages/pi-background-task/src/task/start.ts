@@ -71,8 +71,6 @@ export function taskStarter({ path, tasks, withLock, settings, publish, deliverD
             // A start can itself report a fast exit or a spawn failure. Delay delivery until
             // the caller reports it or abandons its handle wait.
             created.readers++;
-            tasks.set(id, created);
-            publish();
             const launchSettings: LocalProcessRequest = {
               command,
               cwd,
@@ -84,6 +82,8 @@ export function taskStarter({ path, tasks, withLock, settings, publish, deliverD
               ...(config.shellPath && { shellPath: config.shellPath }),
               ...(hostShell && { hostShell }),
             };
+            tasks.set(id, created);
+            publish();
             return { record: created, launch: launchSettings };
           }),
         );

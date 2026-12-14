@@ -11,7 +11,7 @@ import { MAX_TOOL_OUTPUT_CHARS } from "../run/limits.ts";
 import { AGENT_TOOL_NAME } from "../run/tool-policy.ts";
 import { runDetailFacts } from "./render-run-rows.ts";
 import { nextCandidateFact, savedFileFact, workspaceNote } from "../ui/notice-facts.ts";
-import { noticeText } from "../ui/notice-details.ts";
+import { noticeText } from "../messaging/notice-details.ts";
 import { runRouteFact, writerFact } from "../ui/run-facts.ts";
 import { formatSessionAge } from "../ui/run-presentation.ts";
 import { compactRunIssues } from "./compact-run-issues.ts";

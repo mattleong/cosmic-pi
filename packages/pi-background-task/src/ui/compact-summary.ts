@@ -106,10 +106,11 @@ export type TaskOutcome = Extract<CompactOutcome, "success" | "error" | "cancell
  * neutral.
  */
 export function taskOutcome(value: BackgroundTaskSnapshot): TaskOutcome {
+  if (value.state === "stopping") return "uncertain";
   if (value.state === "failed" || value.state === "timed_out" || value.error) return "error";
   if (value.state === "stopped") return "cancelled";
   if (failingExitCode(value) !== undefined || value.signal) return "error";
-  if (value.state === "stopping" || (value.state === "exited" && value.exitCode !== 0)) return "uncertain";
+  if (value.state === "exited" && value.exitCode !== 0) return "uncertain";
   return value.state === "exited" ? "success" : "returned";
 }
 
@@ -188,6 +189,8 @@ function snapshotSummary(details: Extract<BackgroundTaskToolDetails, { snapshot:
     if (details.alreadyFinished) return { ...base, metadata: [`already ${stateDetail(snapshot)}`], subjectState: true, outcome: "returned", issues: [] };
     return { ...base, ...(snapshot.state === "stopped" && { metadata: [] }), outcome: stopOutcome(task.outcome) };
   }
+  // A lost monitor cannot report a later exit. Don't present that as an ordinary stop in progress.
+  if (snapshot.state === "stopping" && snapshot.error) return { ...base, metadata: [taskStateLabel(snapshot.state)], subjectState: true };
   // A status call only looks. Causes show expanded, except a timeout already stated in the heading.
   return {
     ...base,

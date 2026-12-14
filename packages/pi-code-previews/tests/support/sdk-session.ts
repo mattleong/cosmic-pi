@@ -70,7 +70,7 @@ export const codePreviewsUnderTest =
     codePreviewsWithDependencies(
       { ...pi, ...options.api?.(pi) },
       {
-        makeRuntime: (api) => makePiManagedRuntime(api, codePreviewApplicationLayer, { agentDirectory: () => agentDir, packageName: "pi-code-previews" }),
+        makeRuntime: () => makePiManagedRuntime(codePreviewApplicationLayer, { agentDirectory: () => agentDir, packageName: "pi-code-previews" }),
         registerCommands: (api) => api.registerCommand("code-previews", { handler: () => Promise.resolve() }),
         loadSettings: () =>
           Effect.sync(() => {

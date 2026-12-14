@@ -1,9 +1,11 @@
 import type { CompactAnimationScheduler } from "pi-tool-presentation";
-import type { ToolCallBackgroundMode, ToolCallCollapsedStyle, CodePreviewToolName } from "pi-tool-presentation/settings";
+import type { SharedPresentation, ToolCallBackgroundMode, ToolCallCollapsedStyle, CodePreviewToolName } from "pi-tool-presentation/settings";
 
 export interface CodePreviewRendererSession {
+  readonly appearance?: SharedPresentation;
+  readonly historical?: boolean;
   readonly cwd: string;
-  readonly scheduleAnimation: CompactAnimationScheduler;
+  readonly scheduleAnimation: CompactAnimationScheduler | undefined;
   readonly mode?: ToolCallBackgroundMode;
   readonly collapsedStyle?: ToolCallCollapsedStyle;
   readonly enabledTools: readonly CodePreviewToolName[];
@@ -13,6 +15,7 @@ export interface CodePreviewRendererPresentation extends CodePreviewRendererSess
   readonly selfShell: boolean;
 }
 
-export type CodePreviewRendererAppearance = Pick<CodePreviewRendererPresentation, "scheduleAnimation" | "mode" | "collapsedStyle"> & {
-  readonly selfShell?: boolean;
-};
+export type CodePreviewRendererAppearance = Pick<
+  CodePreviewRendererPresentation,
+  "appearance" | "historical" | "scheduleAnimation" | "mode" | "collapsedStyle"
+> & { readonly selfShell?: boolean };

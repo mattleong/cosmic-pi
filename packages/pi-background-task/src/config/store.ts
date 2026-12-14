@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import type * as Path from "effect/Path";
 import { AgentDirectory } from "pi-cosmic-core/platform/agent-directory";
 import { type JsonDocumentStore } from "pi-cosmic-core/platform/json-document";
-import { decodeTolerantFields } from "pi-cosmic-core/config/tolerant-fields";
+import { decodeTolerantFields, fieldSources, scopedDiagnostics, type ConfigDiagnostic } from "pi-cosmic-core/config/tolerant-fields";
 import { makeScopedConfigStore } from "pi-cosmic-core/config/scoped-config-store";
 import { normalizeConfig } from "./options.ts";
 import { BackgroundTaskConfigSchema, type BackgroundTaskConfig, type BackgroundTaskSettingId, type BackgroundTaskSettingValue } from "./schema.ts";
@@ -20,7 +20,7 @@ export class BackgroundTaskConfigError extends Schema.TaggedError<BackgroundTask
 }) {}
 
 // Fields decode independently: a wrong-typed value falls back alone, keeping the rest of the file.
-const decodeConfigFields = decodeTolerantFields(BackgroundTaskConfigSchema.fields, { path: "config" });
+const decodeConfigFields = decodeTolerantFields(BackgroundTaskConfigSchema.fields);
 
 const store = makeScopedConfigStore({
   error: BackgroundTaskConfigError,
@@ -28,9 +28,20 @@ const store = makeScopedConfigStore({
   spanPrefix: "BackgroundTaskConfig",
   projectConfigDirectory: CONFIG_DIR_NAME,
   basename: "pi-background-task.json",
-  decode: (value) => decodeConfigFields(value).value,
-  resolve: (metadata, project, global) => ({ ...metadata, config: normalizeConfig({ ...global, ...project }) }),
+  decode: decodeConfigFields,
+  resolve: (metadata, project, global) => {
+    const sources = fieldSources(BackgroundTaskConfigSchema.fields, project?.value, global?.value);
+    const values = { ...global?.value, ...project?.value };
+    const config = normalizeConfig(values);
+    const adjustments: ConfigDiagnostic[] = [];
+    for (const key of Rec.keys(BackgroundTaskConfigSchema.fields)) {
+      if (values[key] !== undefined && config[key] !== values[key]) adjustments.push({ scope: sources[key], path: key, issue: "normalized" });
+    }
+    return { ...metadata, config, sources, diagnostics: scopedDiagnostics(project?.diagnostics, global?.diagnostics, adjustments) };
+  },
 });
+
+export const { resolveConfig } = store;
 
 export type BackgroundTaskSettingsLocation = Readonly<{ cwd: string; scope: "global" | "project" }>;
 
@@ -58,7 +69,7 @@ export class BackgroundTaskSettingsFiles extends Context.Service<BackgroundTaskS
         read: (location) =>
           pathOf(location).pipe(
             Effect.flatMap(store.readConfig),
-            Effect.map((values) => values ?? {}),
+            Effect.map((decoded) => decoded?.value ?? {}),
             Effect.provide(services),
           ),
         write: (location, id, value) =>
@@ -82,6 +93,6 @@ export class BackgroundTaskConfigStore extends Context.Service<BackgroundTaskCon
   static readonly layer = (options: { readonly cwd: string; readonly projectTrusted: boolean }) =>
     Layer.effect(
       this,
-      AgentDirectory.use((directory) => store.resolveConfig(options.cwd, directory, options.projectTrusted)).pipe(Effect.map(({ config }) => config)),
+      AgentDirectory.use((directory) => resolveConfig(options.cwd, directory, options.projectTrusted)).pipe(Effect.map(({ config }) => config)),
     );
 }

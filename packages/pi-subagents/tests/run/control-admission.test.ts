@@ -10,7 +10,7 @@ import { processControlOperations } from "../../src/run/process-lifecycle.ts";
 import { subtreeStopper } from "../../src/run/subtree-stop.ts";
 import { turnInputGates } from "../../src/run/turn-input.ts";
 import { view } from "../fixtures/run-view.ts";
-import { backendHandleFixture, makeRunContext, runningAssignment, runRecordFixture } from "./fixtures/run-context.ts";
+import { backendHandleFixture, makeRunContext, runningAssignment, runRecordFixture, quietDelivery, testSettlement } from "./fixtures/run-context.ts";
 import { localServiceFixture, request, runView, withService } from "./fixtures/service-harness.ts";
 
 const userMessage = (text: string): RunControlMessage => ({ answer: text, guidance: text, recordNoticeLocked: () => undefined });
@@ -39,7 +39,7 @@ const fixture = Effect.gen(function* () {
     withLock,
     afterReport: reportBarrier(withLock, context.records),
     ...turnInputGates(withLock),
-    processControls: processControlOperations(withLock),
+    processControls: processControlOperations({ withLock, records: context.records }),
     closeRecordScope: () => Effect.sync(() => void deliveries.push("stop")),
     verifyCleanup: () => Effect.void,
     settle: () => Effect.die("Unexpected settlement"),
@@ -99,6 +99,58 @@ describe("captured fleet control authority", () => {
         expect(record.pauseRequested).toBe(false);
         expect(record.stoppedByParent).toBe(false);
         expect(record.cleanupState.disposition).toBe("none");
+      }),
+    );
+
+  for (const checkpoint of ["dispatch", "acknowledgement"] as const)
+    it.effect(`does not interrupt a successor when the same process resumes before ${checkpoint}`, () =>
+      Effect.gen(function* () {
+        const context = yield* makeRunContext();
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const gate = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)));
+        const deliveries: number[] = [];
+        const handle = yield* backendHandleFixture();
+        const record = yield* context.newRecord({ view: view(), assignment: runningAssignment(1) });
+        const send = Effect.sync(() => void deliveries.push(record.assignment.epoch));
+        record.attachProcessLocked({
+          ...handle,
+          controls: { ...handle.controls, interrupt: checkpoint === "dispatch" ? send : send.pipe(Effect.andThen(gate), Effect.uninterruptible) },
+        });
+        const processControls = processControlOperations(context);
+        const settlement = testSettlement(context, { delivery: quietDelivery });
+        const controls = controlOperations({
+          ...context,
+          ...turnInputGates(context.withLock),
+          processControls: {
+            ...processControls,
+            // Hold the old RPC at either side of the transport's admission check, even
+            // after settlement has won the race and requested its cancellation.
+            interrupt: (target, claim) => {
+              const rpc = processControls.interrupt(target, claim);
+              return checkpoint === "dispatch" ? gate.pipe(Effect.andThen(rpc), Effect.uninterruptible) : rpc;
+            },
+          },
+          closeRecordScope: () => Effect.void,
+          verifyCleanup: () => Effect.void,
+          settle: settlement.settle,
+          handOnTakenByLocked: () => undefined,
+        });
+        const pausing = yield* controls.interrupt(record.view.id).pipe(Effect.forkScoped);
+        yield* Deferred.await(entered);
+        yield* Effect.gen(function* () {
+          yield* settlement.runSettledFromBackend(record, 1, { stopReason: "aborted" });
+          expect(record.view.state).toBe("paused");
+          yield* context.commitView(record, () => {
+            record.beginAssignmentLocked("successor", 1, false);
+            record.assignment = runningAssignment(2);
+            record.runningLocked(2);
+          });
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        expect(yield* Fiber.join(pausing)).toMatchObject({ state: "paused", assignmentEpoch: 1 });
+        expect(deliveries).toEqual(checkpoint === "dispatch" ? [] : [1]);
+        expect(snapshotRun(record)).toMatchObject({ state: "running", assignmentEpoch: 2 });
+        expect(record.pauseRequested).toBe(false);
       }),
     );
 

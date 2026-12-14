@@ -42,8 +42,8 @@ The [write boundary note](docs/host-write.md) explains its queue and cancellatio
 
 Session startup loads trusted settings before publishing a presentation owner and its scheduler.
 Readiness belongs to that originating owner. Cold historical rows can adopt its first-ready appearance
-and reconstruct complete arguments/results, but cannot execute a tool, load settings, or borrow a
-replacement session's scheduler. Deactivation revokes capabilities immediately; runtime disposal
+and reconstruct complete arguments/results, but cannot execute a tool, load settings, schedule
+animation, or request deferred computation or syntax resources. Deactivation revokes capabilities immediately; runtime disposal
 awaits scoped scheduler work. Syntax initialization can fall back to plain text without taking down
 presentation.
 
@@ -57,7 +57,7 @@ Cooperating extensions retain their own executable registrations. They install
 `registerCodePreviewReplay` at factory time, wrap through its `shell` after settings load, publish
 only after successful registration, finish pending startup on settlement, and retire on shutdown.
 `withCodePreviewShell` preserves an owned execution definition; `withCodePreviewRenderers` handles
-renderer-only composition. Shell mode and collapsed style are captured when wrapping. Their custom
+renderer-only composition. Shell mode, collapsed style, timing, and icon policy are captured when wrapping. Their custom
 messages render through the [message shell](../pi-tool-presentation/src/preview/message-shell.ts), which reuses the tool-row
 frames under the owner's loaded settings and never executes anything or acquires resources. Pi
 toggles a tool row on a left click in fullscreen mode but not a custom message, so the shell does:
@@ -66,7 +66,7 @@ changes.
 
 The same owners answer [renderer lookups](../pi-tool-presentation/src/application/renderer-lookup.ts) on `pi.events`, for a
 surface that draws another conversation's tool calls: the extension for the tools it previews, once
-its owner is ready, and each replay bridge for the tools it published. An answer is the renderers
+its owner is ready, and each replay bridge for the current activation’s published tools. A replacement on `/tree` revokes the old live lookup independently of one-shot history. An answer is the renderers
 alone; a retired owner, a foreign tool under an owned name, and a third-party adapter stay silent.
 
 Third-party support stays behind the isolated registry, with exact package/source/name admission.
@@ -77,7 +77,7 @@ truncate its own expanded content. See [adapter maintenance](docs/third-party-re
 ## Settings and state
 
 The configuration store is the persistence entrypoint; pre-session access uses a short-lived boundary
-runtime. A process-local coordinator serializes operations across independently built Layers. Only
+runtime. A process-local coordinator serializes operations across independently built Layers and module copies. Only
 successful work advances publication authority. Atomic document modification, private replacement,
 and settings projection publication commit together; flush is a global barrier. Permits are not
 granted in admission order, so edits are ordered per key: an overtaken save still applies keys no

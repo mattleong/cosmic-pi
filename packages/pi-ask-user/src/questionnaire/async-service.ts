@@ -112,7 +112,7 @@ export const acquireAsyncQuestionnaires = Effect.fn("AskUserService.acquireAsync
       return { ...entry, snapshot: { ...snapshot, delivery: "sending" }, deliveryAttempts: entry.deliveryAttempts + 1 };
     });
     if (Predicate.isString(claimed)) return;
-    const result = yield* Effect.exit(delivery(claimed.snapshot));
+    const result = yield* Effect.exit(Effect.suspend(() => delivery(claimed.snapshot)));
     yield* patch(id, { delivery: Exit.isSuccess(result) ? "sent" : "failed" });
     if (Exit.isFailure(result) && claimed.deliveryAttempts < 3 && !(yield* Ref.get(closed))) {
       yield* Effect.forkIn(

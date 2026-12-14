@@ -30,7 +30,7 @@ export const parentCorrelations = <A>() => {
           const sent = send.pipe(
             Effect.tapError((error) =>
               Effect.sync(() => {
-                if (!cancelUnsent && error.code === "transport_not_sent") deleteExact(requestId, waiter);
+                if (!cancelUnsent && error.delivery?.status === "not-sent") deleteExact(requestId, waiter);
               }),
             ),
             Effect.andThen(answer),

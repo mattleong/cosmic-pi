@@ -13,7 +13,7 @@ import {
   type CodePreviewSettings,
   CodePreviewSettingsService,
   describeSettingsProblem,
-  codePreviewSettings,
+  captureAppearance,
   codePreviewSettingsProblems,
   type CodePreviewToolName,
 } from "pi-tool-presentation/settings";
@@ -24,7 +24,7 @@ import {
   rejectInactiveCodePreviewSession,
   type CodePreviewSessionCapability,
 } from "./capability";
-import { CodePreviewSchedulerService, type CodePreviewSchedulerServiceContract } from "pi-tool-presentation";
+import { CodePreviewSchedulerService } from "pi-tool-presentation";
 import { registerWritePreviewTool } from "../tools/renderers/registration";
 import { getEnabledCodePreviewTools } from "../tools/selection";
 import { capturePreviewHostTools, answerToolRendererLookups } from "pi-tool-presentation/rendering";
@@ -55,7 +55,7 @@ class CodePreviewRendererRegistrationError extends Schema.TaggedError<CodePrevie
 ) {}
 
 export interface CodePreviewExtensionDependencies {
-  readonly makeRuntime: (pi: ExtensionAPI) => CodePreviewRuntime;
+  readonly makeRuntime: () => CodePreviewRuntime;
   readonly loadSettings: (
     admission: SettingsAdmission,
     cwd: string,
@@ -67,7 +67,7 @@ export interface CodePreviewExtensionDependencies {
 }
 
 const defaultDependencies: CodePreviewExtensionDependencies = {
-  makeRuntime: (pi) => makePiManagedRuntime(pi, codePreviewApplicationLayer, { agentDirectory: getAgentDir, packageName: "pi-code-previews" }),
+  makeRuntime: () => makePiManagedRuntime(codePreviewApplicationLayer, { agentDirectory: getAgentDir, packageName: "pi-code-previews" }),
   loadSettings: (admission, cwd, projectTrusted) => CodePreviewSettingsService.use((service) => service.load(admission, { projectCwd: cwd, projectTrusted })),
   initializeSyntax: (theme) => CodePreviewSyntaxService.use((service) => service.initialize(theme)),
   registerCommands: registerCodePreviewsCommand,
@@ -87,27 +87,27 @@ export function codePreviewsWithDependencies(pi: ExtensionAPI, dependencies: Cod
   dependencies.registerCommands(pi);
 
   const startup = Effect.fn("CodePreviews.startup")(function* (input: SessionInput) {
-    yield* dependencies.loadSettings(input.settingsAdmission, input.cwd, input.projectTrusted);
+    const settings = yield* dependencies.loadSettings(input.settingsAdmission, input.cwd, input.projectTrusted);
     const scheduler = yield* CodePreviewSchedulerService;
     yield* Effect.try({
       try: () => {
-        publishPreviewToolStatuses(capturePreviewHostTools(pi), getEnabledCodePreviewTools(), ownedTools);
+        publishPreviewToolStatuses(capturePreviewHostTools(pi), getEnabledCodePreviewTools(settings), ownedTools);
         dependencies.registerRenderers(pi, input.cwd, { ownedTools, installedTools });
       },
       catch: () => CodePreviewRendererRegistrationError.make({ message: "Code Previews renderer registration failed." }),
     });
-    return scheduler;
+    return { scheduler, settings };
   });
   const slot = makePiSessionRuntimeSlot<
     SessionInput,
     CodePreviewApplication,
     Effect.Error<ReturnType<typeof startup>>,
     CodePreviewRuntimeError,
-    CodePreviewSchedulerServiceContract
+    Effect.Success<ReturnType<typeof startup>>
   >({
-    makeRuntime: () => dependencies.makeRuntime(pi),
+    makeRuntime: dependencies.makeRuntime,
     startup,
-    onActivated: (input, session, scheduler) => {
+    onActivated: (input, session, { scheduler, settings }) => {
       const capability: CodePreviewSessionCapability = {
         run: (effect, signal) => (session.isCurrent() ? session.run(effect, signal) : rejectInactiveCodePreviewSession("run")),
         defer: (task) =>
@@ -120,11 +120,12 @@ export function codePreviewsWithDependencies(pi: ExtensionAPI, dependencies: Cod
       };
       input.capability = capability;
       installCodePreviewSessionCapability(capability);
-      input.presentation.publish(input.cwd, getEnabledCodePreviewTools(), scheduler);
+      input.presentation.publish(input.cwd, getEnabledCodePreviewTools(settings), scheduler, captureAppearance(settings));
+    },
+    onPublished: (input, session, { settings }) => {
       for (const problem of codePreviewSettingsProblems) input.warn(describeSettingsProblem(problem, input.cwd));
       // Headless history/export still initializes on demand through the same scoped ingress.
-      if (input.prewarmSyntax && codePreviewSettings.syntaxHighlighting)
-        session.fork(dependencies.initializeSyntax(codePreviewSettings.shikiTheme), input.signal);
+      if (input.prewarmSyntax && settings.syntaxHighlighting) session.fork(dependencies.initializeSyntax(settings.shikiTheme), input.signal);
     },
     onDeactivated: retirePresentation,
     onStartFailure: (input) => {

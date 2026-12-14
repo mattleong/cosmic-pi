@@ -10,6 +10,7 @@ import { captureHostParentContext, resolveProfileStart, type SubagentSessionEnvi
 import type { SubagentSelectionProvenance } from "../profiles/model.ts";
 import { SubagentProfileService } from "../profiles/service.ts";
 import type { SubagentBackendRegistry } from "../backend/service.ts";
+import { toolFailureEvidence } from "./outcome.ts";
 import { invalidRequest, subagentErrorCode, type InvalidSubagentRequestError, type SubagentError, withGuidance } from "../run/errors.ts";
 import type { StartSubagentRequest, SubagentRunView } from "../run/model.ts";
 import { MAX_START_BATCH } from "../run/limits.ts";
@@ -124,6 +125,7 @@ const failureFor = (spec: SubagentStartSpec, index: number, error: SubagentError
       message: error.message,
       ...(error.userMessage !== undefined && { userMessage: error.userMessage }),
       code: subagentErrorCode(error),
+      ...toolFailureEvidence(error),
       ...(admittedRun !== undefined && { admittedRun }),
     },
     ...(resolvedRoute !== undefined && { resolvedRoute }),

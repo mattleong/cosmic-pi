@@ -18,7 +18,6 @@ import {
 } from "./bordered-tool-call";
 import { renderTimedResultFooter, updateToolCallTiming, withLastComponent, type ToolTimingCadence, type ToolTimingDecoration } from "./tool-timing";
 import type { ToolCallBackgroundMode, ToolCallCollapsedStyle } from "../config/schema";
-import { codePreviewSettings } from "../config/state";
 
 export type ShellRenderBody<TArgs, TState> = (context: ToolRenderContext<TState, TArgs>) => Component;
 
@@ -40,10 +39,10 @@ export interface CodePreviewToolShell<TArgs, TDetails, TState extends object> {
 }
 
 export function createCodePreviewToolShell<TArgs, TDetails, TState extends object>(
-  mode: ToolCallBackgroundMode = codePreviewSettings.toolCallBackground,
+  mode: ToolCallBackgroundMode,
   compact: CompactShellOptions<TArgs, TDetails, TState>,
   selfShell = false,
-  collapsedStyle: ToolCallCollapsedStyle = codePreviewSettings.toolCallCollapsedStyle,
+  collapsedStyle: ToolCallCollapsedStyle,
 ): CodePreviewToolShell<TArgs, TDetails, TState> {
   if (collapsedStyle === "compact") return createCompactToolShell(compact);
   const { compactSummary } = compact;
@@ -56,6 +55,7 @@ export function createCodePreviewToolShell<TArgs, TDetails, TState extends objec
   // the elapsed label changes while running.
   const cadence: ToolTimingCadence = animateProgress ? "frame" : "elapsed";
   const timing = {
+    timingEnabled: compact.timingEnabled,
     scheduleAnimation: compact.scheduleAnimation,
     animateWithoutTiming: animateProgress,
     cadence,

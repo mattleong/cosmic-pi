@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { JsonDocumentStore, type JsonObject } from "../src/platform/json-document.ts";
 import { makeCapturedLogger, makeInMemoryDocuments } from "../src/testing/layers.ts";
-import { decodeTolerantFields } from "../src/config/tolerant-fields.ts";
+import { decodeTolerantFields, scopedDiagnostics } from "../src/config/tolerant-fields.ts";
 import { inProcessDocumentLock } from "./support/json-documents.ts";
 import { commitPreferredScope, makeScopedConfigStore, type ScopedConfigMetadata, type ScopedConfigStoreOptions } from "../src/config/scoped-config-store.ts";
 
@@ -25,6 +25,14 @@ it("decodes valid siblings and bounds redacted diagnostics", () => {
   expect(decoded.value).toEqual({ enabled: true });
   expect(decoded.diagnostics).toEqual([{ path: "usage.interval", issue: "invalid" }]);
   expect(JSON.stringify(decoded.diagnostics)).not.toContain("bad");
+});
+
+it("shares a diagnostic budget across scopes and normalization", () => {
+  const issues = Array.from({ length: 20 }, (_, i) => ({ path: `field${i}`, issue: "invalid" as const }));
+  const combined = scopedDiagnostics(issues, issues, [{ path: "limit", issue: "normalized", scope: "project" }]);
+  expect(combined).toHaveLength(32);
+  expect(combined).toContainEqual({ path: "field0", issue: "invalid", scope: "project" });
+  expect(combined).toContainEqual({ path: "field0", issue: "invalid", scope: "global" });
 });
 
 it("decodes only own __proto__ fields without prototype mutation", () => {

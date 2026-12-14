@@ -1,3 +1,4 @@
+export { renderingHistory } from "./src/preview/presentation-policy";
 export { answerToolRendererLookups } from "./src/application/renderer-lookup";
 export { RetainedRendererGate, rendererFields, retainedCodePreviewRenderers } from "./src/application/renderer-row";
 export { previewScheduleEffect } from "./src/application/scheduler";

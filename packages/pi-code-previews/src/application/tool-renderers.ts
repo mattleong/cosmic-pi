@@ -1,7 +1,7 @@
 import * as Arr from "effect/Array";
 import type { ExtensionAPI, ToolRenderers, ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
-import { codePreviewSettings, ALL_CODE_PREVIEW_TOOLS, isCodePreviewToolName, type CodePreviewToolName } from "pi-tool-presentation/settings";
+import { sharedPresentation, ALL_CODE_PREVIEW_TOOLS, isCodePreviewToolName, type CodePreviewToolName } from "pi-tool-presentation/settings";
 import {
   capturePreviewHostTools,
   type PreviewHostTools,
@@ -41,14 +41,15 @@ export class CodePreviewPresentationOwner extends RetainedRendererGate {
   };
   private scheduler: CodePreviewSchedulerServiceContract | undefined;
 
-  publish(cwd: string, enabled: ReadonlySet<CodePreviewToolName>, scheduler: CodePreviewSchedulerServiceContract): void {
+  publish(cwd: string, enabled: ReadonlySet<CodePreviewToolName>, scheduler: CodePreviewSchedulerServiceContract, appearance = sharedPresentation()): void {
     if (!this.live || this.ready) return;
     this.scheduler = scheduler;
     this.session = Object.freeze({
       cwd,
       scheduleAnimation: this.scheduleAnimation,
-      mode: codePreviewSettings.toolCallBackground,
-      collapsedStyle: codePreviewSettings.toolCallCollapsedStyle,
+      appearance,
+      mode: appearance.toolCallBackground,
+      collapsedStyle: appearance.toolCallCollapsedStyle,
       enabledTools: Object.freeze([...enabled]),
     });
     this.markReady();
@@ -69,7 +70,7 @@ function select(
   ownedTools: ReadonlySet<CodePreviewToolName>,
   selfShell: boolean,
 ): ToolRenderers | undefined {
-  const presentation = { ...session, selfShell };
+  const presentation = selfShell ? { ...session, selfShell, historical: true, scheduleAnimation: undefined } : { ...session, selfShell };
   const external = thirdPartyAdapter(name, host.tools.get(name));
   if (external) return external.create(name, downstream, presentation);
   if (!admitsPreviewSource(name, host, ownedTools)) return undefined;

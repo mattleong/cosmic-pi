@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makePiManagedRuntime, makePiSessionRuntimeSlot } from "pi-cosmic-core";
-import { deferredPromise, extensionApiFixture, extensionContextFixture } from "pi-cosmic-core/testing";
+import { deferredPromise, extensionContextFixture } from "pi-cosmic-core/testing";
 import { vi } from "vitest";
 import { containCommandFailure } from "../src/boundary/host-ui.ts";
 import { OpenAIBoundaryError } from "../src/usage/controller.ts";
@@ -15,13 +15,12 @@ for (const failure of ["typed", "defect"] as const) {
       let current = true;
       const notify = vi.fn();
       const ctx = extensionContextFixture({ ui: { notify } });
-      const pi = extensionApiFixture({});
       const foreign = deferredPromise<number>();
       const admitted = deferredPromise();
       const disposal = deferredPromise();
       const slot = makePiSessionRuntimeSlot({
         makeRuntime: () => {
-          const runtime = makePiManagedRuntime(pi, Layer.empty);
+          const runtime = makePiManagedRuntime(Layer.empty);
           return { ...runtime, dispose: () => disposal.promise.then(() => runtime.dispose()) };
         },
         startup: () => Effect.void,

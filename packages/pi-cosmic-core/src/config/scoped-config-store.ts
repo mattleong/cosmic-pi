@@ -3,6 +3,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import { type JsonDocumentModification, type JsonObject, JsonDocumentStore } from "../platform/json-document.ts";
 import { configDocumentErrorFactory, type ConfigDocumentErrorClass } from "./document-ops.ts";
+import type { ConfigDiagnostic } from "./tolerant-fields.ts";
 
 interface ScopedDocumentPaths {
   readonly project: string;
@@ -10,6 +11,7 @@ interface ScopedDocumentPaths {
 }
 
 export interface ScopedConfigMetadata {
+  readonly diagnostics?: readonly ConfigDiagnostic[];
   readonly configPath: string;
   readonly projectConfigPath: string;
   readonly globalConfigPath: string;
@@ -82,8 +84,8 @@ export const makeScopedConfigStore = <File, Resolved extends ScopedConfigMetadat
   const exists = (path: string) => JsonDocumentStore.use((documents) => documents.exists(path).pipe(Effect.mapError(errorFactory("inspect", path))));
 
   const warning = `Unable to read a ${options.label} configuration document.`;
-  const readIfPresent = (path: string, present: boolean) =>
-    present ? readConfig(path).pipe(Effect.catch(() => Effect.logWarning(warning).pipe(Effect.as(undefined)))) : Effect.undefined;
+  const readIfPresent = (path: string, present: boolean, scope: keyof ScopedDocumentPaths) =>
+    present ? readConfig(path).pipe(Effect.catch(() => Effect.logWarning(`${warning} Scope: ${scope}.`).pipe(Effect.as(undefined)))) : Effect.undefined;
 
   const resolveConfig = Effect.fn(`${spanPrefix}.resolveConfig`)(function* (cwd: string, agentDir: string, projectTrusted = false) {
     const paths = yield* configPaths(cwd, agentDir);
@@ -99,15 +101,23 @@ export const makeScopedConfigStore = <File, Resolved extends ScopedConfigMetadat
           .pipe(
             Effect.catchIf(
               (error) => error.operation === "read" || error.operation === "decode",
-              () => Effect.logWarning(warning).pipe(Effect.as(false)),
+              () => Effect.logWarning(`${warning} Scope: global.`).pipe(Effect.as(false)),
             ),
             Effect.mapError(errorFactory("write", paths.global)),
           ),
       );
       globalExists = globalReadable || (yield* exists(paths.global));
     }
-    const [project, global] = yield* Effect.all([readIfPresent(paths.project, projectExists), readIfPresent(paths.global, globalReadable)], { concurrency: 2 });
-    return resolve(scopeMetadata(paths.project, paths.global, projectExists, globalExists), project, global);
+    const [project, global] = yield* Effect.all(
+      [readIfPresent(paths.project, projectExists, "project"), readIfPresent(paths.global, globalReadable, "global")],
+      { concurrency: 2 },
+    );
+    const resolved = resolve(scopeMetadata(paths.project, paths.global, projectExists, globalExists), project, global);
+    if (resolved.diagnostics?.length) {
+      const fields = resolved.diagnostics.map(({ scope, path, issue }) => `${scope}.${path} (${issue})`);
+      yield* Effect.logWarning(`${options.label} configuration: ${fields.join(", ")}`);
+    }
+    return resolved;
   });
 
   const resolveCommittedConfig = (current: Resolved, committed: JsonObject, fallback: JsonObject | undefined): Resolved => {

@@ -22,7 +22,7 @@ import { normalizeConfig } from "../src/config/options.ts";
 import { BackgroundTaskConfigStore } from "../src/config/store.ts";
 import type { BackgroundTaskConfig } from "../src/config/schema.ts";
 import { BACKGROUND_TASK_FIELD_BOUNDS } from "../src/task/bounds.ts";
-import { OUTPUT_FAILURE_LINE_LIMIT } from "pi-tool-presentation";
+import { OUTPUT_FAILURE_LINE_LIMIT } from "pi-cosmic-core/platform/process-diagnostics";
 import {
   isActiveTaskState,
   type BackgroundTaskNotice,
@@ -68,17 +68,20 @@ interface FakeProcessOptions {
   readonly completeOnForce?: boolean;
   readonly failTermination?: boolean;
   readonly failSpawn?: boolean;
+  readonly defect?: "spawn" | "exit" | "accounting";
   readonly spawnGate?: Deferred.Deferred<void>;
 }
 
 function fakeProcessLayer(options: FakeProcessOptions = {}) {
   const controls: FakeProcessControl[] = [];
   const spawned = Deferred.makeUnsafe<void>();
+  const released = Deferred.makeUnsafe<void>();
   const layer = Layer.succeed(LocalProcess, {
     spawn: (request) =>
       Effect.acquireRelease(
         Effect.gen(function* () {
           if (options.spawnGate) yield* Deferred.await(options.spawnGate);
+          if (options.defect === "spawn") return yield* Effect.die("private spawn data");
           if (options.failSpawn) return yield* LocalProcessError.make({ operation: "spawn", reason: "spawn", message: "Fixture spawn failed." });
           const output = yield* Queue.unbounded<LocalProcessOutput, Cause.Done>();
           const exited = yield* Deferred.make<LocalProcessExit>();
@@ -98,9 +101,12 @@ function fakeProcessLayer(options: FakeProcessOptions = {}) {
           const handle: LocalProcessHandle = {
             pid: 10_000 + controls.length,
             output: Stream.fromQueue(output),
-            awaitExit: Deferred.await(exited),
+            awaitExit: options.defect === "exit" ? Deferred.await(exited).pipe(Effect.andThen(Effect.die("private exit data"))) : Deferred.await(exited),
             leaderExited: Effect.sync(() => leaderExited),
-            droppedOutputBytes: () => droppedBytes,
+            droppedOutputBytes: () => {
+              if (options.defect === "accounting") throw new Error("private accounting data");
+              return droppedBytes;
+            },
             abandonOutput: Effect.sync(() => {
               droppedBytes += undeliveredBytes;
               undeliveredBytes = 0;
@@ -137,10 +143,10 @@ function fakeProcessLayer(options: FakeProcessOptions = {}) {
           yield* Deferred.succeed(spawned, undefined);
           return handle;
         }),
-        () => Effect.void,
+        () => Deferred.succeed(released, undefined),
       ),
   });
-  return { layer, controls, spawned };
+  return { layer, controls, spawned, released };
 }
 
 function serviceHarness(
@@ -775,6 +781,68 @@ describe("BackgroundTaskService", () => {
       { failTermination: true },
     ),
   );
+
+  it.effect("settles starts and readers and frees capacity on a defect before process acquisition", () => {
+    const spawnGate = Deferred.makeUnsafe<void>();
+    const harness = serviceHarness({ maxRunning: 1 }, undefined, { spawnGate, defect: "spawn" });
+    return harness.run(function* (service) {
+      const starting = yield* service.start(taskInput({ notify: "failure" })).pipe(Effect.flip, forkNow);
+      const [admitted] = yield* service.list();
+      if (!admitted) throw new Error("Start was not admitted");
+      const waiting = yield* service.wait(exitWait(admitted.id)).pipe(forkNow);
+      yield* Deferred.succeed(spawnGate, undefined);
+      expect(yield* Fiber.join(starting)).toBeInstanceOf(BackgroundSpawnError);
+      const result = yield* Fiber.join(waiting);
+      expect(result.snapshot.state).toBe("failed");
+      expect(result.snapshot.error).not.toContain("private");
+      expect(yield* service.start(taskInput()).pipe(Effect.flip)).toBeInstanceOf(BackgroundSpawnError);
+      expect(harness.notices).toEqual([]);
+    });
+  });
+
+  it.effect("quarantines a lost exit observer without hanging readers, confirming stops or signalling a released handle", () => {
+    const harness = serviceHarness({ maxRunning: 1, stopGraceMs: 2_000 }, undefined, { defect: "exit", completeOnGraceful: false });
+    return harness.run(function* (service) {
+      const { id } = yield* service.start(taskInput({ notify: "exit" }));
+      const waiting = yield* service.wait(exitWait(id)).pipe(Effect.flip, forkNow);
+      const matching = yield* service.wait(outputWait(id)).pipe(Effect.flip, forkNow);
+      const reading = yield* service.logs({ id, waitSeconds: 10 }).pipe(Effect.flip, forkNow);
+      const stopping = yield* service.stop(id).pipe(Effect.flip, forkNow);
+      const control = harness.control();
+      yield* control.awaitMode("graceful");
+      control.complete();
+      const failures = yield* Effect.all([Fiber.join(waiting), Fiber.join(matching), Fiber.join(reading), Fiber.join(stopping)]);
+      for (const failure of failures) expect(failure).toBeInstanceOf(BackgroundTerminationError);
+      expect(yield* service.stop(id, true).pipe(Effect.flip)).toBeInstanceOf(BackgroundTerminationError);
+      expect(yield* service.stopAll().pipe(Effect.flip)).toBeInstanceOf(BackgroundTerminationError);
+      expect(Deferred.isDoneUnsafe(harness.released)).toBe(true);
+      expect(control.modes).toEqual(["graceful"]);
+      const task = yield* service.status(id);
+      expect(task.state).toBe("stopping");
+      expect(task.error).not.toContain("private");
+      expect(task.endedAt).toBeUndefined();
+      expect(yield* service.clear).toBe(0);
+      expect(yield* service.start(taskInput()).pipe(Effect.flip)).toBeInstanceOf(BackgroundTaskCapacityError);
+      expect(harness.notices).toEqual([]);
+    });
+  });
+
+  it.effect("settles a failure after confirmed exit without leaking the defect or blocking another start", () => {
+    const watcher = finishWatcher();
+    const harness = serviceHarness({ maxRunning: 1 }, watcher.publish, { defect: "accounting" });
+    return harness.run(function* (service) {
+      const { id } = yield* service.start(taskInput({ notify: "failure" }));
+      harness.control().complete({ exitCode: 7 });
+      yield* watcher.finished(id);
+      expect(harness.notices).toMatchObject([{ task: { id, state: "failed", exitCode: 7 } }]);
+      expect(harness.notices[0]?.task.error).not.toContain("private");
+      expect((yield* service.stop(id)).alreadyFinished).toBe(true);
+      const second = yield* service.start(taskInput({ notify: "failure" }));
+      expect(second.id).not.toBe(id);
+      expect((yield* service.stop(second.id)).snapshot.state).toBe("stopped");
+      expect(harness.notices).toHaveLength(1);
+    });
+  });
 
   it.effect("holds the last slot while its start caller retires and the monitor awaits a handle", () => {
     const spawnGate = Deferred.makeUnsafe<void>();

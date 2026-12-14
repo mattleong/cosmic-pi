@@ -26,6 +26,8 @@ Host and third-party Promises are interruptible by default. Mask only an indivis
 
 Shared work has an explicit owner independent of its waiters. Register that owner and its cleanup together; identity-checked cleanup must settle shared waiters and release admission even on interruption. Cancelling a waiter must not abandon an already-owned stop traversal or other required cleanup.
 
+Scoped ownership alone does not settle callers. For each worker that owns a request, claim, or process, define how failure and interruption release or fail its waiters. Observe child exits or join them with their dependent work. Preserve confirmed evidence, quarantine uncertain cleanup, and never replay a non-idempotent operation merely because its worker died.
+
 The host session slot is the small imperative owner of runtime creation and replacement. Startup returns activation data through the slot, and only the current generation may publish it. Deactivation synchronously revokes publication and callback authority before asynchronous cleanup. A late durable commit may finish private work, but cannot restore cleared projections or invoke a retired host callback. Check authority in the same synchronous callback as publication or delivery, not before a yielded continuation.
 
 ## State, persistence, and projections

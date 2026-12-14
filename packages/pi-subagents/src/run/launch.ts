@@ -21,12 +21,13 @@ import * as State from "./internal.ts";
 import { MAX_RETAINED_RUNS } from "./limits.ts";
 import { samePiModel } from "./model-catalog.ts";
 import * as Runs from "./model.ts";
+import { issueAssignment } from "./assignment-state.ts";
 import type { RunAssignment } from "./assignment.ts";
 import type { identityAllocators } from "./identity.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
 import { cleanupFailureDiagnostic } from "./cleanup-diagnostic.ts";
 import type { RunSettlement } from "./settlement.ts";
-import { MAX_ERROR_CHARS, sanitizeDiagnosticText, sanitizeName } from "./state.ts";
+import { sanitizeGuidedDiagnostic, sanitizeName } from "./state.ts";
 import { foldRunWarnings, foldUserRunWarnings } from "./warnings.ts";
 import type { RunWorkspaceControl } from "./workspace-control.ts";
 import * as Records from "./launch-records.ts";
@@ -44,9 +45,9 @@ export const getFailedStartRoute = (error: Errors.SubagentError): FailedStartRou
 
 // A run's error says what failed, never a rendered cause, whose stack frames and dependency paths
 // would reach its card, previews, and failure file. A defect keeps its message's first line.
-const startFailureMessage = (cause: Cause.Cause<Errors.SubagentError>): string =>
+const startFailureMessage = (cause: Cause.Cause<Errors.SubagentError>): string | Errors.GuidedText =>
   Option.match(Cause.findErrorOption(cause), {
-    onSome: (error) => error.message,
+    onSome: Errors.errorText,
     onNone: () => {
       const defect = Result.getOrUndefined(Cause.findDefect(cause));
       const line = firstLineMessage(Predicate.hasProperty(defect, "message") && Predicate.isString(defect.message) ? defect.message : "", "");
@@ -121,9 +122,9 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         yield* restore(driver.preflight(request.model));
         const requestedName = sanitizeName(request.name ?? "");
         const now = yield* Clock.currentTimeMillis;
-        const clearEvictionClaim = (candidate: State.RunRecord) =>
+        const clearEvictionClaim = (candidate: State.RunRecord, claim: State.RunRecord["evictionClaim"]) =>
           locked.sync(() => {
-            if (records.get(candidate.view.id) === candidate) candidate.evictionClaim = undefined;
+            if (records.get(candidate.view.id) === candidate && candidate.evictionClaim === claim) candidate.evictionClaim = undefined;
           });
 
         const checkAdmissionLocked = Effect.fn("SubagentLaunch.checkAdmissionLocked")(function* (ownReservation?: State.RunRecord) {
@@ -173,9 +174,10 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
                   Order.mapInput(Order.Number, (record: State.RunRecord) => record.view.endedAt ?? record.view.startedAt),
                 )[0];
           if (candidate && candidate.runStateReclaimState !== "reclaimed") {
-            candidate.evictionClaim = { parentRunId };
+            const claim = { parentRunId };
+            candidate.evictionClaim = claim;
             workspaces.bind(request);
-            return { candidate };
+            return { candidate, claim };
           }
           return { record: yield* admitLocked(candidate, parent) };
         });
@@ -184,7 +186,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
             if (isClosed()) return yield* runtimeClosedError();
             const stillOwned =
               records.get(candidate.view.id) === candidate &&
-              candidate.evictionClaim !== undefined &&
+              candidate.evictionClaim === attempt.claim &&
               candidate.runStateReclaimState === "reclaimed" &&
               Records.isEvictionEligible(records, candidate);
             if (!stillOwned)
@@ -203,12 +205,12 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         const reserved =
           attempt.record ??
           (yield* cleanup.reclaimRecordRunState(attempt.candidate).pipe(
-            Effect.andThen(admitReclaimed(attempt.candidate)),
+            // Reclaim failure is cleanup evidence. A subsequent admission refusal isn't.
             Effect.onError((cause) =>
-              cleanup
-                .retainCleanupQuarantine(attempt.candidate, attempt.candidate.scope, cleanupFailureDiagnostic("backend-scope", cause))
-                .pipe(Effect.andThen(clearEvictionClaim(attempt.candidate))),
+              cleanup.retainCleanupQuarantine(attempt.candidate, attempt.candidate.scope, cleanupFailureDiagnostic("backend-scope", cause)),
             ),
+            Effect.andThen(admitReclaimed(attempt.candidate)),
+            Effect.ensuring(clearEvictionClaim(attempt.candidate, attempt.claim)),
           ));
         const peerNotice = peerNoticeText(records, reserved.view.id);
         // A child may pause and resume before its first prompt RPC returns. Only startup
@@ -216,17 +218,22 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         const initialAssignment = reserved.assignment;
         let launchScope = reserved.scope;
         const ownsLaunchLocked = () =>
-          reserved.assignment === initialAssignment && reserved.scope === launchScope && records.get(reserved.view.id) === reserved;
+          reserved.assignment.attemptToken === initialAssignment.attemptToken && reserved.scope === launchScope && records.get(reserved.view.id) === reserved;
         const startCancelled = () => Errors.invalidRequest("start_cancelled", `Subagent ${reserved.view.id} was stopped during startup.`);
         const initialize = Effect.fn("SubagentLaunch.initialize")(function* (candidate: Runs.StartSubagentRequest) {
           const state = yield* dependencies.initializeProcess(reserved);
           yield* Effect.yieldNow;
           if (state.model !== undefined && !samePiModel(state.model, candidate.model))
-            return yield* Errors.invalidRequest("pi_model_mismatch", `Pi selected model ${state.model} instead of required model ${candidate.model}.`);
+            return yield* Errors.invalidRequest(
+              "pi_model_mismatch",
+              `Pi selected model ${state.model} instead of required model ${candidate.model}.`,
+              Errors.candidateRejected,
+            );
           if (candidate.effortWasExplicit && state.effort !== candidate.effort)
             return yield* Errors.invalidRequest(
               "pi_effort_unsupported",
               `Model ${candidate.model} does not support requested effort ${candidate.effort}; effective level was ${state.effort}.`,
+              Errors.candidateRejected,
             );
           const startedAt = yield* Clock.currentTimeMillis;
           const pending = yield* locked.gen(function* () {
@@ -244,7 +251,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
             if (!ownsLaunchLocked() || reserved.assignment.phase !== "preparing" || reserved.view.state !== "starting")
               return yield* Errors.invalidRequest("start_cancelled", `Subagent ${reserved.view.id} changed state before its task could be issued.`);
             // The task is issued from here on, so no other candidate may take the run.
-            reserved.assignment.phase = "issuing";
+            reserved.assignment = issueAssignment(reserved.assignment);
             return reserved.assignment.attemptToken;
           });
           const issued = yield* dependencies.submitPrompt(reserved, taskPrompt(candidate, peerNotice), "start", attemptToken);
@@ -370,7 +377,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
               const { heldGeneration } = claim;
               if (!reserved.stoppedByParent) {
                 if (interruptedOnly) yield* settle(reserved, "stopped", undefined, initialAssignment.epoch);
-                else yield* settle(reserved, "failed", sanitizeDiagnosticText(startFailureMessage(cause), MAX_ERROR_CHARS), initialAssignment.epoch);
+                else yield* settle(reserved, "failed", sanitizeGuidedDiagnostic(startFailureMessage(cause)), initialAssignment.epoch);
               }
               if (hold && heldGeneration !== undefined)
                 yield* locked.sync(() => {

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { SUBAGENT_RUN_STATES } from "../run/model.ts";
 import * as Str from "effect/String";
 import { clipText } from "pi-cosmic-core/display";
 import { sanitizeTerminalLine, stripTerminalControls } from "pi-cosmic-core/security";
@@ -49,9 +50,9 @@ const PeerNoticeDetailsSchema = Schema.Struct({
   kind: Schema.Literal("peers"),
   /** The receiving run's own role, such as `read-only`. */
   ownership: Schema.optionalKey(Name),
-  peers: Schema.Array(Schema.Struct({ id: AgentIdSchema, name: Name, ownership: Name, state: Name, task: Schema.optionalKey(Fact) })).check(
-    Schema.isMaxLength(MAX_NOTICE_PEERS),
-  ),
+  peers: Schema.Array(
+    Schema.Struct({ id: AgentIdSchema, name: Name, ownership: Name, state: Schema.Literals(SUBAGENT_RUN_STATES), task: Schema.optionalKey(Fact) }),
+  ).check(Schema.isMaxLength(MAX_NOTICE_PEERS)),
   total: Count,
 });
 export type PeerNoticeDetails = typeof PeerNoticeDetailsSchema.Type;

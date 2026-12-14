@@ -6,7 +6,42 @@ const JsonRecordSchema = Schema.Record(Schema.String, Schema.MutableJson);
 
 export interface TolerantFieldDiagnostic {
   readonly path: string;
-  readonly issue: "invalid";
+  readonly issue: "invalid" | "normalized";
+}
+
+export type SettingSource = "project" | "global" | "default";
+export type ConfigDiagnostic = TolerantFieldDiagnostic & { readonly scope: SettingSource };
+
+// Inspect only declared keys and successfully decoded overrides, never raw document keys.
+export function fieldSources<K extends string>(
+  fields: Readonly<Record<K, Schema.Decoder<unknown> | Schema.Json>>,
+  project?: Partial<Record<NoInfer<K>, Schema.Json>>,
+  global?: Partial<Record<NoInfer<K>, Schema.Json>>,
+) {
+  return Rec.map(
+    fields,
+    (_, key): SettingSource => (project && Object.hasOwn(project, key) ? "project" : global && Object.hasOwn(global, key) ? "global" : "default"),
+  );
+}
+
+const diagnosticLimit = 32;
+
+export function scopedDiagnostics(
+  project: readonly TolerantFieldDiagnostic[] = [],
+  global: readonly TolerantFieldDiagnostic[] = [],
+  adjustments: readonly ConfigDiagnostic[] = [],
+): readonly ConfigDiagnostic[] {
+  const result: ConfigDiagnostic[] = [];
+  for (const [scope, issues] of [
+    ["project", project],
+    ["global", global],
+  ] as const) {
+    for (const { path, issue } of issues) {
+      if (result.length === diagnosticLimit) return result;
+      result.push({ scope, path, issue });
+    }
+  }
+  return result.concat(adjustments.slice(0, diagnosticLimit - result.length));
 }
 
 interface TolerantFieldOptions {
@@ -42,6 +77,6 @@ export const decodeTolerantFields =
       else Object.defineProperty(value, key, { value: decoded.value, enumerable: true, configurable: true, writable: true });
     }
 
-    const maxDiagnostics = Math.max(0, Math.floor(options.maxDiagnostics ?? 32));
+    const maxDiagnostics = Math.max(0, Math.floor(options.maxDiagnostics ?? diagnosticLimit));
     return { value, diagnostics: diagnostics.slice(0, maxDiagnostics) };
   };

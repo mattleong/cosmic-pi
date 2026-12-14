@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { vi } from "vitest";
-import { makePiManagedRuntime, makePiSessionRuntimeSlot, PiApi, type PiManagedRuntime, type PiSessionHandle } from "../index.ts";
-import { capturedTelemetrySnapshot, extensionApiFixture, makeCapturedLogger, makeLifecycleProbe } from "../testing.ts";
+import { makePiManagedRuntime, makePiSessionRuntimeSlot, type PiManagedRuntime, type PiSessionHandle } from "../index.ts";
+import { capturedTelemetrySnapshot, makeCapturedLogger, makeLifecycleProbe } from "../testing.ts";
 
 const fakeRuntime = (run: PiManagedRuntime<never, never>["run"], dispose: () => Promise<void>): PiManagedRuntime<never, never> => ({
   run,
@@ -16,9 +16,9 @@ const fakeRuntime = (run: PiManagedRuntime<never, never>["run"], dispose: () => 
   dispose,
 });
 
-const hostRuntime = <R, E>(layer: Layer.Layer<R, E>) => makePiManagedRuntime(extensionApiFixture(), layer);
+const hostRuntime = <R, E>(layer: Layer.Layer<R, E>) => makePiManagedRuntime(layer);
 
-const runStartup: PiManagedRuntime<never, never>["run"] = (effect) => Effect.runPromise(Effect.provideService(effect, PiApi, extensionApiFixture()));
+const runStartup: PiManagedRuntime<never, never>["run"] = (effect) => Effect.runPromise(effect);
 
 it.effect("exposes runtime execution only after activation and revokes retained handles before disposal", () =>
   Effect.gen(function* () {
@@ -37,7 +37,7 @@ it.effect("exposes runtime execution only after activation and revokes retained 
             : Layer.empty,
         ),
       startup: () => Deferred.succeed(startup, undefined).pipe(Effect.andThen(Deferred.await(ready))),
-      onActivated: (_, session) => handles.push(session),
+      onActivated: (_, session) => void handles.push(session),
     });
 
     const starting = slot.start(1);
@@ -67,6 +67,69 @@ it.effect("exposes runtime execution only after activation and revokes retained 
     yield* Effect.promise(() => slot.run(record("second")));
     yield* Effect.promise(() => slot.shutdown());
     expect(effects).toEqual(["first", "current", "second"]);
+  }),
+);
+
+it.effect("rolls back partial registration without admitting callbacks or publishing a broken generation", () =>
+  Effect.gen(function* () {
+    const probe = makeLifecycleProbe("acquire", "release");
+    const events: string[] = [];
+    let retained: PiSessionHandle<never, never> | undefined;
+    const slot = makePiSessionRuntimeSlot<number, never, never, never>({
+      makeRuntime: () => hostRuntime(probe.layer),
+      startup: () => Effect.void,
+      onActivated: (input, session) => {
+        retained = session;
+        if (slot.current()) events.push("premature publication");
+        if (session.fork(Effect.void)) events.push("premature fork");
+        session.publish(() => events.push("premature publication"));
+        if (input === 1) throw new Error("registration failed");
+      },
+      onPublished: (input, session) => {
+        if (slot.current() === session) events.push(`published:${input}`);
+        throw new Error("optional integration failed");
+      },
+      onDeactivated: (input) => {
+        if (!retained?.isCurrent()) events.push(`revoked:${input}`);
+      },
+      onStartFailure: (input) => events.push(`failed:${input}`),
+    });
+    expect(yield* Effect.promise(() => slot.start(1))).toBeUndefined();
+    expect(probe.events).toEqual(["acquire", "release"]);
+    expect(slot.isActive()).toBe(false);
+    const leaked = retained;
+    if (!leaked) throw new Error("Missing registration handle");
+    expect(leaked.publish(() => events.push("late"))).toBe(false);
+    yield* Effect.promise(() => expect(leaked.run(Effect.void)).rejects.toMatchObject({ operation: "run" }));
+    expect(yield* Effect.promise(() => slot.start(2))).toBe(2);
+    expect(slot.isActive()).toBe(true);
+    expect(events).toEqual(["revoked:1", "failed:1", "published:2"]);
+    yield* Effect.promise(() => slot.shutdown());
+  }),
+);
+
+it.effect("a replacement triggered during registration supersedes the failed registration", () =>
+  Effect.gen(function* () {
+    const published: number[] = [];
+    const failed: number[] = [];
+    let successor: Promise<number | undefined> | undefined;
+    const slot = makePiSessionRuntimeSlot<number, never>({
+      makeRuntime: () => hostRuntime(Layer.empty),
+      startup: () => Effect.void,
+      onActivated: (input) => {
+        if (input === 1) {
+          successor = slot.start(2);
+          throw new Error("superseded");
+        }
+      },
+      onPublished: (input) => published.push(input),
+      onStartFailure: (input) => failed.push(input),
+    });
+    expect(yield* Effect.promise(() => slot.start(1))).toBeUndefined();
+    expect(yield* Effect.promise(() => Promise.resolve(successor))).toBe(2);
+    expect(published).toEqual([2]);
+    expect(failed).toEqual([]);
+    yield* Effect.promise(() => slot.shutdown());
   }),
 );
 
@@ -266,7 +329,7 @@ const failedStartupLogs = (startup: () => Effect.Effect<void, unknown>) =>
     const slot = makePiSessionRuntimeSlot<void, never, unknown, never>({
       makeRuntime: () =>
         fakeRuntime(
-          (effect) => Effect.runPromise(effect.pipe(Effect.provideService(PiApi, extensionApiFixture()), Effect.provide(captured.layer))),
+          (effect) => Effect.runPromise(effect.pipe(Effect.provide(captured.layer))),
           () => {
             logsAtDisposal.push([...captured.entries]);
             return Promise.resolve();

@@ -5,7 +5,7 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import type * as Scope from "effect/Scope";
 import type { BackendEvent, BackendProxyRequest, BackendProxyResult } from "../backend/model.ts";
-import { encodeSubagentProxyPayload } from "../tools/proxy-protocol.ts";
+import { encodeSubagentProxyPayload } from "../backend/proxy-payload.ts";
 import { subagentErrorCode, type SubagentError } from "./errors.ts";
 import type { RunRecord } from "./internal.ts";
 import { isActiveRunState } from "./model.ts";

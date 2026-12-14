@@ -51,6 +51,21 @@ layer(nodeFilePlatformLayer)("intercom application", (it) => {
     }),
   );
 
+  it.effect("rolls back the listener and record when tool registration fails, then accepts a fresh session", () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      const registration = vi.spyOn(h.host.pi, "registerTool").mockImplementationOnce(() => {
+        throw new Error("registration failed");
+      });
+      yield* h.start();
+      expect(yield* h.records).toEqual([]);
+      registration.mockRestore();
+      yield* h.start();
+      const record = yield* onlyRecord(h.records);
+      expect((yield* describeSession(record)).sessionId).toBe("session-1");
+    }),
+  );
+
   it.effect("rewrites the record when the session name changes", () =>
     Effect.gen(function* () {
       const h = yield* harness({ mode: "rpc" });

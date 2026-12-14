@@ -55,9 +55,8 @@ function fixture(load: (attempt: number) => Effect.Effect<CodePreviewSettings> =
   });
   const ctx = extensionContextFixture({ cwd: "/project", isProjectTrusted: () => true, ui: { notify() {} } });
   const registered = codePreviewsWithDependencies(host.pi, {
-    makeRuntime: (api) =>
+    makeRuntime: () =>
       makePiManagedRuntime(
-        api,
         Layer.merge(
           codePreviewApplicationLayer,
           Layer.succeed(CodePreviewSchedulerService, { defer: () => () => undefined, schedule: (interval, tick) => probe.schedule(interval, tick)! }),

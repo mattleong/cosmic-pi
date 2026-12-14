@@ -1,13 +1,13 @@
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Predicate from "effect/Predicate";
 import type { ChildProcessHandle } from "../boundary/child-process.ts";
 import {
   appendShared,
   errorText,
   isOutcomeUncertain,
   processError,
+  uncertainDelivery,
   SubagentProcessError,
   withGuidance,
   type GuidedText,
@@ -21,16 +21,24 @@ export const RPC_TIMEOUT = "10 seconds";
 
 const commandLabel = (command: RpcCommand): string => (command.type === "prompt" && command.streamingBehavior === "steer" ? "guidance" : command.type);
 
-const rpcOutcomeCode = (command: RpcCommand): string => `${command.type === "abort" ? "interrupt" : commandLabel(command)}_outcome_uncertain`;
+const rpcFailure = (command: RpcCommand, operation: string, message: GuidedText) => {
+  const abort = command.type === "abort";
+  return processError(
+    operation,
+    `${abort ? "interrupt" : commandLabel(command)}_outcome_uncertain`,
+    message,
+    uncertainDelivery(abort ? "interrupt" : "command"),
+  );
+};
 
 const retry = (command: RpcCommand, detail: string | GuidedText, label = "") =>
   withGuidance(detail, `Inspect the run with agent_read before retrying${command.type === "clear_queue" ? " interrupt" : label}.`);
 
 const mapTransportUncertainty = (command: RpcCommand, error: SubagentError): SubagentError => {
-  if (!Predicate.isTagged(error, "SubagentProcessError") || error.code !== "transport_outcome_uncertain") return error;
+  if (!isOutcomeUncertain(error, "transport")) return error;
   const text = errorText(error);
   const detail = command.type === "clear_queue" ? appendShared(text, " Queue clearing could not be confirmed; abort was not sent.") : text;
-  return processError(`execute ${command.type} in`, rpcOutcomeCode(command), retry(command, detail, ` ${commandLabel(command)}`));
+  return rpcFailure(command, `execute ${command.type} in`, retry(command, detail, ` ${commandLabel(command)}`));
 };
 
 const rpcTimeout = (command: RpcCommand) => {
@@ -38,7 +46,7 @@ const rpcTimeout = (command: RpcCommand) => {
     command.type === "clear_queue"
       ? "Subagent did not answer clear_queue; queue clearing may already have applied, but abort was not sent."
       : `Subagent did not answer ${commandLabel(command)}; the command may already have applied.`;
-  return processError("await RPC response from", rpcOutcomeCode(command), retry(command, detail));
+  return rpcFailure(command, "await RPC response from", retry(command, detail));
 };
 
 type RpcResponseResolution = "unmatched" | "mismatched" | "resolved";
@@ -94,7 +102,15 @@ export const localPiRpc = (child: Pick<ChildProcessHandle, "send" | "sendContact
     ipcAcks.request(
       idPrefix,
       undefined,
-      (id) => sendWhileOpen(() => child.sendContactControl(makeControl(id)).pipe(Effect.catchIf(isOutcomeUncertain, () => Effect.void))),
+      (id) =>
+        sendWhileOpen(() =>
+          child.sendContactControl(makeControl(id)).pipe(
+            Effect.catchIf(
+              (error) => isOutcomeUncertain(error),
+              () => Effect.void,
+            ),
+          ),
+        ),
       timeoutError,
       RPC_TIMEOUT,
     );

@@ -85,7 +85,7 @@ function unlessHeadingShowsOnlyArgument(
 const fixedHeading = (text: string): Component => previewHeadingText(() => text);
 
 export function createWebAccessRenderers(name: WebAccessTool, downstream: ToolRenderers | undefined, appearance: CodePreviewRendererAppearance): ToolRenderers {
-  const label = toolTitle(name, WEB_ACCESS_LABELS[name]);
+  const label = toolTitle(name, WEB_ACCESS_LABELS[name], appearance.appearance?.pathIcons);
   const originals = new WeakMap<Component, Component>();
   const failures = new WeakMap<object, Partial<Record<"call" | "result", readonly unknown[]>>>();
 

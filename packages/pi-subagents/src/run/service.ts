@@ -183,7 +183,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
     settleCompletedWorkspace,
     archiveReport: options.archiveReport,
   });
-  const processControls = processControlOperations(withLock);
+  const processControls = processControlOperations(access);
   const assignment = assignmentOperations({
     commitView,
     afterReport,

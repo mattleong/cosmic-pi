@@ -5,7 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import type * as Fiber from "effect/Fiber";
-import type { BackendAssistantTerminal, BackendDriver, BackendHandle, BackendLaunchRequest, BackendStartupState } from "../backend/model.ts";
+import { issueAssignment, advanceInterrupt, type AssignmentState } from "./assignment-state.ts";
+import type { BackendDriver, BackendHandle, BackendLaunchRequest, BackendStartupState } from "../backend/model.ts";
 import type { CanonicalWriterCwd } from "../boundary/writer-lease.ts";
 import type { GuidedText, SubagentError, SubagentNotFoundError } from "./errors.ts";
 import * as Runs from "./model.ts";
@@ -79,13 +80,10 @@ export const isStopClaimedRunRecord = (record: RunRecord): boolean =>
 
 export type { CompletionGenerationRecord } from "./model.ts";
 
-interface AssignmentState {
-  readonly epoch: number;
-  phase: "preparing" | "issuing" | "running" | "reported";
-  readonly attemptToken: string;
-  startedObserved: boolean;
-  outcomeUncertain: boolean;
-  pendingRunSettled: false | { readonly terminal: BackendAssistantTerminal | undefined; readonly isCurrent: () => boolean };
+export interface InterruptClaim {
+  readonly process: BackendHandle;
+  readonly scope: Scope.Closeable;
+  readonly outcome: Deferred.Deferred<Runs.SubagentRunView>;
 }
 
 /** A snapshot adds these fields from the record, so each is written once. */
@@ -122,15 +120,15 @@ export class RunRecord {
   cleanupState: CleanupState = initialCleanup;
   cleanupRecovery?: BackendHandle | undefined;
   cleanupWorker?: Fiber.Fiber<void> | undefined;
-  pauseOutcome?: Deferred.Deferred<Runs.SubagentRunView, SubagentError> | undefined;
   latestAssistantText?: string | undefined;
   latestAssistantTruncation?: Runs.SubagentReportTruncation | undefined;
   /** The latest assistant text up to the archive cap while the retained text is cut; released at settlement. */
   latestAssistantFullText?: string | undefined;
   /** Competing controls and outcomes await this reservation outside the registry lock. */
   reportPending?: Deferred.Deferred<void> | undefined;
-  pauseRequested = false;
-  pausedAssignmentEpoch?: number | undefined;
+  get pauseRequested() {
+    return this.assignment.interrupt !== undefined;
+  }
   stoppedByParent = false;
   /** Overlapping leaf-first stops keep even terminal members closed to resume until every traversal exits. */
   subtreeStopClaims = 0;
@@ -148,7 +146,7 @@ export class RunRecord {
   warningSlots: RunWarningSlots = {};
   readonly completionGenerations = new Map<number, Runs.CompletionGenerationRecord>();
   readonly completionClaims = new Map<number, string>();
-  assignment: AssignmentState;
+  assignment: AssignmentState<InterruptClaim>;
   backendFailure?: SubagentError | undefined;
 
   constructor(input: {
@@ -168,14 +166,7 @@ export class RunRecord {
     this.canonicalWriterCwd = input.canonicalWriterCwd;
     this.writerPool = input.writerPool;
     this.scope = input.scope ?? Scope.makeUnsafe();
-    this.assignment = {
-      epoch: 1,
-      phase: "preparing",
-      attemptToken: input.attemptToken,
-      startedObserved: false,
-      outcomeUncertain: false,
-      pendingRunSettled: false,
-    };
+    this.assignment = { epoch: 1, phase: "preparing", attemptToken: input.attemptToken };
   }
 
   installScopeLocked() {
@@ -225,22 +216,12 @@ export class RunRecord {
   beginAssignmentLocked(attemptToken: string, now: number, respawn: boolean) {
     this.stoppedByParent = false;
     this.backendFailure = undefined;
-    this.pauseRequested = false;
-    this.pauseOutcome = undefined;
     this.notificationGeneration++;
     this.replyPendingRequestId = undefined;
     this.initialization = respawn ? { settled: Deferred.makeUnsafe<void>() } : undefined;
-    this.pausedAssignmentEpoch = undefined;
     recordLatestAssistantText(this, undefined);
     this.warningSlots = {};
-    this.assignment = {
-      epoch: this.assignment.epoch + 1,
-      phase: "issuing",
-      attemptToken,
-      startedObserved: false,
-      outcomeUncertain: false,
-      pendingRunSettled: false,
-    };
+    this.assignment = issueAssignment({ epoch: this.assignment.epoch + 1, attemptToken });
     // Older outcomes remain owned by their completion generations.
     this.#view = {
       ...this.view,
@@ -284,17 +265,23 @@ export class RunRecord {
   }
 
   #endActivity() {
-    // Never retain a buffered terminal or its backend freshness callback past the turn.
-    this.assignment.pendingRunSettled = false;
     this.activeTools.clear();
     return { currentTool: undefined, question: undefined, sessionEvents: closeOpenToolSessionEvents(this.view.sessionEvents) };
   }
 
-  pauseLocked(now: number) {
-    this.pauseRequested = false;
-    this.pausedAssignmentEpoch = this.assignment.epoch;
+  ownsInterruptLocked(claim: InterruptClaim) {
+    return this.assignment.interrupt?.claim === claim && this.process === claim.process && this.scope === claim.scope && !isInactiveRunRecord(this);
+  }
+
+  pauseLocked(claim: InterruptClaim, event: "acknowledged" | "settled", now: number) {
+    if (!this.ownsInterruptLocked(claim)) return undefined;
+    const next = advanceInterrupt(this.assignment, claim, event);
+    if (!next) return undefined;
+    this.assignment = next;
     this.#view = { ...this.view, ...this.#endActivity(), state: "paused", lastActivityAt: now };
-    return snapshotRun(this);
+    const view = snapshotRun(this);
+    Deferred.doneUnsafe(claim.outcome, Effect.succeed(view));
+    return view;
   }
 
   stopLocked() {
@@ -304,12 +291,11 @@ export class RunRecord {
   }
 
   settleLocked(state: PendingInitializationSettlement["state"], now: number, outcome: OutcomeFields) {
-    this.pauseOutcome = undefined;
-    this.pauseRequested = false;
+    const { epoch, attemptToken, interrupt } = this.assignment;
+    this.assignment = { epoch, attemptToken, phase: state === "completed" ? "reported" : "ended" };
     this.latestAssistantFullText = undefined;
     this.notificationGeneration++;
     this.replyPendingRequestId = undefined;
-    if (state === "completed") this.assignment.phase = "reported";
     this.#view = {
       ...this.view,
       ...this.#endActivity(),
@@ -319,6 +305,7 @@ export class RunRecord {
       ...(state === "completed" && { reportGeneration: this.completionGeneration }),
       ...outcome,
     };
+    if (interrupt) Deferred.doneUnsafe(interrupt.claim.outcome, Effect.succeed(snapshotRun(this)));
   }
 
   recordUsageLocked(usage: Runs.SubagentUsage) {
@@ -378,7 +365,7 @@ export const beginCleanup = (record: RunRecord): void => {
 export interface RunSnapshotSource {
   readonly view: StoredRunView;
   readonly launch: Pick<BackendLaunchRequest, "name">;
-  readonly assignment: Pick<AssignmentState, "epoch">;
+  readonly assignment: Pick<AssignmentState<InterruptClaim>, "epoch">;
   readonly writerPool?: Pick<WriterPoolEntry, "cleanupQuarantined"> | undefined;
   readonly warningSlots: RunWarningSlots;
 }

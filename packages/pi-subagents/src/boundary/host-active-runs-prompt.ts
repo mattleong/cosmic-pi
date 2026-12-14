@@ -6,7 +6,7 @@ import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import type { SubagentProjection, SubagentRunView } from "../run/model.ts";
 import { isActiveRunState, SUBAGENT_ROOT_RUN_ID } from "../run/model.ts";
 import { SUBAGENT_TOOL_NAME } from "../run/tool-policy.ts";
-import { displayName } from "../ui/notice-details.ts";
+import { displayName } from "../messaging/notice-details.ts";
 
 export const ACTIVE_RUNS_PROMPT_SECTION = "active_subagents";
 const MAX_LISTED_RUNS = 20;

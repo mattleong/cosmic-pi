@@ -10,9 +10,10 @@ import { composeToolComponent, paintFacts } from "pi-cosmic-ui/tool";
 import type { CodePreviewMessagePresenter, CompactIssue, CompactSummary } from "pi-tool-presentation";
 import { askingIssue, failureQuote, quotesPartOfQuestion } from "../tools/compact-run-issues.ts";
 import { agentTextBlockLines, agentTextLines, bodyIndent, expandedRowsBody, factRowLines, indentedLines, pad } from "./agent-text.ts";
+import { runStateLabel } from "./run-state.ts";
 import { agentFactLines, savedAgentFactLines } from "./run-facts.ts";
 import { decodeMessageEnvelope, receivedMessageBody } from "./message-envelope.ts";
-import { NoticeDetailsSchema, type NoticeDetails, type NoticeRun } from "./notice-details.ts";
+import { NoticeDetailsSchema, type NoticeDetails, type NoticeRun } from "../messaging/notice-details.ts";
 
 const decodeDetails = Schema.decodeUnknownOption(NoticeDetailsSchema, { onExcessProperty: "ignore" });
 
@@ -201,10 +202,7 @@ const peersBody = (details: PeerDetails, theme: Theme, compact: boolean): Notice
       factRowLines(
         [
           [sanitizeTerminalLine(peer.name), "toolTitle"],
-          [
-            ` · ${sanitizeTerminalLine(peer.ownership)} · ${sanitizeTerminalLine(peer.state)}${peer.task ? ` · ${sanitizeTerminalLine(peer.task)}` : ""}`,
-            "muted",
-          ],
+          [` · ${sanitizeTerminalLine(peer.ownership)} · ${runStateLabel(peer.state)}${peer.task ? ` · ${sanitizeTerminalLine(peer.task)}` : ""}`, "muted"],
         ],
         width,
         theme,

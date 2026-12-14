@@ -47,14 +47,16 @@ export function registerParentConversation(pi: ExtensionAPI, { loadSettings }: P
   // Replay must register at factory time. Load the reader, schemas and renderers only
   // for sessions with a parent, under the same authority that publishes the tool.
   const slot = makePiSessionRuntimeSlot({
-    makeRuntime: () => makePiManagedRuntime(pi, Layer.empty, { agentDirectory: getAgentDir, packageName: "pi-rex-btw" }),
+    makeRuntime: () => makePiManagedRuntime(Layer.empty, { agentDirectory: getAgentDir, packageName: "pi-rex-btw" }),
     startup: (input: ParentRuntimeInput) =>
       bestEffortHostBootstrap("pi-rex-btw.preview-settings", (signal) => loadSettings(input.cwd, input.projectTrusted, signal)).pipe(
         Effect.andThen(Effect.tryPromise(() => import("./tool.ts"))),
       ),
+    onDeactivated: replay.revokeLive,
     onActivated: (input, session, { registerParentConversationTool }) => {
-      registerParentConversationTool(pi, input.parent, session.run, replay.shell);
-      session.publish(replay.publish);
+      const registration = replay.beginActivation(session.isCurrent);
+      registerParentConversationTool(pi, input.parent, session.run, registration.shell);
+      registration.publish();
     },
   });
 

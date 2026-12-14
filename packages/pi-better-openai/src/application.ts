@@ -155,7 +155,6 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
   >({
     makeRuntime: (input) =>
       makePiManagedRuntime(
-        pi,
         openAIApplicationLayer(input, {
           projection,
           configProjection,
@@ -180,7 +179,8 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
       }
       return { injectionIngress: fast.recordInjection, scheduler: yield* CodePreviewSchedulerService };
     }),
-    onActivated: ({ ctx, context, cwd }, session, { injectionIngress, scheduler }) => {
+    onActivated: ({ context, cwd }, session, { injectionIngress, scheduler }) => {
+      const registration = replay.beginActivation(session.isCurrent);
       currentContext = context;
       recordFastInjection = injectionIngress;
       noteImageCwd({ cwd });
@@ -189,15 +189,18 @@ export function betterOpenAIWithDependencies(pi: ExtensionAPI, dependencies: Bet
         noteCwd: noteImageCwd,
         scheduleAnimation: (intervalMs, tick) => (isCurrent() ? scheduler.schedule(intervalMs, () => session.publish(tick)) : undefined),
         isCurrent,
-        shell: replay.shell,
+        shell: registration.shell,
       });
-      session.publish(replay.publish);
+      registration.publish();
+    },
+    onPublished: ({ ctx }, session) => {
       session.publish(cosmicUiWatch.start);
       // The footer's ⚡ already shows fast mode at startup and restore; only a change the user
       // makes, a toggle or a model switch, is announced.
       session.publish(() => renderFooter(ctx));
     },
     onDeactivated: ({ context, publicationOwner }) => {
+      replay.revokeLive();
       MutableRef.set(publicationOwner, false);
       if (currentContext === context) {
         clearImageProgress?.(MutableRef.get(context));
