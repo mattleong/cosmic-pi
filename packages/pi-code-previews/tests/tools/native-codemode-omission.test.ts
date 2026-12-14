@@ -30,8 +30,8 @@ for (const style of ["compact", "preview"] as const)
           },
           ...Array.from({ length: 5 }, (_, index) => ({
             id: `private/active-${index}`,
-            name: "read",
-            args: JSON.stringify({ path: `/project/active-${index}.ts` }),
+            name: "bash",
+            args: JSON.stringify({ command: `echo active-${index}.ts` }),
             status: "running",
           })),
         ],

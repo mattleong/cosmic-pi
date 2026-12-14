@@ -152,8 +152,12 @@ function inspectionScope(call: NativeCodemodeCall, cwd: string): string | undefi
   return scope && scope !== "." && scope !== "/" && scope !== "~" ? scope : undefined;
 }
 
-const routine = (call: NativeCodemodeCall) =>
-  call.status === "ok" && call.error === undefined && call.cost === undefined && (call.durationMs ?? 0) < TIMING_VISIBLE_MS;
+// Use the projected status: a "running" receipt left at settlement is uncertain, not live.
+const routine = (call: NativeCodemodeCall, entry: CompactChild) =>
+  (entry.status === "returned" || entry.status === "running") &&
+  call.error === undefined &&
+  call.cost === undefined &&
+  (call.durationMs ?? 0) < TIMING_VISIBLE_MS;
 
 /**
  * Fold adjacent inspections only on complete ledgers. Keep slow, charged and failed calls separate. The parent counts actual calls; expansion reads the
@@ -163,7 +167,7 @@ function foldInspections(evidence: NativeCallEvidence, children: NativeChildren,
   if (evidence.kind !== "available" || !evidence.complete || evidence.calls.length < 2) return children;
   const pairs = Arr.zip(evidence.calls, children.entries);
   if (!Arr.isArrayNonEmpty(pairs)) return children;
-  const groups = Arr.groupWith(pairs, ([a], [b]) => a.name === b.name && inspectionNouns.has(a.name) && routine(a) && routine(b));
+  const groups = Arr.groupWith(pairs, ([a, left], [b, right]) => a.name === b.name && inspectionNouns.has(a.name) && routine(a, left) && routine(b, right));
   if (groups.length === pairs.length) return children;
   const entries = Arr.map(groups, (group): CompactChild => {
     const [first, original] = group[0];
@@ -172,7 +176,8 @@ function foldInspections(evidence: NativeCallEvidence, children: NativeChildren,
     const count = countLabel(group.length, noun, noun === "search" ? "searches" : undefined);
     const scope = inspectionScope(first, cwd);
     const shared = scope && Arr.every(group, ([call]) => inspectionScope(call, cwd) === scope);
-    return { label: toolTitle(first.name, count), status: "returned", ...(shared && { subject: `in ${scope}`, pathSubject: true }) };
+    const status = Arr.some(group, ([, entry]) => entry.status === "running") ? "running" : "returned";
+    return { label: toolTitle(first.name, count), status, ...(shared && { subject: `in ${scope}`, pathSubject: true }) };
   });
   return { entries, total: entries.length, showAll: true };
 }

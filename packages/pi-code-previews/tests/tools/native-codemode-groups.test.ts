@@ -3,8 +3,9 @@ import * as Fn from "effect/Function";
 import * as Str from "effect/String";
 import { expect, test } from "vitest";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { applyPresentationSettings, createToolPresentationHarness } from "../../testing";
+import { applyPresentationSettings, createToolPresentationHarness, renderContextFixture, withPresentationSettings } from "../../testing";
 import { codemodeRenderers, nativeCall, nativeReceipt, scriptResult, settledSummary } from "../support/native-codemode";
+import { nativeCodemodeSummary } from "../../src/tools/native-codemode-summary";
 import { stripAnsi } from "../support/render";
 
 const read = (id: string) => nativeCall({ id, args: `{"path":"/project/long-directory/another-directory/${id}.ts"}`, durationMs: 8 });
@@ -12,6 +13,29 @@ const search = (id: string) => nativeCall({ id, name: "grep", args: `{"pattern":
 const result = (calls: readonly unknown[]) => scriptResult("completed", { calls }, { type: "text", text: "retained output" });
 
 for (const style of ["compact", "preview"] as const) {
+  test(`${style} keeps parallel reads folded as they finish`, () => {
+    withPresentationSettings({ toolCallCollapsedStyle: style, syntaxHighlighting: false }, () => {
+      const h = createToolPresentationHarness(codemodeRenderers());
+      const summarize = nativeCodemodeSummary("/project");
+      const args = { code: "return data" };
+      const reads = ["alpha", "beta", "gamma", "delta", "epsilon"].map(read);
+      h.call(args, { executionStarted: true });
+      for (const finished of [0, 2, 5]) {
+        const calls = reads.map((call, index) => (index < finished ? call : { ...call, status: "running" }));
+        const update = { content: [], details: { calls } };
+        const summary = summarize({ phase: "running", args, result: update, context: renderContextFixture({ executionStarted: true }) });
+        expect(summary?.children?.entries.map((entry) => entry.status)).toEqual([finished < reads.length ? "running" : "returned"]);
+        h.result(update, { isPartial: true, expanded: false });
+        const collapsed = stripAnsi(h.render(180).join("\n"));
+        expect(collapsed).toMatch(/\b5\b/u);
+        expect(collapsed).not.toContain(".ts");
+        h.call(args, { expanded: true });
+        const expanded = stripAnsi(h.render(180).join("\n"));
+        for (const { id } of reads) expect(expanded).toContain(`${id}.ts`);
+      }
+    });
+  });
+
   test(`${style} folds adjacent inspections and restores every target on expansion`, () => {
     const restore = applyPresentationSettings({ toolCallCollapsedStyle: style, syntaxHighlighting: false });
     try {
