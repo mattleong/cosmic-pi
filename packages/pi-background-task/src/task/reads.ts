@@ -69,8 +69,8 @@ export function taskReads({ tasks, withLock, checkCaller, findRecord, maxWaitSec
     };
     // Lookup, cursor validation and registration are one claim. Settlement can't deliver
     // between capturing an active record and registering the read that could report its exit.
-    const claim = yield* Effect.acquireRelease(
-      withLock(
+    const claim = yield* withLock(
+      Effect.acquireRelease(
         Effect.gen(function* () {
           const record = yield* findRecord(id);
           yield* checkCaller;
@@ -82,8 +82,8 @@ export function taskReads({ tasks, withLock, checkCaller, findRecord, maxWaitSec
           reader(record, 1);
           return { record, limit, inspect };
         }),
+        ({ record }) => withLock(Effect.sync(() => reader(record, -1))),
       ),
-      ({ record }) => withLock(Effect.sync(() => reader(record, -1))),
     );
     const deadline = (yield* monotonicMillis) + claim.limit * 1_000;
     while (true) {

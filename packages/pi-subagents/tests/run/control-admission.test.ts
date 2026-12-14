@@ -1,12 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
+import { backendEventHandler } from "../../src/run/events.ts";
 import { reportBarrier, snapshotRun } from "../../src/run/internal.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Fiber from "effect/Fiber";
+import * as Scope from "effect/Scope";
+import * as Exit from "effect/Exit";
+import { yieldUntil } from "pi-cosmic-core/testing";
 import { controlOperations, type RunControlMessage } from "../../src/run/control.ts";
 import { captureSubagentControlExpectation } from "../../src/run/model.ts";
 import { processControlOperations } from "../../src/run/process-lifecycle.ts";
+import { resumeOperations } from "../../src/run/resume.ts";
+import { DEFAULT_SUBAGENT_NESTING_POLICY } from "../../src/config/schema.ts";
 import { subtreeStopper } from "../../src/run/subtree-stop.ts";
 import { turnInputGates } from "../../src/run/turn-input.ts";
 import { view } from "../fixtures/run-view.ts";
@@ -49,6 +55,101 @@ const fixture = Effect.gen(function* () {
 });
 
 describe("captured fleet control authority", () => {
+  for (const action of ["reply", "guide", "interrupt", "stop"] as const)
+    it.effect(`cancels ${action} before admission without claiming the run`, () =>
+      Effect.gen(function* () {
+        const { context, controls, deliveries, record, waiting } = yield* fixture;
+        const question = { requestId: "question", message: "Proceed?" };
+        if (action === "reply") record.activityLocked({ state: "waiting_for_parent", question });
+        const queued =
+          action === "reply" || action === "guide"
+            ? controls.deliver(record.view.id, userMessage("Yes")).pipe(Effect.asVoid)
+            : controls[action](record.view.id).pipe(Effect.asVoid);
+        const cancel = Effect.gen(function* () {
+          const fiber = yield* queued.pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* Deferred.await(waiting);
+          fiber.interruptUnsafe();
+          yield* yieldUntil(() => fiber.pollUnsafe() !== undefined);
+        });
+        if (action === "reply" || action === "interrupt") {
+          const report = yield* Deferred.make<void>();
+          record.reportPending = report;
+          yield* cancel.pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                record.reportPending = undefined;
+                Deferred.doneUnsafe(report, Effect.void);
+              }),
+            ),
+          );
+        } else yield* context.withLock(cancel);
+        expect(deliveries).toEqual([]);
+        expect(record.replyPendingRequestId).toBeUndefined();
+        expect(record.view.question).toEqual(action === "reply" ? question : undefined);
+        expect(record.pauseRequested).toBe(false);
+        expect((yield* controls.interrupt(record.view.id)).state).toBe("paused");
+      }),
+    );
+
+  it.effect("does not reserve an interrupt or answer after the owner retires while queued", () =>
+    Effect.gen(function* () {
+      const ownerScope = yield* Scope.make();
+      const { context, controls, deliveries, record, waiting } = yield* fixture.pipe(Effect.provideService(Scope.Scope, ownerScope));
+      const question = { requestId: "question", message: "Proceed?" };
+      record.activityLocked({ state: "waiting_for_parent", question });
+      const pending = yield* context.withLock(
+        Effect.gen(function* () {
+          const interrupt = yield* controls.interrupt(record.view.id).pipe(Effect.flip, Effect.forkScoped);
+          yield* Deferred.await(waiting);
+          yield* Scope.close(ownerScope, Exit.void);
+          return interrupt;
+        }),
+      );
+      expect(yield* Fiber.join(pending)).toMatchObject({ _tag: "SubagentRuntimeClosedError" });
+      expect(record.pauseRequested).toBe(false);
+      expect(yield* controls.deliver(record.view.id, userMessage("Yes")).pipe(Effect.flip)).toMatchObject({ _tag: "SubagentRuntimeClosedError" });
+      expect(record.replyPendingRequestId).toBeUndefined();
+      expect(record.view.question).toEqual(question);
+      expect(deliveries).toEqual([]);
+    }),
+  );
+
+  it.effect("a late acknowledgement cannot release another reply with the same transport ID", () =>
+    Effect.gen(function* () {
+      const { record, controls, context } = yield* fixture;
+      let identity = 0;
+      const receive = backendEventHandler({
+        settlement: testSettlement(context),
+        allocateQuestionId: () => String(++identity),
+        queueQuestionLocked: () => undefined,
+        onProxyEvent: () => Effect.void,
+      });
+      const replyGate = Effect.gen(function* () {
+        const sent = yield* Deferred.make<void>();
+        const ack = yield* Deferred.make<void>();
+        return { sent, ack, reply: Deferred.succeed(sent, undefined).pipe(Effect.andThen(Deferred.await(ack))) };
+      });
+      const a = yield* replyGate;
+      const b = yield* replyGate;
+      const handle = yield* backendHandleFixture();
+      record.process = { ...handle, controls: { ...handle.controls, reply: (_, text) => (text === "First?" ? a : b).reply } };
+      const pendingReply = (message: string, { sent, ack }: typeof a) =>
+        Effect.gen(function* () {
+          yield* receive(record, { type: "supervisor_contact", assignmentEpoch: 1, kind: "question", requestId: "same", message });
+          const replying = yield* controls.deliver(record.view.id, userMessage(message)).pipe(Effect.forkScoped);
+          yield* Deferred.await(sent);
+          return { acknowledge: Deferred.succeed(ack, undefined).pipe(Effect.andThen(Fiber.join(replying))) };
+        });
+      const first = yield* pendingReply("First?", a);
+      yield* receive(record, { type: "parent_question_cancelled", assignmentEpoch: 1, requestId: "same" });
+      const second = yield* pendingReply("Second?", b);
+      yield* first.acknowledge;
+      const duplicate = yield* controls.deliver(record.view.id, userMessage("Duplicate")).pipe(Effect.result);
+      yield* second.acknowledge;
+      expect(duplicate).toMatchObject({ _tag: "Failure", failure: { code: "reply_in_flight" } });
+    }),
+  );
+
   it.effect("rejects a reply when another question replaces it while admission waits", () =>
     Effect.gen(function* () {
       const { context, controls, deliveries, record, waiting } = yield* fixture;
@@ -153,6 +254,50 @@ describe("captured fleet control authority", () => {
         expect(record.pauseRequested).toBe(false);
       }),
     );
+
+  it.effect("cancels a prepared writer resume waiting to claim its next assignment", () =>
+    Effect.gen(function* () {
+      const context = yield* makeRunContext();
+      const paused = view({ state: "paused", writeIntent: "writer" });
+      const cwd = yield* context.writerLeases.canonicalize(paused.cwd);
+      const record = yield* context.newRecord({ view: paused, canonicalWriterCwd: cwd });
+      record.launch = { ...record.launch, resumeToken: {} };
+      const preparing = yield* Deferred.make<void>();
+      const prepared = yield* Deferred.make<void>();
+      const waiting = yield* Deferred.make<void>();
+      const { resume } = resumeOperations({
+        ...context,
+        writerLeases: {
+          ...context.writerLeases,
+          canonicalize: () => Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Deferred.await(prepared)), Effect.as(cwd)),
+        },
+        withLock: (effect) =>
+          Effect.suspend(() => {
+            if (Deferred.isDoneUnsafe(prepared)) Deferred.doneUnsafe(waiting, Effect.void);
+            return context.withLock(effect);
+          }),
+        currentNesting: Effect.succeed(DEFAULT_SUBAGENT_NESTING_POLICY),
+        allocateAssignmentAttemptToken: () => "successor",
+        delivery: quietDelivery,
+        assignment: { submitPrompt: () => Effect.die("Unexpected prompt"), retainUncertainAssignment: () => Effect.void },
+        settlement: testSettlement(context),
+        closeRecordScope: () => Effect.void,
+        initializeProcess: () => Effect.die("Unexpected spawn"),
+        workspaces: { invalidateForResume: () => Effect.succeed(() => undefined), heldLaunchSlots: () => ({ tree: 0, direct: 0 }) },
+      });
+      const resuming = yield* resume(record.view.id).pipe(Effect.forkScoped);
+      yield* Deferred.await(preparing);
+      yield* context.withLock(
+        Effect.gen(function* () {
+          yield* Deferred.succeed(prepared, undefined);
+          yield* Deferred.await(waiting);
+          resuming.interruptUnsafe();
+          yield* yieldUntil(() => resuming.pollUnsafe() !== undefined);
+        }),
+      );
+      expect(snapshotRun(record)).toMatchObject({ state: "paused", assignmentEpoch: 1 });
+    }),
+  );
 
   it.effect("rejects a stale resume even after the same process returns to paused", () => {
     const { layer } = localServiceFixture();

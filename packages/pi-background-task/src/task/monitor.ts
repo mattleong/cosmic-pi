@@ -12,7 +12,7 @@ import { utf8ByteLength } from "pi-cosmic-core/text";
 import type { LocalProcessContract, LocalProcessError, LocalProcessRequest, LocalProcessOutput } from "../boundary/local-process.ts";
 import type * as Tasks from "./model.ts";
 import * as Registry from "./registry.ts";
-import { BackgroundSpawnError, BackgroundTerminationError, runtimeClosed } from "./errors.ts";
+import { BackgroundSpawnError, runtimeClosed } from "./errors.ts";
 
 interface MonitorOwner {
   readonly processes: LocalProcessContract;
@@ -60,11 +60,11 @@ export function taskMonitor({ processes, withLock, logBufferBytes, enforceBudget
   return Effect.fn("BackgroundTaskService.monitor")(
     function* (record: Registry.TaskRecord, launch: LocalProcessRequest, timeoutSeconds: number | undefined) {
       const handle = yield* processes.spawn(launch);
-      record.processEvidence = "acquired";
+      record.processEvidence = { _tag: "Acquired", handle };
       const stopRequested = yield* update(() => {
         const stopping = record.snapshot.state === "stopping";
         record.snapshot = { ...record.snapshot, state: stopping ? "stopping" : "running", pid: handle.pid };
-        Deferred.doneUnsafe(record.handleReady, Effect.succeed(handle));
+        Deferred.doneUnsafe(record.handleReady, Effect.void);
         Registry.wakeTaskRecord(record);
         publish();
         return stopping;
@@ -81,7 +81,7 @@ export function taskMonitor({ processes, withLock, logBufferBytes, enforceBudget
         yield* Effect.sleep(Duration.seconds(timeoutSeconds)).pipe(Effect.andThen(timeout(record.snapshot.id)), Effect.forkScoped({ startImmediately: true }));
       }
       const exit = yield* handle.awaitExit;
-      record.processEvidence = exit;
+      record.processEvidence = { _tag: "Exited", exit };
       const drain = Fiber.await(outputFiber).pipe(Effect.timeoutOption("1 second"));
       if (Option.isNone(yield* drain)) {
         // A process outside the task's group can hold its pipes open. Output the reader hasn't
@@ -99,9 +99,15 @@ export function taskMonitor({ processes, withLock, logBufferBytes, enforceBudget
         settle(record, Registry.completedSnapshot(record, exit, endedAt));
       });
     },
-    Effect.scoped,
     (effect, record) =>
       effect.pipe(
+        // Revoke the only signal capability before releasing the process scope.
+        Effect.ensuring(
+          Effect.sync(() => {
+            record.processEvidence = Registry.monitorStopped(record.processEvidence, record.snapshot.id);
+          }),
+        ),
+        Effect.scoped,
         // Scope release attempts force cleanup, but is not proof of exit. Settle every
         // monitor failure under the registry lock, including interruption during shutdown.
         Effect.onError((cause: Cause.Cause<LocalProcessError>) =>
@@ -109,12 +115,8 @@ export function taskMonitor({ processes, withLock, logBufferBytes, enforceBudget
             Effect.gen(function* () {
               if (Deferred.isDoneUnsafe(record.completion)) return;
               const evidence = record.processEvidence;
-              if (evidence === "acquired") {
-                const failure = BackgroundTerminationError.make({
-                  id: record.snapshot.id,
-                  message: "Background task monitoring stopped. Process cleanup is unconfirmed.",
-                });
-                record.monitorFailure = failure;
+              if (evidence._tag === "Lost") {
+                const { failure } = evidence;
                 record.snapshot = { ...record.snapshot, state: "stopping", error: "Task monitor stopped unexpectedly." };
                 Deferred.doneUnsafe(record.handleReady, Effect.fail(failure));
                 Deferred.doneUnsafe(record.completion, Effect.fail(failure));
@@ -122,15 +124,19 @@ export function taskMonitor({ processes, withLock, logBufferBytes, enforceBudget
                 publish();
                 return;
               }
-              const endedAt = yield* Clock.currentTimeMillis;
-              if (evidence !== "acquiring") {
+              const endedAt = yield* Clock.currentTimeMillis.pipe(
+                Effect.catchDefect(() =>
+                  Effect.logWarning("Background task monitor recovery could not read the clock.").pipe(Effect.as(record.snapshot.startedAt)),
+                ),
+              );
+              if (evidence._tag === "Exited") {
                 // A defect draining or summarizing logs cannot erase an observed exit or
                 // change a user stop into a failure notification.
                 settle(record, {
                   ...record.snapshot,
-                  ...evidence,
+                  ...evidence.exit,
                   ...Registry.logFields(record.logs),
-                  state: record.terminalOutcome ?? "failed",
+                  state: record.stop?.outcome ?? "failed",
                   endedAt,
                   error: "Background task monitoring failed after exit.",
                 });
@@ -144,7 +150,9 @@ export function taskMonitor({ processes, withLock, logBufferBytes, enforceBudget
             }),
           ),
         ),
-        Effect.ignoreCause,
+        Effect.catchCause((cause) =>
+          Cause.hasDies(cause) ? Effect.logWarning("Background task monitor or its recovery raised an unexpected defect.") : Effect.void,
+        ),
       ),
   );
 }

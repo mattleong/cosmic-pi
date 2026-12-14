@@ -6,6 +6,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Arr from "effect/Array";
 import { confirmProcessGroupExit } from "pi-cosmic-core/platform/process-tree";
 import { guardProcessGroupAtHostExit } from "pi-cosmic-core/platform/process-group-exit-guard";
@@ -104,8 +105,10 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
   let settled = false;
   let spawned = false;
   let cleaned = false;
-  let queueOverflowed = false;
-  let backlogOverflowed = false;
+  let overflowed = false;
+  let releasing = false;
+  let groupGone = false;
+  const signalGate = yield* Semaphore.make(1);
   let stdinError: Error | undefined;
 
   return yield* Effect.uninterruptible(
@@ -151,15 +154,17 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         Effect.uninterruptible(
           Effect.gen(function* () {
             const snapshot = yield* Effect.exit(recordDetachedGroups);
-            yield* runtime.terminate(child, mode).pipe(Effect.mapError((error) => processError("terminate", error)));
+            // Once absence is observed, the group number may already belong to another process.
+            if (!groupGone) yield* runtime.terminate(child, mode).pipe(Effect.mapError((error) => processError("terminate", error)));
             // Incomplete discovery retains quarantine evidence, but must not leave the owned child alive.
             if (Exit.isFailure(snapshot)) return yield* Effect.failCause(snapshot.cause);
             return undefined;
           }),
         );
+      const whileOwned = <E>(stop: Effect.Effect<void, E>) => signalGate.withPermit(Effect.suspend(() => (releasing ? Effect.void : stop)));
       // Pi's bash commands run in their own process groups and die only through its SIGTERM
       // handler, so even an overflow gives the child a grace period before SIGKILL.
-      const stopAfterOverflow = Effect.uninterruptible(
+      const stopAfterOverflow = whileOwned(
         Effect.gen(function* () {
           yield* Effect.exit(terminate("graceful"));
           yield* waitForExit;
@@ -179,9 +184,9 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         }
       };
       const offer = (event: ProcessWireEvent<Message>, bytes = 0) => {
-        if (backlogOverflowed) return;
+        if (releasing || overflowed || settled) return;
         if (queuedBytes + bytes > MAX_QUEUED_BYTES) {
-          backlogOverflowed = true;
+          overflowed = true;
           appendStderr(Buffer.from(`\n${label} event backlog exceeded ${formatBytes(MAX_QUEUED_BYTES)}.`));
           Queue.offerUnsafe(events, { type: "protocol_error", message: `${label} event backlog exceeded its byte budget.` });
           runFork(stopAfterOverflow);
@@ -192,8 +197,7 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
           queuedBytes += bytes;
           return;
         }
-        if (queueOverflowed) return;
-        queueOverflowed = true;
+        overflowed = true;
         appendStderr(Buffer.from(`\n${label} event queue exceeded ${EVENT_CAPACITY} pending events.`));
         runFork(stopAfterOverflow);
       };
@@ -279,7 +283,10 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
       runFork(
         Deferred.await(exited).pipe(
           Effect.andThen(runtime.confirmGroupExit(pid, 200)),
-          Effect.flatMap((gone) => (gone ? exitGuard.release : Effect.void)),
+          Effect.flatMap((gone) => {
+            groupGone = gone;
+            return gone ? exitGuard.release : Effect.void;
+          }),
         ),
       );
       const uncertain = (cause: unknown) => Effect.fail(processError("send frame to", cause, "transport_outcome_uncertain", uncertainDelivery("transport")));
@@ -334,7 +341,10 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         verify: observe,
       };
       const release = Effect.gen(function* () {
-        yield* Effect.exit(recordDetachedGroups);
+        // Close admission first, then drain the active bounded stop before taking sole ownership
+        // of discovery and signalling. The scope's FiberSet finalizer runs after attestation.
+        releasing = true;
+        yield* Effect.exit(signalGate.withPermit(recordDetachedGroups));
         // A broken cooperative shutdown hook must not prevent signalling the owned process.
         const abort = yield* Effect.exit(Effect.suspend(() => options.requestAbort?.(send) ?? Effect.void));
         yield* Effect.sleep("100 millis");
@@ -354,7 +364,16 @@ export const acquireProcessTransport = Effect.fn("ProcessTransport.acquire")(fun
         ).pipe(Effect.catch(failAttested));
       });
       yield* Effect.addFinalizer(() => release.pipe(Effect.ensuring(Effect.sync(cleanup)), Effect.orDie));
-      return { pid, cleanupVerifier, events, acknowledge, awaitExit: Deferred.await(exited), send, terminate, attachment };
+      return {
+        pid,
+        cleanupVerifier,
+        events,
+        acknowledge,
+        awaitExit: Deferred.await(exited),
+        send,
+        terminate: (mode: "graceful" | "force") => whileOwned(terminate(mode)),
+        attachment,
+      };
     }),
   );
 });

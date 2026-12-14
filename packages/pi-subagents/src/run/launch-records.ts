@@ -106,6 +106,7 @@ export const backendLaunchRequest = ({ request, cwd, depth }: LaunchPlan, { id, 
 
 export const isEvictionEligible = (records: ReadonlyMap<string, RunRecord>, record: RunRecord): boolean =>
   !isCleanupOwed(record) &&
+  (record.reclaimPhase === "pending" || record.reclaimPhase === "reclaimed") &&
   record.process === undefined &&
   descendantRunIds(records, record.view.id).length === 0 &&
   record.completionClaims.size === 0 &&

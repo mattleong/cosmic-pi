@@ -168,7 +168,7 @@ export const startingTargetRefusal = (id: string) =>
 export const planRunMessage = (records: ReadonlyMap<string, RunRecord>, record: RunRecord, sender: AgentSender | undefined) => {
   const { id, state } = record.view;
   const ancestor = !sender || sender.id === MAIN_AGENT_ID || isRunInSubtree(records, sender.id, id);
-  if (record.evictionClaim || record.runStateReclaimState === "reclaimed")
+  if (record.evictionClaim || record.reclaimPhase !== "pending")
     return agentMessageRefusal("agent_unavailable", `Agent ${id} is being removed from the session and can no longer receive messages.`);
   switch (state) {
     case "waiting_for_parent":

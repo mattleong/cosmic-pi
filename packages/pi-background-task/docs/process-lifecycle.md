@@ -11,7 +11,12 @@ registering its shutdown finalizer. Shutdown closes admission and attempts to se
 processes before that scope interrupts monitors. This ordering prevents monitor interruption from
 abandoning process ownership and avoids accumulating session finalizers for historical tasks.
 
-[Start](../src/task/start.ts) masks the handoff from capacity reservation to a scoped
+[Start](../src/task/start.ts), [stop](../src/task/stop.ts) and [read](../src/task/reads.ts)
+wait interruptibly for the registry permit. Each installs its scoped release under that permit;
+a cancelled queued caller acquires neither a record nor a notice or stop claim. Releasing an
+admitted claim can itself wait for the permit, since it must finish even on interruption.
+
+Start masks the handoff from capacity reservation to a scoped
 [monitor](../src/task/monitor.ts). The monitor runs without the caller's signal: the original
 caller can abandon its handle wait, and the original activation can even retire on reload,
 without cancelling process observation or the task's runtime timeout.
@@ -24,10 +29,17 @@ interruption masked, then waiting resumes interruptibly. If that owner is interr
 force-terminates an already-settled handle; the monitor is responsible for a handle that arrives
 later. An interrupted monitor fails its waiting start instead of leaving the caller blocked.
 
+The monitor alone advances process evidence. Only acquired evidence contains a handle. As soon
+as exit is confirmed, draining output can no longer lose that exit or authorize another signal.
+If observation fails first, the monitor revokes the handle before scope release; it fails outstanding
+waiters and keeps the task active rather than assuming cleanup succeeded. Unexpected defects in
+monitoring or recovery emit a fixed warning without command, output or raw failure details.
+
 A stop request and confirmed exit are different facts. Timeouts or termination failures leave
 the record `stopping` and consuming active capacity. Only completion from the process monitor
 settles it. A stop or runtime timeout that arrives after the leader already exited keeps the
-command's own exit outcome. The first stop owns the grace window. A repeated explicit stop of a
+command's own exit outcome. The [first stop](../src/task/stop-state.ts) fixes both the
+outcome and grace duration and owns the grace window. A repeated explicit stop of a
 `stopping` task, from the tool or `/tasks`, escalates to force; a runtime timeout, shutdown, or
 tree navigation joins a running grace window instead and forces only a task whose window has
 ended. `stopAll` stops every captured task concurrently, so shutdown and tree
@@ -36,7 +48,8 @@ letting one failure interrupt sibling cleanup. Shutdown logs a bounded warning f
 confirm. The application revokes UI publication before this work, so late settlement cannot
 restore rows from an abandoned runtime, and a failing publisher cannot abort a registry transition.
 
-[Task-service tests](../tests/task-service.test.ts), [application tests](../tests/application.test.ts),
+[Stop model tests](../tests/stop-state.test.ts), [task-service tests](../tests/task-service.test.ts),
+[application tests](../tests/application.test.ts),
 and [lifecycle stress tests](../tests/lifecycle-stress.test.ts) exercise pending acquisition,
 interrupted stops, aggregate failures, and runtime replacement.
 

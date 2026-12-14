@@ -31,7 +31,7 @@ const resumeStateError = (record: State.RunRecord): InvalidSubagentRequestError 
   const { id, state } = record.view;
   if (State.isCleanupOwed(record)) return invalidRequest("resume_cleanup_unsettled", `Subagent ${id} cleanup is still pending.`);
   if (record.evictionClaim) return invalidRequest("resume_state_invalid", `Subagent ${id} is being evicted by start admission and can no longer resume.`);
-  if (record.runStateReclaimState === "reclaimed")
+  if (record.reclaimPhase !== "pending")
     return invalidRequest("resume_state_reclaimed", `Subagent ${id} cannot resume because its private continuation state was already reclaimed.`);
   if (!isResumableRunState(state)) return invalidRequest("resume_state_invalid", `Subagent ${id} cannot resume while ${state}.`);
   // A finished run respawns from its session file only after its last process is gone.
@@ -203,7 +203,8 @@ export function resumeOperations(dependencies: RunResumeDependencies) {
       (message !== undefined && Str.trim(message) ? yield* validateMessageText(message) : "Continue the assigned task from the current session state.");
     return yield* runSessionOwned(
       dependencies.ownerScope,
-      locked.gen(function* () {
+      withLock,
+      Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const selected = yield* requireRecord(id);
         yield* requireControlExpectation(selected, expected);

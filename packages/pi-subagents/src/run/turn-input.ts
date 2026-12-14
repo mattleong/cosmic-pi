@@ -4,32 +4,28 @@ import { runLock, type RunRecord, type WithRunLock } from "./internal.ts";
 
 export type TurnInputGates = Readonly<ReturnType<typeof turnInputGates>>;
 
-interface TurnInputAdmission {
-  count: number;
-  readonly drained: Array<Deferred.Deferred<void>>;
-}
-
+/** One signal per busy period. Waiters can leave without retaining a per-waiter reservation. */
 export function turnInputGates(withLock: WithRunLock) {
   const locked = runLock(withLock);
-  const turnInputs = new WeakMap<RunRecord, TurnInputAdmission>();
-  const admitTurnInput = (record: RunRecord): void => {
-    const admission = turnInputs.get(record);
-    if (admission) admission.count += 1;
-    else turnInputs.set(record, { count: 1, drained: [] });
+  const inputs = new WeakMap<RunRecord, { count: number; readonly drained: Deferred.Deferred<void> }>();
+
+  // Called under the registry lock. Only the admission's owner receives its release.
+  const admitTurnInput = (record: RunRecord) => {
+    const active = inputs.get(record) ?? { count: 0, drained: Deferred.makeUnsafe<void>() };
+    if (active.count++ === 0) inputs.set(record, active);
+    let released = false;
+    return () =>
+      locked.sync(() => {
+        if (released) return;
+        released = true;
+        if (--active.count !== 0) return;
+        inputs.delete(record);
+        Deferred.doneUnsafe(active.drained, Effect.void);
+      });
   };
-  const releaseTurnInput = (record: RunRecord): Effect.Effect<void> =>
-    locked.sync(() => {
-      const admission = turnInputs.get(record);
-      if (!admission) return;
-      admission.count -= 1;
-      if (admission.count > 0) return;
-      turnInputs.delete(record);
-      for (const drained of admission.drained) Deferred.doneUnsafe(drained, Effect.void);
-    });
-  const claimTurnInputDrain = (record: RunRecord, drained: Deferred.Deferred<void>): void => {
-    const admission = turnInputs.get(record);
-    if (admission && admission.count > 0) admission.drained.push(drained);
-    else Deferred.doneUnsafe(drained, Effect.void);
+  const pendingTurnInput = (record: RunRecord) => {
+    const active = inputs.get(record);
+    return active && Deferred.await(active.drained);
   };
-  return { admitTurnInput, releaseTurnInput, claimTurnInputDrain };
+  return { admitTurnInput, pendingTurnInput };
 }

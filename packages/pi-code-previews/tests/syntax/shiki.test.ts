@@ -138,6 +138,69 @@ describe("session syntax service", () => {
     );
   });
 
+  it.effect("a creation defect propagates without blocking a same-theme retry", () => {
+    const next = highlighter();
+    let creates = 0;
+    const layer = syntaxLayer(() => (++creates === 1 ? Effect.die(new Error("creation defect")) : Effect.succeed(next)));
+    return CodePreviewSyntaxService.use((service) =>
+      Effect.gen(function* () {
+        assert.ok(Exit.hasDies(yield* Effect.exit(service.initialize("dark-plus"))));
+        yield* service.initialize("dark-plus");
+        assert.equal(syntaxProjection()?.highlighter, next);
+      }),
+    ).pipe(provideBuiltLayer(layer));
+  });
+
+  it.effect("a creation defect settles callers already waiting on that theme", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const layer = syntaxLayer(() => Deferred.await(release).pipe(Effect.andThen(Effect.die(new Error("creation defect")))));
+      yield* CodePreviewSyntaxService.use((service) =>
+        Effect.gen(function* () {
+          const initialize = service.initialize("dark-plus").pipe(Effect.forkChild({ startImmediately: true }));
+          const owner = yield* initialize;
+          const waiter = yield* initialize;
+          yield* Deferred.succeed(release, undefined);
+          assert.ok(Exit.hasDies(yield* Fiber.await(owner)));
+          assert.ok(Exit.hasDies(yield* Fiber.await(waiter)));
+        }),
+      ).pipe(provideBuiltLayer(layer));
+    }),
+  );
+
+  it.effect("a language load defect releases the pending request for retry", () => {
+    let loads = 0;
+    const layer = syntaxLayer(
+      () => Effect.succeed(highlighter()),
+      () => (++loads === 1 ? Effect.die(new Error("load defect")) : Effect.void),
+    );
+    return CodePreviewSyntaxService.use((service) =>
+      Effect.gen(function* () {
+        yield* service.initialize("dark-plus");
+        const request = Effect.callback<void>((resume) => requestSyntaxLanguage("rust", () => resume(Effect.void)));
+        yield* request;
+        assert.equal(getShikiStatus().pendingLanguages, 0);
+        yield* request;
+        assert.ok(syntaxProjection()?.loadedLanguages.includes("rust"));
+      }),
+    ).pipe(provideBuiltLayer(layer));
+  });
+
+  it.effect("an interrupted language load clears pending work without recording a failed grammar", () => {
+    const layer = syntaxLayer(
+      () => Effect.succeed(highlighter()),
+      () => Effect.interrupt,
+    );
+    return CodePreviewSyntaxService.use((service) =>
+      Effect.gen(function* () {
+        yield* service.initialize("dark-plus");
+        yield* Effect.callback<void>((resume) => requestSyntaxLanguage("rust", () => resume(Effect.void)));
+        assert.equal(getShikiStatus().pendingLanguages, 0);
+        assert.equal(syntaxProjection()?.failedLanguages.includes("rust"), false);
+      }),
+    ).pipe(provideBuiltLayer(layer));
+  });
+
   it.effect("interrupted initialization clears its flight and permits retry", () => {
     let interrupted = 0;
     let creates = 0;

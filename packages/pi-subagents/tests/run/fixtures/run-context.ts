@@ -81,7 +81,7 @@ export const testSettlement = (context: TestRunContext, dependencies: Partial<Pa
     afterReport: dependencies.withLock ? reportBarrier(dependencies.withLock, context.records) : context.afterReport,
     delivery: inertDelivery,
     closeRecordScope: () => Effect.void,
-    claimTurnInputDrain: (_record, drained) => Deferred.doneUnsafe(drained, Effect.void),
+    pendingTurnInput: () => undefined,
     ...dependencies,
   });
 

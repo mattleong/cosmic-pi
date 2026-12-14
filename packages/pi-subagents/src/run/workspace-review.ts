@@ -74,13 +74,13 @@ export function workspaceReviewOperations(context: Binding.WorkspaceControlConte
   const checkout = integrationTarget(context);
   /** Marks the binding busy for `use`, so resume, revise, and other operations refuse it. */
   const hold = <A>(workspaceId: string, caller: string, use: (held: Binding.HeldBinding) => Effect.Effect<A, SubagentError>): Effect.Effect<A, SubagentError> =>
-    Effect.acquireUseRelease(
-      locked.gen(function* () {
+    context.withReservation(
+      Effect.gen(function* () {
         const binding = yield* requireBinding(workspaceId, caller);
         return Binding.holdBindingLocked(state.bindings, binding) ?? (yield* Binding.workspaceBusyError());
       }),
       use,
-      (held) => locked.sync(() => Binding.releaseBindingLocked(held)),
+      Binding.releaseBindingLocked,
     );
   const operate: typeof hold = (...args) => phase(hold(...args));
   const reviewedRevision = Effect.fn("SubagentWorkspace.reviewedRevision")(function* (

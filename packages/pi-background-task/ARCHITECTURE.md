@@ -13,9 +13,11 @@ task's start opted in with `notify`; otherwise completion sends nothing.
   [Layer composition](src/layer.ts) separates these two lifetimes.
 - [Task service](src/task/service.ts) owns the registry, stop coordination, and monitor scope.
   [Start](src/task/start.ts) reserves capacity and hands the record to a [monitor](src/task/monitor.ts)
-  that owns spawn, output, timeout and exit independently of the caller. [Reads](src/task/reads.ts)
-  register under the same registry semaphore that protects log buffers and settlement, and arbitrate
-  exit notices with settlement. [Registry policy](src/task/registry.ts), [request validation](src/task/admission.ts),
+  that owns spawn, output, timeout and exit independently of the caller. [Stop coordination](src/task/stop.ts)
+  applies a [pure decision](src/task/stop-state.ts) to each request, then signals outside the lock.
+  [Reads](src/task/reads.ts) register under the same registry semaphore that protects log buffers and
+  settlement, and arbitrate exit notices with settlement. Starts, stops and reads acquire that permit
+  interruptibly and register cleanup while still holding it. [Registry policy](src/task/registry.ts), [request validation](src/task/admission.ts),
   and [output matching](src/task/output-match.ts) keep deterministic work separate from orchestration.
 - [Local-process boundary](src/boundary/local-process.ts) owns shell spawning, the task's stdin
   pipe, output streams, bounded ingress, process-group termination, and release. It runs commands
@@ -88,7 +90,8 @@ life of the retained registry.
   calls that bypass the tool schema. Only the monitor receives the full command; task snapshots,
   results, and UI hold a credential-redacted, clipped display copy.
 - Stop requests retain active capacity until exit is confirmed. A termination failure leaves a
-  task `stopping`. If the monitor loses exit observation, scoped cleanup still runs; the retained
+  task `stopping`. Only the monitor's acquired evidence authorizes signalling. Losing observation
+  revokes that handle before process release, without erasing a confirmed exit; the retained
   `stopping` record rejects waits and stops without using the released handle or sending an exit notice.
   `stopAll` stops every captured task concurrently before reporting aggregate
   failures. A stop or timeout that follows leader exit does not replace the command's outcome.

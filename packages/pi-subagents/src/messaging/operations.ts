@@ -19,9 +19,9 @@ import type { controlOperations } from "../run/control.ts";
 import { requireControlExpectation } from "../run/control-admission.ts";
 import type { AgentMessageWatches } from "./watches.ts";
 import type { AgentMessageResume, ResumeOutcome } from "../run/resume.ts";
-import { type SubagentControlExpectation, type SubagentRunView, type SubagentSendDelivery } from "../run/model.ts";
+import { captureSubagentControlExpectation, type SubagentControlExpectation, type SubagentRunView, type SubagentSendDelivery } from "../run/model.ts";
 import { sortRuns } from "../run/projection.ts";
-import { runSessionOwned } from "../run/session-owned.ts";
+import { commitSessionOwned } from "../run/session-owned.ts";
 import { projectRunTree } from "../run/tree.ts";
 
 interface AgentMessageDependencies extends RunOwner, RunTree, Pick<RunAccess, "publish" | "afterReport"> {
@@ -135,7 +135,9 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
       if (!("kind" in plan)) return yield* plan;
       const tooLarge = Messages.messageSizeError(plan.kind, text);
       if (tooLarge) return yield* tooLarge;
-      return { ...plan, expected };
+      // An answer is bound to this wait, even if the child reuses its transport ID before dispatch.
+      const target = plan.kind === "answer" ? captureSubagentControlExpectation(snapshotRun(record)) : expected;
+      return { ...plan, expected: target };
     });
 
   type ClaimedSend = Exclude<Effect.Success<ReturnType<typeof claimSend>>, { kind: "starting" }>;
@@ -207,7 +209,7 @@ export function agentMessageOperations(dependencies: AgentMessageDependencies) {
       claimed = yield* claim;
     }
     if (claimed.kind === "starting") return yield* Messages.startingTargetRefusal(to);
-    return yield* runSessionOwned(ownerScope, Effect.succeed(claimed), (admitted) => commitSend(admitted, to, text, dependencies.allocateMessageId()));
+    return yield* commitSessionOwned(ownerScope, commitSend(claimed, to, text, dependencies.allocateMessageId()));
   });
 
   return {

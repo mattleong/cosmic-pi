@@ -238,13 +238,17 @@ export const withUserGuidance = <View extends Pick<SubagentRunView, "userGuidanc
   userGuidance: { count: Math.min(Number.MAX_SAFE_INTEGER, (view.userGuidance?.count ?? 0) + 1), latest: clipText(text, MAX_USER_GUIDANCE_CHARS) },
 });
 
-export type SubagentControlExpectation = Pick<SubagentRunView, "assignmentEpoch" | "sessionId" | "state"> & { readonly questionRequestId?: string | undefined };
+export type SubagentControlExpectation = Pick<SubagentRunView, "assignmentEpoch" | "sessionId" | "state"> & {
+  readonly questionRequestId?: string | undefined;
+  readonly questionId?: string | undefined;
+};
 
 export const captureSubagentControlExpectation = (run: SubagentRunView): SubagentControlExpectation => ({
   assignmentEpoch: run.assignmentEpoch,
   sessionId: run.sessionId,
   state: run.state,
   questionRequestId: run.question?.requestId,
+  questionId: run.question?.questionId,
 });
 
 /** A parent message answers the target's pending question, or otherwise steers its turn. */

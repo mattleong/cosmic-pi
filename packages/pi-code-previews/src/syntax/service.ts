@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import { acquireProjectionOwnership } from "../shared/projection-ownership";
@@ -148,10 +149,7 @@ export class CodePreviewSyntaxService extends Context.Service<CodePreviewSyntaxS
               if (current.failedThemes.has(theme)) return owned ? [false, { initialization: undefined, statusVersion: current.statusVersion }] : [false];
               return [true, { ...(owned && { initialization: undefined }), failedThemes: new Set(current.failedThemes).add(theme) }];
             });
-            const interrupt = modify((current) =>
-              current.initialization === flight ? ["Interrupted" as const, { initialization: undefined }] : ["Completed" as const],
-            );
-            yield* restore(adapter.create(theme, PRELOADED_SHIKI_LANGUAGES)).pipe(
+            yield* restore(Effect.suspend(() => adapter.create(theme, PRELOADED_SHIKI_LANGUAGES))).pipe(
               Effect.matchEffect({
                 onSuccess: (next) => replace({ flight, next }),
                 onFailure: () =>
@@ -159,39 +157,47 @@ export class CodePreviewSyntaxService extends Context.Service<CodePreviewSyntaxS
                     Effect.flatMap((first) => (first ? Effect.logWarning("Shiki failed to initialize; code previews will use plain text.") : Effect.void)),
                   ),
               }),
-              Effect.onInterrupt(() =>
-                interrupt.pipe(
-                  Effect.flatMap((outcome) => Deferred.succeed(flight.done, outcome)),
-                  Effect.asVoid,
-                ),
-              ),
-              Effect.ensuring(Deferred.succeed(flight.done, "Completed")),
               Effect.withSpan("pi-code-previews.shiki.initialize", { attributes: { operation: "initialize" } }),
+              Effect.onExit((exit) => {
+                if (Exit.isSuccess(exit)) return Deferred.succeed(flight.done, "Completed");
+                return modify((current) => (current.initialization === flight ? [true, { initialization: undefined }] : [false])).pipe(
+                  Effect.flatMap((owned) => {
+                    if (!owned) return Deferred.succeed(flight.done, "Completed");
+                    if (Exit.hasDies(exit)) return Deferred.failCause(flight.done, exit.cause);
+                    return Deferred.succeed(flight.done, "Interrupted");
+                  }),
+                );
+              }),
             );
           }),
         ),
       );
 
       const requestLanguage = Effect.fn("CodePreviewShiki.requestLanguage")(function* (language: string) {
-        const generation = yield* modify(
+        const admit = modify(
           (current) =>
             !current.highlighter || current.loadedLanguages.has(language) || current.pendingLanguages.has(language) || current.failedLanguages.has(language)
               ? [undefined]
               : [current.generation, { pendingLanguages: new Set(current.pendingLanguages).add(language) }],
           false,
         );
-        if (generation === undefined) return;
-        const succeeded = yield* Ref.get(state).pipe(
-          Effect.flatMap((current) =>
-            current.generation === generation && current.highlighter ? adapter.loadLanguage(current.highlighter, language) : Effect.void,
-          ),
-          Effect.isSuccess,
-        );
-        const key = succeeded ? "loadedLanguages" : "failedLanguages";
-        yield* modify((current) =>
-          current.generation !== generation
-            ? [undefined]
-            : [undefined, { [key]: new Set(current[key]).add(language), pendingLanguages: withoutEntry(current.pendingLanguages, language) }],
+        yield* Effect.acquireUseRelease(
+          admit,
+          (generation) =>
+            Ref.get(state).pipe(
+              Effect.flatMap((current) =>
+                current.generation === generation && current.highlighter ? adapter.loadLanguage(current.highlighter, language) : Effect.void,
+              ),
+              Effect.isSuccess,
+            ),
+          (generation, exit) =>
+            modify((current) => {
+              if (current.generation !== generation) return [undefined];
+              const pendingLanguages = withoutEntry(current.pendingLanguages, language);
+              if (Exit.isFailure(exit)) return [undefined, { pendingLanguages }];
+              const key = exit.value ? "loadedLanguages" : "failedLanguages";
+              return [undefined, { pendingLanguages, [key]: new Set(current[key]).add(language) }];
+            }),
         );
       });
 

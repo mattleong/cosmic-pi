@@ -6,6 +6,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import { SubagentRuntimeClosedError } from "../../src/run/errors.ts";
 import { runSessionOwned } from "../../src/run/session-owned.ts";
 
@@ -16,7 +17,9 @@ describe("runSessionOwned", () => {
     Effect.gen(function* () {
       const ownerScope = yield* Scope.make();
       let commits = 0;
-      const failure = yield* runSessionOwned(ownerScope, Effect.fail(ClaimRejected.make()), () => Effect.sync(() => void commits++)).pipe(Effect.flip);
+      const failure = yield* runSessionOwned(ownerScope, (yield* Semaphore.make(1)).withPermits(1), Effect.fail(ClaimRejected.make()), () =>
+        Effect.sync(() => void commits++),
+      ).pipe(Effect.flip);
       expect(failure).toBeInstanceOf(ClaimRejected);
       expect(commits).toBe(0);
       yield* Scope.close(ownerScope, Exit.void);
@@ -27,7 +30,9 @@ describe("runSessionOwned", () => {
     Effect.gen(function* () {
       const ownerScope = yield* Scope.make();
       let commits = 0;
-      const failure = yield* runSessionOwned(ownerScope, Scope.close(ownerScope, Exit.void), () => Effect.sync(() => void commits++)).pipe(Effect.flip);
+      const failure = yield* runSessionOwned(ownerScope, (yield* Semaphore.make(1)).withPermits(1), Scope.close(ownerScope, Exit.void), () =>
+        Effect.sync(() => void commits++),
+      ).pipe(Effect.flip);
       expect(failure).toBeInstanceOf(SubagentRuntimeClosedError);
       expect(commits).toBe(0);
     }),
@@ -44,7 +49,9 @@ describe("runSessionOwned", () => {
         Effect.andThen(Deferred.succeed(finished, undefined)),
         Effect.asVoid,
       );
-      const waiter = yield* runSessionOwned(ownerScope, Effect.void, () => commit).pipe(Effect.forkScoped({ startImmediately: true }));
+      const waiter = yield* runSessionOwned(ownerScope, (yield* Semaphore.make(1)).withPermits(1), Effect.void, () => commit).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
       yield* Deferred.await(started);
       yield* Fiber.interrupt(waiter);
       expect(yield* Deferred.isDone(finished)).toBe(false);
@@ -64,7 +71,9 @@ describe("runSessionOwned", () => {
         Effect.andThen(Effect.never),
         Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
       );
-      const waiter = yield* runSessionOwned(ownerScope, Effect.void, () => commit).pipe(Effect.forkScoped({ startImmediately: true }));
+      const waiter = yield* runSessionOwned(ownerScope, (yield* Semaphore.make(1)).withPermits(1), Effect.void, () => commit).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
       yield* Deferred.await(started);
       yield* Scope.close(ownerScope, Exit.void);
       yield* Deferred.await(interrupted);

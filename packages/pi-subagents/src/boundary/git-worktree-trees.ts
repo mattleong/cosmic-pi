@@ -111,7 +111,9 @@ export const removePreparation = (
   beforeRemove?: BeforeTreeRemoval,
 ): Effect.Effect<WorkspaceError | undefined, never, SafeFile> => {
   const tree = prepared(record, preparationId);
-  return (beforeRemove ? beforeRemove(record, tree) : Effect.void).pipe(
+  // Withdrawal or rebase has already committed. Even under the withdrawal mask, cancellation
+  // can skip or stop optional hooks; once Git starts unlocking the tree, finish its removal.
+  return (beforeRemove ? Effect.interruptible(beforeRemove(record, tree)) : Effect.void).pipe(
     Effect.andThen(removeWorkspaceTree(registry, record, tree)),
     Effect.as(undefined),
     Effect.catchTag("WorkspaceError", (error) =>

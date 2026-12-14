@@ -467,6 +467,22 @@ describe("the user's messages", () => {
     });
   });
 
+  it.effect("refuses an answer captured for an earlier question with the same transport ID", () => {
+    const { fake, projections, layer } = localServiceFixture();
+    return withService(layer, function* (service) {
+      const run = yield* service.start(request());
+      const child = fake.controls[0]!;
+      yield* askParent(child, projections, "reused", "First?");
+      const expected = captureSubagentControlExpectation(yield* runView(service, run.id));
+      child.offerIpc({ channel: "pi-subagents", type: "contact_cancel", requestId: "reused" });
+      yield* yieldUntil(() => latest(projections, run.id)?.state === "running");
+      yield* askParent(child, projections, "reused", "Second?");
+      expect(yield* service.send(run.id, "Yes", expected).pipe(Effect.flip)).toMatchObject({ code: "run_control_changed" });
+      expect(child.sentIpc("parent_reply")).toBe(false);
+      expect((yield* runView(service, run.id)).question?.message).toBe("Second?");
+    });
+  });
+
   it.effect("refuse another message while a reply is in flight", () => {
     const receipts: string[] = [];
     const { fake, projections, layer } = localServiceFixture({ recordQuestionAnswer: (id) => void receipts.push(id) });

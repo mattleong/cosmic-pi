@@ -25,7 +25,6 @@ import { issueAssignment } from "./assignment-state.ts";
 import type { RunAssignment } from "./assignment.ts";
 import type { identityAllocators } from "./identity.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
-import { cleanupFailureDiagnostic } from "./cleanup-diagnostic.ts";
 import type { RunSettlement } from "./settlement.ts";
 import { sanitizeGuidedDiagnostic, sanitizeName } from "./state.ts";
 import { foldRunWarnings, foldUserRunWarnings } from "./warnings.ts";
@@ -109,7 +108,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
   ): Effect.Effect<Runs.SubagentRunView, Errors.SubagentError> =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        yield* validate(request, scriptedRoot);
+        yield* restore(validate(request, scriptedRoot));
         const parentRunId = request.parentRunId ?? Runs.SUBAGENT_ROOT_RUN_ID;
         const nestingPolicy = request.nestingPolicy ?? DEFAULT_SUBAGENT_NESTING_POLICY;
         const canonicalWriterCwd = request.writeIntent === "writer" ? yield* restore(canonicalizeWriterCwd(dependencies.writerLeases, request.cwd)) : undefined;
@@ -136,6 +135,49 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           return parent;
         });
 
+        // Install the failure handler before waiting. Each claim replaces its compensation
+        // under the lock, so cancellation at permit release cannot strand either owner.
+        let compensation: ((cause: Cause.Cause<Errors.SubagentError>) => Effect.Effect<void>) | undefined;
+        const abandon = (cause: Cause.Cause<Errors.SubagentError>) => compensation?.(cause) ?? Effect.void;
+        const ownLaunch = (reserved: State.RunRecord) => {
+          // A child may pause and resume before its first prompt RPC returns. Only startup
+          // fallback can transfer this launch's cleanup authority to another backend scope.
+          const initialAssignment = reserved.assignment;
+          let launchScope = reserved.scope;
+          const ownsLaunchLocked = () =>
+            reserved.assignment.attemptToken === initialAssignment.attemptToken && reserved.scope === launchScope && records.get(reserved.view.id) === reserved;
+          compensation = (cause) =>
+            Effect.gen(function* () {
+              const interruptedOnly = Cause.hasInterruptsOnly(cause);
+              // The caller gets this failure as its start result, so a hold keeps its outcome
+              // from also reaching a notice or an await.
+              const claim = yield* dependencies.commitView(reserved, () => {
+                if (!ownsLaunchLocked()) return undefined;
+                State.completeRunInitialization(reserved);
+                reserved.markCleanupPendingLocked();
+                return { heldGeneration: hold && !interruptedOnly ? holdStartFailureLocked(hold, reserved) : undefined };
+              });
+              if (!claim) return;
+              const { heldGeneration } = claim;
+              if (!reserved.stoppedByParent) {
+                if (interruptedOnly) yield* settle(reserved, "stopped", undefined, initialAssignment.epoch);
+                else yield* settle(reserved, "failed", sanitizeGuidedDiagnostic(startFailureMessage(cause)), initialAssignment.epoch);
+              }
+              if (hold && heldGeneration !== undefined)
+                yield* locked.sync(() => {
+                  if (releaseUnlessStartFailedLocked(hold, reserved, heldGeneration)) delivery.wakeCompletionLocked();
+                });
+              yield* cleanup.closeRecordScope(reserved, launchScope);
+            });
+          return {
+            reserved,
+            ownsLaunchLocked,
+            transferScope: () => {
+              launchScope = reserved.scope;
+            },
+          };
+        };
+
         const admitLocked = Effect.fn("SubagentLaunch.admitLocked")(function* (evicted: State.RunRecord | undefined, parent: State.RunRecord | undefined) {
           const { id, name } = dependencies.allocateRunIdentity(requestedName, (candidate) => records.has(candidate));
           const attemptToken = dependencies.allocateAssignmentAttemptToken();
@@ -155,39 +197,41 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
             delivery.discardQuestionLocked(evicted.view.id);
           }
           workspaces.bind(request, record);
+          const owned = ownLaunch(record);
           yield* dependencies.admitLocked(record, evicted);
-          return record;
-        });
+          return owned;
+        }, Effect.uninterruptible);
         const admission = dependencies.afterReport(parentRunId);
-        const attempt = yield* admission.gen(function* () {
-          if (isClosed()) return yield* runtimeClosedError();
-          const parent = yield* checkAdmissionLocked();
-          const history = Arr.filter([...records.values()], (record) => Runs.isTerminalRunState(record.view.state));
-          const candidate =
-            history.length < MAX_RETAINED_RUNS
-              ? undefined
-              : Arr.sort(
-                  Arr.filter(
-                    history,
-                    (record) => Records.isEvictionEligible(records, record) && record.evictionClaim === undefined && record.runStateReclaimState !== "running",
-                  ),
-                  Order.mapInput(Order.Number, (record: State.RunRecord) => record.view.endedAt ?? record.view.startedAt),
-                )[0];
-          if (candidate && candidate.runStateReclaimState !== "reclaimed") {
-            const claim = { parentRunId };
-            candidate.evictionClaim = claim;
-            workspaces.bind(request);
-            return { candidate, claim };
-          }
-          return { record: yield* admitLocked(candidate, parent) };
-        });
-        const admitReclaimed = (candidate: State.RunRecord): Effect.Effect<State.RunRecord, Errors.SubagentError> =>
-          admission.gen(function* () {
+        const reserve = Effect.gen(function* () {
+          const attempt = yield* admission.gen(function* () {
+            if (isClosed()) return yield* runtimeClosedError();
+            const parent = yield* checkAdmissionLocked();
+            const history = Arr.filter([...records.values()], (record) => Runs.isTerminalRunState(record.view.state));
+            const candidate =
+              history.length < MAX_RETAINED_RUNS
+                ? undefined
+                : Arr.sort(
+                    Arr.filter(history, (record) => record.evictionClaim === undefined && Records.isEvictionEligible(records, record)),
+                    Order.mapInput(Order.Number, (record: State.RunRecord) => record.view.endedAt ?? record.view.startedAt),
+                  )[0];
+            if (candidate?.reclaimPhase === "pending") {
+              const claim = { parentRunId };
+              candidate.evictionClaim = claim;
+              compensation = () => clearEvictionClaim(candidate, claim);
+              workspaces.bind(request);
+              return { candidate, claim };
+            }
+            return { owned: yield* admitLocked(candidate, parent) };
+          });
+          if (attempt.owned) return attempt.owned;
+          const { candidate, claim } = attempt;
+          yield* cleanup.reclaimRecordRunState(candidate);
+          return yield* admission.gen(function* () {
             if (isClosed()) return yield* runtimeClosedError();
             const stillOwned =
               records.get(candidate.view.id) === candidate &&
-              candidate.evictionClaim === attempt.claim &&
-              candidate.runStateReclaimState === "reclaimed" &&
+              candidate.evictionClaim === claim &&
+              candidate.reclaimPhase === "reclaimed" &&
               Records.isEvictionEligible(records, candidate);
             if (!stillOwned)
               return yield* Errors.SubagentHistoryCapacityError.make({
@@ -202,23 +246,9 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
               });
             return yield* admitLocked(candidate, yield* checkAdmissionLocked(candidate));
           });
-        const reserved =
-          attempt.record ??
-          (yield* cleanup.reclaimRecordRunState(attempt.candidate).pipe(
-            // Reclaim failure is cleanup evidence. A subsequent admission refusal isn't.
-            Effect.onError((cause) =>
-              cleanup.retainCleanupQuarantine(attempt.candidate, attempt.candidate.scope, cleanupFailureDiagnostic("backend-scope", cause)),
-            ),
-            Effect.andThen(admitReclaimed(attempt.candidate)),
-            Effect.ensuring(clearEvictionClaim(attempt.candidate, attempt.claim)),
-          ));
+        });
+        const { reserved, ownsLaunchLocked, transferScope } = yield* restore(reserve).pipe(Effect.onError(abandon));
         const peerNotice = peerNoticeText(records, reserved.view.id);
-        // A child may pause and resume before its first prompt RPC returns. Only startup
-        // fallback can transfer this launch's cleanup authority to another backend scope.
-        const initialAssignment = reserved.assignment;
-        let launchScope = reserved.scope;
-        const ownsLaunchLocked = () =>
-          reserved.assignment.attemptToken === initialAssignment.attemptToken && reserved.scope === launchScope && records.get(reserved.view.id) === reserved;
         const startCancelled = () => Errors.invalidRequest("start_cancelled", `Subagent ${reserved.view.id} was stopped during startup.`);
         const initialize = Effect.fn("SubagentLaunch.initialize")(function* (candidate: Runs.StartSubagentRequest) {
           const state = yield* dependencies.initializeProcess(reserved);
@@ -353,7 +383,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
               if (reserved.cleanupState.phase !== "handover") return yield* startCancelled();
               const parent = yield* checkAdmissionLocked(reserved);
               Routing.retargetRunLocked(reserved, { request: next, parentRunId, cwd, depth: Records.childDepth(parent) }, tried, retargetedAt);
-              launchScope = reserved.scope;
+              transferScope();
               yield* publish;
               return undefined;
             })
@@ -362,30 +392,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
         });
 
         return yield* startOn(request).pipe(
-          Effect.onError((cause) =>
-            Effect.gen(function* () {
-              const interruptedOnly = Cause.hasInterruptsOnly(cause);
-              // The caller gets this failure as its start result, so a hold keeps its outcome
-              // from also reaching a notice or an await.
-              const claim = yield* dependencies.commitView(reserved, () => {
-                if (!ownsLaunchLocked()) return undefined;
-                State.completeRunInitialization(reserved);
-                reserved.markCleanupPendingLocked();
-                return { heldGeneration: hold && !interruptedOnly ? holdStartFailureLocked(hold, reserved) : undefined };
-              });
-              if (!claim) return;
-              const { heldGeneration } = claim;
-              if (!reserved.stoppedByParent) {
-                if (interruptedOnly) yield* settle(reserved, "stopped", undefined, initialAssignment.epoch);
-                else yield* settle(reserved, "failed", sanitizeGuidedDiagnostic(startFailureMessage(cause)), initialAssignment.epoch);
-              }
-              if (hold && heldGeneration !== undefined)
-                yield* locked.sync(() => {
-                  if (releaseUnlessStartFailedLocked(hold, reserved, heldGeneration)) delivery.wakeCompletionLocked();
-                });
-              yield* cleanup.closeRecordScope(reserved, launchScope);
-            }),
-          ),
+          Effect.onError(abandon),
           // The start result carries what the run's notice would, since its hold may replace it.
           Effect.tapError((error) =>
             locked.sync(() => {

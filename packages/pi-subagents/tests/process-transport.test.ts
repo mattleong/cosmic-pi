@@ -201,7 +201,7 @@ describe("shared process transport", () => {
       expect(boundary.terminate).not.toHaveBeenCalled();
       f.stdout.emit("data", Buffer.from(line));
       expect(yield* Queue.take(handle.events)).toMatchObject({ type: "protocol_error" });
-      expect(boundary.terminate).toHaveBeenCalledWith(f.child, "force");
+      expect((yield* handle.awaitExit).stderr).toContain("event backlog exceeded");
       yield* release;
     }),
   );
@@ -251,6 +251,34 @@ describe("shared process transport", () => {
       }),
     );
 
+    for (const phase of ["descendant-snapshot", "descendant-groups"] as const) {
+      it.effect(`includes a pending overflow snapshot in release evidence for ${phase}`, () =>
+        Effect.gen(function* () {
+          const f = fixture();
+          const { scope, handle } = yield* openNative(f, true);
+          const verifier = handle.cleanupVerifier;
+          if (!verifier) return yield* Effect.die("Missing cleanup verifier");
+          const started = yield* Deferred.make<void>();
+          const snapshot = yield* Deferred.make<ReadonlyArray<number>, SubagentProcessError>();
+          boundary.detachedGroups.mockReturnValueOnce(Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(snapshot))));
+          boundary.confirmGroupExit.mockImplementation((pid) => Effect.succeed(pid !== DETACHED_GROUP));
+          overflowBacklog(f);
+          yield* Deferred.await(started);
+          const closing = yield* Effect.forkChild(Effect.exit(Scope.close(scope, Exit.void)));
+          yield* TestClock.adjust("600 millis");
+          if (phase === "descendant-snapshot")
+            yield* Deferred.fail(snapshot, SubagentProcessError.make({ operation: "snapshot descendants", message: "snapshot failed" }));
+          else yield* Deferred.succeed(snapshot, [DETACHED_GROUP]);
+          yield* TestClock.adjust("5 seconds");
+          const result = yield* Fiber.join(closing);
+          expect(Exit.isFailure(result) && diagnosticIn(result.cause, verifier)).toMatchObject({ phase });
+          expect(verifier.canVerify()).toBe(phase === "descendant-groups");
+          expect(yield* verifier.verify.pipe(Effect.flip)).toMatchObject({ phase });
+          return undefined;
+        }),
+      );
+    }
+
     for (const mode of ["graceful", "force"] as const) {
       it.effect(`joins a cancelled public ${mode} termination through snapshot and signal`, () =>
         Effect.gen(function* () {
@@ -288,9 +316,11 @@ describe("shared process transport", () => {
     }
   });
 
-  it.effect("lets an in-flight forced termination finish after the scope closes", () =>
+  it.effect("joins an in-flight forced termination before release", () =>
     Effect.gen(function* () {
       const f = fixture();
+      // The leader exits gracefully but its group survives the first check.
+      boundary.confirmGroupExit.mockReturnValueOnce(Effect.succeed(false));
       const forced = yield* Deferred.make<void>();
       let outcome: "completed" | "interrupted" | undefined;
       const settle = (value: typeof outcome) =>
@@ -313,9 +343,32 @@ describe("shared process transport", () => {
       yield* TestClock.adjust("5 seconds");
       expect(outcome).toBeUndefined();
       yield* Deferred.succeed(forced, undefined);
+      yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(closing);
       expect(outcome).toBe("completed");
       expect(f.stdin.destroyed).toBe(true);
+    }),
+  );
+
+  it.effect("rejects new overflow work during release and never signals through a retired handle", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const { scope, handle } = yield* openNative(f, true);
+      const started = yield* Deferred.make<void>();
+      const snapshot = yield* Deferred.make<ReadonlyArray<number>>();
+      boundary.detachedGroups.mockReturnValueOnce(Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(snapshot))));
+      const lateStop = handle.terminate("force");
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
+      yield* Deferred.await(started);
+      overflowBacklog(f);
+      yield* Effect.yieldNow;
+      expect(boundary.terminate).not.toHaveBeenCalled();
+      yield* Deferred.succeed(snapshot, []);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(closing);
+      boundary.terminate.mockClear();
+      yield* lateStop;
+      expect(boundary.terminate).not.toHaveBeenCalled();
     }),
   );
 
@@ -352,7 +405,8 @@ describe("shared process transport", () => {
       yield* Fiber.join(interrupted);
       expect(f.stdin.destroyed).toBe(true);
       yield* Scope.close(scope, Exit.void);
-      expect(Arr.map(boundary.terminate.mock.calls, (call) => call[1])).toEqual(["graceful", "force"]);
+      // Do not escalate against a potentially reused group after confirming its absence.
+      expect(Arr.map(boundary.terminate.mock.calls, (call) => call[1])).toEqual(["graceful"]);
     }),
   );
 

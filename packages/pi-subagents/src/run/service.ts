@@ -177,7 +177,7 @@ const makeService = Effect.fn("SubagentService.make")(function* (options: Subage
   const settlement = settlementOperations({
     ...lifecycle,
     sessionUsage,
-    claimTurnInputDrain: turnInput.claimTurnInputDrain,
+    pendingTurnInput: turnInput.pendingTurnInput,
     isClosed,
     delivery,
     settleCompletedWorkspace,

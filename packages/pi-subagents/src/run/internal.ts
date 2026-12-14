@@ -98,6 +98,11 @@ export type BackendActivity = Partial<
 
 type OutcomeFields = Pick<StoredRunView, "finalText" | "finalTextTruncation" | "reportArchive" | "error" | "userError" | "errorArchive">;
 
+type ReclaimState =
+  | { readonly phase: "pending" | "reclaimed" }
+  | { readonly phase: "running"; readonly token: symbol; readonly scope: Scope.Closeable }
+  | { readonly phase: "uncertain"; readonly failure: Runs.SubagentCleanupDiagnostic };
+
 /** A record has one replace-only view. Its transitions are synchronous; callers hold the registry lock through publication. */
 export class RunRecord {
   #view: StoredRunView;
@@ -132,12 +137,18 @@ export class RunRecord {
   stoppedByParent = false;
   /** Overlapping leaf-first stops keep even terminal members closed to resume until every traversal exits. */
   subtreeStopClaims = 0;
-  runStateReclaimState: "pending" | "running" | "reclaimed" = "pending";
+  #reclaim: ReclaimState = { phase: "pending" };
+  get reclaimPhase() {
+    return this.#reclaim.phase;
+  }
   evictionClaim?: { readonly parentRunId?: string | undefined } | undefined;
   readonly canonicalWriterCwd?: CanonicalWriterCwd | undefined;
   writerPool?: WriterPoolEntry | undefined;
   initialization?: RunInitialization | undefined;
-  replyPendingRequestId?: string | undefined;
+  #reply: StoredRunView["question"];
+  get replyPendingRequestId() {
+    return this.#reply?.requestId;
+  }
   notificationGeneration = 0;
   /** The workspace-coordination notice the run last received, in its task or as a peer notice. */
   peerNotice?: string | undefined;
@@ -202,6 +213,7 @@ export class RunRecord {
     candidate: Pick<StoredRunView, "model" | "effort" | "context" | "openaiFastMode" | "selection" | "nextCandidate" | "lastActivityAt" | "sessionEvents">,
   ) {
     this.installScopeLocked();
+    this.#reclaim = { phase: "pending" };
     this.launch = launch;
     this.backendFailure = undefined;
     this.activeTools.clear();
@@ -217,7 +229,6 @@ export class RunRecord {
     this.stoppedByParent = false;
     this.backendFailure = undefined;
     this.notificationGeneration++;
-    this.replyPendingRequestId = undefined;
     this.initialization = respawn ? { settled: Deferred.makeUnsafe<void>() } : undefined;
     recordLatestAssistantText(this, undefined);
     this.warningSlots = {};
@@ -264,7 +275,37 @@ export class RunRecord {
     this.activityLocked(userNotice(this.view, kind, text, now));
   }
 
+  claimReplyLocked(question: NonNullable<StoredRunView["question"]>) {
+    this.#reply = question;
+    this.activityLocked({ state: "running", question: undefined });
+  }
+
+  // A transport ID can be reused. Only the exact claimed question can be restored.
+  finishReplyLocked(question: NonNullable<StoredRunView["question"]>, restore: boolean) {
+    if (this.#reply !== question) return false;
+    this.#reply = undefined;
+    if (!restore || this.view.state !== "running" || this.view.question) return false;
+    this.activityLocked({ state: "waiting_for_parent", question });
+    return true;
+  }
+
+  acceptQuestionLocked(requestId: string) {
+    if (this.view.state !== "running" || this.replyPendingRequestId === requestId) return false;
+    this.#reply = undefined;
+    return true;
+  }
+
+  cancelQuestionLocked(requestId: string): BackendActivity | undefined {
+    if (this.replyPendingRequestId === requestId) {
+      this.#reply = undefined;
+      return {};
+    }
+    if (this.view.state === "waiting_for_parent" && this.view.question?.requestId === requestId) return { state: "running", question: undefined };
+    return undefined;
+  }
+
   #endActivity() {
+    this.#reply = undefined;
     this.activeTools.clear();
     return { currentTool: undefined, question: undefined, sessionEvents: closeOpenToolSessionEvents(this.view.sessionEvents) };
   }
@@ -295,7 +336,6 @@ export class RunRecord {
     this.assignment = { epoch, attemptToken, phase: state === "completed" ? "reported" : "ended" };
     this.latestAssistantFullText = undefined;
     this.notificationGeneration++;
-    this.replyPendingRequestId = undefined;
     this.#view = {
       ...this.view,
       ...this.#endActivity(),
@@ -316,8 +356,28 @@ export class RunRecord {
     this.#view = { ...this.view, workspaceOutcome };
   }
 
-  reclaimedLocked() {
-    this.runStateReclaimState = "reclaimed";
+  claimReclaimLocked(candidate: boolean) {
+    if (this.#reclaim.phase !== "pending" || this.process) return undefined;
+    if (candidate ? this.cleanupState.phase !== "handover" : isCleanupOwed(this)) return undefined;
+    const token = Symbol();
+    this.#reclaim = { phase: "running", token, scope: this.scope };
+    return token;
+  }
+
+  #quarantineReclaim(failure: Runs.SubagentCleanupDiagnostic) {
+    this.cleanupState = { phase: "quarantined", disposition: "quarantined", recoverable: false };
+    this.quarantineLocked(failure);
+  }
+
+  settleReclaimLocked(token: symbol, failure: Runs.SubagentCleanupDiagnostic | undefined) {
+    if (this.#reclaim.phase !== "running" || this.#reclaim.token !== token || this.#reclaim.scope !== this.scope) return;
+    if (failure) {
+      this.#reclaim = { phase: "uncertain", failure };
+      // A failed candidate still owes writer release. Preserve independent lease failure evidence.
+      if (!isCleanupOwed(this)) this.#quarantineReclaim(failure);
+      return;
+    }
+    this.#reclaim = { phase: "reclaimed" };
     if (this.view.sessionFile === undefined) return;
     const { sessionFile: _reclaimed, ...view } = this.view;
     this.#view = view;
@@ -330,6 +390,7 @@ export class RunRecord {
   }
 
   processClearedLocked(handover: boolean) {
+    if (!handover && this.#reclaim.phase === "uncertain") return this.#quarantineReclaim(this.#reclaim.failure);
     this.cleanupWorker = undefined;
     this.process = undefined;
     this.cleanupRecovery = undefined;

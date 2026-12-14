@@ -4,24 +4,27 @@ import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import type * as Scope from "effect/Scope";
 import { SubagentRuntimeClosedError } from "./errors.ts";
+import type { WithRunLock } from "./internal.ts";
 
 /** A closing scope refuses new fibers: `forkIn` returns them interrupted, never started. */
 export const isScopeClosed = (scope: Scope.Scope): boolean => Predicate.isTagged(scope.state, "Closed");
 
 export const sessionClosed = () => SubagentRuntimeClosedError.make({ message: "Parent session shut down." });
 
-type Restore = <X, Y, Z>(effect: Effect.Effect<X, Y, Z>) => Effect.Effect<X, Y, Z>;
+/** Check the owner after waiting, before mutating any run, and again at the handoff. */
+export const claimInSession =
+  (owner: Scope.Scope) =>
+  <A, E, R>(claim: Effect.Effect<A, E, R>) =>
+    Effect.uninterruptible(
+      Effect.suspend((): Effect.Effect<A, E | SubagentRuntimeClosedError, R> => (isScopeClosed(owner) ? Effect.fail(sessionClosed()) : claim)),
+    );
 
-// Check retirement at the fork, under the caller's mask. Each caller owns its wait policy.
-export const forkInSession = <A, E, R>(owner: Scope.Scope, work: Effect.Effect<A, E, R>) =>
-  Effect.suspend(() => (isScopeClosed(owner) ? Effect.fail(sessionClosed()) : Effect.forkIn(work, owner, { startImmediately: true })));
+export const forkInSession = <A, E, R>(owner: Scope.Scope, work: Effect.Effect<A, E, R>, options = { startImmediately: true }) =>
+  Effect.suspend(() => (isScopeClosed(owner) ? Effect.fail(sessionClosed()) : Effect.forkIn(work, owner, options)));
 
-/**
- * Hands claimed work to the session scope and waits for it under `restore`, so a cancelled caller stops only its wait. Once the session is closing, the commit
- * never starts and the caller learns so; shutdown's leaf-first traversal reclaims whatever the claim left on its runs.
- */
-export const commitSessionOwned = <A, E, R>(ownerScope: Scope.Scope, commit: Effect.Effect<A, E, R>, restore: Restore) =>
-  Effect.flatMap(forkInSession(ownerScope, commit), (fiber) => restore(Fiber.join(fiber)));
+/** The session owns the whole operation from the fork; only the join belongs to its caller. */
+export const commitSessionOwned = <A, E, R>(ownerScope: Scope.Scope, commit: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(Effect.uninterruptible(forkInSession(ownerScope, commit)), Fiber.join);
 
 /**
  * Runs `work` in the session scope on its caller's behalf, so shutdown interrupts and joins it like other session-owned work, and its interruption reaches the
@@ -38,9 +41,19 @@ export const runInSessionScope = <A, E, R>(ownerScope: Scope.Scope, work: Effect
     ),
   );
 
+/**
+ * Wait for the run lock and any pending reports before masking the locked claim through its handoff. Join outside the lock: the worker may need the same permit
+ * to finish.
+ */
 export const runSessionOwned = <C, E2, R2, A, E, R>(
   ownerScope: Scope.Scope,
-  claim: Effect.Effect<C, E2, R2>,
+  withLock: WithRunLock,
+  claimLocked: Effect.Effect<C, E2, R2>,
   commit: (claimed: C) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | E2 | SubagentRuntimeClosedError, R | R2> =>
-  Effect.uninterruptibleMask((restore) => Effect.flatMap(claim, (claimed) => commitSessionOwned(ownerScope, commit(claimed), restore)));
+  withLock(
+    claimLocked.pipe(
+      Effect.flatMap((claimed) => forkInSession(ownerScope, commit(claimed), { startImmediately: false })),
+      claimInSession(ownerScope),
+    ),
+  ).pipe(Effect.flatMap(Fiber.join));

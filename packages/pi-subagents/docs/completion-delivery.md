@@ -92,7 +92,8 @@ The root TUI installs one read-only widget above the editor from the same projec
 - Resolved generations are removed; the public projection keeps only the latest bounded report, error, and warning. Each record has a hard bound of 64 unresolved generations. A run's [taken reports](#delivery) end with its assignment.
 - After 50 terminal records, start admission may reclaim the oldest terminal leaf with no descendants, unresolved or claimed outcome, process, cleanup ownership, or recovery identity. Retention never rejects a valid start.
 - Eviction is reclaim-before-admit: an exclusive `evictionClaim` reserves the prospective admission, private state is reclaimed outside the lock while the record stays registered (resume rejects it), and a final locked phase revalidates and swaps records atomically.
-- Reclaim failure or post-reclaim rejection clears the claim, keeps the candidate registered and quarantined against unsafe resume, and admits nothing.
+- A failed, interrupted or timed-out reclaim keeps bounded diagnostic evidence and blocks replay and resume. A fallback candidate still releases its writer when safe. Only installing a new candidate creates fresh private state.
+- An admission refusal after successful reclaim clears the eviction claim without invalidating confirmed cleanup. The registered record has no continuation to resume, but remains eligible for eviction.
 
 ## Parent wake policy
 
@@ -273,11 +274,12 @@ Cleanup evidence is independent of task state and accepted reports; its fields a
 
 Cancellation and ownership:
 
-- `session-owned.ts` owns the one claim-then-owner-scoped-commit mask shared by launch, interrupt, stop, and resume (a send that answers a question uses the same owner-scoped commit), so cancelling a waiter never abandons ownership while owner-scope closure still interrupts the commit.
+- [Session ownership](../src/run/session-owned.ts) separates waiting from committing. Direct controls wait interruptibly for reports and the run lock, check retirement, then mask the claim through its handoff. An admitted interrupt, stop, resume or answer belongs to the session; direct guidance installs its caller-scoped release before unlocking. Session-owned launches and already planned messages belong to the session from their fork.
+- An answer is bound to the exact question, not just its reusable transport ID. Only that reply may restore the question after a definite failure. Inputs admitted together share one drain signal; settlement rechecks for new input under the run lock before committing.
 - Subtree stop claims every target and its parent-stop flag, then forks the leaf-first traversal into the session scope. It joins descendant cleanup, including already-stopping and terminal descendants, before closing ancestors, and leaves terminal outcomes unchanged. The claim hands on the questions and reports each target took ([delivery](#delivery)).
-- Writer lease preparation masks its shared ownership claim through finalizer installation; pre-ownership checks stay interruptible.
+- Writer preparation installs recovery before waiting for the registry lock. Only the writer that claimed preparation can settle it; followers may leave independently.
 - Process lifecycle installs its settlement handler before spawn admission, so unclaimed cancellation is a no-op and claimed cleanup settles its latch.
-- `record-cleanup.ts` masks scope closure through backend and lease release and outcome publication, because closing a scope can't be retried. A stalled owned release keeps shutdown waiting rather than falsely confirming cleanup.
+- `record-cleanup.ts` gives backend and lease release to a separate cleanup scope. A stalled owned release keeps shutdown waiting rather than falsely confirming cleanup; a cancelled joiner cannot interrupt it.
 - Shutdown disables projection publication without blocking late cleanup commits or private state reclamation.
 
 ## Tool registration and compact presentation

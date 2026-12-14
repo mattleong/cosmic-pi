@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { afterPendingReport, beginCleanup, isCleanupOwed, type RunTree } from "./internal.ts";
+import { afterPendingReport, beginCleanup, type RunTree } from "./internal.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
 import { sessionClosed } from "./session-owned.ts";
 import { leafFirst } from "./tree.ts";
@@ -25,10 +25,8 @@ export const closeRunsLeafFirst = (dependencies: RunShutdownDependencies): Effec
         }),
       ).pipe(
         Effect.andThen(cleanup.closeRecordScope(record)),
-        Effect.andThen(withLock(Effect.sync(() => !isCleanupOwed(record) && record.process === undefined))),
-        Effect.flatMap((safeToReclaim) =>
-          safeToReclaim ? cleanup.reclaimRecordRunState(record).pipe(Effect.catch(() => cleanup.retainCleanupQuarantine(record, record.scope))) : Effect.void,
-        ),
+        // Reclaim checks cleanup and records its own failure evidence. A broken driver must not skip the next backend.
+        Effect.andThen(cleanup.reclaimRecordRunState(record).pipe(Effect.ignoreCause)),
       ),
     { concurrency: 1, discard: true },
   );

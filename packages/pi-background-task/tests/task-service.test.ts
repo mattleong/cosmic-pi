@@ -70,6 +70,7 @@ interface FakeProcessOptions {
   readonly failSpawn?: boolean;
   readonly defect?: "spawn" | "exit" | "accounting";
   readonly spawnGate?: Deferred.Deferred<void>;
+  readonly releaseGate?: Deferred.Deferred<void>;
 }
 
 function fakeProcessLayer(options: FakeProcessOptions = {}) {
@@ -143,7 +144,7 @@ function fakeProcessLayer(options: FakeProcessOptions = {}) {
           yield* Deferred.succeed(spawned, undefined);
           return handle;
         }),
-        () => Deferred.succeed(released, undefined),
+        () => Deferred.succeed(released, undefined).pipe(Effect.andThen(options.releaseGate ? Deferred.await(options.releaseGate) : Effect.void)),
       ),
   });
   return { layer, controls, spawned, released };
@@ -203,7 +204,7 @@ const outputWait = (id: string, overrides: Partial<Omit<WaitForBackgroundTask, "
 });
 
 /** A clock that never answers the first time read after `stallNextRead`; all else is `base`. */
-const stallingClock = (base: Clock.Clock) => {
+const stallingClock = (base: Clock.Clock, stalledRead: Effect.Effect<never> = Effect.never) => {
   let stallNext = false;
   const stalled = Deferred.makeUnsafe<void>();
   const clock: Clock.Clock = {
@@ -212,7 +213,7 @@ const stallingClock = (base: Clock.Clock) => {
       if (!stallNext) return base.currentTimeMillis;
       stallNext = false;
       Deferred.doneUnsafe(stalled, Effect.void);
-      return Effect.never;
+      return stalledRead;
     }),
     currentTimeNanosUnsafe: () => base.currentTimeNanosUnsafe(),
     currentTimeNanos: base.currentTimeNanos,
@@ -730,6 +731,31 @@ describe("BackgroundTaskService", () => {
     ),
   );
 
+  it.effect("keeps the monitor and stop cleanup when callers are cancelled during claim publication", () => {
+    let caller: Fiber.Fiber<unknown, unknown> | undefined;
+    const harness = serviceHarness(
+      { stopGraceMs: 2_000 },
+      (projection) => {
+        if (projection.tasks.some(({ state }) => state === "starting" || state === "stopping")) caller?.interruptUnsafe();
+      },
+      { completeOnGraceful: false },
+    );
+    return harness.run(function* (service) {
+      const starting = yield* service.start(taskInput({ notify: "exit" })).pipe(Effect.forkScoped);
+      caller = starting;
+      expect(Exit.hasInterrupts(yield* Fiber.await(starting))).toBe(true);
+      yield* Deferred.await(harness.spawned);
+      const [task] = yield* service.list("active");
+      if (!task) throw new Error("No monitor retained the task");
+      const stopping = yield* service.stop(task.id).pipe(Effect.forkScoped);
+      caller = stopping;
+      expect(Exit.hasInterrupts(yield* Fiber.await(stopping))).toBe(true);
+      expect(harness.control().modes).toContain("force");
+      yield* yieldUntil(() => harness.notices.length > 0);
+      expect(noticeStates(harness.notices)).toEqual([[task.id, "stopped"]]);
+    });
+  });
+
   it.effect("forces an owner stop interrupted after graceful dispatch", () =>
     withTask(
       function* (service, id, control) {
@@ -782,6 +808,24 @@ describe("BackgroundTaskService", () => {
     ),
   );
 
+  it.effect("reports a monitor recovery defect safely and releases a waiting start", () => {
+    const captured = makeCapturedLogger();
+    const spawnGate = Deferred.makeUnsafe<void>();
+    const harness = serviceHarness({}, undefined, { spawnGate, defect: "spawn" });
+    return harness
+      .run(function* (service) {
+        const { clock, stallNextRead } = stallingClock(yield* Clock.Clock, Effect.die("private clock data"));
+        const starting = yield* service.start(taskInput({ command: "private command" })).pipe(Effect.provideService(Clock.Clock, clock), Effect.flip, forkNow);
+        stallNextRead();
+        yield* Deferred.succeed(spawnGate, undefined);
+        yield* yieldUntil(() => captured.entries.length > 0);
+        expect(captured.entries.join(" ")).not.toContain("private");
+        expect(yield* Fiber.join(starting)).toBeInstanceOf(BackgroundSpawnError);
+        expect(yield* service.list("active")).toEqual([]);
+      })
+      .pipe(Effect.provide(captured.layer));
+  });
+
   it.effect("settles starts and readers and frees capacity on a defect before process acquisition", () => {
     const spawnGate = Deferred.makeUnsafe<void>();
     const harness = serviceHarness({ maxRunning: 1 }, undefined, { spawnGate, defect: "spawn" });
@@ -824,6 +868,21 @@ describe("BackgroundTaskService", () => {
       expect(yield* service.clear).toBe(0);
       expect(yield* service.start(taskInput()).pipe(Effect.flip)).toBeInstanceOf(BackgroundTaskCapacityError);
       expect(harness.notices).toEqual([]);
+    });
+  });
+
+  it.effect("revokes a lost observer's handle before process release finishes", () => {
+    const releaseGate = Deferred.makeUnsafe<void>();
+    const harness = serviceHarness({}, undefined, { defect: "exit", releaseGate });
+    return harness.run(function* (service) {
+      const { id } = yield* service.start(taskInput());
+      const control = harness.control();
+      control.complete();
+      yield* Deferred.await(harness.released);
+      const stopping = yield* service.stop(id, true).pipe(Effect.flip, forkNow);
+      yield* Deferred.succeed(releaseGate, undefined);
+      expect(yield* Fiber.join(stopping)).toBeInstanceOf(BackgroundTerminationError);
+      expect(control.modes).toEqual([]);
     });
   });
 
@@ -1032,6 +1091,34 @@ describe("BackgroundTaskService", () => {
       expect(skippedWithin(tail)).toEqual({ bytes: 64 });
     }),
   );
+
+  it.effect("cancels queued starts, stops and reads before the registry permit becomes available", () => {
+    const harness = serviceHarness();
+    return harness.run(function* (service) {
+      const stalling = stallingClock(yield* Clock.Clock);
+      const { id } = yield* service.start(taskInput({ notify: "exit" })).pipe(Effect.provideService(Clock.Clock, stalling.clock));
+      const control = harness.control();
+      stalling.stallNextRead();
+      control.offer("stdout", "hold the permit");
+      yield* stalling.stalled;
+      const queued = [
+        yield* service.start(taskInput()).pipe(forkNow),
+        yield* service.stop(id, false, "agent").pipe(forkNow),
+        yield* service.wait(exitWait(id)).pipe(forkNow),
+        yield* service.logs({ id, waitSeconds: 30 }).pipe(forkNow),
+      ];
+      for (const fiber of queued) fiber.interruptUnsafe();
+      yield* Effect.yieldNow;
+      const cancelled: ReadonlyArray<Exit.Exit<unknown, unknown> | undefined> = queued.map((fiber) => fiber.pollUnsafe());
+      // Breaking the stall after probing also lets a bad implementation clean up.
+      control.complete(undefined, true);
+      yield* TestClock.adjust("3 seconds");
+      for (const result of cancelled) expect(result && Exit.hasInterrupts(result)).toBe(true);
+      expect(harness.controls).toHaveLength(1);
+      expect(control.modes).toEqual([]);
+      expect(noticeStates(harness.notices)).toEqual([[id, "exited"]]);
+    });
+  });
 
   it.effect("counts output an interrupted reader received but never stored as dropped", () => {
     const harness = serviceHarness();

@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import { advanceInterrupt, reserveInterrupt } from "./assignment-state.ts";
@@ -12,7 +13,7 @@ import type { RunProcessControls } from "./process-lifecycle.ts";
 import type { RunRecordCleanup } from "./record-cleanup.ts";
 import type { RunNotificationDelivery } from "../completions/delivery.ts";
 import type { RunSettlement } from "./settlement.ts";
-import { commitSessionOwned, runSessionOwned } from "./session-owned.ts";
+import { claimInSession, forkInSession, runSessionOwned } from "./session-owned.ts";
 import { sanitizeGuidedDiagnostic, sanitizeName } from "./state.ts";
 
 import type { TurnInputGates } from "./turn-input.ts";
@@ -39,7 +40,7 @@ export interface RunControlMessage {
 }
 
 export function controlOperations(dependencies: RunControlDependencies) {
-  const { ownerScope, requireRecord, processControls, publish, admitTurnInput, releaseTurnInput, handOnTakenByLocked } = dependencies;
+  const { ownerScope, requireRecord, processControls, publish, admitTurnInput, handOnTakenByLocked } = dependencies;
   const locked = runLock(dependencies.withLock);
   const { afterReport } = dependencies;
 
@@ -73,8 +74,8 @@ export function controlOperations(dependencies: RunControlDependencies) {
     });
   });
 
-  const claimDelivery = (id: string, expected: SubagentControlExpectation | undefined, answer: string | undefined) =>
-    afterReport(id).gen(function* () {
+  const claimDeliveryLocked = (id: string, expected: SubagentControlExpectation | undefined, answer: string | undefined) =>
+    Effect.gen(function* () {
       const record = yield* requireRecord(id);
       yield* requireControlExpectation(record, expected);
       if (record.replyPendingRequestId)
@@ -111,16 +112,13 @@ export function controlOperations(dependencies: RunControlDependencies) {
           `Subagent ${id} already has an interrupt pending and cannot receive ${answering ? "a parent reply" : "new guidance"}.`,
         );
       if (!answering || !question) {
-        admitTurnInput(record);
-        return { delivery: "guided" as const, record };
+        return { delivery: "guided" as const, record, release: admitTurnInput(record) };
       }
       const process = record.process;
       if (!process) return yield* Errors.SubagentProcessError.make({ operation: "reply to", message: `Subagent ${id} has no active process.` });
-      admitTurnInput(record);
-      record.replyPendingRequestId = question.requestId;
-      record.activityLocked({ state: "running", question: undefined });
+      record.claimReplyLocked(question);
       yield* publish;
-      return { delivery: "answered" as const, record, process, question, reply: answer };
+      return { delivery: "answered" as const, record, process, question, reply: answer, release: admitTurnInput(record) };
     });
 
   const guide = (record: RunRecord, message: RunControlMessage): Effect.Effect<SubagentRunView, Errors.SubagentError> =>
@@ -134,12 +132,14 @@ export function controlOperations(dependencies: RunControlDependencies) {
     );
 
   const answer = (
-    { record, process, question, reply }: Extract<Effect.Success<ReturnType<typeof claimDelivery>>, { delivery: "answered" }>,
+    { record, process, question, reply, release }: Extract<Effect.Success<ReturnType<typeof claimDeliveryLocked>>, { delivery: "answered" }>,
     message: RunControlMessage,
   ): Effect.Effect<SubagentRunView, Errors.SubagentError> => {
     const id = record.view.id;
     const { requestId, questionId } = question;
-    return process.controls.reply(requestId, reply).pipe(
+    // Install the release on fork but leave the driver call out of the admission lock.
+    return Effect.yieldNow.pipe(
+      Effect.andThen(() => process.controls.reply(requestId, reply)),
       Effect.mapError((error) => {
         if (!Predicate.isTagged(error, "SubagentProcessError")) return error;
         if (error.delivery?.status === "not-sent")
@@ -156,7 +156,7 @@ export function controlOperations(dependencies: RunControlDependencies) {
       Effect.andThen(Clock.currentTimeMillis),
       Effect.flatMap((now) =>
         locked.gen(function* () {
-          if (record.replyPendingRequestId === requestId) record.replyPendingRequestId = undefined;
+          record.finishReplyLocked(question, false);
           message.recordNoticeLocked(record, "answered", now);
           if (questionId) invokeHostCallback(() => dependencies.recordQuestionAnswer?.(questionId), undefined);
           yield* publish;
@@ -167,15 +167,10 @@ export function controlOperations(dependencies: RunControlDependencies) {
         if (Errors.isOutcomeUncertain(error, "reply")) return retainControlWarning(record, Errors.errorText(error));
         const questionClosed = Errors.failureEvidence(error).delivery?.status === "question-closed";
         return locked.gen(function* () {
-          if (record.replyPendingRequestId !== requestId) return;
-          record.replyPendingRequestId = undefined;
-          if (!questionClosed && record.view.state === "running" && record.view.question === undefined) {
-            record.activityLocked({ state: "waiting_for_parent", question });
-            yield* publish;
-          }
+          if (record.finishReplyLocked(question, !questionClosed)) yield* publish;
         });
       }),
-      Effect.ensuring(releaseTurnInput(record)),
+      Effect.ensuring(release()),
     );
   };
 
@@ -183,23 +178,28 @@ export function controlOperations(dependencies: RunControlDependencies) {
   // An answer commits in the owner scope so a cancelled caller never abandons the claimed
   // question; guidance stays caller-scoped and releases its turn-input admission on exit.
   const deliver = (id: string, message: RunControlMessage, expected?: SubagentControlExpectation): Effect.Effect<SubagentSendOutcome, Errors.SubagentError> =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.flatMap(
-        claimDelivery(id, expected, message.answer),
-        (claimed): Effect.Effect<SubagentSendOutcome, Errors.SubagentError> =>
-          claimed.delivery === "answered"
-            ? commitSessionOwned(ownerScope, answer(claimed, message), restore).pipe(Effect.map((run) => ({ delivery: claimed.delivery, run })))
-            : restore(guide(claimed.record, message)).pipe(
-                Effect.ensuring(releaseTurnInput(claimed.record)),
-                Effect.map((run) => ({ delivery: "guided" as const, run })),
-              ),
-      ),
-    );
+    afterReport(id)
+      .use(
+        Effect.gen(function* () {
+          const claimed = yield* claimDeliveryLocked(id, expected, message.answer);
+          if (claimed.delivery === "answered") {
+            const fiber = yield* forkInSession(ownerScope, answer(claimed, message));
+            return { delivery: claimed.delivery, work: Fiber.join(fiber) };
+          }
+          yield* Effect.addFinalizer(claimed.release);
+          return { delivery: claimed.delivery, work: guide(claimed.record, message) };
+        }).pipe(claimInSession(ownerScope)),
+      )
+      .pipe(
+        Effect.flatMap(({ delivery, work }) => Effect.map(work, (run) => ({ delivery, run }))),
+        Effect.scoped,
+      );
 
   const interrupt = (id: string, expected?: SubagentControlExpectation): Effect.Effect<SubagentRunView, Errors.SubagentError> =>
     runSessionOwned(
       ownerScope,
-      afterReport(id).gen(function* () {
+      afterReport(id).use,
+      Effect.gen(function* () {
         const record = yield* requireRecord(id);
         yield* requireControlExpectation(record, expected);
         if (record.view.state !== "running" && record.view.state !== "waiting_for_parent")
@@ -209,13 +209,11 @@ export function controlOperations(dependencies: RunControlDependencies) {
         const next = reserveInterrupt(record.assignment, claim);
         if (!next) return yield* Errors.invalidRequest("interrupt_in_flight", `Subagent ${id} already has an interrupt pending.`);
         record.assignment = next;
-        const turnInputsDrained = Deferred.makeUnsafe<void>();
-        dependencies.claimTurnInputDrain(record, turnInputsDrained);
-        return { record, claim, turnInputsDrained };
+        return { record, claim, turnInputsDrained: dependencies.pendingTurnInput(record) ?? Effect.void };
       }),
       ({ record, claim, turnInputsDrained }) =>
         Effect.gen(function* () {
-          const dispatch = Deferred.await(turnInputsDrained).pipe(Effect.andThen(processControls.interrupt(record, claim)));
+          const dispatch = turnInputsDrained.pipe(Effect.andThen(processControls.interrupt(record, claim)));
           const result = yield* Effect.raceFirst(dispatch, Deferred.await(claim.outcome).pipe(Effect.asVoid)).pipe(Effect.result);
           const now = yield* Clock.currentTimeMillis;
           return yield* afterReport(record).gen(function* () {
@@ -280,7 +278,8 @@ export function controlOperations(dependencies: RunControlDependencies) {
   const stop = (id: string, expected?: SubagentControlExpectation): Effect.Effect<SubagentRunView, Errors.SubagentError> =>
     runSessionOwned(
       ownerScope,
-      afterReport(id).gen(function* () {
+      afterReport(id).use,
+      Effect.gen(function* () {
         const selected = yield* requireRecord(id);
         yield* requireControlExpectation(selected, expected);
         if (isTerminalRunState(selected.view.state))

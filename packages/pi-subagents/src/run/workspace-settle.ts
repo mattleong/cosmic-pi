@@ -64,8 +64,8 @@ export function workspaceSettleOperations(
           const uncapturedFileCount = changes.uncapturedPaths.length;
           const unchanged = changedFileCount === 0 && uncapturedFileCount === 0;
           // An unchanged workspace stays busy through its discard, which records the outcome.
-          yield* Effect.acquireUseRelease(
-            locked.gen(function* () {
+          yield* context.withReservation(
+            Effect.gen(function* () {
               if (eligibleLocked(record, assignmentEpoch) !== binding) return undefined;
               if (unchanged) return Binding.holdBindingLocked(state.bindings, binding);
               Binding.recordWorkspaceOutcomeLocked(binding, {
@@ -78,7 +78,9 @@ export function workspaceSettleOperations(
               return undefined;
             }),
             (held) => (held ? discardHeld(engine, held, "auto-discarded") : Effect.void),
-            (held) => (held ? locked.sync(() => Binding.releaseBindingLocked(held)) : Effect.void),
+            (held) => {
+              if (held) Binding.releaseBindingLocked(held);
+            },
           );
         }),
       );

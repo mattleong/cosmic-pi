@@ -46,11 +46,17 @@ it.live("terminates a process when bounded output overflows", () =>
   }),
 );
 
+it.live("confirms exit with a nonzero status", () =>
+  Effect.gen(function* () {
+    expect(yield* runNode("process.exitCode = 7")).toMatchObject({ code: 7, signal: null, cleanupUnconfirmed: false });
+  }),
+);
+
 for (const signal of ["SIGTERM", "SIGKILL"] as const)
   it.live(`reports a process killed by ${signal} with that signal and no code`, () =>
     Effect.gen(function* () {
       const result = yield* runNode(`process.kill(process.pid, "${signal}")`);
-      expect(result).toMatchObject({ code: null, signal, timedOut: false, overflowed: false });
+      expect(result).toMatchObject({ code: null, signal, timedOut: false, overflowed: false, cleanupUnconfirmed: false });
     }),
   );
 
@@ -98,6 +104,17 @@ const runFake = (spawn: Parameters<typeof ChildProcessSpawner.make>[0], override
   );
   return { reports, run };
 };
+
+for (const [mode, exitCode] of Object.entries({ failure: Effect.fail(denied), defect: Effect.die(new Error("receipt of signal: 'private-process-data'")) })) {
+  it.effect(`does not confirm a running leader after an exit observation ${mode}`, () =>
+    Effect.gen(function* () {
+      const handle = fakeHandle({ exitCode, stdout: Stream.empty, stderr: Stream.empty });
+      const fake = runFake(() => Effect.succeed(handle));
+      expect(yield* fake.run).toMatchObject({ code: null, signal: null, cleanupUnconfirmed: true });
+      expect(fake.reports).toEqual([false]);
+    }),
+  );
+}
 
 it.effect("traces cleanup uncertainty without retaining the command, output, or cause", () =>
   Effect.gen(function* () {

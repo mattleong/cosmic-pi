@@ -10,7 +10,7 @@ import { capacityError } from "./admission.ts";
 import { invalidRequest as invalid, type SubagentError, withGuidance, withGuidanceClause } from "./errors.ts";
 import type { RunRecord } from "./internal.ts";
 import { SUBAGENT_ROOT_RUN_ID, type StartSubagentRequest, type SubagentRunView } from "./model.ts";
-import { runSessionOwned } from "./session-owned.ts";
+import { commitSessionOwned } from "./session-owned.ts";
 import { runWorktreeCreateHooks } from "./workspace-hooks.ts";
 import * as Binding from "./workspace-binding.ts";
 
@@ -177,24 +177,48 @@ export function workspaceLaunchOperations(context: Binding.WorkspaceControlConte
       });
     }).pipe(Effect.catch((error) => Effect.logWarning("Could not discard an unadmitted writer workspace.").pipe(Effect.annotateLogs("failure", error._tag))));
   };
+  // Exclusions and capacity return a signal, not a reservation. Never acquire the lock
+  // again on cancellation unless this launch actually claimed something.
+  const reserve = <A extends string>(selectLocked: Effect.Effect<A | Deferred.Deferred<void>, SubagentError>, releaseLocked: () => void) =>
+    Effect.gen(function* () {
+      while (true) {
+        const result = yield* context.withLock(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              const selection = yield* selectLocked;
+              if (Predicate.isString(selection)) yield* Effect.addFinalizer(() => locked.sync(releaseLocked));
+              return selection;
+            }),
+          ),
+        );
+        if (Predicate.isString(result)) return result;
+        yield* Deferred.await(result);
+      }
+    });
+
   const launchWriter = (request: StartSubagentRequest, start: WorkspaceStart, succession?: Succession): Effect.Effect<SubagentRunView, SubagentError> =>
     Effect.uninterruptibleMask((restore) => {
       const caller = request.parentRunId ?? SUBAGENT_ROOT_RUN_ID;
       const slot: Binding.LaunchSlot = { caller };
       const reservation: Binding.LaunchReservation = { cwd: request.cwd, caller, sharedWriter: true };
       return Effect.gen(function* () {
-        const select = locked.gen(function* () {
+        let binding: Binding.WorkspaceBinding | undefined;
+        const select = Effect.gen(function* () {
           const mode = yield* checkLaunchLocked(request);
           if (mode === "worktree") state.launchSlots.add(slot);
           if (mode === "shared-checkout") return reserveLaunchLocked(reservation) ?? mode;
           return mode;
         });
-        let selectedMode = yield* select;
-        while (!Predicate.isString(selectedMode)) {
-          yield* restore(Deferred.await(selectedMode));
-          selectedMode = yield* select;
-        }
-        let binding: Binding.WorkspaceBinding | undefined;
+        const selectedMode = yield* restore(
+          reserve(select, () => {
+            state.launchReservations.delete(reservation);
+            releaseSlotLocked(slot);
+            const holder = binding ?? succession?.binding;
+            if (holder && Binding.bindingSlot(holder) === slot) Binding.clearBindingSlot(holder);
+            // An unadmitted workspace whose discard failed stays for the parent to discard.
+            if (binding?.state.phase === "creating") binding.state = Binding.UNREVIEWED;
+          }),
+        );
         const onAcquired = (handle: WorkspaceHandle) => {
           if (binding?.handle === handle) return;
           binding = { handle, request: bindingRequest(request, handle), state: { phase: "creating", slot } };
@@ -221,21 +245,9 @@ export function workspaceLaunchOperations(context: Binding.WorkspaceControlConte
         return yield* Effect.gen(function* () {
           const workspace = selectedMode === "worktree" ? yield* acquireHandle : undefined;
           return yield* restore(start({ ...request, cwd: workspace?.cwd ?? request.cwd, workspace, writerWorkspaceMode: selectedMode }));
-        }).pipe(
-          Effect.onError(() => (binding ? discardUnadmitted(binding) : Effect.void)),
-          Effect.ensuring(
-            locked.sync(() => {
-              state.launchReservations.delete(reservation);
-              releaseSlotLocked(slot);
-              const holder = binding ?? succession?.binding;
-              if (holder && Binding.bindingSlot(holder) === slot) Binding.clearBindingSlot(holder);
-              // An unadmitted workspace whose discard failed stays for the parent to discard.
-              if (binding?.state.phase === "creating") binding.state = Binding.UNREVIEWED;
-            }),
-          ),
-        );
+        }).pipe(Effect.onError(() => (binding ? discardUnadmitted(binding) : Effect.void)));
       });
-    });
+    }).pipe(Effect.scoped);
   /**
    * Rebuilds the held workspace's worker tree from current parent files and runs the WorktreeCreate hooks there like a new launch. Once the tree changed, no
    * earlier review or preparation describes it, even if the hooks or the successor's admission then fail.
@@ -279,12 +291,12 @@ export function workspaceLaunchOperations(context: Binding.WorkspaceControlConte
   /** A read-only launch waits while destructive work excludes its directory, so it never starts in a tree being removed or a checkout being written. */
   const launchReader = (request: StartSubagentRequest, start: WorkspaceStart): Effect.Effect<SubagentRunView, SubagentError> => {
     const reservation: Binding.LaunchReservation = { cwd: request.cwd, caller: request.parentRunId ?? SUBAGENT_ROOT_RUN_ID, sharedWriter: false };
-    const reserve: Effect.Effect<void> = locked
-      .sync(() => reserveLaunchLocked(reservation))
-      .pipe(Effect.flatMap((wait) => (wait ? Deferred.await(wait).pipe(Effect.andThen(() => reserve)) : Effect.void)));
-    return reserve.pipe(
+    return reserve(
+      Effect.sync(() => reserveLaunchLocked(reservation) ?? "read-only"),
+      () => state.launchReservations.delete(reservation),
+    ).pipe(
       Effect.andThen(() => start({ ...request, workspace: undefined, writerWorkspaceMode: undefined })),
-      Effect.ensuring(locked.sync(() => state.launchReservations.delete(reservation))),
+      Effect.scoped,
     );
   };
   const withLaunch = (request: StartSubagentRequest, start: WorkspaceStart): Effect.Effect<SubagentRunView, SubagentError> =>
@@ -360,7 +372,7 @@ export function workspaceLaunchOperations(context: Binding.WorkspaceControlConte
               }),
             ),
           );
-          return yield* restore(runSessionOwned(ownerScope, Effect.void, () => launchSuccessor(reserved, start)));
+          return yield* restore(commitSessionOwned(ownerScope, launchSuccessor(reserved, start)));
         }).pipe(
           Effect.ensuring(
             locked.sync(() => {

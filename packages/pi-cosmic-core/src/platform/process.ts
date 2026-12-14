@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -84,10 +84,10 @@ const boundedOutput = (
  */
 const effectProcessExit = (exit: Exit.Exit<ChildProcessSpawner.ExitCode, PlatformError.PlatformError>): Pick<BoundedProcessResult, "code" | "signal"> => {
   if (Exit.isSuccess(exit)) return { code: Number(exit.value), signal: null };
-  const failure = Cause.squash(exit.cause);
-  const source = failure instanceof PlatformError.PlatformError && "cause" in failure.reason ? failure.reason.cause : failure;
-  const message = source instanceof Error ? source.message : String(source);
-  return { code: null, signal: /receipt of signal: '([^']+)'/u.exec(message)?.[1] ?? null };
+  const failure = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+  const source = failure && "cause" in failure.reason ? failure.reason.cause : undefined;
+  const signal = source instanceof Error ? /^Process interrupted due to receipt of signal: '(SIG[A-Z0-9]{1,16})'$/u.exec(source.message)?.[1] : undefined;
+  return { code: null, signal: signal ?? null };
 };
 
 const sweepExitedProcessTree = (handle: ChildProcessSpawner.ChildProcessHandle, timeoutMillis: number): Effect.Effect<boolean> =>
@@ -160,7 +160,8 @@ export const runBoundedProcessScoped = Effect.fn("BoundedProcess.run")(function*
     ({ handle }) => collectOutput(request, handle),
     ({ handle, exitGuard }, exit) =>
       Effect.gen(function* () {
-        const exited = Exit.isSuccess(exit) && !exit.value.overflowed && !exit.value.timedOut;
+        // A failed exitCode observation can carry a signal name, but only a status code proves exit without a separate liveness check.
+        const exited = Exit.isSuccess(exit) && exit.value.code !== null;
         const closed = exited || (yield* confirmEffectProcessClose(handle, cleanupTimeoutMillis));
         confirmed = closed && (!request.sweepProcessTreeOnExit || (yield* sweepExitedProcessTree(handle, cleanupTimeoutMillis)));
         if (confirmed && request.sweepProcessTreeOnExit && exitGuard) yield* exitGuard.release;

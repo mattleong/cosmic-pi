@@ -39,7 +39,7 @@ interface RunSettlementDependencies extends RunOwner, Pick<RunAccess, "withLock"
   readonly delivery: RunNotificationDelivery;
   readonly isClosed?: () => boolean;
   readonly closeRecordScope: RunRecordCleanup["closeRecordScope"];
-  readonly claimTurnInputDrain: TurnInputGates["claimTurnInputDrain"];
+  readonly pendingTurnInput: TurnInputGates["pendingTurnInput"];
   /** Session-owned follow-up for a completed worktree writer; it never delays delivery. */
   readonly settleCompletedWorkspace?: ((record: RunRecord, assignmentEpoch: number) => Effect.Effect<void>) | undefined;
   /** Saves each completed report, and each failure longer than its preview, in full; without it, the parent gets previews and agent_read. */
@@ -56,7 +56,7 @@ const warnArchiveFailure =
     );
 
 export function settlementOperations(dependencies: RunSettlementDependencies) {
-  const { ownerScope, withLock, publish, delivery, sendPeerNotices, claimTurnInputDrain, settleCompletedWorkspace, archiveReport } = dependencies;
+  const { ownerScope, withLock, publish, delivery, sendPeerNotices, pendingTurnInput, settleCompletedWorkspace, archiveReport } = dependencies;
   const locked = runLock(withLock);
   const { afterReport } = dependencies;
 
@@ -288,19 +288,13 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
     if (phase !== "running") return;
     const finalText =
       terminal?.stopReason === "stop" && terminal.text ? captureOutputText({ text: terminal.text, originalSize: terminal.originalSize }) : undefined;
-    // Guidance or a descendant notice admitted before this settlement may restart the child, and
-    // one admitted while it waited must be waited for too, so the commit claims the drain again.
-    let turnInputsDrained = yield* Deferred.make<void>();
-    yield* locked.sync(() => claimTurnInputDrain(record, turnInputsDrained));
+    // Recheck under the lock: another input can arrive between a drain and this settlement.
     while (true) {
-      yield* Deferred.await(turnInputsDrained);
-      if (!isCurrent()) return;
-      const nextDrain = Deferred.makeUnsafe<void>();
       const outcome = yield* afterReport(record).gen(function* () {
         if (isInactiveRunRecord(record) || record.assignment.epoch !== assignmentEpoch || record.assignment.phase !== "running" || !isCurrent())
           return "ignored" as const;
-        claimTurnInputDrain(record, nextDrain);
-        if (!Deferred.isDoneUnsafe(nextDrain)) return "draining" as const;
+        const drain = pendingTurnInput(record);
+        if (drain) return { drain };
         // Decide pause vs report in the same lock hold that proves this turn drained.
         const { interrupt } = record.assignment;
         if (interrupt) {
@@ -315,15 +309,17 @@ export function settlementOperations(dependencies: RunSettlementDependencies) {
         // Reserve or commit in this lock hold, before any new notice can be admitted.
         return yield* settleLocked(record, "completed", undefined, assignmentEpoch);
       });
-      if (outcome === "draining") {
-        turnInputsDrained = nextDrain;
+      if (outcome === "ignored") return;
+      if (outcome === "failed") {
+        yield* failRun(record, settledFailureMessage(terminal), undefined, assignmentEpoch);
+        return;
+      }
+      if ("drain" in outcome) {
+        yield* outcome.drain;
         continue;
       }
-      if (outcome === "failed") yield* failRun(record, settledFailureMessage(terminal), undefined, assignmentEpoch);
-      else if (outcome !== "ignored") {
-        const result = outcome.saving ? yield* Fiber.join(outcome.saving) : outcome;
-        if (result.notifyPeers) yield* sendPeerNotices;
-      }
+      const result = outcome.saving ? yield* Fiber.join(outcome.saving) : outcome;
+      if (result.notifyPeers) yield* sendPeerNotices;
       return;
     }
   });

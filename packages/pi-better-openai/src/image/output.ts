@@ -92,16 +92,17 @@ export const imageOutput = (dependencies: { readonly fs: FileSystem.FileSystem; 
     const destination = path.join(canonicalDirectory, `openai-image-${stamp}-${safeId}-${nonce}.${extension}`);
     const temporary = `${destination}.${nonce}.tmp`;
     let ownedIdentity: { readonly dev: bigint; readonly ino: bigint } | undefined;
+    // Check directory entries with lstat: a replacement symlink can point at the owned inode.
     const isOwned = (info: FileSystem.File.Info) =>
       ownedIdentity !== undefined && info.type === "File" && Option.getOrUndefined(info.ino) === ownedIdentity.ino && info.dev === ownedIdentity.dev;
     const removeOwnedTemporary = Effect.gen(function* () {
       if (!ownedIdentity) return;
-      if (isOwned(yield* fs.stat(temporary))) yield* fs.remove(temporary);
+      if (isOwned(yield* fs.lstat(temporary))) yield* fs.remove(temporary);
     }).pipe(Effect.catchCause(() => Effect.logWarning("OpenAI image temporary file cleanup failed.")));
     const verifyPublicationSource = Effect.fn("OpenAIImage.verifyPublicationSource")(function* () {
       if (!ownedIdentity) return yield* missingIdentity();
       const actualTemporary = yield* saving(fs.realPath(temporary), "verify image temporary path");
-      const visible = yield* saving(fs.stat(temporary), "verify image temporary file");
+      const visible = yield* saving(fs.lstat(temporary), "verify image temporary file");
       if (!isOwned(visible) || !isInside(canonicalDirectory, actualTemporary) || (canonicalBase && !isInside(canonicalBase, actualTemporary)))
         return yield* fail("save", "Image temporary file escaped its protected root.");
       return undefined;
@@ -133,7 +134,7 @@ export const imageOutput = (dependencies: { readonly fs: FileSystem.FileSystem; 
         if (Exit.isFailure(close)) return yield* fail("save", "Unable to close image temporary file.");
         yield* restore(verifyPublicationSource());
         yield* saving(fs.link(temporary, destination), "publish generated image without clobbering");
-        const published = yield* fs.stat(destination).pipe(Effect.catchCause(() => Effect.as(Effect.logWarning(imageVerificationLostMessage), undefined)));
+        const published = yield* fs.lstat(destination).pipe(Effect.catchCause(() => Effect.as(Effect.logWarning(imageVerificationLostMessage), undefined)));
         if (published && !isOwned(published)) return yield* fail("save", "Published image did not match the owned temporary file.");
         return destination;
       }).pipe(Effect.ensuring(removeOwnedTemporary)),

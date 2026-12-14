@@ -5,12 +5,25 @@ import * as Order from "effect/Order";
 import * as Str from "effect/String";
 import { outputFailureLine } from "pi-cosmic-core/platform/process-diagnostics";
 import type { LocalProcessError, LocalProcessExit, LocalProcessHandle } from "../boundary/local-process.ts";
-import type { BackgroundRuntimeClosedError, BackgroundSpawnError, BackgroundTerminationError } from "./errors.ts";
+import { type BackgroundRuntimeClosedError, type BackgroundSpawnError, BackgroundTerminationError } from "./errors.ts";
 import { LogBuffer, ownedText, readLogBuffer } from "./log-buffer.ts";
 import { lastLines } from "./log-text.ts";
 import { redactedLogOutput } from "./redaction.ts";
 import * as Tasks from "./model.ts";
+import type { StopState } from "./stop-state.ts";
 import { TerminalTextNormalizer } from "./terminal-text.ts";
+
+export type ProcessEvidence =
+  | { readonly _tag: "Acquiring" }
+  | { readonly _tag: "Acquired"; readonly handle: LocalProcessHandle }
+  | { readonly _tag: "Exited"; readonly exit: LocalProcessExit }
+  | { readonly _tag: "Lost"; readonly failure: BackgroundTerminationError };
+
+/** Losing observation can revoke a handle, never invalidate a confirmed exit. */
+export const monitorStopped = (evidence: ProcessEvidence, id: string): ProcessEvidence =>
+  evidence._tag === "Acquired"
+    ? { _tag: "Lost", failure: BackgroundTerminationError.make({ id, message: "Background task monitoring stopped. Process cleanup is unconfirmed." }) }
+    : evidence;
 
 export class TaskRecord {
   snapshot: Tasks.BackgroundTaskStatus;
@@ -20,17 +33,15 @@ export class TaskRecord {
   wake = Deferred.makeUnsafe<void>();
   readonly completion = Deferred.makeUnsafe<Tasks.BackgroundTaskStatus, BackgroundTerminationError>();
   /** Only the monitor advances this evidence, independently of stop requests and publication. */
-  processEvidence: "acquiring" | "acquired" | LocalProcessExit = "acquiring";
-  /** The process scope closed without observing exit. Never reuse its handle or report a finish. */
-  monitorFailure?: BackgroundTerminationError;
-  readonly handleReady = Deferred.makeUnsafe<
-    LocalProcessHandle,
-    LocalProcessError | BackgroundRuntimeClosedError | BackgroundSpawnError | BackgroundTerminationError
-  >();
-  terminalOutcome?: "stopped" | "timed_out";
-  /** The first stop's grace window is still running; internal stops join it. */
-  graceWindowOpen = false;
-  stopGraceMs?: number;
+  processEvidence: ProcessEvidence = { _tag: "Acquiring" };
+  get liveHandle() {
+    return this.processEvidence._tag === "Acquired" ? this.processEvidence.handle : undefined;
+  }
+  get monitorFailure() {
+    return this.processEvidence._tag === "Lost" ? this.processEvidence.failure : undefined;
+  }
+  readonly handleReady = Deferred.makeUnsafe<void, LocalProcessError | BackgroundRuntimeClosedError | BackgroundSpawnError | BackgroundTerminationError>();
+  stop?: StopState;
   ingressDroppedObserved = 0;
   awaiters = 0;
   /** Which finish should notify the agent. Cleared when claimed, whether by a read, a stop, or delivery. */
@@ -90,7 +101,7 @@ const recentOutputLines = (record: TaskRecord): string[] => {
 };
 
 export const completedSnapshot = (record: TaskRecord, exit: LocalProcessExit, endedAt: number): Tasks.BackgroundTaskStatus => {
-  const state = record.terminalOutcome ?? (exit.exitCode !== 0 ? "failed" : "exited");
+  const state = record.stop?.outcome ?? (exit.exitCode !== 0 ? "failed" : "exited");
   // The cause outlives the output it was read from, so it keeps its own copy.
   const cause = state === "failed" ? outputFailureLine(recentOutputLines(record)) : undefined;
   const failureCause = cause && ownedText(cause);

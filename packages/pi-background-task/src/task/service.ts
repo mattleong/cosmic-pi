@@ -1,11 +1,9 @@
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -15,12 +13,14 @@ import { LocalProcess, type HostShellSettings } from "../boundary/local-process.
 import type { BackgroundTaskConfig } from "../config/schema.ts";
 import { BackgroundTaskConfigStore } from "../config/store.ts";
 import * as Errors from "./errors.ts";
-import * as Tasks from "./model.ts";
+import type * as Tasks from "./model.ts";
 import { taskMonitor } from "./monitor.ts";
 import { startTaskPublication } from "./publication.ts";
 import { taskReads } from "./reads.ts";
 import { taskStarter, TaskCallerSignal } from "./start.ts";
 import * as Registry from "./registry.ts";
+import { taskStopper } from "./stop.ts";
+import type { StopRequest } from "./stop-state.ts";
 
 export type BackgroundTaskFilter = "active" | "completed" | "all";
 
@@ -64,15 +64,6 @@ const checkCaller = Effect.flatMap(TaskCallerSignal, (signal) => (signal?.aborte
 
 const SHUTDOWN_WARNING_CHARS = 500;
 
-const readyHandle = Effect.fnUntraced(function* (record: Registry.TaskRecord) {
-  if (record.monitorFailure) return undefined;
-  const ready = yield* Deferred.poll(record.handleReady);
-  return Option.isSome(ready) ? yield* Effect.orElseSucceed(ready.value, () => undefined) : undefined;
-});
-
-/** Explicit stops escalate a stopping task to force; internal stops join its grace window. */
-type StopRequest = StopRequester | "internal";
-
 const makeService = Effect.fn("BackgroundTaskService.make")(function* (options: BackgroundTaskServiceOptions) {
   let config = yield* BackgroundTaskConfigStore;
   let hostShell: HostShellSettings | undefined;
@@ -84,10 +75,7 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (options: 
   const tasks: Registry.TaskRegistry = new Map();
   let admissionsClosed = false;
 
-  // Every holder's critical section is synchronous apart from reading the clock: no holder
-  // awaits another fiber, a process, or the host. Stop claims, start admission, and wait
-  // registration wait for this lock with interruption masked, so that a claim and its handoff
-  // can't be split; those waits stay brief only because every holder releases promptly.
+  // Claimants wait interruptibly and install release handlers before yielding the permit.
   const withLock = Semaphore.withPermit(lock);
   const update = <A>(change: () => A) => withLock(Effect.sync(change));
   const withCallerLock = <A>(read: () => A) => withLock(Effect.andThen(checkCaller, Effect.sync(read)));
@@ -129,90 +117,7 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (options: 
     publish();
   };
 
-  const requestStop = Effect.fn("BackgroundTaskService.stop")(function* (
-    id: string,
-    force: boolean,
-    request: StopRequest,
-    outcome: "stopped" | "timed_out" = "stopped",
-    reportsFinish = false,
-  ) {
-    return yield* Effect.uninterruptibleMask((restore) =>
-      Effect.gen(function* () {
-        const prepared = yield* withLock(
-          Effect.gen(function* () {
-            const record = yield* findRecord(id);
-            if (record.monitorFailure) return yield* record.monitorFailure;
-            const ready = yield* readyHandle(record);
-            const exited = ready ? yield* ready.leaderExited : false;
-            yield* checkCaller;
-            const stopGraceMs = record.stopGraceMs ?? config.stopGraceMs;
-            if (!Tasks.isActiveTaskState(record.snapshot.state)) {
-              // The agent's stop result says the task had already finished.
-              if (reportsFinish) Registry.claimFinishedNotice(record);
-              return { terminal: record.snapshot };
-            }
-            if (request === "agent") record.claimNotice();
-            const owner = record.snapshot.state !== "stopping";
-            const joins = !owner && !force && request === "internal" && record.graceWindowOpen;
-            if (owner) {
-              record.stopGraceMs = stopGraceMs;
-              record.graceWindowOpen = !force;
-            }
-            // A request that lands after the command exited on its own keeps that exit's outcome.
-            if (!exited) record.terminalOutcome ??= outcome;
-            record.snapshot = { ...record.snapshot, state: "stopping" };
-            Registry.wakeTaskRecord(record);
-            publish();
-            return { record, owner, joins, terminal: undefined, stopGraceMs };
-          }),
-        );
-        if (prepared.terminal) return { snapshot: prepared.terminal, alreadyFinished: true };
-        const { record, owner, joins, stopGraceMs } = prepared;
-        const completion = Deferred.await(record.completion);
-        const stopPhase = Effect.gen(function* () {
-          const handle = yield* Deferred.await(record.handleReady).pipe(
-            Effect.timeoutOption("5 seconds"),
-            Effect.catch(() => Effect.succeedNone),
-          );
-          if (Option.isNone(handle) || joins) return false;
-          const terminate = (mode: "graceful" | "force") => Effect.suspend(() => (record.monitorFailure ? Effect.void : handle.value.terminate(mode)));
-          // Only the first stop owns the grace window; repeated explicit stops escalate.
-          if (owner && !force) {
-            yield* terminate("graceful");
-            if (Option.isSome(yield* completion.pipe(Effect.timeoutOption(Duration.millis(stopGraceMs))))) return false;
-          }
-          yield* terminate("force");
-          return true;
-        }).pipe(
-          Effect.mapError(({ message }) => Errors.BackgroundTerminationError.make({ id, message })),
-          Effect.ensuring(
-            owner
-              ? update(() => {
-                  record.graceWindowOpen = false;
-                })
-              : Effect.void,
-          ),
-        );
-        const forced = yield* restore(stopPhase).pipe(
-          Effect.onInterrupt(() =>
-            owner ? Effect.flatMap(readyHandle(record), (handle) => (handle ? Effect.ignore(handle.terminate("force")) : Effect.void)) : Effect.void,
-          ),
-        );
-
-        const finalWait = yield* restore(completion.pipe(Effect.timeoutOption(Duration.millis(Math.max(5_000, stopGraceMs + 5_000)))));
-        if (Option.isSome(finalWait)) return { snapshot: finalWait.value, alreadyFinished: false };
-        return yield* Errors.BackgroundTerminationError.make({
-          id,
-          message: forced
-            ? "Background process did not confirm exit after forced termination."
-            : joins
-              ? "Background process did not confirm exit after its stop grace period."
-              : "Background process did not confirm exit; it had not finished starting.",
-        });
-      }),
-    );
-  });
-
+  const requestStop = taskStopper({ withLock, checkCaller, findRecord, publish, graceMs: () => config.stopGraceMs });
   const monitor = taskMonitor({
     processes,
     withLock,
@@ -224,7 +129,7 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (options: 
     // A task can finish and be evicted before the timer acquires the lock. A failed
     // termination, unlike that benign miss, leaves an active process without a caller.
     timeout: (id) =>
-      requestStop(id, false, "internal", "timed_out").pipe(
+      requestStop(id, { source: "timeout", force: false }).pipe(
         Effect.catchTags({
           BackgroundTaskNotFoundError: () => Effect.void,
           BackgroundTerminationError: () => Effect.logWarning("Background task timeout couldn't confirm process exit."),
@@ -243,12 +148,12 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (options: 
     settings: () => ({ config, hostShell, admissionsClosed }),
   });
 
-  const stopAll = Effect.fn("BackgroundTaskService.stopAll")(function* (force: boolean, request: StopRequest) {
+  const stopAll = Effect.fn("BackgroundTaskService.stopAll")(function* (request: StopRequest) {
     const ids = yield* update(() => Arr.map(Registry.activeRecords(tasks), (record) => record.snapshot.id));
     // Every task gets its graceful signal at once, so the batch shares one grace window.
     const [settled, failures] = yield* Effect.partition(
       ids,
-      (id) => requestStop(id, force, request).pipe(Effect.catchTag("BackgroundTaskNotFoundError", () => Effect.undefined)),
+      (id) => requestStop(id, request).pipe(Effect.catchTag("BackgroundTaskNotFoundError", () => Effect.undefined)),
       { concurrency: "unbounded" },
     );
     if (failures.length > 0) {
@@ -278,7 +183,7 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (options: 
       admissionsClosed = true;
     }).pipe(
       // Shutdown and tree navigation join stops already in their grace window.
-      Effect.andThen(stopAll(false, "internal")),
+      Effect.andThen(stopAll({ source: "shutdown", force: false })),
       Effect.catch((error) =>
         Effect.logWarning(
           `Background task shutdown couldn't confirm every process exited: ${sanitizeDiagnosticError(error.message, {
@@ -295,8 +200,8 @@ const makeService = Effect.fn("BackgroundTaskService.make")(function* (options: 
     status,
     logs,
     wait,
-    stop: (id, force = false, requester = "user") => requestStop(id, force, requester, "stopped", requester === "agent"),
-    stopAll: (force = false, requester = "user") => stopAll(force, requester),
+    stop: (id, force = false, requester = "user") => requestStop(id, { source: requester, force }, requester === "agent"),
+    stopAll: (force = false, requester = "user") => stopAll({ source: requester, force }),
     clear,
     configure,
   } satisfies BackgroundTaskRuntimeService;

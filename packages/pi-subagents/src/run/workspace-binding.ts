@@ -319,6 +319,14 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
     state.exclusionReleased = Deferred.makeUnsafe<void>();
     Deferred.doneUnsafe(released, Effect.void);
   };
+  // Wait for the registry before masking acquisition; hold the reservation, not the lock,
+  // through the engine operation. The private scope releases it on every exit.
+  const withReservation = <C, A>(
+    claimLocked: Effect.Effect<C, SubagentError>,
+    use: (claim: C) => Effect.Effect<A, SubagentError>,
+    releaseLocked: (claim: C) => void,
+  ) => dependencies.withLock(Effect.acquireRelease(claimLocked, (claim) => locked.sync(() => releaseLocked(claim)))).pipe(Effect.flatMap(use), Effect.scoped);
+
   /**
    * Check occupancy and exclude all affected trees under the run lock. Destructive work runs outside that lock in session scope (so shutdown interrupts and
    * joins it) and commits its own outcome under the lock.
@@ -327,10 +335,10 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
     claimLocked: Effect.Effect<C, SubagentError>,
     work: (claim: C) => Effect.Effect<A, SubagentError>,
   ) =>
-    Effect.acquireUseRelease(
-      dependencies.withLock(claimLocked.pipe(Effect.tap(({ exclusion }) => Effect.sync(() => state.exclusions.add(exclusion))))),
+    withReservation(
+      claimLocked.pipe(Effect.tap(({ exclusion }) => Effect.sync(() => state.exclusions.add(exclusion)))),
       (claim) => runInSessionScope(dependencies.ownerScope, work(claim)),
-      ({ exclusion }) => locked.sync(() => releaseExclusionLocked(exclusion)),
+      ({ exclusion }) => releaseExclusionLocked(exclusion),
     );
   return {
     ...dependencies,
@@ -340,6 +348,7 @@ export const workspaceControlContext = Effect.fn("SubagentWorkspace.controlConte
     requireBinding,
     awaitWriterCleanup,
     excludeTrees,
+    withReservation,
     locked,
     phase: (yield* Semaphore.make(1)).withPermits(1),
   };

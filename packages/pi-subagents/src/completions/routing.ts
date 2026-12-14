@@ -17,8 +17,7 @@ import type { NotificationHandoff } from "./handoff.ts";
 import { isActiveRunState, SUBAGENT_ROOT_RUN_ID } from "../run/model.ts";
 import { sanitizeOutputText } from "../run/state.ts";
 
-interface RunNotificationRoutingDependencies
-  extends Pick<RunAccess, "records" | "withLock" | "afterReport">, Pick<TurnInputGates, "admitTurnInput" | "releaseTurnInput"> {
+interface RunNotificationRoutingDependencies extends Pick<RunAccess, "records" | "withLock" | "afterReport">, Pick<TurnInputGates, "admitTurnInput"> {
   readonly handoff: NotificationHandoff;
   readonly notifyHost: (notification: Notifier.SubagentNotification) => Notifier.SubagentNotificationDelivery | undefined | void;
 }
@@ -69,7 +68,7 @@ export const questionRecipientRunId = (records: ReadonlyMap<string, RunRecord>, 
   notifiableAncestors(records, sourceRunId)[0]?.view.id;
 
 export function notificationRouter(dependencies: RunNotificationRoutingDependencies) {
-  const { records, withLock, handoff, admitTurnInput, releaseTurnInput, notifyHost } = dependencies;
+  const { records, withLock, handoff, admitTurnInput, notifyHost } = dependencies;
   const locked = runLock(withLock);
 
   const notifyRoot = (notification: Notifier.SubagentNotification): Notifier.SubagentNotificationDelivery | undefined => {
@@ -95,28 +94,29 @@ export function notificationRouter(dependencies: RunNotificationRoutingDependenc
       const attempt = (index: number): Effect.Effect<RunRecord | false | "uncertain"> => {
         const candidate = candidates[index];
         if (!candidate || handoff.isRetiring()) return Effect.succeed(false);
-        return Effect.acquireUseRelease(
-          dependencies.afterReport(candidate).sync(() => {
-            const current = records.get(candidate.view.id);
-            const deliverNotification = current?.process?.controls.deliverNotification;
-            if (current !== candidate || !deliverNotification || !canAcceptNotification(current)) return undefined;
-            admitTurnInput(current);
-            return { record: current, deliverNotification };
-          }),
-          (admission) =>
-            admission
-              ? Effect.raceFirst(
-                  Effect.suspend(() => admission.deliverNotification(message, key, details)).pipe(
-                    // Recorded while its turn input is still admitted, so it precedes the
-                    // recipient's settlement.
-                    Effect.tap(() => (takeLocked ? locked.sync(() => takeLocked(admission.record)) : Effect.void)),
-                    Effect.as(true),
-                  ),
-                  handoff.retired.pipe(Effect.as(false)),
-                )
-              : Effect.succeed(false),
-          (admission) => (admission ? releaseTurnInput(admission.record) : Effect.void),
-        ).pipe(
+        return Effect.gen(function* () {
+          const deliver = yield* dependencies.afterReport(candidate).use(
+            Effect.acquireRelease(
+              Effect.sync(() => {
+                const current = records.get(candidate.view.id);
+                const send = current?.process?.controls.deliverNotification;
+                if (current !== candidate || !send || !canAcceptNotification(current)) return undefined;
+                return { send, release: admitTurnInput(current) };
+              }),
+              (input) => (input ? input.release() : Effect.void),
+            ),
+          );
+          if (!deliver) return false;
+          return yield* Effect.raceFirst(
+            deliver.send(message, key, details).pipe(
+              // Record delivery before releasing the turn input, so it precedes settlement.
+              Effect.tap(() => (takeLocked ? locked.sync(() => takeLocked(candidate)) : Effect.void)),
+              Effect.as(true),
+            ),
+            handoff.retired.pipe(Effect.as(false)),
+          );
+        }).pipe(
+          Effect.scoped,
           Effect.flatMap((delivered) => (delivered ? Effect.succeed(candidate) : attempt(index + 1))),
           Effect.catchTag("SubagentProcessError", (error) =>
             isOutcomeUncertain(error) && !handoff.isRetiring() ? Effect.succeed("uncertain" as const) : attempt(index + 1),

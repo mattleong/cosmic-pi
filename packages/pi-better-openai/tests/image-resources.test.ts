@@ -76,6 +76,40 @@ describe("OpenAI image resources", () => {
     }).pipe(provideBuiltLayer(nodePlatformLayer)),
   );
 
+  for (const replaced of ["destination", "temporary"]) {
+    it.effect(`does not claim a replacement ${replaced} symlink pointing to the owned inode`, () =>
+      Effect.gen(function* () {
+        const { fs, path, root, directory } = yield* tempImages;
+        let temporary = "";
+        let destination = "";
+        const hostileFs = {
+          ...fs,
+          link: (source: string, target: string) =>
+            Effect.gen(function* () {
+              yield* fs.link(source, target);
+              temporary = source;
+              destination = target;
+              const [entry, referent] = replaced === "destination" ? [target, source] : [source, target];
+              yield* fs.remove(entry);
+              yield* fs.symlink(referent, entry);
+            }),
+        } satisfies FileSystem.FileSystem;
+        const output = imageOutput({ fs: hostileFs, path, sharp: pngSharp });
+        const persist = output.persistImage(directory, root, bytes("image"), "png", "id");
+        if (replaced === "destination") {
+          expect(yield* Effect.flip(persist)).toMatchObject({ operation: "save" });
+          expect(yield* fs.readLink(destination)).toBe(temporary);
+          expect(yield* fs.exists(temporary)).toBe(false);
+        } else {
+          const published = yield* persist;
+          expect(published).toBe(destination);
+          expect(yield* fs.readLink(temporary)).toBe(destination);
+          expect(yield* fs.readFileString(published)).toBe("image");
+        }
+      }).pipe(provideBuiltLayer(nodePlatformLayer)),
+    );
+  }
+
   for (const phase of ["opening", "closing", "checking the closed file"]) {
     it.effect(`cancellation while ${phase} cleans up without publishing`, () =>
       Effect.gen(function* () {

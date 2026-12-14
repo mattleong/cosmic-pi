@@ -5,7 +5,7 @@ import type { StartSubagentRequest, SubagentLaunchParent, SubagentParentContext,
 import type { SubagentHeldStarts } from "./service.ts";
 import type { StartFailureHold } from "../completions/claims.ts";
 import { invalidRequest } from "./errors.ts";
-import { runSessionOwned } from "./session-owned.ts";
+import { commitSessionOwned } from "./session-owned.ts";
 import type { RunWorkspaceControl } from "./workspace-control.ts";
 
 interface RunSessionStartDependencies extends RunOwner, Pick<RunAccess, "withLock" | "requireRecord"> {
@@ -20,7 +20,7 @@ export function sessionStartOperations(dependencies: RunSessionStartDependencies
   const startWithWorkspace = (request: StartSubagentRequest, scriptedRoot = false, hold?: StartFailureHold) =>
     launch.validate(request, scriptedRoot).pipe(Effect.andThen(workspaces.withLaunch(request, (prepared) => launch.start(prepared, scriptedRoot, hold))));
   const startWorkspaceSessionOwned = (...args: Parameters<typeof startWithWorkspace>) =>
-    runSessionOwned(ownerScope, Effect.void, () => startWithWorkspace(...args)).pipe(Effect.map(redactCompletionReport));
+    commitSessionOwned(ownerScope, startWithWorkspace(...args)).pipe(Effect.map(redactCompletionReport));
   const captureLaunchParent = (runId: string, nativeContext?: SubagentParentContext) =>
     runLock(withLock).gen(function* () {
       const record = yield* requireRecord(runId);

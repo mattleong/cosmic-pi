@@ -61,9 +61,7 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
       if (envelope.kind === "progress")
         return { progress: message, lastActivityAt: now, sessionEvents: appendNoticeSessionEvent(current.sessionEvents, "progress", message, now) };
       if (envelope.kind === "warning") return { ...recordRunWarning(record, current.sessionEvents, "child", message, now), lastActivityAt: now };
-      if (current.state !== "running") return undefined;
-      if (record.replyPendingRequestId === envelope.requestId) return undefined;
-      record.replyPendingRequestId = undefined;
+      if (!record.acceptQuestionLocked(envelope.requestId)) return undefined;
       const question = { questionId: allocateQuestionId(), requestId: envelope.requestId, message };
       queueQuestionLocked(record, { type: "question", id: current.id, name: record.launch.name, ...question });
       return {
@@ -157,13 +155,7 @@ export function backendEventHandler(dependencies: RunEventDependencies) {
           };
         });
       case "parent_question_cancelled":
-        return settlement.mutateEventView(record, event.assignmentEpoch, (current) => {
-          const waitingForQuestion = current.state === "waiting_for_parent" && current.question?.requestId === event.requestId;
-          const replyingToQuestion = record.replyPendingRequestId === event.requestId;
-          if (!waitingForQuestion && !replyingToQuestion) return undefined;
-          record.replyPendingRequestId = undefined;
-          return waitingForQuestion ? { state: "running", question: undefined } : {};
-        });
+        return settlement.mutateEventView(record, event.assignmentEpoch, () => record.cancelQuestionLocked(event.requestId));
       // The user typed into the run's own session: its parent is told with the outcome, as for
       // a message sent from the root.
       case "user_input": {
