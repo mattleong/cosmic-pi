@@ -19,17 +19,17 @@ function contextUsageCandidates(
     return [`${label} ${unknown}`, `${label} ?`];
   }
 
-  const remaining = clampPercent(100 - percent);
+  const usedPercent = clampPercent(percent);
   const color = contextConsumptionTone(percent);
-  const meter = progressBar(remaining, compact ? 6 : 10, theme, color);
-  // Keep the meter and percentage anchored as the remaining counts lose digits.
-  const percentage = theme.fg(color, Fn.pipe(`${Math.round(remaining)}% left`, Str.padStart(9)));
+  const meter = progressBar(usedPercent, compact ? 6 : 10, theme, color);
+  // Keep the meter and percentage anchored as token counts grow.
+  const percentage = theme.fg(color, Fn.pipe(`${Math.round(usedPercent)}% used`, Str.padStart(9)));
   const summary = `${label} ${meter} ${percentage}`;
   const candidates = [summary, `${label} ${percentage}`];
   if (contextWindow > 0) {
     const tokens = usage?.tokens ?? Math.round((percent / 100) * contextWindow);
-    const left = Fn.pipe(formatTokens(Math.max(0, contextWindow - tokens)), Str.padStart(5));
-    const counts = theme.fg("syntaxNumber", `${left}/${formatTokens(contextWindow)}`);
+    const used = Fn.pipe(formatTokens(tokens), Str.padStart(5));
+    const counts = theme.fg("syntaxNumber", `${used}/${formatTokens(contextWindow)}`);
     candidates.unshift(`${label} ${counts} ${meter} ${percentage}`);
   }
   return candidates;

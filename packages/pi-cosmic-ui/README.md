@@ -29,7 +29,7 @@ Other Cosmic Pi extensions detect it automatically. Without it, they fall back t
 
 `/subagents` and `/tasks` open the same manager focused on their section. In the manager, use `j`/`k` or the arrows to move, `h`/`l` to collapse or expand, Enter to inspect, `?` for help, and `q` to close. Number keys and letter shortcuts such as `x` (stop) run the selected item's actions; destructive actions ask for confirmation.
 
-The context meter (`▤`) shows how much of the window is **left**, just like provider limits. On wide screens it also shows remaining tokens over capacity. Narrow screens keep the model, remaining percentage and Git branch ahead of provider names, directory paths and secondary counters.
+The context meter (`▤`) shows the percentage of the window **used**. On wide screens it also shows used tokens over total capacity. Provider limits still show what’s left. Narrow screens keep the model, context usage and Git branch ahead of provider names, directory paths and secondary counters.
 
 Each Git count has its own glyph and theme color: conflicts use `≠` (error), staged files `☑` (success), modified files `✎` (warning), and untracked files `?` (accent). Commits ahead `⇡` and behind `⇣` share a muted color.
 

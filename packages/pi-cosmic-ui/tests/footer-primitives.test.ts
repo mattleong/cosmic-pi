@@ -102,17 +102,17 @@ it.each(["https://git.example.test/team/project/pull/1742\x1b]52;c;payload\x07",
 );
 
 it.each([
-  [0, 0, "100%", "200k"],
-  [150_000, 75, "25%", "50k"],
-  [220_000, 110, "0%", "0"],
-] as const)("reports remaining capacity for %d used tokens without going negative", (tokens, percent, share, remaining) => {
+  [0, 0, "0%", "0"],
+  [150_000, 75, "75%", "150k"],
+  [220_000, 110, "100%", "220k"],
+] as const)("reports %d used tokens and caps the meter at capacity", (tokens, percent, share, used) => {
   const component = footer({ contributions: [], config: defaultResolvedCosmicUiConfig, contextUsage: () => ({ tokens, contextWindow: 200_000, percent }) });
   const wide = Arr.join(component.render(180), "\n");
-  expect(wide).toContain(` ${remaining}/200k`);
-  expect(wide).toContain(`${share} left`);
+  expect(wide).toContain(` ${used}/200k`);
+  expect(wide).toContain(`${share} used`);
 });
 
-it("keeps the model, remaining capacity and branch when secondary details compete for space", () => {
+it("keeps the model, context usage and branch when secondary details compete for space", () => {
   const branch = "feature/review-the-responsive-footer";
   const component = footer({
     contributions: [
@@ -125,7 +125,7 @@ it("keeps the model, remaining capacity and branch when secondary details compet
   });
   const narrow = Arr.join(component.render(57), "\n");
   expect(narrow).toContain("model");
-  expect(narrow).toContain("25% left");
+  expect(narrow).toContain("75% used");
   expect(narrow).toContain(branch);
 });
 
