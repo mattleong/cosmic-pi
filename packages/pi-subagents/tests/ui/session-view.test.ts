@@ -271,16 +271,19 @@ describe("a subagent's session screen", () => {
     }
   });
 
-  it("shows its working status and footer like Pi's own, and neither once the run is idle", () => {
+  it("keeps the subagent identity and usage visible when the working status clears", () => {
     const usage = { input: 1200, output: 340, cacheRead: 0, cacheWrite: 0, totalTokens: 1540 };
     const h = viewFixture({ state: "running", startedAt: 4_000, usage, cwd: "/project/web" });
     h.screen.markLoaded();
     const working = h.text();
-    expect(working).toMatch(/── \S Working · 6s ─/u);
+    expect(working).toContain("Subagent");
+    expect(working).toContain("Working");
+    expect(working).toContain("6s");
     expect(working).toContain("gpt-5.6-sol");
     expect(working).toContain("/project/web");
     expect(working).toContain("↑1.2k");
     h.setRun({ state: "completed", usage, endedAt: 9_000 });
+    expect(h.text()).toContain("Subagent");
     expect(h.text()).not.toContain("Working");
     expect(h.text()).toContain("↑1.2k");
   });

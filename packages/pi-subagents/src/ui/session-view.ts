@@ -57,18 +57,24 @@ export const sessionWorkingStatus = (run: SubagentRunView, now: number): { reado
   return Fn.absurd(run.state);
 };
 
-/** Pi's editor with the run's working status in its top border, where Pi shows its own. */
+/** Keep the recipient beside the input, even while the editor itself is scrolled. */
 class SessionEditor extends Editor {
-  /** The styled status, or `undefined` for a plain border. */
+  marker = "";
+  runName = "";
   workingStatus: string | undefined;
 
   protected override renderTopBorder(width: number, hiddenLineCount: number): string {
-    const status = this.workingStatus;
-    const statusWidth = status === undefined ? 0 : visibleWidth(status);
-    // Pi's own border keeps its scroll marker; the status gives way to it and to a narrow row.
-    if (status === undefined || hiddenLineCount > 0 || width < statusWidth + 5) return super.renderTopBorder(width, hiddenLineCount);
-    const rule = Fn.pipe("─", Str.repeat(width - statusWidth - 4));
-    return `${this.borderColor("── ")}${status}${this.borderColor(` ${rule}`)}`;
+    // Leave Pi enough of the rule to draw its own scroll indicator.
+    const ruleWidth = hiddenLineCount > 0 ? visibleWidth(`─ ↑ ${hiddenLineCount} more ─`) : 1;
+    const available = width - 4 - ruleWidth;
+    if (available < visibleWidth(this.marker)) return super.renderTopBorder(width, hiddenLineCount);
+
+    const status = this.workingStatus ? ` · ${this.workingStatus}` : "";
+    const suffix = visibleWidth(this.marker + status) <= available ? status : "";
+    const nameWidth = available - visibleWidth(this.marker + suffix) - 3;
+    const name = this.runName && nameWidth >= 4 ? ` · ${clipToWidth(this.runName, nameWidth)}` : "";
+    const label = this.marker + name + suffix;
+    return this.borderColor("── ") + label + this.borderColor(" ") + super.renderTopBorder(width - visibleWidth(label) - 4, hiddenLineCount);
   }
 }
 
@@ -234,6 +240,8 @@ export class SubagentSessionView implements Component, Focusable {
     const now = this.options.getNow();
     const pad = (line: string) => padListDetailRow(line, width);
     const working = run && this.loaded ? sessionWorkingStatus(run, now) : undefined;
+    this.editor.marker = theme.fg("accent", theme.bold("⑂ Subagent"));
+    this.editor.runName = run ? sanitizeTerminalLine(run.name) : "";
     this.editor.workingStatus = working && `${theme.fg(run ? runStateColor(run.state) : "accent", working.glyph)} ${theme.fg("muted", working.text)}`;
     const editor = this.editor.render(width);
     // Pi's editor has its own minimum viewport. Even in a smaller pane, never hide the cursor
@@ -243,6 +251,8 @@ export class SubagentSessionView implements Component, Focusable {
       const start = Math.max(0, cursor - height + 1);
       return editor.slice(start, start + height);
     }
+    const hints = keyHintRows(this.hintBar(run), width, (row) => theme.fg("muted", row));
+    editor.push(...Arr.map(hints.slice(0, height - editor.length), pad));
     let room = height - editor.length;
     const notices = Arr.map(this.noticeRows(run, width).slice(0, room), pad);
     room -= notices.length;
@@ -273,7 +283,7 @@ export class SubagentSessionView implements Component, Focusable {
     return [...header, ...body, ...fill, ...marker, ...queued, ...notices, ...editor, ...footer];
   }
 
-  /** The run's glyph, name, and route, with the keys that differ from Pi's own beside or below. */
+  /** The run's glyph, name, route, and failure reason when applicable. */
   private headerRows(run: SubagentRunView | undefined, width: number, now: number): string[] {
     const { theme } = this.options;
     if (!run) return [clipToWidth(` ${theme.fg("muted", "Subagent session")}`, width)];
@@ -282,10 +292,7 @@ export class SubagentSessionView implements Component, Focusable {
     const identity = ` ${glyph} ${theme.bold(sanitizeTerminalLine(run.name))}${theme.fg("dim", " · ")}${formatRunRouteLine(run, theme)}${
       reason ? theme.fg("dim", " · ") + theme.fg("error", sanitizeDiagnosticContent(reason, { maximumLength: 200 })) : ""
     }`;
-    const hints = this.hintBar(run);
-    const gap = width - visibleWidth(identity) - visibleWidth(hints) - 1;
-    if (gap >= 2) return [`${identity}${Fn.pipe(" ", Str.repeat(gap))}${theme.fg("dim", hints)}`];
-    return [clipToWidth(identity, width), ...keyHintRows(hints, width, (row) => theme.fg("dim", row))];
+    return [clipToWidth(identity, width)];
   }
 
   /** Messages still in the run's queue, as Pi lists its own above the editor. */
@@ -336,14 +343,16 @@ export class SubagentSessionView implements Component, Focusable {
   }
 
   /** Only what differs from a native session: what Enter does here, and how to get back. */
-  private hintBar(run: SubagentRunView): string {
+  private hintBar(run: SubagentRunView | undefined): string {
     const { keybindings } = this.options;
     const key = (id: Parameters<KeybindingsManager["matches"]>[1], fallback: string) =>
       invokeHostCallback(() => formatKeyIds(keybindings.getKeys(id).slice(0, 1)), "") || fallback;
-    const submit = sessionSubmitKind(run);
+    const submit = run && sessionSubmitKind(run);
+    const interruptible = run && canInterruptRun(run);
     return joinKeyHints([
-      submit !== "send" && keyHint("Enter", SUBMIT_VERBS[submit]),
-      canInterruptRun(run) ? keyHint(key("app.exit", "C-d"), "Back") : keyHint(key("app.interrupt", "Esc"), "Back"),
+      submit && submit !== "send" && keyHint(key("tui.input.submit", "Enter"), SUBMIT_VERBS[submit]),
+      keyHint(key("app.interrupt", "Esc"), interruptible ? "Interrupt" : "Back"),
+      interruptible && keyHint(key("app.exit", "C-d"), "Back when empty"),
     ]);
   }
 }

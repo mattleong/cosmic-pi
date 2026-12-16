@@ -90,7 +90,7 @@ rex capture -s "$REX_SESSION" -b "$block" --format=html > screen.html   # with c
 - Expanded, every key that leaves the level is named, in one pair: if `C-c` closes a settings surface, picker, or panel, its expanded exit reads `Esc/C-c/h/q Close` like Activity's `Esc/C-c/q Close`.
 - A surface with a pending sub-state backs that out first: with a settings or picker filter applied, `Esc Clear` clears the filter, and the next `Esc` closes. A picker opened straight into search, where the search is the whole surface, reads `Esc Cancel` instead.
 - Nothing closes on "any key".
-- A subagent's session view is a session, not a manager, so its keys and chrome are Pi's own: `Esc` interrupts the run while it works, the working status sits in the editor's border, and a footer closes the screen. It has no hint bar; its header names only the keys that differ from a native session: how to leave (`C-d Back` while the run works, `Esc Back` once it is idle; `C-d` leaves whenever the editor is empty) and what Enter does when it isn't a plain send (`Enter Reply`, `Enter Resume`).
+- A subagent's session view keeps Pi's editor and footer. The top editor border identifies the subagent and shows its working status. Just below the editor, show `Esc Interrupt · C-d Back when empty` when interruptible and `Esc Back` otherwise, plus `Enter Reply` or `Enter Resume` when Enter isn't a plain send.
 
 ## Lists and selection
 
@@ -183,6 +183,7 @@ Each glyph has one meaning, suite-wide. Don't introduce a glyph that isn't liste
 | `↺`                                    | Usage limit reset time                                                                                                                 |
 | `⚡` / `⚡⚡`                          | OpenAI fast / ultrafast mode                                                                                                           |
 | `⧉`                                    | The subagent profile set                                                                                                               |
+| `⑂`                                    | A subagent session in the editor border                                                                                                |
 | `≠` `☑` `✎` `?` `⇡` `⇣` before a count | Conflicted, staged, modified, and untracked files, and commits ahead and behind (`≠14 ☑99 ✎10 ?2 ⇡3 ⇣1`). Used at every footer density |
 | `↑` `↓` before a token count           | Input and output tokens (`↑1.2M ↓45k`), as Pi's own footer shows them. Commits ahead and behind use `⇡` `⇣`, never these arrows        |
 
