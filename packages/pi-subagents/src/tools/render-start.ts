@@ -104,7 +104,7 @@ const entryFacts = (entry: SubagentStartEntry, failure: SubagentStartFailure | u
     entry.candidateIndex > 0 &&
     // The route's earlier candidates were unavailable; the warning issue says why.
     `fallback ${entry.candidateIndex}`;
-  return agentFactLines(entry.name, [runId, route, fallback]);
+  return agentFactLines(entry.name, [runId, route, entry.status === "started" && `context ${entry.context}`, fallback]);
 };
 
 const receiptStatus = (entries: ReadonlyArray<SubagentStartEntry>, partial: boolean, theme: Theme): string | undefined => {

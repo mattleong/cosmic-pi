@@ -39,6 +39,7 @@ import {
 } from "../tools/render-parent.ts";
 import { registerSubagentTools } from "../tools/subagent.ts";
 import { registerSubagentErrorReceipts } from "./host-tool-result.ts";
+import { registerForkPrefix } from "./fork-prefix.ts";
 import { capturePiParentContext, childNestingLevels, registerChildProvider, registerChildPiFastModeHook } from "./host-child-pi.ts";
 import { PEER_NOTICE_MESSAGE_TYPE, registerChildSettle } from "./host-child-settle.ts";
 import { parentCorrelations, parentContactRejection } from "./host-child-correlation.ts";
@@ -94,6 +95,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
   const receipts = registerSubagentErrorReceipts(pi);
   registerChildPiFastModeHook(pi, process.env);
   registerChildProvider(pi, process.env);
+  registerForkPrefix(pi);
 
   // The root's nesting policy for this run, fixed at launch. At the limit, the child registers no
   // tool that starts or manages subagents.

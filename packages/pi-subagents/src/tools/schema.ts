@@ -48,7 +48,7 @@ type AwaitUntil = (typeof AWAIT_UNTIL)[number];
 const PROFILE_PARAMETER_DESCRIPTION = Arr.join(
   [
     "Choose a profile by deliverable. Omit it only when naming a custom agent.",
-    "Its route sets write intent, and the context a launch gets when it omits context (by default only oracle forks).",
+    "Its route sets write intent and the default context policy.",
     ...Arr.map(PROFILE_IDS, (id) => `${id}: ${PROFILE_DEFINITIONS[id].description}`),
   ],
   " ",
@@ -81,7 +81,7 @@ const ProfileParameter = Type.Enum(PROFILE_IDS, { description: PROFILE_PARAMETER
 const StartSpecBaseFields = {
   task: nonblankString(
     MAX_TASK_CHARS,
-    "One bounded, self-contained task: include relevant paths, constraints, evidence to inspect, and the required deliverable.",
+    'One bounded task. Unless you set context to "fork", make it a condensed, self-contained handoff: include relevant decisions, paths, constraints, evidence to inspect, and the required deliverable.',
   ),
   // Display-only, so a long name is cut to its bound rather than rejected.
   name: Type.Optional(nonblankString(MAX_TASK_CHARS, `Optional display name; one longer than ${formatCount(MAX_NAME_CHARS)} characters is cut.`)),
@@ -89,7 +89,7 @@ const StartSpecBaseFields = {
   context: Type.Optional(
     Type.Enum(SUBAGENT_CONTEXT_MODES, {
       description:
-        "fork starts the run from a copy of this conversation: use it when the child needs decisions and history a brief can't carry, at the cost of carrying this conversation's tokens. fresh starts it clean, so the task must be self-contained. Omit for the profile's or agent's default.",
+        "Omit for the route's or agent's setting. With auto (built-in default), explorer and reviewer start fresh, oracle requires a fork, and planner and worker fork only if provider and model match yours and the saved conversation is known to fit. Choose fresh to start clean or fork to require a copy.",
     }),
   ),
 } as const;

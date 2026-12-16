@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { createBoundedCompactIssuesSchema } from "pi-tool-presentation";
-import { SUBAGENT_EFFORTS } from "../domain/routing.ts";
+import { RESOLVED_SUBAGENT_CONTEXT_MODES, SUBAGENT_EFFORTS } from "../domain/routing.ts";
 import {
   CUSTOM_AGENT_SCOPES,
   MAX_CUSTOM_AGENT_DESCRIPTION_CHARS,
@@ -93,7 +93,9 @@ export const WorkspaceToolDetailsSchema = Schema.Struct({
 export type WorkspaceToolDetails = typeof WorkspaceToolDetailsSchema.Type;
 
 export const EffortSchema = Schema.Literals(SUBAGENT_EFFORTS);
-export const { effort: CandidateEffortSchema, context: ContextSchema, writeIntent: WriteIntentSchema } = Profiles.ProfileCandidateSchema.fields;
+const { context: CandidateContextSchema } = Profiles.ProfileCandidateSchema.fields;
+export const { effort: CandidateEffortSchema, writeIntent: WriteIntentSchema } = Profiles.ProfileCandidateSchema.fields;
+export const ResolvedContextSchema = Schema.Literals(RESOLVED_SUBAGENT_CONTEXT_MODES);
 export const ProfileIdSchema = Schema.Literals(Profiles.PROFILE_IDS);
 export const AgentNameSchema = NonEmptyText(MAX_CUSTOM_AGENT_NAME_CHARS);
 /** Each document fails at most every entry and its whole `agents` object closed. */
@@ -200,7 +202,7 @@ const SubagentRunCardSchema = Schema.Struct({
   directChildCount: Schema.optionalKey(nonNegativeInteger),
   descendantCount: Schema.optionalKey(nonNegativeInteger),
   ...RouteFields,
-  context: ContextSchema,
+  context: ResolvedContextSchema,
   writeIntent: WriteIntentSchema,
   cleanup: Schema.optionalKey(RunCleanupSchema),
   writerCleanupQuarantined: Schema.optionalKey(Schema.Boolean),
@@ -247,7 +249,7 @@ const startEntry = <S extends "started" | "failed" | "pending", Fields extends S
 
 const SubagentStartEntrySchema = Schema.Union([
   startEntry("pending", { routeStatus: Schema.Literal("resolving") }),
-  startEntry("started", { ...SelectedStartEntryFields, runId: NonEmptyText(MAX_PROTOCOL_ID_CHARS) }),
+  startEntry("started", { ...SelectedStartEntryFields, runId: NonEmptyText(MAX_PROTOCOL_ID_CHARS), context: ResolvedContextSchema }),
   startEntry("failed", SelectedStartEntryFields),
   startEntry("failed", { routeStatus: Schema.Literal("unavailable") }),
 ]);
@@ -285,7 +287,7 @@ export const profileFields = (descriptionLimit: number) => ({
   id: ProfileIdSchema,
   description: NonEmptyText(descriptionLimit),
   source: ProfileSourceSchema,
-  defaultContext: ContextSchema,
+  defaultContext: CandidateContextSchema,
   defaultWriteIntent: WriteIntentSchema,
   defaultEffort: EffortSchema,
 });
@@ -300,7 +302,7 @@ export const AgentRouteFields = {
   profile: ProfileIdSchema,
   source: Schema.Literals(CUSTOM_AGENT_SCOPES),
   effort: Schema.optionalKey(EffortSchema),
-  context: Schema.optionalKey(ContextSchema),
+  context: Schema.optionalKey(CandidateContextSchema),
   writeIntent: Schema.optionalKey(WriteIntentSchema),
   isolation: Schema.optionalKey(WriterWorkspaceModeSchema),
 };

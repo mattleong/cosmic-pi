@@ -1,9 +1,10 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, getCurrentSystemMessage, getCurrentTools } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { temporaryDirectory } from "pi-cosmic-core/testing";
+import { extensionContextFixture, modelFixture, recordingExtensionHost, temporaryDirectory } from "pi-cosmic-core/testing";
+import { registerForkPrefix } from "../src/boundary/fork-prefix.ts";
 import { createForkedSession } from "../src/boundary/child-process.ts";
 import { backendLaunch } from "./fixtures/backend-launch.ts";
 import { nodeFsPromises as fs } from "./support/node-builtins.ts";
@@ -23,6 +24,50 @@ const forkRequest = (directory: string, parent: SessionManager) =>
   });
 
 describe("forked Pi transcript", () => {
+  it.live("replays the historical tool prefix only on compatible requests, never as executable child state", () =>
+    Effect.gen(function* () {
+      const directory = yield* temporaryDirectory("pi-fork-prefix-");
+      const parent = SessionManager.create(directory, directory);
+      const model = modelFixture({
+        provider: "anthropic",
+        id: "same",
+        api: "anthropic-messages",
+        compat: { supportsMidConvoSystemMessages: true, supportsMidConvoToolChanges: true },
+      });
+      const target = `${model.provider}/${model.id}`;
+      parent.appendMessage({
+        role: "system",
+        content: "",
+        sections: { preamble: "parent private", tools: "parent tools", rules: "parent rules", addendum: "parent private", project_context: "parent private" },
+        toolsAdded: [tool],
+        timestamp: 1,
+      });
+      parent.appendMessage({ role: "user", content: "prior work", timestamp: 2 });
+      parent.appendMessage(fauxAssistantMessage("prior result"));
+      const request = { ...forkRequest(directory, parent), parentModel: target, model: target };
+      const child = SessionManager.open(yield* createForkedSession(request, directory));
+      expect(toJson(child.getBranch())).not.toContain("parent private");
+      const childTool = { ...tool, name: "child_only" };
+      const sections = { preamble: "child", tools: "child tools", rules: "child rules", addendum: "child role" };
+      child.appendMessage({ role: "system", content: "", sections, toolsAdded: [childTool], timestamp: 3 });
+      child.appendMessage({ role: "user", content: "assignment", timestamp: 4 });
+      const { pi, modelContext } = recordingExtensionHost();
+      registerForkPrefix(pi);
+      const stored = child.buildSessionContext().messages;
+      expect(getCurrentTools(stored)).toEqual([childTool]);
+      expect(toJson(stored)).not.toContain("parent_only");
+      const project = (selected: typeof model) =>
+        Effect.promise(() => modelContext(extensionContextFixture({ model: selected, sessionManager: child }), stored));
+      const sent = yield* project(model);
+      expect(getCurrentTools(sent.slice(0, 1))).toEqual([tool]);
+      expect(getCurrentTools(sent)).toEqual([childTool]);
+      expect(getCurrentSystemMessage(sent)?.sections).toEqual(sections);
+      expect(yield* project({ ...model, id: "changed" })).toEqual(stored);
+      expect(yield* project({ ...model, compat: {} })).toEqual(stored);
+      const mixed = SessionManager.open(yield* createForkedSession({ ...request, model: "another/model" }, directory));
+      expect(toJson(mixed.getBranch())).not.toContain("parent_only");
+    }),
+  );
   it.live("restores plaintext from encrypted checkpoints without reviving ordinary compacted history", () =>
     Effect.gen(function* () {
       const directory = yield* temporaryDirectory("pi-fork-encrypted-");

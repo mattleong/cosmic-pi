@@ -15,6 +15,10 @@ export const NORMAL_START_GUIDELINE =
 export const NESTED_START_GUIDELINE =
   "Your parent assigned you a bounded task, and most assignments need no subagents. Start one only for a slice that is independent of the rest of your work and worth a briefing and a separate context, such as a broad search whose conclusion is all you need.";
 
+/** Applies to every delegation mode and to nested calls. */
+export const HANDOFF_START_GUIDELINE =
+  'Unless you set context to "fork", give the child a condensed, self-contained handoff in the task. Don\'t make a separate model call to summarize the conversation.';
+
 /** Added to the root's start guidelines when the user configured custom agents. */
 export const CUSTOM_AGENT_START_GUIDELINE =
   "The user configured custom agents, listed under the agent parameter. When the user names one, or a slice matches an agent's description, set agent instead of profile; the agent supplies its own instructions and route.";

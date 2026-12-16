@@ -104,6 +104,7 @@ const startEntriesFor = (specs: ReadonlyArray<SubagentStartSpec>, outcomes: Read
         routeStatus: "selected",
         ...routeFields(run, { candidateIndex: run.selection.candidateIndex, warning: startedRunWarning(run) }),
         runId: run.id,
+        context: run.context,
         cwd: run.cwd,
         ...optionalFields({ writerWorkspaceMode, workspaceId, sourceCwd }),
       };

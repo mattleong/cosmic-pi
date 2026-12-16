@@ -130,7 +130,10 @@ export const profileWorkspaceRows = (
     });
     const fastModes = models.availableModel(candidate.model)?.fastModes ?? [];
     const fast = fastModeValue(candidate, fastModes);
-    const summary = Arr.join(Arr.filter([candidate.context === "fork" && "forked context", candidate.openaiFastMode && fast], Predicate.isString), ", ");
+    const summary = Arr.join(
+      Arr.filter([candidate.context !== "auto" && `${candidate.context} context`, candidate.openaiFastMode && fast], Predicate.isString),
+      " · ",
+    );
     const open = expanded.has(candidateIndex);
     const rows = [
       row("model", "Model", candidateModelLabel(candidate, models.parentModel)),
@@ -165,7 +168,19 @@ export const fieldChoices = (
       ];
     }
     case "context":
-      return [choice({ context: "fresh" }, "Fresh", "Start without earlier context"), choice({ context: "fork" }, "Fork", "Copy the current Pi context")];
+      return [
+        choice(
+          { context: "auto" },
+          profile === "oracle"
+            ? "Auto (fork required)"
+            : profile === "planner" || profile === "worker"
+              ? "Auto (fork if same model and history fits)"
+              : "Auto (fresh)",
+          "Follow the profile's context policy",
+        ),
+        choice({ context: "fresh" }, "Fresh", "Start without earlier context"),
+        choice({ context: "fork" }, "Fork", "Require a copy of the conversation"),
+      ];
     case "writeIntent":
       return [
         choice({ writeIntent: "read-only" }, "Read-only", "Inspect and validate, but do not change project files"),

@@ -172,8 +172,9 @@ describe("collapsed compact tool rows", () => {
       openaiFastMode: false,
       candidateIndex: 1,
       runId: runIdFixture(1),
+      context: "fork" as const,
     };
-    const { runId: _runId, ...selected } = { ...started, index: 1, name: "db-migration" };
+    const { runId: _runId, context: _context, ...selected } = { ...started, index: 1, name: "db-migration" };
     const { collapsed, expanded } = settledRow(
       "agent_start",
       {
@@ -193,6 +194,7 @@ describe("collapsed compact tool rows", () => {
     expect(collapsed).toHaveLength(2);
     expect(problemLines(collapsed)[0]).toContain("Disk is full");
     expect(Arr.join(collapsed, "\n")).not.toContain("TASK_ONE");
+    expect(expanded).toContain(started.context);
     for (const task of ["TASK_ONE", "TASK_TWO"]) expect(occurrences(expanded, task)).toBe(1);
   });
 });

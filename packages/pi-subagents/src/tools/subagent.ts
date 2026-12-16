@@ -41,7 +41,7 @@ import { countLabel } from "pi-cosmic-core/display";
 import { invokeHostCallback } from "pi-cosmic-core/host-session";
 import { toPiToolOutputSchema } from "pi-cosmic-core/schema/tool-output";
 import { CONTRACT_SCHEMAS, isSubagentContractTool } from "./contract-schema.ts";
-import { CUSTOM_AGENT_START_GUIDELINE, NESTED_START_GUIDELINE, NORMAL_START_GUIDELINE } from "../delegation/prompt.ts";
+import { CUSTOM_AGENT_START_GUIDELINE, HANDOFF_START_GUIDELINE, NESTED_START_GUIDELINE, NORMAL_START_GUIDELINE } from "../delegation/prompt.ts";
 
 /** The raw call arguments an expanded call reads beyond its heading's. */
 interface ExpandedCallArguments extends SummaryArguments {
@@ -84,7 +84,7 @@ const TOOL_SPECS: SubagentToolSpecs = {
     inputFor: (args) => ({ tool: SUBAGENT_TOOL_NAME.start, args }),
     label: "Start Subagents",
     description:
-      "Start background subagents, up to your direct-child limit. Returns run IDs immediately; each report is delivered to you as a saved file when its run finishes, and runs end after reporting. Run IDs are opaque and come only from this result, so a call that names a new run must wait for it. Each launch requires a profile or a named custom agent, never both. The profile sets the role, model route, and write intent. Each launch may choose a fresh start or a fork of your conversation, and the result marks forked runs. Only the main session can start worktree writers. Subagents started from a codemode script, and their descendants, stay read-only.",
+      "Start background subagents, up to your direct-child limit. Returns run IDs immediately; each report is delivered to you as a saved file when its run finishes, and runs end after reporting. Run IDs are opaque and come only from this result, so a call that names a new run must wait for it. Each launch requires a profile or a named custom agent, never both. The profile sets the role, model route, and write intent. The result states whether each run started fresh or forked your conversation. Only the main session can start worktree writers. Subagents started from a codemode script, and their descendants, stay read-only.",
     promptSnippet: "Run bounded, independent tasks in background subagents",
     renderCall: (args, theme, context) => renderSubagentStartCall(args.agents, theme, context.expanded, false, context),
     lease: (presentation, args) => presentation.beginStart(args.agents.length),
@@ -198,6 +198,7 @@ export function registerSubagentTools(
       ...(name === SUBAGENT_TOOL_NAME.start && {
         promptGuidelines: [
           nested ? NESTED_START_GUIDELINE : NORMAL_START_GUIDELINE,
+          HANDOFF_START_GUIDELINE,
           ...(nested ? [] : START_GUIDELINES),
           ...(agents && agents.length > 0 ? [CUSTOM_AGENT_START_GUIDELINE] : []),
         ],

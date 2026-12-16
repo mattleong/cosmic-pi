@@ -274,7 +274,7 @@ describe("SubagentConfigStore profile sets", () => {
       const current = () => at("global", memory.documents.get(GLOBAL));
       yield* store.createProfileSetFromSnapshot(CWD, AGENT, { ...current(), profileSet: "alpha", profiles: BUILTIN_PROFILE_ROUTES });
       expect(memory.documents.get(GLOBAL)?.profileSets).toEqual({
-        alpha: { profiles: objectContaining({ explorer: [declaredCandidate("parent", { effort: "default" })] }) },
+        alpha: { profiles: objectContaining({ explorer: [declaredCandidate("parent", { effort: "default", context: "auto" })] }) },
       });
       const planner = profileCandidate("openai-codex/gpt-5.6-sol", { openaiFastMode: true });
       yield* store.patchProfile(CWD, AGENT, { ...current(), profileSet: "alpha", profile: "planner", route: planner });

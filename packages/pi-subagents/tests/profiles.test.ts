@@ -200,6 +200,46 @@ describe("subagent v6 profile configuration and resolution", () => {
     });
   });
 
+  const saved = { ...environment, availablePiModels: [{ provider: "openai", id: "gpt-parent", contextWindow: 1000 }], parentContextTokens: 800 };
+
+  it.each(["worker", "planner"])("forks an automatic %s only with a stable branch and known headroom", (profile) => {
+    const config = resolveTestConfig(document());
+    expect(resolveProfilePlan(profile, config, saved)).toMatchObject({ attempts: [{ effectiveContext: "fork" }] });
+    for (const change of [
+      { forkAvailable: false },
+      { parentContextTokens: undefined },
+      { parentContextTokens: 801 },
+      { availablePiModels: environment.availablePiModels },
+    ]) {
+      expect(resolveProfilePlan(profile, config, { ...saved, ...change })).toMatchObject({ attempts: [{ effectiveContext: "fresh" }] });
+    }
+  });
+
+  it("compares the resolved provider and full model id, not the selector or just the model family", () => {
+    const models = ["OPENAI/GPT-PARENT", "other/gpt-parent", "openai/gpt-parent@1m", "openai/gpt-review"];
+    const planner = models.map((model) => candidate({ model, context: "auto" }));
+    const config = resolveTestConfig(document({ profiles: { planner } }));
+    expect(
+      resolveProfilePlan("planner", config, {
+        ...saved,
+        availablePiModels: [
+          ...saved.availablePiModels,
+          { provider: "other", id: "gpt-parent", contextWindow: 1000 },
+          { provider: "openai", id: "gpt-parent@1m", contextWindow: 1000 },
+          { provider: "openai", id: "gpt-review", contextWindow: 1000 },
+        ],
+      }),
+    ).toMatchObject({ attempts: [{ effectiveContext: "fork" }, { effectiveContext: "fresh" }, { effectiveContext: "fresh" }, { effectiveContext: "fresh" }] });
+  });
+
+  it("keeps independent reviews and exploration fresh even when the parent would fit", () => {
+    const config = resolveTestConfig(document());
+    for (const profile of ["reviewer", "explorer"]) {
+      expect(resolveProfilePlan(profile, config, saved)).toMatchObject({ attempts: [{ effectiveContext: "fresh" }] });
+    }
+    expect(resolveProfilePlan("oracle", config, { ...saved, parentContextTokens: 801 })).toMatchObject({ kind: "failed", code: "fork_context_too_large" });
+  });
+
   it("requires stable fork context for local Pi and never degrades to fresh", () => {
     expect(resolveProfilePlan("oracle", resolveTestConfig(document()), environment)).toMatchObject({
       kind: "resolved",

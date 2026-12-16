@@ -305,7 +305,7 @@ export const projectStartEntry = (entry: Details.SubagentStartEntry): Details.Su
     ...projectModelOverride(entry.modelOverride),
   };
   return entry.status === "started"
-    ? { ...identity, status: "started", ...selectedFields, runId: requiredText(entry.runId, MAX_PROTOCOL_ID_CHARS, "unknown-run") }
+    ? { ...identity, status: "started", ...selectedFields, runId: requiredText(entry.runId, MAX_PROTOCOL_ID_CHARS, "unknown-run"), context: entry.context }
     : { ...identity, status: "failed", ...selectedFields };
 };
 

@@ -4,6 +4,7 @@ import { describe, expect } from "vitest";
 import { effectTest, step } from "../support/effect-test.ts";
 import type { StartSubagentRequest } from "../../src/run/model.ts";
 import { createSubagentCompactSummary } from "../../src/tools/compact-summary.ts";
+import { decodeSubagentContract } from "../../src/tools/contract-schema.ts";
 import type { SubagentStartDetails } from "../../src/tools/details-schema.ts";
 import type { SubagentStartInput } from "../../src/tools/schema.ts";
 import {
@@ -29,9 +30,9 @@ const unsavedSession = { ...context, sessionManager: { ...context.sessionManager
 const crowdedSession = { ...context, getContextUsage: () => ({ tokens: 120_000, contextWindow: 128_000, percent: 94 }) };
 
 describe("per-launch context", () => {
-  effectTest("a launch can fork a fresh route or start a forking route fresh", function* () {
+  effectTest("start receipts report the chosen mode, not the route's auto policy", function* () {
     const requests: StartSubagentRequest[] = [];
-    yield* invokeOptionalTool(startToolFor(requests), {
+    const result = yield* invokeOptionalTool(startToolFor(requests), {
       agents: [
         { task: "Review the decisions so far", profile: "reviewer", context: "fork" },
         { task: "Second opinion from a clean slate", profile: "oracle", context: "fresh" },
@@ -41,6 +42,28 @@ describe("per-launch context", () => {
       ["reviewer", "fork"],
       ["oracle", "fresh"],
     ]);
+    const details = decodeStartDetails(result?.details);
+    expect(details.startEntries).toMatchObject([
+      { status: "started", context: "fork" },
+      { status: "started", context: "fresh" },
+    ]);
+    const receipt = decodeSubagentContract("agent_start")(result?.structuredContent);
+    expect(receipt?.launches).toMatchObject([
+      { status: "started", context: "fork" },
+      { status: "started", context: "fresh" },
+    ]);
+  });
+
+  effectTest("a planner's auto receipt reflects whether the host can confirm the saved conversation fits", function* () {
+    const tool = startToolFor([]);
+    for (const [session, expected] of [
+      [{ ...context, getContextUsage: () => ({ tokens: 32_000, contextWindow: 128_000, percent: 25 }) }, "fork"],
+      [context, "fresh"],
+      [crowdedSession, "fresh"],
+    ] as const) {
+      const result = yield* invokeOptionalTool(tool, { agents: [{ task: "Plan the auth migration", profile: "planner" }] }, { context: session });
+      expect(decodeSubagentContract("agent_start")(result?.structuredContent)?.launches).toMatchObject([{ status: "started", context: expected }]);
+    }
   });
 
   effectTest("an omitted, null, or blank context keeps the route's mode", function* () {
@@ -61,16 +84,18 @@ describe("per-launch context", () => {
     const requests: StartSubagentRequest[] = [];
     const profiles = profileServiceFor({
       agents: {
-        "auth-reviewer": { description: "Reviews auth changes.", instructions: "Review only authentication code.", profile: "reviewer", context: "fresh" },
+        "auth-reviewer": { description: "Reviews auth changes.", instructions: "Review only authentication code.", profile: "reviewer", context: "fork" },
       },
     });
-    yield* invokeOptionalTool(startToolFor(requests, { profiles }), {
+    const tool = startToolFor(requests, { profiles })!;
+    const prepared = tool.prepareArguments?.({
       agents: [
-        { task: "Review what we decided", agent: "auth-reviewer", context: "fork" },
-        { task: "Review the diff", agent: "auth-reviewer" },
+        { task: "Review the migration in auth.ts for regressions", agent: "auth-reviewer", context: "auto" },
+        { task: "Review what we decided", agent: "auth-reviewer" },
       ],
     });
-    expect(Arr.map(requests, (request) => request.context)).toEqual(["fork", "fresh"]);
+    yield* invokeOptionalTool(tool, prepared);
+    expect(Arr.map(requests, (request) => request.context)).toEqual(["fresh", "fork"]);
   });
 
   effectTest("a model override launches in the context the launch chose", function* () {

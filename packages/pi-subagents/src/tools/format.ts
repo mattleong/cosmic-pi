@@ -220,7 +220,7 @@ const runWorkspaceLabel = (run: Runs.SubagentRunView): string | undefined =>
       ? "writer"
       : undefined;
 
-/** A started run names a forked context; a status card instead gives the run state and tree. */
+/** A start receipt names the actual context; a status card instead gives the run state and tree. */
 const formatRunHeader = (run: Runs.SubagentRunView, started = false): string =>
   joinFacts(
     `${sanitizeTerminalLine(run.id)} ${sanitizeTerminalLine(run.name)}`,
@@ -228,7 +228,7 @@ const formatRunHeader = (run: Runs.SubagentRunView, started = false): string =>
     runProfileLabel(run),
     projectRunRoutePresentation(run).model,
     runWorkspaceLabel(run),
-    started && run.context === "fork" && "forked conversation",
+    started && `context ${run.context}`,
     !started && run.depth !== undefined && run.depth > 1 && `depth ${run.depth}`,
     !started && run.descendantCount ? countLabel(run.descendantCount, "descendant") : undefined,
   );

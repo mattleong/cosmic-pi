@@ -80,7 +80,7 @@ it("treats cleanup quarantine as warning rather than failed work or successful s
 });
 
 const pending = { index: 0, name: "worker", profile: "worker", status: "pending", routeStatus: "resolving" };
-const selected = { ...pending, status: "started", routeStatus: "selected", model: "provider/model", effort: "low", openaiFastMode: false };
+const selected = { ...pending, status: "started", routeStatus: "selected", model: "provider/model", effort: "low", openaiFastMode: false, context: "fresh" };
 
 const stoppedOf = (...runs: ReadonlyArray<Partial<SubagentRunView>>) => compactToolDetails({ action: "stop", runs: Arr.map(runs, (run) => view(run)) });
 

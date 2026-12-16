@@ -118,7 +118,12 @@ const targetFields = (
 
 /** A read's status, the detail surface, which carries the whole pending question, both retained warnings, the error, and cleanup diagnostics. */
 export const readStatusTarget = (run: SubagentRunView, now: number): Receipt.ContractReadStatus => {
-  return { ...targetFields(run, now, MAX_CONTACT_TEXT_CHARS), report: withheldReport(run), ...optionalFields({ cleanup: projectRunCleanup(run.cleanup) }) };
+  return {
+    ...targetFields(run, now, MAX_CONTACT_TEXT_CHARS),
+    context: run.context,
+    report: withheldReport(run),
+    ...optionalFields({ cleanup: projectRunCleanup(run.cleanup) }),
+  };
 };
 
 const UNOBSERVED_LAUNCH: SubagentStartFailure = { index: -1, unconfirmed: true, code: "launch_outcome_uncertain", message: "Launch outcome was not observed." };
@@ -136,6 +141,7 @@ const projectLaunch = (spec: SubagentStartSpec, index: number, outcome: Subagent
       ...role,
       state: run.state,
       writeIntent: run.writeIntent,
+      context: run.context,
       ...projectModelOverride(run.modelOverride),
     };
   }

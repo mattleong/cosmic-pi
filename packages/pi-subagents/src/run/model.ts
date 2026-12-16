@@ -3,7 +3,7 @@ import type * as Effect from "effect/Effect";
 import { clipText } from "pi-cosmic-core/display";
 import type * as Redacted from "effect/Redacted";
 import type { SubagentError } from "./errors.ts";
-import type { SubagentContextMode, SubagentEffort, SubagentWriteIntent } from "../domain/routing.ts";
+import type { ResolvedSubagentContextMode, SubagentEffort, SubagentWriteIntent } from "../domain/routing.ts";
 import type { SubagentNestingPolicy, WriterWorkspaceMode } from "../config/schema.ts";
 import type { WorkspaceHandle } from "../workspace/model.ts";
 import type * as Profiles from "../profiles/model.ts";
@@ -148,7 +148,7 @@ interface LaunchFacts {
   readonly modelOverride?: Profiles.SubagentModelOverride | undefined;
   readonly cwd: string;
   readonly writerWorkspaceMode?: WriterWorkspaceMode | undefined;
-  readonly context: SubagentContextMode;
+  readonly context: ResolvedSubagentContextMode;
   readonly writeIntent: SubagentWriteIntent;
   readonly openaiFastMode: OpenAIFastMode;
   readonly model: string;

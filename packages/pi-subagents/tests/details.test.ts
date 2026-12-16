@@ -48,6 +48,7 @@ const startedEntry = (index = 0, name = "review"): Extract<SubagentStartEntry, {
   model: "openai-codex/gpt-5.6-sol",
   effort: "high",
   openaiFastMode: false,
+  context: "fresh",
   candidateIndex: 1,
   runId: runIdFixture(index + 1),
 });

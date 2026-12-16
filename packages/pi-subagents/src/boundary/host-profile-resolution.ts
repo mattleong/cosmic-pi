@@ -219,14 +219,16 @@ const exhaustedRoute = (name: string, exhausted: ReadonlyArray<Profiles.SkippedP
 
 /** The first planned attempt after the start position whose model resolves and passes preflight. */
 const firstReadyCandidate = Effect.fn("HostProfileResolution.firstReadyCandidate")(function* (
-  plan: Routing.ProfileResolutionPlan,
+  plan: Routing.ProfileResolution,
   registry: ModelRegistry,
   skipped: Profiles.SkippedProfileCandidate[] = [],
   afterIndex = -1,
 ) {
+  const later = (candidate: Profiles.SkippedProfileCandidate) => (candidate.candidateIndex ?? -1) > afterIndex;
+  if (plan.kind === "failed") return { ready: undefined, skipped: [...skipped, ...Arr.filter(plan.skippedCandidates, later)] };
   for (const attempt of plan.attempts) {
     if (attempt.candidateIndex <= afterIndex) continue;
-    skipped.push(...(attempt.skippedBefore ?? []));
+    skipped.push(...Arr.filter(attempt.skippedBefore ?? [], later));
     const outcome = yield* Effect.result(resolveConcreteModel(attempt, registry));
     if (Result.isSuccess(outcome)) return { ready: { attempt, resolved: outcome.success }, skipped };
     skipped.push({
@@ -236,7 +238,7 @@ const firstReadyCandidate = Effect.fn("HostProfileResolution.firstReadyCandidate
       reason: outcome.failure.message,
     });
   }
-  return { ready: undefined, skipped: [...skipped, ...plan.trailingSkippedCandidates] };
+  return { ready: undefined, skipped: [...skipped, ...Arr.filter(plan.trailingSkippedCandidates, later)] };
 });
 
 const validatedStartInput = Effect.fn("HostProfileResolution.validatedStartInput")(function* (rawInput: SubagentProfileStartSpec) {
@@ -362,9 +364,13 @@ export const resolveProfileStart = Effect.fn("HostProfileResolution.resolveProfi
   });
   const selected = yield* launch(ready, skipped);
   const backends = yield* Effect.context<SubagentBackendRegistry>();
-  // Continue only past a startup failure before task issuance, with the original route and registry.
+  // Reuse the frozen route and environment, but preserve the first ready candidate's automatic context choice.
+  const fallbackPlan =
+    !override && ready.attempt.contextChoice === "auto" && ready.attempt.candidateIndex + 1 < candidates.length
+      ? Routing.resolveProfilePlan(definition.id, config, available, agent, rawInput.context, selected.context)
+      : plan;
   const routeFallback: RouteFallback = ({ selection, failed }) =>
-    firstReadyCandidate(plan, registry, [...selection.skippedCandidates, failed], failed.candidateIndex ?? Number.POSITIVE_INFINITY).pipe(
+    firstReadyCandidate(fallbackPlan, registry, [...selection.skippedCandidates, failed], failed.candidateIndex ?? Number.POSITIVE_INFINITY).pipe(
       Effect.provideContext(backends),
       Effect.flatMap(({ ready: following, skipped: skippedCandidates }) =>
         following ? Effect.map(launch(following, skippedCandidates), (next) => ({ skippedCandidates, next })) : Effect.succeed({ skippedCandidates }),

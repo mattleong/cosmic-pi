@@ -4,7 +4,7 @@ export const PROFILE_DEFINITIONS = {
   explorer: {
     id: "explorer",
     description: "Map code and tests, research external sources, or both. Return concise findings with evidence and gaps.",
-    defaultContext: "fresh",
+    defaultContext: "auto",
     defaultWriteIntent: "read-only",
     defaultEffort: "low",
     guidance:
@@ -13,7 +13,7 @@ export const PROFILE_DEFINITIONS = {
   planner: {
     id: "planner",
     description: "Recommend an implementation approach and ordered tasks with risks and acceptance checks.",
-    defaultContext: "fresh",
+    defaultContext: "auto",
     defaultWriteIntent: "read-only",
     defaultEffort: "xhigh",
     guidance:
@@ -22,7 +22,7 @@ export const PROFILE_DEFINITIONS = {
   worker: {
     id: "worker",
     description: "Implement an assigned change and validate it.",
-    defaultContext: "fresh",
+    defaultContext: "auto",
     defaultWriteIntent: "writer",
     defaultEffort: "high",
     guidance:
@@ -31,7 +31,7 @@ export const PROFILE_DEFINITIONS = {
   reviewer: {
     id: "reviewer",
     description: "Evaluate code, plans, and simplification opportunities; report evidence-backed findings and risks.",
-    defaultContext: "fresh",
+    defaultContext: "auto",
     defaultWriteIntent: "read-only",
     defaultEffort: "high",
     guidance:
@@ -40,7 +40,7 @@ export const PROFILE_DEFINITIONS = {
   oracle: {
     id: "oracle",
     description: "Reconstruct prior decisions, challenge assumptions, and identify drift before recommending the next step.",
-    defaultContext: "fork",
+    defaultContext: "auto",
     defaultWriteIntent: "read-only",
     defaultEffort: "high",
     guidance:

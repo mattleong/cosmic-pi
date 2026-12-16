@@ -41,15 +41,15 @@ Ask for work that splits into independent pieces, and the agent launches subagen
 }
 ```
 
-| Profile    | Context | Writes    | Effort |
-| ---------- | ------- | --------- | ------ |
-| `explorer` | fresh   | read-only | low    |
-| `planner`  | fresh   | read-only | xhigh  |
-| `worker`   | fresh   | writer    | high   |
-| `reviewer` | fresh   | read-only | high   |
-| `oracle`   | fork    | read-only | high   |
+| Profile    | Context with `auto` | Writes    | Effort |
+| ---------- | ------------------- | --------- | ------ |
+| `explorer` | Fresh               | read-only | low    |
+| `planner`  | Fork when possible  | read-only | xhigh  |
+| `worker`   | Fork when possible  | writer    | high   |
+| `reviewer` | Fresh               | read-only | high   |
+| `oracle`   | Fork required       | read-only | high   |
 
-Context is each profile's default: a launch can set `"context": "fork"` to start from a copy of the conversation, or `"fresh"` to start clean. Writes come only from the profile. See [Per-launch context](docs/routing.md#per-launch-context).
+All built-in routes use `auto`. A planner or worker forks only if its provider and model match the caller's and Pi can confirm the saved conversation fits; otherwise it starts fresh. Set `"context": "fork"` to require a copy of the conversation, or `"fresh"` to start clean. Unless you explicitly request a fork, write a condensed, self-contained task so the child can work without the earlier conversation. See [Per-launch context](docs/routing.md#per-launch-context).
 
 Read-only subagents don't get Pi's `edit` and `write` tools and are told not to change files, but `bash` and other inherited tools can still write. Read-only is cooperative, not a sandbox.
 

@@ -269,6 +269,7 @@ describe("subagent activity provider", () => {
               model: "openai-codex/gpt-6-luna",
               effort: "high",
               openaiFastMode: false,
+              context: child.context,
               runId: child.id,
             },
           ],

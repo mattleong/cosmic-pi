@@ -103,6 +103,7 @@ export const backendLaunchRequest = ({ request, cwd, depth, codexAffinity }: Lau
     ...(request.runtimeApiKey && { runtimeApiKey: request.runtimeApiKey }),
     activeTools: request.activeTools,
     projectTrusted: request.projectTrusted,
+    parentModel: request.parentModel,
     parentSessionId: request.parentSessionId,
     codexAffinity,
     ...(request.parentSessionFile && { parentSessionFile: request.parentSessionFile }),

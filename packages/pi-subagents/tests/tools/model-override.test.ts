@@ -46,7 +46,7 @@ describe("per-launch model override", () => {
       selection: { routeSource: "override", candidateIndex: 0 },
       routeContinuation: {
         selectedCandidateIndex: 0,
-        candidates: [{ model: "openai-codex/gpt-5.6-sol", effort: "medium", context: "fresh", writeIntent: "writer" }],
+        candidates: [{ model: "openai-codex/gpt-5.6-sol", effort: "medium", context: "auto", writeIntent: "writer" }],
       },
     });
     expect(decodeStartDetails(result?.details).startEntries[0]).toMatchObject({ status: "started", modelOverride });

@@ -5,7 +5,9 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { decodeUnknownOrUndefined } from "pi-cosmic-core/schema/decode";
 
-export const SUBAGENT_CONTEXT_MODES = ["fresh", "fork"] as const;
+export const RESOLVED_SUBAGENT_CONTEXT_MODES = ["fresh", "fork"] as const;
+export type ResolvedSubagentContextMode = (typeof RESOLVED_SUBAGENT_CONTEXT_MODES)[number];
+export const SUBAGENT_CONTEXT_MODES = ["auto", ...RESOLVED_SUBAGENT_CONTEXT_MODES] as const;
 export type SubagentContextMode = (typeof SUBAGENT_CONTEXT_MODES)[number];
 export const SUBAGENT_WRITE_INTENTS = ["read-only", "writer"] as const;
 export type SubagentWriteIntent = (typeof SUBAGENT_WRITE_INTENTS)[number];

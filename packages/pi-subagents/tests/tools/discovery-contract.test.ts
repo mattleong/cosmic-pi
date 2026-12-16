@@ -74,14 +74,14 @@ describe("discovery contracts", () => {
         description: "api_key=sk-description-abcdefghijklmnopqrstuvwxyz",
         source: "session",
         defaultEffort: "low",
-        defaultContext: "fresh",
+        defaultContext: "auto",
         defaultWriteIntent: "read-only",
         candidates: [
           {
             model: "parent",
             openaiFastMode: "ultrafast",
             effort: "high",
-            context: "fresh",
+            context: "auto",
             writeIntent: "read-only",
             status: "skipped",
             reason: "Authorization: Bearer sk-reason-abcdefghijklmnopqrstuvwxyz",
@@ -89,7 +89,10 @@ describe("discovery contracts", () => {
         ],
       },
     ]);
-    expect(decodeSubagentContract("agent_profiles")(contract)?.profiles[0]?.candidates[0]).toMatchObject({ openaiFastMode: "ultrafast", status: "skipped" });
+    expect(decodeSubagentContract("agent_profiles")(contract)?.profiles[0]).toMatchObject({
+      defaultContext: "auto",
+      candidates: [{ context: "auto", openaiFastMode: "ultrafast", status: "skipped" }],
+    });
     expect(JSON.stringify(contract)).not.toContain("abcdefghijklmnopqrstuvwxyz");
   });
 });

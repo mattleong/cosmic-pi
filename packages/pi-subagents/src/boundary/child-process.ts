@@ -3,6 +3,7 @@ import { removePrivateTree } from "pi-cosmic-core/platform/private-file";
 import { sha256Text } from "pi-cosmic-core/security/sha256";
 import { synchronousRandomHex, synchronousRandomUuid } from "pi-cosmic-core/platform/native-crypto";
 import { fileURLToPath } from "node:url";
+import { forkPrefix, prefixEntryType } from "./fork-prefix.ts";
 import { isGitLocalEnvironmentKey } from "./git-local-environment.ts";
 import { getAgentDir, getPackageDir, parseSessionEntries, SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import * as Context from "effect/Context";
@@ -136,6 +137,7 @@ const forkAnchor = (entry: SessionEntry, parentId: string | null): SessionEntry 
 const cloneEntry = (entry: SessionEntry, parentId: string | null): SessionEntry => {
   if (
     entry.type === "label" ||
+    (entry.type === "custom" && entry.customType === prefixEntryType) ||
     (entry.type === "message" && entry.message.role === "system") ||
     (entry.type === "compaction" && isEncryptedWorkspaceCheckpoint(entry.details))
   )
@@ -171,9 +173,13 @@ export const createForkedSession = Effect.fn("ChildProcess.createForkedSession")
       cwd: request.cwd,
       parentSession: request.parentSessionFile,
     };
+    const prefix = request.parentModel === request.model ? forkPrefix(branch, request.model) : undefined;
     let parentId: string | null = null;
     const entries = Arr.map(branch, (entry) => {
-      const cloned = cloneEntry(entry, parentId);
+      const cloned: SessionEntry =
+        prefix && entry.id === prefix.id
+          ? { ...forkAnchor(entry, parentId), type: "custom", customType: prefixEntryType, data: prefix.data }
+          : cloneEntry(entry, parentId);
       parentId = cloned.id;
       return cloned;
     });

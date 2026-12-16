@@ -103,6 +103,7 @@ const RunTargetSchema = Schema.Struct(runTargetFields(ReportSchema, MAX_CONTRACT
 /** A read's status, the detail surface, carries the whole pending question, both retained warnings, and the error, plus the run's cleanup evidence. */
 const ReadStatusSchema = Schema.Struct({
   ...runTargetFields(WithheldReportSchema, Limits.MAX_CONTACT_TEXT_CHARS),
+  context: Details.ResolvedContextSchema,
   cleanup: Schema.optionalKey(Details.RunCleanupSchema),
 });
 const RunTargetsSchema = Details.boundedArray(RunTargetSchema, Limits.MAX_TARGET_RUNS);
@@ -112,7 +113,7 @@ const StartContractSchema = Schema.Struct({
   outcome: Schema.Literals(["started", "partial", "failed"]),
   launches: Schema.Array(
     Schema.Union([
-      Schema.Struct({ index: count, status: Schema.Literal("started"), ...RunFields, ...IntentFields }),
+      Schema.Struct({ index: count, status: Schema.Literal("started"), ...RunFields, ...IntentFields, context: Details.ResolvedContextSchema }),
       Schema.Struct({
         index: count,
         status: Schema.Literal("failed"),

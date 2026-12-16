@@ -5,7 +5,7 @@ import type * as Queue from "effect/Queue";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type { SubagentError, SubagentProcessError } from "../run/errors.ts";
-import type { SubagentContextMode, SubagentEffort, SubagentWriteIntent } from "../domain/routing.ts";
+import type { ResolvedSubagentContextMode, SubagentEffort, SubagentWriteIntent } from "../domain/routing.ts";
 import type { RuntimeApiKey, SubagentCleanupDiagnostic, SubagentToolActivity, SubagentUsage } from "../run/model.ts";
 import type { OriginalTextSize } from "../run/state.ts";
 
@@ -15,7 +15,7 @@ export interface BackendLaunchRequest {
   readonly runId: string;
   readonly name: string;
   readonly cwd: string;
-  readonly context: SubagentContextMode;
+  readonly context: ResolvedSubagentContextMode;
   readonly writeIntent: SubagentWriteIntent;
   readonly openaiFastMode: OpenAIFastMode;
   readonly model: string;
@@ -23,6 +23,7 @@ export interface BackendLaunchRequest {
   readonly runtimeApiKey?: RuntimeApiKey | undefined;
   readonly activeTools: ReadonlyArray<string>;
   readonly projectTrusted: boolean;
+  readonly parentModel?: string | undefined;
   readonly parentSessionId: string;
   readonly codexAffinity?: string | undefined;
   readonly parentSessionFile?: string | undefined;

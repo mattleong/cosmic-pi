@@ -49,7 +49,7 @@ describe("native scripted subagent workflows", () => {
           `
         const r = await tools.agent_start({agents:[
           {task:'Implementation belongs to the main agent',profile:'worker'},
-          {task:'Map the entry points',profile:'explorer',name:'entry-explorer'}
+          {task:'Map the entry points',profile:'explorer',name:'entry-explorer',context:'auto'}
         ]});
         ${print("r")}
       `,
@@ -61,7 +61,7 @@ describe("native scripted subagent workflows", () => {
           outcome: "partial",
           launches: [
             { index: 0, status: "failed", failure: { code: "scripted_writer_not_supported" } },
-            { index: 1, status: "started", runId: "agent-1", name: "entry-explorer" },
+            { index: 1, status: "started", runId: "agent-1", name: "entry-explorer", context: "fresh" },
           ],
         });
         expect(Arr.map(requests, (started) => started.writeIntent)).toEqual(["read-only"]);
@@ -180,9 +180,9 @@ describe("native scripted subagent workflows", () => {
       expect(output((yield* Fiber.join(script)).text)).toEqual({ discarded: true });
       const result = yield* h.run(`
         const read = await tools.agent_read({agentIds:[${JSON.stringify(run.id)}]});
-        ${print("{text:read.agents[0].text}")}
+        ${print("{text:read.agents[0].text,context:read.agents[0].status.context}")}
       `);
-      expect(output(result.text)).toEqual({ text: stringContaining("Recoverable workflow report") });
+      expect(output(result.text)).toEqual({ text: stringContaining("Recoverable workflow report"), context: run.context });
       expect(Arr.filter(fixture.notifications, (notification) => notification.type === "completed")).toEqual([]);
     });
   });

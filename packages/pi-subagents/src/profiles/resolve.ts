@@ -5,7 +5,14 @@ import * as Match from "effect/Match";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 import { resolvePiModelSelector, type PiCatalogModel } from "../run/model-catalog.ts";
-import { clampSubagentEffort, SUBAGENT_EFFORTS, type SubagentContextMode, type SubagentEffort, type SubagentWriteIntent } from "../domain/routing.ts";
+import {
+  clampSubagentEffort,
+  SUBAGENT_EFFORTS,
+  type ResolvedSubagentContextMode,
+  type SubagentContextMode,
+  type SubagentEffort,
+  type SubagentWriteIntent,
+} from "../domain/routing.ts";
 import { customAgentCandidate, type CustomAgent } from "./agents.ts";
 import { PROFILE_DEFINITIONS } from "./definitions.ts";
 import {
@@ -39,7 +46,8 @@ export interface ProfileCandidateAttempt {
   readonly routeSource: LaunchRouteSource;
   readonly candidateIndex: number;
   readonly model: string;
-  readonly effectiveContext: SubagentContextMode;
+  readonly contextChoice: SubagentContextMode;
+  readonly effectiveContext: ResolvedSubagentContextMode;
   readonly writeIntent: SubagentWriteIntent;
   readonly openaiFastMode: OpenAIFastMode;
   readonly effort: SubagentEffort;
@@ -125,11 +133,16 @@ const resolveCandidate = (
   candidate: ProfileCandidate,
   candidateIndex: number,
   environment: ProfileResolutionEnvironment,
-  profileDefaultEffort: SubagentEffort,
+  profile: ProfileId,
+  pinnedContext: ResolvedSubagentContextMode | undefined,
 ): CandidateResult => {
   const hardEffort = candidate.effort === "default" ? undefined : candidate.effort;
   const skip = (code: string, reason: string): SkippedProfileCandidate => ({ candidateIndex, candidate: skippedCandidateRoute(candidate), code, reason });
-  if (candidate.context === "fork" && !environment.forkAvailable)
+  const contextChoice = candidate.context;
+  if (pinnedContext !== undefined && contextChoice !== "auto" && contextChoice !== pinnedContext)
+    return skip("fallback_context_conflict", `This candidate requires ${contextChoice} context, but this launch already resolved auto to ${pinnedContext}.`);
+  const requiredContext = pinnedContext ?? (contextChoice === "auto" && profile === "oracle" ? "fork" : contextChoice);
+  if (requiredContext === "fork" && !environment.forkAvailable)
     return skip("fork_context_unavailable", "Copying this conversation needs a saved session with at least one message.");
 
   const parent = candidate.model === "parent";
@@ -146,11 +159,27 @@ const resolveCandidate = (
   const { supportedEfforts, contextWindow } = resolved;
   const model = `${resolved.provider}/${resolved.id}`;
   const inherited = environment.parentContextTokens;
-  if (candidate.context === "fork" && inherited !== undefined && contextWindow !== undefined && inherited > contextWindow * FORK_CONTEXT_HEADROOM)
-    return skip(
-      "fork_context_too_large",
-      `Pi model ${model} has a ${formatCount(contextWindow)}-token window, too small for the ${formatCount(inherited)}-token conversation a fork inherits.`,
-    );
+  const contextTooLarge = inherited !== undefined && contextWindow !== undefined && inherited > contextWindow * FORK_CONTEXT_HEADROOM;
+  const knownContextSize =
+    inherited !== undefined &&
+    Number.isFinite(inherited) &&
+    inherited >= 0 &&
+    contextWindow !== undefined &&
+    Number.isFinite(contextWindow) &&
+    contextWindow > 0;
+  const conditionalFork = contextChoice === "auto" && (profile === "planner" || profile === "worker");
+  // Only a new automatic decision compares models. Once pinned, the candidate must fit the chosen context, even if its model differs.
+  const autoFork = conditionalFork && model === environment.parentModel && environment.forkAvailable && knownContextSize && !contextTooLarge;
+  const effectiveContext = requiredContext === "auto" ? (autoFork ? "fork" : "fresh") : requiredContext;
+  if (effectiveContext === "fork") {
+    if (contextTooLarge)
+      return skip(
+        "fork_context_too_large",
+        `Pi model ${model} has a ${formatCount(contextWindow)}-token window, too small for the ${formatCount(inherited)}-token conversation a fork inherits.`,
+      );
+    if (conditionalFork && !knownContextSize)
+      return skip("fork_context_headroom_unknown", `Pi did not report enough context information to tell whether ${model} can inherit this conversation.`);
+  }
   if (hardEffort !== undefined && supportedEfforts && !supportedEfforts.includes(hardEffort))
     return skip("pi_effort_unsupported", unsupportedEffortReason(model, hardEffort, supportedEfforts));
   const openaiFastMode = candidate.openaiFastMode ?? false;
@@ -160,11 +189,12 @@ const resolveCandidate = (
     source: parent ? "profile-parent-candidate" : "profile-candidate",
     candidateIndex,
     model,
-    effectiveContext: candidate.context,
+    contextChoice,
+    effectiveContext,
     writeIntent: candidate.writeIntent,
     openaiFastMode,
     // Only profile defaults move to the nearest supported level.
-    effort: hardEffort ?? clampSubagentEffort(profileDefaultEffort, supportedEfforts ?? SUBAGENT_EFFORTS),
+    effort: hardEffort ?? clampSubagentEffort(PROFILE_DEFINITIONS[profile].defaultEffort, supportedEfforts ?? SUBAGENT_EFFORTS),
     effortWasExplicit: hardEffort !== undefined,
   };
 };
@@ -176,8 +206,8 @@ const resolveKnownProfileRoute = (
   environment: ProfileResolutionEnvironment,
   agent?: CustomAgent,
   context?: SubagentContextMode,
+  pinnedContext?: ResolvedSubagentContextMode,
 ): ProfileResolution => {
-  const { defaultEffort } = PROFILE_DEFINITIONS[profile];
   const subject = agent ? `Agent ${agent.name} (profile ${profile})` : `Profile ${profile}`;
   const routeLabel = Match.value(routeSource).pipe(
     Match.when("builtin", () => "built-in route"),
@@ -190,7 +220,7 @@ const resolveKnownProfileRoute = (
   let pendingSkipped: SkippedProfileCandidate[] = [];
   Arr.forEach(route.candidates, (candidate, candidateIndex) => {
     // An agent's and the launch's overrides apply to each candidate before planning.
-    const result = resolveCandidate(launchCandidate(candidate, agent, context), candidateIndex, environment, defaultEffort);
+    const result = resolveCandidate(launchCandidate(candidate, agent, context), candidateIndex, environment, profile, pinnedContext);
     if ("code" in result) {
       skippedCandidates.push(result);
       pendingSkipped.push(result);
@@ -220,13 +250,14 @@ const resolveKnownProfileRoute = (
   };
 };
 
-/** Plans a launch on its profile's route; `context` is the launch's own choice, when it made one. */
+/** Plans a profile route with the launch's own choice, or continues it with the context already selected by auto. */
 export function resolveProfilePlan(
   profile: string,
   config: ResolvedSubagentConfig,
   environment: ProfileResolutionEnvironment,
   agent?: CustomAgent,
   context?: SubagentContextMode,
+  pinnedContext?: ResolvedSubagentContextMode,
 ): ProfileResolution {
   if (!isProfileId(profile)) {
     const available = Arr.join(Rec.keys(config.profiles), ", ");
@@ -255,7 +286,7 @@ export function resolveProfilePlan(
     const message = agent ? `Agent ${agent.name} routes to profile ${profile}. ${profileMessage}` : profileMessage;
     return { kind: "failed", code: "profile_no_eligible_model", message, problem, skippedCandidates: [] };
   }
-  return resolveKnownProfileRoute(profile, route, source, environment, agent, context);
+  return resolveKnownProfileRoute(profile, route, source, environment, agent, context, pinnedContext);
 }
 
 /** Plans a launch whose only candidate is its per-launch model override, which already carries any agent's defaults and the launch's context. */

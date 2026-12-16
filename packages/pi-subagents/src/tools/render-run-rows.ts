@@ -12,7 +12,7 @@ export const runDetailFacts = (run: SubagentRunView | SubagentRunCard, generatio
   runRouteFact(run),
   writerFact(run),
   parent,
-  run.context === "fork" && "forked context",
+  `context ${run.context}`,
   generation > 1 && `assignment ${generation}`,
   aggregateUsage([run]),
 ];
