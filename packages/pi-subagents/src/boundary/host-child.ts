@@ -39,7 +39,7 @@ import {
 } from "../tools/render-parent.ts";
 import { registerSubagentTools } from "../tools/subagent.ts";
 import { registerSubagentErrorReceipts } from "./host-tool-result.ts";
-import { capturePiParentContext, childNestingLevels, consumeRuntimeApiCredentials, registerChildPiFastModeHook } from "./host-child-pi.ts";
+import { capturePiParentContext, childNestingLevels, registerChildProvider, registerChildPiFastModeHook } from "./host-child-pi.ts";
 import { PEER_NOTICE_MESSAGE_TYPE, registerChildSettle } from "./host-child-settle.ts";
 import { parentCorrelations, parentContactRejection } from "./host-child-correlation.ts";
 import { openLocalPiChildIpc, ParentContactError, type LocalPiChildIpcChannel } from "./local-pi-ipc.ts";
@@ -93,8 +93,7 @@ export function registerSubagentChildBridge(pi: ExtensionAPI, boundaries: Subage
   registerSubagentMessageOrigins(pi);
   const receipts = registerSubagentErrorReceipts(pi);
   registerChildPiFastModeHook(pi, process.env);
-  const runtimeApi = consumeRuntimeApiCredentials(process.env);
-  if (runtimeApi.apiKey && runtimeApi.provider) pi.registerProvider(runtimeApi.provider, { apiKey: runtimeApi.apiKey });
+  registerChildProvider(pi, process.env);
 
   // The root's nesting policy for this run, fixed at launch. At the limit, the child registers no
   // tool that starts or manages subagents.

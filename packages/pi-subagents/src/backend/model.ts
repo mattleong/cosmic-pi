@@ -24,6 +24,7 @@ export interface BackendLaunchRequest {
   readonly activeTools: ReadonlyArray<string>;
   readonly projectTrusted: boolean;
   readonly parentSessionId: string;
+  readonly codexAffinity?: string | undefined;
   readonly parentSessionFile?: string | undefined;
   readonly parentLeafId?: string | undefined;
   readonly resumeToken?: BackendResumeToken | undefined;

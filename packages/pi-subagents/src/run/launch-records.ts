@@ -16,10 +16,17 @@ export interface LaunchPlan {
   readonly cwd: string;
   /** The run's own depth: 1 for a child of the main session. */
   readonly depth: number;
+  readonly codexAffinity?: string | undefined;
 }
 
-/** The depth of a run started by `parent`, or by the main session. */
-export const childDepth = (parent: RunRecord | undefined): number => (parent?.view.depth ?? 0) + 1;
+// Follow only an unbroken chain of same-model forks. A fresh or rerouted parent
+// starts its own cache lineage, even when an earlier ancestor used Codex.
+export const childLineage = (request: StartSubagentRequest, parent: RunRecord | undefined) => {
+  const depth = (parent?.view.depth ?? 0) + 1;
+  if (request.context !== "fork" || !request.model.startsWith("openai-codex/") || request.model !== request.parentModel) return { depth };
+  const inherited = parent?.launch.model === request.model && parent.view.sessionId === request.parentSessionId ? parent.launch.codexAffinity : undefined;
+  return { depth, codexAffinity: inherited ?? request.parentSessionId };
+};
 
 type LaunchIdentity = Readonly<{ id: string; name: string }>;
 
@@ -81,7 +88,7 @@ export const initialRunView = ({ request, parentRunId, cwd, depth }: LaunchPlan,
   usage: emptyUsage(),
 });
 
-export const backendLaunchRequest = ({ request, cwd, depth }: LaunchPlan, { id, name }: LaunchIdentity): BackendLaunchRequest => {
+export const backendLaunchRequest = ({ request, cwd, depth, codexAffinity }: LaunchPlan, { id, name }: LaunchIdentity): BackendLaunchRequest => {
   const { maxDepth } = request.nestingPolicy ?? DEFAULT_SUBAGENT_NESTING_POLICY;
   const nestingLevels = Math.max(0, maxDepth - depth);
   return {
@@ -97,6 +104,7 @@ export const backendLaunchRequest = ({ request, cwd, depth }: LaunchPlan, { id, 
     activeTools: request.activeTools,
     projectTrusted: request.projectTrusted,
     parentSessionId: request.parentSessionId,
+    codexAffinity,
     ...(request.parentSessionFile && { parentSessionFile: request.parentSessionFile }),
     ...(request.parentLeafId && { parentLeafId: request.parentLeafId }),
     systemPrompt: childSystemPrompt(request, nestingLevels),

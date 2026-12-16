@@ -383,6 +383,7 @@ export const resolveProfileStart = Effect.fn("HostProfileResolution.resolveProfi
     ...(override ? { modelOverride: override } : { routeFallback }),
     cwd: environment.cwd,
     projectTrusted: environment.projectTrusted,
+    parentModel: parent.model,
     parentSessionId: parent.sessionId,
     ...(parent.sessionFile && { parentSessionFile: parent.sessionFile }),
     ...(parent.leafId && { parentLeafId: parent.leafId }),

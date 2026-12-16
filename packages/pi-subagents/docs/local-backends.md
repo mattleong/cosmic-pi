@@ -42,6 +42,8 @@ Pi repeats whole messages and tool results (including images up to 4.5 MiB) in a
 
 Route planning skips a forked candidate with `fork_context_too_large` when the parent's context exceeds 80% of that model's window. A fork copies the stable parent branch. Labels become inert `pi-subagents-fork-anchor` custom entries, every entry keeps its ID, parent link, and timestamp, and resuming the child's own session does not sanitize its transcript. The launch allowlist and competing-orchestrator denylist stay authoritative over executable tools.
 
+Same-model OpenAI Codex forks reuse the parent's effective transport session ID for cache routing. Consecutive forks carry it through the tree; fresh starts and model changes break the chain. The child bridge wraps Pi's Codex stream only for the launched Pi session, matching model and canonical endpoint when caching is enabled. Pi 1.10 also derives the prompt cache key and client request ID from that option. Pi session IDs, files and permissions remain independent; each child process owns its own socket pool and cleans it up on shutdown. Cache hits depend on the provider and which conversation content is reusable.
+
 A fork never inherits the parent's prompt state: parent `role: "system"` messages and Better OpenAI encrypted checkpoints become inert anchors, inherited compactions lose only `systemMessage`, and Pi reconstructs the plaintext branch behind them. Assistant thinking is copied; Pi sends it only to the model that produced it.
 
 ### Guidance, interruption, and turn input

@@ -307,6 +307,7 @@ export interface StartSubagentRequest extends LaunchFacts {
   readonly runtimeApiKey?: RuntimeApiKey | undefined;
   readonly activeTools: ReadonlyArray<string>;
   readonly projectTrusted: boolean;
+  readonly parentModel?: string | undefined;
   readonly parentSessionId: string;
   readonly parentSessionFile?: string | undefined;
   readonly parentLeafId?: string | undefined;

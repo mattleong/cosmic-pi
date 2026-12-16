@@ -182,7 +182,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
           const { id, name } = dependencies.allocateRunIdentity(requestedName, (candidate) => records.has(candidate));
           const attemptToken = dependencies.allocateAssignmentAttemptToken();
           const writerPool = canonicalWriterCwd ? yield* writerPools.joinLocked(canonicalWriterCwd, id) : undefined;
-          const plan: Records.LaunchPlan = { request, parentRunId, cwd, depth: Records.childDepth(parent) };
+          const plan: Records.LaunchPlan = { request, parentRunId, cwd, ...Records.childLineage(request, parent) };
           const record = new State.RunRecord({
             scriptOrigin: Records.scriptOriginForStart(records, request, scriptedRoot),
             view: Records.initialRunView(plan, id, now),
@@ -382,7 +382,7 @@ export function launchOperations(dependencies: RunLaunchDependencies) {
               // Another close of the failed candidate's scope ended its handover.
               if (reserved.cleanupState.phase !== "handover") return yield* startCancelled();
               const parent = yield* checkAdmissionLocked(reserved);
-              Routing.retargetRunLocked(reserved, { request: next, parentRunId, cwd, depth: Records.childDepth(parent) }, tried, retargetedAt);
+              Routing.retargetRunLocked(reserved, { request: next, parentRunId, cwd, ...Records.childLineage(next, parent) }, tried, retargetedAt);
               transferScope();
               yield* publish;
               return undefined;

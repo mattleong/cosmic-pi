@@ -108,6 +108,8 @@ export function childProcessEnvironment(source: NodeJS.ProcessEnv, request: Chil
     // Always override inherited settings, including Off in a Rex block's environment.
     PI_SUBAGENT_OPENAI_FAST_MODE: request.openaiFastMode === true ? "priority" : request.openaiFastMode || "off",
     PI_SUBAGENT_PARENT_SESSION: request.parentSessionId,
+    PI_SUBAGENT_CODEX_AFFINITY: request.codexAffinity ?? "",
+    PI_SUBAGENT_CODEX_MODEL: request.codexAffinity ? request.model : "",
     PI_SUBAGENT_RUN_ID: request.runId,
     [NESTING_LEVELS_ENV]: String(request.nestingLevels),
     ...(request.runtimeApiKey && {

@@ -27,7 +27,7 @@ export const fastModeMark = (mode: OpenAIFastMode | undefined): string => (mode 
 
 const CANONICAL_CODEX_PATHS = new Set(["/backend-api", "/backend-api/codex", "/backend-api/codex/responses"]);
 
-function isCanonicalCodexEndpoint(baseUrl: string | undefined): boolean {
+export function isCanonicalCodexEndpoint(baseUrl: string | undefined): boolean {
   if (!baseUrl) return false;
   try {
     const url = new URL(baseUrl);

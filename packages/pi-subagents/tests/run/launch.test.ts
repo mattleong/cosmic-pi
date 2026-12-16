@@ -8,6 +8,7 @@ import type { SubagentServiceContract } from "../../src/run/service.ts";
 import { yieldUntil } from "pi-cosmic-core/testing";
 import {
   completeLocalRun,
+  eventBackendServiceFixture,
   fakeChildLayer,
   latestProjectedRun,
   localServiceFixture,
@@ -34,6 +35,29 @@ const completeHistory = (service: SubagentServiceContract, fake: ReturnType<type
 // Run IDs fit every agent ID bound: alphanumeric start, at most 80 characters.
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 describe("SubagentService", () => {
+  it.effect("shares Codex affinity down matching forks without changing the immediate transcript owner", () => {
+    const { backend, layer } = eventBackendServiceFixture();
+    return withService(layer, function* (service) {
+      const fork = request({ context: "fork", parentModel: request().model });
+      const child = yield* service.start(fork);
+      const nested = { ...fork, parentRunId: child.id, parentSessionId: "native-session" };
+      yield* service.start(nested);
+      const fresh = yield* service.start({ ...fork, context: "fresh" });
+      yield* service.start({ ...nested, parentRunId: fresh.id });
+      yield* service.start({ ...fork, model: "openai-codex/another-model" });
+      yield* service.start({ ...fork, model: "other/model", parentModel: "other/model" });
+      expect(backend.launches[1]?.parentSessionId).toBe("native-session");
+      expect(backend.launches.map((launch) => launch.codexAffinity)).toEqual([
+        fork.parentSessionId,
+        fork.parentSessionId,
+        undefined,
+        "native-session",
+        undefined,
+        undefined,
+      ]);
+    });
+  });
+
   it.effect("records each launch's next frozen route candidate", () =>
     withService(localServiceFixture().layer, function* (service) {
       const first = yield* service.start(request({ routeContinuation: reviewerContinuation(0) }));
